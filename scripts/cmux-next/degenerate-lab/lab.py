@@ -121,10 +121,12 @@ class Load:
                 "while n>0:\n b=bytearray(min(step,n))\n for i in range(0,len(b),4096): b[i]=1\n"
                 " chunks.append(b); n-=len(b)\nprint('held',flush=True)\nwhile True: time.sleep(60)\n"
             )
-            p = subprocess.Popen([sys.executable, "-I", "-c", hog, str(hold)], start_new_session=True, stdout=subprocess.PIPE, text=True)
+            scope = hog_scope()
+            p = subprocess.Popen(scope + [sys.executable, "-I", "-c", hog, str(hold)], start_new_session=True,
+                                 stdout=subprocess.PIPE, text=True)
             p.stdout.readline()
             self.procs.append(p)
-            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap})
+            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap, "ownScope": bool(scope)})
         if self.kind == "cpu":
             self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
@@ -146,11 +148,31 @@ class Load:
             self.detail["hogOomKilled"] = True
         for p in self.procs:
             try:
+                # In its own scope the hog's group also holds sudo (root): the kill reaches the hog, sudo then exits.
                 os.killpg(p.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
             p.wait()
         self.procs.clear()
+
+
+def hog_scope() -> list[str]:
+    """The command prefix that puts the mem hog in a systemd scope of its own, or [] where it cannot.
+
+    The kernel's OOM kill of the hog (oom_score_adj 1000, Load.start) counts against the cgroup it sits in. On a JIT
+    runner VM that is cmux-gha-runner.service, at systemd's default OOMPolicy=stop, so the hog's kill stopped the whole
+    runner: every `mem` cell that outgrew the headroom (daemon-x0.1-mem, daemon-x1-mem, webview-x0.1-mem in runs
+    46338597157 and 46536891430) ended "The runner has received a shutdown signal" with no row, and the plan job
+    carried that red to every nightly-next push of the day. In a scope of its own, at OOMPolicy=continue, the kill
+    takes the hog and nothing else. The hog keeps the runner's uid; the runner may sudo (runner-startup.sh)."""
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run") or not shutil.which("sudo"):
+        return []
+    if not Path("/run/systemd/system").is_dir():
+        return []
+    if subprocess.run(["sudo", "-n", "true"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        return []
+    return ["sudo", "-n", "systemd-run", "--scope", "--quiet", "--collect", "-p", "OOMPolicy=continue",
+            f"--uid={os.getuid()}", f"--gid={os.getgid()}", "--"]
 
 
 def cpu_busy(window: float) -> float:
@@ -551,7 +573,7 @@ def write_outputs(results: list[dict], out_root: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge"])
+    ap.add_argument("command", choices=["matrix", "fixtures", "daemon", "chat", "webview", "plan", "merge", "build"])
     ap.add_argument("dirs", nargs="*", help="merge: folders holding each job's results.json")
     ap.add_argument("--out", help="output folder (every command but plan)")
     ap.add_argument("--preset", choices=sorted(PRESETS), default="nightly")
@@ -593,6 +615,14 @@ def main() -> int:
                 if line.startswith("LAB-FAIL"):
                     print(line)
         return 0 if results and all(r.get("exit", 0) == 0 for r in results) else 1
+    if args.command == "build":
+        # The daemon and chat parts' test builds and nothing run: cmux-next-degenerate-lab-seed.yml saves what this
+        # builds to R2 (.github/actions/cargo-build-r2) and every lab run restores it, so its dependencies are not
+        # compiled cold again. The same command and environment as prebuild, so the lab finds those units fresh.
+        failed = [f for part in ("daemon", "chat") if (f := prebuild(args, part, out_root))]
+        for f in failed:
+            print_result(f)
+        return 1 if failed else 0
     Path(args.fixtures).mkdir(parents=True, exist_ok=True)
 
     parts = ["daemon", "chat", "webview"] if args.command == "matrix" else [args.command]
