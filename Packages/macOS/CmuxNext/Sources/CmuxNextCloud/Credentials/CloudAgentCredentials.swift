@@ -78,17 +78,7 @@ public struct CloudAgentCredential: Sendable, Equatable, CustomStringConvertible
 /// over the machine session, and dropped.
 @MainActor
 public final class CloudAgentCredentials {
-    public enum Failure: Error, Equatable {
-        /// This Mac's acpmux did not give the connection's credential (not running, not the person,
-        /// no such connection, or a connection that does not serve Cloud).
-        case unavailable(connection: String)
-        case refused(reason: String)
-
-        public var requiresSignIn: Bool {
-            guard case .refused(let reason) = self else { return false }
-            return [".reauth_required", ".signed_out"].contains { reason.hasSuffix($0) }
-        }
-    }
+    // `Failure` (and the source code a `.unavailable` names) is in CloudAgentCredentials+Failure.swift.
 
     /// One `_acpmux/connections/credential {id}` on this Mac's acpmux, as the person: its result.
     public typealias Read = @MainActor (_ connectionID: String) async throws -> Data
@@ -284,7 +274,7 @@ public final class CloudAgentCredentials {
             trackRefresh(credential, chat: chat, delivery: delivery)
             delivery.onDelivered()
             return true
-        } catch Failure.unavailable(_) {
+        } catch Failure.unavailable(_, _) {
             // Still unread: no notice ("temporarily unavailable" over an idle chat's composer was a dead end, cmux#66354).
             // The next key sync reads it again (a minute later, or on the next connection change or link).
             if keyDeliveries[chat]?.id == delivery.id { keyReadPending = true }
@@ -412,7 +402,7 @@ public final class CloudAgentCredentials {
     }
 
     public private(set) lazy var refresher = CloudAgentCredentialRefresher { [weak self] id in
-        guard let self else { throw Failure.unavailable(connection: id) }
+        guard let self else { throw Failure.unavailable(connection: id, source: Failure.Source.noReader) }
         return try await self.credential(forConnection: id)
     }
 
@@ -452,10 +442,10 @@ public final class CloudAgentCredentials {
         } else if let read {
             reply = try await read(id)
         } else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.noReader)
         }
         guard let credential = CloudAgentCredential(connectionID: id, reply: reply) else {
-            throw Failure.unavailable(connection: id)
+            throw Failure.unavailable(connection: id, source: Failure.Source.badReply)
         }
         return credential
     }
@@ -530,7 +520,9 @@ public final class CloudAgentCredentials {
         }
         let connection = await setup?.launchConnection(picked)
         if connection?.endpointCredentials == true || connection?.kind == CloudAgentCredential.chatGPTPlan {
-            return try await credential(forConnection: picked, model: model, harness: harness)
+            // No other route serves an endpoint or ChatGPT plan pick: a read this Mac's acpmux did not answer
+            // for a moment (``retryingUnavailable(_:)``) is read again before the start is refused.
+            return try await Self.retryingUnavailable { try await self.credential(forConnection: picked, model: model, harness: harness) }
         }
         return try? await credential(forConnection: picked, model: model, harness: harness)
     }
@@ -543,8 +535,15 @@ public final class CloudAgentCredentials {
     /// before). Since #64262 only a chat no start chose for fell back; every CLI and app start records its pick, so
     /// its read still refused the start: "The connection is temporarily unavailable"
     /// (production probe, 2026-11-28 06Z to 21Z). The read's failure is logged with the connection and its reason.
+    ///
+    /// A pick with no fallback (Gemini, Grok, a chosen connection with no saved instance) is read within the same bound
+    /// before its start is refused: one `.unavailable` read (this Mac's acpmux restarting, its person line not open
+    /// yet) refused the start, and the start deleted its new machine (production probe, 2026-11-29 16Z to 20Z:
+    /// "started but its agent didn't (The connection is temporarily unavailable)"; goal cloud-errors-self-recover).
     package func launchCredentialOrMachineRoute(for choice: CloudSetup.Choice, harness: String?, model: String?) async throws -> CloudAgentCredential? {
-        guard choice.requiresCredentialInstance, !choice.hasNoOtherRoute else { return try await launchCredential(for: choice, harness: harness, model: model) }
+        guard choice.requiresCredentialInstance, !choice.hasNoOtherRoute else {
+            return try await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
+        }
         do {
             return try await Self.retryingUnavailable { try await self.launchCredential(for: choice, harness: harness, model: model) }
         } catch is CancellationError {
@@ -561,11 +560,11 @@ public final class CloudAgentCredentials {
     nonisolated static let unavailableRetries = 2
 
     /// Runs `read`, again after a backoff each time it throws `.unavailable`, up to ``unavailableRetries`` more
-    /// times; a refusal or the last failure is thrown as is.
+    /// times; a refusal, an instance mismatch (a read again gives the same) or the last failure is thrown as is.
     static func retryingUnavailable<T>(_ read: () async throws -> T) async throws -> T {
         var backoff = Backoff(initial: .milliseconds(250), maximum: .milliseconds(750), multiplier: 3, jitter: 0.2)
         for _ in 0..<unavailableRetries {
-            do { return try await read() } catch Failure.unavailable(_) {
+            do { return try await read() } catch let failure as Failure where failure.unavailableSource.map({ $0 != Failure.Source.instanceMismatch }) == true {
                 // concurrency-allow: Backoff.wait is an async sleep after a failed read, not a blocking wait.
                 try await backoff.wait(owner: "cloud-credentials.launch-read")
             }
@@ -580,7 +579,7 @@ public final class CloudAgentCredentials {
         if choice.requiresCredentialInstance {
             guard let expected = instance.flatMap(UUID.init(uuidString:)),
                   credential.instance.flatMap(UUID.init(uuidString:)) == expected else {
-                throw Failure.unavailable(connection: id)
+                throw Failure.unavailable(connection: id, source: Failure.Source.instanceMismatch)
             }
         }
         return credential
@@ -601,7 +600,7 @@ public final class CloudAgentCredentials {
         case "CMUX_CHATGPT_ACCESS_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN":
             return credential
         case "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_AUTH_TOKEN":
-            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID) }
+            guard credentialBinding(credential) != nil else { throw Failure.unavailable(connection: credential.connectionID, source: Failure.Source.noBinding) }
             return credential
         default:
             throw Failure.refused(reason: "connections.move_unsupported")

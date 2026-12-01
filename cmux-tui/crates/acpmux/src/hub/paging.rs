@@ -88,7 +88,7 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     // (`policy_mode.rs`): the chat says so where it happened.
     "policy_unenforced",
     // A line from outside any chat, such as cmux Cloud's after it resized the machine
-    // (`server/host_notice.rs`).
+    // (`server/methods/host_notice.rs`).
     "host_notice",
     // A chat moved to another place from the place menu (`server/place_set.rs`).
     "moved",
@@ -714,8 +714,18 @@ impl Hub {
         if limit == 0 || !newest {
             let mut found = 0usize;
             let needle = filter.line_needle();
+            // A line of a kind the filter never wants passes unparsed, as a page read back does
+            // (`skip` below): a kinds page read forward from the start parsed the chat's every
+            // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
+            // on Leo's Mac, 2026-11-29). A line at or past `before` is parsed, so the read stops.
             let may_match = |line: &[u8]| {
-                needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
+                    seq >= before || !filter.surely_skips(dir, kind)
+                });
+                wanted
+                    && needle
+                        .as_deref()
+                        .is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
             };
             self.store.scan_matching(id, after, &may_match, &mut |rec| {
                 if rec.seq >= before {
@@ -969,8 +979,9 @@ impl Hub {
         if let Some(max) = max_bytes {
             let mut total: usize = page.events.iter().map(record_bytes).sum();
             let mut cut = 0;
-            while total > max && page.events.len() - cut > 1 {
-                total -= record_bytes(&page.events[cut]);
+            while total > max && page.events.len().saturating_sub(cut) > 1 {
+                let Some(event) = page.events.get(cut) else { break };
+                total = total.saturating_sub(record_bytes(event));
                 cut += 1;
             }
             if cut > 0 {
@@ -1083,10 +1094,14 @@ impl Hub {
 #[path = "subagent_starts.rs"]
 pub(crate) mod subagent_starts;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_tests.rs"]
 mod paging_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "paging_transcript_kind_tests.rs"]
 mod transcript_kind_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "paging_forward_skip_tests.rs"]
+mod forward_skip_tests;
