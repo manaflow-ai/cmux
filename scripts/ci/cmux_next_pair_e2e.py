@@ -551,6 +551,9 @@ def main():
     # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
     # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
     ap.add_argument("--screens", action="store_true")
+    ap.add_argument("--flaps", type=flap_spec, default=None,
+                    help="flip the link through a pf anchor (ask-7a463b923d): N flips, or "
+                         "duration:S,every:A-B (flips for S s, each block and each gap A..B s, jittered)")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
     # The grid parity leg (the commit's Pair-E2E-Grid-Parity: 1 trailer, since cmux-next-ios-sim.sh and the controller's
@@ -728,6 +731,7 @@ def main():
     a.grid_parity = not a.hold and (a.grid_parity or commit_trailer("Pair-E2E-Grid-Parity") == "1")
     grid_ok = not a.grid_parity
     home_session = None
+    flaps_ok = not a.flaps
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")
