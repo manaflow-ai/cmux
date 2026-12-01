@@ -69,6 +69,19 @@ import Testing
         transport.stop()
     }
 
+    /// A Cloud desktop's carrier dial only takes the relay (`path_state: relay`): the badge says relayed from the
+    /// first status on, never direct. Other transports keep their default.
+    @Test func theCloudDesktopBadgeSaysRelayed() async throws {
+        let relayed = try #require(RemoteRdStreamTransport(carrier: RecordingCarrier(), hello: RemoteRdHello.cloudDesktop(install: "test"),
+                                                           startKey: "k", path: .relayed))
+        var statuses = relayed.statusUpdates().makeAsyncIterator()
+        #expect(await statuses.next()?.path == .relayed)
+        let direct = try #require(RemoteRdStreamTransport(carrier: RecordingCarrier(), hello: RemoteRdHello.cloudDesktop(install: "test"),
+                                                          startKey: "k"))
+        var directStatuses = direct.statusUpdates().makeAsyncIterator()
+        #expect(await directStatuses.next()?.path == .direct)
+    }
+
     /// A classic machine that declares a desktop (once the noVNC page's) is refused with the Cloud error before
     /// any workspace opens; so is any viewer but `rd`.
     @Test func openDesktopOnAClassicMachineFailsUpFront() throws {

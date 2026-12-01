@@ -158,7 +158,7 @@ import {
   type LayerName,
   type ListedSnapshot,
 } from "./layers";
-import { HOST_CLI, HOST_CONFIG_PATH, HOST_UNIT, SELF_UPDATE_OFF, hostConfig, hostUnit } from "./host-agent";
+import { HOST_CLI, HOST_CONFIG_PATH, HOST_UNIT, SELF_UPDATE_OFF, hostBuildCheckCommand, hostConfig, hostUnit } from "./host-agent";
 import {
   METADATA_GUARD_FILE,
   METADATA_GUARD_UNIT,
@@ -1025,6 +1025,8 @@ async function configureRoles(ctx: Ctx): Promise<void> {
 async function installHostConfig(ctx: Ctx): Promise<void> {
   const { vm, L } = ctx;
   await L.step(vm, "host-dirs", "install -d -m 0700 /var/lib/cmux && install -d -m 0755 /etc/cmux");
+  // The enrolled entry needs a build that bootstraps the Cloud session without the trusted flag.
+  await L.step(vm, "host-build-bootstrap", `${hostBuildCheckCommand()} && echo host-build-ok`);
   const hostConfigBody = hostConfig();
   const hostCarrier = (JSON.parse(hostConfigBody) as { remoteWs: { carrier: string } }).remoteWs.carrier;
   ctx.result.cmuxRemoteAuth = hostCarrier === "freestyle-edge-grant" ? "client-grant" : "trusted-carrier";

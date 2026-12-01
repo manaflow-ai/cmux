@@ -26,6 +26,8 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     private let nowMicros: @Sendable () -> UInt64
     /// Where this session's report goes when it ends (the builder's choice; the default drops it).
     private let reports: RemoteRdSessionReports
+    /// The carrier's path, as the badge shows it.
+    private let path: RemotePath
     // internal for the +Service extension file
     let queue = DispatchQueue(label: "cmux.remote-view.rd-transport")
     private let timer = DemandTimer(owner: "RemoteRdStreamTransport.deadline")
@@ -96,13 +98,15 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
     /// `startKey` and `control` form the start message (`mode` view or
     /// control); `clipboard` adds `clipboard.text` to the hello (the caller decided the setting and
     /// the own-device rule allow it); `nowMicros` is a monotonic clock (injected for tests);
-    /// `reports` takes the session report at the end. Nil only when the Rust core cannot allocate
-    /// its state.
+    /// `reports` takes the session report at the end; `path` is the path the caller's carrier
+    /// takes, shown in the pane's badge (a Cloud machine's carrier is always the relay). Nil only
+    /// when the Rust core cannot allocate its state.
     public init?(
         carrier: any RemoteRdByteCarrier, hello: RemoteRdHello, startKey: String, control: Bool = false,
         clipboard: Bool = false,
         nowMicros: @escaping @Sendable () -> UInt64 = RemoteRdStreamTransport.monotonicMicros,
-        reports: RemoteRdSessionReports = RemoteRdSessionReports()
+        reports: RemoteRdSessionReports = RemoteRdSessionReports(),
+        path: RemotePath = .direct
     ) {
         guard let core = RemoteRdSession(carrier: .stream), let input = RemoteRdInput(carrier: .stream) else { return nil }
         var streamHello = hello
@@ -119,8 +123,9 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         self.control = control
         self.nowMicros = nowMicros
         self.reports = reports
+        self.path = path
         engine = Engine(core: core, input: input, service: hello.service)
-        state = Mutex(Continuations())
+        state = Mutex(Continuations(status: RemoteViewStatus(path: path, state: .connecting)))
     }
 
     deinit {
@@ -447,7 +452,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         }
         let endReason = engine.handshake.isEnded ? engine.endReason : nil
         let welcome = engine.handshake.welcome
-        let status = RemoteViewStatus(path: .direct, state: engine.handshake.sessionState, upstream: upstream, endReason: endReason,
+        let status = RemoteViewStatus(path: path, state: engine.handshake.sessionState, upstream: upstream, endReason: endReason,
                                       connectingReason: engine.connectingReason,
                                       streamWidth: welcome.map { Int($0.width) }, streamHeight: welcome.map { Int($0.height) })
         state.withLock { state in

@@ -82,6 +82,11 @@ impl RemoteEntry {
         }
     }
 
+    /// A cmux Cloud machine's edge entry (enrolled or trusted carrier).
+    pub fn is_cloud_edge(&self) -> bool {
+        matches!(self, RemoteEntry::EdgeEnrolled { .. } | RemoteEntry::TrustedCarrier { .. })
+    }
+
     /// Enrolled edge listeners need no insecure-carrier warning.
     pub fn warning(&self) -> Option<String> {
         match self {

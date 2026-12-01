@@ -65,6 +65,7 @@ import { agentBindProbe, resizeProbe } from "./probes";
 import { type CheckNote, type CheckResult, checkRegressionGate, LIVE_FAILING_FILE, liveBootImage, liveFailingLines } from "./harness-gate";
 import { daemonHoldCommand, daemonUptimeDetail, daemonUptimeProblems, forcedRebindCommand, HOLD_SECONDS } from "./daemon-uptime";
 import { sshdCertSmokeCommand, sshdListenProblems, sshdPolicyProblems } from "./sshd";
+import { REMOTE_EXPOSURE_PROBE, remoteExposureProblems } from "./remote-exposure";
 
 const REMOTE_IDENTITY = `${DEVBOX_WORK_HOME}/.local/state/cmux/remote/sessions/${Buffer.from(CMUX_TUI_SESSION).toString("base64url")}/auth/identity.json`;
 const MACHINE_SECRETS = `${DEVBOX_WORK_HOME}/.local/state/cmux-tui/sessions/machine-id ${DEVBOX_WORK_HOME}/.local/state/cmux-tui/sessions/resource-effect-pepper`;
@@ -548,6 +549,11 @@ async function automationChecks(vm: Vm, report: Report): Promise<void> {
   const listen = await run(vm, "ss -Hltn");
   const sshd = [...sshdPolicyProblems(effective.stdout, DEVBOX_WORK_USER), ...sshdListenProblems(listen.stdout)];
   check(report, "sshd-ca-only-loopback", effective.code === 0 && sshd.length === 0, sshd.join("\n") || "policy and loopback listen ok");
+  // The only listener off loopback is the session host on 1337, and it authenticates every link
+  // (no trusted carrier): the provider firewall is never the only gate (remote-exposure.ts).
+  const exposure = await run(vm, REMOTE_EXPOSURE_PROBE);
+  const exposed = exposure.code === 0 ? remoteExposureProblems(exposure.stdout) : [`exposure probe exited ${exposure.code}: ${exposure.stderr.slice(-200)}`];
+  check(report, "remote-entry-enrolled-only", exposed.length === 0, exposed.join("\n") || "only [::]:1337 off loopback, enrolled auth");
   const cert = await run(vm, sshdCertSmokeCommand(DEVBOX_WORK_USER), 120_000);
   check(report, "sshd-cert-login", cert.code === 0, cert.stdout.trim() || cert.stderr.slice(-300));
   const probe = await run(vm, `${HOST_CLI} cloud probe-activity`, 60_000);

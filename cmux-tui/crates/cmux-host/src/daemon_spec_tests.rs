@@ -79,3 +79,23 @@ fn the_session_host_keeps_the_socket_and_link_the_ssh_carrier_names() {
     assert!(env.iter().all(|(k, _)| !moved.contains(&k.as_str())), "{env:?}");
     assert_eq!(session_socket(spec.uid), PathBuf::from("/tmp/cmux-tui-1000/cloud.sock"));
 }
+
+/// The Cloud session bootstrap follows the Cloud edge entry, not the trusted
+/// carrier: an enrolled edge machine still gets workspace-1 and ~/work, and
+/// its session host never runs with network-reach authority.
+#[test]
+fn the_cloud_bootstrap_follows_the_edge_entry_not_the_trusted_carrier() {
+    use crate::remote_entry::Carrier;
+    let wildcard = "[::]:1337".parse::<SocketAddr>().unwrap();
+    let bootstrap = (CLOUD_SESSION_BOOTSTRAP_ENV.to_owned(), "1".to_owned());
+    let edge = RemoteEntry::EdgeEnrolled { bind: wildcard, carrier: Carrier::FreestyleEdge };
+    let spec = daemon_spec(&user_layout(), &edge, Path::new("/run/cmux/bound"));
+    assert!(spec.set_env.contains(&bootstrap), "{:?}", spec.set_env);
+    assert!(!spec.args.iter().any(|a| a == "--remote-ws-trusted-carrier"), "{:?}", spec.args);
+    let trusted = RemoteEntry::TrustedCarrier { bind: wildcard, carrier: Carrier::FreestyleEdge };
+    let spec = daemon_spec(&user_layout(), &trusted, Path::new("/run/cmux/bound"));
+    assert!(spec.set_env.contains(&bootstrap), "{:?}", spec.set_env);
+    let server = RemoteEntry::Enrolled { bind: "127.0.0.1:1337".parse::<SocketAddr>().unwrap() };
+    let spec = daemon_spec(&user_layout(), &server, Path::new("/run/cmux/bound"));
+    assert!(!spec.set_env.contains(&bootstrap), "a user's server is not a Cloud machine");
+}

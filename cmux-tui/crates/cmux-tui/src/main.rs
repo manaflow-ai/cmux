@@ -2015,6 +2015,10 @@ struct CloudTemplateEnv {
     adopt: bool,
     bound_file: Option<PathBuf>,
     workspace_name: Option<String>,
+    /// A Cloud machine's session host (cmux-host sets it for the Cloud edge
+    /// entry): bootstrap workspace-1 and ~/work at start. Read only on unix.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    cloud_bootstrap: bool,
 }
 
 static CLOUD_TEMPLATE_ENV: std::sync::OnceLock<CloudTemplateEnv> = std::sync::OnceLock::new();
@@ -2822,14 +2826,21 @@ fn run_server(
         Some(open) => startup_timings.absorb(open, "open.other"),
         None => startup_timings.lap("open.in_memory"),
     }
-    // Cloud's trusted-carrier daemon owns the initial session shape. It creates
+    // A Cloud machine's daemon owns the initial session shape. It creates
     // workspace-1 with one terminal before accepting clients, and the
     // idempotent Session bootstrap preserves existing names and sessions.
+    // The Cloud signal is cmux-host's bootstrap variable (the enrolled edge
+    // entry) or the old trusted-carrier launch line; the bootstrap never
+    // depends on granting network-reach authority.
     #[cfg(unix)]
     let trusted_carrier =
         args.remote && (args.remote_ws_trusted_carrier || remote_ws_trusted_carrier_from_env());
     #[cfg(unix)]
-    if trusted_carrier {
+    if cloud_session_bootstraps(
+        args.remote,
+        trusted_carrier,
+        CLOUD_TEMPLATE_ENV.get().is_some_and(|env| env.cloud_bootstrap),
+    ) {
         Session::Local(mux.clone()).ensure_initial(None)?;
         ensure_cloud_work_folder();
     }
@@ -3200,6 +3211,14 @@ fn start_local_owner_event_loop_with_completion(
         }
     });
     LocalOwnerEventLoop { stop: Some(stop), thread: Some(thread) }
+}
+
+/// Whether this daemon bootstraps the Cloud session shape: a remote daemon on
+/// a Cloud machine, told so by cmux-host (`cloud_env`) or by the old
+/// trusted-carrier launch line.
+#[cfg(unix)]
+fn cloud_session_bootstraps(remote: bool, trusted_carrier: bool, cloud_env: bool) -> bool {
+    trusted_carrier || (remote && cloud_env)
 }
 
 /// `CMUX_TUI_REMOTE_WS_TRUSTED_CARRIER=1` is how a systemd drop-in turns the

@@ -57,15 +57,18 @@ pub(crate) unsafe fn take_link_token_from_env() {
 /// inherits them; then set a `cmux chat` start's Cloud credential. Must run
 /// before any thread starts.
 pub(crate) fn take_cloud_template_env() {
-    const KEYS: [&str; 3] = [
+    const KEYS: [&str; 4] = [
         "CMUX_TUI_ADOPT_TEMPLATE_TERMINAL",
         "CMUX_TUI_TEMPLATE_BOUND_FILE",
         "CMUX_TUI_TEMPLATE_WORKSPACE_NAME",
+        // cmux-host daemon_spec.rs CLOUD_SESSION_BOOTSTRAP_ENV.
+        "CMUX_TUI_CLOUD_SESSION_BOOTSTRAP",
     ];
     let settings = CloudTemplateEnv {
         adopt: std::env::var(KEYS[0]).is_ok_and(|value| value == "1"),
         bound_file: std::env::var_os(KEYS[1]).filter(|value| !value.is_empty()).map(PathBuf::from),
         workspace_name: std::env::var(KEYS[2]).ok().filter(|value| !value.is_empty()),
+        cloud_bootstrap: std::env::var(KEYS[3]).is_ok_and(|value| value == "1"),
     };
     for key in KEYS {
         // SAFETY: called first in run_main, before this process starts any

@@ -26,7 +26,7 @@ import QuartzCore
 extension AppServices {
     /// Open Desktop's `cmux-rd` viewer: the machine's desktop host over the carrier, a new
     /// `cmux carrier dial --service desktop` per session with the platform origin and the person's
-    /// access token (``CloudCarrierDial/Connector``, ended with the account); each session's transport in the mode it asks for.
+    /// access token (``CloudCarrierDial/Connector``, ended with the account); each session's transport in the mode it asks for, badged relayed (a dial's only path).
     func cloudDesktopRdTransport(machine: String) -> (@MainActor (_ control: Bool) -> RemoteRdStreamTransport?)? {
         guard cloud.auth.isSignedIn, !cloud.policyDisabled, let session = machines.cloud.first(where: { $0.machineID.lowercased() == machine.lowercased() }),
               let dial = CloudCarrierDial.Connector(machine: session.machineID, service: .desktop, cli: cloud.binary, auth: cloud.auth, platform: cloud.configuration.relayAPIBaseURL(),
@@ -36,7 +36,7 @@ extension AppServices {
                 let stream = try await dial.open(progress: progress)
                 return RemoteRdByteStream(read: { await stream.read() }, write: { try await stream.send($0) }, close: { stream.close() })
             })
-            return RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(sharpText: self?.settings?.snapshot.remoteDesktop.sharpLinuxText ?? false), startKey: UUID().uuidString, control: control)
+            return RemoteRdStreamTransport(carrier: carrier, hello: RemoteRdHello.cloudDesktop(sharpText: self?.settings?.snapshot.remoteDesktop.sharpLinuxText ?? false), startKey: UUID().uuidString, control: control, path: .relayed)
         }
     }
 
