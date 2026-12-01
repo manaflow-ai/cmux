@@ -365,7 +365,7 @@ try {
     shifts: { at: number; value: number; moved: string[] }[];
     sent: string[];
     quiet?: Idle;
-    /** ms from settled until the page reached an idle moment, plus IDLE_SETTLE_MS: when the 5 s window starts. */
+    /** ms from settled until the page's first idle moment (the 5 s window starts IDLE_SETTLE_MS after). */
     drainMs?: number;
     steady?: Idle;
     attach: number;
@@ -689,14 +689,19 @@ try {
         // the page put off to its first idle moment (requestIdleCallback, some queued since load) had not
         // run yet, so it ran in the window's first 150 ms with the frames it asks for (15 to 38 wakeups
         // at 12 benches at once, 0 with this). The window starts once the page reached an idle moment
-        // and IDLE_SETTLE_MS more passed; how long that took prints as `idle after`, so the work is not hidden.
+        // and IDLE_SETTLE_MS more passed; how long the first took prints as `idle after` (and posts as
+        // `idle_after_ms`), so work that holds the page awake past `settled` still shows.
         drainMs = await page.evaluate(
           (settleMs) =>
             new Promise<number>((resolve) => {
               const start = performance.now();
-              requestIdleCallback(() => setTimeout(() => resolve(performance.now() - start), settleMs), {
-                timeout: 5_000,
-              });
+              requestIdleCallback(
+                () => {
+                  const idleAt = performance.now() - start;
+                  setTimeout(() => resolve(idleAt), settleMs);
+                },
+                { timeout: 5_000 },
+              );
             }),
           IDLE_SETTLE_MS,
         );
