@@ -46,21 +46,59 @@ fn inputs() -> Inputs {
         chat_frames: Some(Ok(
             json!({"visible_chat": {"frames": 1200, "window_s": 300, "p50_ms": 8.3, "p95_ms": 16.6, "over_budget": 12}}),
         )),
+        window: None,
     }
 }
 
 #[test]
+fn window_is_embedded_and_named_in_sources_only_when_asked() {
+    let plain = report::build(&inputs());
+    assert!(plain.get("window").is_none());
+    assert!(plain["sources"].get("perf_doctor.window").is_none());
+    assert!(report::table(&plain).contains("cmux doctor --window"));
+
+    let mut measured = inputs();
+    measured.window = Some(Ok(json!({"seconds": 10, "processes": {"rows": []}})));
+    let built = report::build(&measured);
+    assert_eq!(built["window"]["seconds"], 10);
+    assert_eq!(built["sources"]["perf_doctor.window"], "ok");
+    assert!(report::table(&built).contains("Measured window"));
+
+    let mut failed = inputs();
+    failed.window = Some(Err("timed out".into()));
+    let built = report::build(&failed);
+    assert!(built.get("window").is_none());
+    assert_eq!(built["sources"]["perf_doctor.window"], "error: timed out");
+}
+
+#[test]
 fn parses_flags() {
-    assert_eq!(parse(&words("")).unwrap(), Some(Command { json: false, bundle: None }));
-    assert_eq!(parse(&words("--json")).unwrap(), Some(Command { json: true, bundle: None }));
+    assert_eq!(
+        parse(&words("")).unwrap(),
+        Some(Command { json: false, bundle: None, window: None })
+    );
+    assert_eq!(
+        parse(&words("--json")).unwrap(),
+        Some(Command { json: true, bundle: None, window: None })
+    );
     assert_eq!(
         parse(&words("--bundle")).unwrap(),
-        Some(Command { json: false, bundle: Some(None) })
+        Some(Command { json: false, bundle: Some(None), window: None })
     );
     assert_eq!(
         parse(&words("--bundle out.json --json")).unwrap(),
-        Some(Command { json: true, bundle: Some(Some("out.json".into())) })
+        Some(Command { json: true, bundle: Some(Some("out.json".into())), window: None })
     );
+    assert_eq!(
+        parse(&words("--window")).unwrap(),
+        Some(Command { json: false, bundle: None, window: Some(10) })
+    );
+    assert_eq!(
+        parse(&words("--window 30 --json")).unwrap(),
+        Some(Command { json: true, bundle: None, window: Some(30) })
+    );
+    assert!(parse(&words("--window 0")).is_err());
+    assert!(parse(&words("--window 121")).is_err());
     assert_eq!(parse(&words("--help")).unwrap(), None);
     assert!(parse(&words("--nope")).is_err());
 }
@@ -94,14 +132,14 @@ fn worst_stalls_first_with_symbol_names() {
 }
 
 #[test]
-fn frames_by_surface() {
+fn frames_by_source() {
     let built = report::build(&inputs());
     let frames = built["frames"].as_array().unwrap();
-    assert_eq!(frames[0]["surface"], "main thread");
+    assert_eq!(frames[0]["source"], "main thread");
     assert_eq!(frames[0]["over_16_7ms"], 8);
     assert_eq!(frames[0]["over_8_3ms"], 40);
     assert_eq!(frames[0]["max_ms"], 75.0);
-    assert_eq!(frames[1]["surface"], "visible chat");
+    assert_eq!(frames[1]["source"], "visible chat");
     assert_eq!(frames[1]["over_16_7ms"], 12);
 }
 

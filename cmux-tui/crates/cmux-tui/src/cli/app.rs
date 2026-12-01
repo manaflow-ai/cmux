@@ -52,7 +52,7 @@ mod nightly;
 mod open;
 mod open_link;
 mod page;
-mod perf_doctor;
+pub(super) mod perf_doctor;
 mod phone;
 mod published;
 mod record;

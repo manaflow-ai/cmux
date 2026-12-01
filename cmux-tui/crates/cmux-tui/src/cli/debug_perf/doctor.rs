@@ -5,7 +5,7 @@
 //!
 //! It reads only what the app already counts in every build, over the app socket, and ranks it
 //! ([`report`]): the passes by main-thread ms (`perf.counters`), the worst stalls with their
-//! symbol names (`app.hangs`: the build's own names, no dSYM), frames by surface (the main
+//! symbol names (`app.hangs`: the build's own names, no dSYM), frames by source (the main
 //! thread's missed frames and acpmux's visible-chat frame tally), CPU and RAM of each of the app's
 //! processes (`perf.counters`), cache hit rates, counts, and the build (`app.doctor`). A read the app
 //! does not answer (an older build) leaves its section empty and is named under `sources`.
@@ -26,12 +26,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::super::app::APP_HANGS_METHOD;
+use super::super::app::perf_doctor;
 use super::super::{GlobalArgs, OutputMode};
 
 /// `app.doctor` (AppDoctorControl.swift): the build, counts and caches.
 pub(super) const APP_DOCTOR_METHOD: &str = "app.doctor";
 
-const HELP: &str = "Usage: cmux doctor [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by surface, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text)\n";
+const HELP: &str = "Usage: cmux doctor [--window [SECONDS]] [--json] [--bundle [PATH]]\n\nThe running app's health in one report: the passes that take the main thread's time, the worst\nstalls with their stacks, frames by source, CPU and RAM by process, cache hit rates, counts and\nthe build. Reads the app's always-on counters; changes nothing.\n\n  cmux doctor                 The report as a table\n  cmux doctor --json          The report as JSON (schema cmux.doctor/1)\n  cmux doctor --bundle [PATH] Write a redacted copy for a bug report (no tokens, chats or terminal text)\n  cmux doctor --window [S]    Also measure S seconds (default 10, at most 120) with `cmux app perf doctor`:\n                              frames, input latency, layout callers, every process's CPU and RAM\n";
 
 /// Each read's deadline; `app.doctor` runs on the main actor, so a stalled app times out to "missing".
 const READ_DEADLINE: Duration = Duration::from_secs(4);
@@ -41,10 +42,12 @@ pub(super) struct Command {
     pub json: bool,
     /// `--bundle`: where to write the redacted report (`None` inside: the default name).
     pub bundle: Option<Option<PathBuf>>,
+    /// `--window [SECONDS]`: also measure one window with `cmux app perf doctor`.
+    pub window: Option<u64>,
 }
 
 pub(super) fn parse(rest: &[String]) -> Result<Option<Command>, String> {
-    let mut command = Command { json: false, bundle: None };
+    let mut command = Command { json: false, bundle: None, window: None };
     let mut words = rest.iter().peekable();
     while let Some(word) = words.next() {
         match word.as_str() {
@@ -52,6 +55,19 @@ pub(super) fn parse(rest: &[String]) -> Result<Option<Command>, String> {
             "--bundle" => {
                 let path = words.next_if(|next| !next.starts_with("--")).map(PathBuf::from);
                 command.bundle = Some(path);
+            }
+            "--window" => {
+                let seconds = match words.next_if(|next| !next.starts_with("--")) {
+                    None => perf_doctor::DEFAULT_SECONDS,
+                    Some(text) => text
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|s| (1..=perf_doctor::MAX_SECONDS).contains(s))
+                        .ok_or_else(|| {
+                            format!("--window takes 1 to {} seconds", perf_doctor::MAX_SECONDS)
+                        })?,
+                };
+                command.window = Some(seconds);
             }
             "-h" | "--help" | "help" => return Ok(None),
             other => return Err(format!("unknown argument: {other}")),
@@ -74,7 +90,7 @@ pub(super) fn run(global: &GlobalArgs, rest: &[String]) -> i32 {
         }
     };
     let json_out = command.json || global.output != OutputMode::Human;
-    let inputs = match gather(global) {
+    let inputs = match gather(global, command.window) {
         Ok(inputs) => inputs,
         Err(error) => {
             if json_out {
@@ -119,7 +135,7 @@ fn default_bundle_path(generated_at: &str) -> PathBuf {
 
 /// Reads the app: one connection, each method on its own deadline; a method the build lacks is
 /// `missing`, not a failure.
-fn gather(global: &GlobalArgs) -> Result<report::Inputs, String> {
+fn gather(global: &GlobalArgs, window: Option<u64>) -> Result<report::Inputs, String> {
     let mut stream = super::super::app::connect_command(global).map_err(|error| {
         error.get("message").and_then(Value::as_str).unwrap_or("connect failed").to_owned()
     })?;
@@ -142,6 +158,13 @@ fn gather(global: &GlobalArgs) -> Result<report::Inputs, String> {
     let hangs = read(APP_HANGS_METHOD, json!({"limit": 50}));
     let perf = read("perf.counters", json!({}));
     let chat_frames = super::frames(global);
+    // The always-on reads come first, so the window cannot change what they say.
+    let window = window.map(|seconds| {
+        let command = perf_doctor::Command { seconds, top: perf_doctor::DEFAULT_TOP, log: None };
+        perf_doctor::measure(global, &mut stream, &command).map_err(|error| {
+            error.get("message").and_then(Value::as_str).unwrap_or("window failed").to_owned()
+        })
+    });
     Ok(report::Inputs {
         generated_at: now_iso(),
         identify: Some(identify),
@@ -149,6 +172,7 @@ fn gather(global: &GlobalArgs) -> Result<report::Inputs, String> {
         hangs: Some(hangs),
         perf: Some(perf),
         chat_frames: Some(chat_frames),
+        window,
     })
 }
 

@@ -30,6 +30,10 @@ pub(crate) struct Inputs {
     pub perf: Option<Result<Value, String>>,
     /// acpmux `frames`: the visible chat's frame times.
     pub chat_frames: Option<Result<Value, String>>,
+    /// `--window`: the measured window of `cmux app perf doctor` (app/perf_doctor.rs): frames,
+    /// input latency, stalls, layout work and its top callers, CPU and RAM of every process under
+    /// the app and its daemons. `None`: not asked for.
+    pub window: Option<Result<Value, String>>,
 }
 
 fn source(map: &mut Map<String, Value>, name: &str, read: &Option<Result<Value, String>>) {
@@ -88,6 +92,12 @@ pub(crate) fn build(inputs: &Inputs) -> Value {
     source(&mut sources, "app.hangs", &inputs.hangs);
     source(&mut sources, "perf.counters", &inputs.perf);
     source(&mut sources, "acpmux.frames", &inputs.chat_frames);
+    if inputs.window.is_some() {
+        source(&mut sources, "perf_doctor.window", &inputs.window);
+    }
+    if let Some(window) = ok(&inputs.window) {
+        report.insert("window".into(), window.clone());
+    }
     report.insert("sources".into(), Value::Object(sources));
     Value::Object(report)
 }
@@ -244,7 +254,7 @@ fn frames(samples: &[&Value], chat: Option<&Value>) -> Vec<Value> {
         let wall: f64 = samples.iter().map(|s| num(s, "wall_ms")).sum();
         let longest = samples.iter().map(|s| num(s, "main_longest_gap_ms")).fold(0.0, f64::max);
         out.push(json!({
-            "surface": "main thread",
+            "source": "main thread",
             "window_s": round1(wall / 1000.0),
             "over_8_3ms": samples.iter().map(|s| num(s, "main_gaps_over_8_3ms")).sum::<f64>() as u64,
             "over_16_7ms": samples.iter().map(|s| num(s, "main_gaps_over_16_7ms")).sum::<f64>() as u64,
@@ -252,7 +262,7 @@ fn frames(samples: &[&Value], chat: Option<&Value>) -> Vec<Value> {
         }));
     }
     if let Some(chat) = chat.and_then(|c| c.get("visible_chat")) {
-        let mut row = json!({"surface": "visible chat", "count": chat.get("frames").cloned().unwrap_or(json!(0))});
+        let mut row = json!({"source": "visible chat", "count": chat.get("frames").cloned().unwrap_or(json!(0))});
         for (from, to) in [
             ("window_s", "window_s"),
             ("p50_ms", "p50_ms"),
@@ -443,9 +453,9 @@ pub(crate) fn table(report: &Value) -> String {
     } else {
         out.push_str("  (app.hangs unavailable)\n");
     }
-    out.push_str("\nFrames by surface\n");
+    out.push_str("\nFrames by source\n");
     for row in report["frames"].as_array().into_iter().flatten() {
-        out.push_str(&format!("  {:<14}", text(&row["surface"])));
+        out.push_str(&format!("  {:<14}", text(&row["source"])));
         for key in ["count", "p50_ms", "p95_ms", "over_8_3ms", "over_16_7ms", "max_ms"] {
             if let Some(value) = row.get(key) {
                 out.push_str(&format!(" {key} {value}"));
@@ -481,6 +491,14 @@ pub(crate) fn table(report: &Value) -> String {
                 pct(cache["hit_rate"].as_f64()),
             ));
         }
+    }
+    if report.get("window").is_some_and(Value::is_object) {
+        out.push_str("\nMeasured window (cmux app perf doctor)\n");
+        out.push_str(&crate::cli::app::perf_doctor::human(&report["window"]));
+    } else {
+        out.push_str(
+            "\nFor frames, input latency, layout callers and every process's CPU over a window: cmux doctor --window [SECONDS]\n",
+        );
     }
     let sources = report["sources"].as_object().cloned().unwrap_or_default();
     let missing: Vec<String> = sources

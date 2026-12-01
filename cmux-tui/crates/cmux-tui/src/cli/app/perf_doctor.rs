@@ -45,9 +45,9 @@ use serde_json::{Map, Value, json};
 use super::super::OutputMode;
 use super::{AppCommand, GlobalArgs, Options, UsageError};
 
-pub(super) const DEFAULT_SECONDS: u64 = 10;
-pub(super) const MAX_SECONDS: u64 = 120;
-pub(super) const DEFAULT_TOP: usize = 10;
+pub(in crate::cli) const DEFAULT_SECONDS: u64 = 10;
+pub(in crate::cli) const MAX_SECONDS: u64 = 120;
+pub(in crate::cli) const DEFAULT_TOP: usize = 10;
 pub(super) const MAX_TOP: usize = 50;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
@@ -233,18 +233,35 @@ fn round2(value: f64) -> f64 {
 
 /// Runs the window: probes on, read, wait, read, probes back as they were.
 pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Command) -> i32 {
+    let report = match measure(global, stream, command) {
+        Ok(report) => report,
+        Err(transport) => {
+            return super::super::wire::print_local_error(&transport, global.output, 3);
+        }
+    };
+    match global.output {
+        OutputMode::Human => {
+            print!("{}", human(&report));
+            0
+        }
+        _ => super::super::wire::print_local_success(&report, global.output),
+    }
+}
+
+/// Measures one window and returns its report (also `cmux doctor --window`, debug_perf/doctor.rs);
+/// `Err` only when the app's socket fails (transport), not when a probe is missing.
+pub(in crate::cli) fn measure(
+    global: &GlobalArgs,
+    stream: &mut UnixStream,
+    command: &Command,
+) -> Result<Value, Value> {
     let mut call = |method: &str, params: Value| -> Result<Result<Value, Value>, Value> {
         super::wait::request(global, stream, method, &params, Some(CALL_TIMEOUT))
     };
     let mut measured =
         Measured { seconds: command.seconds, top: command.top, ..Measured::default() };
 
-    measured.handover = match call("agent.chat.memory", json!({})) {
-        Ok(answer) => answer,
-        Err(transport) => {
-            return super::super::wire::print_local_error(&transport, global.output, 3);
-        }
-    };
+    measured.handover = call("agent.chat.memory", json!({}))?;
     let mut pids = measured.handover.as_ref().map(pids).unwrap_or_default();
     if let Ok(handover) = &measured.handover {
         measured.related = related_pids(handover, &pids);
@@ -320,13 +337,7 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
             fields.insert("log".into(), log);
         }
     }
-    match global.output {
-        OutputMode::Human => {
-            print!("{}", human(&report));
-            0
-        }
-        _ => super::super::wire::print_local_success(&report, global.output),
-    }
+    Ok(report)
 }
 
 fn append_line(path: &Path, report: &Value) -> std::io::Result<()> {
@@ -572,7 +583,7 @@ fn megabytes(value: &Value) -> String {
 }
 
 /// The summary without `--json`. Key names stay English: they are the JSON keys.
-pub(super) fn human(report: &Value) -> String {
+pub(in crate::cli) fn human(report: &Value) -> String {
     let messages = &crate::localization::catalog().app_control.perf_doctor;
     let mut out = String::new();
     let _ = writeln!(out, "{} ({}s)", messages.title, num(&report["seconds"]));
