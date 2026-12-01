@@ -27,18 +27,17 @@ Deploy (one box per region, two to start; the client already tries every URL it 
   client with UDP blocked; it fails unless both sides report path `turn-tls`.
   `cmux-ci test -- cmux-next-ios/backend/deploy/turn/test-udp-blocked.sh`.
 
-## A box whose 443 already serves the web (ovh-1)
+## A box whose 443 already serves the web
 
 The web server keeps 443 and splits it by SNI: `relay.cmux.dev` goes on as raw TCP to eturnal's own TLS listener
-on loopback, and eturnal terminates TLS (Caddy layer4 on ovh-1). The web server also holds udp 443 (HTTP/3), so
+on loopback, and eturnal terminates TLS (for example Caddy layer4). The web server also holds udp 443 (HTTP/3), so
 there is no udp 443 listener:
 
-    ETURNAL_SECRET_FILE=/root/eturnal.secret LISTEN_IP=15.204.46.6 TLS_IP=127.0.0.1 TLS_PORT=5349 UDP_443=0 \
+    ETURNAL_SECRET_FILE=/root/eturnal.secret LISTEN_IP=<public IPv4> TLS_IP=127.0.0.1 TLS_PORT=5349 UDP_443=0 \
       TLS_CERT=/etc/letsencrypt/live/relay.cmux.dev/fullchain.pem TLS_KEY=/etc/letsencrypt/live/relay.cmux.dev/privkey.pem \
       ./install.sh
 
-A certificate outside `/etc/eturnal/tls` (certbot's, or Caddy's under `/var/lib/caddy`, which ovh-1 uses for
-`relay-15-204-46-6.sslip.io`) is copied there, since eturnal's own user cannot read the original;
+A certificate outside `/etc/eturnal/tls` (certbot's, or Caddy's under `/var/lib/caddy`) is copied there, since eturnal's own user cannot read the original;
 `eturnal-cert-sync.path` recopies it and restarts eturnal whenever the source folder changes (a renewal), with a
 daily timer behind it. A secret change is the same command again with the new `/root/eturnal.secret`.
 `TURN_SELF_URLS` then lists no `turn:...:443?transport=udp`.

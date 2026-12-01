@@ -12,7 +12,7 @@
 #
 # A box whose 443 is already taken (a web server there) puts eturnal's TLS listener behind it: the front
 # splits 443 by SNI and hands relay.cmux.dev to eturnal as raw TCP, and eturnal terminates TLS itself:
-#   LISTEN_IP=15.204.46.6 TLS_IP=127.0.0.1 TLS_PORT=5349 UDP_443=0 TLS_CERT=... TLS_KEY=... ./install.sh
+#   LISTEN_IP=<public IPv4> TLS_IP=127.0.0.1 TLS_PORT=5349 UDP_443=0 TLS_CERT=... TLS_KEY=... ./install.sh
 # LISTEN_IP (default "::"): the 3478 and udp 443 listeners. TLS_IP/TLS_PORT (default LISTEN_IP, 443): the
 # TLS listener. UDP_443=0: no udp 443 listener (the front holds udp 443, e.g. Caddy's HTTP/3).
 set -euo pipefail
