@@ -118,7 +118,9 @@ fn adopt_starts_a_handshake_with_every_online_peer_once_running() {
     let disco = s
         .find("until tailscale ping --until-direct=false -c 1 --timeout 0.2s")
         .expect("disco pings first");
-    assert!(online < disco && disco < kick && s.contains("[ $j -ge 20 ] && break"));
+    assert!(online < disco && disco < kick && s.contains("[ $j -ge 20 ] && {"));
+    // On the pong's line: the CLI sleeps 1 s after a pong before it exits.
+    assert!(s.contains("| { grep -q '^pong' && tailscale ping --tsmp"));
     // Waits (bounded, 2 s) until the node knows its own endpoints, so the first handshake can go direct.
     let wait = s.find("--peers=false").expect("waits for its own endpoints");
     assert!(wait < kick && s.contains("[ $i -gt 20 ] && break"));
