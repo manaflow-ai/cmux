@@ -106,6 +106,7 @@ import tempfile
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 try:
     import vmmap_regions  # noqa: E402  (--vmmap-breakdown: each picked process's vmmap --summary, parsed)
@@ -374,6 +375,46 @@ def daemon_socket_for_home(home: str | None, rows=None, read_env=None) -> str | 
         if env.get("ACPMUX_SOCKET") and its and (its in want or os.path.realpath(its) in want):
             return env["ACPMUX_SOCKET"]
     return None
+
+
+def bundle_daemon_sockets(bundle: str, rows=None, read_env=None) -> list:
+    """The ACPMUX_SOCKET each of the bundle's acpmux daemons runs with, from its own environment (the app launches its
+    daemon with both ACPMUX_HOME and ACPMUX_SOCKET), a daemon with a live parent first: the app's own, before one
+    orphaned to launchd by an earlier run (ppid 1). For a caller that launched the app with no ACPMUX_HOME of its own:
+    the guesses from the bundle id under the account's ~/.acpmux and from lsof names found nothing in 90 s beside a
+    daemon that was up, because the app ran with a scratch HOME (graceful-swap-fleet, step 842906877aee, 2026-11-30).
+    `rows` and `read_env` stand in for the process table and `ps -E` in tests."""
+    if read_env is None:
+        def read_env(pid):
+            return subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True,
+                                  text=True, timeout=10).stdout
+    found = []
+    for pid, ppid, cmd in (process_table() if rows is None else rows):
+        if in_bundle(cmd, bundle) is None or " daemon run" not in cmd:
+            continue
+        try:
+            sock = acpmux_env_words(read_env(pid)).get("ACPMUX_SOCKET")
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if sock and not sock.endswith(".mcp.sock"):
+            found.append((ppid == 1, sock))
+    ordered = []
+    for _orphan, sock in sorted(found, key=lambda row: row[0]):
+        if sock not in ordered:
+            ordered.append(sock)
+    return ordered
+
+
+def _socket_answers(path: str) -> bool:
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.settimeout(2)
+        probe.connect(path)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.close()
 
 
 def dev_reapers(bundle: str, rows=None) -> list:
@@ -1518,6 +1559,10 @@ class FakeChats:
                 return named
             if home and os.path.exists(os.path.join(home, "acpmux.sock")):  # the default socket of that home
                 return os.path.join(home, "acpmux.sock")
+            if not home:  # the daemon's own ACPMUX_SOCKET, before any guess from the bundle id or lsof names
+                for named in bundle_daemon_sockets(bundle):
+                    if os.path.exists(named) and _socket_answers(named):
+                        return named
             if home_socket and os.path.exists(home_socket):
                 probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
@@ -1552,6 +1597,9 @@ class FakeChats:
         if home:
             print(f"   bench-memory: no daemon with ACPMUX_HOME={home} names an ACPMUX_SOCKET that exists "
                   f"(last: {daemon_socket_for_home(home)})", file=sys.stderr, flush=True)
+        else:
+            print(f"   bench-memory: the bundle's daemons name ACPMUX_SOCKET {bundle_daemon_sockets(bundle)}; none answered",
+                  file=sys.stderr, flush=True)
         import pwd
         logs = set()
         for home in {pwd.getpwuid(os.getuid()).pw_dir, os.path.expanduser("~")}:
