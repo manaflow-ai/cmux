@@ -2524,3 +2524,30 @@ fn retry_after_is_read_in_seconds_and_capped() {
     headers.insert(http::header::RETRY_AFTER, "Wed, 21 Oct 2026 07:28:00 GMT".parse().unwrap());
     assert_eq!(retry_after_of(&headers), None);
 }
+
+/// A Connect refused for its ticket or its CarrierGrant is retryable and names the relay's code,
+/// so the dial's next attempt fetches a fresh pair (cloud-link-connect-production, 2026-11-30
+/// 09:55Z: one refusal ended dial 19 of both runners as "relay rejected the authenticated
+/// operation", with no code). A refusal no fresh credential cures stays terminal, with its code.
+#[test]
+fn a_refused_ticket_or_grant_is_retryable_and_names_its_code() {
+    for code in [
+        "unauthorized",
+        "ticket-expired",
+        "grant-replayed",
+        "grant-expired",
+        "grant-rejected",
+        "grant-required",
+    ] {
+        assert!(relay_credential_refusal(code), "{code}");
+        let error = relay_credential_rejection(code);
+        assert!(error.is_retryable_carrier_failure(), "{code}: {error}");
+        assert!(error.to_string().contains(&format!("(relay code {code})")), "{error}");
+    }
+    for code in ["grant-unverifiable", "invalid-connect", "slot-busy"] {
+        assert!(!relay_credential_refusal(code), "{code}");
+    }
+    let terminal = relay_rejection("invalid-connect");
+    assert!(!terminal.is_retryable_carrier_failure());
+    assert!(terminal.to_string().contains("(relay code invalid-connect)"), "{terminal}");
+}
