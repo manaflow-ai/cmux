@@ -1,30 +1,40 @@
 import CoreVideo
 import Foundation
+import os
 import WebRTC
 
 /// Converts software-decoded I420 into NV12; hardware-decoded frames keep their buffer.
-/// One instance belongs to one libwebrtc renderer thread.
-final class ScreenVideoPixels {
-    private var pool: CVPixelBufferPool?
-    private var size = CGSize.zero
+/// One instance serves one libwebrtc renderer; its pool sits behind an uncontended lock, so the
+/// renderers that hold it are checked `Sendable`.
+final class ScreenVideoPixels: Sendable {
+    private struct Pool {
+        var pool: CVPixelBufferPool?
+        var size = CGSize.zero
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: Pool())
 
     /// The frame's pixels: the decoder's own buffer (hardware decode), else
     /// an I420 frame copied into a pooled NV12 buffer.
     func pixelBuffer(of frame: RTCVideoFrame) -> CVPixelBuffer? {
         if let buffer = frame.buffer as? RTCCVPixelBuffer { return buffer.pixelBuffer }
+        return state.withLockUnchecked { convert(frame, into: &$0) }
+    }
+
+    private func convert(_ frame: RTCVideoFrame, into state: inout Pool) -> CVPixelBuffer? {
         let i420 = frame.buffer.toI420()
         let width = Int(i420.width), height = Int(i420.height)
-        if pool == nil || size != CGSize(width: width, height: height) {
+        if state.pool == nil || state.size != CGSize(width: width, height: height) {
             let attributes: [String: Any] = [
                 kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
                 kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
                 kCVPixelBufferIOSurfacePropertiesKey as String: [String: Any](),
             ]
-            pool = nil
-            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
-            size = CGSize(width: width, height: height)
+            state.pool = nil
+            CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &state.pool)
+            state.size = CGSize(width: width, height: height)
         }
-        guard let pool, let out = pooledPixelBuffer(pool, limit: framePoolLimit) else { return nil }
+        guard let pool = state.pool, let out = pooledPixelBuffer(pool, limit: framePoolLimit) else { return nil }
         guard CVPixelBufferLockBaseAddress(out, []) == kCVReturnSuccess else { return nil }
         defer { CVPixelBufferUnlockBaseAddress(out, []) }
         if let y = CVPixelBufferGetBaseAddressOfPlane(out, 0) {

@@ -19,9 +19,8 @@ public final class ScreenVideoFrames {
     deinit { track.track.remove(sink) }
 }
 
-/// WebRTC serializes render calls to each attached renderer; conversion state stays there.
-// crash-allow: the immutable callback and converter are used only on libwebrtc's renderer thread.
-private final class ScreenVideoFrameSink: NSObject, RTCVideoRenderer, @unchecked Sendable {
+/// WebRTC serializes render calls to each attached renderer; the converter locks its own pool.
+private final class ScreenVideoFrameSink: NSObject, RTCVideoRenderer, Sendable {
     private let receive: @Sendable (CVPixelBuffer) -> Void
     private let pixels = ScreenVideoPixels()
 
