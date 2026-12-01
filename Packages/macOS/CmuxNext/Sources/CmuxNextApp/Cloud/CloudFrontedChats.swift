@@ -6,6 +6,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextFocus
 import enum CmuxNextHomeEngine.AgentPaneHostKind
 import CmuxNextTabs
 import Foundation
@@ -137,18 +138,20 @@ extension CloudFrontedChats {
     /// Opens tool `kind` of chat tab `chat` on its Cloud machine: true once routed there (a refusal says why), nil
     /// for a chat that is not a Cloud machine's or a tool its own pane opens on the machine already. `typing`: text the
     /// terminal types once made (a New Tab page's `!command`).
-    static func openTool(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String?, typing: String? = nil, splitDown: Bool = false, services: AppServices) -> Bool? {
+    static func openTool(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String?, typing: String? = nil, url: URL? = nil,
+                         splitDown: Bool = false, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool? {
         guard let session = services.machines.session(chat.machine) else { return nil }
-        let fronts = services.agentTabs.frontedChats, mac = fronts.mac(showing: chat), context = AppActionContext(services: services)
+        let fronts = services.agentTabs.frontedChats, mac = fronts.mac(showing: chat)
         switch CloudChatToolRoute.resolve(kind == .browser ? .browser : kind == .terminal ? .terminal : .other, onCloud: true, shownOnThisMac: mac != nil) {
         case .asLocal:
             return nil
         case .browserBeside:
-            guard let mac, openBrowser(machine: session.daemon, beside: mac, services: services) else { return nil }
+            guard let mac, openBrowser(machine: session.daemon, beside: mac, url: url, onOpened: onOpened, services: services) else { return nil }
         case .terminalBeside:
             guard let mac, let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { services.registry.refuse(WorkspaceVerbStrings.machineNotConnected); return true }
             let run = { (target: PaneController, dir: SplitDirection?, placed: (@MainActor (SurfaceID) -> Void)?, done: (@MainActor (SurfaceID?) -> Void)?) -> Bool in
-                if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, typing: typing, placed: placed, finished: done) { services.registry.refuse(failure: failure); return false }; return true
+                if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: target.pane, home: target.daemon, cwd: cwd, splitting: dir, typing: typing, placed: placed, finished: done) { services.registry.refuse(failure: failure); return false }
+                onOpened?(); return true
             }
             _ = splitDown ? run(source, .down, nil, nil) : services.linkOpener.open(from: source, besideChat: true, kind: .terminal, opening: .tool, split: { run($0, $1, nil, $2) }) { run($0, nil, $1, nil) }
         }
@@ -171,38 +174,61 @@ extension CloudFrontedChats {
         return (link, daemon, services.agentTabs.frontedChats.mac(showing: chat)?.key ?? chat.key)
     }
 
-    /// A cmux browser beside Mac tab `mac` (showing a Cloud chat in place) whose localhost is `machine`'s, not its remote
-    /// desktop (Open Desktop). As ``ChatMachineSignInTab``, the page is made first (`.noLoopback`) and expected for the
-    /// machine, so the tab is bound before it loads; a machine this Mac's localhost cannot reach gets a plain tab whose
-    /// notice says why. Chromium off is refused. False only when the Mac tab is in no pane.
-    static func openBrowser(machine: DaemonService, beside mac: AgentTabKey, services: AppServices) -> Bool {
+    /// A cmux browser beside Mac tab `mac` (showing a Cloud chat in place) whose localhost is `machine`'s.
+    static func openBrowser(machine: DaemonService, beside mac: AgentTabKey, url: URL? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
         guard let (_, pane) = services.locateTab(mac.key, onMachine: mac.machine), let source = services.paneController(for: pane) else { return false }
+        return openBrowser(machine: machine, in: source, besideChat: true, url: url, onOpened: onOpened, services: services)
+    }
+    static func openBrowser(machine: DaemonService, in source: PaneController, besideChat: Bool, split: SplitDirection? = nil, url: URL? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
         if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
-        let cef = BrowserEngineTag.cef.rawValue, opener = services.linkOpener
-        let route = services.remoteLocalhost.route(daemon: machine, workspace: nil, engine: .cef)
+        let cef = BrowserEngineTag.cef.rawValue, focus: FocusState.Target = url == nil ? .addressBar : .content, route = services.remoteLocalhost.route(daemon: machine, workspace: nil, engine: .cef)
         guard case .machine = route else {
             let notice = RemoteStrings.browserRunsOnThisMac(services.remoteTerminals.sessionName(of: machine), route: route)
-            _ = opener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: .addressBar) { target, placed in
-                target.newBrowserTab(engine: cef, background: placed != nil, notice: notice, placementOwner: placed != nil, then: placed)
-            }
+            _ = placeBrowser(in: source, besideChat: besideChat, split: split, focusing: focus, services: services) { target, placed in target.newBrowserTab(url: url, engine: cef, background: placed != nil, notice: notice, placementOwner: placed != nil) { placed?($0); onOpened?() } }
             return true
         }
-        let profile = source.signInProfile(), localhost = services.remoteLocalhost, cache = services.cache, id = machine.machineID
-        // task-owner: one page made, then one tab asked for beside the chat; ends once the tab is asked for.
-        Task { [weak source] in
-            guard let page = try? await cache.makeCEFTab(BrowserTabConfiguration(profile: profile.engine, navigationGuard: .noLoopback)) else { return }
+        let profile = source.signInProfile(), localhost = services.remoteLocalhost, id = machine.machineID
+        makeBoundPage(for: machine, url: url, profile: profile.engine, services: services) { [weak source] page in
             guard let source else { return page.close() }
-            var handed = false // an open queued behind another beside the chat runs `make` later: only `make` or a refusal closes the page now
-            let opened = opener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: .addressBar) { target, placed in
-                handed = true
-                localhost.expectPage(page, machine: id)
-                let made = target.newBrowserTab(engine: cef, adopting: page, background: placed != nil, profile: profile.wire,
-                                                placementOwner: placed != nil, then: placed)
-                if !made { page.close() }
-                return made
+            var handed = false
+            let opened = placeBrowser(in: source, besideChat: besideChat, split: split, focusing: focus, services: services) { target, placed in
+                handed = true; localhost.expectPage(page, machine: id)
+                let made = target.newBrowserTab(url: url, engine: cef, adopting: page, background: placed != nil, profile: profile.wire, placementOwner: placed != nil) { placed?($0); onOpened?() }
+                if !made { page.close() }; return made
             }
             if !opened, !handed { page.close() }
         }
         return true
+    }
+    static func openWebLinkIfCloud(_ url: URL, from source: PaneController?, background: Bool, revealing: Bool, adopting page: (any BrowserTab)?, prepare: (@MainActor () -> Bool)?, profile: String?, services: AppServices?) -> Bool {
+        guard page == nil, prepare == nil, profile == nil, let source, let services, let cloud = cloudChat(shownBy: source.selectedTab, services: services), let session = services.machines.session(cloud.machine), CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        if let reason = services.cache.browserTabs.cefUnavailableReason() { services.registry.refuse(reason); return true }
+        let signIn = source.signInProfile(), localhost = services.remoteLocalhost, id = session.daemon.machineID
+        makeBoundPage(for: session.daemon, url: url, profile: signIn.engine, services: services) { [weak source] made in
+            guard let source, services.linkOpener.openWeb(url, from: source, background: background, reusesTab: false, revealing: revealing, adopting: made, profile: signIn.wire, prepare: { localhost.expectPage(made, machine: id); return true }) else { return made.close() }
+        }
+        return true
+    }
+    static func handleBoundIntent(_ intent: BrowserTabIntent, openerKey: String, page: any BrowserTab, services: AppServices, place: @escaping @MainActor (URL, BrowserNewTabDisposition, any BrowserTab) -> Void) -> Bool {
+        guard let bound = services.remoteLocalhost.boundMachine(ofTab: openerKey), let cloud = services.machines.session(bound) else { return false }
+        if case .adoptTab(let child, _) = intent { services.remoteLocalhost.expectPage(child, machine: bound); return false }
+        guard case .openURL(let url, let disposition) = intent, CloudChatFocus.routesBrowserScheme(url.scheme) else { return false }
+        makeBoundPage(for: cloud.daemon, url: url, profile: page.profileID, services: services) { child in services.remoteLocalhost.expectPage(child, machine: bound); place(url, disposition, child) }
+        return true
+    }
+    static func inheritBoundTab(child: SurfaceID, openerTabID: String, services: AppServices) {
+        if let childKey = services.locateTab(surface: child)?.id, services.remoteLocalhost.inheritBinding(from: openerTabID, to: childKey) { services.cache.pageInstalls.bump([childKey], installed: false) }
+    }
+    private static func makeBoundPage(for machine: DaemonService, url: URL?, profile: BrowserProfileID, services: AppServices, then: @escaping @MainActor (any BrowserTab) -> Void) {
+        let localhost = services.remoteLocalhost, cache = services.cache
+        // task-owner: one Cloud-bound CEF page built and handed to `then`; ends once handed over.
+        Task { guard let config = await localhost.boundConfiguration(for: machine, url: url, base: BrowserTabConfiguration(profile: profile, navigationGuard: .noLoopback)), let page = try? await cache.makeCEFTab(config) else { return }; then(page) }
+    }
+    private static func placeBrowser(in source: PaneController, besideChat: Bool, split: SplitDirection?, focusing: FocusState.Target, services: AppServices, make: @escaping LinkOpener.Make) -> Bool {
+        if besideChat { return services.linkOpener.open(from: source, besideChat: true, kind: .browser, opening: .tool, focusing: focusing, make) }
+        guard let split else { return make(source, nil) }
+        let handle = source.pane.handle, daemon = source.daemon, edge: PaneEdge = split == .right ? .right : .bottom
+        // task-owner: one split move for the newly opened browser tab; ends when the daemon answers.
+        return make(source) { [weak source] surface in Task { [weak source] in guard let conn = daemon.connection else { return }; _ = try? await conn.moveTabToSplit(surface, pane: handle, edge: edge, keepFocus: false); source?.workspace?.expectFocus(on: surface, target: focusing, generation: nil) } }
     }
 }

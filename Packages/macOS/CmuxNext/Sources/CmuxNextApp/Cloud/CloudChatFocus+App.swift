@@ -1,61 +1,88 @@
 import CmuxNextActions
 import CmuxNextAgentPane
+import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextDaemon
+import CmuxNextDaemonService
+import CmuxNextMacScreen
+import CmuxNextPages
 import CmuxNextTabs
+import Foundation
 
-/// The App side of ``CloudChatFocus`` (cmux#57249): the facts of the tab a pane shows, and the open on the focused Cloud
-/// chat's machine through ``CloudFrontedChats/openTool(_:chat:cwd:typing:services:)``, the chat header's route. Every
-/// person's new terminal or browser that names no other place calls ``openOnCloud(_:pane:invocation:cwd:typing:services:)``
-/// first: New Terminal / New Browser (the pane toolbar's buttons, keys, palette, menu bar), Split Right / Down / Left / Up,
-/// Split Browser Right / Down and the New Tab page's picks.
+/// App adapters for ``CloudChatFocus`` (cmux#57249).
 extension CloudFrontedChats {
-    /// The Cloud chat tab `tab` shows, if any: the chat a Mac tab shows in place, or a Cloud machine's own chat tab.
     static func cloudChat(shownBy tab: TabModel?, byPerson: Bool = true, namesPlace: Bool = false, services: AppServices) -> AgentTabKey? {
         let shown = tab.map { tab -> CloudChatFocus.Shown in
-            let machine = services.machines.daemon(forTab: tab).machineID
-            let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: machine, key: tab.id))
-            return CloudChatFocus.Shown(machine: machine, key: tab.id, fronts: front.map { ($0.machine, $0.key) },
-                                        onCloud: services.machines.session(machine) != nil, isChat: tab.agentSession != nil)
+            let m = services.machines.daemon(forTab: tab).machineID, front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: m, key: tab.id))
+            return CloudChatFocus.Shown(machine: m, key: tab.id, fronts: front.map { ($0.machine, $0.key) }, cloudMachine: tabCloudMachine(tab, services: services), onCloud: services.machines.session(m) != nil, isChat: tab.agentSession != nil)
         }
-        guard case let .cloudChat(machine, key) = CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown) else { return nil }
-        return AgentTabKey(machine: machine, key: key)
+        return resolveTarget(CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown))
     }
-
-    /// The Cloud chat native New Tab page `page` (an app-only tab, in no daemon's tree) was opened from: its palette rows and
-    /// the pane's toolbar while it shows open on that chat's machine, as from the chat.
+    private static func tabCloudMachine(_ tab: TabModel, services: AppServices) -> String? {
+        if tab.kind == .remoteTerminal, let ref = tab.remote, let t = services.machines.daemon(session: ref.sessionID), services.machines.session(t.machineID) != nil { return t.machineID }
+        if tab.kind == .browser, let b = services.remoteLocalhost.boundMachine(ofTab: tab.id), services.machines.session(b) != nil { return b }
+        return nil
+    }
     static func cloudChat(showingPage page: String?, byPerson: Bool = true, namesPlace: Bool = false, services: AppServices) -> AgentTabKey? {
-        guard let page, let origin = services.agentTabs.frontedChats.pageOrigins[page] else { return nil }
-        let shown = CloudChatFocus.Shown(machine: services.machines.local.machineID, key: page, fronts: (origin.machine, origin.key), onCloud: false, isChat: false)
-        guard case let .cloudChat(machine, key) = CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown) else { return nil }
-        return AgentTabKey(machine: machine, key: key)
+        guard let page, let origin = services.agentTabs.frontedChats.pageOrigins[page], page.hasPrefix(LocalPageTab.prefix) || services.agentTabs.isNewTabPage(page) else { return nil }
+        let shown = CloudChatFocus.Shown(machine: services.machines.local.machineID, key: page, fronts: origin.key.isEmpty ? nil : (origin.machine, origin.key), cloudMachine: origin.key.isEmpty ? origin.machine : nil, onCloud: false, isChat: false)
+        return resolveTarget(CloudChatFocus.resolve(byPerson: byPerson, namesPlace: namesPlace, shown: shown))
     }
-
-    /// The tab pane `pane` shows: its strip's selection when a window shows it, else the daemon's.
+    private static func resolveTarget(_ r: CloudChatFocus) -> AgentTabKey? {
+        switch r { case .asBefore: nil; case .cloudChat(let m, let k): AgentTabKey(machine: m, key: k); case .cloudTab(let m): AgentTabKey(machine: m, key: "") }
+    }
     static func shownTab(of pane: PaneModel, services: AppServices) -> TabModel? {
-        if let controller = services.paneController(for: pane) { return controller.selectedTab }
-        return pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil
+        services.paneController(for: pane)?.selectedTab ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : nil)
     }
-
-    /// Opens tool `kind` on the Cloud machine of the chat pane `pane` shows, for a person's open naming no other place:
-    /// true once routed there (or refused, saying why), false to open as before. `cwd`: an explicit folder, else the
-    /// chat's on its machine; `typing`: text a terminal types once made.
-    static func openOnCloud(_ kind: RightColumnPlacement.Kind, pane: PaneModel, invocation: ActionInvocation, namesPlace: Bool = false,
-                            cwd: String? = nil, typing: String? = nil, services: AppServices) -> Bool {
-        // A tab the open names (the chat header's own split) decides, else the tab the pane shows.
+    static func openOnCloud(_ kind: RightColumnPlacement.Kind, pane: PaneModel, invocation: ActionInvocation, namesPlace: Bool = false, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, services: AppServices) -> Bool {
         let named = invocation.target?.kind == .tab ? pane.tabs.first { $0.id == invocation.target?.id } : nil
-        let byPerson = invocation.origin == .user, placed = namesPlace || invocation.besideCaller
-        let page = named == nil ? services.paneController(for: pane)?.stripModel.selectedID?.rawValue : nil
-        guard let chat = cloudChat(shownBy: named ?? shownTab(of: pane, services: services), byPerson: byPerson, namesPlace: placed, services: services)
-            ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
-        return openOnCloud(kind, chat: chat, cwd: cwd, typing: typing, services: services)
+        let byPerson = invocation.origin == .user, placed = namesPlace || (invocation.besideCaller && !(kind == .browser && invocation.besideTakesFocus))
+        let controller = services.paneController(for: pane), page = named == nil ? controller?.stripModel.selectedID?.rawValue : nil
+        guard let target = cloudChat(shownBy: named ?? shownTab(of: pane, services: services), byPerson: byPerson, namesPlace: placed, services: services) ?? cloudChat(showingPage: page, byPerson: byPerson, namesPlace: placed, services: services) else { return false }
+        return openOnCloud(kind, chat: target, in: controller, cwd: cwd, typing: typing, url: url, split: split, services: services)
     }
+    static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, in source: PaneController? = nil, cwd: String? = nil, typing: String? = nil, url: URL? = nil, split: SplitDirection? = nil, onOpened: (@MainActor () -> Void)? = nil, services: AppServices) -> Bool {
+        if kind == .browser, !CloudChatFocus.routesBrowserScheme(url?.scheme) { return false }
+        let folder = cwd ?? (chat.key.isEmpty ? nil : services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon))
+        if let override = services.agentTabs.frontedChats.openToolOverride { let ok = override(kind == .browser, chat, folder, typing) ?? false; if ok { onOpened?() }; return ok }
+        if !chat.key.isEmpty { return openTool(kind, chat: chat, cwd: folder, typing: typing, url: url, splitDown: split == .down, onOpened: onOpened, services: services) ?? false }
+        guard let session = services.machines.session(chat.machine), let source else { return false }
+        if kind == .browser { return openBrowser(machine: session.daemon, in: source, besideChat: false, split: split, url: url, onOpened: onOpened, services: services) }
+        guard kind == .terminal else { return false }
+        if let failure = services.remoteTerminals.openTerminal(on: session.daemon, in: source.pane, home: source.daemon, cwd: folder, splitting: split, typing: typing) { services.registry.refuse(failure: failure) } else { onOpened?() }
+        return true
+    }
+    static func applyBrowserBadge(for tab: TabModel, daemon: DaemonService, workspace: String?, engine: BrowserEngineKind, to item: inout TabItem, services: AppServices) {
+        let resolved = services.cache.existingBrowser(tab.id)?.tab.engineKind ?? engine
+        switch services.remoteLocalhost.tabStripBadge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: resolved, known: (daemon, workspace), isCloudMachine: { services.machines.session($0) != nil }) {
+        case .cloud(let id, let help): item.setCloudChatBadge(name: services.machines.machineName(id)); item.machineBadgeHelp = help
+        case .text(let text, let help): (item.machineBadge, item.machineBadgeHelp, item.machineName) = (text, help, services.machines.tabColorName(daemon.machineID, badge: text))
+        case .none: (item.machineBadge, item.machineBadgeHelp, item.machineName) = (nil, nil, services.machines.tabColorName(daemon.machineID, badge: nil))
+        }
+    }
+    static func browserOmnibarBadge(key: String, url: URL?, services: AppServices) -> (text: String, help: String)? {
+        let fallback = services.daemon(ofBrowserTab: key)
+        if let badge = services.remoteLocalhost.omnibarBadge(for: key, url: url, engine: services.cache.existingBrowser(key)?.tab.engineKind, fallbackMachineID: fallback?.machineID, isCloudMachine: { services.machines.session($0) != nil }) { return badge }
+        guard !MachineBrowserRecord.matches(url), !(services.cache.existingBrowser(key)?.tab is MachineBrowserPageTab), let d = fallback, !d.isLocal, services.machines.session(d.machineID) == nil else { return nil }
+        return (MachineBrowserStrings.thisMac, RemoteStrings.browserRunsOnThisMac(services.machines.machineName(d.machineID) ?? d.machineID))
+    }
+}
 
-    /// Opens tool `kind` on Cloud chat `chat`'s machine; false when its route is the pane's own (a terminal of a chat in
-    /// its machine's workspace already runs there).
-    static func openOnCloud(_ kind: RightColumnPlacement.Kind, chat: AgentTabKey, cwd: String? = nil, typing: String? = nil, services: AppServices) -> Bool {
-        let folder = cwd ?? services.agentTabs.terminalFolder(of: chat.key, machine: chat.machine, on: services.machines.session(chat.machine)?.daemon)
-        if let override = services.agentTabs.frontedChats.openToolOverride { return override(kind == .browser, chat, folder, typing) ?? false }
-        return openTool(kind, chat: chat, cwd: folder, typing: typing, services: services) ?? false
+extension NewTabPage {
+    static func opensOnCloud(_ request: AgentPaneOpenTab, chat: AgentTabKey, in pane: PaneController? = nil, services: AppServices, close: @MainActor () -> Void) -> Bool {
+        guard MacScreenPages.pairingLinkRefusal(for: request.text) == nil, let pick = CloudChatFocus.pick(terminal: request.kind == .terminal, browser: request.kind == .browser, text: request.text, run: request.run, keep: request.keep, picked: request.picked) else { return false }
+        switch pick {
+        case .terminal(let typing): return CloudFrontedChats.openOnCloud(.terminal, chat: chat, in: pane, typing: typing, onOpened: close, services: services)
+        case .browser: return CloudFrontedChats.openOnCloud(.browser, chat: chat, in: pane, url: request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : browserURL(request, services: services), onOpened: close, services: services)
+        }
+    }
+    static func recordCloudOrigin(_ key: String, cloud: AgentTabKey?, services: AppServices) {
+        let fronts = services.agentTabs.frontedChats, openNative = Set(services.pages.keys(of: .nativeNewTab))
+        fronts.pageOrigins = fronts.pageOrigins.filter { openNative.contains($0.key) || services.agentTabs.isNewTabPage($0.key) }; fronts.pageOrigins[key] = cloud
+    }
+    static func submitNativeOnCloud(_ key: String, text: String, kind: AgentPaneTabKind, search: Bool, cwd: String?, in pane: PaneController) -> Bool {
+        guard let cloud = pane.services.agentTabs.frontedChats.pageOrigins[key], let req = NewTabSubmit.nativeRequest(text: text.trimmingCharacters(in: .whitespacesAndNewlines), kind: kind, search: search, cwd: cwd, resolver: pane.services.cache.suggestionEngine.resolver),
+              opensOnCloud(req, chat: cloud, in: pane, services: pane.services, close: closingPage(key, in: pane)) else { return false }
+        pane.services.agentTabs.frontedChats.pageOrigins[key] = nil; return true
     }
 }

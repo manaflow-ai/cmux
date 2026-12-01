@@ -29,16 +29,17 @@ public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
     }
 }
 
-/// Which Cloud chat a person's new terminal or browser belongs to when it names no other place (cmux#57249): the pane
+/// Which Cloud machine a person's new terminal or browser belongs to when it names no other place (cmux#57249): the pane
 /// toolbar's Terminal and Browser, their keys, the palette and menu bar, Split Right / Split Down (Cmd-D, Cmd-Shift-D),
-/// Split Browser and the New Tab page's picks. User, 2026-11-25: "if we click these buttons or are focused on a cloud
-/// chat it should go into the cloud terminal and cloud browser". Every such path asks this one rule, then opens through
-/// ``CloudChatToolRoute`` as the chat header's tools do, so none of them opens on this Mac again.
+/// Split Browser and the New Tab page's picks. Every such path asks this one rule, whether the focused tab is a Cloud
+/// chat, a Cloud machine's remote terminal, or a Cloud-bound browser tab, so none of them silently drops back to this Mac.
 public nonisolated enum CloudChatFocus: Equatable, Sendable {
-    /// Open as before: no Cloud chat is focused, or the open names its own place.
+    /// Open as before: no Cloud tab is focused, or the open names its own place.
     case asBefore
-    /// Open on the Cloud machine of chat tab `key` of machine `machine`.
+    /// Open on the Cloud machine of chat tab `key` of machine `machine` (tools open beside a fronted chat).
     case cloudChat(machine: String, key: String)
+    /// Open on Cloud machine `machine` from another tab of it on this Mac (a remote terminal or Cloud-bound browser).
+    case cloudTab(machine: String)
 
     /// A tab a pane shows, as this rule needs it.
     public struct Shown: Equatable, Sendable {
@@ -46,18 +47,21 @@ public nonisolated enum CloudChatFocus: Equatable, Sendable {
         public var machine: String, key: String
         /// The Cloud chat a Mac tab shows in place (``CloudFrontedChats``), as (machine, tab id).
         public var fronts: (machine: String, key: String)?
+        /// The Cloud machine a Mac tab targets without fronting a chat (a remote terminal or Cloud-bound browser).
+        public var cloudMachine: String?
         /// The tab's machine is a Cloud machine.
         public var onCloud: Bool
         /// The tab is an agent chat.
         public var isChat: Bool
 
-        public init(machine: String, key: String, fronts: (machine: String, key: String)? = nil, onCloud: Bool, isChat: Bool) {
-            (self.machine, self.key, self.fronts, self.onCloud, self.isChat) = (machine, key, fronts, onCloud, isChat)
+        public init(machine: String, key: String, fronts: (machine: String, key: String)? = nil,
+                    cloudMachine: String? = nil, onCloud: Bool, isChat: Bool) {
+            (self.machine, self.key, self.fronts, self.cloudMachine, self.onCloud, self.isChat) = (machine, key, fronts, cloudMachine, onCloud, isChat)
         }
 
         public static func == (a: Self, b: Self) -> Bool {
             a.machine == b.machine && a.key == b.key && a.fronts?.machine == b.fronts?.machine && a.fronts?.key == b.fronts?.key
-                && a.onCloud == b.onCloud && a.isChat == b.isChat
+                && a.cloudMachine == b.cloudMachine && a.onCloud == b.onCloud && a.isChat == b.isChat
         }
     }
 
@@ -67,10 +71,11 @@ public nonisolated enum CloudChatFocus: Equatable, Sendable {
     public static func resolve(byPerson: Bool, namesPlace: Bool, shown: Shown?) -> Self {
         guard byPerson, !namesPlace, let shown else { return .asBefore }
         if let front = shown.fronts { return .cloudChat(machine: front.machine, key: front.key) }
+        if let cloudMachine = shown.cloudMachine { return .cloudTab(machine: cloudMachine) }
         return shown.onCloud && shown.isChat ? .cloudChat(machine: shown.machine, key: shown.key) : .asBefore
     }
 
-    /// What a New Tab page opened from a Cloud chat opens on the chat's machine.
+    /// What a New Tab page opened from a Cloud tab opens on that tab's machine.
     public enum Pick: Equatable, Sendable {
         /// A terminal that types `typing` once made (nil: none).
         case terminal(typing: String?)
@@ -78,10 +83,10 @@ public nonisolated enum CloudChatFocus: Equatable, Sendable {
         case browser
     }
 
-    /// A New Tab page pick from a Cloud chat, nil to pick as before. A Terminal pick runs its one line (`run`) or types
-    /// it; a Browser pick with no address opens a browser on the machine's localhost (one with an address opens here). Only what was typed
-    /// in the page's field (`picked`) and replaces the page (not `keep`): its setup actions (a harness's Sign In, Install,
-    /// Log In, which act on this Mac's harness) and an agent pick are this Mac's.
+    /// A New Tab page pick from a Cloud tab, nil to pick as before. A Terminal pick runs its one line (`run`) or types
+    /// it; a Browser pick (blank, web URL, localhost or search) opens a browser on the machine's localhost, while local
+    /// internal pages (`cmux:`, `chrome:`, `file:`) keep local routing. Only what was typed in the page's field (`picked`)
+    /// and replaces the page (not `keep`): its setup actions (a harness's Sign In, Install, Log In) and agent picks stay local.
     public static func pick(terminal: Bool, browser: Bool, text: String, run: Bool, keep: Bool, picked: Bool) -> Pick? {
         guard picked, !keep else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,6 +94,15 @@ public nonisolated enum CloudChatFocus: Equatable, Sendable {
             guard run else { return .terminal(typing: text.isEmpty ? nil : text) }
             return trimmed.contains(where: \.isNewline) ? nil : .terminal(typing: trimmed.isEmpty ? nil : trimmed + "\n")
         }
-        return browser && trimmed.isEmpty ? .browser : nil
+        guard browser else { return nil }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("cmux:") || lower.hasPrefix("chrome:") || lower.hasPrefix("file:") { return nil }
+        return .browser
+    }
+
+    /// Whether a browser URL with `scheme` (nil for blank) routes to a Cloud machine (never local files or internal pages).
+    public static func routesBrowserScheme(_ scheme: String?) -> Bool {
+        guard let scheme = scheme?.lowercased() else { return true }
+        return scheme == "http" || scheme == "https"
     }
 }

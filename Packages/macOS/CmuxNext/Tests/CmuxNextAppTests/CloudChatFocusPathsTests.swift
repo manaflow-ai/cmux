@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
 @testable import CmuxNextApp
+import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextDaemon
 import CmuxNextTabs
@@ -85,8 +86,8 @@ struct CloudChatFocusPathsTests {
         #expect(f.opened == f.on(.browser))
     }
 
-    /// The New Tab page opened from the chat: its Terminal pick runs or types its text on the machine, its blank Browser
-    /// pick opens the machine's desktop; a pick with an address or an agent pick opens as before.
+    /// The New Tab page opened from the chat: its Terminal pick runs or types its text on the machine, its Browser pick
+    /// (blank, web URL, localhost or search) opens a browser bound to the machine; internal pages and agent picks stay local.
     @Test func theNewTabPagesPicksOpenOnTheChatsMachine() throws {
         let f = try Fixture()
         let chat = AgentTabKey(machine: f.session.machineID, key: "chat-1")
@@ -97,13 +98,46 @@ struct CloudChatFocusPathsTests {
         #expect(pick(.terminal, "ls"))
         #expect(pick(.terminal, "git st", run: false))
         #expect(pick(.browser, ""))
-        #expect(!pick(.browser, "example.com"), "an address opens here: the desktop takes none")
+        #expect(pick(.browser, "example.com"))
+        #expect(!pick(.browser, "cmux://settings"), "internal pages keep local routing")
         #expect(!pick(.agent, "hi"))
         #expect(!pick(.terminal, "claude /login", keep: true), "the page's harness Sign In acts on this Mac's harness")
         #expect(!pick(.terminal, "npm i -g @openai/codex", picked: false), "so do its Install, Log In and Reauthenticate")
         #expect(!pick(.terminal, "echo cmux-vnc://pair?room=r"), "a pairing link is refused, never typed on the machine")
-        #expect(f.opened == f.on(.terminal, typing: "ls\n") + f.on(.terminal, typing: "git st") + f.on(.browser))
-        #expect(closed == 3, "the page closes once its pick opened on the machine")
+        #expect(f.opened == f.on(.terminal, typing: "ls\n") + f.on(.terminal, typing: "git st") + f.on(.browser) + f.on(.browser))
+        #expect(closed == 4, "the page closes once its pick opened on the machine")
+    }
+
+    /// A Cloud browser tab shows only the cloud icon in the tab strip (never the VM's lease text) and no chip in the omnibar;
+    /// opening a browser from a Cloud VM remote terminal or Cloud-bound browser tab targets that same VM.
+    @Test func cloudBrowserTabUsesCloudIconOnlyAndRoutesFromVmTabs() throws {
+        let f = try Fixture()
+        f.session.daemon.store.noteHandshake(DaemonIdentity(capabilities: [DaemonCapability.loopbackForward.rawValue], registryID: "vm-sess-1", generation: "vm-gen"))
+        let browserTab = TabSnapshot(surface: SurfaceID(rawValue: 2), tabResourceID: "br-cloud", kind: .browser,
+                                     url: "http://localhost:9900", browserEngine: "cef")
+        var remoteTerm = TabSnapshot(surface: SurfaceID(rawValue: 3), tabResourceID: "rt-cloud", kind: .remoteTerminal)
+        remoteTerm.remote = RemoteTerminalRef(sessionID: "vm-sess-1", terminalID: TerminalID(rawValue: "00000000000000000000000000000001"), sessionName: "vm")
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [browserTab, remoteTerm])])
+        f.services.machines.local.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: "ws-mac", name: "Mac", screens: [screen])]))
+        let pageMarker = NSObject()
+        f.services.remoteLocalhost.expectPage(pageMarker, machine: f.session.machineID)
+        f.services.remoteLocalhost.adoptPage(pageMarker, key: "br-cloud")
+
+        // Tab strip gets the cloud icon (not the VM lease name) and omnibar gets no chip.
+        let model = try #require(f.services.machines.local.store.tab(id: "br-cloud"))
+        var item = TabItem(id: StripTabID("br-cloud"), title: "Directory listing")
+        CloudFrontedChats.applyBrowserBadge(for: model, daemon: f.services.machines.local, workspace: "ws-mac", engine: .cef, to: &item, services: f.services)
+        #expect(item.machineBadgeIcon == .cloud)
+        #expect(f.services.browserMachineBadge(key: "br-cloud", url: URL(string: "http://localhost:9900")) == nil)
+
+        // Child tabs opened from a Cloud-bound browser inherit the VM binding.
+        #expect(f.services.remoteLocalhost.inheritBinding(from: "br-cloud", to: "br-child"))
+        #expect(f.services.remoteLocalhost.boundMachine(ofTab: "br-child") == f.session.machineID)
+
+        // Both a Cloud-bound browser tab and a Cloud VM remote terminal resolve to that VM.
+        let termModel = try #require(f.services.machines.local.store.tab(id: "rt-cloud"))
+        #expect(CloudFrontedChats.cloudChat(shownBy: model, services: f.services) == AgentTabKey(machine: f.session.machineID, key: ""))
+        #expect(CloudFrontedChats.cloudChat(shownBy: termModel, services: f.services) == AgentTabKey(machine: f.session.machineID, key: ""))
     }
 
     /// A native New Tab page opened from the Cloud chat counts as it: its palette rows' New Terminal and New Browser
