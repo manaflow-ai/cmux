@@ -234,9 +234,11 @@
   background: var(--ds-color-hover);
   transition-duration: 0s;
 }
-.acpmux-bg__row-open.ui-btn,
-.acpmux-bg__fold.ui-btn,
-.acpmux-bg__more.ui-btn {
+/* Under .acpmux-bg so these outrank controls.css's `.ui-button.ui-btn` (`flex: none`, centred), whichever
+   sheet loads last: an open button that will not shrink pushes the row's time and Stop off its edge. */
+.acpmux-bg .acpmux-bg__row-open.ui-btn,
+.acpmux-bg .acpmux-bg__fold.ui-btn,
+.acpmux-bg .acpmux-bg__more.ui-btn {
   appearance: none;
   border: none;
   background: none;
@@ -247,7 +249,7 @@
   text-align: left;
   cursor: default;
 }
-.acpmux-bg__row-open.ui-btn {
+.acpmux-bg .acpmux-bg__row-open.ui-btn {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
@@ -479,8 +481,8 @@
   padding-left: calc(var(--ds-space-2) + var(--ds-icon-14) / 2 - var(--cmux-hairline));
   box-shadow: inset var(--cmux-hairline) 0 0 var(--agent-border);
 }
-.acpmux-bg__fold.ui-btn,
-.acpmux-bg__more.ui-btn {
+.acpmux-bg .acpmux-bg__fold.ui-btn,
+.acpmux-bg .acpmux-bg__more.ui-btn {
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
@@ -495,14 +497,6 @@
 .acpmux-bg__line--fold.ui-btn:hover:not(:disabled) {
   background: var(--ds-color-hover);
   transition-duration: 0s;
-}
-/* Over a picture their ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
-   OVER A PICTURE): the fold's count read 4.42:1 in the muted ink. Scoped at the root's weight so the
-   later kit ghost fill cannot take it back; a hover fill still shows under the backing. */
-:root[data-cmux-see-through]:not([data-reduce-transparency]) .acpmux-bg__fold.ui-btn,
-:root[data-cmux-see-through]:not([data-reduce-transparency]) .acpmux-bg__more.ui-btn {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
 }
 .acpmux-bg__tasks,
 .acpmux-bg__nested {

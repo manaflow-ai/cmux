@@ -79,7 +79,7 @@ import {
 } from "../../services/vms/drivers/cmuxTuiDaemon";
 import { DEVBOX_WORK_HOME, DEVBOX_WORK_USER, devboxWorkUserSetupCommand } from "../../services/vms/workUser";
 import { NPM_CACHE_DIR, NPM_HOST_CACHE_PROFILE, NPM_PREFILL_ATTEMPTS, npmCachePrefillCommand, npmCacheSizeCommand } from "./dep-cache";
-import { graduatedInstallCommand, readGraduated } from "./graduate";
+import { type Graduated, graduatedInstallCommand, readGraduated } from "./graduate";
 import {
   cmuxTuiWebsocketSmokeCommand,
   DEVBOX_INSTANCE_ID_COMMAND,
@@ -1107,7 +1107,31 @@ async function installAgentTools(ctx: Ctx): Promise<void> {
 async function installGraduated(ctx: Ctx): Promise<void> {
   const g = readGraduated();
   if (g.apt.length + g.npm.length === 0) return;
-  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND), 540_000)).trim().split("\n").at(-1);
+  const closure = graduatedClosure(ctx.lock, g);
+  if (Object.keys(closure).length > 0) await installUbuntuDebs(ctx, "graduated-apt", closure, "/tmp/graduated-apt.log");
+  const pinned = graduatedPinnedNames(ctx.lock, g);
+  ctx.result.graduated = (await ctx.L.step(ctx.vm, "graduated", graduatedInstallCommand(g, APT_UPDATE_COMMAND, pinned), 540_000)).trim().split("\n").at(-1);
+}
+
+/**
+ * The locked graduated closure (apt.ubuntu.graduated) to install by content, when it covers a graduated.json name.
+ * The lock keeps it apart from apt.ubuntu.packages; a pin it shares with a baked first-use role is the same version,
+ * which apt leaves as is. A lock without the closure installs nothing here and the graduated step reads the live
+ * index as before.
+ */
+export function graduatedClosure(lock: InputsLock, g: Graduated): Readonly<Record<string, string>> {
+  const closure = lock.apt.ubuntu.graduated ?? {};
+  return g.apt.some((n) => n in closure) ? closure : {};
+}
+
+/**
+ * The graduated.json apt names already on the image before the graduated step: in the locked closure (installed by
+ * content just before) or baked with apt.ubuntu.packages. Only the rest read the live index in that step.
+ */
+export function graduatedPinnedNames(lock: InputsLock, g: Graduated): ReadonlySet<string> {
+  const closure = lock.apt.ubuntu.graduated ?? {};
+  if (!g.apt.some((n) => n in closure)) return new Set();
+  return new Set(g.apt.filter((n) => n in closure || n in lock.apt.ubuntu.packages));
 }
 
 /** The npm cache a first `npm install` finds (dep-cache.ts); the image record's size is read after clean. */
@@ -1266,7 +1290,8 @@ export function acpmuxHarnessChecksDoneCommand(limitSeconds = 180): string {
  */
 /**
  * The exec bound for acpmuxProbesQuietCommand: its wall-time wait plus 300 s for the rest, which at most is a last
- * scan (10 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and a 10 s scan, 110 s), the final scans and slack.
+ * quiet check (21 s), the TERM and KILL waits (2 x 5 turns of a 1 s sleep and two 10 s scans, 210 s), the final
+ * scans and slack.
  */
 export function acpmuxProbesQuietStepMs(limitSeconds = 120): number {
   return (limitSeconds + 300 + 30 + ACPMUX_KEPT_PROBES_SETTLE_S) * 1000;
@@ -1299,14 +1324,19 @@ export function acpmuxProbesQuietCommand(limitSeconds = 120, unattended?: string
       : []),
     `dir=${dir}`,
     `probes() {\n${probes}\n}`,
-    `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && [ -n "$(probes)" ]; do sleep 1; i=$(($(date +%s) - t0)); done`,
+    // Quiet is two empty scans a second apart: the daemon runs its probes one after another, so a single empty
+    // scan can land in the gap between two (roll 46309095889 passed the wait at 13 s, then met the next probe).
+    'quiet() { [ -z "$(probes)" ] && sleep 1 && [ -z "$(probes)" ]; }',
+    `t0=$(date +%s); i=0; while [ "$i" -lt ${limitSeconds} ] && ! quiet; do sleep 1; i=$(($(date +%s) - t0)); done`,
     `if [ "$i" -gt ${limitSeconds} ]; then i=${limitSeconds}; fi`,
     `left="$(probes)"`,
     'if [ -z "$left" ]; then echo "acpmux-probes-quiet after ${i}s"; exit 0; fi',
     `echo "acpmux's model probes still run after ${limitSeconds}s; stopping them:"; printf '%s\\n' "$left"`,
     `stop() { for p in $(probes | sed -n 's/^  probe pid \\([0-9]*\\):.*/\\1/p'); do kill "-$1" "$p" 2>/dev/null || true; done; }`,
-    'stop TERM; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && [ -n "$(probes)" ]; do sleep 1; done',
-    'if [ -n "$(probes)" ]; then stop KILL; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && [ -n "$(probes)" ]; do sleep 1; done; fi',
+    // Each turn signals what is there now, so a probe the daemon starts after the first signal is stopped too
+    // (roll 46309095889: TERM stopped pid 19513, the next probe 19589 started and was never signalled).
+    'stop TERM; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && [ -n "$(probes)" ]; do sleep 1; stop TERM; done',
+    'if [ -n "$(probes)" ]; then stop KILL; t1=$(date +%s); while [ $(( $(date +%s) - t1 )) -lt 5 ] && ! quiet; do stop KILL; sleep 1; done; fi',
     `left="$(probes)"; if [ -n "$left" ]; then echo "acpmux's model probes survived KILL:" >&2; printf '%s\\n' "$left" >&2; exit 1; fi`,
     'echo "acpmux-probes-quiet after ${i}s (stopped the rest)"',
   ].join(" && ");

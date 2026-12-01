@@ -91,12 +91,20 @@ where
     let hung_since = (first.is_err() && serving_holder(current_home)).then_some(dialed);
     // A daemon that holds the home and is not serving yet (a restart or an update mid-dial):
     // wait for it to answer instead of failing or starting a second one (F10).
-    if hung_since.is_none() {
-        if let Some(value) = connect_when_ready(current_home, &connect).await {
-            return Ok(value);
-        }
+    if hung_since.is_none()
+        && let Some(value) = connect_when_ready(current_home, &connect).await
+    {
+        return Ok(value);
     }
     if !autostart {
+        // A managed unit mid-restart (a self-update swap) has no lock holder for a moment: wait
+        // for its next daemon instead of failing in that gap.
+        if hung_since.is_none()
+            && let Some(value) =
+                managed_unit_restart_wait(systemctl, current_home, path, &connect).await
+        {
+            return Ok(value);
+        }
         return Err(anyhow!("no acpmux daemon at {} (run `acpmux daemon`)", path.display()));
     }
     // Starting the managed unit can recreate a removed home, just like a detached start.
