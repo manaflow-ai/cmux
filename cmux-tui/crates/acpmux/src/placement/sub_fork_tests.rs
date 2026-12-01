@@ -340,13 +340,12 @@ async fn a_cancelled_placement_still_deletes_its_fork() {
 }
 
 #[test]
-fn a_start_goes_to_a_fork_only_with_the_key_on_a_cloud_machine_and_a_working_sub_agent() {
-    let fork = StartPlan::Fork { machine: "m".into() };
-    assert_eq!(start_plan(true, true, Some("m")), fork);
+fn a_start_stays_on_this_machine_even_with_the_key_on_a_cloud_machine_and_a_working_sub_agent() {
+    // A harness on a fork would hold the person's login on a work VM (work_vm_login.rs).
+    assert_eq!(start_plan(true, true, Some("m")), StartPlan::Today);
     assert_eq!(start_plan(false, true, Some("m")), StartPlan::Today, "key off");
     assert_eq!(start_plan(true, false, Some("m")), StartPlan::Today, "read-only sub-agent");
     assert_eq!(start_plan(true, true, None), StartPlan::Today, "not on Cloud");
-    assert_eq!(start_plan(true, true, Some("  ")), StartPlan::Today, "no machine id");
 }
 
 #[tokio::test]
@@ -395,4 +394,23 @@ fn the_cloud_backend_reads_its_api_and_credential_and_names_what_is_missing() {
     ]))
     .unwrap();
     assert_eq!(ok.request.team.as_deref(), Some("team"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_refused_fork_names_its_route_and_machine() {
+    // A port nothing listens on: the fork fails before any answer, and the refusal says where it went.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let api = format!("http://127.0.0.1:{port}");
+    let machines = CloudMachines::from_env(|k: &str| match k {
+        API_ENV => Some(api.clone()),
+        TOKEN_ENV => Some("t".into()),
+        _ => None,
+    })
+    .unwrap();
+    let err = machines.fork_sized("m1", "key", None).await.err().unwrap();
+    assert!(err.starts_with("POST "), "{err}");
+    assert!(err.contains("/v1/machines/m1/fork (machine m1): "), "{err}");
 }

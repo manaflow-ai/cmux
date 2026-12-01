@@ -2,6 +2,10 @@
 # scripts/ci/test_execution_registry.py says how the registry is split and read.
 
 [[test]]
+path = "tests/test_ios_app_build_agreement.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_app_package_paths.py"
 lane = "linux-guard"
 
@@ -26,7 +30,19 @@ path = "tests/test_ios_appstore_upload_marker.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_archive_inputs.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_chief_benchmark_route.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_fast_sparse_keeps_test_fixtures.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_fast_verdict_seed.py"
 lane = "linux-guard"
 
 [[test]]
@@ -55,6 +71,10 @@ path = "tests/test_ios_internal_runner.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_internal_wait_handoff.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_internal_yolo.py"
 lane = "linux-guard"
 
@@ -64,6 +84,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_kit_rust_test_sources.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_kit_sim_test_without_building.py"
 lane = "linux-guard"
 
 [[test]]
@@ -89,6 +113,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_live_broker_transport.py"
 
 [[test]]
+path = "tests/test_ios_live_lease_log.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_live_lease_owner.py"
 lane = "linux-guard"
 
@@ -98,6 +126,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ios_placeholder_bounds.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_rust_merge_compile.py"
 lane = "linux-guard"
 
 [[test]]
@@ -122,13 +154,27 @@ path = "tests/test_ios_sim_create.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_sim_linux_effects.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_linux_effects.py"
+
+[[test]]
 path = "tests/test_ios_sim_logic_xctestrun.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_logic_xctestrun.py"
 
 [[test]]
+path = "tests/test_ios_sim_one_build.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ios_sim_warm_dd.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ios_sim_warm_dd.py"
 
 [[test]]
 path = "tests/test_ios_snappy.py"

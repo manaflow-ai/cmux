@@ -76,7 +76,7 @@ mod mac {
             if (*header).magic != MH_MAGIC_64 {
                 return None;
             }
-            let mut command = header.cast::<u8>().add(std::mem::size_of::<libc::mach_header_64>());
+            let mut command = header.cast::<u8>().add(size_of::<libc::mach_header_64>());
             for _ in 0..(*header).ncmds {
                 let cmd = command.cast::<u32>().read_unaligned();
                 let size = command.add(4).cast::<u32>().read_unaligned();

@@ -102,12 +102,18 @@ public final class AppsTierSidebarFeed {
         // task-owner: one list read; a newer read cancels it.
         reading = Task { [weak self] in
             let reply = await forward(Data(#"{"op":"list"}"#.utf8))
+            let laidOut = await Self.layOut(reply, rules)
             guard !Task.isCancelled, let self, isOn else { return }
-            let json = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
-                ?? ["ok": false, "error": ["message": "unreadable reply"]]
-            section = rules.section(json) ?? .empty
+            section = laidOut
             changed()
         }
+    }
+
+    /// The relay's reply parsed and laid out off the main actor (the list's size is the account's, not bounded here).
+    @concurrent nonisolated private static func layOut(_ reply: Data, _ rules: AppsTierRules) async -> AppsTierRules.Section {
+        let json = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any]
+            ?? ["ok": false, "error": ["message": "unreadable reply"]]
+        return rules.section(json) ?? .empty
     }
 
     private func changed() {

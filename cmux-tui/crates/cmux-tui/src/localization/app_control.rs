@@ -92,6 +92,31 @@ pub(crate) struct AppControlMessages {
     pub record: RecordMessages,
     /// `cmux app health` (cli/app/health.rs).
     pub health: HealthMessages,
+    /// `cmux app perf doctor` (cli/app/perf_doctor.rs).
+    pub perf_doctor: PerfDoctorMessages,
+}
+
+/// `cmux app perf doctor`: where the app's frames, CPU and memory go over one window. The JSON keys
+/// and counter names stay English (they are the probes' keys); `{name}` placeholders are filled by
+/// cli/app/perf_doctor.rs.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct PerfDoctorMessages {
+    pub usage: &'static str,
+    pub title: &'static str,
+    pub frames: &'static str,
+    pub input: &'static str,
+    pub stalls: &'static str,
+    pub layout: &'static str,
+    pub top_callers: &'static str,
+    pub processes: &'static str,
+    pub unavailable: &'static str,
+    pub gone: &'static str,
+    /// The probes were on before the run, so it left them on.
+    pub left_on: &'static str,
+    /// `{path}`.
+    pub logged: &'static str,
+    /// `{path}`, `{error}`.
+    pub log_failed: &'static str,
 }
 
 /// `cmux window record` / `cmux pane record`: a clip of the app's own window or pane, from its own
@@ -178,6 +203,16 @@ pub(crate) struct ChatPerfMessages {
     pub long_tasks_unsupported: &'static str,
     pub script: &'static str,
     pub layout_shift: &'static str,
+    /// Layout shifts the page sampled per frame (WebKit has no layout-shift entries): `{count}`, `{frames}`, `{max}` px.
+    pub layout_shift_sampled: &'static str,
+    /// One sampled shift row: `{what}` moved `{count}` times, at most `{max}` px.
+    pub layout_shift_row: &'static str,
+    /// React commits and renders in the window: `{commits}`, `{renders}`, `{mounts}`.
+    pub renders: &'static str,
+    /// One component's re-renders: `{component}`, `{rerenders}`, `{mounts}`.
+    pub render_row: &'static str,
+    /// The page did not count renders (a build from before they were added).
+    pub renders_unsupported: &'static str,
     pub records: &'static str,
     pub record: &'static str,
     pub no_records: &'static str,
@@ -216,6 +251,16 @@ pub(crate) struct LiveMessages {
     pub chromium_no_checkout: &'static str,
     /// `start` refused: the checkout's web ABI is not a target app's. `{tree_abi}`, `{app}`, `{app_abi}`.
     pub abi_mismatch: &'static str,
+    /// `auto`: no session daemon answered. `{error}`.
+    pub auto_no_daemon: &'static str,
+    /// `auto`: the daemon refused `live-auto`. `{error}`.
+    pub auto_refused: &'static str,
+    /// `auto`: one watched checkout. `{worktree}`, `{layers}`, `{saves}`, `{p50}`, `{p95}`.
+    pub auto_watching: &'static str,
+    /// `auto status|stop`: nothing watched.
+    pub auto_not_watching: &'static str,
+    /// `auto stop`: one checkout no longer watched. `{worktree}`.
+    pub auto_stopped: &'static str,
 }
 
 /// `cmux app try`: run another commit's cmux in this app, live or as a whole build. `{name}`
@@ -360,6 +405,24 @@ pub(crate) struct NightlyMessages {
     pub which_not_shipped: &'static str,
     pub feed_unreadable: &'static str,
     pub no_notes: &'static str,
+    pub direct_needs_kept: &'static str,
+    pub direct_no_app: &'static str,
+    pub direct_nothing_kept: &'static str,
+    pub direct_not_kept: &'static str,
+    pub direct_signature: &'static str,
+    pub direct_predates: &'static str,
+    pub direct_store_too_new: &'static str,
+    pub direct_unknown_store: &'static str,
+    pub direct_stores_unknown: &'static str,
+    pub direct_sparkle_waits: &'static str,
+    pub direct_swap_failed: &'static str,
+    pub direct_unreachable: &'static str,
+    pub direct_no_answer: &'static str,
+    pub direct_swapping: &'static str,
+    pub direct_still_running: &'static str,
+    pub direct_replaced: &'static str,
+    pub direct_open_failed: &'static str,
+    pub direct_done: &'static str,
 }
 
 /// The labels of `cmux version`'s text report; the JSON keys stay English.
@@ -452,6 +515,21 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         healthy: "healthy",
         unhealthy: "unhealthy: a check failed",
     },
+    perf_doctor: PerfDoctorMessages {
+        usage: "usage: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --log\nappends the report as one JSON line to ~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file.",
+        title: "perf doctor",
+        frames: "frames",
+        input: "input",
+        stalls: "stalls",
+        layout: "layout work",
+        top_callers: "top callers",
+        processes: "processes",
+        unavailable: "unavailable:",
+        gone: "gone",
+        left_on: "the perf probes were on before this run; left on",
+        logged: "logged to {path}",
+        log_failed: "could not log to {path}: {error}",
+    },
     launch_times: LaunchTimesMessages {
         usage: "usage: cmux app launch-times [--limit <n>] [--file <path>] [--phases]\nThe app's last launches (at most 50), oldest first: build, commit, pre-main ms (process start to main),\nmain ms (main to the first window frame), first window frame ms, Home's first page ms, Home's reveal ms,\nwhether Home showed by its page or its deadline, ms to the window taking keys (Home's message field), ms to\nthe first shell output, whether the launch had no saved snapshot to show, whether the updater pre-warmed the\nbuild, and whether it was the build's first launch. --phases adds a line under each launch with its phases\n(ms since process start, in order, each with its step from the one before). Read from\n~/Library/Application Support/<bundle id>/launch-times.jsonl; the app need not run.",
         no_app: "no cmux app around this CLI: run the CLI bundled in the app, or set CMUX_BUNDLE_ID",
@@ -471,7 +549,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         last_check: "Last check",
     },
     nightly: NightlyMessages {
-        usage: "usage: cmux app versions [--limit N] | use previous|next|latest|<build>\n       cmux nightly list [--limit N] | install previous|next|latest|<build>   (the same commands)\n  versions, list  the recent nightly builds, newest first (* marks the one this Mac runs)\n  use, install    installs that build, older or newer, the way Settings > Updates' Switch does: it downloads\n                  and checks it (a kept build swaps at once), restarts cmux into it with every session, and\n                  keeps the build it leaves, so `use next` comes forward again after `use previous`\n  previous  the newest build below this one;  next  the oldest build above it;  latest  the newest build\n       cmux nightly whats-in [BUILD] | which <PR>   (--json for either)\n  whats-in  the PRs that build carries, merged since the build before it, by area (default: the build this Mac runs)\n  which     the first nightly build that carries the PR (a number, #number or its URL)",
+        usage: "usage: cmux app versions [--limit N] | use previous|next|latest|<build>\n       cmux nightly list [--limit N] | install previous|next|latest|<build>   (the same commands)\n  versions, list  the recent nightly builds, newest first (* marks the one this Mac runs)\n  use, install    installs that build, older or newer, the way Settings > Updates' Switch does: it downloads\n                  and checks it (a kept build swaps at once), restarts cmux into it with every session, and\n                  keeps the build it leaves, so `use next` comes forward again after `use previous`\n  previous  the newest build below this one;  next  the oldest build above it;  latest  the newest build\n       cmux nightly whats-in [BUILD] | which <PR>   (--json for either)\n  whats-in  the PRs that build carries, merged since the build before it, by area (default: the build this Mac runs)\n  which     the first nightly build that carries the PR (a number, #number or its URL)\n       cmux app use previous|<build> --direct   go back to a kept build with no app (when cmux is frozen; also by itself when cmux does not answer)",
         no_builds: "no nightly builds are listed (the feed could not be read)",
         cannot_switch: "this cmux follows no update feed, so it cannot install another build",
         unknown_build: "build {build} is not one of the recent nightly builds; `cmux nightly list` shows them",
@@ -491,6 +569,24 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         which_not_shipped: "PR #{pr} has not shipped in a NIGHTLY yet (the feed lists builds back to {oldest})",
         feed_unreadable: "cannot read the nightly release notes: {error}",
         no_notes: "the feed has no release notes for build {build}; `cmux nightly list` shows the recent builds",
+        direct_needs_kept: "--direct goes back to a kept build only (previous or a build number): next and latest need the app to download them",
+        direct_no_app: "this cmux CLI is not inside a cmux app, so it cannot put another build in place itself",
+        direct_nothing_kept: "no earlier build is kept on this Mac, so going back without the app has nothing to put in place (the app's Go back downloads one once it answers)",
+        direct_not_kept: "build {build} is not kept on this Mac; without the app only kept builds can go in place",
+        direct_signature: "the kept build {kept} is not signed by the same team as this cmux, so it stays out",
+        direct_predates: "the kept build {kept} predates rollback (it cannot say which stores it reads), so it stays out",
+        direct_store_too_new: "the kept build {kept} cannot read the {store} store this cmux has written, so going back would lose it",
+        direct_unknown_store: "the kept build {kept} does not know the {store} store this cmux holds, so going back would lose it",
+        direct_stores_unknown: "could not read which stores this cmux holds (the daemon's `__store-schemas --stored` gave no answer), so nothing was swapped",
+        direct_sparkle_waits: "an update is staged and its installer waits for cmux to quit; quit cmux (Force Quit) so it installs, then go back",
+        direct_swap_failed: "the kept build could not be put in place ({error}); nothing changed",
+        direct_unreachable: "cmux does not answer ({error}); going back with the kept build directly",
+        direct_no_answer: "cmux did not answer in time ({error}): its main thread looks hung; going back with the kept build directly (--direct skips the wait)",
+        direct_swapping: "putting kept build {build} ({version}) in place of {from}, then restarting cmux; sessions stay with the agent daemon",
+        direct_still_running: "cmux did not quit; it opens the kept build at its next launch",
+        direct_replaced: "build {build} was put in place, but the app there now reads {found}: something replaced it (a staged update?)",
+        direct_open_failed: "the kept build is in place but could not be opened; open {app}",
+        direct_done: "cmux is back on build {build} (from {from}); `cmux app use next` comes forward again",
     },
     app_try: TryMessages {
         usage: "usage: cmux app try . [--from APP] [--dry-run]    your working tree in a copy of your NIGHTLY (no dev build)\n       cmux app try . --extract                   keep the code that went in (a branch and a patch)\n       cmux app try . --stop                      quit the copy and delete it\n       cmux app try <PR|branch|sha> [--dry-run] [--app PATH] | channel [--dry-run] | undo [--dry-run] | status\n       cmux app try <share link> [--dry-run]       a build someone shared with `cmux app share`, beside your cmux\n  .       copy your nightly and swap your code in: a fresh clone of APP (default /Applications/cmux NIGHTLY.app)\n          runs beside your cmux, which is not touched, with this checkout's web UI (a dev server: saves show\n          live) and daemon Rust put in. `.` is the checkout around this folder; dir:PATH, ./PATH or /PATH name\n          another. It prints the copy's socket (`cmux --app-socket SOCKET ...` drives it). Swift needs a build,\n          and it says which; dev builds stay available. --dry-run prints the plan only\n  try     runs that commit's cmux in this app the cheapest way there is: live when CI published a live\n          build this app can take (bin/cmux and its companions swapped in, the daemon handed over in\n          seconds, every terminal kept), else the commit's nightly build (or the nearest one that contains\n          it) the way `cmux nightly install` installs it, else the Release app CI published for it (in place of
@@ -601,7 +697,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         opened: "Opened {name} ({commit}, {signed}) beside your cmux, which is not touched.\n  app:     {app}\n  remove:  quit it and move that folder to the Trash",
     },
     live: LiveMessages {
-        usage: "usage: cmux live start [--worktree PATH] [--port N] | stop [--worktree PATH] | status [--worktree PATH]\n       cmux live start --rust [--worktree PATH] [--build-host HOST] [--session NAME | --socket PATH] | stop --rust | status --rust\n       cmux live start --chromium --build-host HOST --src SRC [--out OUT] [--target T] [--app APP] [--gpu] | stop --chromium | status --chromium\n       cmux live start --swift [--fresh] [--worktree PATH] [--tag TAG] | stop --swift [--discard] [--worktree PATH] [--tag TAG]\n  cmux Live: edit cmux while it runs. With no flag it is the web UI (the React pages and chat under\n  webviews/); --rust is the daemon, --chromium the browser engine, --swift the app's Swift.\n  start   runs the checkout's web UI dev server and points the running cmux at it: a saved edit under\n          webviews/ shows in every open page and chat at once, with no build and no relaunch\n  stop    stops it; cmux goes back to the web UI it shipped with\n  status  what cmux loads its web UI from and why, the last Rust swap, and whether Swift live mode is on\n  --rust  the daemon instead: each saved .rs under cmux-tui/ is built (on HOST over ssh, or here) and\n          swapped into the running daemon, keeping every terminal and agent session\n  --chromium  the browser engine: each saved file under .cmux-dev/chromium/ lands at the same path in\n          SRC on HOST, builds incrementally, and only the app's renderer processes restart on the\n          build, so open Chromium pages reload while the app and every session stay up\n  --swift live mode for the app's Swift, in a tagged DEV build: start restarts it into the live code build\n          of its commit (built once, cached) with every session kept, turns Labs > Live Code on, patches your\n          edits in and every save after. When the tag's last live code build can take everything since as\n          patches, start reuses it with no build (--fresh: build HEAD); stop restarts into the optimized build of your edited checkout\n          (--discard: the build from before). The live code build is slower and bigger. Guide: docs/cmux-next/live-code.md\n  PATH is a cmux checkout (default: the one around this folder). Turn it off for good in\n  Settings > General > cmux Live, or `cmux settings set updates.liveWebReload false`. Guide: docs/cmux-next/hot-reload.md",
+        usage: "usage: cmux live start [--worktree PATH] [--port N] | stop [--worktree PATH] | status [--worktree PATH]\n       cmux live start --rust [--worktree PATH] [--build-host HOST] [--session NAME | --socket PATH] | stop --rust | status --rust\n       cmux live start --chromium --build-host HOST --src SRC [--out OUT] [--target T] [--app APP] [--gpu] | stop --chromium | status --chromium\n       cmux live start --swift [--fresh] [--worktree PATH] [--tag TAG] | stop --swift [--discard] [--worktree PATH] [--tag TAG]\n       cmux live auto [start | stop | status] [--worktree PATH]\n  cmux Live: edit cmux while it runs. With no flag it is the web UI (the React pages and chat under\n  webviews/); --rust is the daemon, --chromium the browser engine, --swift the app's Swift.\n  start   runs the checkout's web UI dev server and points the running cmux at it: a saved edit under\n          webviews/ shows in every open page and chat at once, with no build and no relaunch\n  stop    stops it; cmux goes back to the web UI it shipped with\n  status  what cmux loads its web UI from and why, the last Rust swap, and whether Swift live mode is on\n  --rust  the daemon instead: each saved .rs under cmux-tui/ is built (on HOST over ssh, or here) and\n          swapped into the running daemon, keeping every terminal and agent session\n  --chromium  the browser engine: each saved file under .cmux-dev/chromium/ lands at the same path in\n          SRC on HOST, builds incrementally, and only the app's renderer processes restart on the\n          build, so open Chromium pages reload while the app and every session stay up\n  --swift live mode for the app's Swift, in a tagged DEV build: start restarts it into the live code build\n          of its commit (built once, cached) with every session kept, turns Labs > Live Code on, patches your\n          edits in and every save after. When the tag's last live code build can take everything since as\n          patches, start reuses it with no build (--fresh: build HEAD); stop restarts into the optimized build of your edited checkout\n          (--discard: the build from before). The live code build is slower and bigger. Guide: docs/cmux-next/live-code.md\n  auto    the router over all of them: the running cmux watches the checkout and sends each save to the\n          layer that swaps it (web, daemon, acpmux, Swift) or reports that it needs a build, as a\n          swap.done event on subscribe, with no prompt and no focus change\n  PATH is a cmux checkout (default: the one around this folder). Turn it off for good in\n  Settings > General > cmux Live, or `cmux settings set updates.liveWebReload false`. Guide: docs/cmux-next/hot-reload.md",
         no_checkout: "no cmux checkout here: run this inside a clone of manaflow-ai/cmux, or pass --worktree PATH (it needs scripts/cmux-next/web-overlay.sh)",
         started: "cmux now loads its web UI from this checkout. Save a file under webviews/ and watch it change; `cmux live stop` goes back.",
         cannot_run: "could not run the checkout's web-overlay.sh: {error}",
@@ -612,6 +708,11 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         chromium_not_watching: "Chromium live: not watching (`cmux live start --chromium` in a cmux checkout starts it)",
         chromium_no_checkout: "no cmux checkout here: run this inside a clone of manaflow-ai/cmux, or pass --worktree PATH (it needs scripts/cmux-next/chromium-live.py)",
         abi_mismatch: "nothing started or written: this checkout's web UI needs web ABI {tree_abi}, {app} has web ABI {app_abi} (it would refuse it and reload every page); try it in a side copy instead: `cmux app try .`, or use a checkout at web ABI {app_abi}",
+        auto_no_daemon: "cmux live auto needs the running cmux (its session daemon owns the router): {error}",
+        auto_refused: "cmux live auto: {error}",
+        auto_watching: "live auto: {worktree} (live: {layers}), {saves} saves, trigger p50 {p50} ms, p95 {p95} ms",
+        auto_not_watching: "live auto: not watching (`cmux live auto` in a cmux checkout starts it)",
+        auto_stopped: "live auto: stopped watching {worktree}",
     },
     chat_memory: ChatMemoryMessages {
         usage: "usage: cmux app chat memory [--empty-tab <tab>] [--empty-bytes <n>]\n  Reads, now, the memory of each open chat's web content process, the app's and the daemons' own,\n  and each chat's ratio against an empty chat's page. Chats that share one web content process are\n  grouped by it and counted once. The empty chat is --empty-bytes, else the chat in --empty-tab, else\n  a New Tab page that has its process to itself. --json prints the report.",
@@ -637,6 +738,11 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         long_tasks_unsupported: "Long tasks: this page does not report them",
         script: "  {total} ms in {count}: {invoker} {source}",
         layout_shift: "Layout shift: {sum} over {count} shifts",
+        layout_shift_sampled: "Layout shift (sampled): {count} moves of 8 px or more with no input, in {frames} frames, largest {max} px",
+        layout_shift_row: "  {what}: {count}, largest {max} px",
+        renders: "Renders: {commits} commits, {renders} component renders ({mounts} mounts); most re-rendered:",
+        render_row: "  {component}: {rerenders} re-renders, {mounts} mounts",
+        renders_unsupported: "Renders: this chat page does not count them (a build from before they were added)",
         records: "Records, arrival to first painted frame:",
         record: "  {kind}: {count}, p50 {p50} ms, p95 {p95} ms, max {max} ms (applying it: max {apply} ms)",
         no_records: "  no records arrived for this chat",

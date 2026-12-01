@@ -486,14 +486,14 @@ fn a_stream_opened_during_its_connections_disconnect_ends_when_the_writer_closes
     let mux = mux("loopback-open-during-disconnect");
     let (listener, port) = target();
     let (writer, _outbound) = tests::captured_writer();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
     // The disconnect's first half, before the open thread inserts its stream.
-    mux.control_clients.loopback.disconnect(client);
-    assert!(mux.control_clients.loopback.reserve_for_test(client, 1));
+    mux.control_clients().loopback.disconnect(client);
+    assert!(mux.control_clients().loopback.reserve_for_test(client, 1));
     let loopback = classify_target("127.0.0.1").unwrap();
     loopback_forward::open_for_test(&mux, client, 1, port, loopback, &writer);
     let (mut socket, _) = listener.accept().unwrap();
-    assert_eq!(mux.control_clients.loopback.open_streams_for_test(), 1);
+    assert_eq!(mux.control_clients().loopback.open_streams_for_test(), 1);
 
     // Its second half: the connection's writer closes.
     writer.close();
@@ -506,7 +506,7 @@ fn a_stream_opened_during_its_connections_disconnect_ends_when_the_writer_closes
         "the target never saw the stream end after its connection closed: {read:?}"
     );
     assert_eq!(
-        mux.control_clients.loopback.open_streams_for_test(),
+        mux.control_clients().loopback.open_streams_for_test(),
         0,
         "the stream kept its slot after its connection closed"
     );

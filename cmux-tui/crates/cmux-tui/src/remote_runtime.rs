@@ -52,7 +52,6 @@ use cmux_remote::service::{EndpointRole, ServiceMultiplexer};
 use cmux_remote::services::DaemonServices;
 use cmux_remote::session::SessionLimits;
 use cmux_remote::ssh_bootstrap::{BootstrapError, SshBootstrapConfig, SshBootstrapper};
-use cmux_remote::ssh_control::SSH_MASTER_AUTH_TIMEOUT;
 use cmux_remote_protocol::{LanePolicy, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1073,7 +1072,27 @@ fn initial_route_order(
     }
     // The stagger follows the leading route's last connect time when it is the remembered one.
     let lead = first.and(last_good.and_then(LastGoodRoute::connect_time));
-    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late)
+    RouteOrder::raced(first, RouteRace::after(lead)).with_late(late).with_beside(preferred_beside(
+        &options.routes,
+        first,
+        late,
+    ))
+}
+
+/// The route raced beside a remembered fallback (cmuxterm-hq#37116 F1): the candidates' first
+/// route ahead of `first` that is not broken on this network and needs no SSH bootstrap (a
+/// bootstrap is too heavy to start on every launch). It starts with the fallback, so the
+/// launch is no slower; when it answers first it wins and is remembered, and the next launch
+/// leads with it again. Its cost is one dial dropped per launch while the fallback is faster.
+fn preferred_beside(
+    routes: &[ResolvedRouteCandidate],
+    first: Option<usize>,
+    late: u64,
+) -> Option<usize> {
+    (0..first?.min(routes.len()).min(64)).find(|&index| {
+        late & (1 << index) == 0
+            && routes.get(index).is_some_and(|route| route.endpoint.scheme() != "ssh")
+    })
 }
 
 /// `CMUX_REMOTE_ROUTE_RACE=0` dials the routes one at a time again (the A/B for the race's
@@ -1223,6 +1242,10 @@ impl InitialRouteAttempt<(Arc<ClientConnection>, String)> for RuntimeInitialRout
         )
         .await
         .map_err(|error| {
+            // A cancel says nothing about the route: keep its memory, as `connect` does.
+            if error.is::<SshBootstrapInterrupted>() {
+                return InitialRouteAttemptError::Fatal(error);
+            }
             if let Some(memory) = self.last_good {
                 memory.failed(endpoint);
                 memory.leg(endpoint, cmux_braid_path::Outcome::of_text(&format!("{error:#}")));
@@ -1404,6 +1427,19 @@ async fn close_failed_initial_group(group: &Arc<dyn LinkGroup>) {
     let _ = tokio::time::timeout(INITIAL_GROUP_CLOSE_TIMEOUT, group.close()).await;
 }
 
+/// The SSH bootstrap stopped because the client is shutting down: a cancel, not a verdict on
+/// the route, so the route's last-known-good memory survives it.
+#[derive(Debug)]
+pub(crate) struct SshBootstrapInterrupted;
+
+impl fmt::Display for SshBootstrapInterrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("SSH bootstrap interrupted")
+    }
+}
+
+impl std::error::Error for SshBootstrapInterrupted {}
+
 async fn bootstrap_initial_ssh_route(
     endpoint: &Url,
     ssh: &SshProviderConfig,
@@ -1419,7 +1455,7 @@ async fn bootstrap_initial_ssh_route(
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
     let mut config = SshBootstrapConfig::defaults(
         destination,
-        cmux_build_identity::BUILD_IDENTITY,
+        crate::build_identity::identity(),
         crate::distribution::DISTRIBUTION_VERSION,
         crate::distribution::NPM_BOOTSTRAP_VERSION,
     );
@@ -1437,7 +1473,7 @@ async fn bootstrap_initial_ssh_route(
     tokio::select! {
         result = bootstrap.connect() => result?,
         () = wait_for_shutdown_request(shutdown.clone()) => {
-            return Err(anyhow!("SSH bootstrap interrupted"));
+            return Err(SshBootstrapInterrupted.into());
         }
     }
     tokio::select! {
@@ -1455,7 +1491,7 @@ async fn bootstrap_initial_ssh_route(
             result.map_err(|_| BootstrapError::Timeout)??;
             Ok(())
         }
-        () = wait_for_shutdown_request(shutdown) => Err(anyhow!("SSH bootstrap interrupted")),
+        () = wait_for_shutdown_request(shutdown) => Err(SshBootstrapInterrupted.into()),
     }
 }
 
@@ -1728,27 +1764,17 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         )
         .unwrap_or(u32::MAX);
         let ssh_bootstraps = u32::try_from(self.unprepared_ssh_probe_count()).unwrap_or(u32::MAX);
-        // Each SSH route may open its shared connection, which may prompt.
-        let ssh_authentications = if self.options.ssh.connection_share.auth_clock().is_some() {
-            u32::try_from(
-                self.options
-                    .routes
-                    .iter()
-                    .filter(|candidate| {
-                        candidate.endpoint.scheme() == "ssh" && candidate.supports_client_auth(auth)
-                    })
-                    .count(),
-            )
-            .unwrap_or(u32::MAX)
-        } else {
-            0
-        };
-        reconnect_attempt_timeout
-            .saturating_mul(provider_attempts)
-            .saturating_add(
-                self.options.ssh_bootstrap.attempt_timeout.saturating_mul(ssh_bootstraps),
-            )
-            .saturating_add(SSH_MASTER_AUTH_TIMEOUT.saturating_mul(ssh_authentications))
+        reconnect_attempt_timeout.saturating_mul(provider_attempts).saturating_add(
+            self.options.ssh_bootstrap.attempt_timeout.saturating_mul(ssh_bootstraps),
+        )
+    }
+
+    fn resolution_time_excluded(&self) -> Duration {
+        self.options
+            .ssh
+            .connection_share
+            .auth_clock()
+            .map_or(Duration::ZERO, |clock| clock.excluded(std::time::Instant::now()))
     }
 
     /// Every route this client can authenticate on but the link's own. Without the route race
@@ -1766,6 +1792,7 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
     }
 
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
+        self.options.ssh.connection_share.retry_unavailable();
         let attempt = RuntimeReconnectRouteAttempt {
             options: &self.options,
             prepared_ssh: &self.prepared_ssh,
