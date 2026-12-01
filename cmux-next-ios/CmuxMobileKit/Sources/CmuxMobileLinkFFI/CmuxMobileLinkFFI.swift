@@ -2689,6 +2689,32 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
      */
     func wrote(promptId: String) 
     
+    /**
+     * The handoff's post never reached the server: it waits for the link under the hold.
+     */
+    func handoffFailed(promptId: String, nowMs: UInt64) 
+    
+    /**
+     * The held prompts' ids, in tap order.
+     */
+    func held()  -> [String]
+    
+    /**
+     * The Mac's outcome for a held prompt: it ends. None when it is not held here.
+     */
+    func heldSettled(promptId: String, outcome: ChatHeldOutcome)  -> ChatPromptDone?
+    
+    /**
+     * The next prompt to hand to the mailbox (link down, or behind a held one), now held; call
+     * until none.
+     */
+    func nextHandoff(nowMs: UInt64)  -> ChatHandoff?
+    
+    /**
+     * Whether the server's mailbox can carry this chat's text prompts to its Mac. Off by default.
+     */
+    func setMailbox(available: Bool) 
+    
 }
 open class ChatPromptOutbox: ChatPromptOutboxProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -3157,6 +3183,66 @@ open func wrote(promptId: String)  {try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_wrote(
             self.uniffiCloneHandle(),
         FfiConverterString.lower(promptId),$0
+    )
+}
+}
+    
+    /**
+     * The handoff's post never reached the server: it waits for the link under the hold.
+     */
+open func handoffFailed(promptId: String, nowMs: UInt64)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_handoff_failed(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+}
+}
+    
+    /**
+     * The held prompts' ids, in tap order.
+     */
+open func held() -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_held(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The Mac's outcome for a held prompt: it ends. None when it is not held here.
+     */
+open func heldSettled(promptId: String, outcome: ChatHeldOutcome) -> ChatPromptDone?  {
+    return try!  FfiConverterOptionTypeChatPromptDone.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_held_settled(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),
+        FfiConverterTypeChatHeldOutcome_lower(outcome),$0
+    )
+})
+}
+    
+    /**
+     * The next prompt to hand to the mailbox (link down, or behind a held one), now held; call
+     * until none.
+     */
+open func nextHandoff(nowMs: UInt64) -> ChatHandoff?  {
+    return try!  FfiConverterOptionTypeChatHandoff.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_next_handoff(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt64.lower(nowMs),$0
+    )
+})
+}
+    
+    /**
+     * Whether the server's mailbox can carry this chat's text prompts to its Mac. Off by default.
+     */
+open func setMailbox(available: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_set_mailbox(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(available),$0
     )
 }
 }
@@ -11772,6 +11858,73 @@ public func FfiConverterTypeChatAttachment_lower(_ value: ChatAttachment) -> Rus
 
 
 /**
+ * One prompt to seal to the Mac's box key as a `send` item under `prompt_id` and post.
+ */
+public struct ChatHandoff: Equatable, Hashable {
+    public var promptId: String
+    public var text: String
+    /**
+     * It was written over the link before (it may be on the Mac).
+     */
+    public var resend: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(promptId: String, text: String, 
+        /**
+         * It was written over the link before (it may be on the Mac).
+         */resend: Bool) {
+        self.promptId = promptId
+        self.text = text
+        self.resend = resend
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatHandoff: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatHandoff: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatHandoff {
+        return
+            try ChatHandoff(
+                promptId: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                resend: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatHandoff, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.promptId, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.resend, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatHandoff_lift(_ buf: RustBuffer) throws -> ChatHandoff {
+    return try FfiConverterTypeChatHandoff.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatHandoff_lower(_ value: ChatHandoff) -> RustBuffer {
+    return FfiConverterTypeChatHandoff.lower(value)
+}
+
+
+/**
  * A prompt still on its way, as the chat draws its row, with the actions it has: Stop (its
  * text back in the composer to edit and send again) and Delete always, Send now when offered.
  */
@@ -19596,6 +19749,102 @@ public func FfiConverterTypeChatEditStep_lower(_ value: ChatEditStep) -> RustBuf
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * What became of a held prompt, as the app read the Mac's signed outcome.
+ */
+
+public enum ChatHeldOutcome: Equatable, Hashable {
+    
+    /**
+     * The Mac applied it.
+     */
+    case delivered
+    /**
+     * The Mac refused it: nothing ran.
+     */
+    case refused
+    /**
+     * The server let it expire unsettled.
+     */
+    case expired
+    /**
+     * No valid signature, or the server lost it: it may have run.
+     */
+    case unconfirmed
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension ChatHeldOutcome: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatHeldOutcome: FfiConverterRustBuffer {
+    typealias SwiftType = ChatHeldOutcome
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatHeldOutcome {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .delivered
+        
+        case 2: return .refused
+        
+        case 3: return .expired
+        
+        case 4: return .unconfirmed
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ChatHeldOutcome, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .delivered:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .refused:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .expired:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .unconfirmed:
+            writeInt(&buf, Int32(4))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatHeldOutcome_lift(_ buf: RustBuffer) throws -> ChatHeldOutcome {
+    return try FfiConverterTypeChatHeldOutcome.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatHeldOutcome_lower(_ value: ChatHeldOutcome) -> RustBuffer {
+    return FfiConverterTypeChatHeldOutcome.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * How a prompt looks on screen.
  */
 
@@ -19613,6 +19862,10 @@ public enum ChatPromptLook: Equatable, Hashable {
      * Given up.
      */
     case failed
+    /**
+     * Our server holds it, sealed, until the Mac takes it (the mailbox path, `chat_prompt_held`).
+     */
+    case held
 
 
 
@@ -19640,6 +19893,8 @@ public struct FfiConverterTypeChatPromptLook: FfiConverterRustBuffer {
         
         case 3: return .failed
         
+        case 4: return .held
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -19658,6 +19913,10 @@ public struct FfiConverterTypeChatPromptLook: FfiConverterRustBuffer {
         
         case .failed:
             writeInt(&buf, Int32(3))
+        
+        
+        case .held:
+            writeInt(&buf, Int32(4))
         
         }
     }
@@ -25295,6 +25554,30 @@ fileprivate struct FfiConverterOptionTypeRelayHoldRoute: FfiConverterRustBuffer 
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionTypeChatHandoff: FfiConverterRustBuffer {
+    typealias SwiftType = ChatHandoff?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeChatHandoff.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeChatHandoff.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterOptionTypeChatPromptDone: FfiConverterRustBuffer {
     typealias SwiftType = ChatPromptDone?
 
@@ -30410,6 +30693,21 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_wrote() != 15965) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_handoff_failed() != 43720) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_held() != 440) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_held_settled() != 23859) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_next_handoff() != 1264) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_mailbox() != 61279) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_composeroutbox_answer() != 43398) {
