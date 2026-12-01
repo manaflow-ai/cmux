@@ -1501,6 +1501,17 @@ class CloudMachineRolloutStep(unittest.TestCase):
         # The same commit (point-linux adding aarch64) keeps its own share in either ring.
         self.assertEqual(first("customer", 0, inventory, internal_ring=True, commit="d" * 40)[0], 100)
 
+    def test_turning_the_ring_off_lets_the_next_build_reach_every_machine(self):
+        """Rollback: with the variables unset the next build signs no rollout field; it replaces a ringed file at
+        0% customer, and every machine, ours and customers', reads 100%."""
+        self.assert_ok(self.point(self.ring_build(0, 10)))
+        self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64,
+                                             pct=None), run_id="70"))
+        value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
+        self.assertEqual(value["commit"], "d" * 40)
+        self.assertNotIn("rollout", value)
+        self.assertEqual((pointer.rollout_pct(value), pointer.internal_pct(value)), (100, 100))
+
     def test_the_stepper_and_first_share_stay_off_unless_the_variable_is_set(self):
         """Never flipped on here: the scheduled job and both first-share points run only with
         vars.CLOUD_MACHINE_FIRST_PCT set, and the inventory stub writes no file without its URL."""
@@ -1511,6 +1522,10 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=('), 2)
         # The internal ring is off unless both variables are set.
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]]'), 2)
+        # The artifacts fallback point signs the same shares: no Cloud machine publisher skips the ring.
+        artifacts = (workflows / "cmux-tui-artifacts.yml").read_text()
+        self.assertEqual(artifacts.count('rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")'), 1)
+        self.assertEqual(artifacts.count('scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")'), 1)
         out = self.tmp / "inv.json"
         env = {k: v for k, v in os.environ.items() if k != "CLOUD_MACHINE_INVENTORY_URL"}
         r = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-machine-channel-inventory.sh"), self.BUILD,
