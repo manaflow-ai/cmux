@@ -16,9 +16,6 @@ enum DebugTabSwitch {
     private static var intervals: [ObjectIdentifier: (id: OSSignpostID, state: OSSignpostIntervalState)] = [:]
     /// The timestamp of the key whose binding runs now (a synthetic key never becomes `NSApp.currentEvent`).
     private static var input: TimeInterval?
-    /// Panes whose switch went cold (`cold(_:)`): it ends when `showSelected` swaps the new content in
-    /// (`contentShown`), not at the selection's commit, which still draws the old tab (cmux#24569).
-    private static var awaitingContent: Set<ObjectIdentifier> = []
     static var isRecording: Bool { timer.isRecording }
 
     /// Runs `body` with `input` (an `NSEvent.timestamp`) as the start of any switch it begins.
@@ -31,7 +28,6 @@ enum DebugTabSwitch {
 
     static func began(_ owner: AnyObject) {
         let key = ObjectIdentifier(owner)
-        awaitingContent.remove(key) // a newer intent: the earlier cold switch never showed its content
         if signposter.isEnabled {
             if let open = intervals.removeValue(forKey: key) { signposter.endInterval("switch", open.state, "superseded") }
             let id = signposter.makeSignpostID()
@@ -56,33 +52,13 @@ enum DebugTabSwitch {
         if timer.isRecording { timer.setKind(ObjectIdentifier(owner), kind) }
     }
 
-    /// The switch of `owner` shows content that is not alive yet: the old tab stays drawn until `showSelected`
-    /// makes the new one, and the switch is timed to that frame, filed under the kind it then shows with `cold_ms`.
-    static func cold(_ owner: AnyObject) {
-        kind(owner, "cold") // the kind until its content is known (none came: it stays `cold`)
-        if timer.isRecording { awaitingContent.insert(ObjectIdentifier(owner)) }
-    }
-
-    /// `owner`'s selection is applied: a warm switch is shown now; a cold one only marks `held` (its old tab's commit).
-    static func applied(_ owner: AnyObject, in window: NSWindow?) {
-        if awaitingContent.contains(ObjectIdentifier(owner)) { mark(owner, "held"); return }
-        shown(owner, in: window)
-    }
-
-    /// `owner` showed its selected content (`showSelected`): a cold switch it began ends here.
-    static func contentShown(_ owner: AnyObject, in window: NSWindow?) {
-        guard awaitingContent.remove(ObjectIdentifier(owner)) != nil else { return }
-        shown(owner, in: window, extra: ["cold": 1])
-    }
-
-    static func shown(_ owner: AnyObject, in window: NSWindow?, extra: [String: Double] = [:]) {
+    static func shown(_ owner: AnyObject, in window: NSWindow?) {
         if let open = intervals.removeValue(forKey: ObjectIdentifier(owner)) { signposter.endInterval("switch", open.state) }
-        timer.shown(ObjectIdentifier(owner), in: window, extra: extra)
+        timer.shown(ObjectIdentifier(owner), in: window)
     }
 
     /// `owner` (a pane) goes away: a switch it began and never showed ends here.
     static func forget(_ owner: AnyObject) {
-        awaitingContent.remove(ObjectIdentifier(owner))
         if let open = intervals.removeValue(forKey: ObjectIdentifier(owner)) { signposter.endInterval("switch", open.state, "gone") }
     }
 
