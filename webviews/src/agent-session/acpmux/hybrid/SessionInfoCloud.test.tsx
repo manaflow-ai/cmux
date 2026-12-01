@@ -6,7 +6,10 @@ import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
-import { SessionInfoCloudRows } from "./SessionInfoCloud";
+import { MOVES } from "../place/fixtures";
+import { machinePlaceOpen } from "./machinePlace";
+import { keepOfThreshold, thresholdOfKeep } from "./autoCloudThresholdModel";
+import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
 
 function runsOn(pin: HybridPin): HTMLElement {
@@ -96,4 +99,81 @@ test("AutoCloud off (no modes): the machine row and Runs On are as before", () =
   expect(doc.querySelector('[data-menu="MachinePlace"], [data-testid="session-info-machine-place"]')).toBeNull();
   expect(doc.querySelector("[data-machine] [data-machine-kind]")).not.toBeNull();
   expect(doc.querySelector('[data-testid="session-info-runs-on"]')).not.toBeNull();
+});
+
+// Leo, 2026-12-01: "this is not an experiment. dont do off by default"; "cuz this area could also have the move to
+// cloud/local we just have to make sure we have the state".
+function machineArea(extra: Partial<SessionInfoCloudControl>, remote = true) {
+  const html = renderToStaticMarkup(
+    <EnvironmentSection
+      summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+      machineName="Studio Mac"
+      cloud={{
+        view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
+        setPin: () => undefined,
+        modes: ["local", "cloud", "auto"],
+        ...extra,
+      }}
+      {...(remote ? { remoteControl: { on: false, set: () => undefined } } : {})}
+    />,
+  );
+  return new JSDOM(html).window.document;
+}
+
+test("no plan: the choices still show, Local stays open, and one line under the row says what they need with Subscribe", () => {
+  const doc = machineArea({ blocked: { why: "no-plan" } });
+  expect(doc.querySelector('[data-menu="MachinePlace"]')).not.toBeNull();
+  const gate = doc.querySelector<HTMLElement>(".acpmux-machine-place-gate");
+  expect(gate?.dataset.gate).toBe("no-plan");
+  expect(gate?.textContent).toContain(translate("hybrid.gate.no-plan"));
+  expect(gate?.querySelector("button")?.textContent).toBe(translate("cloudStart.plans.subscribe"));
+  expect(machinePlaceOpen("local", { why: "no-plan" })).toBe(true);
+  expect(machinePlaceOpen("cloud", { why: "no-plan" })).toBe(false);
+  expect(machinePlaceOpen("auto", { why: "signed-out" })).toBe(false);
+  expect(machinePlaceOpen("cloud", undefined)).toBe(true);
+});
+
+test("signed out: the line offers Sign In", () => {
+  const gate = machineArea({ blocked: { why: "signed-out" } }).querySelector(".acpmux-machine-place-gate");
+  expect(gate?.querySelector("button")?.textContent).toBe(translate("hybrid.blocked.signed-out"));
+});
+
+test("a failed move shows the plain failure, where the chat still runs, and Retry under the machine row", () => {
+  const doc = machineArea({ move: MOVES.failed, retry: () => undefined, cancel: () => undefined });
+  const move = doc.querySelector<HTMLElement>(".acpmux-machine-place-move");
+  expect(move?.dataset.move).toBe("failed");
+  expect(move?.textContent).toContain(translate("place.move.failed"));
+  expect(move?.querySelector('[data-testid="move-retry"]')).not.toBeNull();
+});
+
+test("a move under way shows its step and Cancel", () => {
+  const move = machineArea({ move: MOVES.moving }).querySelector<HTMLElement>(".acpmux-machine-place-move");
+  expect(move?.dataset.move).toBe("moving");
+  expect(move?.querySelector('[data-testid="move-cancel"]')).not.toBeNull();
+});
+
+test("the machine row's choices alone keep Remote Control's row until the threshold replaces it", () => {
+  const doc = machineArea({});
+  expect(doc.body.textContent).toContain(translate("sessionInfo.environment.remoteControl"));
+});
+
+test("AutoCloud's threshold is the reserve setting seen from the other side, on its four stops", () => {
+  expect(thresholdOfKeep(0.25)).toBe(0.75);
+  expect(thresholdOfKeep(0)).toBe(1);
+  expect(keepOfThreshold(0.5)).toBe(0.5);
+  expect(keepOfThreshold(0.75)).toBe(0.25);
+  // Off a stop, the kept share snaps down as the Rust setting does: more room for agents, never less.
+  expect(thresholdOfKeep(0.6)).toBe(0.5);
+  const html = renderToStaticMarkup(
+    <EnvironmentSection
+      summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+      machineName="Studio Mac"
+      remoteControl={{ on: false, set: () => undefined }}
+      threshold={{ keep: 0.25, reading: 0.81, look: "meter", set: () => undefined }}
+    />,
+  );
+  const doc = new JSDOM(html).window.document;
+  const row = doc.querySelector<HTMLElement>('[data-testid="session-info-autocloud-threshold"]');
+  expect(row?.querySelector(".acpmux-threshold")?.getAttribute("data-over")).toBe("true");
+  expect(doc.body.textContent).not.toContain(translate("sessionInfo.environment.remoteControl"));
 });

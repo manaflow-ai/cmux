@@ -1,0 +1,54 @@
+/* AutoCloud's threshold in Session Info (AutoCloudThreshold.tsx). The reading is the plan usage card's bar
+   (planUsageCard.css, its warning color past the threshold); the stops are the machine row's segmented control. */
+.acpmux-threshold {
+  display: grid;
+  gap: var(--grid-base);
+  min-width: 0;
+}
+.acpmux-threshold[data-disabled] {
+  opacity: 0.5;
+}
+.acpmux-threshold-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--grid-gap);
+  min-width: 0;
+}
+.acpmux-threshold-value {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+  color: var(--agent-muted);
+}
+.acpmux-threshold-range {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--agent-accent);
+}
+/* meter: the reading's bar, the threshold a mark on it, the range over both, unseen, takes the drag. */
+.acpmux-threshold-meter {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: var(--grid-glyph);
+}
+.acpmux-threshold-mark {
+  position: absolute;
+  inset-block: 0;
+  width: var(--grid-half-step);
+  translate: -50% 0;
+  background: var(--agent-text);
+  pointer-events: none;
+}
+.acpmux-threshold-meter .acpmux-threshold-range {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+}
+.acpmux-threshold-now {
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  font-variant-numeric: tabular-nums;
+}
+.acpmux-threshold-now[data-over] {
+  color: var(--agent-warning);
+}

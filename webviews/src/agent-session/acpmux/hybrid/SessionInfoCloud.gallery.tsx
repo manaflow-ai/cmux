@@ -14,6 +14,8 @@ import { CloudToggle } from "./CloudToggle";
 import { clicked, type HybridLook, type HybridView } from "./hybridModel";
 import type { MachinePlaceLook } from "./machinePlace";
 import type { SessionInfoCloudLook } from "./SessionInfoCloud";
+import type { AutoCloudThresholdLook } from "./autoCloudThresholdModel";
+import { MOVES } from "../place/fixtures";
 
 type Props =
   | {
@@ -24,6 +26,15 @@ type Props =
       /// AutoCloud on: the machine row picks the place, in this look.
       machinePlace?: MachinePlaceLook;
       pin?: HybridView["pin"];
+      /// No Keep Running row (no plan's slots): the machine row's choices alone.
+      noKeep?: boolean;
+      /// The plan's gate closed (Rust `priority::control`'s `blocked`).
+      blocked?: "no-plan" | "signed-out";
+      /// The chat's move, as the composer's chip reads it.
+      move?: keyof typeof MOVES;
+      /// AutoCloud's threshold in Remote Control's row, in this look, with agents' use now.
+      threshold?: AutoCloudThresholdLook;
+      reading?: number;
     }
   | { stage: "sidebar"; mark: "cloud" | "dot" | "word"; look: HybridLook };
 
@@ -33,8 +44,20 @@ const VIEWS: Record<"off" | "on" | "waiting", HybridView> = {
   waiting: { lit: false, waiting: true, pin: "auto", at: "local", used: 3, total: 3 },
 };
 
-function Info({ look, state, toggleLook, machinePlace, pin }: Extract<Props, { stage: "info" }>) {
+function Info({
+  look,
+  state,
+  toggleLook,
+  machinePlace,
+  pin,
+  noKeep,
+  blocked,
+  move,
+  threshold,
+  reading,
+}: Extract<Props, { stage: "info" }>) {
   const [view, setView] = useState<HybridView>(pin ? { ...VIEWS[state], pin } : VIEWS[state]);
+  const [keep, setKeep] = useState(0.25);
   return (
     <div className="acpmux-shell" style={{ height: "100%" }}>
       <SessionInfoPanel width={300} placement="overlay">
@@ -51,10 +74,16 @@ function Info({ look, state, toggleLook, machinePlace, pin }: Extract<Props, { s
           onOpenChanges={() => undefined}
           cloud={{
             view,
-            setLit: () => setView(clicked),
+            ...(noKeep ? {} : { setLit: () => setView(clicked) }),
             setPin: (pin) => setView((now) => ({ ...now, pin })),
             ...(machinePlace ? { modes: ["local", "cloud", "auto"] as const } : {}),
+            ...(blocked ? { blocked: { why: blocked } } : {}),
+            ...(move ? { move: MOVES[move], cancel: () => undefined, retry: () => undefined } : {}),
           }}
+          remoteControl={{ on: false, set: () => undefined }}
+          {...(threshold
+            ? { threshold: { keep, look: threshold, ...(reading !== undefined ? { reading } : {}), set: setKeep } }
+            : {})}
           machinePlaceLook={machinePlace}
           cloudLook={look}
           cloudToggleLook={toggleLook}
@@ -118,6 +147,85 @@ export default componentEntry<Props>({
   covers: ["agent-session/acpmux/hybrid/SessionInfoCloud.tsx"],
   load: async () => Stage,
   variants: {
+    // Leo, 2026-12-01: "the remote control row i was thinking about it being the autocloud slider for how many
+    // resources it'd be until auto moving to cloud and back and whatnot". Three looks for the threshold in Remote
+    // Control's row; the setting is the scheduler's `cloud.autoReservePercent` (four stops), seen as a threshold.
+    "threshold-track": {
+      note: "Slider A: a range whose track fills with the agents' use now under the thumb; the threshold's percent at the row's end and 'Agents use 42% now' under it.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "auto",
+        noKeep: true,
+        threshold: "track",
+        reading: 0.42,
+      },
+    },
+    "threshold-meter": {
+      note: "Slider B: a meter of the agents' use with the threshold as a mark you drag; the fill turns amber past the mark, so the person sees why a chat moved.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "auto",
+        noKeep: true,
+        threshold: "meter",
+        reading: 0.81,
+      },
+    },
+    "threshold-stops": {
+      note: "Slider C: the four stops (25%, 50%, 75%, 100%) as a segmented control, the reading as words under it.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "auto",
+        noKeep: true,
+        threshold: "stops",
+        reading: 0.42,
+      },
+    },
+    // Leo, 2026-12-01: "cuz this area could also have the move to cloud/local we just have to make sure we have the state".
+    "machine-moving": {
+      note: "The machine row's choices on, no plan slots: a move to Cloud under way, its step and Cancel, from the composer chip's own state.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "cloud",
+        noKeep: true,
+        move: "moving",
+      },
+    },
+    "machine-move-failed": {
+      note: "A failed move: the plain failure, 'Still running on This Mac', and Retry. The chat stays where it ran.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "cloud",
+        noKeep: true,
+        move: "failed",
+      },
+    },
+    "machine-no-plan": {
+      note: "No plan: the choices show, Cloud and AutoCloud greyed in the menu, one line under the row with Subscribe. Remote Control stays.",
+      props: {
+        stage: "info",
+        look: "where",
+        state: "off",
+        machinePlace: "menu",
+        pin: "local",
+        noKeep: true,
+        blocked: "no-plan",
+      },
+    },
     // Leo, 2026-11-29: "the toggle for moving chats from local to autocloud/forced cloud should be near
     // the top in session info. we can either add some stuff to the local top bit and say you can toggle
     // between autocloud and cloud as well there". AutoCloud on: the machine row is the place control.

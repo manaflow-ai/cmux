@@ -66,6 +66,7 @@ import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
 import { useSessionInfoHiddenSections } from "../../chatDisplay";
 import { useLiveSummary } from "../../liveSummary";
+import { useMachineCard } from "../../useMachineCard";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -340,6 +341,16 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       }),
     [onReconnectMcp],
   );
+  // A Cloud chat's machine card, the composer chip's own (useMachineCard), drawn as native rows (environment.ts).
+  const machineNow = chatMachine(summary, props.machineName, props.peerKinds, props.place);
+  const cardComputer = useMemo(
+    () =>
+      machineNow.kind === "cloud" && machineNow.name
+        ? { id: machineNow.name, label: machineNow.name, kind: "cloud" }
+        : undefined,
+    [machineNow.kind, machineNow.name],
+  );
+  const machineCard = useMachineCard(cardComputer, cardComputer !== undefined);
   const actions = new NativeInfoActions();
   const sections: (NativeInfoSection | undefined)[] = [];
   if (shown) {
@@ -355,6 +366,9 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           grants: props.grants,
           remoteControl: props.remoteControl,
           cloud: props.cloud,
+          ...(machineCard.model
+            ? { machineCard: { model: machineCard.model, ...(machineCard.wake ? { wake: machineCard.wake } : {}) } }
+            : {}),
           cloudRepositoryAvailable: props.cloudRepositoryAvailable,
           onAddCloudRepository: cloud.open,
           onOpenCloudEnvironment: () => openCloudEnvironment({ section: "overview" }),
