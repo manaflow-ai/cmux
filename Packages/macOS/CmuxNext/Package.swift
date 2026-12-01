@@ -1135,7 +1135,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: uiSwiftSettings,
+            // The cmux-home-rules request and reply types cmux-tui/bindings/codegen/swift_ffi/home_rules.json lists,
+            // generated from the Rust crate by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "HomeRulesWireTypesPlugin"),
+            ]
         ),
         // The Cloud Home source over a fake daemon client (no daemon, no app): the server
         // choice's lease, Cloud attachments, and pin and mute of Cloud conversations.
@@ -2634,6 +2639,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .plugin(name: "DaemonWireTypesPlugin", capability: .buildTool()),
         // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out into its work directory.
         .plugin(name: "WindowRulesWireTypesPlugin", capability: .buildTool()),
+        // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out (home_rules.json) into its work directory.
+        .plugin(name: "HomeRulesWireTypesPlugin", capability: .buildTool()),
         // Runs scripts/cmux-next/gen-daemon-capabilities.py --swift-out into its work directory.
         .plugin(name: "DaemonCapabilitiesPlugin", capability: .buildTool()),
         .testTarget(
