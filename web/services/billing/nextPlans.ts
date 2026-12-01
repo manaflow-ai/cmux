@@ -156,9 +156,14 @@ export type NextPlanOffer = {
    * This is what people are shown.
    */
   readonly includedMachineMinutes: number;
-  /** The same allowance at list rates with 2 GiB per vCPU, for code that meters dollars. */
+  /** The same allowance at list rates with 4 GiB per vCPU (the Cloud service's Margin.ts NEXT_PLAN_PRICES), for code that meters dollars. */
   readonly includedUsageUsd: number;
   readonly maxRunningMachines: number;
+  /** vCPUs and memory running at once across the team's machines. */
+  readonly maxRunningAtOnce: { readonly vcpus: number; readonly memoryGib: number };
+  /** Paused storage included each month, GiB-months; past it, `storedGibMonthUsd` per GiB-month. */
+  readonly includedStoredGibMonths: number;
+  readonly storedGibMonthUsd: number;
   /** Machines kept, running plus paused. */
   readonly maxKeptMachines: number;
   readonly maxSnapshots: number;
@@ -168,42 +173,54 @@ export type NextPlanOffer = {
 
 /**
  * The NEXT plans in the order they are offered (contract 2026-11-17; owner
- * decision 2026-11-18: NEXT Plus added, NEXT Pro to 32 running and 32 GiB).
- * Every plan includes 1,500 machine minutes per dollar of its price. The
- * numbers are the Cloud service's own limits; keep the two in step.
+ * decision 2026-11-18: NEXT Plus added; launch plans 2026-11-23: three times
+ * the minutes; the plan table 2026-12-01, Leo: "just modify our pr to have those then i'll raise it to him").
+ * Every plan includes 4,500 machine minutes per dollar of its price (375,
+ * 937.5 and 3,750 awake hours of the 4 vCPU / 16 GB machine). The numbers are
+ * the Cloud service's own limits (its Plan.ts and CLOUD_NEXT_PLAN_PARAMS);
+ * keep the two in step.
  */
 export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
   {
     id: NEXT_PLUS_PLAN_ID,
     priceUsdPerMonth: 20,
-    includedMachineMinutes: 30_000,
-    includedUsageUsd: 37,
+    includedMachineMinutes: 90_000,
+    includedUsageUsd: 154.5,
     maxRunningMachines: 8,
-    maxKeptMachines: 20,
-    maxSnapshots: 20,
+    maxRunningAtOnce: { vcpus: 32, memoryGib: 128 },
+    includedStoredGibMonths: 50,
+    storedGibMonthUsd: 0.05,
+    maxKeptMachines: 32,
+    maxSnapshots: 32,
     largestMachine: { vcpus: 4, memoryGib: 16 },
     maxDiskGib: 64,
   },
   {
     id: NEXT_PRO_PLAN_ID,
     priceUsdPerMonth: 50,
-    includedMachineMinutes: 75_000,
-    includedUsageUsd: 92.5,
+    includedMachineMinutes: 225_000,
+    includedUsageUsd: 386.25,
     maxRunningMachines: 32,
-    maxKeptMachines: 50,
-    maxSnapshots: 50,
+    maxRunningAtOnce: { vcpus: 128, memoryGib: 512 },
+    includedStoredGibMonths: 150,
+    storedGibMonthUsd: 0.05,
+    maxKeptMachines: 100,
+    maxSnapshots: 100,
     largestMachine: { vcpus: 8, memoryGib: 32 },
     maxDiskGib: 128,
   },
   {
     id: NEXT_MAX_PLAN_ID,
     priceUsdPerMonth: 200,
-    includedMachineMinutes: 300_000,
-    includedUsageUsd: 370,
+    includedMachineMinutes: 900_000,
+    includedUsageUsd: 1_545,
     maxRunningMachines: 64,
+    maxRunningAtOnce: { vcpus: 256, memoryGib: 1_024 },
+    includedStoredGibMonths: 600,
+    storedGibMonthUsd: 0.05,
     maxKeptMachines: 300,
     maxSnapshots: 300,
-    largestMachine: { vcpus: 32, memoryGib: 64 },
+    largestMachine: { vcpus: 16, memoryGib: 64 },
     maxDiskGib: 256,
   },
 ];

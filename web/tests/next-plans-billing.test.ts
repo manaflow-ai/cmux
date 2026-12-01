@@ -45,26 +45,44 @@ describe("cmux NEXT subscription plans", () => {
     expect(nextPlanIdForSubscription(subscription({ id: "price_nm" }, "next_plus"), null, env)).toBe("next_max");
   });
 
-  test("NEXT Plus is the lowest plan: $20 with 30,000 machine minutes, 1,500 per dollar like the others", () => {
+  test("NEXT Plus is the lowest plan: $20 with 90,000 machine minutes, 4,500 per dollar like the others", () => {
     expect(NEXT_PLAN_IDS).toEqual(["next_plus", "next_pro", "next_max"]);
     expect(NEXT_PLAN_OFFERS.map((offer) => offer.id)).toEqual([...NEXT_PLAN_IDS]);
     expect(NEXT_PLAN_OFFERS[0]).toEqual({
       id: "next_plus",
       priceUsdPerMonth: 20,
-      includedMachineMinutes: 30_000,
-      includedUsageUsd: 37,
+      includedMachineMinutes: 90_000,
+      includedUsageUsd: 154.5,
       maxRunningMachines: 8,
-      maxKeptMachines: 20,
-      maxSnapshots: 20,
+      maxRunningAtOnce: { vcpus: 32, memoryGib: 128 },
+      includedStoredGibMonths: 50,
+      storedGibMonthUsd: 0.05,
+      maxKeptMachines: 32,
+      maxSnapshots: 32,
       largestMachine: { vcpus: 4, memoryGib: 16 },
       maxDiskGib: 64,
     });
-    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(1_500);
+    for (const offer of NEXT_PLAN_OFFERS) expect(offer.includedMachineMinutes / offer.priceUsdPerMonth).toBe(4_500);
     expect(higherNextPlanId("next_plus", null)).toBe("next_plus");
     expect(higherNextPlanId("next_plus", "next_pro")).toBe("next_pro");
     expect(higherNextPlanId("next_max", "next_plus")).toBe("next_max");
     expect(higherNextPlanId("next_pro", "next_max")).toBe("next_max");
     expect(higherNextPlanId(null, null)).toBeNull();
+  });
+
+  // Leo's plan table (2026-12-01: "just modify our pr to have those then i'll raise it to him"): the plan sheet is its
+  // one source on the web side; the catalog script's descriptions are pinned to it (next-plans-stripe-script.test.ts).
+  test("the plan sheet is Leo's plan table", () => {
+    const row = (o: (typeof NEXT_PLAN_OFFERS)[number]) => [
+      o.id, o.priceUsdPerMonth, o.includedMachineMinutes / 60 / 4, o.maxRunningMachines, o.maxKeptMachines,
+      o.maxSnapshots, `${o.largestMachine.vcpus}/${o.largestMachine.memoryGib}`,
+      `${o.maxRunningAtOnce.vcpus}/${o.maxRunningAtOnce.memoryGib}`, o.includedStoredGibMonths, o.storedGibMonthUsd,
+    ];
+    expect(NEXT_PLAN_OFFERS.map(row)).toEqual([
+      ["next_plus", 20, 375, 8, 32, 32, "4/16", "32/128", 50, 0.05],
+      ["next_pro", 50, 937.5, 32, 100, 100, "8/32", "128/512", 150, 0.05],
+      ["next_max", 200, 3_750, 64, 300, 300, "16/64", "256/1024", 600, 0.05],
+    ]);
   });
 
   test("the price id of NEXT Plus comes only from its variable", () => {
