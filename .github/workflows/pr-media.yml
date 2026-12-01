@@ -65,12 +65,18 @@ jobs:
     # A CI run whose conclusion is skipped skipped every job, the static checks too, so it has no app
     # build and pr_media.py plan would exit with nothing to tour: the job never asks for a runner. From
     # 15:33Z to 18:30Z on 2026-11-21 that was 280 of the 672 CI runs this condition let through.
+    # A CI run of a feat-cmux-next pull request asks for no runner either: that branch has no dogfood/scenarios, so
+    # pr_media.py plan finds no tour at its head and ends "changes no checked-in UI tour surface" every time. Those
+    # were nearly all of Pick tours' 6,016 runs and 6,232 runner-min in the 24 h to 2026-12-01 05Z (16 of the last
+    # 17 merged cmux pull requests were based on feat-cmux-next). A run whose pull_requests list is empty still
+    # plans, as before; a dispatch still runs. Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci
+    # time, period." (tests/test_ci_pr_media.py test_feat_cmux_next_ci_runs_start_no_plan)
     # A CI run a label event started (ci.yml's run-name ends `;trigger=label`; dev-build is never marked, as it
     # adds the dogfood build) re-tests a head an earlier run tested, and the plan of that earlier run already
     # toured it or found nothing to tour (or the pull request was a draft: pr-media-ready.yml dispatches this file
     # when one is marked ready). From 13:02Z to 15:20Z on 2026-11-30, 149 of 467 PR CI completions were such repeats, and each
     # plan held a one-job secret JIT VM for about 2.8 runner-min (851 runner-min over 307 plans, none toured).
-    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && !endsWith(github.event.workflow_run.display_title, ';trigger=label')) }}
+    if: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || vars.CI_QUOTA_HOLD != '1' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.conclusion != 'cancelled' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.pull_requests[0].base.ref != 'feat-cmux-next' && !endsWith(github.event.workflow_run.display_title, ';trigger=label')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: reads the pull request and mostly waits; keeps CI's Linux pool free
     # CI has completed, so its reads return at once: over the 24 h to 09Z 2026-11-29, 6753 green plans took p50 19 s,
     # p95 25 s, max 358 s. The 19 that never ended were a one-job runner that went silent (each at its timeout plus

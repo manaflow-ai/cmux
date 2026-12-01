@@ -74,6 +74,15 @@ jobs:
       issues: write
       # The `merge freeze / merge freeze` commit status (the freeze check below).
       statuses: write
+    # No hour pace in this job (scripts/ci/api_call_log/gh's job-token-pace sleep). The job makes about ten calls,
+    # and each refused one is already a warning or a named wait sized to the job's time left. With the pace on, the
+    # freeze check slept 120 s before its first call while its token still had budget left. Run 46558154067
+    # (2026-12-01 02:15Z) logged `job-token-pace: gh-shim used=3525 allowed=1726 waited=120` with 1,477 calls
+    # remaining. That step took 123 s of the job's 162 s, against a 0.3 min grade, and the pattern repeated in
+    # 3 of 6 sampled graded runs. Risk evidence spent 8,331 runner-min a day over 5,172 runs. Leo, 2026-11-21:
+    # "de facto, im asking for 99% fewer minutes of ci time, period."
+    env:
+      API_CALL_LOG_PACE: "off"
     steps:
       # Every wait below (a refused budget's reset, the freeze check's retry) is sized to the time this job has
       # left, not on its own: a 420 s wait on top of ~3 min of start, mint and first grade ran the job into its
@@ -82,6 +91,7 @@ jobs:
       # job's clock before this step; 60 s covers that set-up. (tests/test_ci_risk_tier_rate_limit_wait.py)
       - name: Note this job's deadline
         timeout-minutes: 1
+        continue-on-error: true
         run: echo "JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))" >> "$GITHUB_ENV"
 
       # The tip of feat-cmux-next (the branch filter makes base.ref that branch), not base.sha: base.sha
@@ -141,6 +151,8 @@ jobs:
       - name: Checkout the classifier at the tip of the pull request's base branch
         if: steps.raw.outputs.ok != 'true'
         timeout-minutes: 3  # a stalled fetch fails the grade with this step named, not a silent 10 min cancel
+        # A failed fallback leaves no classifier; the grade step (continue-on-error) then warns, the check stays green.
+        continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: refs/heads/${{ github.event.pull_request.base.ref }}
@@ -167,6 +179,8 @@ jobs:
       # through toJSON: an expression compares null as 0, so `deletions == null` is true for zero too.
       - name: Fetch the base's recent history
         if: ${{ toJSON(github.event.pull_request.deletions) != '0' }}
+        # A failed fetch (git init, a disk or network error) skips the recent-revert check as a warning, never a red check.
+        continue-on-error: true
         env:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           REPO: ${{ github.repository }}
@@ -513,6 +527,41 @@ jobs:
             exit 1
           fi
           echo "::warning::risk:$TIER has a review verdict to address (the job summary says which). The lander refuses a BLOCK at the head; this check does not."
+
+      # The takeback finding as a comment, not a check (Leo, 2026-11-30: "why do we even have those advisory things as
+      # part of ci anyways"). The check is green whatever it finds, so its ::error:: line above reached nobody: of the
+      # last 200 red runs before cmux#69412, 184 were this finding on 83 pull requests, and at least 20 of those merged
+      # on the flagged head without reading it. One comment per pull request, edited in place on a newer head, and
+      # deleted once a grade finds no takeback (a body line can clear it without a new head). A grade that failed or
+      # went ungraded writes no takes_back, so it leaves the comment as it was.
+      - name: Comment an unowned takeback on the pull request
+        if: ${{ !cancelled() && (steps.grade.outputs.takes_back == 'true' || steps.grade.outputs.takes_back == 'false') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TAKES_BACK: ${{ steps.grade.outputs.takes_back }}
+          TAKES_BACK_FIX: ${{ steps.grade.outputs.takes_back_fix }}
+        run: |
+          marker='<!-- risk-evidence-takeback -->'
+          ids=$(gh api --paginate "repos/$REPO/issues/$NUMBER/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")
+          if [ "$TAKES_BACK" != true ]; then
+            # Every marked comment, in case two runs raced and each posted one.
+            for id in $ids; do gh api -X DELETE "repos/$REPO/issues/comments/$id" >/dev/null; done
+            exit 0
+          fi
+          existing=$(printf '%s\n' "$ids" | tail -n 1)
+          body="$RUNNER_TEMP/takeback-comment.md"
+          printf '%s\n**risk evidence** (a note, not a merge gate): at `%s` this pull request takes back a recent change. %s\n' \
+            "$marker" "$HEAD_SHA" "$TAKES_BACK_FIX" > "$body"
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F "body=@$body" >/dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$NUMBER/comments" -F "body=@$body" >/dev/null
+          fi
 
   person-pass:
     # A person's pull request gets normal CI (Leo, 2026-11-29: "for everybody else, just keep shit normal"): the
