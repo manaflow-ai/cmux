@@ -261,8 +261,8 @@ pub(super) async fn ask_holder(
 /// (this command's start to the ask: daemon connect, peers, hub resolves) and `askMs` (the ask's
 /// round trip through the hub, the holder's `holderMs` and `totalMs` inside it). The 2026-12-01
 /// 06:48Z echo row's return move took 8421 ms against a receipt `totalMs` of 5655, and no step
-/// named the other 2.8 s. Leo: "if they're not making progress or responsive in 10 minutes it de
-/// facto means there's some bullshit".
+/// named the other 2.8 s. Leo (paraphrased): no visible progress in 10 minutes means something is
+/// wrong, so every span of a move gets a name.
 fn note_ask(row: &mut Row, ask_prep: u64, ask: u64) {
     let timings = row.timings.get_or_insert_with(|| json!({}));
     if let Some(out) = timings.as_object_mut() {
