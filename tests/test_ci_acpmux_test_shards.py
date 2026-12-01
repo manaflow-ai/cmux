@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""acpmux's in-crate test modules sit in shards: no new test module or test fn joins without its shard's gate.
+"""acpmux's in-crate test modules sit in shards, and the daemon gate compiles only the shard it runs.
 
 Leo, 2026-11-23: "always be rethinkig why things are the way they are."
 
@@ -13,25 +13,20 @@ shard. This checks that:
   hook, a test keychain, the test allocator) stays #[cfg(test)] in every shard, and each of its test
   functions carries #[cfg(acpmux_tests_<shard>)] so it still runs in one shard only;
 - a module's shard is its top-level module's (hub, server, cli; everything else is rest);
-- build.rs names every shard.
-
-The modules and test fns that predate the gates are listed in tests/acpmux_test_shards_baseline.txt.
-The list only shrinks: a listed module that is gated (or gone) must leave it, and a file's count of
-ungated test fns may not grow. Gating them all (and emptying the list) is cmux#66007's job.
+- scripts/ci/acpmux-test-shards.py places the gate's cmux_next_ tests, and finds none outside it;
+- scripts/ci/cmux-next-daemon-tests.sh sets ACPMUX_TEST_SHARD from it.
 """
 
 from __future__ import annotations
 
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SRC = ROOT / "cmux-tui/crates/acpmux/src"
 SHARDS = {"hub", "server", "cli"}
-BASELINE = ROOT / "tests/acpmux_test_shards_baseline.txt"
-UNGATED = re.compile(r"^cmux-tui/crates/acpmux/src/(\S+):\d+: test module `(\w+)` has no shard gate")
-STRAY = re.compile(r"^cmux-tui/crates/acpmux/src/(\S+):\d+: test fn outside a test module has no shard cfg")
 
 TEST_MOD = re.compile(
     r"^\s*#\[cfg\(([^\n]*)\)\]\n((?:\s*#\[[^\]]*\]\n)*)\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*(?:;|\{)",
@@ -124,73 +119,7 @@ def stray_test_fns(file: pathlib.Path, text: str, want: str, test_spans: list[tu
     return wrong
 
 
-def ratchet(failures: list[str]) -> tuple[list[str], int]:
-    """Drop the failures the baseline lists; add one for each baseline line that no longer fails."""
-    modules: set[tuple[str, str]] = set()
-    strays: dict[str, int] = {}
-    for line in BASELINE.read_text(encoding="utf-8").splitlines():
-        if line.strip() and not line.startswith("#"):
-            path, kind, value = line.split()
-            if kind == "module":
-                modules.add((path, value))
-            else:
-                strays[path] = int(value)
-    kept, seen, fns = [], set(), {}
-    for failure in failures:
-        ungated, stray = UNGATED.match(failure), STRAY.match(failure)
-        if ungated and ungated.groups() in modules:
-            seen.add(ungated.groups())
-        elif stray:
-            fns[stray.group(1)] = fns.get(stray.group(1), 0) + 1
-            if fns[stray.group(1)] > strays.get(stray.group(1), 0):
-                kept.append(failure)
-        else:
-            kept.append(failure)
-    for path, name in sorted(modules - seen):
-        kept.append(f"{path}: test module `{name}` is gated or gone now: take its line out of {BASELINE.relative_to(ROOT)}")
-    for path, count in sorted(strays.items()):
-        if fns.get(path, 0) < count:
-            kept.append(f"{path}: {fns.get(path, 0)} ungated test fns, the baseline says {count}: lower it in {BASELINE.relative_to(ROOT)}")
-    return kept, len(seen)
-
-
-def write_baseline() -> None:
-    """`--write-baseline`: list today's ungated modules and test fns (used once, when the guard lands)."""
-    BASELINE.write_text("", encoding="utf-8")
-    failures = collect()[0]
-    modules = sorted({m.groups() for m in map(UNGATED.match, failures) if m})
-    strays: dict[str, int] = {}
-    for m in filter(None, map(STRAY.match, failures)):
-        strays[m.group(1)] = strays.get(m.group(1), 0) + 1
-    lines = ["# acpmux test modules and test fns from before the shard gates (tests/test_ci_acpmux_test_shards.py).",
-             "# Paths are under cmux-tui/crates/acpmux/src/. Shrink-only: gate one and take its line out; never add a line."]
-    lines += [f"{path} module {name}" for path, name in modules]
-    lines += [f"{path} fns {count}" for path, count in sorted(strays.items())]
-    BASELINE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    print(f"wrote {len(modules)} modules and {sum(strays.values())} test fns in {len(strays)} files")
-
-
 def main() -> int:
-    if sys.argv[1:] == ["--write-baseline"]:
-        write_baseline()
-        return 0
-    failures, gated, seams = collect()
-    failures, listed = ratchet(failures)
-    if gated + listed < 1000:
-        failures.append(f"only {gated + listed} test modules found; the scan no longer reads the crate")
-    build = (ROOT / "cmux-tui/crates/acpmux/build.rs").read_text(encoding="utf-8")
-    for shard in sorted(SHARDS | {"rest"}):
-        if f'"{shard}"' not in build:
-            failures.append(f"build.rs test_shards does not name shard {shard}")
-    for failure in failures:
-        print(f"FAIL: {failure}")
-    if failures:
-        return 1
-    print(f"OK: {gated} acpmux test modules gated by shard, {seams} seams, {listed} on the baseline")
-    return 0
-
-
-def collect() -> tuple[list[str], int, int]:
     failures: list[str] = []
     gated = 0
     seams = 0
@@ -275,7 +204,34 @@ def collect() -> tuple[list[str], int, int]:
         if real not in declared and file.name not in ("lib.rs", "main.rs"):
             continue
         failures.extend(stray_test_fns(file, file.read_text(encoding="utf-8"), want, spans.get(file, [])))
-    return failures, gated, seams
+    if gated < 1000:
+        failures.append(f"only {gated} gated test modules found; the scan no longer reads the crate")
+
+    placed = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/ci/acpmux-test-shards.py"), "cmux_next_"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    if not placed or not set(placed.split(",")) <= SHARDS | {"rest"}:
+        failures.append(f"acpmux-test-shards.py cmux_next_ printed {placed!r}, not a shard list")
+
+    gate = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
+    if "acpmux-test-shards.py cmux_next_" not in gate or "export ACPMUX_TEST_SHARD" not in gate:
+        failures.append("cmux-next-daemon-tests.sh no longer sets ACPMUX_TEST_SHARD from acpmux-test-shards.py")
+
+    build = (ROOT / "cmux-tui/crates/acpmux/build.rs").read_text(encoding="utf-8")
+    for shard in sorted(SHARDS | {"rest"}):
+        if f'"{shard}"' not in build:
+            failures.append(f"build.rs test_shards does not name shard {shard}")
+
+    for failure in failures:
+        print(f"FAIL: {failure}")
+    if failures:
+        return 1
+    print(f"OK: {gated} acpmux test modules gated by shard, {seams} seams; the daemon gate compiles {placed}")
+    return 0
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
