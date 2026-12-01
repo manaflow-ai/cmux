@@ -100,6 +100,23 @@ impl Hub {
         else {
             return false;
         };
+        // A closed row not held here that the closed rows' bound would drop at once
+        // (`peer_closed_bound.rs`): taken, it went to every watcher whole, then went again as a
+        // purge, and the peer's next change of that chat (its cold archive, its time breakdown)
+        // did both again. On a Mac linked to 124 machines that was about 600 rows and 600
+        // purges a minute, 95 KB/s to each watcher, a phone's chat list among them, for chats
+        // no list showed (2026-11-30). Not taken, not announced: the bound keeps the same rows.
+        if change.row.closed()
+            && map.find_mux(&change.peer, &change.mux_id).is_none()
+            && map.closed_past_on_arrival(
+                &change.peer,
+                change.row.updated_ms(),
+                &change.id,
+                crate::hub::peer_closed_bound::CLOSED_KEPT,
+            )
+        {
+            return false;
+        }
         let Some(receipt) = change.receipt.take() else { return false };
         current.purge_tombstones.changed(&change.mux_id);
         let old_id = map.find_mux(&change.peer, &change.mux_id).map(|(key, _)| key.clone());
