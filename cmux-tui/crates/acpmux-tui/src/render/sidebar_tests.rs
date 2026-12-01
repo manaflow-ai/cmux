@@ -34,7 +34,7 @@ struct Frames {
 impl Frames {
     fn new() -> Self {
         let terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 40)).unwrap();
-        Frames { terminal, area: Rect { x: 0, y: 0, width: 40, height: 40 } }
+        Frames { terminal, area: Rect::new(0, 0, 40, 40) }
     }
     /// One sidebar frame: its allocations on this thread.
     fn draw(&mut self, app: &mut App) -> usize {
