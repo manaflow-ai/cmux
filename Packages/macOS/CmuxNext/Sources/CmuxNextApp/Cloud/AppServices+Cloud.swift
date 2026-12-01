@@ -62,9 +62,7 @@ extension AppServices {
         let signedIn = cloud.isSignedIn
         context.remove([.signedIn, .signedOut, .cloudWorkspace])
         context.insert(signedIn ? .signedIn : .signedOut)
-        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil {
-            context.insert(.cloudWorkspace)
-        }
+        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil { context.insert(.cloudWorkspace) }
         #if DEBUG
         // `debug.cloud_machine_fixture`: a capture's Cloud machine header, with no session or sign-in.
         if debugFixtures.holdsCloudWorkspace { context.insert(.cloudWorkspace) }
@@ -89,7 +87,7 @@ extension AppServices {
                     chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } },
                     surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: MobileCloudLinksReader(auth: cloud.auth, identity: cloud.installIdentity,
-                        sessions: { [weak self] in self?.machines.cloud ?? [] },
+                        sessions: { [weak self] in self.map { Array($0.machines.cloud) } ?? [] },
                         machine: { ($0.machineID, $0.machine) }, link: { $0.appLink },
                         current: { [weak self] in self?.machines.session($0.machineID) === $0 },
                         paid: { [weak self] in self?.machines.cloudLimits?.paysForCloud ?? false }).read,
@@ -120,6 +118,7 @@ extension AppServices {
             for await state in ObservationStream({ (cloud.isSignedIn, machines.cloud.count, cloud.auth.user?.id, cloud.auth.teamID, cloud.auth.managedTeamID != nil) }) {
                 guard let self else { return }
                 self.cloudContextDidChange()
+                if state.0, state.2 != nil { cloud.lastSeen.markReadyAtLaunch(for: cloud.account) } // the probe's launch mark (CloudLastSeenMachines.readyMark)
                 self.agentTabs.syncCloudAccountActions(services: self)
                 let user = state.0 ? state.2 : nil
                 // The sign-in acpmux mints GitHub App tokens with (GitHubAppLease) follows the user
@@ -264,7 +263,7 @@ extension AppServices {
         let supportsLogin: @MainActor @Sendable () -> Bool = { daemon.liveIdentity?.supports(capability) == true }
         return SettingsCloudClaudeMachineLink(
             candidate: .init(record: session.machine, status: session.effectiveStatus,
-                             linked: daemon.liveIdentity != nil, supportsLogin: supportsLogin()),
+                             linked: daemon.isLive, supportsLogin: supportsLogin()),
             ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
             endpoint: AgentTabRemoteHost.endpoint(on: daemon), linkHeld: { session.linkHeld() }, supportsLogin: supportsLogin,
             connect: { [weak self] check in

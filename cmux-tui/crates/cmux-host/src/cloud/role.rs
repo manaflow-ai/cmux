@@ -58,6 +58,14 @@ const ACTIVITY_RETRY_MAX_MS: u64 = 5_000;
 /// came up (or was swapped) later stayed `blind_report`, never paused.
 const ACTIVITY_UNSUPPORTED_RETRY_MS: u64 = 30_000;
 
+/// What the Auto mode socket runs when `_acpmux/watchdog_hold` says the VM is about to pause: every Cloud poster's
+/// idle keep-alive closes while the guest still runs, every request in flight fails, and none goes out until the
+/// resume ([`cmux_server::cloud_http::pausing_now`], cmux#68285). It was `network_changed`, which fails only the
+/// requests in flight: the idle pools (carrier ticket asks, reports, the heartbeat sender) stayed open, and the far
+/// end's answer or idle close woke the paused VM (cmuxterm-hq run 46583327754, 1 h round: `lastrcv=4` on this
+/// process's socket to `:443` at the 05:04:39Z wake).
+pub(crate) const PAUSE_HOOK: fn() = cmux_server::cloud_http::pausing_now;
+
 fn log(line: &str) {
     eprintln!("cmux-host: cloud: {line}");
 }
@@ -510,6 +518,8 @@ impl Role for CloudRole {
     fn on_event(&mut self, event: &HostEvent) -> Result<(), RoleError> {
         match event {
             HostEvent::Resumed => {
+                // Before anything asks: the pause's quiet (`cloud_http::pausing`) ends, so the asks below go out.
+                cmux_server::cloud_http::resumed();
                 // First: the carrier ticket thread asks for a fresh ticket while the session host finds its
                 // registration from before the pause dead.
                 if let Some(worker) = &self.worker {
@@ -649,7 +659,10 @@ impl Worker {
         // Before the bind, like the carrier socket: a call made meanwhile is answered `vm.unbound`.
         let auto_sessions = listen(&paths, super::auto_session_server::AUTO_SESSION_SOCKET)
             .and_then(|l| {
-                let hooks = super::auto_session_server::Hooks { now: wall_ms, log };
+                // Before a pause every request in flight fails at once, so none is answered into
+                // the paused VM and wakes it (`auto_session_server.rs`, "A pause").
+                let hooks =
+                    super::auto_session_server::Hooks { now: wall_ms, log, pausing: PAUSE_HOOK };
                 super::auto_session_server::AutoSessions::spawn(
                     l,
                     hooks,
@@ -1224,9 +1237,8 @@ impl Worker {
             }
             Err(e) => log(&format!("vault: {e}")),
         }
-        // The first report carries the updater's block: after an update's restart, its swap.
-        // After a flip's or a rollback's restart, degraded until the restarted session host
-        // answers `identify` (`connect_activity`, `Session::daemon_identified`).
+        // The first report carries the updater's block: after an update's restart, its swap. After a flip's
+        // or a rollback's restart, degraded until the session host answers `identify` (`connect_activity`).
         let restarted = std::mem::take(&mut self.restarted);
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
@@ -1235,6 +1247,7 @@ impl Worker {
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
         let reqs = session.start(self.now());
+        super::wake_sockets::learn_peers(&self.paths, &bound.api_origin);
         self.live = Some(Live { client: CloudClient::new(http, bound, key), session });
         if let Some(bridge) = &self.bootstrap {
             bridge.enrolled();
@@ -1459,23 +1472,7 @@ impl Worker {
     }
 
     /// Sends each request and feeds its answer back until nothing is due.
-    ///
-    /// Once nothing is due the pooled HTTPS connection closes from this side. Left open, it sits
-    /// idle until the Cloud's end times it out, and that close (a FIN, then the resend of an
-    /// unanswered one) reaches a machine the Cloud paused for idle in the meantime and wakes it:
-    /// an untold wake that no person's client sent (census `resume_inbound_soon_untold`; 6 of 50
-    /// sampled woken machines held a 443 socket in close_wait or last_ack). Closing here, right
-    /// after the answer, ends the connection well before the 2 s the Cloud waits after the newest
-    /// reply before it pauses (cmux-platform#2613). The next report dials a fresh connection.
     fn drive(&mut self, mut queue: Vec<OpRequest>) {
-        let sent = !queue.is_empty();
-        self.drive_queue(queue);
-        if sent && let Some(live) = &self.live {
-            live.client.reset_transport();
-        }
-    }
-
-    fn drive_queue(&mut self, mut queue: Vec<OpRequest>) {
         while let Some(req) = queue.pop() {
             let Some(live) = self.live.as_mut() else { return };
             let answer = live.client.op(&req, wall_ms());
@@ -1596,6 +1593,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::github_repos::REQUEST_KEY) {
         return Some(super::github_repos::ReposAsk::from_json(ask).into());
     }
+    if let Some(ask) = msg.get(super::preview::REQUEST_KEY) {
+        return Some(Ask::Preview(super::preview::PreviewAsk::from_json(ask)));
+    }
     if let Some(ask) = msg.get(super::github_status::REQUEST_KEY) {
         return Some(Ask::GithubStatus(super::github_status::check_ask(ask)));
     }
@@ -1607,6 +1607,9 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     }
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
+    }
+    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
+        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
     }
     if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
         let ask = super::machine_request::check_ask(ask);

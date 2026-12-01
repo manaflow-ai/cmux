@@ -61,8 +61,6 @@
 {"file":"agent-session/acpmux/ComposerQueue.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/ComposerQueue.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/composerStates.css","kind":"own-shell","count":3}
-{"file":"agent-session/acpmux/ComposerStatusDot.tsx","kind":"raw-button","count":4}
-{"file":"agent-session/acpmux/ComposerStatusDot.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/computerUse/computerUsePreview.css","kind":"own-shell","count":1}
 {"file":"agent-session/acpmux/computerUse/ComputerUsePreviewCard.tsx","kind":"raw-button","count":4}
 {"file":"agent-session/acpmux/ConnectCard.tsx","kind":"raw-button","count":4}
@@ -280,7 +278,6 @@
 {"file":"agent-session/acpmux/offer/SuggestedTasks.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/acpmux/offer/SuggestedTasks.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/OpenAppCard.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/OverloadNotice.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/PaletteMenu.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/PaletteMenu.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/pane/PaneBody.tsx","kind":"raw-button","count":1}
@@ -382,7 +379,6 @@
 {"file":"agent-session/acpmux/subagents/AgentLine.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/subagents/AgentLine.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/subagents/AgentRunCard.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/subagents/AgentsPill.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/subagents/BackgroundTaskTail.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/subagents/ChildAsk.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/subagents/ChildAsk.tsx","kind":"title-attribute","count":2}
@@ -400,7 +396,7 @@
 {"file":"agent-session/acpmux/subagents/SubagentGroup.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/subagents/SubagentGroup.tsx","kind":"title-attribute","count":3}
 {"file":"agent-session/acpmux/subagents/SubagentReportLine.tsx","kind":"raw-button","count":1}
-{"file":"agent-session/acpmux/subagents/subagents.css","kind":"own-shell","count":6}
+{"file":"agent-session/acpmux/subagents/subagents.css","kind":"own-shell","count":5}
 {"file":"agent-session/acpmux/subagents/SubagentStartedLine.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/subagents/SubagentTray.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/subagents/SubagentTray.tsx","kind":"title-attribute","count":2}

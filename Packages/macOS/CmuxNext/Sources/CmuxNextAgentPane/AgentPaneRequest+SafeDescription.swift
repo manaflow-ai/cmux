@@ -95,6 +95,8 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .cloudRepository: "cloudRepository"
         case .gitHub(let request): request.method
         case .cloudEnvironment: "cloudEnvironment"
+        case .cloudSnapshotList: "cloudSnapshotList"
+        case .cloudFolderEnv: "cloudFolderEnv"
         case .tryAnotherApproach: "tryAnotherApproach"
         case .cloudTurnRewind(let request): request.method
         case .cloudFolderAdd: AgentPaneModel.cloudFolderAddMethod
@@ -123,6 +125,7 @@ extension AgentPaneRequest: CustomStringConvertible, CustomDebugStringConvertibl
         case .asksAnswer: "asksAnswer"
         case .subagentPane: "subagentPane"
         case .subagentShown: "subagentShown"
+        case .subagentBack: "subagentBack"
         case .processTerminal: "processTerminal"
         case .newChatHere: "newChatHere"
         case .checkpointAvailability: "checkpointAvailability"
