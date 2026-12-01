@@ -20,6 +20,7 @@ fn hello() -> Frame {
             visible: false,
             input_scale: 1.0,
             touch: false,
+            incognito: false,
         }],
     }
 }
