@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "على هذا الـMac"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Na ovom Macu"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "På denne Mac"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Auf diesem Mac"
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "En este Mac"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Sur ce Mac"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Su questo Mac"
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "この Mac"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "នៅលើ Mac នេះ"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "이 Mac에서"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "På denne Macen"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Na tym Macu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Neste Mac"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "На этом Mac"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "บน Mac เครื่องนี้"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Bu Mac'te"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "На цьому Mac"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "Trên máy Mac này"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "在这台 Mac 上"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "On This Mac"
+            "state" : "translated",
+            "value" : "在這台 Mac 上"
           }
         }
       }

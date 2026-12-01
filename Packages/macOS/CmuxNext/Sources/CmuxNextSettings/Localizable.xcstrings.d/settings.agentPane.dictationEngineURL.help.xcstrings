@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "مكان خدمة الإملاء. إذا تُرك فارغًا يُستخدم العنوان الافتراضي للمحرك."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Gdje se nalazi servis za diktiranje. Prazno koristi zadanu adresu mehanizma."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Hvor dikteringstjenesten findes. Tom bruger motorens standard."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Wo der Diktierdienst läuft. Leer nutzt den Standard der Engine."
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Dónde está el servicio de dictado. Vacío usa el predeterminado del motor."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "L’adresse du service de dictée. Vide utilise celle par défaut du moteur."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Dove si trova il servizio di dettatura. Vuoto usa quello predefinito del motore."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "音声入力サービスの場所。空欄ならエンジンの既定を使います。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "ទីតាំងសេវានិយាយតាមសំឡេង។ ទុកទទេ ប្រើលំនាំដើមរបស់ម៉ាស៊ីន។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "받아쓰기 서비스의 주소입니다. 비워 두면 엔진 기본값을 사용합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Hvor dikteringstjenesten ligger. Tom bruker motorens standard."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Adres usługi dyktowania. Puste pole oznacza domyślny adres silnika."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Onde fica o serviço de ditado. Vazio usa o padrão do mecanismo."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Где находится сервис диктовки. Пустое поле — адрес движка по умолчанию."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "ที่อยู่ของบริการป้อนด้วยเสียง เว้นว่างไว้จะใช้ค่าเริ่มต้นของเอนจิน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Dikte hizmetinin bulunduğu yer. Boş bırakılırsa motorun varsayılanı kullanılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Де розміщено сервіс диктування. Порожнє поле — типова адреса рушія."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Nơi đặt dịch vụ đọc chính tả. Để trống sẽ dùng mặc định của công cụ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "听写服务所在的位置。留空则使用引擎的默认地址。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Where the dictation service lives. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "聽寫服務所在的位置。留空則使用引擎的預設位址。"
           }
         }
       }

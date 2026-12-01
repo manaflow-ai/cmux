@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "ما يحوّل الكلام إلى نص عندما يكون «الإملاء باستخدام» هو cmux. «على هذا الـMac» لا يحتاج إلى مفتاح ولا يرسل شيئًا. أما الخيارات الأخرى فترسل كل تسجيل إلى الخدمة التي تختارها، بمفتاحك الخاص."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Šta pretvara govor u tekst kada je „Diktiraj putem” postavljeno na cmux. „Na ovom Macu” ne treba ključ i ništa ne šalje. Ostali šalju svaki snimak servisu koji izaberete, s vašim ključem."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Det, der gør tale til tekst, når Dikter med er cmux. På denne Mac kræver ingen nøgle og sender intet. De andre sender hver optagelse til den tjeneste, du vælger, med din egen nøgle."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Wandelt Sprache in Text um, wenn „Diktieren mit“ auf cmux steht. „Auf diesem Mac“ braucht keinen Schlüssel und sendet nichts. Die anderen senden jede Aufnahme mit deinem eigenen Schlüssel an den gewählten Dienst."
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Lo que convierte la voz en texto cuando Dictar con es cmux. En este Mac no necesita clave y no envía nada. Los demás envían cada grabación al servicio que elijas, con tu propia clave."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Ce qui transforme la parole en texte quand Dicter avec est cmux. Sur ce Mac ne demande aucune clé et n’envoie rien. Les autres envoient chaque enregistrement au service choisi, avec votre propre clé."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Ciò che trasforma la voce in testo quando Detta con è cmux. Su questo Mac non richiede chiavi e non invia nulla. Gli altri inviano ogni registrazione al servizio scelto, con la tua chiave."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "「音声入力に使うもの」が cmux のときに音声をテキストに変換するもの。「この Mac」はキー不要で何も送信しません。ほかの選択肢は、録音ごとに選んだサービスへ自分のキーで送信します。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "អ្វីដែលបំប្លែងសំឡេងទៅជាអត្ថបទ នៅពេល «និយាយតាមរយៈ» ជា cmux។ «នៅលើ Mac នេះ» មិនត្រូវការសោ ហើយមិនផ្ញើអ្វីទេ។ ជម្រើសផ្សេងទៀតផ្ញើការថតនីមួយៗទៅសេវាដែលអ្នកជ្រើស ដោយប្រើសោរបស់អ្នក។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "받아쓰기 방식이 cmux일 때 음성을 텍스트로 바꾸는 엔진입니다. 이 Mac에서는 키가 필요 없고 아무것도 보내지 않습니다. 나머지는 각 녹음을 선택한 서비스로 내 키를 사용해 보냅니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Det som gjør tale om til tekst når Dikter med er cmux. På denne Macen trenger ingen nøkkel og sender ingenting. De andre sender hvert opptak til tjenesten du velger, med din egen nøkkel."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "To, co zamienia mowę na tekst, gdy Dyktuj przez ma wartość cmux. Na tym Macu nie wymaga klucza i niczego nie wysyła. Pozostałe wysyłają każde nagranie do wybranej usługi z Twoim kluczem."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "O que transforma fala em texto quando Ditar com é cmux. Neste Mac não precisa de chave e não envia nada. Os outros enviam cada gravação ao serviço escolhido, com sua própria chave."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Что превращает речь в текст, когда в «Диктовать через» выбран cmux. «На этом Mac» не требует ключа и ничего не отправляет. Остальные отправляют каждую запись в выбранный сервис с вашим ключом."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "สิ่งที่แปลงเสียงพูดเป็นข้อความเมื่อ «พูดป้อนด้วย» เป็น cmux «บน Mac เครื่องนี้» ไม่ต้องใช้คีย์และไม่ส่งอะไรออกไป ตัวเลือกอื่นจะส่งแต่ละการบันทึกไปยังบริการที่คุณเลือกด้วยคีย์ของคุณเอง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Dikte aracı cmux olduğunda konuşmayı metne çeviren şey. Bu Mac'te anahtar gerektirmez ve hiçbir şey göndermez. Diğerleri her kaydı seçtiğiniz hizmete kendi anahtarınızla gönderir."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Те, що перетворює мовлення на текст, коли в «Диктувати через» вибрано cmux. «На цьому Mac» не потребує ключа й нічого не надсилає. Інші надсилають кожен запис у вибраний сервіс із вашим ключем."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "Thứ chuyển giọng nói thành văn bản khi Đọc chính tả bằng là cmux. Trên máy Mac này không cần khóa và không gửi gì. Các lựa chọn khác gửi từng bản ghi đến dịch vụ bạn chọn, bằng khóa của riêng bạn."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "当“听写方式”为 cmux 时，负责把语音转成文字。“在这台 Mac 上”无需密钥，也不发送任何内容。其他选项会用你自己的密钥把每段录音发送到你选择的服务。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "What turns speech into text when Dictate With is cmux. On This Mac needs no key and sends nothing. The others send each recording to the service you pick, with your own key."
+            "state" : "translated",
+            "value" : "當「聽寫方式」為 cmux 時，負責把語音轉成文字。「在這台 Mac 上」不需要金鑰，也不會傳送任何內容。其他選項會用你自己的金鑰把每段錄音傳送到你選擇的服務。"
           }
         }
       }

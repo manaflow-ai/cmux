@@ -7,26 +7,26 @@
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "النموذج الذي تستخدمه خدمة الإملاء. إذا تُرك فارغًا يُستخدم النموذج الافتراضي للمحرك."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Model koji koristi servis za diktiranje. Prazno koristi zadani model mehanizma."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Den model, dikteringstjenesten bruger. Tom bruger motorens standard."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Das Modell, das der Diktierdienst verwendet. Leer nutzt den Standard der Engine."
           }
         },
         "en" : {
@@ -37,98 +37,98 @@
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "El modelo que usa el servicio de dictado. Vacío usa el predeterminado del motor."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Le modèle utilisé par le service de dictée. Vide utilise celui par défaut du moteur."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Il modello usato dal servizio di dettatura. Vuoto usa quello predefinito del motore."
           }
         },
         "ja" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "音声入力サービスが使うモデル。空欄ならエンジンの既定を使います。"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "ម៉ូដែលដែលសេវានិយាយតាមសំឡេងប្រើ។ ទុកទទេ ប្រើលំនាំដើមរបស់ម៉ាស៊ីន។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "받아쓰기 서비스가 사용하는 모델입니다. 비워 두면 엔진 기본값을 사용합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Modellen dikteringstjenesten bruker. Tom bruker motorens standard."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Model używany przez usługę dyktowania. Puste pole oznacza domyślny model silnika."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "O modelo que o serviço de ditado usa. Vazio usa o padrão do mecanismo."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Модель, которую использует сервис диктовки. Пустое поле — модель движка по умолчанию."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "โมเดลที่บริการป้อนด้วยเสียงใช้ เว้นว่างไว้จะใช้ค่าเริ่มต้นของเอนจิน"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Dikte hizmetinin kullandığı model. Boş bırakılırsa motorun varsayılanı kullanılır."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Модель, яку використовує сервіс диктування. Порожнє поле — типова модель рушія."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "Mô hình mà dịch vụ đọc chính tả dùng. Để trống sẽ dùng mặc định của công cụ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "听写服务使用的模型。留空则使用引擎的默认模型。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "The model the dictation service uses. Empty uses the engine's default."
+            "state" : "translated",
+            "value" : "聽寫服務使用的模型。留空則使用引擎的預設模型。"
           }
         }
       }
