@@ -1142,11 +1142,13 @@ button.cv-subagent > :last-child {
 /* Open in terminal shows while the open row is hovered or has focus, never at rest (Leo, 2026-11-24). */
 .acpmux-running-tray__tail-foot .acpmux-running-tray__terminal {
   opacity: 0;
+  transition: var(--cmux-hover-reveal-out-transition);
 }
 .acpmux-running-tray__tail:hover .acpmux-running-tray__terminal,
 .acpmux-running-tray__tail:has([data-popup-open]) .acpmux-running-tray__terminal,
 .acpmux-running-tray__tail:is(:has([data-popup-open]), :has(:focus-visible)) .acpmux-running-tray__terminal {
   opacity: 1;
+  transition: var(--cmux-hover-reveal-in-transition);
 }
 .acpmux-running-tray__tail-foot a:hover,
 .acpmux-running-tray__tail-foot a:focus-visible,
@@ -2072,6 +2074,13 @@ button.cv-subagent > :last-child {
   .acpmux-tray-pull[data-drawn] + .acpmux-composer {
     transition: none;
   }
+}
+/* The kept band with nothing running (PaneComposer.tsx, App.tsx `hatBandKept`): its height only, no pill,
+   so the composer's line runs whole under it. */
+.acpmux-tray-pull[data-empty] + .acpmux-composer {
+  --acpmux-tray-pull-control-width: 0px;
+  --acpmux-tray-pull-gap-pad: 0px;
+  --acpmux-tray-pull-gap-digits: 0;
 }
 .acpmux-tray-pull[data-mark] + .acpmux-composer {
   --acpmux-tray-pull-gap-pad: var(--ds-space-1);

@@ -309,6 +309,7 @@
   opacity: 1;
   pointer-events: auto;
   transition: var(--cmux-hover-reveal-in-transition);
+  transition: var(--cmux-hover-reveal-in-transition);
 }
 .acpmux-hat-command__stop:hover {
   color: var(--agent-status-failure);
