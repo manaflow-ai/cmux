@@ -1474,7 +1474,7 @@ fn on_laptop(on: &str, rows: impl FnOnce() -> Result<Vec<Value>, String>) -> Res
 fn a_machine_acpmux_reaches_itself_is_a_chat_target() {
     let unread = || -> Result<Vec<Value>, String> { panic!("read the account's list") };
     assert_eq!(on_laptop("box-agent-lane-3", unread), peer_at("box-agent-lane-3"));
-    assert_eq!(on_laptop("GCP-Agent-Lane-3", unread), peer_at("box-agent-lane-3"));
+    assert_eq!(on_laptop("BOX-Agent-Lane-3", unread), peer_at("box-agent-lane-3"));
     // Signed out, it still starts: nothing about it is the account's.
     let signed_out = || Err("not signed in".to_owned());
     assert_eq!(on_laptop("box-agent-lane-3", signed_out), peer_at("box-agent-lane-3"));

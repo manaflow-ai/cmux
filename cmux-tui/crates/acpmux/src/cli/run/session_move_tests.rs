@@ -294,7 +294,7 @@ fn a_checkout_answer_without_a_plain_top_folder_is_refused() {
 fn local_names_this_machine_only() {
     assert!(names_here("local", "lawbook"));
     assert!(names_here("LawBook", "lawbook"));
-    assert!(!names_here("cmux-lawrence", "lawbook"));
+    assert!(!names_here("host-teammate", "lawbook"));
 }
 
 #[test]

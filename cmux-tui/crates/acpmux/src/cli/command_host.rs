@@ -261,7 +261,7 @@ pub enum PeerCmd {
     /// A Linux machine also gets acpmux-update.timer, which keeps its daemon on
     /// the newest feat-cmux-next build (`machine self-update`).
     Setup {
-        /// ssh target, e.g. cmux-lawrence or user@host
+        /// ssh target, e.g. host-teammate or user@host
         host: String,
         /// Name here (default: the ssh host's first label).
         #[arg(long)]

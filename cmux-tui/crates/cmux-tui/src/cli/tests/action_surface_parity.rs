@@ -91,7 +91,7 @@ fn servers_add_runs_the_add_server_action_with_its_arguments() {
             "copper lantern meadow violet",
             "--chief",
             "--name",
-            "cmux-lawrence",
+            "host-teammate",
         ]),
         app::ActionName::Cli,
     )
@@ -102,7 +102,7 @@ fn servers_add_runs_the_add_server_action_with_its_arguments() {
     assert_eq!(params["cli"], true);
     assert_eq!(
         params["args"],
-        serde_json::json!({ "code": "K0Q5-1M6C", "words": "copper lantern meadow violet", "chief": true, "name": "cmux-lawrence" })
+        serde_json::json!({ "code": "K0Q5-1M6C", "words": "copper lantern meadow violet", "chief": true, "name": "host-teammate" })
     );
 }
 

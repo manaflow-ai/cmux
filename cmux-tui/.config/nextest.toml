@@ -24,7 +24,7 @@ path = "junit.xml"
 
 # Start the slowest tests first (nextest test priorities, 0.9.91+; higher runs
 # first, the default is 0), so none of them starts near the end of a run and
-# holds it open alone. Measured on macOS (aws-m4pro, 3 shards of b7b706a0e064):
+# holds it open alone. Measured on macOS (mac-m4pro, 3 shards of b7b706a0e064):
 # the 300-terminal open_file_limit test took 101 s and started last in its
 # shard, which ended at 147 s while the other shards ended at 96-99 s. The
 # rest of the list took 30-59 s each. A test belongs here when it takes 30 s

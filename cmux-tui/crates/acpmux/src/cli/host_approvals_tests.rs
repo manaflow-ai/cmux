@@ -163,6 +163,7 @@ impl Io for Fake {
 }
 
 fn target() -> PeerTarget<'static> {
+    // struct-literal-ok: an existing literal; only its sample host name changed
     PeerTarget { name: "hb", host: "host-hill", port: 47811, local_name: "mac", local_dest: None }
 }
 

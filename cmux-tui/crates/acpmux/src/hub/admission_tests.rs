@@ -185,7 +185,7 @@ fn registry() -> Value {
             "mac-16": {"lanes": {"max_lanes": 3}},
             "host-bb": {"lanes": {"max_lanes": 6}},
             "host-ace": {"aliases": ["macbook-air"], "lanes": {"max_lanes": 3}},
-            "cmux-lawrence": {},
+            "host-teammate": {},
         },
     })
 }
@@ -234,7 +234,7 @@ fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
             assert_eq!(v.over, over(machine, live, max), "{machine} at {live}: warned");
         }
     }
-    assert_eq!(at("cmux-lawrence", 50).over, None, "no lanes entry: no warning");
+    assert_eq!(at("host-teammate", 50).over, None, "no lanes entry: no warning");
     let cap = over("mac-16", 16, 3).unwrap();
     let message = cap.warning(true, true, Some("placed on host-bb: 31 GB RAM free"), false);
     assert!(

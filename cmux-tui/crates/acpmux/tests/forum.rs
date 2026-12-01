@@ -418,10 +418,10 @@ async fn a_restored_agent_session_is_told_every_rule_again() {
     let r = app.new_session_with(json!({"harness": "noload"})).await;
     app.ok(
         ANNOUNCE,
-        json!({"key": "hosts", "body": "Mailbox is cmux-lawrence.", "account": "leo"}),
+        json!({"key": "hosts", "body": "Mailbox is host-teammate.", "account": "leo"}),
     )
     .await;
-    assert!(app.prompt(&r, "hello").await.contains("Mailbox is cmux-lawrence."));
+    assert!(app.prompt(&r, "hello").await.contains("Mailbox is host-teammate."));
     // The agent exits; it cannot load its session, so a new one gets the transcript.
     app.ok(
         "session/prompt",
@@ -437,7 +437,7 @@ async fn a_restored_agent_session_is_told_every_rule_again() {
     }
     let got = app.prompt(&r, "back").await;
     assert!(got.contains("<restored_transcript"), "{got}");
-    assert!(got.contains("Mailbox is cmux-lawrence."), "{got}");
+    assert!(got.contains("Mailbox is host-teammate."), "{got}");
 }
 
 #[tokio::test]
@@ -591,7 +591,7 @@ async fn a_restored_agent_session_is_told_a_rule_its_transcript_holds_was_retire
     let r = app.new_session_with(json!({"harness": "noload"})).await;
     app.prompt(&r, "warm up").await;
     let u = app
-        .ok(ANNOUNCE, json!({"key": "hosts", "body": "Mailbox is cmux-lawrence.", "urgent": true, "account": "leo"}))
+        .ok(ANNOUNCE, json!({"key": "hosts", "body": "Mailbox is host-teammate.", "urgent": true, "account": "leo"}))
         .await;
     assert_eq!(u["pushed"], json!([r.as_str()]), "{u}");
     app.prompt(&r, "seen").await;
@@ -609,7 +609,7 @@ async fn a_restored_agent_session_is_told_a_rule_its_transcript_holds_was_retire
     // Retired while no agent runs: the restored transcript still holds the rule.
     app.ok(ANNOUNCE, json!({"key": "hosts", "retire": true, "account": "leo"})).await;
     let got = app.prompt(&r, "back").await;
-    assert!(got.contains("<restored_transcript") && got.contains("Mailbox is cmux-lawrence."));
+    assert!(got.contains("<restored_transcript") && got.contains("Mailbox is host-teammate."));
     assert!(got.contains("[hosts] retired by leo"), "{got}");
 }
 
