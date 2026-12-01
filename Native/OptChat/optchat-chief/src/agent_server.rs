@@ -217,7 +217,7 @@ fn mint_ws_ticket(endpoint: &AgentServerEndpoint, access_token: &str) -> Result<
 
 fn build_ws_connect_url(endpoint: &AgentServerEndpoint, ticket: &str) -> String {
     if let Ok(mut parsed) = url::Url::parse(&endpoint.ws_url) {
-        let trimmed_path = parsed.path().trim_end_matches('/');
+        let trimmed_path = parsed.path().trim_end_matches('/').to_owned();
         if !trimmed_path.ends_with("/ws") {
             let next_path = if trimmed_path.is_empty() {
                 "/ws".to_owned()
@@ -226,7 +226,7 @@ fn build_ws_connect_url(endpoint: &AgentServerEndpoint, ticket: &str) -> String 
             };
             parsed.set_path(&next_path);
         } else if parsed.path() != trimmed_path {
-            parsed.set_path(trimmed_path);
+            parsed.set_path(&trimmed_path);
         }
         parsed
             .query_pairs_mut()
@@ -1882,5 +1882,105 @@ mod tests {
             build_ws_connect_url(&ep, "t+1"),
             "ws://127.0.0.1:7777/ws?orchestrationProtocol=2&wsTicket=t%2B1"
         );
+        let ep_with_query = AgentServerEndpoint {
+            http_url: "http://127.0.0.1:7777".to_owned(),
+            ws_url: "ws://127.0.0.1:7777/ws?orchestrationProtocol=2".to_owned(),
+            bootstrap_token: "b".to_owned(),
+        };
+        assert_eq!(
+            build_ws_connect_url(&ep_with_query, "t+1"),
+            "ws://127.0.0.1:7777/ws?orchestrationProtocol=2&wsTicket=t%2B1"
+        );
+    }
+
+    #[test]
+    fn streams_orchestration_v2_payload_events_and_diffs_cumulative_text() {
+        let state = Mutex::new(SharedState::default());
+        let (tx, rx) = mpsc::channel();
+        state.lock().unwrap().turns.insert(
+            "t1".to_owned(),
+            TurnRoute {
+                tx,
+                spoke: false,
+                completed: false,
+            },
+        );
+        handle_thread_stream_item(
+            &state,
+            "t1",
+            json!({
+                "kind": "event",
+                "event": {
+                    "type": "run.created",
+                    "payload": { "id": "run-1", "status": "running" }
+                }
+            }),
+        );
+        assert_eq!(
+            state.lock().unwrap().threads["t1"].active_run_id.as_deref(),
+            Some("run-1")
+        );
+        // User message must not emit an assistant chunk.
+        handle_thread_stream_item(
+            &state,
+            "t1",
+            json!({
+                "kind": "event",
+                "event": {
+                    "type": "message.updated",
+                    "payload": { "id": "m-u1", "role": "user", "text": "hello" }
+                }
+            }),
+        );
+        // Cumulative assistant updates emit incremental suffixes only.
+        handle_thread_stream_item(
+            &state,
+            "t1",
+            json!({
+                "kind": "event",
+                "event": {
+                    "type": "message.updated",
+                    "payload": { "id": "m-a1", "role": "assistant", "text": "Hi " }
+                }
+            }),
+        );
+        handle_thread_stream_item(
+            &state,
+            "t1",
+            json!({
+                "kind": "event",
+                "event": {
+                    "type": "message.updated",
+                    "payload": { "id": "m-a1", "role": "assistant", "text": "Hi there!" }
+                }
+            }),
+        );
+        handle_thread_stream_item(
+            &state,
+            "t1",
+            json!({
+                "kind": "event",
+                "event": {
+                    "type": "run.updated",
+                    "payload": { "id": "run-1", "status": "completed" }
+                }
+            }),
+        );
+        let st = state.lock().unwrap();
+        assert_eq!(st.threads["t1"].active_run_id, None);
+        let chunks: Vec<&str> = st.threads["t1"]
+            .events
+            .iter()
+            .filter(|e| e.kind == "agent_message_chunk")
+            .filter_map(|e| {
+                e.msg
+                    .get("params")
+                    .and_then(|v| v.pointer("/update/content/text"))
+                    .and_then(Value::as_str)
+            })
+            .collect();
+        assert_eq!(chunks, vec!["Hi ", "there!"]);
+        let signals: Vec<TurnSignal> = rx.try_iter().collect();
+        assert!(matches!(signals.last(), Some(TurnSignal::Done(Ok(_)))));
     }
 }
