@@ -1457,6 +1457,36 @@ class DeeperReachTest(unittest.TestCase):
         _, gallops, _ = self.gallop([self.gallop_probe(63, f"{4:040x}", "", status="in_progress")] + probes)
         self.assertEqual(gallops, [])
 
+    def test_matrix_legs_red_since_one_commit_gallop_as_one(self) -> None:
+        # 11-30: pr-pipeline-linux's six legs, all red since 8d6cb478ee5, each started a 40-108 min gallop probe per
+        # batch run (37 probe runs, 2,134 runner-min that day).
+        legs = [f"pr-pipeline-linux / linux ({i}/6)" for i in (1, 2, 3)]
+        red = {leg: ("pr-pipeline-linux", "failure") for leg in legs}
+        suites = {"pr-pipeline-linux": pmb.load_manifest()["pr-pipeline-linux"]}  # its legs probe linux-1..linux-6
+        for rid in [r["id"] for r in self.reach + self.deep]:
+            self.jobs[rid] = (dict(red), True)
+        back = lambda sha, n: f"{n:040x}" if sha == "2" * 40 else ""
+
+        def go(probes=()):
+            gallops: list = []
+            skipped: dict = {}
+            pmb.stuck_reds("6" * 40, dict(red), list(probes) + self.reach + self.deep, lambda rid: self.jobs[rid],
+                           suites, skipped=skipped, back=back, gallops=gallops)
+            return gallops, skipped
+        gallops, skipped = go()
+        self.assertEqual(gallops, [(legs[0], "pr-pipeline-linux", f"{1:040x}", "2" * 40, 1)])
+        for leg in legs[1:]:
+            self.assertIn(f"galloping with its leg `{legs[0]}`", skipped[leg])
+        with mock.patch.dict(os.environ, {"POST_MERGE_GALLOP_LEGS_ONE": "0"}):
+            gallops, skipped = go()
+        self.assertEqual([g[0] for g in gallops], legs, skipped)
+        # Once the first leg's gallop is green, it bisects and the next leg gallops: no leg waits on another's bisect.
+        self.jobs[71] = ({legs[0]: ("pr-pipeline-linux", "success")}, True)
+        green = run(71, "9" * 40, "2026-11-27T09:00:00Z", title=f"probe pr-pipeline-linux linux-1 at {1:040x}")
+        gallops, skipped = go([green])
+        self.assertEqual([g[0] for g in gallops], [legs[1]])
+        self.assertIn(legs[2], skipped)
+
     def test_a_green_gallop_is_bisected_like_a_stuck_red(self) -> None:
         probes = [self.gallop_probe(61, f"{1:040x}", "failure"), self.gallop_probe(62, f"{2:040x}", "success")]
         # The bisect's chain starts mid-range (stuck_chain_start), so the gallop probes are no finished bisects of it.
@@ -1744,6 +1774,31 @@ class EarlierConfirmRoundTest(unittest.TestCase):
         text = (pmb.ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml").read_text()
         self.assertIn("POST_MERGE_CONFIRM_REUSE: ${{ vars.POST_MERGE_CONFIRM_REUSE }}", text)
         self.assertIn("POST_MERGE_CONFIRM_STAGED: ${{ vars.POST_MERGE_CONFIRM_STAGED }}", text)
+
+
+class JudgeCheckoutTest(unittest.TestCase):
+    """Judge job 141999376613 (11-30): a disk-floor prune emptied the checkout 16 min in, and stuck_chain_start's git
+    read died with "not a git repository"; the next tick then ran a full batch again."""
+
+    def judge_job(self) -> str:
+        text = (pmb.ROOT / ".github" / "workflows" / "cmux-next-post-merge.yml").read_text()
+        start = text.index("\n  judge:\n")
+        return text[start:text.index("\n  revert:\n", start)]
+
+    def test_the_judge_and_the_tick_run_from_a_copy_under_runner_temp(self) -> None:
+        job = self.judge_job()
+        copy = job.index('cp -al . "$RUNNER_TEMP/judge-root"')
+        for command in ("post_merge_batch.py judge ", "post_merge_batch.py tick "):
+            at = job.index(command)
+            self.assertLess(copy, at, command)
+            step = job[job.rindex("      - name:", 0, at):at]
+            self.assertIn("working-directory: ${{ runner.temp }}/judge-root", step, command)
+
+    def test_git_reads_run_where_the_script_lives(self) -> None:
+        with mock.patch.object(pmb.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            pmb.git("rev-list", "a..b")
+        self.assertEqual(run.call_args.kwargs["cwd"], pmb.ROOT)
+        self.assertEqual(pmb.ROOT, Path(pmb.__file__).resolve().parents[2])
 
 
 class SkippedProbeTest(unittest.TestCase):
