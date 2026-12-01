@@ -987,3 +987,61 @@ async fn a_restored_paused_queue_loses_an_unsent_subagent_retry_prompt() {
     drop((hub, session));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A subagent `attempts` retries in, its run of failures begun `ago` ms back.
+fn seed(hub: &Hub, session: &Session, attempts: usize, ago: u64) {
+    let since = Some(crate::store::now_ms() - ago);
+    let sub = Sub { attempts, since, ..Sub::default() };
+    hub.subagent_retries
+        .lock()
+        .subs
+        .entry(session.id.clone())
+        .or_default()
+        .insert("s/t1".into(), sub);
+}
+
+/// An attempt's resume that fails again is the same outage: its horizon counts from the first
+/// failure, so it ends. Before, each new failure restarted the 6 h and a chat was asked to
+/// resume the same helper every 5 min for good (attempt 39 at 16:13Z, failed at 08:46Z).
+#[tokio::test]
+async fn a_resume_that_fails_again_keeps_the_outages_horizon() {
+    let past = super::outage::OUTAGE_HORIZON_MS + 60_000;
+    let (hub, session, _conn) = chat(vec![60_000]).await;
+    seed(&hub, &session, 3, past);
+    hub.observe_subagents(&session, &[failed("s/t1")]);
+    settle().await;
+    assert_eq!(outcomes(&hub, &session), ["exhausted"]);
+    // A first failure (no attempt yet) starts its own horizon, whatever came before.
+    let (hub, session, _conn) = chat(vec![60_000]).await;
+    seed(&hub, &session, 0, past);
+    hub.observe_subagents(&session, &[failed("s/t1")]);
+    settle().await;
+    assert_eq!(outcomes(&hub, &session), ["scheduled"]);
+    hub.stop_subagent_retries(&session, true);
+}
+
+/// A restart's re-arm keeps the failure's first time from the log, not the load's.
+#[tokio::test]
+async fn a_rearmed_subagent_keeps_its_first_failures_time() {
+    let (hub, session, _conn) = chat(vec![60_000]).await;
+    let mut since = 0;
+    for (state, at) in [("running", 1), ("failed", 10), ("running", 20), ("failed", 30)] {
+        note_run(&mut since, Some(state), at);
+    }
+    assert_eq!(since, 10, "a resume keeps the run of failures");
+    note_run(&mut since, Some("completed"), 40);
+    note_run(&mut since, Some("failed"), 50);
+    assert_eq!(since, 50, "an end between starts a new one");
+    let first = crate::store::now_ms() - super::outage::OUTAGE_HORIZON_MS - 60_000;
+    let settled = Settled {
+        state: json!("failed"),
+        agent_id: json!("agent-s/t1"),
+        error: json!("API Error: 503 no non-exhausted claude accounts available"),
+        attempts: 30,
+        since: first,
+        ..Settled::default()
+    };
+    assert!(hub.rearm(&session, "s/t1", &settled));
+    let at = hub.subagent_retries.lock().subs[&session.id]["s/t1"].failed.as_ref().unwrap().at;
+    assert_eq!(at, first);
+}

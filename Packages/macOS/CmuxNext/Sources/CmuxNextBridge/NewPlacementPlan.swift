@@ -81,7 +81,7 @@ public nonisolated struct NewPlacementPlan: Equatable, Sendable {
 
 extension NewPlacementPlan {
     /// Rust chooses the missing split frames and restores the single renderer's Cmd-T size last.
-    public static func newTabPrefetch(parked: CGSize, splits: [CGSize], cached: [CGSize]) -> [CGSize] {
+    nonisolated public static func newTabPrefetch(parked: CGSize, splits: [CGSize], cached: [CGSize]) -> [CGSize] {
         struct Size: Codable {
             var width: Double, height: Double
             init(_ size: CGSize) { width = size.width; height = size.height }
