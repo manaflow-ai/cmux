@@ -15,6 +15,15 @@
 #    build=SHA      an app built at SHA (40 hex; fetched from GitHub when this checkout lacks it), Release
 #                   (config=bench: Release with the debug.* commands, so the content rect comes from debug.pane_chrome)
 #    build=head     an app built at this checkout
+#    app=PATH       an extracted tagged app from cmux-ci build (no native app build or CEF credentials here).
+#                   Download with cmux-ci artifact JOB cmux.app.zip; extract on the GUI worker with
+#                   ditto -x -k cmux.app.zip DEST, then pass app=DEST/<tagged name>.app.
+#                   build=SHA additionally checks its CMUXCommit; the report labels the actual bundle commit.
+#                   Use a dedicated test tag: the harness launches this bundle directly, without copying it.
+#    artifact-job=ID a completed cmux-ci build's app zip; requires build=<full SHA>, excludes app=/dmg=.
+#                   Downloads with installed cmux-ci, verifies the job and archive, then applies app= validation.
+#                   For a host-bound display: cmux-ci run --class light --display --target-worker WORKER
+#                   --pin-strict --script scripts/measure/tab-switch.sh --ref SHA --arg=artifact-job=ID --arg=build=SHA.
 #    dmg=https://   one DMG instead of the feed
 #    rounds=N       switches per scenario and load (1 to 20, default 5)
 #    load=LIST      idle,cpu,agents (default), or the instant-at-any-load modes L0 (idle), L1 (the focused chat
@@ -52,6 +61,8 @@
 #      cmux-ci run --class exclusive --label measure --script scripts/measure/tab-switch.sh --ref <sha> [--arg=--rounds=12]
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 
 # A build here (build=SHA, build=head, or the --flag mode) fetches pinned assets whose last source is the private
 # cmux-cef R2 bucket, read with the CMUX_CEF_R2_* read credentials (cmux-remote-dev.pin.json in a Release build that
@@ -118,6 +129,96 @@ require_submodule_refs() { # SRC DIR [PREFIX]
   done
 }
 
+# Each long step runs through tsw_step, with its own bound, and says it is alive while it runs. The controller stops a
+# step that prints nothing for 45 min (CMUX_CI_MEASURE_SILENT_MAX) and names no cause: both chat-long-return runs on
+# #47553 (base and head, two display Macs, 2026-11-19) went silent after "TSW recorder ready" while the app build
+# wrote only to build.log, and each was stopped with nothing to say which step it was. macOS has no timeout(1).
+TSW_STEP_EVERY=${TSW_STEP_EVERY:-60}
+# tsw_stop_tree PID: TERM to PID and every process under it (listed first, so none escapes by being reparented), KILL
+# to any left after 10 s.
+tsw_stop_tree() {
+  local pids=("$1") i=0 child pid left
+  while ((i < ${#pids[@]})); do
+    for child in $(pgrep -P "${pids[i]}" 2>/dev/null); do pids+=("$child"); done
+    i=$((i + 1))
+  done
+  kill -TERM "${pids[@]}" 2>/dev/null || true
+  for ((i = 0; i < 10; i++)); do
+    left=0
+    for pid in "${pids[@]}"; do kill -0 "$pid" 2>/dev/null && left=1; done
+    ((left)) || return 0
+    sleep 1
+  done
+  kill -KILL "${pids[@]}" 2>/dev/null || true
+}
+# follow_log LOG DONE: print LOG from its start as it grows, and end at its end once the file DONE exists, so the
+# caller waits for the follower itself to have printed every last line.
+follow_log() {
+  python3 -I -c 'import os, sys, time
+log, done = sys.argv[1], sys.argv[2]
+with open(log, "rb") as f:
+    while True:
+        finished = os.path.exists(done)  # before the read: what was written before DONE is read
+        chunk = f.read(65536)
+        if chunk:
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        elif finished:
+            break
+        else:
+            time.sleep(0.1)' "$1" "$2"
+}
+# tsw_step PREFIX NAME LIMIT LOG [--stream] -- COMMAND...: runs COMMAND with its output in LOG, shown as it comes
+# with --stream; without it, every TSW_STEP_EVERY seconds a line gives the elapsed time and LOG's last line. Past
+# LIMIT seconds it stops COMMAND and everything under it, prints "PREFIX step NAME ran past LIMIT s" with LOG's tail
+# and returns 3 (could not measure); otherwise COMMAND's own status.
+tsw_step() {
+  local prefix="$1" name="$2" limit="$3" log="$4" stream=0 follow="" rc=0
+  shift 4
+  [[ "${1:-}" == --stream ]] && { stream=1; shift; }
+  [[ "${1:-}" == -- ]] && shift
+  : >"$log"
+  rm -f "$log.done"
+  "$@" >"$log" 2>&1 &
+  local pid=$! started=$SECONDS next=$((SECONDS + TSW_STEP_EVERY))
+  if [[ "$stream" == 1 ]]; then
+    follow_log "$log" "$log.done" &
+    follow=$!
+  fi
+  while kill -0 "$pid" 2>/dev/null; do
+    if ((SECONDS - started >= limit)); then
+      [[ -n "$follow" ]] && { kill "$follow" 2>/dev/null; wait "$follow" 2>/dev/null || true; }
+      echo "$prefix step $name ran past $limit s: stopped. Its log's last lines:"
+      tsw_stop_tree "$pid"
+      wait "$pid" 2>/dev/null || true
+      tail -n 30 "$log"
+      return 3
+    fi
+    if [[ "$stream" == 0 ]] && ((SECONDS >= next)); then
+      echo "$prefix step $name: $((SECONDS - started)) s, last: $(tail -n 1 "$log" | cut -c1-200)"
+      next=$((SECONDS + TSW_STEP_EVERY))
+    fi
+    sleep 1
+  done
+  wait "$pid" || rc=$?
+  if [[ -n "$follow" ]]; then
+    # Until the follower has printed the log's last lines and ended, 10 s.
+    : >"$log.done"
+    for _ in $(seq 1 100); do kill -0 "$follow" 2>/dev/null || break; sleep 0.1; done
+    kill "$follow" 2>/dev/null || true
+    wait "$follow" 2>/dev/null || true
+    rm -f "$log.done"
+  fi
+  return "$rc"
+}
+# The bounds, each well past the step's slowest pass seen and overridable: a cold Release build on a light mini takes
+# about 45 min.
+TSW_PREFLIGHT_MAX=${TSW_PREFLIGHT_MAX:-300}
+TSW_TOOLS_MAX=${TSW_TOOLS_MAX:-600}
+TSW_SEEDER_MAX=${TSW_SEEDER_MAX:-1800}
+TSW_BUILD_MAX=${TSW_BUILD_MAX:-5400}
+TSW_RUN_MAX=${TSW_RUN_MAX:-7200}
+
 # Submodules, GhosttyKit and the pinned bun a tagged build needs (a fleet step checks out no submodules).
 prepare_build() {
   local tmp
@@ -145,13 +246,60 @@ prepare_build() {
   export PATH
 }
 
+# The app build in SRC with scratch folder TMP and reload tag TAG; the rest goes to reload.sh. Run by tsw_step, in
+# its own subshell, so the cd stays there.
+tsw_build_app() { # SRC TMP TAG RELOAD-ARGS...
+  local src="$1" tmp="$2" tag="$3"
+  shift 3
+  cd "$src" && prepare_build "$tmp" && CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" --no-global-cli-links "$@"
+}
+# The settle matrix's scale seeder, from this checkout's cmux-tui (its target folder stays warm between steps).
+tsw_build_seeder() {
+  cd cmux-tui && cargo build --release --quiet -p acpmux --example scale_home
+}
+
 # The app a key=value run measures (launch-capture-probe.sh sources this file for it): build=nightly downloads DMG,
 # or the NIGHTLY feed's newest, into TMP; build=head or a 40-hex commit builds the app there (in TMP/src for another
 # commit, which the caller's EXIT trap removes) with CONFIG (release, or bench: Release with the debug.* commands) and
-# reload tag TAG. Sets APP_ARGS (--dmg FILE or --app PATH) and APP_LABEL, prints PREFIX lines, returns 3 when it cannot.
+# reload tag TAG. Optional eighth argument is an extracted tagged app; its actual commit labels the run.
+# Sets APP_ARGS (--dmg FILE or --app PATH) and APP_LABEL, prints PREFIX lines, returns 3 when it cannot.
 app_under_test() {
   local build="$1" config="$2" dmg="$3" tmp="$4" root="$5" tag="$6" prefix="${7:-TSW}"
+  local prebuilt="${8:-}"
   APP_ARGS=() APP_LABEL=""
+  if [[ -n "$prebuilt" ]]; then
+    [[ -z "$dmg" ]] || { echo "$prefix app= and dmg= are mutually exclusive" >&2; return 3; }
+    [[ -d "$prebuilt" ]] || { echo "$prefix prebuilt app does not exist: $prebuilt" >&2; return 3; }
+    prebuilt="$(cd "$prebuilt" && pwd -P)" || return 3
+    local expected="$build" commit
+    [[ "$expected" != head ]] || expected="$(git -C "$root" rev-parse HEAD)" || return 3
+    commit="$(python3 - "$prebuilt" "$expected" <<'PY_APP'
+import os, pathlib, plistlib, re, sys
+app, expected = pathlib.Path(sys.argv[1]), sys.argv[2]
+try:
+    with (app / "Contents/Info.plist").open("rb") as handle:
+        info = plistlib.load(handle)
+    bundle = info.get("CFBundleIdentifier", "")
+    if not bundle.startswith("com.cmuxterm.app.debug.") or bundle == "com.cmuxterm.app.debug.":
+        raise ValueError("app= requires a dedicated tagged DEV bundle")
+    executable = info.get("CFBundleExecutable", "")
+    if not executable or pathlib.Path(executable).name != executable or not os.access(app / "Contents/MacOS" / executable, os.X_OK):
+        raise ValueError("prebuilt app executable is missing")
+    commit = info.get("CMUXCommit", "")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or info.get("CMUXCommitDirty", False):
+        raise ValueError("prebuilt app needs a clean full CMUXCommit")
+    if expected != "nightly" and commit != expected:
+        raise ValueError(f"prebuilt app commit {commit} does not match build={expected}")
+except (OSError, ValueError, TypeError, plistlib.InvalidFileException) as error:
+    sys.exit(f"prebuilt app: {error}")
+print(commit)
+PY_APP
+)" || return 3
+    APP_ARGS=(--app "$prebuilt")
+    APP_LABEL="prebuilt $commit"
+    echo "$prefix prebuilt $commit $prebuilt"
+    return 0
+  fi
   if [[ "$build" == nightly ]]; then
     if [[ -z "$dmg" ]]; then
       dmg="$(curl -fsSL --proto '=https' --retry 3 --retry-all-errors --connect-timeout 20 -H "Cache-Control: no-cache" https://files-next.cmux.com/nightly-next/appcast-arm64.xml \
@@ -180,8 +328,9 @@ app_under_test() {
     APP_LABEL="$(git -C "$src" rev-parse HEAD)" || return 3
     local configuration=(--release)
     [[ "$config" == bench ]] && configuration=(--config bench)
-    (cd "$src" && prepare_build "$tmp" && CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" \
-      --no-global-cli-links "${configuration[@]}") >"$tmp/build.log" 2>&1 || true
+    # A failed or stopped build falls through to the app path check below, which says why.
+    tsw_step "$prefix" app-build "$TSW_BUILD_MAX" "$tmp/build.log" -- \
+      tsw_build_app "$src" "$tmp" "$tag" "${configuration[@]}" || true
     local app
     app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$tmp/build.log" | tail -n 1)"
     if [[ -z "$app" || ! -d "$app" ]]; then
@@ -195,12 +344,53 @@ app_under_test() {
   fi
 }
 
+# Fetch only a finished managed build. TMP belongs to frames_main and its EXIT cleanup.
+# One status snapshot, no waiting or local build fallback. ARTIFACT_APP is validated by app_under_test.
+tsw_artifact_app() {
+  local job="$1" expected="$2" tmp="$3"
+  ARTIFACT_APP="$(python3 - "$job" "$expected" "$tmp" <<'PY_ARTIFACT'
+import hashlib, json, pathlib, re, subprocess, sys
+job, expected, folder = sys.argv[1:]
+root = pathlib.Path(folder)
+try:
+    receipt = json.loads(subprocess.check_output(["cmux-ci", "status", job], timeout=60, text=True))
+    if (not isinstance(receipt, dict) or receipt.get("id") != job or receipt.get("kind") != "cmux"
+            or receipt.get("state") != "done" or receipt.get("ref") != expected):
+        raise ValueError("artifact-job needs a completed cmux build at build=SHA")
+    digest = receipt.get("artifact", "")
+    if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("completed build has no SHA256 app artifact")
+    archive = root / "managed-app.zip"
+    subprocess.run(["cmux-ci", "artifact", job, str(archive)], check=True, timeout=900, stdout=sys.stderr)
+    actual = hashlib.sha256()
+    with archive.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            actual.update(chunk)
+    if "sha256:" + actual.hexdigest() != digest:
+        raise ValueError("managed app archive does not match the build receipt")
+    destination = root / "managed-app"
+    destination.mkdir()
+    subprocess.run(["ditto", "-x", "-k", str(archive), str(destination)], check=True, timeout=180,
+                   stdout=sys.stderr)
+    apps = [p for pattern in ("*.app", "*/*.app") for p in destination.glob(pattern) if p.is_dir()]
+    if len(apps) != 1:
+        raise ValueError("managed artifact must contain exactly one app bundle")
+    print(f"TSW managed artifact job={job} build={expected} artifact={digest}", file=sys.stderr)
+    print(apps[0])
+except (OSError, ValueError, subprocess.SubprocessError) as error:
+    sys.exit(f"TSW managed artifact: {error}")
+PY_ARTIFACT
+)" || return 3
+}
+
 frames_main() {
   local build=nightly rounds=5 load=idle,cpu,agents scenarios="" gate=1 turns=200 agents=4 dmg="" config=release arg
-  local record="" rows="" scale=none launch_record="" chat_perf=0
+  local record="" rows="" scale=none launch_record="" chat_perf=0 app="" artifact_job=""
   for arg in "$@"; do
     case "$arg" in
       build=*) build="${arg#build=}" ;;
+      artifact-job=*) artifact_job="${arg#artifact-job=}"; [[ "$artifact_job" =~ ^[0-9a-f]{24}$ ]] || { echo "tab-switch: artifact-job= takes a full job ID" >&2; exit 2; } ;;
+      app=*) app="${arg#app=}"; [[ -n "$app" ]] || { echo "tab-switch: app= takes a bundle path" >&2; exit 2; } ;;
       rounds=*) rounds="${arg#rounds=}" ;;
       load=*) load="${arg#load=}" ;;
       scenarios=*) scenarios="${arg#scenarios=}" ;;
@@ -225,16 +415,29 @@ frames_main() {
   [[ -z "$launch_record" || "$launch_record" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "tab-switch: launch_record= takes seconds" >&2; exit 2; }
   [[ "$load" =~ ^[A-Za-z0-9+,-]+$ && "$scenarios" =~ ^[a-z0-9,-]*$ ]] || { echo "tab-switch: load= and scenarios= take names" >&2; exit 2; }
   [[ "$build" == nightly || "$build" == head || "$build" =~ ^[0-9a-f]{40}$ ]] || { echo "tab-switch: build= is nightly, head or a 40-hex commit" >&2; exit 2; }
-  [[ "$build" == nightly ]] || require_cef_read_credentials
+  if [[ -n "$artifact_job" ]]; then
+    [[ "$build" =~ ^[0-9a-f]{40}$ && -z "$app" && -z "$dmg" ]] || {
+      echo "tab-switch: artifact-job= requires build=<full SHA> and excludes app=/dmg=" >&2; exit 2;
+    }
+  elif [[ -n "$app" ]]; then
+    app_under_test "$build" "$config" "$dmg" "" "$PWD" tabswitch TSW "$app" || exit 3
+  elif [[ "$build" != nightly ]]; then
+    require_cef_read_credentials
+  fi
   local root="$PWD" out="$PWD/.build/tab-switch" tmp
   rm -rf "$out" && mkdir -p "$out" && chmod 0777 "$out"
   tmp="$(mktemp -d)"
   # Every exit (a failed build, a missing tool, a TERM) removes this folder and the worktree in it: the build
   # holds 13 to 18 GB, and leaked ones filled a bench Mac's disk. By its own path, never by name or glob.
   TSW_ROOT="$root" TSW_TMP="$tmp"
-  trap 'git -C "$TSW_ROOT" worktree remove --force "$TSW_TMP/src" >/dev/null 2>&1 || true; rm -rf -- "$TSW_TMP"' EXIT
+  trap 'git -C "$TSW_ROOT" worktree remove --force "$TSW_TMP/src" >/dev/null 2>&1 || true; measure_remove_scratch "$TSW_TMP"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
+  if [[ -n "$artifact_job" ]]; then
+    tsw_artifact_app "$artifact_job" "$build" "$tmp" || exit 3
+    app="$ARTIFACT_APP"
+    app_under_test "$build" "$config" "" "$tmp" "$root" tabswitch TSW "$app" || exit 3
+  fi
   chmod 0755 "$tmp" # the harness runs as the console user (console-session.sh): it reads the tools and the DMG here
   echo "TSW host chip=\"$(sysctl -n machdep.cpu.brand_string)\" macOS $(sw_vers -productVersion) session $(launchctl managername) load=\"$(sysctl -n vm.loadavg)\""
   # The pixels come from CuaDriver, the recorder the fleet grants Screen Recording to (a binary compiled here never holds
@@ -243,21 +446,24 @@ frames_main() {
   # Before the build, as the console user the harness records as: a Mac whose CuaDriver cannot start or has no Screen
   # Recording grant exits 3 in seconds, not after an hour-long build on an exclusive display worker (2026-11-16:
   # three display Macs built every pull request's app, then died in cua-driver's `initialize`).
-  GITHUB_WORKSPACE="$root" scripts/ci/frame-pacing/console-session.sh python3 -I "$root/scripts/cmux-next/tab_switch_capture.py" \
-    preflight || exit 3
-  swiftc -O -o "$tmp/tab-switch-tools" scripts/measure/tab-switch-frames/tools.swift 2>&1 | tail -n 40 || true
+  GITHUB_WORKSPACE="$root" tsw_step TSW preflight "$TSW_PREFLIGHT_MAX" "$tmp/preflight.log" --stream -- \
+    scripts/ci/frame-pacing/console-session.sh python3 -I "$root/scripts/cmux-next/tab_switch_capture.py" preflight || exit 3
+  tsw_step TSW tools-compile "$TSW_TOOLS_MAX" "$tmp/tools.log" -- \
+    swiftc -O -o "$tmp/tab-switch-tools" scripts/measure/tab-switch-frames/tools.swift || tail -n 40 "$tmp/tools.log"
   [ -x "$tmp/tab-switch-tools" ] || { echo "TSW the marker and decoder did not compile"; exit 3; }
   if [[ "$scale" != none ]]; then
     # The settle matrix's daemon home at scale is written by acpmux's own store (god_fixture::write_scale_home), so
     # the seeder is built from this checkout's cmux-tui; its target folder stays warm between steps.
     local account_home
     account_home="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
-    (cd cmux-tui && PATH="${account_home:+$account_home/.cargo/bin:}$PATH" cargo build --release --quiet -p acpmux --example scale_home) >"$tmp/seeder.log" 2>&1 \
-      || { echo "TSW the scale seeder did not build"; tail -n 30 "$tmp/seeder.log"; exit 3; }
+    PATH="${account_home:+$account_home/.cargo/bin:}$PATH" tsw_step TSW seeder-build "$TSW_SEEDER_MAX" "$tmp/seeder.log" -- \
+      tsw_build_seeder || { echo "TSW the scale seeder did not build"; tail -n 30 "$tmp/seeder.log"; exit 3; }
     cp "${CARGO_TARGET_DIR:-$root/cmux-tui/target}/release/examples/scale_home" "$tmp/scale_home" && chmod 0755 "$tmp/scale_home"
   fi
-  app_under_test "$build" "$config" "$dmg" "$tmp" "$root" tabswitch TSW || exit 3
-  local app_args=("${APP_ARGS[@]}") label="$APP_LABEL"
+  if [[ -z "$app" ]]; then
+    app_under_test "$build" "$config" "$dmg" "$tmp" "$root" tabswitch TSW || exit 3
+  fi
+  local app_args=(${APP_ARGS[@]+"${APP_ARGS[@]}"}) label="$APP_LABEL"
   local gate_args=()
   [[ "$gate" == 0 ]] && gate_args=(--no-gate)
   local scenario_args=()
@@ -269,16 +475,17 @@ frames_main() {
   [[ "$chat_perf" == 1 ]] && scenario_args+=(--chat-perf)
   local rc=0
   set +e
-  GITHUB_WORKSPACE="$root" scripts/ci/frame-pacing/console-session.sh python3 -I "$root/scripts/cmux-next/bench_tab_switch.py" \
+  GITHUB_WORKSPACE="$root" tsw_step TSW bench "$TSW_RUN_MAX" "$out/run.log" --stream -- \
+    scripts/ci/frame-pacing/console-session.sh python3 -I "$root/scripts/cmux-next/bench_tab_switch.py" \
     --frames "${app_args[@]}" --build "$label" --tools "$tmp/tab-switch-tools" --rounds "$rounds" --loads "$load" \
     --chat-turns "$turns" --agents "$agents" --out "$out" ${scenario_args[@]+"${scenario_args[@]}"} \
-    ${gate_args[@]+"${gate_args[@]}"} 2>&1 | tee "$out/run.log"
-  rc=${PIPESTATUS[0]}
+    ${gate_args[@]+"${gate_args[@]}"}
+  rc=$?
   set -e
   [[ -d "$tmp/src" ]] && git worktree remove --force "$tmp/src" >/dev/null 2>&1
   rm -f "$tmp/in.dmg"
   tar -czf "$tmp/report.tgz" -C "$out" . 2>/dev/null && mv "$tmp/report.tgz" "$out/report.tgz"
-  rm -rf "$tmp"
+  measure_remove_scratch "$tmp"
   exit "$rc"
 }
 
@@ -287,7 +494,7 @@ if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
   return 0
 fi
 
-if [[ "${1:-}" =~ ^(build|rounds|load|scenarios|gate|turns|agents|dmg|config|record|rows)= ]]; then
+if [[ "${1:-}" =~ ^(artifact-job|app|build|rounds|load|scenarios|gate|turns|agents|dmg|config|record|rows)= ]]; then
   frames_main "$@"
 fi
 
