@@ -31,4 +31,12 @@ struct AgentPaneOpensOnSubagentTests {
         model.shownSubagent = AgentPaneShownSubagent(subagent: "agent-1", session: "other")
         #expect(!model.opensOnSubagent)
     }
+
+    @Test func aPageWakingFromASubagentPaneOpensOnIt() {
+        let model = AgentPaneModel(host: NoHost(), sessionId: "chat")
+        var wake = AgentPaneWakeState()
+        wake.subagentPane = "agent-1"
+        model.pendingWake = wake
+        #expect(model.opensOnSubagent)
+    }
 }
