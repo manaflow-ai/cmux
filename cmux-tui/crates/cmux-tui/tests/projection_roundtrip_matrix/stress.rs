@@ -1,7 +1,7 @@
 //! Projected folders under the shapes people actually start chats in (ask c-1fa7935ea6; Leo,
 //! 2026-12-01: "we have done a lot of work with projectionfs so this is the chance to stress test
-//! it even harder", after asking whether Claude, Codex, Gemini and OpenCode chats differ when they
-//! move back and forth, whether GitHub and non-GitHub folders differ, big folders, folders with
+//! it even harder", after asking whether chats of different agents differ when they move back and
+//! forth, whether GitHub and non-GitHub folders differ, big folders, folders with
 //! several `.git` or worktrees, pasted attachments, and how abuse is kept out).
 //!
 //! Each case is one of those shapes, there and back through the same start and Bring Back as the
@@ -103,7 +103,7 @@ fn a_repository_its_worktree_and_a_nested_repository_come_back_together() {
     assert_eq!(again["deleted"], 0, "{again}");
 }
 
-/// The files each agent keeps in a project: Claude Code, Codex, Gemini CLI and OpenCode. A chat
+/// The files each agent keeps in a project: Claude Code, Codex and the other agents cmux runs. A chat
 /// moved between machines must find them, and what the agent changed there must come home.
 const AGENT_FILES: [(&str, &str); 10] = [
     ("CLAUDE.md", "# claude\n"),
