@@ -32,6 +32,14 @@ class DaemonCallers(unittest.TestCase):
     def test_no_socket_is_no_path(self):
         self.assertEqual(idle_cpu.listening_sockets("p20\nf9\nn->0x1234\n"), [])
 
+    def test_a_renamed_socket_is_looked_for_as_the_homes_acpmux_sock(self):
+        # lsof keeps the name the daemon bound before its rename into place.
+        self.assertEqual(idle_cpu.socket_candidates(["/h/.acpmux/builds/b/.bea0e0/s", "/h/.acpmux/builds/b/.bea0e0/s",
+                                                     "/h/.acpmux/builds/b/acpmux.mcp.sock"]),
+                         ["/h/.acpmux/builds/b/acpmux.sock", "/h/.acpmux/builds/b/.bea0e0/acpmux.sock",
+                          "/h/.acpmux/builds/b/.bea0e0/s", "/h/.acpmux/builds/acpmux.sock",
+                          "/h/.acpmux/builds/b/acpmux.mcp.sock"])
+
     def test_each_daemon_is_read_at_its_socket(self):
         rows = [{"kind": "acpmux-daemon", "pid": 20, "wakeups_per_s": 0.9},
                 {"kind": "acpmux-daemon", "pid": 21, "wakeups_per_s": 0.0},
@@ -47,17 +55,17 @@ class DaemonCallers(unittest.TestCase):
         # Only a daemon that woke: one of 0 wakes has nothing to name.
         self.assertEqual([g["pid"] for g in got], [20])
         self.assertEqual(got[0]["callers"], {"callers": [{"client": "cmux-next", "requests": 12}]})
-        self.assertEqual(seen, [("/s/20.sock", "_acpmux/callers", {"sinceSecs": 240, "top": 30, "by": "requests"})])
+        self.assertEqual(seen[0], ("/acpmux.sock", "_acpmux/callers", {"sinceSecs": 240, "top": 30, "by": "requests"}))
 
     def test_a_socket_that_fails_tries_the_next_and_says_why(self):
         rows = [{"kind": "acpmux-daemon", "pid": 20, "wakeups_per_s": 0.9}]
-        answers = {"/a": {"error": "denied"}, "/b": {"callers": []}}
+        answers = {"/a": {"error": "denied"}, "/b": {"callers": []}, "/acpmux.sock": {"error": "absent"}}
         with mock.patch.object(idle_cpu, "lsof_sockets", lambda pid: ["/a", "/b"]):
             got = idle_cpu.daemon_callers(rows, minutes=3, ask=lambda p, m, q: answers[p])
         self.assertEqual(got[0]["socket"], "/b")
         with mock.patch.object(idle_cpu, "lsof_sockets", lambda pid: ["/a"]):
             got = idle_cpu.daemon_callers(rows, minutes=3, ask=lambda p, m, q: answers[p])
-        self.assertEqual(got[0]["error"], {"sockets": ["/a"], "errors": ["denied"]})
+        self.assertEqual(got[0]["error"], {"sockets": ["/acpmux.sock", "/a"], "errors": ["absent", "denied"]})
 
     def test_a_reply_is_read_off_the_socket(self):
         import socket, tempfile, threading
