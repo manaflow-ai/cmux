@@ -10,7 +10,7 @@
 //! answered.
 
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -18,8 +18,6 @@ use super::{AppCommand, GlobalArgs, OutputMode, UsageError};
 
 /// `agent.acpmux` on the app socket.
 const APP_DEADLINE: Duration = Duration::from_secs(5);
-/// acpmux ready, then the far machine's answer (its relay waits up to 15 s).
-const CALL_DEADLINE: Duration = Duration::from_secs(25);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::cli) struct Command {

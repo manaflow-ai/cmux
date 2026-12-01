@@ -18,7 +18,7 @@ pub fn machine_chats(socket: &Path, within: Duration) -> Chats {
         return Chats::unread();
     };
     let mut rows = Vec::new();
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     let read = source.walk(ListView::All, Some(local), |page| {
         rows.extend(page.into_iter().map(|row| Chat {
             id: row.chat_id,

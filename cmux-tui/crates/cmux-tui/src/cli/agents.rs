@@ -202,7 +202,7 @@ fn verb_help(args: &[String]) -> Option<String> {
             .collect::<Vec<_>>();
         (!lines.is_empty()).then_some((verb, lines))
     })?;
-    let mut text = format!("Usage: cmux agents {verb}\n\n{}", lines.join("\n"));
+    let text = format!("Usage: cmux agents {verb}\n\n{}", lines.join("\n"));
     Some(text)
 }
 

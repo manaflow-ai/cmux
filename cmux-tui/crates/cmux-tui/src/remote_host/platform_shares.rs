@@ -1061,10 +1061,6 @@ mod live {
         }
     }
 
-    fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
-        Ok(tokio::runtime::Builder::new_current_thread().enable_all().build()?)
-    }
-
     /// The id of this machine's chat `key` names. The chat list was the old agent daemon's
     /// (engine port pending): `key` is taken as the id.
     pub(super) fn resolve_session(key: &str) -> anyhow::Result<String> {

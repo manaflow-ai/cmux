@@ -392,7 +392,7 @@ fn receive_control_approval(shared: &Arc<Shared>, push: Value) {
         });
         match decision {
             Ok(()) => {
-                tracing::info!("{LOG}: the owner's device allowed control from their machines")
+                tracing::info!("{LOG}: the owner's device allowed control from their machines");
             }
             Err(refused) => tracing::info!(
                 "{LOG}: control approval refused: {} {}",

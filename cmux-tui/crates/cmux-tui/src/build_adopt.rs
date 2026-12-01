@@ -36,8 +36,6 @@ use cmux_agent_pane_policy::build_identity::BuildIdentity;
 
 /// The one build that adopts.
 pub(crate) const NEXT_BUNDLE_ID: &str = "com.cmuxterm.app.nightly.cmux-next";
-/// The tag NEXT's acpmux home had before S2 (`tags/<tag>`).
-pub(crate) const LEGACY_TAG: &str = "cmux-next";
 /// The record in an adopted home.
 pub(crate) const RECORD: &str = "adopted.json";
 /// Set on the processes an adoption starts (a daemon stop), so they never
@@ -128,18 +126,6 @@ pub(crate) fn wait_lock(path: &Path) -> std::io::Result<Option<File>> {
 pub(crate) fn held(path: &Path) -> bool {
     let Ok(file) = std::fs::OpenOptions::new().read(true).open(path) else { return false };
     matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
-}
-
-/// Waits up to `limit` until no process holds `path`; true when free.
-pub(crate) fn wait_free(path: &Path, limit: Duration) -> bool {
-    let deadline = Instant::now() + limit;
-    while held(path) {
-        if Instant::now() >= deadline {
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    true
 }
 
 /// `(compact stamp for names, RFC 3339 UTC)` of now.

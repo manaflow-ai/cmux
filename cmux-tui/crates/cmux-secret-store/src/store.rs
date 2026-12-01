@@ -274,7 +274,7 @@ pub fn capture(
 }
 
 /// `now + wait`, or now if that would not fit an `Instant`.
-pub fn after(wait: std::time::Duration) -> std::time::Instant {
+pub fn after(wait: Duration) -> std::time::Instant {
     let now = std::time::Instant::now();
     now.checked_add(wait).unwrap_or(now)
 }

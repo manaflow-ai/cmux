@@ -334,7 +334,7 @@ fn chief_kin(
     let tag = format!("optchat-chief:{home}");
     let mut roots: Vec<(String, bool)> = Vec::new();
     let mut unread = Vec::new();
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     source
         .walk(ListView::Live, Some(local), |rows| {
             for row in rows {

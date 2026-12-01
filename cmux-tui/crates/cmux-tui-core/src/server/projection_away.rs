@@ -53,7 +53,7 @@ fn tell(mux: &Mux, at: &Path, also: Option<&str>, prompt_id: &str, title: &str, 
 }
 
 fn find_chats(source: &mut list_source::Source, at: &Path, chats: &mut Vec<String>) {
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     let walked = source.walk(ListView::Live, Some(local), |rows| {
         for row in rows {
             if !row.archived && row.folder.as_deref().is_some_and(|folder| works_in(folder, at)) {

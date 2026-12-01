@@ -649,7 +649,7 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
                             let _ = ended.await;
                         }
                         Err(e) => {
-                            tracing::warn!("{}: cmux-rd's enable did not start: {e}", super::LOG)
+                            tracing::warn!("{}: cmux-rd's enable did not start: {e}", super::LOG);
                         }
                     }
                 }
@@ -687,6 +687,7 @@ fn same_join(mark: &Value, credential: &crate::machine_record::MachineCredential
 
 /// The enable, unless the host unit already runs for this join; what it did goes to the log and
 /// the status.
+#[allow(clippy::too_many_arguments, reason = "the join's facts, passed once from its one caller")]
 fn set_up(
     home: &Path,
     folder: &Path,

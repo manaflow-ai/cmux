@@ -357,7 +357,7 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
         Opened::V1 => return Ok(None),
     };
     let (mut live, mut running, mut read, mut by_key) = (0, 0, 0, Vec::new());
-    let local = ListFilter { origin: Some("local".into()), ..ListFilter::default() };
+    let local = ListFilter { origin: Some("local".into()) };
     source
         .walk(ListView::Live, Some(local), |summaries| {
             read += summaries.len();

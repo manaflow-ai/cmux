@@ -90,8 +90,6 @@ mod cloud_team_keys;
 #[cfg(unix)]
 mod cloud_wire_watch;
 mod code_mode;
-#[cfg(unix)]
-mod codex_app_server;
 mod command;
 mod completion;
 mod intent;
@@ -130,8 +128,6 @@ mod hosts_edit;
 mod hub;
 mod internal;
 mod keys_help;
-#[cfg(unix)]
-mod last_chat;
 mod launch_credential;
 mod lifecycle;
 #[cfg(unix)]
@@ -163,8 +159,6 @@ mod vm_words;
 mod vnc;
 #[cfg(unix)]
 pub(crate) use app::spawn_daemon_updates;
-#[cfg(unix)]
-pub(crate) use auth_token::{app_token, app_token_in};
 
 /// A short-lived access token from the signed-in cmux app this CLI belongs to (`auth.token`), for
 /// a command run in a terminal with no `CMUX_CLOUD_ACCESS_TOKEN` (`cmux device add HOST --yes`).

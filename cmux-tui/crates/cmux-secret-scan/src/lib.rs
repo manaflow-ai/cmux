@@ -678,8 +678,6 @@ pub fn scans() -> u64 {
 /// Every secret in `text`, in order, with overlapping finds merged into one.
 pub fn find(text: &str) -> Vec<Found> {
     SCANS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    #[cfg(test)]
-    watched::count(text);
     let rules = &*RULES;
     let bytes = text.as_bytes();
     let lower = text.to_ascii_lowercase();
@@ -756,7 +754,7 @@ pub fn find(text: &str) -> Vec<Found> {
     for (_, f) in all {
         match merged.last_mut() {
             Some(last) if f.range.start < last.range.end => {
-                last.range.end = last.range.end.max(f.range.end)
+                last.range.end = last.range.end.max(f.range.end);
             }
             _ => merged.push(f),
         }
@@ -778,11 +776,6 @@ pub fn mask(text: &str) -> String {
     out.push_str(text.get(at..).unwrap_or_default());
     out
 }
-
-/// Scans of texts starting with a marker a test watches: `SCANS` counts every test's scans at once.
-#[cfg(test)]
-#[path = "watched_tests.rs"]
-pub(crate) mod watched;
 
 #[cfg(test)]
 mod tests;
