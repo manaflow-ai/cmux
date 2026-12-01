@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::link_routes::is_new_tab_page;
 
 /// A visited page (`BrowserHistoryEntry`). `url` is the URL's `absoluteString`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     pub url: String,

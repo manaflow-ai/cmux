@@ -11,8 +11,8 @@ fn entry(url: &str, title: Option<&str>, visits: i64, age_days: f64) -> HistoryE
         url: url.into(),
         title: title.map(Into::into),
         visit_count: visits,
-        typed_count: 0,
         last_visit: NOW - age_days * 86_400.0,
+        ..Default::default()
     }
 }
 
