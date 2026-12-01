@@ -110,7 +110,11 @@ export const sourceControlMediaResponse = Effect.fn(
   if (!MEDIA_CONTENT_TYPE_PATTERN.test(contentType)) {
     return HttpServerResponse.empty({ status: 415, headers });
   }
+  // The HTTP client decompresses an encoded body (an SVG often comes gzipped), so the upstream
+  // length and range then describe other bytes; a stale length cuts the reply short.
+  const decoded = (response.headers["content-encoding"] ?? "identity") !== "identity";
   for (const name of FORWARDED_RESPONSE_HEADERS) {
+    if (decoded && (name === "content-length" || name === "content-range")) continue;
     const value = response.headers[name];
     if (value !== undefined) headers[name] = value;
   }

@@ -169,6 +169,9 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
       name === "content-encoding" ||
       name === "transfer-encoding" ||
       name === "connection" ||
+      // The client decompresses the body and it is re-streamed (repeatStillFrame changes it too),
+      // so the upstream length would cut the reply short: Node closes the socket, empty reply.
+      name === "content-length" ||
       name === "set-cookie" ||
       name === "clear-site-data"
     ) {
