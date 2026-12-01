@@ -314,10 +314,14 @@ public final class CloudSetup {
 
     /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
     public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: (@MainActor (String) async -> Bool)? = agent == "claude"
-            ? (readClaudeMachineLogin ?? readMachineLogin.map { r in { await r($0, "claude") } })
-            : readMachineLogin.map { r in { await r($0, agent) } }
-        guard let reader else { return [] }
+        let reader: @MainActor (String) async -> Bool
+        if agent == "claude", let claude = readClaudeMachineLogin {
+            reader = claude
+        } else if let read = readMachineLogin {
+            reader = { @MainActor id in await read(id, agent) }
+        } else {
+            return []
+        }
         let scope = accountScope?()
         await loadCloudMachines?()
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
@@ -562,10 +566,10 @@ public final class CloudSetup {
         }
         guard let read else { return initial }
         let snapshot = routed(await read())
-        let nativeClaude = snapshot.serves("claude") != true
+        let nativeClaude = machine != nil && snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
         var nativeGoogleLogins: Set<String> = []
-        for agent in ["gemini", "antigravity"] where snapshot.serves(agent) != true {
+        for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
             if !(await readyMachineLogins(agent: agent, machine: machine, environment: environment)).isEmpty {
                 nativeGoogleLogins.insert(agent)
             }

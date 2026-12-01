@@ -382,46 +382,28 @@ public final class SidebarSessionTree {
     /// Folds or opens the subtree under `id`. `folded`: whether its row draws it folded now (a
     /// parent below the top level starts folded); nil reads the user's own fold.
     public func toggle(_ id: WorkspaceID, folded: Bool? = nil) {
-        if folded ?? collapsed.contains(id) {
-            collapsed.remove(id)
-            opened.insert(id)
-        } else {
-            collapsed.insert(id)
-            opened.remove(id)
-        }
-        save()
+        fold(.init(op: "toggle", id: id.rawValue, folded: folded))
     }
 
     /// Opens every fold above `id` (a selected session, or one the needs-you tray goes to) in each of `lists`
     /// (`hidesInFold`): only the parents it draws under there, so a parent in another list, or a cycle, opens nothing.
     public func reveal(_ id: WorkspaceID, lists: [(WorkspaceID) -> Bool]) {
-        guard let state else { return }
-        var folds = collapsed, opens = opened
-        for list in lists {
-            let ancestors = state.drawnAncestors(of: id, inList: list)
-            for (n, parent) in ancestors.enumerated() {
-                folds.remove(parent)
-                if n < ancestors.count - 1 { opens.insert(parent) } // a parent below the top level
-            }
-        }
-        guard folds != collapsed || opens != opened else { return }
-        (collapsed, opened) = (folds, opens)
-        save(pruning: false)
+        guard let parents = state?.parents else { return }
+        fold(.init(op: "reveal", id: id.rawValue, lists: lists.map { parents.values.filter($0).map(\.rawValue) }))
     }
 
-    /// Saves the folds, dropping each one that is no longer a parent in the live tree (a closed
-    /// workspace, or one whose sub-sessions ended), so the saved list never outgrows the tree. It
-    /// prunes only on the user's own fold while the tree has parents: before the first pass every
-    /// fold is kept, and `reveal` (which runs for the restored selection at launch, while the lanes
-    /// may still be loading) never prunes.
-    private func save(pruning: Bool = true) {
-        if pruning, let parents = state?.parents, !parents.isEmpty {
-            let live = Set(parents.values)
-            collapsed = collapsed.filter(live.contains)
-            opened = opened.filter(live.contains)
-        }
-        defaults.set(collapsed.map(\.rawValue).sorted(), forKey: Self.collapsedKey)
-        defaults.set(opened.map(\.rawValue).sorted(), forKey: Self.openedKey)
+    /// Asks Rust's `sidebar_session_tree` (`Folds::toggled`, `revealed`) for the folds after `request` and saves them. A
+    /// toggle drops each fold that is no longer a parent in the live tree (a closed workspace, or one whose sub-sessions
+    /// ended) once the tree has parents, so the saved list never outgrows it; `reveal` (which runs for the restored
+    /// selection at launch, while the lanes may still be loading) never prunes, and answers nil when nothing changes.
+    private func fold(_ request: RustSessionTree.Folds) {
+        var request = request
+        (request.collapsed, request.opened) = (collapsed.map(\.rawValue), opened.map(\.rawValue))
+        request.parents = state.map { Dictionary(uniqueKeysWithValues: $0.parents.map { ($0.key.rawValue, $0.value.rawValue) }) }
+        guard let folds = RustSessionTree.folds(request) else { return }
+        (collapsed, opened) = (Set(folds.collapsed.map(WorkspaceID.init)), Set(folds.opened.map(WorkspaceID.init)))
+        defaults.set(folds.collapsed.sorted(), forKey: Self.collapsedKey)
+        defaults.set(folds.opened.sorted(), forKey: Self.openedKey)
     }
 
     static let collapsedKey = "sidebar.sessionTree.collapsed"

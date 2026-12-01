@@ -664,12 +664,18 @@ view() {
   return "$vrc"
 }
 # view_why: ": REASON" from the last view's stderr (its last lines, at most 600 characters, with no
-# pairing link, QR code or vnc:// password), or nothing.
+# pairing link, QR code or vnc:// password), or nothing. Error lines come first: osascript's
+# "-:START:END: execution error: ... (-NNNN)" and the target's "apple-high: ...; next: ..." lines
+# are what name the cause, and a bare tail hid them behind lines of AppleScript source, as
+# "window 1 failed: end repeat end tell return missing value end quality_item_of OSA" did
+# (ssqc-0001, 2026-11-30). With no error-shaped line, the last 6 lines as before.
 view_why() {
-  local errf="$EVAL_STATE/view.err" why
+  local errf="$EVAL_STATE/view.err" why clean errs
   [[ -s "$errf" ]] || return 0
-  why=$(LC_ALL=en_US.UTF-8 grep -v -E 'cmux-vnc://|[█▀▄]' "$errf" | sed -E 's#(vnc://[^:/@[:space:]]*:)[^@[:space:]]*@#\1***@#g' |
-    tail -n 6 | tr '\n' ' ' | sed -E 's/ +$//' | cut -c1-600)
+  clean=$(LC_ALL=en_US.UTF-8 grep -v -E 'cmux-vnc://|[█▀▄]' "$errf" | sed -E 's#(vnc://[^:/@[:space:]]*:)[^@[:space:]]*@#\1***@#g')
+  errs=$(printf '%s\n' "$clean" | grep -E -i '(execution|syntax|script) error|error:|\(-[0-9]{3,5}\)|; next:|refused|not allowed|not authori[sz]ed|denied' | tail -n 3 || true)
+  [[ -n "$errs" ]] || errs=$(printf '%s\n' "$clean" | tail -n 6)
+  why=$(printf '%s\n' "$errs" | sed -E 's/^[[:space:]]+//' | tr '\n' ' ' | sed -E 's/ +$//' | cut -c1-600)
   [[ -n "$why" ]] && printf ': %s' "$why"
   return 0
 }

@@ -172,12 +172,26 @@ public actor CloudCarrierServe {
         supervisor?.closeInput()
     }
 
-    /// Ends the child while the machine is paused; the next connect starts a fresh one.
+    /// Ends the child and its supervisor while the machine is paused; the next connect starts a fresh supervisor.
+    /// A paused machine keeps no process on this Mac (#68465: one parked supervisor per paused team machine came
+    /// to hundreds of processes). The supervisor gets the park, then the end of its input, so it ends its child
+    /// on the same bounded path as a stop and exits; this actor lets go of it at once, so a connect after the park
+    /// starts the next supervisor (which waits on the socket's lease for the old one's child) instead of writing
+    /// to one that is going away. Connects still waiting resume `closed`, as the supervisor's park answers them.
     public func park() {
         answerDials(false)
-        if supervisor?.writeInput(line: #"{"park":true}"#) == false {
+        guard let process = supervisor else { return }
+        if !process.writeInput(line: #"{"park":true}"#) {
             Self.log.error("carrier supervise \(self.connector.dial.machine, privacy: .public): the park did not reach the supervisor")
         }
+        process.closeInput()
+        Self.log.notice("carrier supervise \(self.connector.dial.machine, privacy: .public): parked; the supervisor exits")
+        supervisor = nil
+        if let held { connector.streams?.release(held) }
+        held = nil
+        answer = nil
+        refusal = Self.closed
+        finish(.failure(Self.closed))
     }
 
     /// The running supervisor, started when none runs; nil (each waiter resumed) when it cannot start.
