@@ -17,8 +17,11 @@
 //! 3. the agent cursor is shown for every acting call, and stays shown
 //!    (no Hide) until the session ends;
 //! 4. every result and every audit line names the driver's version and build;
-//! 5. classic cmux (`com.cmuxterm.app`) is never launched, activated or acted
-//!    on, even when the agent asks (it is listed only as denied, untitled).
+//! 5. classic cmux (`com.cmuxterm.app`), on the person's deny list, is never
+//!    launched, activated or acted on, even when the agent asks (it is listed
+//!    only as denied, untitled). The default list no longer holds it (#50571,
+//!    Leo: "why not. it should be able to"), so the rig denies it as a person
+//!    who keeps an agent out of classic cmux would.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -145,6 +148,9 @@ fn rig() -> Rig {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     parts.state_dir = Some(dir.clone());
+    let mut denied_apps = PolicyConfig::default().denied_apps;
+    denied_apps.extend([CLASSIC_APP.to_string(), format!("{CLASSIC_APP}.*")]);
+    parts.config = PolicyConfig { denied_apps, ..parts.config.clone() };
     Rig {
         desktop,
         typist,
@@ -286,9 +292,10 @@ fn window_of(e: &Event) -> Option<&str> {
         | Event::Keys { window, .. }
         | Event::Scroll { window, .. }
         | Event::Drag { window, .. }
+        | Event::Move { window, .. }
         | Event::SetValue { window, .. }
         | Event::Action { window, .. } => Some(window),
-        Event::Launch(_) => None,
+        Event::Launch(_) | Event::AlertPress { .. } => None,
     }
 }
 
