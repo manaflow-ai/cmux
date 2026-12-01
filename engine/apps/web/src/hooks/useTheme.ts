@@ -3,6 +3,8 @@ import type { DesktopBridge } from "@cmux-engine/contracts";
 import { safeErrorLogAttributes } from "@cmux-engine/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
+
+import { CMUX_THEME_EVENT, cmuxColorScheme, isCmuxEmbedded } from "../cmux/embed";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -136,6 +138,9 @@ function emitChange() {
 }
 
 function getSystemDark() {
+  // Inside a cmux pane the "system" appearance is the cmux theme's (cmux/embed.ts).
+  const cmuxScheme = cmuxColorScheme();
+  if (cmuxScheme !== null) return cmuxScheme === "dark";
   return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
@@ -160,6 +165,8 @@ function isThemePreferenceMode(value: string | null): value is ThemePreferenceMo
 }
 
 export function readAppearanceModePreference(theme: Theme): ThemePreferenceMode {
+  // Inside a cmux pane the light and dark halves follow the cmux theme.
+  if (isCmuxEmbedded()) return "system";
   if (typeof window !== "undefined") {
     try {
       const raw = window.localStorage.getItem(THEME_APPEARANCE_MODE_STORAGE_KEY);
@@ -471,9 +478,11 @@ function subscribe(listener: () => void): () => void {
     const mq = typeof window.matchMedia === "function" ? window.matchMedia(MEDIA_QUERY) : null;
     mq?.addEventListener("change", handleSystemAppearanceChange);
     window.addEventListener("storage", handleStorageChange);
+    window.addEventListener(CMUX_THEME_EVENT, handleSystemAppearanceChange);
     removeWindowListeners = () => {
       mq?.removeEventListener("change", handleSystemAppearanceChange);
       window.removeEventListener("storage", handleStorageChange);
+      window.removeEventListener(CMUX_THEME_EVENT, handleSystemAppearanceChange);
     };
   }
 

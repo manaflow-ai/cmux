@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 
 import "@fontsource-variable/inter";
 import "./index.css";
+import "./cmux/theme.css";
 
 import { installCmuxEngineBridge } from "./cmux/bridgeTransport";
 import { applyCmuxEmbedMode } from "./cmux/embed";

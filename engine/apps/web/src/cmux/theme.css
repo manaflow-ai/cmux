@@ -1,0 +1,158 @@
+/* Copyright 2026 Manaflow, Inc.
+   SPDX-License-Identifier: GPL-3.0-or-later
+
+   The restyle seam: inside a cmux pane (`<html data-cmux-embed>`, cmux/embed.ts) the engine's
+   61 color roles (`--app-theme-*`, packages/shared/src/themePalettes.ts THEME_COLOR_ROLES,
+   apps/web/src/themePalette.ts APP_THEME_VARIABLES) and its font stacks read the cmux page theme.
+
+   The cmux host injects that theme into every web view (Packages/macOS/.../Windows/WebTheme.swift):
+   `--cmux-*` (surfaces, text levels, separators, accent, selection) and `--cmux-app-*`
+   (webviews/src/theme/appTheme.ts: control, focus ring, danger, warning, success) on :root, plus a
+   `cmux-theme` event with the terminal palette, which cmux/embed.ts turns into
+   `--cmux-terminal-*`. The second value of every var() is the first frame before the theme
+   arrives (a dark page, as webviews/src/agent-session/shared/styles.css).
+
+   The engine writes its palette inline on :root (themePalette.ts), so these rules are !important:
+   in embedded mode the cmux theme wins over the engine's theme picker. Outside cmux this file
+   matches nothing. */
+
+:root[data-cmux-embed] {
+  /* Page and window chrome. The page background can be clear over the window's material. */
+  --app-theme-canvas: var(--cmux-surface-background, #0a0a0a) !important;
+  --app-theme-chrome: var(--cmux-surface-background, #0a0a0a) !important;
+  --app-theme-toolbar: var(--cmux-surface-background, #0a0a0a) !important;
+  --app-theme-toolbar-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-toolbar-border: var(--cmux-chrome-divider, #262626) !important;
+  --app-theme-toolbar-control: var(--cmux-app-control, #1e1e1e) !important;
+  --app-theme-toolbar-control-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-toolbar-control-hover: var(--cmux-hover, #262626) !important;
+
+  /* Content surfaces: cards over the page, menus and popovers. */
+  --app-theme-surface: var(--cmux-app-content, var(--cmux-surface-solid, #111111)) !important;
+  --app-theme-surface-raised: var(--cmux-elevated-background, #1e1e1e) !important;
+  --app-theme-surface-overlay: var(--cmux-popup-surface, #1e1e1e) !important;
+
+  /* Text levels and lines. */
+  --app-theme-text: var(--cmux-text, #ececec) !important;
+  --app-theme-text-muted: var(--cmux-text-secondary, #9a9a9a) !important;
+  --app-theme-border: var(--cmux-separator, #262626) !important;
+  --app-theme-input: var(--cmux-app-control, #1e1e1e) !important;
+  --app-theme-focus: var(--cmux-app-focus-ring, var(--cmux-accent, #ececec)) !important;
+  --app-theme-placeholder: var(--cmux-text-tertiary, #6e6e6e) !important;
+  --app-theme-secondary-label: var(--cmux-text-secondary, #9a9a9a) !important;
+  --app-theme-icon-muted: var(--cmux-app-icon, var(--cmux-text-secondary, #9a9a9a)) !important;
+
+  /* Accent. By default the cmux accent is the text color (the no-blue rule, appTheme.ts). */
+  --app-theme-accent: var(--cmux-accent, #ececec) !important;
+  --app-theme-accent-foreground: var(--cmux-on-accent, #0a0a0a) !important;
+  --app-theme-accent-surface: var(--cmux-selection, #2a2a2a) !important;
+  --app-theme-accent-surface-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-secondary: var(--cmux-app-control, #1e1e1e) !important;
+  --app-theme-secondary-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-muted: var(--cmux-hover, #1e1e1e) !important;
+  --app-theme-muted-foreground: var(--cmux-text-secondary, #9a9a9a) !important;
+
+  /* Status. */
+  --app-theme-error: var(--cmux-app-danger, #ff8d7e) !important;
+  --app-theme-error-foreground: var(--cmux-app-danger, #ff8d7e) !important;
+  --app-theme-error-surface: color-mix(
+    in srgb,
+    var(--cmux-app-danger, #ff8d7e) 14%,
+    var(--cmux-surface-solid, #111111)
+  ) !important;
+  --app-theme-warning: var(--cmux-app-warning, #e3b341) !important;
+  --app-theme-warning-foreground: var(--cmux-app-warning, #e3b341) !important;
+  --app-theme-warning-surface: color-mix(
+    in srgb,
+    var(--cmux-app-warning, #e3b341) 14%,
+    var(--cmux-surface-solid, #111111)
+  ) !important;
+  --app-theme-update: var(--cmux-accent, #ececec) !important;
+  --app-theme-update-foreground: var(--cmux-app-accent-text, var(--cmux-text, #ececec)) !important;
+  --app-theme-update-surface: var(--cmux-selection, #2a2a2a) !important;
+
+  /* Chat transcript (the agent pane's elevated glass, --agent-surface-elevated). */
+  --app-theme-message-surface: color-mix(
+    in srgb,
+    var(--cmux-elevated-background, #1e1e1e) 48%,
+    transparent
+  ) !important;
+  --app-theme-message-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-message-action: var(--cmux-accent, #ececec) !important;
+  --app-theme-message-action-foreground: var(--cmux-on-accent, #0a0a0a) !important;
+  --app-theme-message-action-hover: color-mix(
+    in srgb,
+    var(--cmux-accent, #ececec) 88%,
+    var(--cmux-text, #ececec)
+  ) !important;
+  --app-theme-code-background: color-mix(
+    in srgb,
+    var(--cmux-elevated-background, #1e1e1e) 34%,
+    transparent
+  ) !important;
+  --app-theme-code-foreground: var(--cmux-text, #ececec) !important;
+
+  /* Find in page: the app's one highlight (`--cmux-text-selection`). */
+  --app-theme-search-match-background: var(--cmux-text-selection, #3a4a66) !important;
+  --app-theme-search-match-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-search-match-active-background: var(--cmux-app-warning, #e3b341) !important;
+  --app-theme-search-match-active-foreground: var(--cmux-surface-solid, #111111) !important;
+
+  /* The thread sidebar (shown only with ?sidebar=1): the window sidebar's own fill and rows. */
+  --app-theme-sidebar: var(--cmux-sidebar-surface, var(--cmux-surface-background, #0a0a0a)) !important;
+  --app-theme-sidebar-foreground: var(--cmux-text, #ececec) !important;
+  --app-theme-sidebar-muted-foreground: var(--cmux-text-secondary, #9a9a9a) !important;
+  --app-theme-sidebar-control-surface: var(--cmux-app-control, #1e1e1e) !important;
+  --app-theme-sidebar-row-hover: var(--cmux-hover, #1e1e1e) !important;
+  --app-theme-sidebar-row-active: var(--cmux-pressed, #262626) !important;
+  --app-theme-sidebar-row-selected: var(--cmux-selection, #2a2a2a) !important;
+  --app-theme-sidebar-border: var(--cmux-sidebar-line, var(--cmux-chrome-divider, #262626)) !important;
+
+  /* Terminal drawer: the Ghostty theme of the cmux terminals (cmux/embed.ts). */
+  --app-theme-terminal-background: var(
+    --cmux-terminal-background,
+    var(--cmux-surface-solid, #111111)
+  ) !important;
+  --app-theme-terminal-foreground: var(--cmux-terminal-foreground, var(--cmux-text, #ececec)) !important;
+  --app-theme-terminal-cursor: var(--cmux-caret, var(--cmux-text, #ececec)) !important;
+  --app-theme-terminal-selection-background: var(
+    --cmux-terminal-selection,
+    var(--cmux-text-selection, #3a4a66)
+  ) !important;
+  --app-theme-terminal-scrollbar: color-mix(in srgb, var(--cmux-text, #ececec) 18%, transparent) !important;
+  --app-theme-terminal-scrollbar-hover: color-mix(
+    in srgb,
+    var(--cmux-text, #ececec) 30%,
+    transparent
+  ) !important;
+
+  /* Fonts: the cmux interface font (`--font-ui`, appearance.appFont) and the terminal font. */
+  --font-sans: var(--font-ui, -apple-system, BlinkMacSystemFont, system-ui, sans-serif) !important;
+  --font-mono: var(
+    --cmux-terminal-font,
+    ui-monospace,
+    "SF Mono",
+    "SFMono-Regular",
+    Menlo,
+    monospace
+  ) !important;
+}
+
+/* The page sits on the pane's own background: no second window color under it. */
+:root[data-cmux-embed],
+:root[data-cmux-embed] body {
+  background: transparent;
+}
+
+:root[data-cmux-embed] ::selection {
+  background: var(--cmux-text-selection, #3a4a66);
+}
+
+:root[data-cmux-embed] {
+  caret-color: var(--cmux-caret, auto);
+}
+
+/* No window title bar in a pane: the drag regions the Electron shell draws are inert. */
+:root[data-cmux-embed] .drag-region {
+  -webkit-app-region: no-drag;
+}
