@@ -149,8 +149,10 @@ def _start_transcript(ctx) -> dict:
         return {"ok": False, "harness": added, "socket": sock,
                 "acp": (made.stdout + made.stderr)[-1000:], "error": "acpmux did not create a session"}
     completed = _read_completed_tool(ctx, cli, session, env)
+    # wait (action.run's default): the workspace is made in the action's task, so a no-wait reply's `created` is
+    # always empty and the composer chip_drawn check read "no workspace" on every NIGHTLY since #69964.
     opened = ctx.rpc("action.run", {"action": "agent.openSessionWorkspace", "focus": False,
-                                     "wait": False, "args": {"session": session}}, timeout=60)
+                                     "args": {"session": session}}, timeout=60)
     created = [value for value in opened.get("created", []) if str(value).startswith("ws_")]
     workspace = created[0] if created else None
     if workspace:

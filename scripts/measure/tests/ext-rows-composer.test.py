@@ -63,6 +63,19 @@ class ComposerChipTests(unittest.TestCase):
         self.assertNotIn("chip_drawn", out["checks"])
         self.assertIn("chip_drawn", out["skipped_checks"])
 
+    def test_the_chat_open_waits_for_its_workspace(self):
+        # 2026-11-30..12-01: "wait": False answered `created: []` (the workspace is made in the action's task), so
+        # chip_drawn read "agent.openSessionWorkspace returned no workspace" on every NIGHTLY (capmatrix-readback red)
+        import ast
+        src = (Path(__file__).resolve().parents[1] / "ext-rows-chat-widget.py").read_text()
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.Dict) and any(isinstance(v, ast.Constant) and v.value == "agent.openSessionWorkspace"
+                                                  for v in node.values):
+                keys = [k.value for k in node.keys if isinstance(k, ast.Constant)]
+                self.assertNotIn("wait", keys)
+                return
+        self.fail("ext-rows-chat-widget.py no longer opens the chat with agent.openSessionWorkspace")
+
 
 if __name__ == "__main__":
     unittest.main()
