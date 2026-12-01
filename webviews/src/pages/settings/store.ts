@@ -137,6 +137,8 @@ import {
   type DeveloperTokensRun,
   type SpendingSaveOutcome,
   type DeveloperTokensState,
+  type BillingSummary,
+  type CloudPlanLimits,
 } from "./ops";
 
 /** One Settings > Agents > Worktree Setup project: folder, name, saved recipe. */
@@ -1227,6 +1229,18 @@ export class SettingsStore {
     const reply = await this.request("cmux.settings.cloud.spending.set", { overage_usd: overageUsd, key });
     if (reply.ok && reply.value) return reply.value;
     return { kind: "refused", code: "page", message: "Couldn't save the overage limit. Try again.", retry: false };
+  }
+
+  /** Settings > Accounts > Billing: the plan and this period's meters; the refusal when the host
+   * has no Billing part, the switch is off or the read failed. */
+  async billingSummary(): Promise<Reply<BillingSummary>> {
+    return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Cloud > Default Machine Size: the active team's Cloud plan limits; null when unavailable. */
+  async cloudPlan(): Promise<CloudPlanLimits | null> {
+    const reply = await this.request("cmux.settings.cloud.plan.get", {});
+    return reply.ok ? reply.value : null;
   }
 
   /** Settings > Team > Compute: the team's Cloud allotment and the scheduler's proposal; null when
