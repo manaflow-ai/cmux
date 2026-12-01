@@ -352,7 +352,9 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: /.node-version*
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -441,6 +443,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Fetch the fleet client from the controller

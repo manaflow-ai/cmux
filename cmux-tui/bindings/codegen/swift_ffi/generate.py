@@ -78,6 +78,20 @@ def render(bindings: dict[str, Any], repo_root: Path) -> str:
     return emitter.render(list(bindings["types"]), methods.render())
 
 
+def _module_items(path: Path) -> dict:
+    """The structs and enums a dispatch file's arms can read: its own, its `#[path]` submodules' (`<stem>/*.rs`)
+    and, for a submodule, its parent's and siblings' (a request struct split out of a long dispatch file)."""
+    parent = path.parent.with_suffix(".rs")
+    root = parent if parent.is_file() else path
+    files = [root, *sorted((root.parent / root.stem).glob("*.rs"))]
+    items: dict = {}
+    for file in files:
+        if file.is_file():
+            for item in read_file(file, file.parent):
+                items.setdefault(item.name, item)
+    return items
+
+
 def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: dict) -> dict[str, MethodSource]:
     """Each bound method's op as the FFI's dispatch (`ffi_src` globs) matches it, and what Rust says it reads."""
     methods = bindings.get("methods", {})
@@ -85,7 +99,7 @@ def method_sources(bindings: dict[str, Any], repo_root: Path, src: Path, items: 
         return {}
     paths = sorted({path for pattern in bindings.get("ffi_src", []) for path in repo_root.glob(pattern)})
     ops = read_ops(paths)
-    local = {path: {item.name: item for item in read_file(path, path.parent)} for path in paths}
+    local = {path: _module_items(path) for path in paths}
     by_name: dict[str, list] = {}
     for item in items.values():
         by_name.setdefault(item.name, []).append(item)
