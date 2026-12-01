@@ -38,7 +38,9 @@ check("gh workflow run cmux-next-dev-daily.yml" in source_workflow,
       "the source handoff must dispatch the publisher workflow")
 check("name: cmux-next-dev-handoff-${{ inputs.dev_daily_sha }}" in source_workflow,
       "the source handoff must retain an exact-SHA receipt artifact")
-check('"queue_ms"' in source_workflow and '"runner_labels"' in source_workflow,
+receipt_script = (ROOT / "scripts/ci/cmux-next-dev-handoff-receipt.py").read_text()
+check("scripts/ci/cmux-next-dev-handoff-receipt.py" in source_workflow
+      and '"queue_ms"' in receipt_script and '"runner_labels"' in receipt_script,
       "the handoff receipt must include queue and runner evidence")
 handoff_job = re.search(r"^  request-cmux-next-dev-publish:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)",
                         source_workflow, re.MULTILINE | re.DOTALL)
@@ -46,7 +48,10 @@ handoff_body = handoff_job.group(1) if handoff_job else ""
 # The shared GITHUB_TOKEN budget was spent when every DEV compile finished on
 # 2026-10-26, so the handoff failed and the dispatcher published 12-46 minutes
 # later. The App token has its own budget; GITHUB_TOKEN waits through a limit.
-check("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
+# #63691 mints as cmux-bot when CMUX_BOT_APP_ID is set, the manaflow-glaeda-route App otherwise.
+check(("private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}" in handoff_body
+       or "private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}"
+       in handoff_body)
       and "permission-actions: write" in handoff_body,
       "the handoff must dispatch with the manaflow-glaeda-route App token, not only the shared GITHUB_TOKEN")
 app_step = re.search(r"- name: Dispatch the exact source run to the publisher\n(.*?)\n        run:", handoff_body, re.DOTALL)
@@ -64,14 +69,17 @@ check("handoff-token" not in fallback_text,
 receipt_step = re.search(r"- name: Record source queue and handoff receipt\n(.*?)\n        run:", handoff_body, re.DOTALL)
 check(bool(receipt_step) and "continue-on-error: true" in receipt_step.group(1),
       "a refused receipt read must not stop the dispatch")
-handoff = re.search(r"^  request-cmux-next-dev-publish:\n    needs: cmux-scheme-compile\n    if: (.*)$",
+# #67751 runs the DEV Release compile as one fleet step, so the handoff also
+# needs dev-release-fleet and accepts its pass verdict in place of the Mac job.
+handoff = re.search(r"^  request-cmux-next-dev-publish:\n    needs: (?:cmux-scheme-compile|\[cmux-scheme-compile, dev-release-fleet\])\n    if: (.*)$",
                     source_workflow, re.MULTILINE)
 handoff_if = handoff.group(1) if handoff else ""
 check(handoff_if.startswith("${{ !cancelled() && "),
       "the handoff must not inherit success() over the skipped jobs upstream of the DEV compile "
       "(it was skipped on every run until 2026-10-24)")
-check("needs.cmux-scheme-compile.result == 'success'" in handoff_if,
-      "the handoff must still require the DEV Release compile to succeed")
+check("(needs.cmux-scheme-compile.result == 'success' || needs.dev-release-fleet.outputs.verdict == 'pass')" in handoff_if
+      or ("needs.cmux-scheme-compile.result == 'success'" in handoff_if and "dev-release-fleet" not in handoff_if),
+      "the handoff must still require the DEV Release compile (Mac job or fleet step) to succeed")
 check("(inputs.same_tree_sha == '' || inputs.same_tree_sha == github.sha)" in handoff_if,
       "a same-tree DEV run whose head moved must not be handed over (the publisher rejects it)")
 text = WORKFLOW.read_text()
@@ -87,8 +95,8 @@ verify = re.search(r"^  verify:\n(.*?)(?=^  publish:\n)", publish_text, re.MULTI
 verify_text = verify.group(1) if verify else ""
 check("needs: [sign, runner, sign-blacksmith]" in verify_text,
       "DEV verify must wait for the owned-Mac placement job")
-check("needs.runner.outputs.label" in verify_text and "blacksmith-6vcpu-macos-26" in verify_text,
-      "DEV verify must prefer the picked owned Mac and retain a Blacksmith fallback")
+check("needs.runner.outputs.label" in verify_text and "vars.CI_OVERFLOW_MAC || 'cmux-mac'" in verify_text,
+      "DEV verify must prefer the picked owned Mac and fall back to cmux-mac behind vars.CI_OVERFLOW_MAC")
 check("workflow_run:" not in publish_text,
       "the publisher must be dispatch-only; unrelated cmux-next completions are not DEV artifacts")
 check("SOURCE_RUN_ID: ${{ inputs.source_run_id }}" in publish_text,
