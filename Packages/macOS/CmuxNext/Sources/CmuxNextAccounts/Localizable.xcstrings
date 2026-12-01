@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "cloudStart.envDeliveryFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them."
+          }
+        }
+      }
+    },
     "cloudStart.snapshot.noMachine": {
       "extractionState": "manual",
       "localizations": {
