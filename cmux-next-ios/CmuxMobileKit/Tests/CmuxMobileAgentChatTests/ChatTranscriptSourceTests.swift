@@ -1,5 +1,6 @@
 #if os(iOS)
 @testable import CmuxMobileAgentChat
+import CmuxMobileDesign
 import Foundation
 import Testing
 import UIKit
@@ -81,6 +82,10 @@ import UIKit
         #expect(offline.text == "Mac offline")
         #expect(offline.glyph == .disconnected)
         #expect(SubagentFooter(agent, offline: false).glyph == .running)
+        // A blip says nothing: "Mac offline" waits the chat's quiet bound, as its connection line does.
+        let blip = SubagentFooter(agent, offline: true, quiet: QuietStatusGate())
+        #expect(blip.text == "Read b.swift")
+        #expect(blip.glyph == .running)
         agent.state = .completed
         #expect(SubagentFooter(agent, offline: true).text == "Done", "a finished subagent's footer stays its state offline")
     }

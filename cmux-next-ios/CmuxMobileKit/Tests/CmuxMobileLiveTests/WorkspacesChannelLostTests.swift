@@ -254,6 +254,8 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
 }
 #endif
 
+#if os(iOS)
+// `LiveCoordinator` is iOS-only; the `ios macos` job compiles these tests on macOS.
 /// The workspace list's `daemon` channel closed under a link that stayed up (2026-11-28: the Mac's
 /// daemon dropped the phone's connection while a 505 KB list could not drain over a stalled TURN
 /// link). Nothing bound the list again: it stopped updating while it still read as live, and every
@@ -827,3 +829,4 @@ final class ClosingDaemonDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!rig.reachability.offersRetry)
     }
 }
+#endif
