@@ -153,6 +153,10 @@ pub enum Control {
         offset: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
+        /// With the `clipboard.media` cap: `image/png` or `files`, and `text` is a slice of
+        /// the base64 of the item ([`crate::clipboard::ClipboardItem::encode`]); absent for a text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
     },
     Stats {
         kbps: u32,
@@ -190,6 +194,12 @@ pub enum Control {
         /// Departure receipts lost to the bounded buffer: lost observations, not lost media.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         departure_overflows: Option<u64>,
+        /// The encoder profile the last frame was encoded with (`standard` or `ultra`), as the
+        /// encoder applied it, so a viewer labels the stream from it and never from what it
+        /// asked for. Left out by a host too old to send it and by an encoder without an ultra
+        /// mode (it cannot confirm one).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        encode_profile: Option<String>,
     },
 }
 
@@ -228,8 +238,8 @@ impl StreamKind {
 
 impl From<crate::clipboard::ClipboardPart> for Control {
     fn from(part: crate::clipboard::ClipboardPart) -> Self {
-        let crate::clipboard::ClipboardPart { seq, text, offset, total } = part;
-        Self::Clipboard { seq, text, offset, total }
+        let crate::clipboard::ClipboardPart { seq, text, offset, total, kind } = part;
+        Self::Clipboard { seq, text, offset, total, kind }
     }
 }
 
@@ -237,8 +247,8 @@ impl Control {
     /// The clipboard part this message carries, if it is a `clipboard` message.
     pub fn into_clipboard_part(self) -> Option<crate::clipboard::ClipboardPart> {
         match self {
-            Self::Clipboard { seq, text, offset, total } => {
-                Some(crate::clipboard::ClipboardPart { seq, text, offset, total })
+            Self::Clipboard { seq, text, offset, total, kind } => {
+                Some(crate::clipboard::ClipboardPart { seq, text, offset, total, kind })
             }
             _ => None,
         }

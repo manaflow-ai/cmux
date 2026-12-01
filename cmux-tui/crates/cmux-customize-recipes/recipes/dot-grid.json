@@ -1,0 +1,9 @@
+{
+  "cmuxProfile": 1,
+  "name": "dot-grid",
+  "description": "Dot Field wallpaper in black and white.",
+  "settings": {
+    "appearance.themeFile": "dot-grid",
+    "agentPane.display.font.ui": "geist"
+  }
+}
