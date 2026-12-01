@@ -103,6 +103,7 @@ struct CloudNewWorkspaceSettingTests {
     /// Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud"; 2026-11-29: "local to
     /// autocloud/forced cloud"; 2026-12-01: "this is not an experiment. dont do off by default".
     @Test func everyChatIsOfferedLocalCloudAndAutoWithNoSetting() {
-        #expect(CmuxConfigSnapshot.placeModes == ["local", "cloud", "auto"])
+        let offered = CmuxConfigSnapshot.offeredPlaceModes
+        #expect(offered == ["local", "cloud", "auto"])
     }
 }

@@ -6,7 +6,7 @@
 /// with no pick stays Local: AutoCloud is an option per chat, never every chat's default (Leo, 2026-11-27: "we're not
 /// putting autocloud as THE DEFAULT OPTION FOR EVERY SINGLE CHAT. IT JUST SIMPLY MUST BE AN OPTION.").
 extension CmuxConfigSnapshot {
-    public var placeModes: [String] { Self.placeModes }
+    public var placeModes: [String] { Self.offeredPlaceModes }
 
-    public nonisolated static let placeModes: [String] = ["local", "cloud", "auto"]
+    public nonisolated static let offeredPlaceModes: [String] = ["local", "cloud", "auto"]
 }
