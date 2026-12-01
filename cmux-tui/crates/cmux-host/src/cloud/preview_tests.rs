@@ -126,11 +126,12 @@ impl Http for Fake {
         &self,
         method: &str,
         url: &str,
-        body: &Value,
+        body: Option<&Value>,
         bearer: Option<&str>,
+        _headers: &[(&str, &str)],
     ) -> Result<(u16, Value), String> {
         assert_eq!(method, "POST", "refresh uses POST; share routing is tested separately");
-        self.post(url, body, bearer)
+        self.post(url, body.unwrap_or(&Value::Null), bearer)
     }
 
     fn post(&self, url: &str, body: &Value, bearer: Option<&str>) -> Result<(u16, Value), String> {

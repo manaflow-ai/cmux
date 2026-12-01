@@ -1,13 +1,16 @@
-// Every transcript disclosure chevron sits right after its label's words, the way ChatGPT draws
-// "Worked for 11s ⌄" (Leo, 2026-11-03: "this how chatgpt does their chevrons"): small, muted,
-// pointing down while closed and up while open, never parked at the row's far edge. A label cut with
-// an ellipsis keeps its chevron right after the visible words. design/chat-transcript.md "Chevron
-// after the label".
+// Every transcript disclosure chevron sits right after its label's words (Leo, 2026-11-03: "this how
+// chatgpt does their chevrons"): small, muted, never parked at the row's far edge. For Codex parity
+// (Lucas, 2026-11-06) it points right while closed and down while open. A label cut with an ellipsis
+// keeps its chevron right after the visible words. design/chat-transcript.md "Chevron after the label".
 //
 // Measured in Chromium over the transcript gallery scenes, at a wide and a narrow pane:
 // - every laid-out chevron (an opened group's inner steps too, whose chevron shows on hover) starts
-//   within MAX_GAP px of the right edge of the last visible words before it on its line;
-// - every chevron's glyph is wider than tall (it points down or up, never right).
+//   between MIN_GAP and MAX_GAP px after the right edge of the last visible words before it on its line
+//   (never on the words: Leo, 2026-11-27, on a sender's chip and machine with the chevron touching
+//   them, "these chevrons are too close dont we have any guidelines for these yet?";
+//   docs/cmux-next/ui-guidelines.md);
+// - a closed chevron's glyph is taller than wide (it points right), an open one's wider than tall
+//   (it points down).
 //
 // CMUX_CHEVRON_LOG=1 logs every chevron measured.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -20,6 +23,12 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
   setDefaultTimeout(240_000);
   /** The farthest a chevron's glyph may start after its words, in CSS px. */
   const MAX_GAP = 8;
+  /** The nearest a chevron's glyph may start after its words' ink: --grid-chevron-gap (docs/cmux-next/ui-guidelines.md). */
+  const MIN_GAP = 4;
+  /** The least a first-line preview may keep when it shows: room for an ellipsis and a letter, else it goes. */
+  const MIN_PREVIEW = 24;
+  /** The nearest a chevron may start to the chip (sender, recipient) it follows: docs/cmux-next/ui-guidelines.md's 8px floor. */
+  const MIN_CHIP_GAP = 8;
   const LOG = process.env.CMUX_CHEVRON_LOG === "1";
   const SCENES: { entry: string; variant: string }[] = [
     { entry: "agent-pane.transcript-system-rows", variant: "leo-capture" },
@@ -29,8 +38,35 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
     { entry: "agent-pane.transcript-spacing-table", variant: "shipped" },
     { entry: "agent-pane.transcript-spacing-table", variant: "peer-lines" },
     { entry: "agent-pane.transcript-chevron-after-label", variant: "chatgpt" },
+    // Message rows on one line (Leo, 2026-11-03: "the weird chevron spacing thing"): a send with a
+    // count, SendMessage rows to long names, a bot's received line and a received pair.
+    { entry: "agent-pane.message-line-look", variant: "leo-capture" },
+    { entry: "agent-pane.message-line-look", variant: "single" },
+    // Shut-and-stacked and opened lines: the toggle holds no words, so the chevron follows the
+    // sentence's last box, a link chip or bare words (a machine, "· and 7 more commands"); before
+    // 2026-11-27 an opened one drew it on the last letter (docs/cmux-next/ui-guidelines.md).
+    { entry: "agent-pane.message-line-look", variant: "stacked" },
+    { entry: "agent-pane.message-line-look", variant: "opened" },
+    // An opened lead thought: its own first line and its chevron right after it (cmux#27896 parked it
+    // at the row's far edge).
+    { entry: "agent-pane.claude-desktop-organization", variant: "shared" },
+    // A received line with no first line on it: its chevron follows the sender's chip, closed and open
+    // (Leo, 2026-11-27: "these chevrons are too close dont we have any guidelines for these yet?").
+    { entry: "agent-pane.message-line-look", variant: "quiet" },
+    { entry: "agent-pane.message-line-look", variant: "quiet-received-open" },
+    // A sender on another machine names it after its name ("codex-lane · studio-mac"), closed and
+    // open, default and quiet looks: the chevron follows the machine's name, not the chip (Leo, 2026-11-27, on
+    // "· gcp-agent-lane-19⌄": "these chevrons are too close dont we have any guidelines for these yet?").
+    { entry: "agent-pane.message-line-look", variant: "opened" },
+    { entry: "agent-pane.message-line-look", variant: "quiet-sent-open" },
+    { entry: "agent-pane.remote-sender", variant: "machine" },
+    { entry: "agent-pane.remote-sender", variant: "machine-open" },
+    { entry: "agent-pane.remote-sender", variant: "machine-open-quiet" },
+    { entry: "agent-pane.remote-sender", variant: "machine-open-quiet-open" },
+    // A squeezed first line: the preview that is left must hold an ellipsis and the glyph, or go.
+    { entry: "agent-pane.incoming-message", variant: "files" },
   ];
-  const WIDTHS = [760, 420];
+  const WIDTHS = [760, 420, 240];
 
   try {
     await (await chromium.launch({ headless: true })).close();
@@ -65,11 +101,16 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
   type Chevron = {
     row: string;
     gap: number | null;
+    /** From the chip (a name's box) on its line to the glyph, when one stands before it. */
+    chip: number | null;
+    /** The width of the first-line preview on the chevron's line when it shows words, else null. */
+    preview: number | null;
     /** Whether the words it follows are a trailing status or duration, not the label. */
     trail: boolean;
     width: number;
     height: number;
     edge: number;
+    open: boolean;
   };
   /** A row's trailing status or duration column, which goes after the chevron. */
   const TRAIL = ".cv-tool__trail, .cv-command__meta, .cv-agent-activity__trail, .cv-subagent-done__trail";
@@ -126,9 +167,7 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
       };
       const out: Chevron[] = [];
       for (const chevron of document.querySelectorAll(".acpmux-row .cv-rotor")) {
-        // An opened thought step has no label line: its chevron tops the thought's text at the row's
-        // end (conversation.css .cv-step-thought.is-open), a follow-up to this rule.
-        if (!laidOut(chevron) || chevron.closest(".cv-step-thought.is-open")) continue;
+        if (!laidOut(chevron)) continue;
         const path = chevron.matches("svg") ? chevron.querySelector("path") : chevron.querySelector("svg path");
         if (!path) continue;
         const glyph = path.getBoundingClientRect();
@@ -147,14 +186,32 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
           }
           if (scope.classList.contains("acpmux-row")) break;
         }
+        // The chip's own box, not its words: its padding is not room between it and the glyph.
+        let chip: number | null = null;
+        const middle = (glyph.top + glyph.bottom) / 2;
+        for (const box of row.querySelectorAll(".cv-agent-tag, .cv-agentmsg__name")) {
+          const rect = box.getBoundingClientRect();
+          if (rect.width === 0 || rect.top > middle || rect.bottom < middle || rect.left >= glyph.left) continue;
+          if (chip === null || glyph.left - rect.right < chip) chip = glyph.left - rect.right;
+        }
+        // A chip's box is the words' end when it is nearer than its label's text (its padding is the chip's).
+        if (chip !== null && (gap === null || chip < gap)) gap = chip;
+        let preview: number | null = null;
+        const owner = chevron.closest(".cv-agentmsg__line");
+        const shown = owner?.querySelector(".cv-agentmsg__preview");
+        if (shown && shown.textContent?.trim() && laidOut(shown) && readable(shown))
+          preview = shown.getBoundingClientRect().width;
         const line = chevron.closest(".acpmux-row")!.getBoundingClientRect();
         out.push({
           row: `${row.className || row.tagName} | ${(row.textContent || "").replace(/\s+/g, " ").trim().slice(0, 50)}`,
           gap,
+          chip,
+          preview,
           trail,
           width: glyph.width,
           height: glyph.height,
           edge: line.right - glyph.right,
+          open: chevron.classList.contains("is-open"),
         });
       }
       return out;
@@ -199,16 +256,29 @@ await requireBrowserLane("transcript-chevron-after-label.test.ts", async () => {
       test(`${name}: has disclosure chevrons to measure`, async () => {
         expect((await of(scene, width)).length).toBeGreaterThan(0);
       });
-      test(`${name}: every chevron starts within ${MAX_GAP}px after its words`, async () => {
+      test(`${name}: every chevron starts ${MIN_GAP}-${MAX_GAP}px after its words`, async () => {
         // After its label's words, never after a trailing status or duration at the line's end.
+        // A live "Working for" line holds its clock twice (the sizer and the ticking one): its gap is
+        // measured over both, so it is left to the chevron-column test.
         const far = (await of(scene, width)).filter(
-          ({ gap, trail }) => trail || gap === null || gap < -0.5 || gap > MAX_GAP + 0.5,
+          ({ gap, trail, row }) =>
+            !row.includes("Working for") && (trail || gap === null || gap < MIN_GAP - 0.5 || gap > MAX_GAP + 0.5),
         );
         expect(far).toEqual([]);
       });
-      test(`${name}: every chevron points down or up, never right`, async () => {
-        const sideways = (await of(scene, width)).filter(({ width: wide, height }) => wide <= height);
-        expect(sideways).toEqual([]);
+      test(`${name}: a chevron after a chip starts at least ${MIN_CHIP_GAP}px from it`, async () => {
+        const close = (await of(scene, width)).filter(({ chip }) => chip !== null && chip < MIN_CHIP_GAP - 0.5);
+        expect(close).toEqual([]);
+      });
+      test(`${name}: a preview that shows keeps ${MIN_PREVIEW}px`, async () => {
+        const squeezed = (await of(scene, width)).filter(({ preview }) => preview !== null && preview < MIN_PREVIEW);
+        expect(squeezed.map(({ row, preview }) => `${row} (${preview}px)`)).toEqual([]);
+      });
+      test(`${name}: a closed chevron points right and an open one down`, async () => {
+        const wrong = (await of(scene, width)).filter(({ width: wide, height, open }) =>
+          open ? wide <= height : height <= wide,
+        );
+        expect(wrong).toEqual([]);
       });
     }
 });

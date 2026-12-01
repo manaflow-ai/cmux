@@ -13,7 +13,9 @@ environments whose deployment policy admits the refs that really release:
 - `content-signing`: the content-signing key only
 - `ffi-release`: branch feat-cmux-next, the FFI release App credentials
   (CMUX_FFI_RELEASE_APP_*) only, read by app-ffi-release.yml's publish and
-  repin jobs. The release App credentials (CMUX_RELEASE_APP_*) never enter it.
+  repin jobs, app-ffi-repin.yml's repin job, cmux-mobile-ffi-release.yml's
+  publish and repin jobs and ios-internal-nightly-trigger.yml's dispatch-only
+  yolo job (its stack-branch push). The release App credentials (CMUX_RELEASE_APP_*) never enter it.
 - `nightly-next-promote` and `release-surface-ack`: the release App
   credentials (CMUX_RELEASE_APP_*) only, read by nightly.yml's promote guard
   jobs (promote-nightly-next and promote-nightly-next-acked) to move
@@ -36,7 +38,6 @@ protected ref.
 
 from __future__ import annotations
 
-import json
 import re
 import sys
 from pathlib import Path
@@ -44,13 +45,21 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import workflow_jobs  # noqa: E402
+
 WORKFLOWS = ROOT / ".github/workflows"
 
 RELEASE_ENVIRONMENTS = {"release", "release-next"}
 CONTENT_SIGNING_ENVIRONMENTS = {"content-signing"}
 FFI_RELEASE_ENVIRONMENTS = {"ffi-release"}
 # The only job that may read the FFI release App credentials.
-FFI_RELEASE_READERS = {("app-ffi-release.yml", "publish"), ("app-ffi-release.yml", "repin")}
+FFI_RELEASE_READERS = {("app-ffi-release.yml", "publish"), ("app-ffi-release.yml", "repin"),
+                       ("app-ffi-repin.yml", "repin"),
+                       ("cmux-mobile-ffi-release.yml", "publish"), ("cmux-mobile-ffi-release.yml", "repin"),
+                       # Dispatch-only: pushes the ios-yolo/ stack branch, whose workflows differ from main's
+                       # (GITHUB_TOKEN cannot hold workflows write; run 46080212141).
+                       ("ios-internal-nightly-trigger.yml", "yolo")}
 PROMOTE_ENVIRONMENTS = {"nightly-next-promote", "release-surface-ack"}
 PROMOTE_READERS = {("nightly.yml", "promote-nightly-next"), ("nightly.yml", "promote-nightly-next-acked")}
 TRAIN_ENVIRONMENTS = {"nightly-next-train"}
@@ -65,8 +74,6 @@ SIGNING_SECRET = re.compile(
     r"|CMUX_FFI_RELEASE_APP_[A-Z0-9_]+"
     r"|CONTENT_SIGNING_[A-Z0-9_]+)$"
 )
-SECRET_REFERENCE = re.compile(r"secrets\.([A-Za-z0-9_]+)|secrets\[\s*['\"]([A-Za-z0-9_]+)['\"]\s*\]")
-DYNAMIC_REFERENCE = re.compile(r"secrets\[\s*(?!['\"])")
 QUOTED = re.compile(r"'([^']*)'")
 # In `cond && 'a' || 'b'` the results are the literals after && or ||; the
 # literals inside the condition ('refs/heads/main') are not environment names.
@@ -94,17 +101,72 @@ def allowed_for(secret: str, reader: tuple[str, str] | None = None) -> set[str]:
     return RELEASE_ENVIRONMENTS
 
 
+def called_readers_outside_environment(uses: str, secrets: set[str], dynamic: bool) -> list[str] | None:
+    """For a job that passes signing secrets to `uses`, each job of the called workflow that reads one of
+    them outside that secret's own environment. None when the call cannot be judged (not a local workflow,
+    `secrets: inherit` or a computed lookup, or a called job whose environment is not literal)."""
+    if dynamic or not uses.startswith("./.github/workflows/"):
+        return None
+    called = ROOT / uses.removeprefix("./")
+    if not called.is_file():
+        return None
+    document = yaml.safe_load(called.read_text(encoding="utf-8"))
+    if not isinstance(document, dict):
+        return None
+    outside: list[str] = []
+    for job_name, job in (document.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        read, read_all = referenced_secrets(job)
+        read = read & secrets
+        if read_all:
+            return None
+        if not read:
+            continue
+        values = environment_values(document, job)
+        if values is None:
+            return None
+        entered = values - {""}
+        for secret in sorted(read):
+            allowed = allowed_for(secret, (called.name, job_name))
+            if not entered or not entered <= allowed:
+                outside.append(f"{called.name} {job_name} reads {secret} in {sorted(entered) or 'no environment'}")
+    return outside
+
+
+def forwards_by_name(job: dict, secrets: set[str], dynamic: bool) -> bool:
+    """Whether a `uses:` job only forwards signing secrets: no environment of its own, an `if` that binds
+    one exact protected ref, each one passed as `NAME: ${{ secrets.NAME }}` and read nowhere else in the
+    job, into a local workflow whose every reader of them runs in that secret's own environment."""
+    if dynamic or "uses" not in job or not secrets:
+        return False
+    if workflow_jobs.resolve(job).environment is not None:
+        return False
+    if not EXACT_BRANCH_REF.search(str(job.get("if", ""))):
+        return False
+    passed = job.get("secrets")
+    if not isinstance(passed, dict):
+        return False
+    for secret in secrets:
+        if not re.fullmatch(r"\$\{\{\s*secrets\." + re.escape(secret) + r"\s*\}\}", str(passed.get(secret, "")).strip()):
+            return False
+    rest = {key: value for key, value in job.items() if key != "secrets"}
+    if referenced_secrets(rest)[0] & secrets:
+        return False
+    return called_readers_outside_environment(str(job["uses"]), secrets, dynamic) == []
+
+
 def referenced_secrets(node: object) -> tuple[set[str], bool]:
-    text = json.dumps(node)
-    names = {a or b for a, b in SECRET_REFERENCE.findall(text)}
-    return {name for name in names if SIGNING_SECRET.match(name)}, bool(DYNAMIC_REFERENCE.search(text))
+    """The signing secrets a node reads (tests/workflow_jobs.py: secrets.X, secrets['X'], any case), and
+    whether it can read every secret at once (a computed index, toJSON(secrets), secrets: inherit)."""
+    names = workflow_jobs.secret_names(node)
+    return {name for name in names if SIGNING_SECRET.match(name)}, workflow_jobs.ALL_SECRETS in names
 
 
 def environment_values(document: dict, job: dict) -> set[str] | None:
     """The environment names a job can enter, or None when it cannot be resolved."""
-    environment = job.get("environment")
-    if isinstance(environment, dict):
-        environment = environment.get("name")
+    spec = workflow_jobs.resolve(job).environment  # None, or {"name": ..., ...} however it is written
+    environment = spec.get("name") if spec is not None else None
     if environment is None:
         return {""}
     environment = str(environment).strip()
@@ -169,6 +231,14 @@ def main() -> int:
                 secrets = {"<dynamic secrets[...] lookup>"}
             signing_jobs += 1
             where = f"{path.name} {job_name}"
+            if forwards_by_name(job, secrets, dynamic):
+                # A caller with no environment that passes each signing secret by its own name, on one exact
+                # protected ref, into a local workflow whose every reader runs in that secret's environment.
+                # The caller's value is empty (the secret lives only in the environment); GitHub hands the
+                # called job its environment's value for a passed name, and "" for one not passed (runs
+                # 46247187514, 46298962770). The value exists only inside the called reader, so the caller
+                # neither reads it nor needs to be dispatch-only.
+                continue
             if any(secret.startswith("CMUX_FFI_RELEASE_APP_") for secret in secrets):
                 ffi_readers.add((path.name, job_name))
             scripts = "\n".join(
@@ -189,14 +259,20 @@ def main() -> int:
                         "the signer must be dispatch-only and bind an exact protected ref"
                     )
             if "uses" in job:
-                failures.append(
-                    f"{where}: passes signing secrets {sorted(secrets)} into a reusable workflow; "
-                    "the called job must read them from its own release environment"
-                )
+                # A called workflow sees only the secrets its caller passes, so a local one whose every
+                # reader of them runs in that secret's own environment is the release boundary itself
+                # (ios-internal-nightly.yml review-gate -> ios-review-gate.yml asc-validate, #50706).
+                unprotected = called_readers_outside_environment(str(job["uses"]), secrets, dynamic)
+                if unprotected is None or unprotected:
+                    failures.append(
+                        f"{where}: passes signing secrets {sorted(secrets)} into a reusable workflow; "
+                        "the called job must read them from its own release environment"
+                        + (f" ({'; '.join(unprotected)})" if unprotected else "")
+                    )
                 continue
             values = environment_values(document, job)
             if values is None:
-                failures.append(f"{where}: environment {job.get('environment')!r} cannot be resolved to literal names")
+                failures.append(f"{where}: environment {workflow_jobs.resolve(job).environment!r} cannot be resolved to literal names")
                 continue
             entered = values - {""}
             for secret in sorted(secrets):

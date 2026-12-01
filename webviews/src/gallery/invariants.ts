@@ -16,6 +16,10 @@
 //   menu-fit     menus.md (Leo, 2026-11-01, "a picker that is too wide"): a menu is no wider than
 //                its fullest row needs, its insets and columns included, unless a field-like
 //                trigger sets its width ("at least as wide" as the field).
+//   menu-icon-gutter  menus.md "Menus spend no width or height on nothing": in a menu whose rows carry
+//                icons every action row has one; a row without one starts its text an empty icon slot
+//                in (Leo, 2026-11-22: "some bullshit left indent that indents for literally nothing.
+//                either get rid of the indent or give it an icon"). Toggle rows mark the slot with their check.
 // A rule reads only what the stage shows; a state with no transcript or menu has nothing to check.
 // The pure checks are here (unit tested); `collectInvariants` measures the live page.
 
@@ -126,16 +130,13 @@ function labelOf(element: Element): string {
 function leadingIcon(row: Element): Element | null {
   const box = row.getBoundingClientRect();
   for (const icon of row.querySelectorAll("svg, .cv-spinner")) {
+    // The edited-files card's artwork centres beside its title and counts, not one text line.
+    if (icon.closest(".acpmux-edited-icon")) continue;
     const rect = icon.getBoundingClientRect();
     if (!visible(rect) || rect.width > 24 || rect.height > 24 || rect.width < 6) continue;
     return rect.left - box.left <= 40 ? icon : null;
   }
   return null;
-}
-
-/** The element of `row` that holds an empty icon slot before its words (`data-lead-slot`), if any. */
-function slot(row: Element): Element | null {
-  return row.matches("[data-lead-slot]") ? row : row.querySelector("[data-lead-slot]");
 }
 
 function pxTokens(element: Element): number[] {
@@ -160,6 +161,29 @@ function pxTokens(element: Element): number[] {
   }
   for (const space of [4, 8, 12, 16, 24, 32]) tokens.push(space);
   return [...new Set(tokens)];
+}
+
+/** Row spacing is layout geometry. A fold's compositor translate can be held halfway by a
+ * gallery play; its intermediate drawn gap need not be a token. The shift check still measures
+ * that motion. Read the virtualizer's subpixel placement in their shared coordinate space. */
+function transcriptGap(above: HTMLElement, below: HTMLElement): number {
+  const a = getComputedStyle(above);
+  const b = getComputedStyle(below);
+  if (
+    above.offsetParent === below.offsetParent &&
+    a.position === "absolute" &&
+    b.position === "absolute" &&
+    a.boxSizing === "border-box"
+  ) {
+    const gap =
+      Number.parseFloat(b.top) +
+      Number.parseFloat(b.marginTop) -
+      Number.parseFloat(a.top) -
+      Number.parseFloat(a.marginTop) -
+      Number.parseFloat(a.height);
+    if (Number.isFinite(gap)) return gap;
+  }
+  return below.getBoundingClientRect().top - above.getBoundingClientRect().bottom;
 }
 
 function transcriptViolations(doc: Document): Violation[] {
@@ -189,27 +213,38 @@ function transcriptViolations(doc: Document): Violation[] {
               detail: `${key}: its icon centres ${fmt(delta)} px off its first line`,
             });
         }
-      } else if (slot(row)) {
-        // A row that keeps the icon slot empty by design (the running turn's live line, Thinking.tsx
-        // `data-lead-slot`): its words start on the text column, its lead edge is its box's start.
-        leads.push({ key, edge: slot(row)!.getBoundingClientRect().left });
       } else if (text) leads.push({ key, edge: text.left });
     }
     violations.push(...offColumn(leads, "icon-column", "the lead edge"));
     const gaps: { key: string; gap: number }[] = [];
     for (let index = 1; index < rows.length; index++) {
-      const above = rows[index - 1]!.getBoundingClientRect();
-      const below = rows[index]!.getBoundingClientRect();
-      if (below.top < above.bottom - EDGE_SLACK) continue;
+      const gap = transcriptGap(rows[index - 1]! as HTMLElement, rows[index]! as HTMLElement);
+      if (gap < -EDGE_SLACK) continue;
       gaps.push({
         key: `${labelOf(rows[index - 1]!)} -> ${labelOf(rows[index]!)}`,
-        gap: half(below.top - above.bottom),
+        gap: half(gap),
       });
     }
     violations.push(...offTokenGaps(gaps, pxTokens(scroller)));
   }
   return violations;
 }
+
+/** The action rows of a menu whose other rows carry icons but they do not (`menu-icon-gutter`). */
+export function iconGutterGaps(name: string, rows: { label: string; icon: boolean; toggle: boolean }[]): Violation[] {
+  const actions = rows.filter((row) => !row.toggle);
+  if (!actions.some((row) => row.icon)) return [];
+  return actions
+    .filter((row) => !row.icon)
+    .map((row) => ({
+      rule: "menu-icon-gutter",
+      key: `menu-icon-gutter:${name} ${row.label}`,
+      detail: `${name} ${row.label}: no icon in a menu whose other rows have one, so its text starts an empty icon slot in`,
+    }));
+}
+
+const MENU_ICON = ":scope > :is(.ui-menu-icon, .icon-menu-emoji)";
+const TOGGLE = "[role='menuitemcheckbox'], [role='menuitemradio'], [aria-checked]";
 
 // A listbox counts only inside a popup: a list panel the width of its pane is no menu.
 const MENU = ".ui-popup, [role='menu'], [popover] [role='listbox'], [role='dialog'] [role='listbox']";
@@ -223,7 +258,12 @@ function menuViolations(doc: Document): Violation[] {
   );
   const rowHeight = Number.parseFloat(getComputedStyle(doc.documentElement).getPropertyValue("--ds-control-row")) || 28;
   for (const menu of menus) {
-    const name = labelOf(menu).slice(0, 48);
+    // A scroll shell (`.ui-popup-scroll-shell`) carries the glass and no name of its own; the list it
+    // holds does, so the menu keeps the name its rows' list gives it.
+    const named = menu.matches(".ui-popup-scroll-shell:not([aria-label])")
+      ? (menu.querySelector(":scope > [aria-label]") ?? menu)
+      : menu;
+    const name = labelOf(named).slice(0, 48);
     const items = [...menu.querySelectorAll(ITEM)].filter((item) => visible(item.getBoundingClientRect()));
     if (items.length < 2) continue;
     violations.push(
@@ -236,6 +276,18 @@ function menuViolations(doc: Document): Violation[] {
         }),
         "menu-label",
         "the label",
+      ),
+    );
+    violations.push(
+      ...iconGutterGaps(
+        name,
+        items
+          .filter((item) => item.classList.contains("ui-menu-item"))
+          .map((item) => ({
+            label: labelOf(item),
+            icon: !!item.querySelector(MENU_ICON),
+            toggle: item.matches(TOGGLE),
+          })),
       ),
     );
     for (const item of items) {

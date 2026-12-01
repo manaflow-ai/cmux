@@ -7,8 +7,11 @@ public import CmuxNextDesignTokens
 /// stores and `cmux.json` / the CLI accept.
 ///
 /// Group colors are user content, so blue is allowed here (the no-blue rule
-/// covers app chrome). Every token is one hue at low saturation, tuned so a
-/// window full of groups still reads as calm gray chrome.
+/// covers app chrome). The tokens draw the vibrant palette (``GroupPalette/vibrant``): clean,
+/// bright colors that read as color on dark and light glass. They replace the low-saturation set
+/// that went brown and olive under a dark veil (Leo 2026-11-06: "these are ugly-ass colors,
+/// bro. These are frumpy"); a sidebar group draws its token from the chosen palette
+/// (`GroupColor.paletteRGB`).
 public nonisolated enum GroupColor: String, CaseIterable, Codable, Hashable, Sendable {
     case grey
     case blue
@@ -20,11 +23,11 @@ public nonisolated enum GroupColor: String, CaseIterable, Codable, Hashable, Sen
     case cyan
     case orange
 
-    /// The color a new space or browser profile gets: the first of
-    /// `automaticOrder` not in `used`; never blue or grey. Nil when every
-    /// such color is in use. Groups get none: no color until a person picks one.
-    public static func automatic(used: Set<String>) -> GroupColor? {
-        automaticOrder.first { !used.contains($0.rawValue) }
+    /// A stored workspace color: a palette name in any case, `gray` for `grey` as the sidebar reads
+    /// it. Nil for no color or a name outside the palette.
+    public init?(stored: String?) {
+        guard let name = stored?.lowercased() else { return nil }
+        self.init(rawValue: name == "gray" ? "grey" : name)
     }
 
     /// A stable palette color for an unbranded harness or session mark. Groups with no
@@ -65,22 +68,30 @@ public nonisolated enum GroupColor: String, CaseIterable, Codable, Hashable, Sen
     public var wash: NSColor { swatch.withAlphaComponent(0.09) }
 
     /// Where a group color draws: the color itself, or a background that carries text.
-    public enum Role: Sendable {
+    public enum Role: String, Sendable {
         case swatch
         case fill
     }
 
-    /// The color in its light or dark variant (`swatch`, `fill`), in sRGB.
+    /// The color in its light or dark variant (`swatch`, `fill`), in sRGB: the vibrant palette's color, and for a
+    /// background that carries text, that color taken toward the sidebar's black or white
+    /// (`tokens.group_color_rgb`; the vibrant tables live in cmux-design-core).
     public func rgb(_ role: Role, dark: Bool) -> ThemeRGB {
-        let (hue, chroma) = hueAndChroma
-        let (saturation, brightness): (CGFloat, CGFloat) = switch role {
-        case .swatch: dark ? (0.40, 0.68) : (0.42, 0.64)
-        case .fill: dark ? (0.34, 0.40) : (0.30, 0.86)
-        }
-        let color = NSColor(calibratedHue: hue / 360, saturation: saturation * chroma, brightness: brightness, alpha: 1)
-        guard let srgb = color.usingColorSpace(.sRGB) else { return ThemeRGB(red: brightness, green: brightness, blue: brightness) }
-        return ThemeRGB(red: srgb.redComponent, green: srgb.greenComponent, blue: srgb.blueComponent)
+        Self.rgbTable[RGBRequest(color: self, role: role.rawValue, dark: dark)] ?? WireColor.neutral.rgb
     }
+
+    private nonisolated struct RGBRequest: Encodable, Hashable, Sendable {
+        let color: GroupColor
+        let role: String
+        let dark: Bool
+    }
+
+    /// Every token's colour in both roles and variants, resolved once: the sidebar reads it while drawing.
+    private nonisolated static let rgbTable: [RGBRequest: ThemeRGB] = Dictionary(uniqueKeysWithValues:
+        allCases.flatMap { color in [Role.swatch, .fill].flatMap { role in [false, true].map { dark in
+            let request = RGBRequest(color: color, role: role.rawValue, dark: dark)
+            return (request, runGroupOp("group_color_rgb", request, else: WireColor.neutral).rgb)
+        } } })
 
     /// Hue in degrees and relative chroma. Grey has no chroma.
     private var hueAndChroma: (hue: CGFloat, chroma: CGFloat) {

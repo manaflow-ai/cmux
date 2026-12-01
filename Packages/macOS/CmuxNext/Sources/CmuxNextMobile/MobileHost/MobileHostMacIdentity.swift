@@ -40,6 +40,13 @@ public struct MobileHostMacIdentity: Sendable, Equatable {
     static func hex(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
 }
 
+/// Why ``MobileHostMacIdentityStore/loadOrCreate(fileStoreOnRefusal:)`` has no key yet.
+public enum MobileHostMacIdentityError: Error, Equatable {
+    /// The Keychain holds this Mac's key but refused the read (locked, or this build may not read
+    /// it); the caller tries again rather than prove a second identity.
+    case keychainRefused(OSStatus)
+}
+
 /// Where the identity key lives: the login Keychain (a generic password of
 /// `service`, this device only), created on first use. When the Keychain
 /// refuses (a build without Keychain access), a 0600 file in the iPhone host's
@@ -49,11 +56,18 @@ public struct MobileHostMacIdentity: Sendable, Equatable {
 /// another build's key. Every call runs with Keychain UI off (``LoginKeychain/withoutUI(_:)``): a
 /// login item trusts the signature that made it, so an earlier build of the same bundle id signed
 /// another way (a rebuilt DEV tag, an ad hoc rig build) would otherwise make macOS ask for the
-/// login keychain password. That read is refused instead and the file store is used, with a new
-/// key when the file has none (phones paired with the old build pair again).
+/// login keychain password. That read is refused instead and the caller retries; only a DEV build
+/// uses the file store (its key, or a new one) after its retries (phones paired with the old build
+/// pair again).
 public struct MobileHostMacIdentityStore: Sendable {
     public let service: String
     public let fallbackFile: URL
+    /// A DEV build's copy of the Keychain key (`mac-identity.keychain-copy`, 0600), nil elsewhere.
+    /// A rebuilt DEV tag is signed another way and may never read the item its earlier build made;
+    /// with no copy it minted a new file key, a second identity, and the phone that pinned the
+    /// Keychain's refused the Mac as `mac_identity_changed` after every republish (drawn-tabs,
+    /// 2026-11-25). The copy is the Keychain key itself, so proving it is proving the pinned identity.
+    public let keychainCopyFile: URL?
     /// Off in tests: only the file is used.
     let useKeychain: Bool
     let keychain: MobileHostSecItems
@@ -70,13 +84,19 @@ public struct MobileHostMacIdentityStore: Sendable {
         return context
     }
 
-    public init(bundleID: String, stateDirectory: URL, useKeychain: Bool = true, loginKeychain: LoginKeychain) {
-        self.init(bundleID: bundleID, stateDirectory: stateDirectory, useKeychain: useKeychain, keychain: .system, loginKeychain: loginKeychain)
+    /// - Parameter keepsKeychainCopy: A DEV build: keep ``keychainCopyFile`` so a rebuild that may not
+    ///   read the Keychain item proves the same key.
+    public init(bundleID: String, stateDirectory: URL, useKeychain: Bool = true, keepsKeychainCopy: Bool = false,
+                loginKeychain: LoginKeychain) {
+        self.init(bundleID: bundleID, stateDirectory: stateDirectory, useKeychain: useKeychain,
+                  keepsKeychainCopy: keepsKeychainCopy, keychain: .system, loginKeychain: loginKeychain)
     }
 
-    init(bundleID: String, stateDirectory: URL, useKeychain: Bool = true, keychain: MobileHostSecItems, loginKeychain: LoginKeychain) {
+    init(bundleID: String, stateDirectory: URL, useKeychain: Bool = true, keepsKeychainCopy: Bool = false,
+         keychain: MobileHostSecItems, loginKeychain: LoginKeychain) {
         service = Self.service(bundleID: bundleID)
         fallbackFile = stateDirectory.appendingPathComponent("mac-identity", isDirectory: false)
+        keychainCopyFile = keepsKeychainCopy ? stateDirectory.appendingPathComponent("mac-identity.keychain-copy", isDirectory: false) : nil
         self.useKeychain = useKeychain
         self.keychain = keychain
         self.loginKeychain = loginKeychain
@@ -88,16 +108,66 @@ public struct MobileHostMacIdentityStore: Sendable {
     /// The stored key, or a new one saved now. Blocking I/O: call it off the main actor.
     /// It never shows Keychain UI: an item this build may not read without asking (a
     /// re-signed app) is skipped, with a log line, for the file store.
-    public func loadOrCreate() throws -> MobileHostMacIdentity {
-        if useKeychain, let stored = keychainRead().flatMap(MobileHostMacIdentity.restore) { return stored }
-        if let data = try? Data(contentsOf: fallbackFile), let stored = MobileHostMacIdentity.restore(data) {
-            return stored
+    ///
+    /// One identity, whichever store answers. A Keychain that refused one read used to make a new
+    /// file key, a second identity beside the Keychain's; later launches proved whichever store
+    /// answered, so a phone that pinned the Keychain key refused this Mac as `mac_identity_changed`
+    /// on every launch the Keychain refused (2026-11-03: the approval prompt came only after a
+    /// relaunch). So:
+    /// - a Keychain read that answers removes a file key beside it (the Keychain key is the one
+    ///   phones pin; the copy on disk only made the second identity);
+    /// - a refused read proves no file key and makes none unless `fileStoreOnRefusal`: a file key
+    ///   beside a Keychain item that refuses is the second identity (phones pinned the Keychain's), so
+    ///   the caller waits and reads again. A build that can never read the item (a re-signed DEV app)
+    ///   passes `fileStoreOnRefusal` after its retries and keeps one key of its own in the file.
+    /// - a DEV build keeps a copy of the Keychain key (``keychainCopyFile``) and proves it when the
+    ///   read is refused, at once: it is the key phones pinned, not a second identity.
+    public func loadOrCreate(fileStoreOnRefusal: Bool = true) throws -> MobileHostMacIdentity {
+        let fileKey = (try? Data(contentsOf: fallbackFile)).flatMap(MobileHostMacIdentity.restore)
+        var refused: OSStatus?
+        if useKeychain {
+            switch keychainRead() {
+            case .found(let data):
+                if let stored = MobileHostMacIdentity.restore(data) {
+                    if fileKey != nil { setAsideFileKey() }
+                    keepKeychainCopy(of: stored)
+                    return stored
+                }
+            case .notFound:
+                break
+            case .refused(let status):
+                refused = status
+                if let copied = keychainCopy() {
+                    Self.logger.notice("iPhone host identity: Keychain read refused; proving this DEV build's copy of its key")
+                    return copied
+                }
+            }
         }
+        if let refused, !fileStoreOnRefusal { throw MobileHostMacIdentityError.keychainRefused(refused) }
+        if let fileKey { return fileKey }
         let identity = MobileHostMacIdentity.generate()
-        if !(useKeychain && keychainAdd(identity.privateKey)) {
-            try writeFallback(identity.privateKey)
+        if useKeychain && refused == nil && keychainAdd(identity.privateKey) {
+            keepKeychainCopy(of: identity)
+        } else {
+            try writeSecret(identity.privateKey, to: fallbackFile)
         }
         return identity
+    }
+
+    /// This DEV build's copy of its Keychain key, nil when there is none (or it is not a DEV build).
+    private func keychainCopy() -> MobileHostMacIdentity? {
+        guard let keychainCopyFile else { return nil }
+        return (try? Data(contentsOf: keychainCopyFile)).flatMap(MobileHostMacIdentity.restore)
+    }
+
+    /// Writes the copy when it is missing or holds another key (a DEV build only).
+    private func keepKeychainCopy(of identity: MobileHostMacIdentity) {
+        guard let keychainCopyFile, keychainCopy() != identity else { return }
+        do {
+            try writeSecret(identity.privateKey, to: keychainCopyFile)
+        } catch {
+            Self.logger.error("iPhone host identity: could not keep the DEV copy of the key (\(String(describing: error), privacy: .public))")
+        }
     }
 
     static func query(service: String) -> [String: Any] {
@@ -119,26 +189,42 @@ public struct MobileHostMacIdentityStore: Sendable {
                                          kSecAttrLabel as String: "cmux iPhone host identity"]) { $1 }
     }
 
-    private func keychainRead() -> Data? {
+    enum KeychainRead { case found(Data), notFound, refused(OSStatus) }
+
+    private func keychainRead() -> KeychainRead {
         let (status, data) = loginKeychain.withoutUI { keychain.copy(Self.readQuery(service: service)) }
-        guard status == errSecSuccess else {
-            if status != errSecItemNotFound {
-                Self.logger.error("iPhone host identity: Keychain read refused (\(status, privacy: .public)); using the file store")
-            }
-            return nil
+        switch status {
+        case errSecSuccess: return data.map(KeychainRead.found) ?? .notFound
+        case errSecItemNotFound: return .notFound
+        default:
+            Self.logger.error("iPhone host identity: Keychain read refused (\(status, privacy: .public))")
+            return .refused(status)
         }
-        return data
     }
 
     private func keychainAdd(_ privateKey: Data) -> Bool {
         loginKeychain.withoutUI { keychain.add(Self.addQuery(service: service, privateKey: privateKey)) } == errSecSuccess
     }
 
-    private func writeFallback(_ privateKey: Data) throws {
-        let directory = fallbackFile.deletingLastPathComponent()
+    /// The file key beside a readable Keychain key is a second identity: it stops counting, but it is
+    /// moved aside (`mac-identity.superseded`), never deleted, so a phone that pinned it while the
+    /// Mac was split can still be recovered from it by hand.
+    private func setAsideFileKey() {
+        let aside = fallbackFile.appendingPathExtension("superseded")
+        do {
+            if FileManager.checked.fileExists(atPath: aside.path) { try FileManager.checked.removeItem(at: aside) }
+            try FileManager.checked.moveItem(at: fallbackFile, to: aside)
+            Self.logger.error("iPhone host identity: the file key beside the Keychain's was a second identity; set aside")
+        } catch {
+            Self.logger.error("iPhone host identity: could not set the second identity aside (\(String(describing: error), privacy: .public))")
+        }
+    }
+
+    private func writeSecret(_ privateKey: Data, to file: URL) throws {
+        let directory = file.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        try privateKey.write(to: fallbackFile, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fallbackFile.path)
+        try privateKey.write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
 }

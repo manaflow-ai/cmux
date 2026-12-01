@@ -6,7 +6,19 @@ use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::process::Stdio;
 
+/// The current trusted launch inputs for one workflow host request.  Resolve
+/// the owner's profile once, then derive every value from that same snapshot.
+#[derive(Clone, Debug)]
+pub(crate) struct WorkflowToolSnapshot {
+    pub allowed_tools: Option<Vec<String>>,
+    pub upstreams: String,
+    pub upstream_names: Vec<String>,
+}
+
 impl Hub {
+    /// Starts workflow `name` of chat `owner`. `caller_subagent` is the Claude Code subagent
+    /// (`{id, type}`) whose MCP call starts it, when one does (`subagent_call.rs`): the run's
+    /// commands and its runner's tool calls run as that subagent (`RunRecord::caller_subagent`).
     pub async fn workflow_start(
         self: &Arc<Self>,
         owner: &Arc<Session>,
@@ -14,13 +26,12 @@ impl Hub {
         source: String,
         args: Value,
         local_principal: bool,
+        caller_subagent: Option<Value>,
     ) -> Result<RunRecord> {
         let meta = owner.meta();
         anyhow::ensure!(!meta.remote_origin, "a remote chat starts no local workflow");
-        let env = self.bg_env(owner, &meta).await.map_err(|e| anyhow::anyhow!(e.message))?;
-        let allowed_tools = env.get(crate::agent_tools::MCP_TOOLS_ENV).map(|v| {
-            v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
-        });
+        let profile = self.workflow_tool_profile(&meta).await?;
+        let allowed_tools = workflow_profile_tools(&profile, &meta);
         let id = format!("wf-{}", uuid::Uuid::now_v7().simple());
         let run = self.workflow_runs.store().start(RunRecord {
             version: 1,
@@ -37,6 +48,7 @@ impl Hub {
             state: State::Running,
             activities: BTreeMap::new(),
             outcome: None,
+            caller_subagent,
         })?;
         let _gate = self.workflow_runs.gate(&run.id).lock_owned().await;
         self.workflow_launch(&run).await?;
@@ -45,46 +57,79 @@ impl Hub {
 
     /// Current preset restrictions can narrow a pinned run, never grant it new tools.
     pub async fn workflow_allowed_tools(&self, run: &RunRecord) -> Result<Option<Vec<String>>> {
+        Ok(self.workflow_tool_snapshot(run).await?.allowed_tools)
+    }
+
+    /// Resolve the owner's current profile once for a host request.  The
+    /// pinned run ceiling intersects with that one profile, and the same
+    /// profile supplies the folded upstream configuration.
+    pub(crate) async fn workflow_tool_snapshot(
+        &self,
+        run: &RunRecord,
+    ) -> Result<WorkflowToolSnapshot> {
         let owner = self.resolve(&run.owner_session_id).map_err(|e| anyhow::anyhow!(e.message))?;
-        let env =
-            self.bg_env(&owner, &owner.meta()).await.map_err(|e| anyhow::anyhow!(e.message))?;
-        let current = env.get(crate::agent_tools::MCP_TOOLS_ENV).map(|v| {
-            v.split(',')
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned)
-                .collect::<Vec<_>>()
-        });
-        Ok(match (&run.allowed_tools, current) {
+        let meta = owner.meta();
+        let profile = self.workflow_tool_profile(&meta).await?;
+        let current = workflow_profile_tools(&profile, &meta);
+        let allowed_tools = match (&run.allowed_tools, current) {
             (None, current) => current,
             (Some(pinned), None) => Some(pinned.clone()),
             (Some(pinned), Some(current)) => {
                 Some(pinned.iter().filter(|tool| current.contains(tool)).cloned().collect())
             }
-        })
+        };
+
+        let env = &profile.env;
+        let upstreams = if crate::agent_tools::left_out(meta.remote_origin, env, &profile.argv) {
+            "[]".into()
+        } else {
+            let config = crate::agent_tools::current()
+                .scoped(env)
+                .without_off(env)
+                .for_session(&run.owner_session_id)
+                .folded()
+                .mcp_config();
+            config
+                .as_ref()
+                .and_then(|config| config.pointer("/mcpServers/cmux/env/CMUX_MCP_UPSTREAMS"))
+                .and_then(Value::as_str)
+                .unwrap_or("[]")
+                .to_owned()
+        };
+        let specs: Vec<Value> = serde_json::from_str(&upstreams)?;
+        let upstream_names = specs
+            .iter()
+            .filter_map(|spec| spec.get("name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        Ok(WorkflowToolSnapshot { allowed_tools, upstreams, upstream_names })
     }
 
-    /// Fold only the same trusted tool-server specs this owner's next agent launch gets.
-    /// These launch credentials never enter the durable run record or status response.
-    async fn workflow_upstreams(&self, run: &RunRecord) -> Result<String> {
-        let owner = self.resolve(&run.owner_session_id).map_err(|e| anyhow::anyhow!(e.message))?;
-        let meta = owner.meta();
-        let env = self.bg_env(&owner, &meta).await.map_err(|e| anyhow::anyhow!(e.message))?;
-        if crate::agent_tools::left_out(meta.remote_origin, &env, &[]) {
-            return Ok("[]".into());
-        }
-        let config = crate::agent_tools::current()
-            .scoped(&env)
-            .without_off(&env)
-            .for_session(&run.owner_session_id)
-            .folded()
-            .mcp_config();
-        Ok(config
-            .as_ref()
-            .and_then(|config| config.pointer("/mcpServers/cmux/env/CMUX_MCP_UPSTREAMS"))
-            .and_then(Value::as_str)
-            .unwrap_or("[]")
-            .to_owned())
+    async fn workflow_tool_profile(
+        &self,
+        meta: &SessionMeta,
+    ) -> Result<crate::config::HarnessProfile> {
+        // Tool folding reads the resolved session profile before harness_command
+        // strips fold-only OFF_ENV and WORKSPACE_KEY from the agent process env.
+        let (profile, defaults) = {
+            let config = self.config.read().await;
+            let profile = super::resolve::session_profile(
+                &config,
+                &meta.harness,
+                &meta.cwd,
+                meta.remote_origin,
+            )
+            .map_err(|error| anyhow::anyhow!(error))?;
+            (profile, config.defaults_for(&meta.harness))
+        };
+        let mut profile = self
+            .spawn_profile_for(meta, &profile, &defaults.env)
+            .await
+            .map_err(|error| anyhow::anyhow!(error.message))?;
+        tokio::task::spawn_blocking(move || {
+            profile.env = crate::agent::resolved_profile_env(&profile)?;
+            Ok(profile)
+        })
+        .await?
     }
 
     pub async fn workflow_resume(self: &Arc<Self>, id: &str, owner: &str) -> Result<RunRecord> {
@@ -114,6 +159,11 @@ impl Hub {
         for activity in run.activities.values().filter(|a| a.outcome.is_none()) {
             let result: Result<()> = async {
                 match &activity.child {
+                    Child::CiMachine { intent } => {
+                        self.workflow_ci_cancel(activity, intent)
+                            .await
+                            .map_err(|error| anyhow::anyhow!(error.message))?;
+                    }
                     Child::Agent { session_id, prompt_id, host } => {
                         if host.as_deref().is_some_and(|host| host != "local") {
                             self.workflow_cancel_remote(run, activity)
@@ -238,6 +288,7 @@ impl Hub {
 
     async fn workflow_spawn(self: &Arc<Self>, run: &RunRecord) -> Result<()> {
         let mut command = workflow_runner_command()?;
+        let tools = self.workflow_tool_snapshot(run).await?;
         let Some(token) = self.workflow_runs.issue_runner(run)? else {
             return Ok(());
         };
@@ -250,18 +301,25 @@ impl Hub {
             &run.generation.to_string(),
         ]);
         command.env_clear();
-        for key in ["PATH", "HOME", "USER", "TMPDIR", "XDG_RUNTIME_DIR", "ACPMUX_HOME"] {
+        for key in RUNNER_ENV {
             if let Some(value) = std::env::var_os(key) {
                 command.env(key, value);
             }
         }
         command.envs(super::person::caller_env(&run.owner_session_id));
+        // The runner may outlive this daemon run: the next one knows it by this token too.
+        self.caller_issued(&run.owner_session_id);
         command.env("ACPMUX_SESSION_ID", &run.owner_session_id);
         command.env(crate::agent_tools::AGENT_SESSION_ENV, &run.owner_session_id);
         command.env(crate::workflow_runs::RUNNER_TOKEN_ENV, token);
-        command.env(crate::agent_tools::UPSTREAMS_ENV, self.workflow_upstreams(run).await?);
-        if let Some(tools) = self.workflow_allowed_tools(run).await? {
-            command.env(crate::agent_tools::MCP_TOOLS_ENV, tools.join(","));
+        // The subagent that started the run, as its Bash would be marked (`bg_hook.rs`): the
+        // acpmux MCP server the runner starts names it on the script's sends and tasks.
+        if let Some(mark) = workflow_subagent_mark(run) {
+            command.env(crate::cli::sender::SUBAGENT_ENV, mark);
+        }
+        command.env(crate::agent_tools::UPSTREAMS_ENV, tools.upstreams);
+        if let Some(allowed) = tools.allowed_tools {
+            command.env(crate::agent_tools::MCP_TOOLS_ENV, allowed.join(","));
         }
         command
             .current_dir(&run.cwd)
@@ -312,6 +370,35 @@ impl Hub {
     }
 }
 
+fn workflow_profile_tools(
+    profile: &crate::config::HarnessProfile,
+    meta: &SessionMeta,
+) -> Option<Vec<String>> {
+    if crate::agent_tools::left_out(meta.remote_origin, &profile.env, &profile.argv)
+        || meta.tools.off.iter().any(|tool| tool == "mcp:cmux")
+    {
+        return Some(Vec::new());
+    }
+    profile.env.get(crate::agent_tools::MCP_TOOLS_ENV).map(|value| {
+        value.split(',').map(str::trim).filter(|name| !name.is_empty()).map(str::to_owned).collect()
+    })
+}
+
+/// `TYPE:ID` of the subagent that started `run` (`cli::sender::SUBAGENT_ENV`), when its words are
+/// plain (`cli::sender::subagent_word`).
+fn workflow_subagent_mark(run: &RunRecord) -> Option<String> {
+    let sub = run.caller_subagent.as_ref()?;
+    let word = |key: &str| {
+        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
+    };
+    Some(format!("{}:{}", word("type")?, word("id")?))
+}
+
+/// What a workflow runner keeps of the daemon's environment; `CMUX_BUILD_SPACE` keeps its
+/// Cloud calls in the daemon's build space.
+const RUNNER_ENV: [&str; 7] =
+    ["PATH", "HOME", "USER", "TMPDIR", "XDG_RUNTIME_DIR", "ACPMUX_HOME", "CMUX_BUILD_SPACE"];
+
 fn workflow_runner_command() -> Result<tokio::process::Command> {
     let own = crate::self_command::SelfCommand::current()?;
     if !own.prefix.is_empty() {
@@ -332,160 +419,10 @@ fn workflow_runner_command() -> Result<tokio::process::Command> {
     anyhow::bail!("native workflows require the cmux executable beside acpmux")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "workflow_runs_tests.rs"]
+mod tests;
 
-    fn recovery_fixture() -> (tempfile::TempDir, Arc<Hub>, RunRecord) {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        // Construct before entering a runtime, so no background hub task holds a clone.
-        let mut hub = Hub::new(cfg, store);
-        Arc::get_mut(&mut hub).unwrap().workflow_runs =
-            crate::workflow_runs::Service::with_root(dir.path().into());
-        let run = hub
-            .workflow_runs
-            .store()
-            .start(RunRecord {
-                version: 1,
-                id: "wf-live-recovery".into(),
-                name: "Recovery".into(),
-                owner_session_id: "owner".into(),
-                local_principal: false,
-                source: "return 1;".into(),
-                source_hash: String::new(),
-                args: Value::Null,
-                allowed_tools: None,
-                cwd: dir.path().into(),
-                generation: 0,
-                state: State::Running,
-                activities: BTreeMap::new(),
-                outcome: None,
-            })
-            .unwrap();
-        (dir, hub, run)
-    }
-
-    #[test]
-    fn workflow_runs_recovery_preserves_a_runner_launched_by_this_daemon() {
-        let (_dir, hub, run) = recovery_fixture();
-        // A local resume can finish before startup recovery takes its snapshot.
-        let proof = hub.workflow_runs.issue_runner(&run).unwrap().unwrap();
-        let (mut stop, finished) = hub.workflow_runs.track_runner(&run.id, run.generation);
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(hub.recover_workflows());
-        assert_eq!(
-            hub.workflow_runs.store().get(&run.id).unwrap(),
-            run,
-            "recovery replaced a runner that this daemon already owns"
-        );
-        assert!(hub.workflow_runs.authorize_runner(&run.id, run.generation, &proof).is_ok());
-        assert!(matches!(stop.try_recv(), Err(tokio::sync::oneshot::error::TryRecvError::Empty)));
-        finished.send(()).unwrap();
-        hub.workflow_runs.retire_runner(&run.id, run.generation);
-    }
-
-    #[test]
-    fn workflow_runs_recovery_finishes_pause_even_if_a_launch_proof_remains() {
-        let (_dir, hub, run) = recovery_fixture();
-        let pausing = hub.workflow_runs.store().pause(&run.id, &run.owner_session_id).unwrap();
-        // Even an outstanding current-generation launch proof cannot skip cleanup.
-        hub.workflow_runs.issue_runner(&pausing).unwrap().unwrap();
-        assert!(hub.workflow_runs.owns_runner(&run.id, pausing.generation));
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(hub.recover_workflows());
-        let recovered = hub.workflow_runs.store().get(&run.id).unwrap();
-        assert_eq!(recovered.state, State::Paused);
-        assert_eq!(recovered.generation, pausing.generation);
-        assert!(!hub.workflow_runs.owns_runner(&run.id, pausing.generation));
-    }
-
-    #[tokio::test]
-    async fn workflow_cancellation_accepts_machine_handles_that_never_launched() {
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        let owner = format!("workflow-unlaunched-{}", uuid::Uuid::now_v7().simple());
-        let meta: SessionMeta = serde_json::from_value(json!({
-            "schema":crate::store::META_SCHEMA,"id":owner,"name":"Workflow machine owner",
-            "harness":"fake","cwd":std::env::temp_dir(),"status":"idle","createdAt":1,"updatedAt":1
-        }))
-        .unwrap();
-        store.save(&meta).unwrap();
-        let hub = Hub::new(cfg, store);
-        let run = RunRecord {
-            version: 1,
-            id: format!("wf-{}", uuid::Uuid::now_v7().simple()),
-            name: "Unlaunched machine".into(),
-            owner_session_id: owner.clone(),
-            local_principal: false,
-            source: "source".into(),
-            source_hash: String::new(),
-            args: json!([]),
-            allowed_tools: None,
-            cwd: std::env::temp_dir(),
-            generation: 1,
-            state: State::Pausing,
-            activities: BTreeMap::from([(
-                "machine".into(),
-                crate::workflow_runs::ActivityRecord {
-                    id: "machine".into(),
-                    kind: "machine".into(),
-                    fingerprint: "pinned".into(),
-                    child: Child::Machine {
-                        session_id: owner,
-                        task_id: "never-launched".into(),
-                        host: None,
-                    },
-                    policy: Value::Null,
-                    outcome: None,
-                },
-            )]),
-            outcome: None,
-        };
-        hub.workflow_cancel_children(&run).await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn cancelling_a_stale_activity_never_fences_another_prompt() {
-        let mut cfg = crate::config::Config::default();
-        cfg.store.mode = crate::config::StoreMode::Memory;
-        let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
-        let meta: SessionMeta = serde_json::from_value(json!({
-            "schema":crate::store::META_SCHEMA,"id":"workflow-child","name":"Workflow child",
-            "harness":"fake","cwd":std::env::temp_dir(),"status":"idle","createdAt":1,"updatedAt":1
-        }))
-        .unwrap();
-        store.save(&meta).unwrap();
-        let hub = Hub::new(cfg, store);
-        let session = hub.resolve("workflow-child").unwrap();
-        *session.turn.lock().unwrap() = Some(TurnInfo {
-            trigger: false,
-            started_at: 1,
-            client: "person".into(),
-            prompt_preview: String::new(),
-            masked_preview: String::new(),
-            turn_id: "person-turn".into(),
-            prompt_id: "person-prompt".into(),
-            turn_seq: 1,
-            control: Control::Local,
-            doing: Default::default(),
-            notice: false,
-            persons: true,
-        });
-        let before = session.cancels.load(Ordering::SeqCst);
-        // The activity ended before pause arrived; it must not change even the
-        // session-wide cancellation generation that a later prompt will observe.
-        hub.cancel_prompt(&session, "already-ended-workflow-prompt").await.unwrap();
-        assert_eq!(session.cancels.load(Ordering::SeqCst), before);
-        assert_eq!(session.turn().unwrap().prompt_id, "person-prompt");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "workflow_runs_build_space_tests.rs"]
+mod build_space_tests;

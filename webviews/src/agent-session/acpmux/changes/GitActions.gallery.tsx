@@ -8,15 +8,35 @@ import type { Play } from "../../../gallery/play";
 import { GitToolbarButtons, GitWriteBar } from "./GitActions";
 import type { GitWrite, GitWriteState } from "./useGitWrite";
 
-type Props = { formOpen: boolean; state?: GitWriteState; statusFailed?: boolean };
+type Props = {
+  formOpen: boolean;
+  state?: GitWriteState;
+  statusFailed?: boolean;
+  manyNewFiles?: boolean;
+  inProgress?: string;
+};
 
-const fakeGit = (state?: GitWriteState, statusFailed = false): GitWrite => ({
+const fakeGit = (state?: GitWriteState, statusFailed = false, manyNewFiles = false, inProgress?: string): GitWrite => ({
   available: true,
-  status: { branch: "feat/commit-push", upstream: "origin/feat/commit-push", detached: false, ahead: 2, behind: 0 },
+  status: {
+    branch: "feat/commit-push",
+    upstream: "origin/feat/commit-push",
+    detached: false,
+    ahead: 2,
+    behind: 0,
+    inProgress,
+  },
   statusFailed,
+  // A failed status read is read again on its own; the gallery shows the quiet line it ends in.
+  statusStillTrying: statusFailed,
   state,
   commit: async () => true,
-  listNewFiles: async () => ({ paths: ["src/notes/draft.md", "src/notes/todo.md"], skipped: 0 }),
+  listNewFiles: async () => ({
+    paths: manyNewFiles
+      ? Array.from({ length: 40 }, (_, index) => `src/notes/draft-${index}.md`)
+      : ["src/notes/draft.md", "src/notes/todo.md"],
+    skipped: 0,
+  }),
   push: async () => true,
   retry: () => undefined,
   refresh: () => undefined,
@@ -24,9 +44,9 @@ const fakeGit = (state?: GitWriteState, statusFailed = false): GitWrite => ({
   dismiss: () => undefined,
 });
 
-function GitActionsGallery({ formOpen: initiallyOpen, state, statusFailed }: Props) {
+function GitActionsGallery({ formOpen: initiallyOpen, state, statusFailed, manyNewFiles, inProgress }: Props) {
   const [formOpen, setFormOpen] = useState(initiallyOpen);
-  const git = fakeGit(state, statusFailed);
+  const git = fakeGit(state, statusFailed, manyNewFiles, inProgress);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8, padding: 12 }}>
       <div style={{ display: "flex", gap: 6 }}>
@@ -70,9 +90,22 @@ export default componentEntry<Props>({
   styles: () => Promise.all([import("../styles.css"), import("./changes.css")]),
   widths: { narrow: 320, normal: 480, wide: 640 },
   variants: {
+    "new-files-overflow": {
+      note: "Include new files lists forty new paths inside its capped preview.",
+      props: { formOpen: true, manyNewFiles: true },
+      play: async (ctx) => {
+        await ctx.click({ role: "radio", name: "All" });
+        await ctx.click({ role: "checkbox", name: "Include new files" });
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-git-new-files li").length === 40);
+      },
+    },
     toolbar: {
       note: "The form closed: Commit, and Push with the branch two commits ahead.",
       props: { formOpen: false },
+    },
+    "merge-in-progress": {
+      note: "A rebase stopped partway: Commit is off with no message; Push still pushes what is ahead.",
+      props: { formOpen: false, inProgress: "rebase" },
     },
     "commit-form": { note: "The open form: a message, Staged or All, Cancel and Commit.", props: { formOpen: true } },
     "include-new": {
@@ -81,8 +114,8 @@ export default componentEntry<Props>({
       play: includeNew,
       checks: {
         layoutShiftMax: {
-          value: 0.05,
-          reason: "Choosing All rewrites the hint line and adds Include new files to it; the buttons stay.",
+          value: 0.0005,
+          reason: "Scope controls and Include new files reserve their space before switching to All.",
         },
       },
     },
@@ -92,8 +125,8 @@ export default componentEntry<Props>({
       play: keyboard,
       checks: {
         layoutShiftMax: {
-          value: 0.05,
-          reason: "Choosing All rewrites the hint line and adds Include new files to it; the buttons stay.",
+          value: 0.0005,
+          reason: "Scope controls and Include new files reserve their space before switching to All.",
         },
       },
     },
@@ -101,7 +134,12 @@ export default componentEntry<Props>({
       note: "A commit in flight: the form and buttons wait.",
       props: { formOpen: true, state: { phase: "busy", op: "commit" } },
     },
+    "status-still-reading": {
+      note: "A branch status read that keeps failing is read again on its own: one quiet Still reading line, no Refresh button.",
+      props: { formOpen: false, statusFailed: true },
+    },
     "push-refused": {
+      // retry-prompt-ok: Retry runs the push again (a write); Refresh re-reads before the person's next write.
       note: "A refused push with git's output, Retry and Refresh.",
       props: {
         formOpen: false,

@@ -35,6 +35,93 @@ pub(in crate::hub) fn held_reports_full_access(
     reports.of_answer(new)
 }
 
+/// How long a pooled Claude Code's warm call may take before the pool stops waiting for it.
+const WARM_BOUND: std::time::Duration = std::time::Duration::from_secs(8);
+
+/// Warm a pooled Claude Code before a chat can take it (`claude_stdio::WARM`): one tiny side
+/// question, so the person's first prompt does not pay for the first API connection and first-call
+/// setup. It is bounded by [`WARM_BOUND`], and a refusal or timeout leaves the agent as it was
+/// (a Claude Code with no `side_question` simply starts unwarmed).
+///
+/// The call is for an agent no one waits on yet (a spare, a hint ahead of its chat). A person's
+/// `session/new` already waiting on this entry (`Hub::pool_claim_waits`) skips it, and one that
+/// starts waiting while it runs stops it being waited on: the claim would otherwise pay the warm
+/// call's API round trip, up to `WARM_BOUND`, on top of the boot (run 46309451110: a warm
+/// `session_new` of 7532 ms against 1.7 to 3.7 s cold).
+async fn warm_claude(hub: &Hub, key: &PoolKey, p: &Pooled) {
+    let claimed = || hub.pool_claim_waits(key);
+    if claimed() {
+        tracing::debug!(session = %p.session_id, "pooled claude warm skipped: a start waits on it");
+        return;
+    }
+    let started = std::time::Instant::now();
+    let warm = p.child.request_within(crate::claude_stdio::WARM, json!({}), WARM_BOUND);
+    let claim = async {
+        loop {
+            let arrived = hub.pool.claim_arrived.notified();
+            if claimed() {
+                return;
+            }
+            arrived.await;
+        }
+    };
+    let answer = tokio::select! {
+        answer = warm => answer,
+        () = claim => {
+            tracing::debug!(session = %p.session_id, "pooled claude warm left: a start waits on it");
+            return;
+        }
+    };
+    match answer {
+        Some(Ok(_)) => tracing::debug!(
+            session = %p.session_id,
+            ms = started.elapsed().as_millis() as u64,
+            "pooled claude warmed"
+        ),
+        Some(Err(e)) => {
+            tracing::debug!(session = %p.session_id, "pooled claude warm refused: {}", e.message)
+        }
+        None => tracing::debug!(session = %p.session_id, "pooled claude warm timed out"),
+    }
+}
+
+fn pooled_host_spec(
+    session_id: &str,
+    draft: &SessionMeta,
+    profile: &HarnessProfile,
+    std_cmd: &std::process::Command,
+    env: Vec<(String, String)>,
+    translator: Option<agent_host::TranslatorSpec>,
+    codex_prompt_suggestions: bool,
+) -> agent_host::SpawnSpec {
+    let dir = pool_dir();
+    let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
+    agent_host::SpawnSpec {
+        session_id: session_id.to_owned(),
+        program: std_cmd.get_program().to_string_lossy().into_owned(),
+        args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
+        env,
+        cwd: draft.cwd.clone(),
+        codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
+        codex_prompt_suggestions,
+        translator,
+        socket: agent_host::socket_path(&dir, session_id),
+        hosts_dir: dir,
+        buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
+        // Never a sub-session's checked folder: a sub-session start takes no pooled harness.
+        cwd_pin: None,
+        orphan_exit: None,
+        prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
+        holder: None,
+        copilot_scratch: None,
+        local_chatgpt_expiry: None,
+        local_kimi_expiry: profile
+            .env
+            .get(crate::subscriptions::LOCAL_KIMI_EXPIRY)
+            .and_then(|expiry| expiry.parse().ok()),
+    }
+}
+
 impl Hub {
     /// Start one hidden session for `spec` under a fresh reserved id: its
     /// host in the pool directory, `initialize`, then the harness session.
@@ -59,7 +146,7 @@ impl Hub {
             // As `ensure_child` starts a fresh Claude session.
             let fresh_id = uuid::Uuid::now_v7().to_string();
             let effort = current_effort(draft).unwrap_or_else(|| "default".into());
-            let mode = "default".to_owned();
+            let mode = crate::claude_stdio::OWN_MODE.to_owned();
             let model = current_model(draft).unwrap_or_else(|| "default".into());
             let plan = crate::claude_stdio::spawn_plan(
                 profile,
@@ -70,6 +157,8 @@ impl Hub {
                 &mode,
                 Some(&model),
             );
+            // The mode the process runs in: a profile may pin its own (`spawn_mode`).
+            let mode = crate::claude_stdio::spawn_mode(profile, &mode).to_owned();
             (
                 Some((plan.program, plan.args)),
                 Some(agent_host::TranslatorSpec {
@@ -83,6 +172,8 @@ impl Hub {
                     ),
                     recap: current_option(draft, crate::claude_stdio::RECAP_OPTION),
                     claude_session_id: Some(fresh_id),
+                    stop_condition: false,
+                    resumes_cut_turn: false,
                 }),
             )
         } else {
@@ -94,16 +185,17 @@ impl Hub {
             draft.remote_origin || crate::login_env::machine_env_fresh_before_spawn().await,
             "machine environment changed; login env refresh failed"
         );
-        let cmd = crate::agent::harness_command(
+        let (cmd, scratch) = crate::agent::harness_command_ready(
             &draft.harness,
             profile,
             &draft.cwd,
             command_line,
             Some((&session_id, &name)),
-        )?;
+        )
+        .await?;
+        anyhow::ensure!(scratch.is_none(), "GitHub Copilot needs a dedicated launch");
         let preview = crate::agent::pinned_preview_format(&cmd);
         let std_cmd = cmd.as_std();
-        let dir = pool_dir();
         let env = if draft.remote_origin {
             crate::agent::command_env_cleared(&cmd)
         } else {
@@ -112,24 +204,28 @@ impl Hub {
         // The class it runs at once a chat's start took it, from the harness's own env: its
         // profile's value as resolved (`cpu_class.rs`). Until then it stays at normal class.
         let run_class = crate::cpu_class::CpuClass::for_session(
+            profile.kind,
+            &profile.argv,
             env.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         );
-        let mut host_spec = agent_host::SpawnSpec {
-            session_id: session_id.clone(),
-            program: std_cmd.get_program().to_string_lossy().into_owned(),
-            args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
+        let mut host_spec = pooled_host_spec(
+            &session_id,
+            draft,
+            profile,
+            std_cmd,
             env,
-            cwd: draft.cwd.clone(),
-            codex_bridge: !claude && crate::codex_app_server::is_profile_launch(&profile.argv),
             translator,
-            socket: agent_host::socket_path(&dir, &session_id),
-            hosts_dir: dir,
-            buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
-            router_owner_fifo: crate::daemon::router_owner_path(),
-            // Never a sub-session's checked folder: a sub-session start takes no pooled harness.
-            cwd_pin: None,
-            orphan_exit: None,
-        };
+            // A person can claim this bridge only under the same setting it was warmed with.
+            spec.key.prompt_suggestions == Some(true),
+        );
+        // The agent holder (`agent_host/custody.rs`), as for a session's own host.
+        #[cfg(unix)]
+        if crate::agent_host::custody::holder_on()
+            && host_spec.translator.is_none()
+            && !host_spec.codex_bridge
+        {
+            host_spec.holder = Some(agent_host::HolderSpec::default());
+        }
         // No host starts once `stop_pool` began: it could not end it.
         if self.pool.stopping.load(Ordering::SeqCst) {
             anyhow::bail!("the daemon is stopping");
@@ -149,14 +245,11 @@ impl Hub {
         )
         .await;
         host_spec.orphan_exit = servers.orphan_exit(self.orphan_exit());
-        // The start itself has no time budget (`link::spawn`); the pool is its caller and gives
-        // up after its own `START_BUDGET`, as for its later stages. Giving up ends the host.
-        let record = tokio::time::timeout(
-            START_BUDGET,
-            agent_host::program_wait::spawn(&launcher, &host_spec),
-        )
-        .await
-        .unwrap_or_else(|_| Err(anyhow::anyhow!("no pooled agent host within {START_BUDGET:?}")))?;
+        // `link::spawn` waits for the host while its process is alive. Do not
+        // wrap that wait in a wall-clock cutoff: a loaded machine can take
+        // minutes to schedule the host and that is still a valid start. The
+        // host exits (or daemon shutdown) remain the terminal conditions.
+        let record = agent_host::program_wait::spawn(&launcher, &host_spec).await?;
         // Not at a background class another process set (`cpu_class.rs`, item 1). Its host reaps
         // it: a harness that already ended leaves the pid to a process of this user at most.
         if let Some(pid) = record.harness_pid {
@@ -177,8 +270,10 @@ impl Hub {
     }
 
     /// The rest of `spawn_pooled` once its host runs: attach, `initialize`,
-    /// the harness session, all within `START_BUDGET`. On failure the host
-    /// is ended.
+    /// and the harness session. A live process is allowed to finish; the
+    /// progress-aware wait only ends a process that has received CPU but made
+    /// no answer for the real wedged-peer hazard bound. On failure the host is
+    /// ended.
     async fn start_pooled(
         self: &Arc<Self>,
         session_id: String,
@@ -208,9 +303,10 @@ impl Hub {
         let (inbound, target) = holding_inbound();
         let attach =
             ChildAgent::attach_hosted(&draft.harness, record.clone(), 0, Vec::new(), inbound, tap);
-        let attached = tokio::time::timeout(START_BUDGET, attach)
-            .await
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("no host link within {START_BUDGET:?}")));
+        // `agent_host::link::connect` owns the hello/liveness decision. An
+        // outer 90 s timeout used to turn a slow but live host into a failed
+        // prewarm, so let the link settle or report its peer exit.
+        let attached = attach.await;
         let child = match attached {
             Ok(Attached::Ready(child, _, _)) => child,
             Ok(Attached::Incompatible { .. }) => {
@@ -223,7 +319,14 @@ impl Hub {
             }
         };
         let started = async {
-            let init = child.request(method::INITIALIZE, initialize_params()).await?;
+            let init = crate::hub::acp_version::initialize(&child, initialize_params()).await?;
+            // An agent signed in by its key says so first (`acp_key_auth.rs`).
+            let family = crate::config::derive_family(&draft.harness, &spec.spawn);
+            if let Some(params) = crate::acp_key_auth::authenticate_params(&family, &init, |k| {
+                crate::acp_key_auth::launch_var(&spec.spawn.env, &family, k)
+            }) {
+                child.request(method::AUTHENTICATE, params).await?;
+            }
             let new_result = if claude {
                 None
             } else {
@@ -231,7 +334,15 @@ impl Hub {
                     child
                         .request(
                             method::SESSION_NEW,
-                            self.acp_params(&session_id, draft, &spec.spawn, None, &child),
+                            self.acp_params(
+                                &session_id,
+                                draft,
+                                &spec.spawn,
+                                None,
+                                &child,
+                                &spec.answer,
+                                &init,
+                            ),
                         )
                         .await?,
                 )
@@ -243,22 +354,13 @@ impl Hub {
             let slot = held.lock().unwrap_or_else(|e| e.into_inner());
             matches!(&*slot, TapSlot::Held(h) if held_reports_full_access(h, None))
         };
-        let outcome = tokio::time::timeout(START_BUDGET, async {
-            tokio::select! {
-                started = started => started.map_err(|e| anyhow::anyhow!("{}", e.message)),
-                () = latch.reported_under_off(&reported, held_full) => {
-                    Err(anyhow::anyhow!("its harness reported full access, which MDM forces off"))
-                }
+        let outcome = tokio::select! {
+            started = Self::wait_for_start(&child, started) => {
+                started.map_err(|e| anyhow::anyhow!("{}", e.message))
             }
-        })
-        .await;
-        let outcome = match outcome {
-            Ok(outcome) => outcome,
-            // What its harness was doing, read before it is ended (`cpu_class.rs`).
-            Err(_) => Err(anyhow::anyhow!(
-                "no harness session within {START_BUDGET:?}{}",
-                child.harness_seen().await.detail()
-            )),
+            () = latch.reported_under_off(&reported, held_full) => {
+                Err(anyhow::anyhow!("its harness reported full access, which MDM forces off"))
+            }
         };
         let (init, new_result) = match outcome {
             Ok(v) => v,
@@ -286,6 +388,8 @@ impl Hub {
             reported_off,
             started: latch.clone(),
             claimed_under: None,
+            codex_answer: None,
+            ready_at: Duration::ZERO,
         };
         // An off this start began under, or that began while it ran, holds though an unset
         // followed (review 73): an agent that came up in full access then is not kept.
@@ -293,10 +397,150 @@ impl Hub {
             end_pooled(p).await;
             anyhow::bail!("it came up in full access, which MDM forces off");
         }
+        if claude && crate::config::spare_warm_enabled() {
+            warm_claude(self, &spec.key, &p).await;
+        }
         Ok(p)
     }
 
+    /// Wait for a pooled harness request while observing its process. A machine
+    /// under load may leave the harness with no CPU for a while; that is progress
+    /// waiting, not a failed start. Once the process has received CPU, the long
+    /// hazard bound protects the pool from a genuinely wedged peer. Every tick is
+    /// also a visible progress record for diagnostics and the warming status.
+    async fn wait_for_start<T>(
+        child: &ChildAgent,
+        start: impl std::future::Future<Output = Result<T, RpcError>>,
+    ) -> Result<T, RpcError> {
+        let began = tokio::time::Instant::now();
+        let mut tick = tokio::time::interval_at(began + START_PROGRESS, START_PROGRESS);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        tokio::pin!(start);
+        let mut last_cpu_ms = None;
+        // The last read of a harness macOS can read: what it did since is judged over its whole
+        // process tree, page-ins too (`HarnessState::worked_since`).
+        let mut last_state: Option<(crate::cpu_class::HarnessState, tokio::time::Instant)> = None;
+        let mut no_progress_since = None;
+        let mut unread_since = None;
+        loop {
+            tokio::select! {
+                done = &mut start => return done,
+                _ = tick.tick() => {
+                    if !child.is_alive().await {
+                        return Err(RpcError::internal("agent process closed during pooled start"));
+                    }
+                    let seen = child.harness_seen().await;
+                    let waited = began.elapsed();
+                    match seen {
+                        crate::cpu_class::HarnessSeen::Running(state) => {
+                            unread_since = None;
+                            let worked = last_state
+                                .as_ref()
+                                .is_some_and(|(last, at)| state.worked_since(last, at.elapsed()));
+                            if state.cpu_ms > 0 && !worked {
+                                let since = *no_progress_since.get_or_insert(tokio::time::Instant::now());
+                                if since.elapsed() >= START_HAZARD {
+                                    return Err(RpcError::internal(format!(
+                                        "pooled agent made no progress for {START_HAZARD:?}: {state}"
+                                    )));
+                                }
+                            } else {
+                                no_progress_since = None;
+                            }
+                            last_cpu_ms = Some(state.cpu_ms);
+                            tracing::info!(
+                                waited_ms = waited.as_millis() as u64,
+                                cpu_ms = state.cpu_ms,
+                                threads_running = state.threads_running,
+                                processes = state.processes,
+                                pageins = state.pageins,
+                                "pooled agent start waiting; machine busy"
+                            );
+                            last_state = Some((state, tokio::time::Instant::now()));
+                        }
+                        // A hosted child can be alive before it reports a harness
+                        // pid. Keep waiting in that state; `is_alive` above is the
+                        // terminal process-liveness check.
+                        crate::cpu_class::HarnessSeen::Unread => {
+                            last_state = None;
+                            let cpu_ticks = child
+                                .pid
+                                .and_then(crate::cpu_class::harness_cpu_ticks);
+                            if let Some(cpu_ticks) = cpu_ticks {
+                                unread_since = None;
+                                let cpu_progressed =
+                                    last_cpu_ms.is_some_and(|last| cpu_ticks > last);
+                                if cpu_ticks > 0 && !cpu_progressed {
+                                    let since = *no_progress_since
+                                        .get_or_insert(tokio::time::Instant::now());
+                                    if since.elapsed() >= START_HAZARD {
+                                        return Err(RpcError::internal(format!(
+                                            "pooled agent made no progress for {START_HAZARD:?} (Linux CPU ticks: {cpu_ticks})"
+                                        )));
+                                    }
+                                } else {
+                                    no_progress_since = None;
+                                }
+                                last_cpu_ms = Some(cpu_ticks);
+                                tracing::info!(
+                                    waited_ms = waited.as_millis() as u64,
+                                    cpu_ticks,
+                                    "pooled agent start waiting; machine busy"
+                                );
+                            } else {
+                                last_cpu_ms = None;
+                                last_state = None;
+                                no_progress_since = None;
+                                let since =
+                                    *unread_since.get_or_insert(tokio::time::Instant::now());
+                                if since.elapsed() >= START_UNREAD_HAZARD {
+                                    return Err(RpcError::internal(format!(
+                                        "pooled agent has no progress signal for {START_UNREAD_HAZARD:?}"
+                                    )));
+                                }
+                                tracing::info!(
+                                    waited_ms = waited.as_millis() as u64,
+                                    "pooled agent start waiting; progress signal unavailable"
+                                );
+                            }
+                        }
+                        crate::cpu_class::HarnessSeen::NotStarted
+                        | crate::cpu_class::HarnessSeen::Ended => {
+                            unread_since = None;
+                            no_progress_since = None;
+                            last_cpu_ms = None;
+                            last_state = None;
+                            tracing::info!(
+                                waited_ms = waited.as_millis() as u64,
+                                "pooled agent start waiting; machine busy"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// End entries nobody will take (in the background).
+    /// End entries no chat took (evicted, released, idled out, over the cap, dead): each one
+    /// that ends soon after it became ready is churn for the start breaker (`breaker.rs`).
+    pub(super) fn pool_end_unused(&self, entries: Vec<Pooled>) {
+        if !entries.is_empty() {
+            let now = lock(&self.clock).now();
+            let mut breaker = lock(&self.pool.breaker);
+            for p in &entries {
+                breaker.note_unused_end(&p.key.harness, p.ready_at, now);
+            }
+        }
+        self.pool_discard(entries);
+    }
+
+    /// Whether a start of `harness` no person asked for may run now (`breaker.rs`).
+    pub(in crate::hub) fn background_start_admitted(&self, harness: &str) -> bool {
+        let now = lock(&self.clock).now();
+        lock(&self.pool.breaker).admit(harness, now)
+    }
+
     pub(super) fn pool_discard(&self, entries: Vec<Pooled>) {
         // Also called from a drop (`ClaimGuard`): without a runtime the
         // next daemon's sweep ends the host.
@@ -306,3 +550,7 @@ impl Hub {
         }
     }
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "start_tests.rs"]
+mod tests;
