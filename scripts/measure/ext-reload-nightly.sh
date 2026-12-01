@@ -54,7 +54,8 @@ ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHT
 hdiutil detach "$mnt" >/dev/null; mnt=""
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux ext reload" --customize >&2 || exit 3
 app="$("$side" path "$name")"
-"$side" launch "$name" >&2 || exit 3
+eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
+"$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/ext-reload-nightly.py --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" \
   --customize "$CMUX_SIDE_ROOT/$name/customize" --config "$CMUX_SIDE_ROOT/$name/config/cmux-next.json" \

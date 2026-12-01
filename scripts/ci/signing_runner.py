@@ -46,8 +46,7 @@ job and never prints an empty `runner`:
         SNAPSHOT_TOKEN=<actions: read> CANDIDATE=<vars.MACOS_RUNNER_26> signing_runner.py
     -> owned=..., runner=..., alternate=..., placement=... in $GITHUB_OUTPUT
 
-`signing_runner.py owned` prints `owned` and its shared `owned_pool` label
-(pick-nightly-sign-runner already prints the Blacksmith pair).
+`signing_runner.py owned` prints `owned` and its shared `owned_pool` label.
 """
 
 from __future__ import annotations
@@ -98,12 +97,16 @@ ENABLED_VALUE = "1"
 # The signing jobs glaeda gives the whole mini (glaeda SIGNING_JOBS): the workflow file and the job's display name
 # (its `name:` or id; a matrix adds " (...)"). The one copy in this repository: tests/test_ci_signing_owned_mac.py
 # reads it (picker_signing_jobs) and fails on any job that reads this script's owned pick and is not here.
-# publish-nightly-next-github is not one: it uploads on GitHub-hosted Ubuntu and never takes an owned Mac.
+# publish-nightly-next-github is not one: it uploads on GitHub-hosted Ubuntu and never takes an owned Mac. Nor is
+# keep-published-dsyms since #62030: it retains symbols on the one-job JIT VM (cmux-gcp-nightly-jit-x64), off the signer.
+# nightly-next-hedge (#63757) signs nothing, yet compiles on the other signer Mac behind the same claim gate, so glaeda
+# gives it the whole mini like nightly-next-one and the cap counts the mini it holds.
 SIGNING_JOBS = {
     "nightly.yml": ("build-sign-notarize-nightly", "recover-nightly-next-notarization",
                     "generate-nightly-deltas", "publish-nightly",
-                    "keep-published-dsyms", "republish-nightly-deltas", "nightly-next-one",
-                    "nightly-next-pkg", "sign-live-code-variant"),
+                    "republish-nightly-deltas", "nightly-next-one",
+                    "nightly-next-pkg", "sign-live-code-variant", "nightly-next-deltas",
+                    "nightly-next-hedge"),
     "release.yml": ("build-sign-notarize",),
     "cmux-next-dev-daily.yml": ("Sign cmux NEXT DEV",),
 }

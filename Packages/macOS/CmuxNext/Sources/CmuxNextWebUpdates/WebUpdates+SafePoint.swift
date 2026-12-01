@@ -3,6 +3,7 @@ import CmuxNextPages
 import CmuxNextUpdater
 import CmuxNextWakeups
 import CoreGraphics
+import os
 import WebKit
 
 // The safe point (plans/cmux-next/web-ota.md, ``WebSwapGate``). While an open page still reads an
@@ -69,12 +70,20 @@ extension WebUpdates {
         guard pending != nil else { return }
         // Another update was handed over while the pages answered: look again for that one.
         guard generation == pendingGeneration else { return book(.zero, "update.new") }
+        if !ready.isEmpty {
+            // One notice per reload batch, so a page that redrew by itself can be matched to the update
+            // that reloaded it (Leo, 2026-11-29: "every now andthen the settings page refreshes. why?").
+            let pages = ready.map { $0.url?.host ?? "?" }.joined(separator: ",")
+            Self.log.notice("web update reloaded \(ready.count) page(s) pages=\(pages, privacy: .public) waited=\(Int(waited))s behind=\(behind.count)")
+        }
         WebBundleServedViews.shared.reload(ready, to: target)
         guard !WebBundleServedViews.shared.behind(target).isEmpty else { return finishPending() }
         if let held { next = Self.sooner(next, (WebSwapGate.retry, held)) }
         let wait = next ?? (.seconds(1), "page.changed")
         book(wait.after, wait.reason)
     }
+
+    static let log = Logger(subsystem: "com.cmuxterm.app.next", category: "web-updates")
 
     /// Books the next look after `after`; `reason` held the last one (`updates.web.status`).
     private func book(_ after: Duration, _ reason: String) {
@@ -110,15 +119,8 @@ extension WebUpdates {
         return nil
     }
 
-    /// Whether `view` shows on screen now: in a window that is visible and not fully covered
-    /// (`occlusionState`, which also reads a minimized window, another Space and a hidden app as out
-    /// of sight), with no hidden view above it and some of it inside its window.
-    static func inSight(_ view: NSView) -> Bool {
-        guard let window = view.window, window.isVisible, window.occlusionState.contains(.visible),
-              !view.isHiddenOrHasHiddenAncestor else { return false }
-        let shown = view.convert(view.bounds, to: nil).intersection(window.contentView?.frame ?? .zero)
-        return !shown.isNull && shown.width > 1 && shown.height > 1
-    }
+    /// Whether `view` shows on screen now (``WebSwapSight/inSight(_:)``, shared with the web-dev swaps).
+    static func inSight(_ view: NSView) -> Bool { WebSwapSight.inSight(view) }
 
     /// What modal the app has open: a modal window, a sheet, a menu or drag being tracked.
     static func appBlocked() -> String? {
