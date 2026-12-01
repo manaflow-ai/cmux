@@ -27892,6 +27892,17 @@ public func recordKeyPaint(paintMs: UInt32)  {try! rustCall() {
 }
 }
 /**
+ * The screen locked (`true`, iOS `protectedDataWillBecomeUnavailable`) or unlocked (`false`,
+ * `protectedDataDidBecomeAvailable`): a line of the phone's link journal
+ * (`cmux_mobile_link::link_journal`), so a drop reads as a lock or as leaving the app.
+ */
+public func recordScreenLocked(locked: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_record_screen_locked(
+        FfiConverterBool.lower(locked),$0
+    )
+}
+}
+/**
  * Empty the key-to-paint histogram.
  */
 public func resetKeyPaint()  {try! rustCall() {
@@ -29642,6 +29653,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_record_key_paint() != 63665) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_record_screen_locked() != 36687) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_reset_key_paint() != 7589) {
