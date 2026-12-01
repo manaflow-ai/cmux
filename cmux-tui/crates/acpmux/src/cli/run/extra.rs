@@ -1665,7 +1665,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             print_json(&client.request("_acpmux/host_notice", json!({"text": text})).await?);
             Ok(())
         }
-        Command::Host(pc @ PeerCmd::Drain { .. }) => super::host_drain::run(pc, json_out).await,
+        Command::Host(pc @ (PeerCmd::Drain { .. } | PeerCmd::Undrain { .. })) => {
+            super::host_drain::run(pc, json_out).await
+        }
         // A file of this person's: no daemon needed.
         Command::Host(PeerCmd::Hold { name, reason, until, release }) => {
             crate::cli::hosts::hold(name, reason, until, release, json_out)
@@ -1817,6 +1819,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 }
                 PeerCmd::Load { .. }
                 | PeerCmd::Drain { .. }
+                | PeerCmd::Undrain { .. }
                 | PeerCmd::Cells
                 | PeerCmd::Unreachable { .. }
                 | PeerCmd::DiskWalk
