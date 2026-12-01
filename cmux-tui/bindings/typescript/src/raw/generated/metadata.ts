@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "64aa62eb8cf3eb6a5cd287781acaa28718ad6cd64ab0de762b755cfbf657e3ab" as const;
+export const SDK_IR_SHA256 = "0aeed5b07d21a9c7fdbecd136c3a101b06c9b8f03313646bbc61d642a2a4eec8" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -66,6 +66,26 @@ export const COMMAND_METADATA = {
     "stream": null,
     "constraints": [
       "See spec/commands.md for the result object."
+    ]
+  },
+  "api-list": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-list-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers the cmux.api/1 list: describe-api's {registry, surfaces} plus envelope \"cmux.api/1\", each mux section's methods [{name, since, capability, authority, stream}] and events [{name, since, capability, streams}], and each resource-api-v2 section's methods [{name, class}], read from this build's sdk-schema.json and resource-operations-v2.json. See spec/commands.md."
+    ]
+  },
+  "api-llms": {
+    "authority": "control",
+    "since": 12,
+    "capability": "api-list-v1",
+    "fields": {},
+    "stream": null,
+    "constraints": [
+      "Answers {envelope: \"cmux.api/1\", format: \"text/markdown\", text}: api-list as Markdown, one line per method (request fields, gate, first constraint), event and operation, for an agent to call from. See spec/commands.md."
     ]
   },
   "apply-layout": {
@@ -18015,6 +18035,28 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
     "result": {
       "kind": "ref",
       "name": "TabGroupOutcome"
+    }
+  },
+  "api-list": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
+    }
+  },
+  "api-llms": {
+    "request": {
+      "additional_properties": false,
+      "fields": {},
+      "kind": "object"
+    },
+    "result": {
+      "kind": "ref",
+      "name": "JsonValue"
     }
   },
   "apply-layout": {

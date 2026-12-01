@@ -2771,6 +2771,18 @@ class AddTabsToTabGroupRequest:
 
 
 @dataclass(frozen=True)
+class ApiListRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-list/request'
+    pass
+
+
+@dataclass(frozen=True)
+class ApiLlmsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/api-llms/request'
+    pass
+
+
+@dataclass(frozen=True)
 class ApplyLayoutRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/apply-layout/request'
     layout: DeclarativeLayout
@@ -7328,6 +7340,8 @@ __all__ = [
     'AckTabNotificationsRequest',
     'AddScreensToScreenGroupRequest',
     'AddTabsToTabGroupRequest',
+    'ApiListRequest',
+    'ApiLlmsRequest',
     'ApplyLayoutRequest',
     'AttachSurfaceRequest',
     'BindConversationTabSessionRequest',

@@ -29,6 +29,16 @@ public abstract class GeneratedCmuxClient {
         return TabGroupOutcome.fromWire(result);
     }
 
+    public final Object apiList() throws CmuxException {
+        Object result = execute(Commands.API_LIST, Map.of());
+        return Wire.immutableJson(result);
+    }
+
+    public final Object apiLlms() throws CmuxException {
+        Object result = execute(Commands.API_LLMS, Map.of());
+        return Wire.immutableJson(result);
+    }
+
     public final ApplyLayoutResult applyLayout(ApplyLayoutRequest request) throws CmuxException {
         Object result = execute(Commands.APPLY_LAYOUT, request.toWire());
         return ApplyLayoutResult.fromWire(result);

@@ -501,6 +501,61 @@ the registry row's: equal digests mean equal method lists. Built once per proces
 
 Errors: none.
 
+### api-list
+
+| Field | Value |
+| --- | --- |
+| name | `api-list` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+The `cmux.api/1` list (hq RFD versioned-method-registry): `describe-api`'s answer with each
+section's methods and events, read from the specs this build was cut from (`spec/sdk-schema.json`,
+compiled in compressed, and `spec/resource-operations-v2.json`). A daemon without `api-list-v1` in
+`identify` answers `unknown command`; fall back to `describe-api`.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",registry:"cmux.api-registry/1",surfaces:array<object{...describe-api section,methods:array<object>,events?:array<object>}>}
+```
+
+`mux` methods are `object{name:string,since:uint32,capability:string|null,authority:string,stream:string|null}`
+(`stream` is the stream kind of a streaming command) and its events
+`object{name:string,since:uint32,capability:string|null,streams:array<string>}`. `resource-api-v2`
+methods are `object{name:string,class:string}`; that section has no events. Lists are sorted by name and
+their lengths equal the section's `counts`. Built once per process on the first call.
+
+Errors: none.
+
+### api-llms
+
+| Field | Value |
+| --- | --- |
+| name | `api-llms` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+`api-list` as Markdown for an agent to call from: per section its version range and digest, then one
+line per method (request fields, `?` when optional, its gate and the first line of its contract),
+event and operation.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",format:"text/markdown",text:string}
+```
+
+Built once per process on the first call.
+
+Errors: none.
+
 ### ping
 
 | Field | Value |

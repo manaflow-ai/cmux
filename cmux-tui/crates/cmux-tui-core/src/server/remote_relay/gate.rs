@@ -26,6 +26,8 @@ pub(crate) const COMMAND_PARAMS: &[&str] =
 pub(crate) const ALLOWED_COMMANDS: &[(&str, &[&str])] = &[
     ("identify", &["machine_metadata"]),
     ("describe-api", &[]),
+    ("api-list", &[]),
+    ("api-llms", &[]),
     (
         "set-client-info",
         &[

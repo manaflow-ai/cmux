@@ -4,6 +4,8 @@
 //! Each function is one `Command` arm of `handle_command_with_cancellation`.
 //! `identify` is built in the cmux-tui binary crate (identify_reply.rs).
 
+#[path = "api_list.rs"]
+pub(super) mod api_list;
 #[path = "describe_api.rs"]
 pub(super) mod describe_api;
 

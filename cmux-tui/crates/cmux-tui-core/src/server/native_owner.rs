@@ -21,6 +21,8 @@ const COMMANDS: &[&str] = &[
     "snapshot-request",
     "identify",
     "describe-api",
+    "api-list",
+    "api-llms",
     "subscribe",
     "list-workspaces",
     "create-workspace",

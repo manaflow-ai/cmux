@@ -414,6 +414,8 @@
       "ack-tab-notifications",
       "add-screens-to-screen-group",
       "add-tabs-to-tab-group",
+      "api-list",
+      "api-llms",
       "apply-layout",
       "bind-conversation-tab-session",
       "cancel-creating-input",

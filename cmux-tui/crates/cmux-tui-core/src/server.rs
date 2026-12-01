@@ -1065,6 +1065,8 @@ enum Command {
     },
     Ping,
     DescribeApi,
+    ApiList,
+    ApiLlms,
     SetClientInfo {
         #[serde(default)]
         name: Option<String>,

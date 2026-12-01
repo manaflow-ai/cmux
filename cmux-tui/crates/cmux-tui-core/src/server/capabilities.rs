@@ -194,6 +194,7 @@ pub(super) fn always_identified() -> Vec<&'static str> {
     let mut capabilities = advertised_capabilities(cfg!(unix));
     capabilities.push("machine-identity-v1");
     capabilities.push(cmd_server::describe_api::API_DESCRIBE_CAPABILITY);
+    capabilities.push(cmd_server::api_list::API_LIST_CAPABILITY);
     // Receipts can outlive the acpmux configuration that prepared them.
     #[cfg(unix)]
     capabilities.push(agent_cli_job::CAPABILITY);

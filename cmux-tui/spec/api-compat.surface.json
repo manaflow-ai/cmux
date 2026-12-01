@@ -13241,6 +13241,8 @@
         "nullable": true
       }
     },
+    "request:api-list": {},
+    "request:api-llms": {},
     "request:apply-layout": {
       "/cols": {
         "ty": "uint16",
@@ -19456,6 +19458,18 @@
         "ty": "uint64",
         "required": true,
         "nullable": true
+      }
+    },
+    "response:api-list": {
+      "/data": {
+        "ty": "json",
+        "required": true
+      }
+    },
+    "response:api-llms": {
+      "/data": {
+        "ty": "json",
+        "required": true
       }
     },
     "response:apply-layout": {

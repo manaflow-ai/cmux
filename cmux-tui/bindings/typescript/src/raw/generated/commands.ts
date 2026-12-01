@@ -48,6 +48,18 @@ export interface AddTabsToTabGroupRequest extends CmuxRequestBase {
 }
 export type AddTabsToTabGroupResult = T.TabGroupOutcome;
 
+/** Protocol v12; authority: control. */
+export interface ApiListRequest extends CmuxRequestBase {
+  cmd: "api-list";
+}
+export type ApiListResult = T.JsonValue;
+
+/** Protocol v12; authority: control. */
+export interface ApiLlmsRequest extends CmuxRequestBase {
+  cmd: "api-llms";
+}
+export type ApiLlmsResult = T.JsonValue;
+
 /** Protocol v6; authority: control. */
 export interface ApplyLayoutRequest extends CmuxRequestBase {
   cmd: "apply-layout";
@@ -3250,6 +3262,8 @@ export type CmuxRequest =
   | AckTabNotificationsRequest
   | AddScreensToScreenGroupRequest
   | AddTabsToTabGroupRequest
+  | ApiListRequest
+  | ApiLlmsRequest
   | ApplyLayoutRequest
   | AttachSurfaceRequest
   | BindConversationTabSessionRequest
@@ -3591,6 +3605,22 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "tab-groups-v1";
+    stream: null;
+  };
+  "api-list": {
+    request: ApiListRequest;
+    result: ApiListResult;
+    authority: "control";
+    since: 12;
+    capability: "api-list-v1";
+    stream: null;
+  };
+  "api-llms": {
+    request: ApiLlmsRequest;
+    result: ApiLlmsResult;
+    authority: "control";
+    since: 12;
+    capability: "api-list-v1";
     stream: null;
   };
   "apply-layout": {

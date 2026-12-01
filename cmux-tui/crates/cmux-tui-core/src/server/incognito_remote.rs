@@ -49,9 +49,11 @@ const REMOTE_RESOURCE_OPERATIONS: [&str; 7] = [
 /// target: reads of the whole session, the connection's own settings, and
 /// creating a new workspace or group. Any other command that names no target
 /// is refused while the current workspace is incognito (fail closed).
-const NO_CURRENT_TARGET: [&str; 37] = [
+const NO_CURRENT_TARGET: [&str; 39] = [
     "identify",
     "describe-api",
+    "api-list",
+    "api-llms",
     "ping",
     "server-stats",
     "set-client-info",
