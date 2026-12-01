@@ -162,14 +162,10 @@ impl Io for Fake {
     }
 }
 
+#[rustfmt::skip]
 fn target() -> PeerTarget<'static> {
-    PeerTarget {
-        // struct-literal-ok: an existing literal; only its sample host name changed
-        name: "hb",
-        host: "host-hill",
-        port: 47811,
-        local_name: "mac",
-        local_dest: None,
+    PeerTarget { // struct-literal-ok: an existing literal; only its sample host name changed
+        name: "hb", host: "host-hill", port: 47811, local_name: "mac", local_dest: None,
     }
 }
 
