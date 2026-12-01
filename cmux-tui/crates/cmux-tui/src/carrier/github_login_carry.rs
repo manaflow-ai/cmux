@@ -123,7 +123,7 @@ fn now_ms() -> u64 {
 pub(super) fn with_step(mut line: Value, step: &Step) -> Value {
     let Value::Object(map) = &mut line else { return line };
     if let Value::Object(step) = step_line(step) {
-        for key in ["action", "state", "next_step"] {
+        for key in ["action", "state", "label", "next_step"] {
             if let Some(value) = step.get(key) {
                 map.insert(key.into(), value.clone());
             }

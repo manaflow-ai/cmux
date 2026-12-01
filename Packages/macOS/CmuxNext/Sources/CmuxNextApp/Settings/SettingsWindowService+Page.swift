@@ -33,7 +33,7 @@ extension SettingsWindowService {
             // harness_placement: raw legacy preference; the web shares its fallback policy with the model picker.
             section("build") { _ in ["dev_build": .bool(DevTools.isEnabled), "harness_placement": .string(AgentPaneTunables.harnessPlacement.value.rawValue)] },
             section("rooms") { $0.rooms.map { ["rooms": .array($0.map(\.hostJSON))] } ?? ["rooms": .null] },
-            section("machines") { window in ["machines": .array(window.machines.map { window.services.peerAutoCloud.row(window.vmHostRow($0.machineHostJSON, id: $0.id), host: window.services.machines.sshSession($0.id)?.host.destination.host, socket: window.services.agentLanes.socketPath) })] },
+            section("machines") { window in ["machines": .array(window.machines.map { window.services.peerAutoCloud.row(Self.gitHubLoginRow(window.vmHostRow($0.machineHostJSON, id: $0.id), GitHubLoginStates.shared.byMachine[$0.id]), host: window.services.machines.sshSession($0.id)?.host.destination.host, socket: window.services.agentLanes.socketPath) })] },
             // Settings > Devices (plans/cmux-next/add-device-DESIGN.md 2.4): every device, one remove.
             section("devices") { ["devices": (try? JSONValue.parse($0.services.devices.pageData(phones: $0.services.iphone.devicePhones))) ?? .null] },
             // This Mac's one-line join consent (labs.machineJoin): null unless joined.
@@ -159,6 +159,15 @@ extension SettingsWindowService {
         let entry = owns ? store.state(id, readable: reach) : nil
         guard let vm = Self.vmHostSwitch(entry, callerOwnsVM: owns, busy: !reach || store.setting.contains(id)) else { return row }
         members["vm_host"] = vm
+        return .object(members)
+    }
+
+    /// The row with its `github_login` member (RFD 0241, Settings states): the last `sync-github-login` answer's
+    /// `state`, `label` and `next_step`, which Settings > Cloud > Use my GitHub login lists. No entry: the row as is.
+    static func gitHubLoginRow(_ row: JSONValue, _ entry: GitHubLoginStates.Entry?) -> JSONValue {
+        guard let entry, case .object(var members) = row else { return row }
+        members["github_login"] = ["state": .string(entry.state), "label": .string(entry.label),
+                                   "next_step": entry.nextStep.map(JSONValue.string) ?? .null]
         return .object(members)
     }
 

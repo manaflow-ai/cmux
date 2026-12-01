@@ -231,4 +231,14 @@ import Testing
         }
         #expect(recorder.sets == ["device phone true"])
     }
+
+    /// RFD 0241, Settings states: a machine row carries its last GitHub login state; no entry leaves it as is.
+    @Test func aMachineRowCarriesItsGitHubLoginState() {
+        let row: JSONValue = ["id": .string("vm_a"), "title": .string("Box")]
+        #expect(SettingsWindowService.gitHubLoginRow(row, nil) == row)
+        let entry = GitHubLoginStates.Entry(state: "no_gh_login", label: "No gh login on this Mac", nextStep: "Run gh auth login on this Mac")
+        guard case .object(let members) = SettingsWindowService.gitHubLoginRow(row, entry) else { Issue.record("not an object"); return }
+        #expect(members["github_login"] == ["state": .string("no_gh_login"), "label": .string("No gh login on this Mac"),
+                                            "next_step": .string("Run gh auth login on this Mac")])
+    }
 }

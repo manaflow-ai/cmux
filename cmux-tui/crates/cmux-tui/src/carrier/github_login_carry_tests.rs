@@ -94,6 +94,7 @@ fn setting_off_with_nothing_carried_answers_off_with_its_next_step() {
         prepare(true, MACHINE, Setting::Off, None, false, None, |_| panic!(), 0).err().unwrap();
     assert_eq!(line["state"], "off");
     assert_eq!(line["carry"], "off");
+    assert_eq!(line["label"], "Off");
     assert!(line["next_step"].as_str().is_some());
 }
 

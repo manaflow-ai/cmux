@@ -62,6 +62,9 @@ extension CloudDaemon {
             gitHubCarryLogger.warning("carryGitHubLogin(\(id, privacy: .public)): failed (transport: \(String(describing: error), privacy: .public))")
             return .failed(code: "transport")
         }
+        if let entry = GitHubLoginStates.Entry(answer: answer) {
+            await GitHubLoginStates.shared.record(id, entry)
+        }
         if let carry = answer["carry"] as? String { return carry == "forgotten" ? .forgotten : nil }
         if answer["ok"] as? Bool == true {
             let login = answer["login"] as? String

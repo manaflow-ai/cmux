@@ -253,10 +253,11 @@ fn the_plan_line_names_each_machine() {
     assert_eq!(
         line,
         json!({"ok": true, "machines": [
-            {"id": "vm_a", "action": "carry", "state": "syncing", "when": "now"},
-            {"id": "vm_b", "action": "forget", "state": "shared_machine", "when": "now",
+            {"id": "vm_a", "action": "carry", "state": "syncing", "when": "now", "label": "Syncing"},
+            {"id": "vm_b", "action": "forget", "state": "shared_machine", "when": "now", "label": "Team machine",
              "next_step": "Team machines use the GitHub App"},
-            {"id": "vm_c", "action": "carry", "state": "waiting_for_machine", "when": "awake"},
+            {"id": "vm_c", "action": "carry", "state": "waiting_for_machine", "when": "awake",
+             "label": "Waiting for the machine to wake"},
         ]}),
     );
 }
@@ -299,4 +300,31 @@ fn a_fingerprint_is_short_and_stable() {
     assert_eq!(a.len(), 16);
     assert_eq!(a, fingerprint("gho_made_up_token_aaaa"));
     assert_ne!(a, fingerprint("gho_made_up_token_bbbb"));
+}
+
+#[test]
+fn every_state_has_a_short_label_settings_shows() {
+    use State::*;
+    let states = [
+        Off,
+        PolicyOff,
+        Forgetting,
+        NoGhLogin,
+        Syncing,
+        Synced,
+        WaitingForMachine,
+        TokenChanged,
+        AccountSwitched,
+        PinnedAccountGone,
+        SignedOutOnMac,
+        RejectedOnMac,
+        RejectedOnMachine,
+        SsoRequired,
+        MissingScopes,
+        Unverified,
+        SharedMachine,
+    ];
+    let labels: std::collections::HashSet<_> = states.iter().map(|s| s.label()).collect();
+    assert_eq!(labels.len(), states.len(), "each state reads differently");
+    assert!(states.iter().all(|s| !s.label().is_empty() && s.label().len() <= 40));
 }

@@ -3,6 +3,7 @@ import type { SchemaRow } from "../schema";
 import type { CategoryGroup } from "../categories";
 import { text } from "../strings";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
+import { GitHubLoginStatesRow, USE_MY_GITHUB_LOGIN_KEY } from "./GitHubLoginStatesRow";
 import { SettingRow } from "./SettingRow";
 import { markingQuery } from "./markingQuery";
 import { MoreOptions } from "./MoreOptions";
@@ -112,6 +113,8 @@ export function GroupList({
                   <SettingRow row={row} query={query} focused={row.key === focus} />
                   {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
                   {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                  {/* Each machine's GitHub login state under its toggle (RFD 0241). */}
+                  {row.key === USE_MY_GITHUB_LOGIN_KEY && <GitHubLoginStatesRow />}
                 </Fragment>
               ),
             )}
