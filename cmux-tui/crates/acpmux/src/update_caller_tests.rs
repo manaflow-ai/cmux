@@ -122,29 +122,30 @@ fn the_apps_updater_record_names_the_caller_in_the_swap_line() {
     assert_eq!(swap_note(Some(&caller)), "asked by mac-a app updater, from 101 to 102");
 }
 
-/// `update-caller` writes the build's home, `ACPMUX_HOME` and each Chief's acpmux home, once
-/// each, owner-only; the swap in any of them names the app updater.
+/// `update-caller` writes the build's home and each Chief's acpmux home, once each, owner-only;
+/// the swap in any of them names the app updater.
 #[test]
 #[cfg(unix)]
 fn update_caller_stamps_every_acpmux_home_the_swap_reads() {
     use std::os::unix::fs::PermissionsExt as _;
     let user = tempfile::tempdir().unwrap();
-    let own = user.path().join(".acpmux");
-    let chief = user.path().join(".cmux/chief/brain/acpmux");
+    let own = user.path().join("own");
+    let chiefs = user.path().join("chiefs");
+    let chief = chiefs.join("brain/acpmux");
     std::fs::create_dir_all(&chief).unwrap();
-    std::fs::create_dir_all(user.path().join(".cmux/chief/no-acpmux")).unwrap();
-    let homes = homes(&own, Some(own.clone()), Some(user.path()));
-    assert_eq!(homes, vec![own.clone(), chief.clone()]);
+    std::fs::create_dir_all(chiefs.join("no-acpmux")).unwrap();
+    assert_eq!(homes(&own, Some(&chiefs)), vec![own.clone(), chief.clone()]);
+    assert_eq!(homes(&chief, Some(&chiefs)), vec![chief.clone()], "each home once");
     let caller = UpdateCaller {
         host: "mac-a".into(),
         tool: "app updater".into(),
-        session: None,
         from: Some("101".into()),
         to: Some("102".into()),
+        ..Default::default()
     };
-    let missing = user.path().join("file");
-    std::fs::write(&missing, "").unwrap();
-    let written = write_homes(&caller, &[own.clone(), missing.join("acpmux"), chief.clone()]);
+    let file = user.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let written = write_homes(&caller, &[own.clone(), file.join("acpmux"), chief.clone()]);
     assert_eq!(written, vec![own.clone(), chief.clone()], "an unwritable home is skipped");
     for home in [own, chief] {
         let mode = std::fs::metadata(home.join(CALLER_FILE)).unwrap().permissions().mode();

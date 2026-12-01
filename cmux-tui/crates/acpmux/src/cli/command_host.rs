@@ -465,7 +465,7 @@ pub enum PeerCmd {
         create: bool,
     },
     /// Leave the caller record an update's daemon swap names (`update_caller.rs`) in this
-    /// build's acpmux home, `ACPMUX_HOME` and each Chief's acpmux home: run by an updater that
+    /// build's acpmux home (`ACPMUX_HOME`, else its own) and each Chief's: run by an updater that
     /// is about to replace acpmux's executable (the app's, before Sparkle installs). Evidence,
     /// never a gate: a home that cannot be written is skipped.
     #[command(name = "update-caller", hide = true)]

@@ -65,12 +65,6 @@ pub fn home() -> PathBuf {
     default_home()
 }
 
-/// This build's own state directory, `ACPMUX_HOME` left out: [`set_home_override`]'s (a tagged
-/// build's), else [`default_home`]. `update_caller::stamp_here` writes both it and `ACPMUX_HOME`.
-pub fn build_home() -> PathBuf {
-    HOME_OVERRIDE.get().cloned().unwrap_or_else(default_home)
-}
-
 /// The daemon's panic log, `$ACPMUX_HOME/panics.jsonl` (cmux-panic-log):
 /// a panic in a request task ends only that task and used to leave just
 /// two lines in `daemon.log` (the 2026-10-14 sort panic). The cmux-next

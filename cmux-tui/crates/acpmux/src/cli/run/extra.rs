@@ -1367,8 +1367,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::Host(PeerCmd::Key { create }) => crate::cli::host_ssh_key::run(create, json_out),
         // Files in this machine's acpmux homes; no daemon (the swap reads them).
         Command::Host(PeerCmd::UpdateCaller { tool, from, to }) => {
-            crate::update_caller::stamp_here(&tool, from, to, json_out);
-            Ok(())
+            crate::update_caller::stamp_here(tool, from, to, json_out)
         }
         // Its own socket, a fresh daemon connection per client: none held here.
         #[cfg(unix)]
@@ -2036,26 +2035,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
 #[path = "extra_text.rs"]
 mod text;
 use text::{
-    config_text_without_tokens, place_session, print_lifecycle_report, print_start_modes, web_line,
+    config_text_without_tokens, echo_line, place_session, print_lifecycle_report,
+    print_start_modes, web_line,
 };
 
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "extra_tests.rs"]
 mod tests;
-
-/// `machine echo`'s one line: `NAME: N round trips, p50 X ms, p95 Y ms, p99 Z ms (open W ms, PATHS)`.
-fn echo_line(v: &Value) -> String {
-    let f = |k: &str| v[k].as_f64().map_or("?".to_owned(), |n| format!("{n:.1}"));
-    let paths: Vec<&str> =
-        v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    format!(
-        "{}: {} round trips, p50 {} ms, p95 {} ms, p99 {} ms (open {} ms, {})",
-        v["machine"].as_str().unwrap_or("?"),
-        v["count"],
-        f("p50Ms"),
-        f("p95Ms"),
-        f("p99Ms"),
-        f("openMs"),
-        if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
-    )
-}
