@@ -135,7 +135,7 @@ impl TcpStack {
                     // owner reads the request and replies before the
                     // handshake's last ACK, a round trip sooner.
                     tcp::State::Established | tcp::State::CloseWait => {
-                        self.accept_now(handle, flow, &accept)
+                        self.accept_now(handle, flow, &accept);
                     }
                     tcp::State::SynReceived if early => {
                         // Still half-open until the last ACK: no spare
@@ -319,6 +319,9 @@ impl TcpStack {
                     }
                     match socket.send_slice(pending) {
                         Ok(written) => {
+                            if let Some(local) = socket.local_endpoint() {
+                                crate::stall_trace::tcp_write(local.port, &socket.state(), written);
+                            }
                             conn.send.moved(written);
                             pending.advance(written);
                             progressed |= written > 0;

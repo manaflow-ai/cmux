@@ -23,6 +23,17 @@ if [[ "$mode" != "restore" && "$mode" != "save" ]] || [[ -z "$dir" || -z "$key" 
 fi
 shift 3
 
+# The step that started this restore. A step killed by its timeout-minutes takes only its own shell; this
+# script, a child, kept unpacking and then swapped the cache into place while the job's next step was
+# already building in it (cargo "failed to write .../target/debug/.fingerprint/...", batch run
+# 46058976708: clippy and protocol IR jobs, restore timed out at 250 s, swap landed ~2 min into cargo).
+started_under="$PPID"
+step_alive() { # 0 while the shell that ran us is still our parent
+  local parent
+  parent="$(ps -o ppid= -p "$$" 2>/dev/null | tr -d ' ')" || return 1
+  [[ "$parent" == "$started_under" ]] && kill -0 "$started_under" 2>/dev/null
+}
+
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9._-]+$ ]]; }
 if ! valid_name "$key"; then
   echo "r2-cache: key has characters outside [A-Za-z0-9._-]: $key" >&2
@@ -73,8 +84,95 @@ fetch() { # <relative object path> <destination file>
       [[ "$lan_status" == 3 ]] && return 22
     fi
   fi
+  if [[ "$1" == */objects/* ]] && [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" ]]; then
+    local host_status=0
+    host_fetch "$1" "$2" || host_status=$?
+    [[ "$host_status" == 0 || "$host_status" == 22 ]] && return "$host_status"
+  fi
+  bucket_fetch "$1" "$2"
+}
+
+bucket_fetch() { # <relative object path> <destination file>
+  # A download that stalls is cut and retried, not waited out. A 1 GiB daemon-tests target that came in 12 s on every
+  # other run stalled on job 141276173202 (2026-11-29 08:05Z), held the caller's 420 s bound to its end, and the cold
+  # build after it ran past the job's 65 minutes; the feat-cmux-next channel held another hour. Under 256 KiB/s for
+  # R2_CACHE_STALL_S seconds (30) is a stall; curl's --retry treats the cut as transient and starts the object over.
   curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+    --speed-limit 262144 --speed-time "${R2_CACHE_STALL_S:-30}" \
     --connect-timeout 15 --max-time 900 -o "$2" "${CI_CACHE_R2_PUBLIC_URL%/}/$1"
+}
+
+# The host's object store (CMUX_HOST_OBJECT_CACHE, a directory every runner slot on the box shares; the runner
+# pool sets it on an owned metal host when its metadata flag cmux-runner-pool-object-cache is on). Each object is
+# downloaded once per host and every later restore on the box copies it at disk speed instead of crossing the
+# internet again. Objects are write-once (save uploads only a key the bucket answers 404 for), so a whole local
+# copy is the object. One fill per object at a time: the others wait on its lock and then read the copy.
+# Returns 0 (DEST holds the object), 22 (the bucket has none) or 1 (the store is unusable: the caller downloads).
+host_object_path() { # <relative object path>
+  local bucket="${CI_CACHE_R2_PUBLIC_URL#*://}"
+  bucket="${bucket%%/*}"
+  valid_name "$bucket" || return 1
+  printf '%s/%s/%s\n' "${CMUX_HOST_OBJECT_CACHE%/}" "$bucket" "$1"
+}
+host_fetch() { # <relative object path> <destination file>
+  local path status=0
+  [[ -d "$CMUX_HOST_OBJECT_CACHE" && -w "$CMUX_HOST_OBJECT_CACHE" ]] && command -v flock >/dev/null 2>&1 || return 1
+  path="$(host_object_path "$1")" || return 1
+  mkdir -p "$(dirname "$path")" 2>/dev/null || return 1
+  # An empty file is a write that a hard stop cut short (docs/handbook pattern: a mirror borrowed with an empty
+  # object fails every reader); it holds nothing, so it is never served.
+  [[ -f "$path" && ! -s "$path" ]] && rm -f "$path"
+  if [[ ! -s "$path" ]]; then
+    exec {lock}>"$path.lock" 2>/dev/null || return 1
+    if ! flock -w 900 "$lock"; then exec {lock}>&-; return 1; fi
+    if [[ ! -s "$path" ]]; then
+      local part="$path.part.$$"
+      if bucket_fetch "$1" "$part" && [[ -s "$part" ]]; then
+        mv -f "$part" "$path" || { rm -f "$part"; exec {lock}>&-; return 1; }
+        echo "r2-cache: host store filled ${1##*/} ($(wc -c <"$path" | tr -d ' ') bytes)"
+      else
+        status=$?
+        rm -f "$part"
+        exec {lock}>&-
+        [[ "$status" == 22 ]] && return 22
+        return 1
+      fi
+    else
+      echo "r2-cache: host store hit ${1##*/} (filled by another job while this one waited)"
+    fi
+    exec {lock}>&-
+  else
+    echo "r2-cache: host store hit ${1##*/}"
+  fi
+  touch -c "$path" 2>/dev/null # last use, for host_prune's LRU order
+  ln -f "$path" "$2" 2>/dev/null || cp -f "$path" "$2" || return 1
+  host_prune
+  return 0
+}
+# Keeps the store under CMUX_HOST_OBJECT_CACHE_MAX_GIB (default 100), least recently used first. One pruner at a
+# time; a busy lock skips (the next restore prunes). A file another job is copying stays readable after unlink.
+host_prune() {
+  local max_kib=$(( ${CMUX_HOST_OBJECT_CACHE_MAX_GIB:-100} * 1048576 )) used plock
+  [[ "$max_kib" -gt 0 ]] || return 0
+  used="$(du -sk "$CMUX_HOST_OBJECT_CACHE" 2>/dev/null | cut -f1)" || return 0
+  [[ "${used:-0}" -gt "$max_kib" ]] || return 0
+  exec {plock}>"${CMUX_HOST_OBJECT_CACHE%/}/.prune.lock" 2>/dev/null || return 0
+  if flock -n "$plock"; then
+    local size f
+    while IFS=' ' read -r _ size f; do
+      [[ "$used" -le "$max_kib" ]] && break
+      rm -f "$f" && used=$(( used - size / 1024 ))
+    done < <(find "$CMUX_HOST_OBJECT_CACHE" -type f -path '*/objects/*' ! -name '*.lock' ! -name '*.part.*' \
+               -printf '%T@ %s %p\n' 2>/dev/null | sort -n)
+  fi
+  exec {plock}>&-
+  return 0
+}
+host_drop() { # <relative object path>: an archive that would not unpack is never served again
+  [[ -n "${CMUX_HOST_OBJECT_CACHE:-}" ]] || return 0
+  local path
+  path="$(host_object_path "$1")" && rm -f "$path"
+  return 0
 }
 
 unpack() { # <extension> <archive> <into>
@@ -126,13 +224,23 @@ PY2
       for stale in "${dir%/}".r2-restoring.*; do [[ -d "$stale" ]] && rm -rf "$stale"; done
       staging="$(mktemp -d "${dir%/}.r2-restoring.XXXXXX")"
       if unpack "$extension" "$work/archive" "$staging"; then
-        rm -rf "$dir"
+        if ! step_alive; then
+          # Orphaned by a step timeout: the job has moved on and may be writing in $dir now.
+          rm -rf "$staging" "$work"
+          echo "r2-cache: step ended before $candidate.$extension unpacked; left $dir as it was" >&2
+          return 1
+        fi
+        # Rename the old directory aside before the new one goes in, so a delete that outlives this step
+        # only ever removes the set-aside copy, never the directory a later step builds in.
+        local aside="${dir%/}.r2-restoring.old.$$"
+        if [[ -e "$dir" ]]; then mv "$dir" "$aside"; fi
         mv "$staging" "$dir"
-        rm -rf "$work"
+        rm -rf "$aside" "$work"
         return 0
       fi
       # A truncated or corrupt archive must not leave half a cache behind.
       rm -rf "$staging"
+      host_drop "$namespace/objects/$candidate.$extension"
       echo "r2-cache: could not unpack $candidate.$extension"
     fi
   done
@@ -296,7 +404,12 @@ publish_pointer() { # <prefix> <work dir> <archive generation>
         echo "r2-cache: pointer $prefix names a newer save (generation $current > $generation); left as is"
         return 0
       fi
-      (( 10#$current == 10#$generation )) && return 0
+      # The same run already published it: done only if the pointer names this key. A second key that
+      # run saves under the prefix (another leg, a later step) still moves the pointer to itself.
+      if (( 10#$current == 10#$generation )); then
+        [[ "$(request_to "$work/current" "$url")" == 200 ]] || return 1
+        [[ "$(head -c 512 "$work/current" | tr -d '[:space:]')" == "$(tr -d '[:space:]' < "$work/pointer")" ]] && return 0
+      fi
       etag="$(header etag "$work/headers")"
       [[ -n "$etag" ]] || return 1
       condition="If-Match: $etag"
