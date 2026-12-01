@@ -34,8 +34,6 @@ import SwiftUI
 /// - `reconnect`: a list riding out a dropped or quiet connection to the Mac with its rows kept
 ///   (Leo 2026-11-21: no "didn't answer in time"): A, the line the Chats list shows
 ///   (`ListStatusRow`), in its three states, then the variants it was picked from, B and C.
-/// - `vault-busy`, `vault-import`: Settings → Cloud → Vault's two waits held still, Turn On's spinner and the
-///   Import from .env sheet's loading row (`VaultSpinnerGallery`).
 /// - `agentmark`: a terminal agent's avatar beside a GUI agent chat's (Leo 2026-11-24: "both of them rn
 ///   are just claude icon"), every variant side by side; `agentmark-a` ... `agentmark-d`, one variant on
 ///   Feed-like rows (`AgentAvatarHostGallery`).
@@ -58,7 +56,7 @@ public struct RecoveryGalleryRoot: View {
             ?? ProcessInfo.processInfo.environment["CMUX_MOBILE_RECOVERY_GALLERY"].flatMap { $0.isEmpty ? nil : $0 }
             ?? "states"
         let parts = named.split(separator: "-", maxSplits: 1).map(String.init)
-        if ["stills", "agentmark", "terminal", "vault"].contains(parts[0]), parts.count == 2 {
+        if ["stills", "agentmark", "terminal"].contains(parts[0]), parts.count == 2 {
             scene = parts[0]
             variant = parts[1]
         } else {
@@ -102,8 +100,6 @@ public struct RecoveryGalleryRoot: View {
                 SiteMonogramGallery()
             case "agentmark":
                 AgentAvatarHostGallery(variant: variant)
-            case "vault":
-                VaultSpinnerGallery(variant: variant)
             default:
                 states
             }

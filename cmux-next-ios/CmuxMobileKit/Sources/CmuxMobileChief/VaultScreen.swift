@@ -519,30 +519,4 @@ struct VaultCheckbox: ToggleStyle {
         .accessibilityAddTraits(configuration.isOn ? .isSelected : [])
     }
 }
-
-#if DEBUG
-/// The vault's two waits held still for the gallery (`-cmux-mobile-recovery-gallery vault-busy|vault-import`):
-/// `busy`, the off page with Turn On pressed and cmux Cloud not yet answering (the button's trailing
-/// spinner); `import`, the Import from .env sheet before its preview answers (the loading row).
-public struct VaultSpinnerGallery: View {
-    let variant: String?
-    @State private var model = VaultModel.gallery(state: "off", hangs: true)
-
-    public init(variant: String?) {
-        self.variant = variant
-    }
-
-    public var body: some View {
-        if variant == "import" {
-            VaultImportSheet(model: model, text: VaultImportText(fileName: "atlas.env", text: "ANTHROPIC_API_KEY=x\n"))
-        } else {
-            NavigationStack { VaultScreen(model: model) }
-                .task {
-                    await model.load()
-                    await model.turnOn()
-                }
-        }
-    }
-}
-#endif
 #endif
