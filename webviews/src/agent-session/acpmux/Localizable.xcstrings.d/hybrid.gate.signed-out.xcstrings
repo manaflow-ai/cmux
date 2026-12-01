@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "hybrid.gate.signed-out" : {
-      "comment" : "Agent pane, Session Info: the one-line note under Runs On when no cmux account is signed in; AutoCloud, Cloud and the AutoCloud share slider are off until one is",
+      "comment" : "Agent pane, Session Info: the one-line note under the machine row when no cmux account is signed in; AutoCloud, Cloud and the AutoCloud share slider are off until one is",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {

@@ -234,7 +234,7 @@
   padding: var(--grid-half-step);
   gap: var(--grid-half-step);
   border-radius: var(--ds-radius-control, 8px);
-  background: color-mix(in srgb, var(--agent-text) 6%, transparent);
+  background: var(--ds-surface-inset); /* the segmented track: a filled secondary control */
 }
 .acpmux-machine-place-seg[data-look="stacked"] {
   display: grid;
@@ -259,7 +259,7 @@
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn[data-on="true"] {
-  background: color-mix(in srgb, var(--agent-text) 12%, transparent);
+  background: var(--ds-color-selection); /* the checked segment */
   color: var(--agent-text);
 }
 .acpmux-machine-place-segbtn:focus-visible {
@@ -439,19 +439,14 @@ button.acpmux-hybrid-tri__name {
   display: block;
 }
 
-/* The subscription gate's one line under Runs On (SessionInfoCloud `gateLook`). `row`: the reason muted, the action
-   at the row's end in the accent. `note`: one muted detail-size line, indented to the row names, the whole line a link. */
-.acpmux-hybrid-gate .acpmux-hybrid-gate__line {
-  color: var(--agent-muted);
+/* Session Info: the plan gate line and the move under the machine row (SessionInfoCloud.tsx). */
+.acpmux-machine-place-gate {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--grid-half-step) var(--grid-gap);
 }
-.acpmux-hybrid-gate .acpmux-hybrid-gate__action {
-  color: var(--agent-accent);
-}
-.acpmux-hybrid-gate--note .acpmux-hybrid-gate__line {
-  font-size: var(--text-detail);
-  letter-spacing: var(--text-detail--letter-spacing);
-  padding-inline-start: calc(12px + var(--acpmux-session-info-row-gap, 8px));
-}
-@media (hover: hover) {
-  .acpmux-hybrid-gate:hover .acpmux-hybrid-gate__line { color: var(--agent-text); }
+.acpmux-machine-place-move .acpmux-move-line {
+  flex: 1 1 auto;
+  min-width: 0;
 }

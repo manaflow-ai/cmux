@@ -151,7 +151,7 @@ public struct CloudMachineRoute: Sendable {
     /// the machine's answer now. The app does not see a restart it did not make: an agent service that went down since
     /// the read ends the start at the chat's own start instead of here.
     public func prepare(serves: @MainActor () -> Bool = { true }, carriesConnection: Bool = false, family: String? = nil, ahead: String? = nil,
-                        requiresCredentialCapability: Bool = false,
+                        requiresCredentialCapability: Bool = false, ownSignIn: (@MainActor () async -> Bool)? = nil,
                         _ update: @escaping @Sendable () async -> Void) async throws {
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
         var checked: (verdict: Verdict, agent: Agent?)?
@@ -169,7 +169,7 @@ public struct CloudMachineRoute: Sendable {
             }
         }
         if let route = checked {
-            if Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection) {
+            if await Self.startsHere(route.verdict, agent: route.agent, carriesConnection: carriesConnection, family: family, ownSignIn: ownSignIn) {
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) already serves this start (\(route.verdict.rawValue, privacy: .public), \(route.agent?.summary ?? "no agent", privacy: .public)); no update")
                 return
             }
@@ -187,7 +187,7 @@ public struct CloudMachineRoute: Sendable {
         } catch let refused as Refused {
             if requiresCredentialCapability, !(await serves()) { throw tooOldFailure }
             if refused.verdict == .unsupported {
-                logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update, or the update did not end in time; starting on its own software")
+                try await Self.startUnreported(machine: machineID ?? "", family: family, carriesConnection: carriesConnection, ownSignIn: ownSignIn, logger: logger)
                 return
             }
             // The update gave the machine no route, but the chat's agent reaches a model anyway: the machine's own sign-in,

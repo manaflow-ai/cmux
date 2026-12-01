@@ -6,7 +6,11 @@ import { JSDOM } from "jsdom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { translate } from "../i18n";
 import { EnvironmentSection } from "../session-info/EnvironmentSection";
-import { SessionInfoCloudRows } from "./SessionInfoCloud";
+import { MOVES } from "../place/fixtures";
+import { isRawMachineId, machineDisplayName } from "../machineCardText";
+import { machineMenuEntries } from "../machine/sessionMachineMoves";
+import { machinePlaceOpen } from "./machinePlace";
+import { SessionInfoCloudRows, type SessionInfoCloudControl } from "./SessionInfoCloud";
 import type { HybridPin } from "./hybridModel";
 
 function runsOn(pin: HybridPin): HTMLElement {
@@ -41,60 +45,6 @@ for (const [pin, key] of [
   });
 }
 
-// The subscription gate (Leo, 2026-11-29: "these features can only be enabled if you have a subscription with us"):
-// signed out or no plan, Runs On keeps Local open and AutoCloud and Cloud disabled, Keep Running is not drawn, and
-// one line names why with its action.
-function gated(why: "signed-out" | "no-plan", gateLook?: "row" | "note" | "menu"): Document {
-  const html = renderToStaticMarkup(
-    <ul>
-      <SessionInfoCloudRows
-        gateLook={gateLook}
-        control={{
-          view: { lit: false, pin: "local", at: "local", used: 0, total: 3 },
-          setLit: () => undefined,
-          setPin: () => undefined,
-          gate: { why },
-        }}
-      />
-    </ul>,
-  );
-  return new JSDOM(html).window.document;
-}
-
-for (const [why, line, action] of [
-  ["no-plan", "hybrid.gate.no-plan", "computer.action.upgrade"],
-  ["signed-out", "hybrid.gate.signed-out", "harnesses.signIn"],
-] as const) {
-  test(`a ${why} gate draws one upsell row with its action and no Keep Running`, () => {
-    const host = gated(why);
-    const row = host.querySelector<HTMLElement>('[data-testid="session-info-gate"]');
-    expect(row?.getAttribute("data-why")).toBe(why);
-    expect(row?.querySelectorAll("button")).toHaveLength(1);
-    expect(row?.querySelector(".acpmux-hybrid-gate__line")?.textContent).toBe(translate(line));
-    expect(row?.querySelector(".acpmux-hybrid-gate__action")?.textContent).toBe(translate(action));
-    expect(host.querySelector('[data-testid="session-info-keep-running"]')).toBeNull();
-    expect(host.querySelector('[data-testid="session-info-runs-on"]')).not.toBeNull();
-  });
-}
-
-test("the note look is one line with no action word; the menu look draws nothing outside Runs On", () => {
-  const note = gated("no-plan", "note").querySelector('[data-testid="session-info-gate"]');
-  expect(note?.querySelector(".acpmux-hybrid-gate__action")).toBeNull();
-  expect(note?.textContent).toBe(translate("hybrid.gate.no-plan"));
-  expect(gated("no-plan", "menu").querySelector('[data-testid="session-info-gate"]')).toBeNull();
-});
-
-test("no gate draws no upsell", () => {
-  const html = renderToStaticMarkup(
-    <ul>
-      <SessionInfoCloudRows
-        control={{ view: { lit: false, pin: "auto", at: "local", used: 0, total: 3 }, setPin: () => undefined }}
-      />
-    </ul>,
-  );
-  expect(new JSDOM(html).window.document.querySelector('[data-testid="session-info-gate"]')).toBeNull();
-});
-
 // Leo, 2026-11-29: "the toggle for moving chats from local to autocloud/forced cloud should be near the
 // top in session info". With AutoCloud's choices the machine row carries the place; Runs On is not drawn.
 function machineRow(
@@ -118,13 +68,15 @@ function machineRow(
   return new JSDOM(html).window.document;
 }
 
-test("AutoCloud on: the machine row keeps its name and its end is the place, with no Runs On row", () => {
+test("the machine row is the composer machine chip's menu: its name, the place at its end, and no Runs On row", () => {
   const doc = machineRow("auto");
   const row = doc.querySelector<HTMLElement>("[data-machine]");
-  expect(row?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
-  const place = row?.querySelector('[data-menu="MachinePlace"]');
-  expect(place?.textContent).toBe(translate("sessionInfo.place.autoCloud"));
-  expect(row?.querySelector("[data-machine-kind]")).toBeNull();
+  const trigger = row?.querySelector('[data-menu="Machine"]');
+  expect(trigger?.getAttribute("aria-haspopup")).toBe("menu");
+  expect(trigger?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe("Studio Mac");
+  expect(trigger?.querySelector(".acpmux-session-info-row__end")?.textContent).toBe(
+    translate("sessionInfo.place.autoCloud"),
+  );
   expect(doc.querySelector('[data-testid="session-info-runs-on"]')).toBeNull();
 });
 
@@ -150,4 +102,117 @@ test("AutoCloud off (no modes): the machine row and Runs On are as before", () =
   expect(doc.querySelector('[data-menu="MachinePlace"], [data-testid="session-info-machine-place"]')).toBeNull();
   expect(doc.querySelector("[data-machine] [data-machine-kind]")).not.toBeNull();
   expect(doc.querySelector('[data-testid="session-info-runs-on"]')).not.toBeNull();
+});
+
+// Leo, 2026-12-01: "this is not an experiment. dont do off by default"; "cuz this area could also have the move to
+// cloud/local we just have to make sure we have the state".
+function machineArea(extra: Partial<SessionInfoCloudControl>, remote = true) {
+  const html = renderToStaticMarkup(
+    <EnvironmentSection
+      summary={{ sessionId: "s", hostKind: "local", cwd: "/Users/demo/Projects/atlas" }}
+      machineName="Studio Mac"
+      cloud={{
+        view: { lit: false, pin: "local", at: "local", used: 0, total: 0 },
+        setPin: () => undefined,
+        modes: ["local", "cloud", "auto"],
+        ...extra,
+      }}
+      {...(remote ? { remoteControl: { on: false, set: () => undefined } } : {})}
+    />,
+  );
+  return new JSDOM(html).window.document;
+}
+
+test("no plan: the choices still show, Local stays open, and one line under the row says what they need with Subscribe", () => {
+  const doc = machineArea({ blocked: { why: "no-plan" } });
+  expect(doc.querySelector('[data-menu="Machine"]')).not.toBeNull();
+  const gate = doc.querySelector<HTMLElement>(".acpmux-machine-place-gate");
+  expect(gate?.dataset.gate).toBe("no-plan");
+  expect(gate?.textContent).toContain(translate("hybrid.gate.no-plan"));
+  expect(gate?.querySelector("button")?.textContent).toBe(translate("cloudStart.plans.subscribe"));
+  expect(machinePlaceOpen("local", { why: "no-plan" })).toBe(true);
+  expect(machinePlaceOpen("cloud", { why: "no-plan" })).toBe(false);
+  expect(machinePlaceOpen("auto", { why: "signed-out" })).toBe(false);
+  expect(machinePlaceOpen("cloud", undefined)).toBe(true);
+});
+
+test("signed out: the line offers Sign In", () => {
+  const gate = machineArea({ blocked: { why: "signed-out" } }).querySelector(".acpmux-machine-place-gate");
+  expect(gate?.querySelector("button")?.textContent).toBe(translate("hybrid.blocked.signed-out"));
+});
+
+test("a failed move shows the plain failure, where the chat still runs, and Retry under the machine row", () => {
+  const doc = machineArea({ move: MOVES.failed, retry: () => undefined, cancel: () => undefined });
+  const move = doc.querySelector<HTMLElement>(".acpmux-machine-place-move");
+  expect(move?.dataset.move).toBe("failed");
+  expect(move?.textContent).toContain(translate("place.move.failed"));
+  expect(move?.querySelector('[data-testid="move-retry"]')).not.toBeNull();
+});
+
+test("a move under way shows its step and Cancel", () => {
+  const move = machineArea({ move: MOVES.moving }).querySelector<HTMLElement>(".acpmux-machine-place-move");
+  expect(move?.dataset.move).toBe("moving");
+  expect(move?.querySelector('[data-testid="move-cancel"]')).not.toBeNull();
+});
+
+test("the machine row's choices keep Remote Control's row: it is the Mac's iPhone switch", () => {
+  const doc = machineArea({});
+  expect(doc.body.textContent).toContain(translate("sessionInfo.environment.remoteControl"));
+});
+
+test("a Cloud machine whose name is a raw id reads as its record's name, else its size, else Cloud", () => {
+  expect(isRawMachineId("chat-9e1847ba4db343bc")).toBe(true);
+  expect(isRawMachineId("vm_c813daded688a74e806f")).toBe(true);
+  expect(isRawMachineId("swift-otter")).toBe(false);
+  expect(machineDisplayName("swift-otter", undefined, translate)).toBe("swift-otter");
+  expect(machineDisplayName("chat-9e1847ba4db343bc", { name: "atlas-dev", size: { cpu: 4 } }, translate)).toBe(
+    "atlas-dev",
+  );
+  expect(
+    machineDisplayName("chat-9e1847ba4db343bc", { name: "chat-9e1847ba4db343bc", size: { cpu: 4 } }, translate),
+  ).toBe(`${translate("place.cloud")} · ${translate("machineCard.specCpu", { n: "4" })}`);
+  expect(machineDisplayName("chat-9e1847ba4db343bc", undefined, translate)).toBe(translate("place.cloud"));
+});
+
+test("the row on a Cloud chat never shows the raw id: the name is Cloud, the id only in its tooltip", () => {
+  const html = renderToStaticMarkup(
+    <EnvironmentSection
+      summary={{ sessionId: "s", hostKind: "cloud", host: "chat-9e1847ba4db343bc", cwd: "/root/atlas" }}
+      machineName="Studio Mac"
+    />,
+  );
+  const doc = new JSDOM(html).window.document;
+  const trigger = doc.querySelector('[data-menu="Machine"]');
+  expect(trigger?.querySelector(".acpmux-session-info-row__name")?.textContent).toBe(translate("place.cloud"));
+  expect(trigger?.getAttribute("title")).toContain("chat-9e1847ba4db343bc");
+  expect(trigger?.textContent).not.toContain("chat-9e1847ba4db343bc");
+});
+
+test("the native row's menu is the chip's: Move to Cloud, then the place choices, Cloud and AutoCloud greyed without a plan", () => {
+  const ran: string[] = [];
+  const entries = machineMenuEntries(
+    {
+      onCloud: false,
+      place: undefined,
+      offloads: ["move"],
+      offloadReasons: {},
+      actions: {
+        move: (kind) => ran.push(kind),
+        moveTo: () => undefined,
+        cancel: () => undefined,
+        retry: () => undefined,
+      },
+      choices: {
+        modes: ["local", "cloud", "auto"],
+        pin: "local",
+        blocked: { why: "no-plan" },
+        setPin: () => undefined,
+      },
+    },
+    translate,
+  );
+  expect(entries.map((entry) => entry.id)).toEqual(["move", "place:local", "place:auto", "place:cloud"]);
+  expect(entries.filter((entry) => entry.disabled).map((entry) => entry.id)).toEqual(["place:auto", "place:cloud"]);
+  entries[0]?.run();
+  expect(ran).toEqual(["move"]);
 });

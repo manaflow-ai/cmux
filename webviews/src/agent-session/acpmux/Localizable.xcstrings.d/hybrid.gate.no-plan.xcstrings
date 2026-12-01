@@ -2,7 +2,7 @@
   "sourceLanguage" : "en",
   "strings" : {
     "hybrid.gate.no-plan" : {
-      "comment" : "Agent pane, Session Info: the one-line upsell under Runs On when the account has no cmux plan; AutoCloud, Cloud and the AutoCloud share slider are off until it has one",
+      "comment" : "Agent pane, Session Info: the one-line upsell under the machine row when the account has no cmux plan; AutoCloud, Cloud and the AutoCloud share slider are off until it has one",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
