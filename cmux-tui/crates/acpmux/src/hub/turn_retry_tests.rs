@@ -293,12 +293,12 @@ fn a_route_refusal_is_continued_never_signed_out() {
 }
 
 fn busy(attempt: u64, delay_ms: u64) -> Value {
-    // cherry-chi-1, 2026-12-01 04:45Z: the fleet's account pool was empty.
+    // remote-box-1, 2026-12-01 04:45Z: the fleet's account pool was empty.
     claude_retry(&json!({"attempt": attempt, "max_retries": 13, "retry_delay_ms": delay_ms,
         "error_status": 429, "error": "rate_limit"}))
 }
 
-/// cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m" seconds
+/// remote-box-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m" seconds
 /// after Claude logged its 429 retries, each left `stranded: error`. A retry the API answered
 /// starts the stalled count again and holds the turn past its next try; one with no status (a
 /// route that never answered) moves nothing.

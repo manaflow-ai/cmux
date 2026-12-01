@@ -163,7 +163,7 @@ impl Io for Fake {
 }
 
 fn target() -> PeerTarget<'static> {
-    PeerTarget { name: "hb", host: "huge-blue", port: 47811, local_name: "mac", local_dest: None }
+    PeerTarget { name: "hb", host: "host-hill", port: 47811, local_name: "mac", local_dest: None }
 }
 
 fn block<T>(f: impl std::future::Future<Output = T>) -> T {
@@ -185,7 +185,7 @@ fn enroll_adds_this_macs_app_key_once_and_doctor_finds_it() {
     // Enroll: added there.
     let r = run(&fake, true);
     assert_eq!(r.state, StepState::Fixed, "{r:?}");
-    assert!(r.detail.contains("this Mac (Leo's Mac) may now allow huge-blue's prompts"), "{r:?}");
+    assert!(r.detail.contains("this Mac (Leo's Mac) may now allow host-hill's prompts"), "{r:?}");
     // Again: already there, nothing added.
     let before = fake.scripts.borrow().len();
     assert_eq!(run(&fake, true).state, StepState::Ok);

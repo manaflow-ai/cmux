@@ -50,7 +50,7 @@ fn a_remote_script_runs_the_same_under_zsh_bash_and_sh_login_shells() {
     // ("no matches found"): enroll's probe saw no daemon and no config on a Mac
     // without a cmux app. Every script runs under /bin/sh whatever the login shell.
     let script = "for f in /nonexistent-cmux*.app/x; do [ -e \"$f\" ] && echo hit; done; printf 'after %s\\n' \"it's\"";
-    let argv = ssh_argv("leo@huge-blue", script).unwrap();
+    let argv = ssh_argv("leo@host-hill", script).unwrap();
     assert_eq!(
         &argv[..10],
         [
@@ -63,7 +63,7 @@ fn a_remote_script_runs_the_same_under_zsh_bash_and_sh_login_shells() {
             "-o",
             "ConnectTimeout=15",
             "--",
-            "leo@huge-blue"
+            "leo@host-hill"
         ]
     );
     for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] {
@@ -473,7 +473,7 @@ fn linux_setup_installs_the_unit_and_hands_a_detached_daemon_to_it() {
     assert!(run.started_by_systemd());
 }
 
-/// A full disk or a crash loop never leaves the unit failed (huge-blue,
+/// A full disk or a crash loop never leaves the unit failed (host-hill,
 /// 2026-10-25: the old start limit left acpmux down for 33 minutes).
 fn assert_never_gives_up(unit: &str) {
     let lines: Vec<&str> = unit.lines().collect();
@@ -593,7 +593,7 @@ fn linux_update_rewrites_a_unit_an_older_acpmux_wrote_and_keeps_anyone_elses() {
     );
     assert_eq!(run.unit, OLD_SYSTEMD_UNITS[0]);
     assert!(run.started_by_systemd(), "{:?}", run.calls);
-    // The old unit is the one #22899 shipped, the one huge-blue may hold.
+    // The old unit is the one #22899 shipped, the one host-hill may hold.
     assert!(OLD_SYSTEMD_UNITS[0].contains("StartLimitBurst=5\n"));
     assert!(OLD_SYSTEMD_UNITS.iter().all(|old| *old != SYSTEMD_UNIT));
 }
@@ -643,11 +643,11 @@ fn linux_falls_back_to_the_detached_start_without_a_unit_a_manager_or_linger() {
 #[test]
 #[cfg(unix)]
 fn a_daemon_under_another_unit_is_refused_before_anything_stops_it() {
-    let host = LinuxHost { daemon_unit: Some("acpmux-agent-huge-blue.service"), ..LINGERING };
+    let host = LinuxHost { daemon_unit: Some("acpmux-agent-host-hill.service"), ..LINGERING };
     for (tag, install) in [("foreign-setup", true), ("foreign-update", false)] {
         let run = linux_restart_run(tag, install, host);
         assert_eq!(run.code, Some(3));
-        assert!(run.err.contains("acpmux-agent-huge-blue.service"), "{}", run.err);
+        assert!(run.err.contains("acpmux-agent-host-hill.service"), "{}", run.err);
         assert_eq!(
             run.calls,
             [
@@ -666,7 +666,7 @@ fn a_daemon_under_another_unit_is_refused_before_anything_stops_it() {
         "session-4.scope",
         "tmux.service",
         "/system.slice/ssh.service",
-        "/system.slice/actions.runner.manaflow-ai.huge-blue.service",
+        "/system.slice/actions.runner.manaflow-ai.host-hill.service",
     ] {
         let run =
             linux_restart_run("own-unit", true, LinuxHost { daemon_unit: Some(unit), ..LINGERING });

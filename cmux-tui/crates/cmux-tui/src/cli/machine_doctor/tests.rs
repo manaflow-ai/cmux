@@ -11,7 +11,7 @@ fn strings(words: &[&str]) -> Vec<String> {
 fn entry(heartbeat_ago_ms: u64, now: u64) -> Value {
     json!({
         "machineId": "m_1",
-        "label": "lane-vm-3",
+        "label": "work-vm-3",
         "lastHeartbeat": now - heartbeat_ago_ms,
         "revoked": false,
         "meshPeerId": "inst_1",
@@ -34,13 +34,13 @@ fn doctor_with_no_machine_is_this_machine_and_other_flags_are_the_apps() {
     let remote = parse(&strings(&[
         "machine",
         "doctor",
-        "lane-vm-3",
+        "work-vm-3",
         "--fix",
         "--platform=https://p.example",
     ]))
     .unwrap()
     .unwrap();
-    assert_eq!(remote.machine.as_deref(), Some("lane-vm-3"));
+    assert_eq!(remote.machine.as_deref(), Some("work-vm-3"));
     assert!(remote.fix);
     assert_eq!(remote.auth.platform.as_deref(), Some("https://p.example"));
     assert!(parse(&strings(&["machine", "doctor", "mini-7", "--harness", "claude"])).is_none());
@@ -54,7 +54,7 @@ fn a_healthy_joined_machine_is_all_ok() {
     let now = machine_join::now_ms();
     let checked = remote_steps(
         ORIGIN,
-        "lane-vm-3",
+        "work-vm-3",
         Some(Ok(vec![entry(5_000, now)])),
         Some(Ok(vec!["inst_0".into(), "inst_1".into()])),
         now,
@@ -70,7 +70,7 @@ fn no_sign_in_and_a_refused_sign_in_fail_signed_in() {
         None,
         Some(Err(CallError::Status { status: 401, code: "auth.unauthenticated", facts: None })),
     ] {
-        let checked = remote_steps(ORIGIN, "lane-vm-3", list, None, 0);
+        let checked = remote_steps(ORIGIN, "work-vm-3", list, None, 0);
         let signed_in = state(&checked, "signed-in");
         assert_eq!(signed_in.state, StepState::Fail);
         assert_eq!(signed_in.fix.as_deref(), Some("Sign in in cmux, or pass --cloud-token-file"));
@@ -83,7 +83,7 @@ fn no_sign_in_and_a_refused_sign_in_fail_signed_in() {
 #[test]
 fn a_platform_with_joining_off_points_at_production() {
     let off = Some(Err(CallError::Status { status: 404, code: "machine.not_found", facts: None }));
-    let checked = remote_steps(ORIGIN, "lane-vm-3", off, None, 0);
+    let checked = remote_steps(ORIGIN, "work-vm-3", off, None, 0);
     let platform = state(&checked, "platform");
     assert_eq!(platform.state, StepState::Fail);
     assert_eq!(platform.detail, "joining is off on https://platform.example");
@@ -94,7 +94,7 @@ fn a_platform_with_joining_off_points_at_production() {
         )
     );
     let down = Some(Err(CallError::Unreachable("connection refused".into())));
-    let checked = remote_steps(ORIGIN, "lane-vm-3", down, None, 0);
+    let checked = remote_steps(ORIGIN, "work-vm-3", down, None, 0);
     assert_eq!(
         state(&checked, "platform").detail,
         "https://platform.example did not list the machines (no answer)"
@@ -108,15 +108,15 @@ fn an_unlisted_or_revoked_machine_fails_listed_with_the_machine_add_fix() {
     revoked["revoked"] = json!(true);
     for (entries, detail) in [
         (vec![], "no joined machine has that id or name (cmux machine list shows them)"),
-        (vec![revoked], "lane-vm-3 is revoked"),
+        (vec![revoked], "work-vm-3 is revoked"),
     ] {
-        let checked = remote_steps(ORIGIN, "lane-vm-3", Some(Ok(entries)), None, now);
+        let checked = remote_steps(ORIGIN, "work-vm-3", Some(Ok(entries)), None, now);
         let listed = state(&checked, "listed");
         assert_eq!(listed.state, StepState::Fail);
         assert_eq!(listed.detail, detail);
         assert_eq!(
             listed.fix.as_deref(),
-            Some("Not joined (or revoked): cmux machine add --name lane-vm-3")
+            Some("Not joined (or revoked): cmux machine add --name work-vm-3")
         );
         assert_eq!(state(&checked, "heartbeat").state, StepState::Skip);
     }
@@ -127,7 +127,7 @@ fn a_stale_heartbeat_and_a_missing_mesh_daemon_fail_with_the_joined_end_fix() {
     let now = machine_join::now_ms();
     let checked = remote_steps(
         ORIGIN,
-        "lane-vm-3",
+        "work-vm-3",
         Some(Ok(vec![entry(10 * 60_000, now)])),
         Some(Ok(vec!["inst_0".into()])),
         now,
@@ -135,14 +135,14 @@ fn a_stale_heartbeat_and_a_missing_mesh_daemon_fail_with_the_joined_end_fix() {
     let heartbeat = state(&checked, "heartbeat");
     assert_eq!(heartbeat.state, StepState::Fail);
     assert_eq!(heartbeat.detail, "last heartbeat 10 min ago");
-    let fix = "Run cmux machine doctor (or acpmux machine doctor --here) on lane-vm-3";
+    let fix = "Run cmux machine doctor (or acpmux machine doctor --here) on work-vm-3";
     assert_eq!(heartbeat.fix.as_deref(), Some(fix));
     let mesh = state(&checked, "mesh");
     assert_eq!(mesh.state, StepState::Fail);
     assert_eq!(mesh.fix.as_deref(), Some(fix));
     let mut never = entry(0, now);
     never["lastHeartbeat"] = Value::Null;
-    let checked = remote_steps(ORIGIN, "lane-vm-3", Some(Ok(vec![never])), None, now);
+    let checked = remote_steps(ORIGIN, "work-vm-3", Some(Ok(vec![never])), None, now);
     assert_eq!(state(&checked, "heartbeat").detail, "no heartbeat yet");
 }
 
@@ -159,9 +159,9 @@ fn the_mesh_step_degrades_without_a_mesh_id_or_a_mesh() {
     assert_eq!(mesh.state, StepState::Fail, "a mesh that is off fails the check");
     assert_eq!(
         mesh.fix.as_deref(),
-        Some("Run cmux machine doctor (or acpmux machine doctor --here) on lane-vm-3")
+        Some("Run cmux machine doctor (or acpmux machine doctor --here) on work-vm-3")
     );
-    let (text, ok) = doctor::render("lane-vm-3", "joined machine", &checked, Print::Lines);
+    let (text, ok) = doctor::render("work-vm-3", "joined machine", &checked, Print::Lines);
     assert!(!ok);
     let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.last().unwrap()["report"]["ok"], false);
@@ -199,7 +199,7 @@ fn fixes_name_the_listed_machine_and_never_echo_a_secret_key() {
     let checked = remote_steps(ORIGIN, "m_1", Some(Ok(vec![revoked])), None, now);
     assert_eq!(
         state(&checked, "listed").fix.as_deref(),
-        Some("Not joined (or revoked): cmux machine add --name lane-vm-3")
+        Some("Not joined (or revoked): cmux machine add --name work-vm-3")
     );
     for key in ["cmj_0123456789abcdefghij", "cmm_secret", "a b; rm -rf ~", "x\u{1b}[2J"] {
         let checked = remote_steps(ORIGIN, key, Some(Ok(vec![])), None, now);

@@ -1,8 +1,8 @@
 //! The peers' harnesses in an `_acpmux/models` reply, labelled `peer/agent`.
 //! Part of the request handler (`requests.rs`).
 //!
-//! Peers often list each other (huge-blue has cosmic-gray and cosmic-gray has
-//! huge-blue). A reply that asked every peer for its full reply, whoever asked,
+//! Peers often list each other (host-hill has host-carbon and host-carbon has
+//! host-hill). A reply that asked every peer for its full reply, whoever asked,
 //! bounced between the two without end: every hop built a whole catalog and
 //! held it while it waited up to the peer timeout, so one models read grew a
 //! daemon by gigabytes within minutes. Now a peer is asked for its own

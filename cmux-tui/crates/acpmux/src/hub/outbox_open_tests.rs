@@ -37,7 +37,7 @@ fn an_open_delivery_outlives_a_day_with_its_peer_offline() {
     assert!(outbox.get("settled").is_none(), "a settled delivery past its day stays");
 }
 
-/// cosmic-gray, 2026-11-22: 3,696 open deliveries had no proof and an answer `duplicate`, each
+/// host-carbon, 2026-11-22: 3,696 open deliveries had no proof and an answer `duplicate`, each
 /// sent again on every link of its peer for up to 30 days (one 1,152 times in 215 h). A prompt
 /// that went into an inbox digest or a steered turn has no record of its own prompt id there, so
 /// no proof ever comes; its peer answers each resend with the same final outcome. That answer

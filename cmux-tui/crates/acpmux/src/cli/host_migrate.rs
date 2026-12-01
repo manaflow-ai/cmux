@@ -1,4 +1,4 @@
-//! Moving a daemon from a hand-written systemd unit (such as huge-blue's
+//! Moving a daemon from a hand-written systemd unit (such as host-hill's
 //! `acpmux-agent-<host>.service`) to `acpmux.service` during `acpmux host
 //! update`, and back when the update fails. Setup refuses such a unit
 //! instead (`FOREIGN_UNIT_REFUSAL` in `hosts.rs`).
@@ -39,7 +39,7 @@ pub(super) const MIGRATING: &str = "ACPMUX_MIGRATING=";
 /// environment, so systemd's `%h` is already expanded) are carried in
 /// `10-migrated.conf`: a home unless it is `$dh` ([`REMOTE_HOME`]) byte for
 /// byte, not through links (the daemon opens its home with `O_NOFOLLOW`,
-/// `config::private_state_dir`, so on huge-blue, where `~/.acpmux` links to
+/// `config::private_state_dir`, so on host-hill, where `~/.acpmux` links to
 /// the unit's home, acpmux.service without `ACPMUX_HOME` never starts), and
 /// a socket always (a long one falls back to a path derived from the
 /// variable, not from the home). The unit's own drop-ins

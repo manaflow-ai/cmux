@@ -80,23 +80,23 @@ fn only_a_loopback_listener_with_a_port_is_dialed() {
     }
 }
 
-/// cosmic-gray 2026-11-27: its daemon found 47811 taken at a restart and serves on 62698.
+/// host-carbon 2026-11-27: its daemon found 47811 taken at a restart and serves on 62698.
 /// A peer whose URL names no port forwards to the recorded address; one whose URL names its
 /// own port keeps it.
 #[test]
 fn the_tunnel_forwards_to_the_recorded_listener_unless_the_url_names_a_port() {
     let moved: SocketAddr = "127.0.0.1:62698".parse().unwrap();
     let url_port = |url: &str| ssh_target(url).unwrap().port;
-    assert_eq!(tunnel_target(url_port("ssh://cosmic-gray"), Some(moved)), moved);
+    assert_eq!(tunnel_target(url_port("ssh://host-carbon"), Some(moved)), moved);
     assert_eq!(
-        tunnel_target(url_port("ssh://cosmic-gray"), None),
+        tunnel_target(url_port("ssh://host-carbon"), None),
         SocketAddr::from(([127, 0, 0, 1], SSH_PEER_PORT))
     );
     assert_eq!(
-        tunnel_target(url_port("ssh://cosmic-gray:5000"), Some(moved)),
+        tunnel_target(url_port("ssh://host-carbon:5000"), Some(moved)),
         SocketAddr::from(([127, 0, 0, 1], 5000))
     );
-    let argv = tunnel_argv_to("cosmic-gray", moved, 5);
+    let argv = tunnel_argv_to("host-carbon", moved, 5);
     assert!(argv.windows(2).any(|w| w[0] == "-W" && w[1] == "127.0.0.1:62698"), "{argv:?}");
     let v6 = tunnel_argv_to("box", "[::1]:62698".parse().unwrap(), 5);
     assert!(v6.windows(2).any(|w| w[0] == "-W" && w[1] == "[::1]:62698"), "{v6:?}");

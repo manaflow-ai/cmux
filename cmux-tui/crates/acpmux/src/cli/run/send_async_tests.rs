@@ -34,14 +34,14 @@ fn each_hand_off_exits_0_and_opens_with_its_state() {
         (queued.clone(), delivered(Value::Null), "delivered"),
     ];
     for (queued, status, want) in cases {
-        let r = handed_off("gcp-agent-lane-1/lane", &queued, &status);
+        let r = handed_off("box-agent-lane-1/lane", &queued, &status);
         assert_eq!(exit_of(&r), 0, "{status}");
         let handoff = r.unwrap();
         assert_eq!(handoff.state.name(), want, "{status}");
-        let lines = handoff_lines(&handoff, "gcp-agent-lane-1/lane", "d1", &status, false);
-        assert_eq!(lines[0], format!("sent {want} id=d1 to=gcp-agent-lane-1/lane"), "{status}");
+        let lines = handoff_lines(&handoff, "box-agent-lane-1/lane", "d1", &status, false);
+        assert_eq!(lines[0], format!("sent {want} id=d1 to=box-agent-lane-1/lane"), "{status}");
         assert!(lines.len() >= 2, "the human line follows: {lines:?}");
-        let out = handoff_json(&handoff, "gcp-agent-lane-1/lane", "d1", "p1", &status, false);
+        let out = handoff_json(&handoff, "box-agent-lane-1/lane", "d1", "p1", &status, false);
         assert_eq!(
             (&out["ok"], &out["state"], &out["id"]),
             (&json!(true), &json!(want), &json!("d1")),
@@ -111,7 +111,7 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
         ["no messages queued or sent in the last day"]
     );
     let v = json!({"pending": 1, "deliveries": [
-        {"deliveryId": "d2", "target": "gcp-agent-lane-1/lane", "status": "queued", "attempts": 3,
+        {"deliveryId": "d2", "target": "box-agent-lane-1/lane", "status": "queued", "attempts": 3,
          "createdAt": 10_000, "error": "peer_unreachable"},
         {"deliveryId": "d1", "target": "lane", "status": "delivered", "attempts": 1,
          "createdAt": 1_000, "error": null},
@@ -120,7 +120,7 @@ fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
         list_lines(&v, 70_000),
         [
             "1 waiting, 2 in all",
-            "queued      gcp-agent-lane-1/lane  60s ago  attempt 3  d2  last error: peer_unreachable",
+            "queued      box-agent-lane-1/lane  60s ago  attempt 3  d2  last error: peer_unreachable",
             "delivered   lane  69s ago  attempt 1  d1",
         ]
     );

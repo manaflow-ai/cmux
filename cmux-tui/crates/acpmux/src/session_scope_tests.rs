@@ -18,7 +18,7 @@ fn joined(properties: &[String]) -> String {
 
 #[test]
 fn a_session_scope_gets_memory_a_throttle_below_it_a_task_cap_and_a_cpu_weight() {
-    // huge-blue: 63 GB, with swap.
+    // host-hill: 63 GB, with swap.
     let props = properties_with_swap(&from(&[("ACPMUX_SESSION_SWAP_MB", "0")]), 63 * GIB, 8 * GIB);
     let half = 63 * GIB / 2;
     assert_eq!(

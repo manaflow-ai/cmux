@@ -3,7 +3,7 @@
 //! A forward asked for through a shared ssh master (the fleet ssh config gives every host
 //! `ControlMaster auto`) belongs to the master, not to the `ssh` that asked: killing that `ssh`
 //! leaves its listener bound on the master. 92 `acpmux-fwd` listeners sat on one master to
-//! air-blue after `acpmux session move` runs. And an owner killed outright (SIGKILL, a timeout)
+//! host-ace after `acpmux session move` runs. And an owner killed outright (SIGKILL, a timeout)
 //! never runs its drop, so its `ssh` and its forward stay.
 //!
 //! So every forward is recorded here before it is waited on: one file per forward in

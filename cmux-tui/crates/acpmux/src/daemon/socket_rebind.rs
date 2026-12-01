@@ -3,7 +3,7 @@
 //! Stopping, as the home watch did before, left nothing serving the home until the next start;
 //! running on with no socket (a daemon whose watch missed the removal) left the lock held by a
 //! daemon nothing could reach: every command then waited out its budget on "holds daemon.lock but
-//! does not answer", and each new `daemon run` piled up behind the lock (cosmic-gray,
+//! does not answer", and each new `daemon run` piled up behind the lock (host-carbon,
 //! 2026-11-02).
 //!
 //! Bounded: each re-bind answers one loss the home watch saw (an event, never a timer), and a

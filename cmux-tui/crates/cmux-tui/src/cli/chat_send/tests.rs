@@ -243,7 +243,7 @@ fn read_and_wait_with_a_session_id_are_the_chats() {
 /// stay where they were.
 #[test]
 fn wait_with_a_machine_chat_is_the_chats() {
-    let command = strings(&["chat", "wait", "gcp-agent-lane-3/run-tests-abcd", "--timeout", "60"]);
+    let command = strings(&["chat", "wait", "box-agent-lane-3/run-tests-abcd", "--timeout", "60"]);
     assert_eq!(session_verb(&command), Some(("wait", &command[2..])));
     assert_eq!(session_verb(&strings(&["chat", "read", "lane/x"])), None);
     assert!(is_machine_chat("studio/run-tests-abcd"));
@@ -253,7 +253,7 @@ fn wait_with_a_machine_chat_is_the_chats() {
     // `parse_wait` keeps it whole, with the timeout.
     assert_eq!(
         parse_wait(&command[2..]).unwrap(),
-        Some(("gcp-agent-lane-3/run-tests-abcd".to_owned(), Duration::from_secs(60)))
+        Some(("box-agent-lane-3/run-tests-abcd".to_owned(), Duration::from_secs(60)))
     );
 }
 

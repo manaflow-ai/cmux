@@ -124,7 +124,7 @@ fn a_capped_match_resets_its_cursors_so_the_old_tail_never_wakes() {
     assert!(!c.matched, "the next chunk matched the old tail: a false wake");
 }
 
-/// huge-blue, 2026-11-27: four watch wakes 16 days old ("oldest waiting 1383760 s") were
+/// host-hill, 2026-11-27: four watch wakes 16 days old ("oldest waiting 1383760 s") were
 /// queued again on every reconcile, failed at once as past their day, bounced, and were
 /// queued again: 6,333 bounces. A wake failed past its day settles the watch's debt, as a
 /// delivered one does; a failed one still within its day is queued again, as before.

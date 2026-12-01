@@ -2,7 +2,7 @@
 //! [`CLOSED_KEPT`] newest a peer lists (by `updatedAt`), every live one, and none older.
 //!
 //! A peer lists its whole history, closed chats included, and this daemon kept every row each
-//! peer listed for as long as the peer did. On huge-blue (2026-11-19), linked to 25 peers, that
+//! peer listed for as long as the peer did. On host-hill (2026-11-19), linked to 25 peers, that
 //! was 10,948 rows, 10,163 of them closed (8,477 untouched for over a week) and 10,923 of them
 //! other machines': every list, each peer's relist and cache save, and each list page walked and
 //! copied history that grows with every chat the fleet ever closed (the daemon held 11 to 15 GB
@@ -127,7 +127,7 @@ impl Hub {
     /// The peer's closed rows are counted and read from their own index
     /// (`RemoteRows::closed_of_peer`): a peer under the bound costs no lock, and one past it the
     /// rows past it. Before, each row that closed walked every row of its peer (2,000 of a goal's
-    /// attached chats) under the rows writer lock (cosmic-gray, 2026-11-27).
+    /// attached chats) under the rows writer lock (host-carbon, 2026-11-27).
     pub(super) fn trim_closed_peer_rows(&self, peer: &str, generation: u64) {
         if self.held_closed_peer_rows(peer) <= CLOSED_KEPT {
             return;

@@ -901,9 +901,9 @@ async fn a_relayed_sender_comes_from_a_relay_outside_any_session_or_a_peer_link_
     let relayed = |id: &str| {
         let mut p = prompt(&receiver, id, "report", None);
         let mux = &mut p["_meta"]["acpmux"];
-        mux["fromAgent"] = json!("gcp-agent-lane-2/lock-proof-routes");
+        mux["fromAgent"] = json!("box-agent-lane-2/lock-proof-routes");
         mux["fromRelay"] =
-            json!({"by": "lane-gh", "machine": "gcp-agent-lane-2", "session": "lock-proof-routes"});
+            json!({"by": "lane-gh", "machine": "box-agent-lane-2", "session": "lock-proof-routes"});
         mux["fromHarness"] = json!("claude");
         p
     };
@@ -920,7 +920,7 @@ async fn a_relayed_sender_comes_from_a_relay_outside_any_session_or_a_peer_link_
 
     let p = |m: &Value| m["_meta"]["provenance"].clone();
     let want =
-        json!({"by": "lane-gh", "machine": "gcp-agent-lane-2", "session": "lock-proof-routes"});
+        json!({"by": "lane-gh", "machine": "box-agent-lane-2", "session": "lock-proof-routes"});
     for id in ["p-relay", "p-peer"] {
         let got = p(&person.user_message(&receiver, id).await);
         assert_eq!(
@@ -1004,7 +1004,7 @@ async fn a_prompt_that_names_its_sender_records_it_as_that_agents_message() {
 }
 
 /// The person's own `acpmux send` from a terminal names the machine it ran on: the recorded client
-/// says it, so the pane shows "via CLI on big-red" under their prompt (Leo, 2026-10-24). An agent's
+/// says it, so the pane shows "via CLI on host-bb" under their prompt (Leo, 2026-10-24). An agent's
 /// message names its sender instead, and a value that is no host name is dropped.
 #[tokio::test]
 async fn the_persons_own_cli_send_records_the_machine_it_ran_on() {
@@ -1020,19 +1020,19 @@ async fn the_persons_own_cli_send_records_the_machine_it_ran_on() {
         p
     };
     for (origin, params) in [
-        (Origin::Local, sent("p-cli", "big-red", None)),
-        (Origin::Peer, sent("p-peer", "big-red", None)),
-        (Origin::Local, sent("p-agent", "huge-blue", Some("codex-lane"))),
-        (Origin::Local, sent("p-odd", "big red\nX", None)),
+        (Origin::Local, sent("p-cli", "host-bb", None)),
+        (Origin::Peer, sent("p-peer", "host-bb", None)),
+        (Origin::Local, sent("p-agent", "host-hill", Some("codex-lane"))),
+        (Origin::Local, sent("p-odd", "host bb\nX", None)),
     ] {
         let mut c = Client::open_as(&hub, origin);
         c.call("session/prompt", params).await;
     }
     let client = |m: &Value| m["client"].as_str().unwrap().to_owned();
     let cli = client(&person.user_message(&receiver, "p-cli").await);
-    assert!(cli.ends_with("@big-red"), "{cli}");
+    assert!(cli.ends_with("@host-bb"), "{cli}");
     let peer = client(&person.user_message(&receiver, "p-peer").await);
-    assert!(peer.ends_with("@big-red"), "{peer}");
+    assert!(peer.ends_with("@host-bb"), "{peer}");
     for id in ["p-agent", "p-odd"] {
         let other = client(&person.user_message(&receiver, id).await);
         assert!(!other.contains('@'), "{id}: {other}");

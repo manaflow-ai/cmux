@@ -68,11 +68,11 @@ fn new_machine_options_parse_into_one_request() {
     let body = ok(
         c"cloud_handler_arg",
         json!({"check": "newMachine", "home": "/Users/me",
-               "args": {"name": "lane-vm-1", "size": "medium", "bootstrap": "lane", "bootstrapScript": "~/boot.sh"}}),
+               "args": {"name": "work-vm-1", "size": "medium", "bootstrap": "lane", "bootstrapScript": "~/boot.sh"}}),
     );
     assert_eq!(
         body,
-        json!({"value": {"name": "lane-vm-1", "size": "medium", "cpu": 4, "memoryMb": 8192, "persistent": false,
+        json!({"value": {"name": "work-vm-1", "size": "medium", "cpu": 4, "memoryMb": 8192, "persistent": false,
                "bootstrapPath": "/Users/me/boot.sh", "bootstrapKind": "lane", "machineConfigPath": null, "repo": null}})
     );
     let request = body["value"].clone();

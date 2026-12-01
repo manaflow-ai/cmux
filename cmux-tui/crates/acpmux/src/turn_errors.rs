@@ -311,7 +311,7 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
 /// Whether `message` is a model route's 5xx saying the upstream account it picked cannot sign in
 /// (the detector `route_account_signed_out`): "503 Service Unavailable: refresh selected
 /// account: token refresh previously failed (401): refresh_token_expired: ... reauth required".
-/// Leo, 2026-11-30: "you are \"waiting for capacity\" FOR FUCKING NOTHING". scw-1 2026-12-01
+/// Leo, 2026-11-30: "you are \"waiting for capacity\" FOR FUCKING NOTHING". srv-1 2026-12-01
 /// 00:05Z: all 8 chats shown "paused: capacity" were this 503, its failure recorded 2 to 6 weeks
 /// earlier, and none was a model overload. Waiting does not make capacity appear here; only the
 /// route's operator signing that account in (or the route skipping it) does, so the chat says so.

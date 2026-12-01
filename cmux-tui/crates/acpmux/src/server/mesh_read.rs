@@ -78,7 +78,7 @@ const NOT_CARRIED: &[&str] = &[method::MUX_ATTACHMENT, method::MUX_QUEUE_TEXT];
 /// _acpmux/session_hold" at `acpmux session release`, every pass, while its `send` went through.
 /// A cancel of the running turn (`session/cancel`) too: cancelling twice leaves the session as
 /// once, and a lane hung in a tool call for hours could not be stopped from another host (2026-11-25:
-/// `acpmux cancel gcp-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
+/// `acpmux cancel box-agent-lane-10/NAME` answered "the mesh hub does not carry session/cancel").
 /// The sender needs the same lifecycle trust as a rename or retry.
 const WRITE_METHODS: &[&str] = &[
     method::MUX_RENAME,

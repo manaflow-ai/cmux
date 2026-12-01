@@ -647,7 +647,7 @@ fn messages_to_one_session_form_one_chain() {
         vec!["lane-b", "id-b"],
         vec!["id-a"],
         vec!["nobody", "\0unresolved"],
-        vec!["huge-blue/id-c", "huge-blue/lane-c"],
+        vec!["host-hill/id-c", "host-hill/lane-c"],
         vec!["ghost", "\0unresolved"],
         // Joins lane-b's chain through x, which only it and seat 1's later alias share.
         vec!["x"],

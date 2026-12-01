@@ -13,7 +13,7 @@ fn words(line: &str) -> Vec<String> {
 
 #[test]
 fn claude_codes_folder_count_is_an_unbounded_listing() {
-    // The exact command Leo's stuck chat ran (cosmic-gray, 2026-11-06 00:21Z).
+    // The exact command Leo's stuck chat ran (host-carbon, 2026-11-06 00:21Z).
     assert!(unbounded_listing(&words("rg --no-config --files --hidden /Users/leoli/Projects")));
     assert!(unbounded_listing(&words("/opt/bin/rg --files --hidden --glob !.git /p")));
     assert!(unbounded_listing(&words("rg --files --hidden --glob=!.git -g!node_modules /p")));

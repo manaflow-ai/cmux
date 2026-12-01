@@ -5,7 +5,7 @@ use super::*;
 
 /// Raw Claude `stream_event` lines (text and tool-input deltas) are mostly not logged: the
 /// translated `session/update` records that follow carry their content. They were most of a
-/// Claude chat's log (44,000 of 54,000 records in 24 minutes on huge-blue, 2026-10-21), and each
+/// Claude chat's log (44,000 of 54,000 records in 24 minutes on host-hill, 2026-10-21), and each
 /// one went to every subscriber and into every read of the log. Two kinds stay, because
 /// optchat-chief reads them back to time each model request (`fold.rs` `time_request`:
 /// headers_ms and ttft_ms): every `message_start`, and the first `content_block_delta` after it.

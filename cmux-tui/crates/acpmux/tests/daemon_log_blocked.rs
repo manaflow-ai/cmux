@@ -1,4 +1,4 @@
-//! A daemon whose log output takes no bytes still answers (`log_sink.rs`). aws-m4pro-5,
+//! A daemon whose log output takes no bytes still answers (`log_sink.rs`). mac-m4pro-5,
 //! 2026-11-10: a daemon whose stdout was a pipe nobody read answered no `acpmux ls` for
 //! 2 h 41 min, its request waiting on a lock held by a thread that logged.
 #![cfg(unix)]

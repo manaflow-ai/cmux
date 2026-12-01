@@ -89,7 +89,7 @@ pub fn refused_start(error: &crate::rpc::RpcError) -> Option<String> {
     // refusal (`mesh_control_send::start_error`, `teamWide`), and a start still pending there may
     // have begun: neither is the host's word. Before, every hub-only host a start was tried on in
     // a hub outage left the pick for ten minutes while `machine ls` listed it connected
-    // (2026-11-29: cmux23, fs-agent-lane-25 and -58 recorded "refused" for a 503).
+    // (2026-11-29: mac-23, fs-agent-lane-25 and -58 recorded "refused" for a 503).
     let team_wide = error.data.as_ref().and_then(|d| d.get("teamWide")) == Some(&Value::Bool(true));
     if reason.is_some_and(callers)
         || team_wide
@@ -249,7 +249,7 @@ pub const PASSED_OVER: &str = "pickPassesOver";
 /// The detector for a machine listed as connected that placement will not take: each
 /// `connected` row of `_acpmux/peers` (`peers`) whose reading ([`row_unreachable`]) or recorded
 /// failure ([`Failures::failure`]) keeps it out of `machine pick`, with why, by name. On
-/// 2026-11-29 `machine ls` (and the `machines` tool) listed cmux23 `connected: true` while its
+/// 2026-11-29 `machine ls` (and the `machines` tool) listed mac-23 `connected: true` while its
 /// start had been recorded as refused, so a caller had no way to tell from the listing that the
 /// pick would skip it.
 pub fn listed_unplaceable(list: &Value, now: u64, failures: &Failures) -> Vec<(String, String)> {

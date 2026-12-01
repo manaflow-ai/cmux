@@ -5,7 +5,7 @@
 # Xcode and SwiftPM run plugins with PATH=/usr/bin:/bin, whose python3 on macOS is 3.9, so the fixed folders come
 # first: Homebrew, /usr/local, python.org and ~/.local/bin (uv's pinned Python). Each folder counts python3 and
 # every versioned python3.NN: Homebrew's python@3.13 as another formula's dependency links only python3.13
-# (aws-m4pro-1 and -3, 2026-11-27), and uv links only python3.15. PATH is the fallback, with the same names.
+# (mac-m4pro-1 and -3, 2026-11-27), and uv links only python3.15. PATH is the fallback, with the same names.
 #
 # This is a file, not `sh -c TEXT`: SwiftPM echoes a failed prebuild command's arguments, so inline script text
 # put its own "needs Python" line into every plugin failure's log, and a codegen error read as a missing Python.

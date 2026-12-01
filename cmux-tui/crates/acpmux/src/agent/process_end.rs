@@ -75,7 +75,7 @@ pub(super) fn ack_fails_once(entry: &crate::agent_host::Entry) -> bool {
 
 /// The error of an agent (or its agent host) that did not start; `what` says which, e.g.
 /// "spawn agent claude". Out of descriptors, the bare "Too many open files (os error 24)"
-/// read like the agent's fault (cmux16, 2026-10-22): say it is the daemon's, with its limit
+/// read like the agent's fault (mac-16, 2026-10-22): say it is the daemon's, with its limit
 /// and what to do.
 pub(crate) fn spawn_error(what: &str, e: std::io::Error) -> anyhow::Error {
     #[cfg(unix)]

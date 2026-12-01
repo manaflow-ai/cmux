@@ -417,7 +417,7 @@ pub enum PeerCmd {
     /// daemon, copy harness profiles and add it here (and, with --reverse,
     /// back). One line per step.
     Enroll {
-        /// ssh target, e.g. huge-blue or user@host
+        /// ssh target, e.g. host-hill or user@host
         host: String,
         /// Trust and record a previously unknown SSH host key on the first reach check.
         /// A changed key is still refused; later connections use normal host key checks.

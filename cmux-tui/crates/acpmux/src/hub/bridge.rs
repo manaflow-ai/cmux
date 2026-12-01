@@ -771,7 +771,7 @@ impl Hub {
     /// Whether `acpmux send NAME` can deliver to `name`, so a reply hint may name it: a
     /// qualified `HOST/NAME` (as relays and peers stamp a session) goes to that host; a bare
     /// name only when it names a session here or on a peer now (in memory, no network). A
-    /// program's label (`merge-audit`) or a relay's bare machine name (`lane-vm-2`)
+    /// program's label (`merge-audit`) or a relay's bare machine name (`work-vm-2`)
     /// names none, and `acpmux send` to it fails with `no_session`.
     pub(super) fn reply_routable(&self, name: &str) -> bool {
         let name = name.trim();

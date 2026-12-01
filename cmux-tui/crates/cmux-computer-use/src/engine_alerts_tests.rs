@@ -129,7 +129,7 @@ fn off_by_default_both_tools_answer_alerts_off_naming_the_setting() {
 }
 
 /// popup_shot_test.py test_cmux19s_redacted_keychain_not_found_gets_cancel_never_reset_to_defaults:
-/// cmux19's panel read no text at all, only its two buttons.
+/// mac-19's panel read no text at all, only its two buttons.
 #[test]
 fn cmux19s_redacted_keychain_not_found_gets_cancel_never_reset_to_defaults() {
     case(

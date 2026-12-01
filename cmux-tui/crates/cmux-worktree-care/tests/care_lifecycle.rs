@@ -848,7 +848,7 @@ fn care_a_checkout_whose_wt_owner_runs_stays_after_25_h_idle() {
     assert!(checkout.exists());
 }
 
-/// LAUNCH-NO-TCC-PROMPTS (2026-11-22, air-blue): a daemon's start-up pass ran
+/// LAUNCH-NO-TCC-PROMPTS (2026-11-22, host-ace): a daemon's start-up pass ran
 /// `git rev-parse --git-common-dir` in a recorded session's folder on the
 /// Desktop, and a fresh copy of the app got the Desktop privacy prompt with
 /// nobody asking. A guarded session folder is never handed to git.

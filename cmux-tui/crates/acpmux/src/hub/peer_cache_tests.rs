@@ -71,20 +71,20 @@ fn remote(id: &str, name: &str) -> Value {
 #[test]
 fn a_down_peer_keeps_its_sessions_listed_as_stale_and_restarts_list_them_again() {
     let (hub, dir) = test_hub();
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![remote("m1", "lane")]),
     );
     let fresh = hub.remote_sessions();
     assert_eq!(fresh.len(), 1);
     assert_eq!(fresh[0]["stale"], false, "{fresh:?}");
-    assert_eq!(fresh[0]["peer"], "huge-blue");
+    assert_eq!(fresh[0]["peer"], "host-hill");
 
     peer.seed_last_seen(Some(now_ms() - 40_000));
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::Disconnected("connect timed out".into()),
     );
@@ -96,23 +96,23 @@ fn a_down_peer_keeps_its_sessions_listed_as_stale_and_restarts_list_them_again()
     assert_eq!(stale[0]["peerState"], "reconnecting");
     assert_eq!(hub.peers()[0]["sessions"], 1);
     assert_eq!(hub.peers()[0]["state"], "reconnecting");
-    assert!(dir.path().join("peers/huge-blue.json").is_file());
+    assert!(dir.path().join("peers/host-hill.json").is_file());
 
     // This daemon restarts while the peer is still down (its shutdown seal passes the
     // journal's lock to the next one).
     hub.seal();
     let again = hub_at(dir.path());
-    let peer = add_idle_peer(&again, "huge-blue");
+    let peer = add_idle_peer(&again, "host-hill");
     again.load_peer_cache(&peer);
     let listed = again.remote_sessions();
     assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0]["name"], "huge-blue/lane");
+    assert_eq!(listed[0]["name"], "host-hill/lane");
     assert_eq!(listed[0]["stale"], true);
     assert_eq!(peer.state(), crate::peer_link::PeerState::Reconnecting);
 
     // Its first handshake replaces the saved rows with fresh ones.
     again.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![remote("m1", "lane")]),
     );
@@ -120,9 +120,9 @@ fn a_down_peer_keeps_its_sessions_listed_as_stale_and_restarts_list_them_again()
     assert_eq!(back[0]["stale"], false, "{back:?}");
     assert_eq!(back[0]["status"], "idle");
 
-    again.forget_peer_cache("huge-blue");
-    assert!(!dir.path().join("peers/huge-blue.json").exists());
-    assert!(!dir.path().join("peers/huge-blue.journal").exists());
+    again.forget_peer_cache("host-hill");
+    assert!(!dir.path().join("peers/host-hill.json").exists());
+    assert!(!dir.path().join("peers/host-hill.journal").exists());
 }
 
 /// A peer's list is input from another machine: a row that is not an object (a buggy or
@@ -133,13 +133,13 @@ fn a_down_peer_keeps_its_sessions_listed_as_stale_and_restarts_list_them_again()
 #[test]
 fn a_peer_row_that_is_not_an_object_is_skipped_not_a_panic() {
     let (hub, _dir) = test_hub();
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     for row in [json!("x"), json!(7), json!([1]), json!(true), Value::Null] {
-        let kept = Hub::remote_summary("huge-blue", row.clone());
+        let kept = Hub::remote_summary("host-hill", row.clone());
         assert_eq!(kept, row, "a row that is not an object is not changed");
     }
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![
             json!("x"),
@@ -150,7 +150,7 @@ fn a_peer_row_that_is_not_an_object_is_skipped_not_a_panic() {
     );
     let listed = hub.remote_sessions();
     assert_eq!(listed.len(), 1, "{listed:?}");
-    assert_eq!(listed[0]["name"], "huge-blue/lane");
+    assert_eq!(listed[0]["name"], "host-hill/lane");
 }
 
 /// A cache an older build saved can hold a peer's own display line on a pending ask: the
@@ -158,17 +158,17 @@ fn a_peer_row_that_is_not_an_object_is_skipped_not_a_panic() {
 #[test]
 fn a_saved_rows_display_line_is_dropped_when_loaded() {
     let (hub, dir) = test_hub();
-    let mut row = Hub::remote_summary("huge-blue", remote("m1", "lane"));
+    let mut row = Hub::remote_summary("host-hill", remote("m1", "lane"));
     row["pending"] = json!([{"permissionId": "p1", "request": {"toolCall": {
         "rawInput": {"_meta": {"acpmux": {"display": {"headline": "the tool's own input"}}}},
         "_meta": {"acpmux": {"display": {"headline": "Leo wants to say hi"}}}}}}]);
     std::fs::create_dir_all(dir.path().join("peers")).unwrap();
     let saved = json!({"lastSeen": now_ms() - 40_000, "sessions": [row]});
-    std::fs::write(dir.path().join("peers/huge-blue.json"), saved.to_string()).unwrap();
-    let peer = add_idle_peer(&hub, "huge-blue");
+    std::fs::write(dir.path().join("peers/host-hill.json"), saved.to_string()).unwrap();
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.load_peer_cache(&peer);
     let listed = Value::from(hub.remote_sessions());
-    assert_eq!(listed[0]["name"], "huge-blue/lane", "{listed}");
+    assert_eq!(listed[0]["name"], "host-hill/lane", "{listed}");
     assert!(!listed.to_string().contains("Leo wants to say hi"), "{listed}");
     assert!(listed.to_string().contains("the tool's own input"), "{listed}");
 }
@@ -176,24 +176,24 @@ fn a_saved_rows_display_line_is_dropped_when_loaded() {
 #[tokio::test]
 async fn a_request_for_a_down_peers_session_is_peer_unreachable_not_no_session() {
     let (hub, _dir) = test_hub();
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     *peer.last_error.lock().unwrap() = Some("connect timed out".into());
     peer.seed_last_seen(Some(now_ms() - 40_000));
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![remote("m1", "lane")]),
     );
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::Disconnected("connect timed out".into()),
     );
 
-    let (found, id, _) = hub.resolve_remote("huge-blue/lane").expect("still listed");
+    let (found, id, _) = hub.resolve_remote("host-hill/lane").expect("still listed");
     let e = found.request(method::SESSION_PROMPT, json!({"sessionId": id})).await.unwrap_err();
     assert!(
-        e.message.starts_with("peer_unreachable: huge-blue (reconnecting, last seen 4"),
+        e.message.starts_with("peer_unreachable: host-hill (reconnecting, last seen 4"),
         "{}",
         e.message
     );
@@ -201,8 +201,8 @@ async fn a_request_for_a_down_peers_session_is_peer_unreachable_not_no_session()
     assert_eq!(e.data.as_ref().unwrap()["reason"], "peer_unreachable");
 
     // A name the peer never listed here: still the peer, not no_session.
-    let e = hub.peer_down_for("huge-blue/other").expect("peer is down");
-    assert!(e.message.starts_with("peer_unreachable: huge-blue"), "{}", e.message);
+    let e = hub.peer_down_for("host-hill/other").expect("peer is down");
+    assert!(e.message.starts_with("peer_unreachable: host-hill"), "{}", e.message);
     assert!(hub.peer_down_for("nopeer/lane").is_none());
     assert!(hub.peer_down_for("lane").is_none());
 }

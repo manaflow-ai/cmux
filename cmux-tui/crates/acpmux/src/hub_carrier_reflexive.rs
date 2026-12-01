@@ -4,7 +4,7 @@
 //! The punch offered only this machine's interface addresses and a PCP/NAT-PMP mapping. A machine
 //! behind a NAT that grants no mapping (a cloud VM's 1:1 NAT, Cloud NAT, nearly every home router)
 //! offered only its private address, so the far side never opened toward its public address and
-//! each side's filter dropped the other's SYNs: hetzner-1 on 2026-11-28 read 1 direct of 161
+//! each side's filter dropped the other's SYNs: machine-1 on 2026-11-28 read 1 direct of 161
 //! tries, 90 of the misses `no candidate of 1 connected in 3s` (one private address offered).
 //!
 //! Now, every [`REFRESH`], the punch learns its public address from the punch port itself:

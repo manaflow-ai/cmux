@@ -92,7 +92,7 @@ fn a_row_with_no_host_is_skipped() {
 
 #[test]
 fn this_machines_own_rows_count_for_it_not_for_a_host_named_local() {
-    // `acpmux ls --live --json` qualifies this machine's rows `local/ID`; on hetzner-2 they
+    // `acpmux ls --live --json` qualifies this machine's rows `local/ID`; on machine-2 they
     // read 0 live while 36 ran there.
     let mut s = rows("local", "running", 5);
     s.extend(rows("local", "ready", 3));

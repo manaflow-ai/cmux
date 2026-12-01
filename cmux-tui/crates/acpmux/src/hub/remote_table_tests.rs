@@ -109,7 +109,7 @@ fn a_fence_orders_against_writers() {
     assert!(table.try_write().is_some());
 }
 
-/// cosmic-gray, 2026-11-27: with the writer lock held by a preempted thread, every peer's
+/// host-carbon, 2026-11-27: with the writer lock held by a preempted thread, every peer's
 /// notice loop that wanted it parked its tokio worker on the mutex, and with every worker parked
 /// nothing else on the runtime ran (an inbox read hung 60 s, admission leases lapsed). Here two
 /// workers and eight waiting writers: a task that takes no lock (an inbox read's stand-in) must

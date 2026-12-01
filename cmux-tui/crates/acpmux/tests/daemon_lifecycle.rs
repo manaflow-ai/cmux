@@ -491,7 +491,7 @@ async fn a_socket_path_past_the_unix_limit_still_serves() {
     assert!(!bound.exists(), "the short socket stayed after shutdown");
 }
 
-/// A state write that fails while the daemon loads (huge-blue, 2026-10-25:
+/// A state write that fails while the daemon loads (host-hill, 2026-10-25:
 /// `write .../daemon.tmp-N-0: No space left on device`) must not stop it. The
 /// pid file's path is a folder here, so every write of it fails; the daemon
 /// still reports ready, answers, leaves no temporary file behind (a full
@@ -1146,7 +1146,7 @@ async fn exit_within(
 }
 
 /// A test harness that removes its temporary home also ends the daemon it started there
-/// (cosmic-gray, 2026-10-29: two nightly daemons ran 8 days under a removed Python `mkdtemp`
+/// (host-carbon, 2026-10-29: two nightly daemons ran 8 days under a removed Python `mkdtemp`
 /// home). The daemon stops normally, with a live chat, and its shutdown's last saves never make
 /// the removed home again.
 #[tokio::test]
@@ -1261,7 +1261,7 @@ async fn a_daemon_whose_socket_ancestor_is_retargeted_stops() {
 /// A socket removed on its own (a cleanup of the folder that holds it) under a daemon that still
 /// holds its home and lock: the daemon binds it again and serves on, so commands reach it within
 /// seconds. Before, a Mac daemon whose watch missed the removal ran on with the lock and no socket,
-/// and every command waited out "holds daemon.lock but does not answer" (cosmic-gray, 2026-11-02);
+/// and every command waited out "holds daemon.lock but does not answer" (host-carbon, 2026-11-02);
 /// one whose watch saw it stopped. Both layouts: the socket in the home (the default), and in a
 /// folder of its own (on a Mac the socket is seen through its folder, cx-n1nrjk). A second removal
 /// is bound again too.

@@ -1,4 +1,4 @@
-//! How long a CLI call waits on a daemon that does not answer. cmux16, 2026-11-29: behind one
+//! How long a CLI call waits on a daemon that does not answer. mac-16, 2026-11-29: behind one
 //! wedged daemon (pid 59317, 22 h at 0% CPU) 515 `acpmux --json ls` clients and 604 starters
 //! piled up, holding 7.2 GiB and 9 GiB of swap; each call waited minutes on a holder that would
 //! never answer, and its caller started the next one meanwhile.

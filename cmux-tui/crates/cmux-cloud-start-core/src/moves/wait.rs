@@ -226,7 +226,7 @@ pub fn restart_pauses_ms(failure: &StartFailure) -> &'static [u64] {
 /// request got no reply, so the link takes the bytes and answers nothing (one left from before
 /// the machine's daemon restarted). The app still holds that link as connected, so waiting for
 /// "a link is up" answers at once with the same dead link and the one more try timed out again
-/// (cosmic-gray 2026-11-27 21:xxZ, 2 AutoCloud starts: "started but its agent didn't (timed out:
+/// (host-carbon 2026-11-27 21:xxZ, 2 AutoCloud starts: "started but its agent didn't (timed out:
 /// identify (no progress for 10.0 s))"). Its relink drops that link and waits for a new one.
 pub fn link_stale(failure: &StartFailure) -> bool {
     match failure {

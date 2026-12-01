@@ -411,7 +411,7 @@ async fn stop_records_the_decision_for_a_retry_that_waited() {
     assert_eq!(decided[0]["why"], "stopped", "{decided:?}");
 }
 
-/// gcp-agent-lane-13, 2026-11-24: the disk filled at 22:48Z and had room at 22:49Z, but a chat
+/// box-agent-lane-13, 2026-11-24: the disk filled at 22:48Z and had room at 22:49Z, but a chat
 /// whose turn failed on "No space left on device" sat stranded. Leo: "do they get stranded!?"
 /// A full disk is a pause: the row says a `disk` retry waits, nothing is sent while the disk is
 /// short of `autoResumeDiskFreeBytes` (past any wait), and once it has room the turn goes on

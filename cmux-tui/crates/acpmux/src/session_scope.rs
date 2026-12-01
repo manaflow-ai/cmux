@@ -309,7 +309,7 @@ fn sessions_slice_wanted(
 }
 
 /// The default `TasksMax` of a session scope: processes and threads
-/// together. A fork storm (huge-blue, 2026-10-25: 849 git processes) stops
+/// together. A fork storm (host-hill, 2026-10-25: 849 git processes) stops
 /// here, in its own session.
 pub(crate) const SESSION_TASKS_MAX: u64 = 4096;
 

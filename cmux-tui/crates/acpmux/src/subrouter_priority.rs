@@ -84,7 +84,7 @@ pub fn asked_tag(acpmux_meta: Option<&serde_json::Value>) -> Option<String> {
 ///
 /// On 2026-11-24 at 21:1xZ the interim coordinator's `/compact` failed with "503 no
 /// non-exhausted claude accounts available; next account frees up in 29m". The interim
-/// coordinator runs as `cosmic-gray/interim-coord-2`, and its deputies as `coord-deputy*`,
+/// coordinator runs as `host-carbon/interim-coord-2`, and its deputies as `coord-deputy*`,
 /// `coord-successor` and `coord-dispatcher`. None of them matched [`is_coordinator`]'s names, so
 /// they were sent as background, and the gateway's interactive reserve
 /// (subrouter-internal#85) held nothing back for them. A role is now read from what the

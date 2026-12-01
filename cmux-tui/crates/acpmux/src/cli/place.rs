@@ -18,7 +18,7 @@ pub fn auto_work(host: Option<&str>) -> Option<&'static str> {
 /// interactive or not (`placement::interactive`): `Some(work)` to place it (`resolve`), `None`
 /// for the host named (`Ok(None)`: this machine). With no `--host` a machine a person works at
 /// places an agent lane on a fleet host, so the agents started from its command line run there
-/// and not on it (Leo, 2026-10-29, after cosmic-gray beachballed under 94 sessions);
+/// and not on it (Leo, 2026-10-29, after host-carbon beachballed under 94 sessions);
 /// `--host local` keeps it here. A `--cwd` or `-w` names a folder on this machine, which a
 /// fleet host refuses (`remote_guard.rs`: a peer may use only a known project or its webRoots),
 /// so such a launch from the person's own terminal stays here and says how to place it

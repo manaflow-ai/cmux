@@ -86,9 +86,9 @@ fn a_shared_lock_descriptor_does_not_keep_an_ended_senders_record() {
 fn only_a_lost_request_is_retried() {
     use crate::rpc::RpcError;
     let lost = |m: &str| link_failure(&RpcError::internal(m));
-    assert!(lost("peer cosmic-gray timed out"));
-    assert!(lost("peer cosmic-gray dropped the request"));
-    assert!(lost("peer cosmic-gray connection closed"));
+    assert!(lost("peer host-carbon timed out"));
+    assert!(lost("peer host-carbon dropped the request"));
+    assert!(lost("peer host-carbon connection closed"));
     let reason = |r: &str| RpcError::internal("x").with_data(json!({"reason": r}));
     assert!(link_failure(&reason("peer_unreachable")));
     assert!(link_failure(&reason("upload.offset")));

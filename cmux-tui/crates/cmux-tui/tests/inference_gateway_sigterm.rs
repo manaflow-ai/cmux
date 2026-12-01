@@ -1,7 +1,7 @@
 //! `cmux inference gateway` under systemd's stop: SIGTERM lets the calls in flight finish, turns new ones away with a
 //! code to retry, closes its socket and exits 0 within seconds. Before this, the process-wide handler (main.rs) took
 //! SIGTERM and the gateway never looked, so each `systemctl restart team-gw` waited out systemd's 90 s stop timeout
-//! and a SIGKILL cut every call in flight (gcp-agent-lane-13, 2026-11-22: about 110 calls failed in one restart).
+//! and a SIGKILL cut every call in flight (box-agent-lane-13, 2026-11-22: about 110 calls failed in one restart).
 #![cfg(unix)]
 
 use std::process::{ExitStatus, Stdio};

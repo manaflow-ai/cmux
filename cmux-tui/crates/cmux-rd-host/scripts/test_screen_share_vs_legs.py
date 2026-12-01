@@ -214,7 +214,7 @@ class FakeRemote:
 
 
 def orchestrator(**kw):
-    args = dict(source="synthetic", host="cmux20", viewer="cmux17", via="ssh", root="/Users/c/rd",
+    args = dict(source="synthetic", host="mac-20", viewer="mac-17", via="ssh", root="/Users/c/rd",
                 python="/usr/bin/python3", out=None, shape="wifi-away", viewer_ip="10.0.0.7",
                 shape_max_s=900, shape_sudo="sudo -n", host_ip="10.0.0.5")
     args.update(kw)
@@ -322,7 +322,7 @@ class Shape(unittest.TestCase):
 
     def test_local_sudo_runs_here_with_the_host_filled_in(self):
         o = orchestrator(shape_sudo="local:echo {host}")
-        self.assertEqual(o.shape_run("show").strip(), "cmux20 /bin/bash /Users/c/rd/bin/mac-holds.sh show")
+        self.assertEqual(o.shape_run("show").strip(), "mac-20 /bin/bash /Users/c/rd/bin/mac-holds.sh show")
         o = orchestrator(shape_sudo="local:false")
         with self.assertRaises(RuntimeError):
             o.shape_run("show")

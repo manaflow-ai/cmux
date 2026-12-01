@@ -1,5 +1,5 @@
 //! Connect time on a wired LAN pair, on a fake clock with real one-way delays
-//! (goal screen-share-fast, "Connect on Leo's NIGHTLY": cmux20 host, cmux17
+//! (goal screen-share-fast, "Connect on Leo's NIGHTLY": mac-20 host, mac-17
 //! viewer). The host offers its wired, tailnet and public addresses; the
 //! viewer dials all three at once and the host learns the viewer's routes
 //! from its packets.

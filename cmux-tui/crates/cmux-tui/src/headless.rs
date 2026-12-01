@@ -190,7 +190,7 @@ fn start_owner_keepers(
 /// longer be read. The Rust runtime's SIGBUS/SIGSEGV handler (its
 /// stack-overflow check) is itself code in that executable, so the kernel
 /// cannot run it and the faulting thread retries without end at about 100%
-/// system time. Two orphaned probe owners on aws-m4pro-5 spun at 390-570%
+/// system time. Two orphaned probe owners on mac-m4pro-5 spun at 390-570%
 /// for 13 hours this way. With the default action the kernel ends the
 /// process on the first such fault (with a crash report) and runs none of
 /// its code. Reproduced on Blacksmith macOS: with the handler the owner

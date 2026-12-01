@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_named_size_sent_as_its_size_object_needs_no_capability_of_its_own() {
-        // 2026-11-25 on air-blue: `cmux vm new --size small` (vm --help's Quick Start) refused
+        // 2026-11-25 on host-ace: `cmux vm new --size small` (vm --help's Quick Start) refused
         // "backend capability refused: machine_create.size_name". The Mac sends the size as the `size`
         // object the op always takes, so the name alone is no reason to refuse it.
         let home = Home::new();

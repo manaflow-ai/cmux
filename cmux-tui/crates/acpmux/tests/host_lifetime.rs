@@ -1,7 +1,7 @@
 //! Agent hosts never outlive every daemon that could adopt them (cx-tumi):
 //! a kept host whose home was deleted ends, and a pooled host nobody took
 //! ends with its daemon, while a host a session took stays for the next
-//! daemon. Real binaries, a temporary home. cmux-lawrence-2 had 79 hosts
+//! daemon. Real binaries, a temporary home. host-teammate-2 had 79 hosts
 //! with parent pid 1, most in deleted test homes.
 #![cfg(unix)]
 

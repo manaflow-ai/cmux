@@ -1,7 +1,7 @@
 //! The daemon's open-file limit. launchd starts a user agent with a soft
 //! RLIMIT_NOFILE of 256 (`launchctl limit maxfiles`), and the plist that starts
 //! acpmux is written by hand on each Mac, so nothing raises it there. A daemon
-//! with a few hundred sessions holds more than 256 descriptors (cmux16,
+//! with a few hundred sessions holds more than 256 descriptors (mac-16,
 //! 2026-10-22: every agent start then failed with "Too many open files").
 //! The hard limit is usually far above it, so the daemon raises its own soft
 //! limit at start; the agents it starts inherit it.

@@ -37,7 +37,7 @@ fn launcher_cache_keeps_parallel_successes_and_only_current_versions() {
 }
 
 /// A systemd user daemon's PATH lists no `~/.local/bin`, where lane VMs install `lane-gh` and
-/// `cmux-ci`: the send relay's bare `lane-gh` is found there (gcp-agent-lane-13, 2026-11-21:
+/// `cmux-ci`: the send relay's bare `lane-gh` is found there (box-agent-lane-13, 2026-11-21:
 /// "cannot run the send relay \"lane-gh\""). PATH still wins, and a path or a missing name
 /// comes back as given.
 #[cfg(unix)]

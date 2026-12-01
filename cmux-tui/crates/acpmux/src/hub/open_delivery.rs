@@ -769,7 +769,7 @@ pub(crate) fn release(d: &mut Delivery) {
 /// was withdrawn there). Such a prompt went into a turn its own prompt id names no record of (an
 /// inbox digest, a joined or steered turn: `prompt_ledger.rs`), so [`take_proof`] never finds
 /// one, and each resend is answered the same duplicate. It used to be sent again on every link
-/// of its peer until it lapsed at 30 days: cosmic-gray, 2026-11-22, held 3,696 such deliveries
+/// of its peer until it lapsed at 30 days: host-carbon, 2026-11-22, held 3,696 such deliveries
 /// and sent one of them 1,152 times in 215 h. Its peer kept it across links and ran it to an
 /// end; a resend runs nothing (`Delivery::open_on_peer`), so it closes, delivered.
 pub(crate) fn done_on_peer(d: &Delivery) -> bool {

@@ -281,7 +281,7 @@ impl SilenceBudget {
     /// late, and so does a link from a loaded Mac whose ssh tunnel waits for a CPU: the round
     /// trip, smoothed (RFC 6298: 7/8 of the last estimate, its deviation 3/4), sets how long a
     /// request's probe waits ([`Self::probe_wait`]), and the budget is kept at twice its
-    /// retransmit timeout. cosmic-gray, 2026-11-22, load 80 to 100: 788 links dropped in 3 h,
+    /// retransmit timeout. host-carbon, 2026-11-22, load 80 to 100: 788 links dropped in 3 h,
     /// 295 by a probe after 2 s on a link silent 2 to 5 s, 493 for 6 to 19 s of silence.
     pub fn answered_in(&mut self, rtt: Duration, now: tokio::time::Instant) {
         match self.srtt {
@@ -487,8 +487,8 @@ impl Backoff {
     /// doubling from `HOST_KEY_REFUSED_BASE` to `HOST_KEY_REFUSED_CAP`, plus up to a fifth more
     /// with `jitter`. ssh stops before it logs in, so no attempt counts against a ban tool, and
     /// the cause is often brief: a peer whose ssh works again links within minutes. Under the
-    /// refused login's hour a host-key error held cosmic-gray's link down for about 2 h after
-    /// ssh worked again (Air-Blue, 2026-11-26).
+    /// refused login's hour a host-key error held host-carbon's link down for about 2 h after
+    /// ssh worked again (Host-Ace, 2026-11-26).
     pub fn host_key_refused(refusals: u32, jitter: f64) -> Duration {
         let doublings = refusals.saturating_sub(1).min(8);
         let step = Self::HOST_KEY_REFUSED_BASE
@@ -1220,7 +1220,7 @@ pub fn ago(ms: u64) -> String {
     }
 }
 
-/// `huge-blue (reconnecting, last seen 40s ago: connect timed out)`.
+/// `host-hill (reconnecting, last seen 40s ago: connect timed out)`.
 pub fn describe(name: &str, link: &Link, error: Option<&str>, now: u64) -> String {
     let seen = match link.last_seen {
         Some(at) => format!(", last seen {} ago", ago(now.saturating_sub(at))),

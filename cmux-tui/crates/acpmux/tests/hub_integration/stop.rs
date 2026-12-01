@@ -4,7 +4,7 @@
 use super::*;
 
 /// Stop always ends the turn: an agent that never answers the cancel (Claude
-/// Code idle after a local slash command, cosmic-gray 2026-10-14) left the chat
+/// Code idle after a local slash command, host-carbon 2026-10-14) left the chat
 /// running, its queue stuck behind it. acpmux ends the turn itself and says so.
 #[tokio::test]
 async fn a_cancel_the_agent_never_answers_still_ends_the_turn() {
@@ -74,7 +74,7 @@ async fn an_agent_working_through_stop_is_restarted_on_the_same_conversation() {
 }
 
 /// A silent harness is not proof that its cancel succeeded. The keyboard chat on
-/// cosmic-gray kept its wedged process after acpmux ended only the logical turn.
+/// host-carbon kept its wedged process after acpmux ended only the logical turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_silent_agent_ignoring_stop_is_restarted_on_the_same_conversation() {
     restart_after_stop("silent-through-cancel").await;

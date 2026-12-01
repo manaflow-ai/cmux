@@ -1,5 +1,5 @@
 //! A session that takes over another's work keeps its harness (HQ#5266, item 3,
-//! `hub/lineage/successor.rs`). Leo, 2026-10-30: "that visibility into huge-blue guys was (and is?)
+//! `hub/lineage/successor.rs`). Leo, 2026-10-30: "that visibility into host-hill guys was (and is?)
 //! pretty bad". The deputies relaunched with only `area` and `role` tags came back on the
 //! bare default harness, without their profile's autocompact cap.
 

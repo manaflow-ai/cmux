@@ -45,7 +45,7 @@ pub(crate) const MARK_EVERY: Duration = Duration::from_secs(30 * 60);
 /// How often the watcher measures.
 pub(crate) const TICK: Duration = Duration::from_secs(15);
 /// How often while the host's free disk is under twice its floor: a `dd` writes 2 GB in 6 s
-/// here (gcp-agent-lane-8, 2026-11-24), so at [`TICK`] a 20 GB writer would run 5 GB past its
+/// here (box-agent-lane-8, 2026-11-24), so at [`TICK`] a 20 GB writer would run 5 GB past its
 /// budget before the watcher saw it.
 pub(crate) const LOW_TICK: Duration = Duration::from_secs(2);
 

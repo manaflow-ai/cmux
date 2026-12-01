@@ -188,7 +188,7 @@ async fn pipe_target(hub: &Hub, params: &Value) -> Result<(String, u16), RpcErro
                 .or_else(|| book_machine(&hub.mesh_book_machines(), machine))
                 // Any machine the carrier lends, by the name the platform gave its Connect
                 // ticket: one joined in another team of the person too, which this team's book
-                // never lists (cmux16 was `machine.unknown` to every lane VM, 2026-11-24).
+                // never lists (mac-16 was `machine.unknown` to every lane VM, 2026-11-24).
                 .or_else(|| carrier.as_ref().and_then(|c| c.lent_machine(machine)))
         }
         (None, None) => {

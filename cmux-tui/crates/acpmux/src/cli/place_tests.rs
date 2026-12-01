@@ -19,7 +19,7 @@ fn host_place_prints_the_pick_then_each_hosts_room_or_refusal() {
     );
     assert_eq!(auto_work(Some("auto")), Some("agent"));
     assert_eq!(auto_work(Some("auto-build")), Some("build"));
-    assert_eq!(auto_work(Some("huge-blue")), None);
+    assert_eq!(auto_work(Some("host-hill")), None);
 }
 
 /// On a machine a person works at, a command-line `new` with no `--host` is placed on a

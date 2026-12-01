@@ -4,7 +4,7 @@
 ## portrait 54x38
 ### Mac
 grid 120x24
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
        ^ 0-119 fg=174
 s   2|│ ✻ Welcome to Claude Code!                                                                                            │|
@@ -38,7 +38,7 @@ s  18|$|
 cursor col 2 row 18
 ### phone
 grid 54x38
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭────────────────────────────────────────────────────╮|
        ^ 0-53 fg=174
 s   2|│ ✻ Welcome to Claude Code!                          │|
@@ -76,7 +76,7 @@ cursor col 2 row 20
 ## keyboard up: 54x20
 ### Mac
 grid 120x24
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
        ^ 0-119 fg=174
 s   2|│ ✻ Welcome to Claude Code!                                                                                            │|
@@ -147,7 +147,7 @@ cursor col 2 row 19
 ## landscape 116x16
 ### Mac
 grid 120x24
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
        ^ 0-119 fg=174
 s   2|│ ✻ Welcome to Claude Code!                                                                                            │|

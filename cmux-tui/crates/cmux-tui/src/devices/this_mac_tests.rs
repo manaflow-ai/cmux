@@ -44,7 +44,7 @@ fn enroll_answer(outcome: &'static str) -> impl Fn(&[&str]) -> Result<Value, Val
     }
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): the Mac that ran `cmux device add`
+/// Door A timing run (host-hill/doora-timing, 2026-11-16): the Mac that ran `cmux device add`
 /// was never joined to the hub, so `cmux chat --on joined:<id>` answered "mesh enqueue key ...;
 /// error runtime". The add joins this Mac as the person whose token it used, the token on stdin
 /// only, and restarts its daemon onto the join, whose relay starts only at its start.
@@ -128,7 +128,7 @@ fn the_add_waits_for_the_hub_to_list_the_machine_by_its_name() {
     );
 }
 
-/// Door A timing run (huge-blue/door-a-join-timing, 2026-11-16): the VM ran the released acpmux,
+/// Door A timing run (host-hill/door-a-join-timing, 2026-11-16): the VM ran the released acpmux,
 /// which heartbeats with its host name, so the hub listed `doora-vm-1` as `ubuntu` and the add
 /// waited out its whole 20 s for a name the hub never listed (wall time 33.3 s). The wait takes
 /// the name the hub lists: the joined name, else the host name the machine reported.

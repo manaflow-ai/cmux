@@ -167,17 +167,17 @@ fn the_properties_in_both_spellings() {
 fn lanes_are_found_by_a_full_or_short_host_name() {
     let registry = serde_json::json!({
         "machines": {
-            "gcp-agent-lane-8": {"lanes": {"max_lanes": 6, "disk_per_lane_gb": 8}},
+            "box-agent-lane-8": {"lanes": {"max_lanes": 6, "disk_per_lane_gb": 8}},
             "fs-agent-lane-18": {"lanes": {"max_lanes": 8}},
         }
     });
     assert_eq!(
-        lanes_of(Some(&registry), "gcp-agent-lane-8.us-west1-c.c.manaflow-437420.internal"),
+        lanes_of(Some(&registry), "box-agent-lane-8.us-west1-c.c.manaflow-437420.internal"),
         (Some(6), Some(8 * GIB))
     );
     assert_eq!(lanes_of(Some(&registry), "fs-agent-lane-18"), (Some(8), None));
     assert_eq!(lanes_of(Some(&registry), "elsewhere"), (None, None));
-    assert_eq!(lanes_of(None, "gcp-agent-lane-8"), (None, None));
+    assert_eq!(lanes_of(None, "box-agent-lane-8"), (None, None));
 }
 
 #[test]

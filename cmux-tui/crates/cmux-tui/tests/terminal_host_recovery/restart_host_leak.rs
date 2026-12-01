@@ -1,4 +1,4 @@
-//! P0 TERMINAL-HOST LEAK (restore fuzz row h, fgh-h-hog-2044 on cmux22,
+//! P0 TERMINAL-HOST LEAK (restore fuzz row h, fgh-h-hog-2044 on mac-22,
 //! 2026-10-31): 14 `kill -9`s of the daemon left 477 terminal hosts for
 //! about 85 live terminals, and new terminals then failed with "PTY capacity
 //! exhausted". Every host process holds one PTY of the Mac's 511.

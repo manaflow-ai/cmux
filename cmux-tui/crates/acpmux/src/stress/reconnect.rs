@@ -155,7 +155,7 @@ async fn asked_attempts(seed: u64, minutes: u64, refuse: fn()) -> Vec<test_dial:
     dials
 }
 
-/// cosmic-gray, 2026-11-26: after one "Host key verification failed" the link stayed down
+/// host-carbon, 2026-11-26: after one "Host key verification failed" the link stayed down
 /// about 2 h with ssh working again, held by the refused login's hour-long backoff. A refused
 /// host key neither redials each second while a chat asks nor waits longer than
 /// `Backoff::HOST_KEY_REFUSED_CAP` (plus its jitter) between attempts.

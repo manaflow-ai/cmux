@@ -232,7 +232,7 @@ fn host_overload_reads_the_load_average_against_the_cores() {
 /// macOS wakes a tokio sleep late with no work at all: on a 12-worker runtime, a 10 ms sleep came
 /// back 3.7 ms late (p50) and sleeps of 10-160 ms up to 6.7 ms late (cmux-lawrence, 2026-11-24). Read
 /// as a block, every 10 ms wake reset the quiet span, so the canary never backed off and each
-/// acpmux daemon woke about 150 times a second at idle (cmux20-bench, step 7289b85b).
+/// acpmux daemon woke about 150 times a second at idle (mac-20-bench, step 7289b85b).
 #[test]
 fn the_canary_backs_off_through_macos_timer_slack() {
     let ms = Duration::from_millis;

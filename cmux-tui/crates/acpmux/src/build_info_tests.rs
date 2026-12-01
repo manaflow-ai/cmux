@@ -1,6 +1,6 @@
 use super::lags;
 
-// 2026-11-22: cmux16 (a NIGHTLY Mac, b653865c3 2026-11-22) could move none of its idle chats with
+// 2026-11-22: mac-16 (a NIGHTLY Mac, b653865c3 2026-11-22) could move none of its idle chats with
 // `session move --host auto`: both cloud peers (bb5e29da6 2026-11-22) were passed over as
 // "outdated peer build (stale disk copy)", since any other build counted as outdated.
 #[test]

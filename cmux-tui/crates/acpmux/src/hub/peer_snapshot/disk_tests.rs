@@ -104,12 +104,12 @@ pub(crate) fn thread_peak_take() -> Option<usize> {
 }
 
 fn key(mux: &str) -> Key {
-    ("huge-blue".to_owned(), mux.to_owned())
+    ("host-hill".to_owned(), mux.to_owned())
 }
 
 fn head(mux: &str) -> Head {
     Head {
-        peer: "huge-blue".into(),
+        peer: "host-hill".into(),
         session_id: mux.into(),
         generation: Some(7),
         ..Head::default()
@@ -183,7 +183,7 @@ fn a_scan_finds_copies_and_reports_everything_else_as_stray() {
     let root = dir.path().join(".snapshots");
     let records = BTreeMap::new();
     write(crate::config::write_atomic, &root, &key("m1"), &encode(&head("m1"), &records)).unwrap();
-    let peer = peer_dir(&root, "huge-blue").unwrap();
+    let peer = peer_dir(&root, "host-hill").unwrap();
     std::fs::write(peer.join("6d31.tmp-1-2"), b"left by a crash").unwrap();
     std::fs::write(root.join("not-hex"), b"x").unwrap();
     std::os::unix::fs::symlink("/etc/hosts", peer.join("6d32.json")).unwrap();

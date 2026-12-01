@@ -353,7 +353,7 @@ pub struct HeartbeatReply {
     pub ttl_seconds: u64,
     /// The most sessions the hub takes in one heartbeat. Absent from a hub before it, which took
     /// [`MAX_HEARTBEAT_SESSIONS`]: a daemon with more open chats had the rest left out of the
-    /// fleet's listing (cherry-chi-1 and -2 each listed exactly 256, 2026-11-30).
+    /// fleet's listing (remote-box-1 and -2 each listed exactly 256, 2026-11-30).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_sessions: Option<u64>,
 }

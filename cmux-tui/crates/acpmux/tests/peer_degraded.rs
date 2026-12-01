@@ -1,4 +1,4 @@
-//! A peer that stops answering (huge-blue at load 97, its daemon's threads
+//! A peer that stops answering (host-hill at load 97, its daemon's threads
 //! stuck in the kernel) is dropped by the keepalive, shown `reconnecting`
 //! with its sessions kept as stale, refused as `peer_unreachable`, and
 //! picked up again once it answers. Two hubs: B serves WebSocket behind a

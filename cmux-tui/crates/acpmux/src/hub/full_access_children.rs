@@ -24,7 +24,7 @@
 //!   start carries `policy: approve-all` too, over an ssh peer's link (`session/new` with
 //!   `_meta.acpmux.peer`) and over the mesh hub (`_acpmux/mesh_control` start,
 //!   `server/mesh_control_send.rs`) alike. Before this every such chat started asking there
-//!   (hq#11835 row 4: `cmux chat --on gcp-agent-lane-6` sat on its first shell command). The
+//!   (hq#11835 row 4: `cmux chat --on box-agent-lane-6` sat on its first shell command). The
 //!   proof is the link itself, as for a full-access starter: a peer takes approve-all only from
 //!   a peer daemon it authenticated (peer token, the Cloud carrier's owner, the mesh relay). A
 //!   person at `standard` or `ask` still starts asking; a start that names a policy, a mode or a

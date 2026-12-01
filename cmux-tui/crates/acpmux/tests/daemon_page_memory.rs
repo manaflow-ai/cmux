@@ -1,4 +1,4 @@
-//! The daemon's memory while a client reads a long chat log from its start (huge-blue,
+//! The daemon's memory while a client reads a long chat log from its start (host-hill,
 //! 2026-10-21). The supervised daemon grew from 61 MB to 1 GB in 24 minutes with no peer
 //! connected: its heap held a 31 MB chat log three and four times over as JSON trees, the
 //! reply to one `_acpmux/events` read of the whole log. `acpmux session tail --since`
@@ -57,7 +57,7 @@ fn set_private(path: &Path) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
-/// A Claude chat's log of about `mb` MB in 8 MB segments, shaped like huge-blue's: most
+/// A Claude chat's log of about `mb` MB in 8 MB segments, shaped like host-hill's: most
 /// records are raw `claude.stream_event` lines (tool input deltas), then the translated
 /// `session/update` records and the turn's raw `claude.user` line. Returns the records.
 fn write_log(dir: &Path, mb: u64) -> u64 {

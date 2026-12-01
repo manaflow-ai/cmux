@@ -24,7 +24,7 @@ fn starved_time_sums_over_the_window_and_old_seconds_fall_out() {
 }
 
 /// The canary wakes the process 10 times a second; with no link loop reading the meter that was
-/// all an idle daemon did (cmux20-bench, 2026-11-28, acpmux-daemon idle: 11.37 wakeups/s against
+/// all an idle daemon did (mac-20-bench, 2026-11-28, acpmux-daemon idle: 11.37 wakeups/s against
 /// a 1.0/s budget, 0.88/s before the canary). It sleeps while no link loop watches, and wakes
 /// again when one does.
 #[test]

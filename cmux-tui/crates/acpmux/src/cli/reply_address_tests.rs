@@ -86,7 +86,7 @@ async fn renew_hook_distinguishes_a_missing_daemon_from_its_refusal() {
     assert_eq!(refusal["reason"], "wrong inbox");
 }
 
-/// Repro (ask-828b64b532): a desktop chat on cosmic-gray that never registered sent the
+/// Repro (ask-828b64b532): a desktop chat on host-carbon that never registered sent the
 /// coordinator a question, and nothing could answer it. Its send now starts registering it,
 /// under the same name on every send.
 #[test]
@@ -127,7 +127,7 @@ fn a_send_with_an_address_or_no_inbox_starts_nothing() {
 }
 
 fn said(v: Value) -> Option<String> {
-    line("claude-desktop-03214b87", "cosmic-gray", Outcome::Answer(v))
+    line("claude-desktop-03214b87", "host-carbon", Outcome::Answer(v))
 }
 
 #[test]
@@ -135,12 +135,12 @@ fn the_send_says_what_the_chat_must_do_until_it_is_registered() {
     let shown = said(json!({"pending": true, "name": "claude-desktop-03214b87"})).unwrap();
     assert_eq!(
         shown,
-        "the receiver cannot reply to this chat until it is registered: a one-time code is in this chat's inbox (a message from acpmux); run the `acpmux register claude-desktop-03214b87 --code ...` it gives, and replies then reach cosmic-gray/claude-desktop-03214b87"
+        "the receiver cannot reply to this chat until it is registered: a one-time code is in this chat's inbox (a message from acpmux); run the `acpmux register claude-desktop-03214b87 --code ...` it gives, and replies then reach host-carbon/claude-desktop-03214b87"
     );
     // A chat registered before as desktop-zoe (or a code `register desktop-zoe` asked
     // for): the daemon's name is the one.
     let shown = said(json!({"pending": true, "resent": false, "name": "desktop-zoe"})).unwrap();
-    assert!(shown.ends_with("reach cosmic-gray/desktop-zoe"), "{shown}");
+    assert!(shown.ends_with("reach host-carbon/desktop-zoe"), "{shown}");
     // Another send's step is running: a code is coming, its name not known yet.
     let shown = said(json!({"pending": true, "resent": false})).unwrap();
     assert!(shown.contains("a one-time code is coming"), "{shown}");

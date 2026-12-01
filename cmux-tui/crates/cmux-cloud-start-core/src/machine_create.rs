@@ -49,7 +49,7 @@ pub const MACHINE_GONE_RETRIES: u32 = 2;
 /// it made or claimed was gone before it answered: `cloud.machine.not_found {machine}` from the create
 /// itself (cmux-platform's contract: "retry with a new key"; a spare claimed as another create or the
 /// reaper deleted it). The bare refusal ended the start "Couldn't create Cloud machine X (no such machine
-/// in this team)" (cosmic-gray gap ledger, 2026-11-27). Told apart from a snapshot or environment that is
+/// in this team)" (host-carbon gap ledger, 2026-11-27). Told apart from a snapshot or environment that is
 /// gone (the same `not_found` on the app server's route) by the machine it names (`machine_named`, the
 /// answer's `details.machine`) or its words; never past ``MACHINE_GONE_RETRIES``.
 pub fn create_machine_gone_retries(

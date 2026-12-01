@@ -218,7 +218,7 @@ const BEAT_WIDTH: usize = 127;
 /// Writes one beat to `path`, in place: one fixed-width write over the file's bytes, no
 /// temporary file and no rename. A rename changes the home folder's entries, and the home watch
 /// (`agent_host/record_watch.rs`) wakes on each change of that folder: an idle daemon woke for
-/// its own beat about once a second (cmux20-bench, 2026-11-28). A reader sees a whole beat
+/// its own beat about once a second (mac-20-bench, 2026-11-28). A reader sees a whole beat
 /// ([`beat_of`] reads until two reads agree).
 pub(crate) fn write_beat(path: &Path, phase: Phase) -> anyhow::Result<()> {
     let line = json!({"pid": std::process::id(), "phase": phase.name(), "atMs": now_ms()});

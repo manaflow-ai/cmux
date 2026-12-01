@@ -229,9 +229,9 @@ fn ssh_stderr_is_classified() {
     assert!(SshFailure::KeyRejected.fix("leo@box").contains("ssh-copy-id leo@box"));
     assert!(SshFailure::HostKeyChanged.fix("leo@box").contains("ssh-keygen -R box"));
     assert!(!SshFailure::HostKeyUntrusted.fix("leo@box").contains("ssh-keygen -R"));
-    let tailnet_fix = SshFailure::NoRoute.fix("leo@huge-blue.tail9.ts.net");
+    let tailnet_fix = SshFailure::NoRoute.fix("leo@host-hill.tail9.ts.net");
     assert!(tailnet_fix.contains("Tailscale SSH isn't allowed to this machine"));
-    assert!(tailnet_fix.contains("\"dst\": [\"huge-blue.tail9.ts.net\"]"));
+    assert!(tailnet_fix.contains("\"dst\": [\"host-hill.tail9.ts.net\"]"));
     assert!(!tailnet_fix.contains("token") && !tailnet_fix.contains("key="));
 }
 
@@ -294,16 +294,16 @@ fn a_profile_others_can_write_is_refused() {
 
 #[test]
 fn a_name_defaults_to_the_short_host_and_doctor_finds_peers() {
-    assert_eq!(hosts::short_name("leo@huge-blue.tail1234.ts.net"), "huge-blue");
-    assert_eq!(hosts::short_name("cmux16"), "cmux16");
+    assert_eq!(hosts::short_name("leo@host-hill.tail1234.ts.net"), "host-hill");
+    assert_eq!(hosts::short_name("mac-16"), "mac-16");
     let peers = vec![
-        json!({"name": "hb", "url": "ssh://leo@huge-blue.tail:47900"}),
+        json!({"name": "hb", "url": "ssh://leo@host-hill.tail:47900"}),
         json!({"name": "web", "url": "ws://10.0.0.2:47811"}),
     ];
-    assert_eq!(pick_target(&peers, "hb"), ("hb".into(), "leo@huge-blue.tail".into(), Some(47900)));
+    assert_eq!(pick_target(&peers, "hb"), ("hb".into(), "leo@host-hill.tail".into(), Some(47900)));
     assert_eq!(
-        pick_target(&peers, "leo@huge-blue.tail"),
-        ("hb".into(), "leo@huge-blue.tail".into(), Some(47900))
+        pick_target(&peers, "leo@host-hill.tail"),
+        ("hb".into(), "leo@host-hill.tail".into(), Some(47900))
     );
     assert_eq!(pick_target(&peers, "web"), ("web".into(), "web".into(), None));
     assert_eq!(pick_target(&peers, "box.lan"), ("box".into(), "box.lan".into(), None));

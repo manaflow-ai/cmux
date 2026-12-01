@@ -401,8 +401,8 @@ fn an_invitation_from_before_the_hub_route_still_decodes() {
 #[test]
 fn an_invitation_hub_route_must_be_a_node_key() {
     assert!(is_hub_machine_key(NODE_KEY));
-    assert!(!is_hub_machine_key("cmux16"));
-    let invitation = invitation_with(Some("cmux16".into()));
+    assert!(!is_hub_machine_key("mac-16"));
+    let invitation = invitation_with(Some("mac-16".into()));
     assert!(invitation.to_uri().is_err());
     let json = serde_json::to_vec(&invitation).unwrap();
     let uri = format!(
@@ -429,5 +429,5 @@ async fn a_known_daemon_keeps_its_hub_route() {
     let known = reloaded.known_daemons().await;
     assert_eq!(known.first().and_then(|d| d.via_machine.as_deref()), Some(NODE_KEY));
     assert!(store.remember_via_machine("nope", NODE_KEY).await.unwrap().is_none());
-    assert!(store.remember_via_machine(&pinned.fingerprint, "cmux16").await.is_err());
+    assert!(store.remember_via_machine(&pinned.fingerprint, "mac-16").await.is_err());
 }

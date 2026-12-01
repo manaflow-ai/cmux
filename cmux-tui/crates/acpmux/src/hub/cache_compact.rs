@@ -249,7 +249,7 @@ pub(crate) const P_WAKE_DELEGATING: f64 = 0.9;
 /// wake inside the cache's lifetime reads the uncompacted context warm, so a compaction then is
 /// all cost (its summary, then the compacted context written again). [`p_wake`] was measured
 /// over 55+ min idle stretches, but the reaper's early compaction
-/// ([`Hub::cache_compact_before_reap`]) fires at about 2 min idle. gcp-agent-lane-2, the 24 h to
+/// ([`Hub::cache_compact_before_reap`]) fires at about 2 min idle. box-agent-lane-2, the 24 h to
 /// 2026-11-28 10:00Z (stretches of 20K+ context idle 2 min or more that ended in a wake): on a
 /// 1-hour cache 376 of 424 wakes came inside the hour and read 74% of their context warm, so a
 /// wake missed (48 x 0.85 + 376 x 0.26) / 424 = 0.33 of it; on a 5-minute cache 840 of 1,156

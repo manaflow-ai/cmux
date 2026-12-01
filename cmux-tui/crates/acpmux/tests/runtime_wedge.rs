@@ -2,7 +2,7 @@
 //! the stop backstop (`daemon/term_backstop.rs`), and with no signal at all through the stall
 //! exit (`daemon/runtime_stall.rs`).
 //!
-//! On cmux16 on 2026-11-29 acpmux pid 59317 had every tokio worker on one std mutex (a
+//! On mac-16 on 2026-11-29 acpmux pid 59317 had every tokio worker on one std mutex (a
 //! `Session::inbox_load` re-entry), sat 22 hours at 0% CPU, ignored SIGTERM and took SIGKILL.
 //! Leo: "anyways it mostly just doesnt load".
 //!

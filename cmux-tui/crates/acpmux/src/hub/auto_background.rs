@@ -49,7 +49,7 @@ use super::*;
 /// How long a foreground shell runs before it goes to the background.
 ///
 /// Leo, 2026-11-24, on a 5-second `slack-post` the chat labelled "manually backgrounded by user":
-/// "honestly do we want to reduce the forced backgrounding now? on cosmic-gray and potentialy
+/// "honestly do we want to reduce the forced backgrounding now? on host-carbon and potentialy
 /// everywhere". It was 60 s (the 2026-11-03 value); a normal short or medium command (up to
 /// about two minutes, Claude Code's own default `timeout`) now stays in the foreground, and only
 /// a truly long one moves.

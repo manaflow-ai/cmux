@@ -1,5 +1,5 @@
 //! Files sent with a message between sessions (`acpmux send --attach FILE`, `src/attach.rs`;
-//! claude-sr2 scp'd Leo's screenshots to big-red one at a time on 2026-10-25). The receiving
+//! claude-sr2 scp'd Leo's screenshots to host-bb one at a time on 2026-10-25). The receiving
 //! daemon saves each owner-only in the session's uploads, an image reaches the agent and the
 //! transcript as an image, a peer's session gets it over the link, and files past the old caps,
 //! the names, a retried delivery and a held one are checked.
@@ -492,7 +492,7 @@ async fn a_queued_send_carries_its_attachments() {
 /// through the sender's daemon. Past the old cap too.
 #[tokio::test]
 async fn a_send_to_a_peers_session_lands_the_attachment_on_the_peer() {
-    // B (big-red) runs the lane; A, the sender's daemon, mirrors B as a peer.
+    // B (host-bb) runs the lane; A, the sender's daemon, mirrors B as a peer.
     let b = hub();
     let dir = std::env::temp_dir().join(format!("send-attach-peer-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

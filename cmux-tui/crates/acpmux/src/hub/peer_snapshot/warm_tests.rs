@@ -132,7 +132,7 @@ fn a_chat_read_within_the_interval_waits_for_its_end_and_is_then_read() {
 fn a_chat_a_bound_evicted_is_not_read_ahead_and_a_kept_one_waits_the_longer_interval() {
     let now = Instant::now();
     let rows = [row("a", 500, 0), row("b", 900, 1)];
-    // cosmic-gray 11-25: with a fleet's chats past the store's bound, each evicted chat that moved
+    // host-carbon 11-25: with a fleet's chats past the store's bound, each evicted chat that moved
     // was read again, started a copy and evicted another, every round.
     let covers = Covers {
         kept: HashMap::from([("b".to_owned(), (Some(42), 890))]),
@@ -182,7 +182,7 @@ fn a_kept_peers_copy_follows_each_ended_turn_and_a_running_turn_waits_the_longer
     assert!(asks.is_empty() && later.is_none());
 }
 
-/// cosmic-gray 11-25, the try of #55956: a fleet whose working chats do not fit the store's
+/// host-carbon 11-25, the try of #55956: a fleet whose working chats do not fit the store's
 /// bound, every chat moving each round (in small: the test build keeps about 6 copies and
 /// remembers [`EVICTED_KEYS`] evicted ones, so 2 peers of 7 chats). Once the store is full, a round creates no copy and
 /// removes none: the chats it keeps are followed, the ones it evicted are left alone.

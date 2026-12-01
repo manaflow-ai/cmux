@@ -423,7 +423,7 @@ fn thread_cpu() -> Duration {
 /// A paged ACP `session/list` of 10,000 rows with tools is read in a few seconds, quiet or busy,
 /// not pages times the whole list: before the list's pacer was removed (#42131) a quiet read took
 /// 18 s and a busy one 68-98 s (39 pages, each waiting a pacing window or building every row;
-/// aws-m4pro-2, 2026-11-12). The cost is this thread's CPU time, so a loaded host does not move
+/// mac-m4pro-2, 2026-11-12). The cost is this thread's CPU time, so a loaded host does not move
 /// it; the bound is loose, the growth it guards is 10x.
 #[tokio::test(flavor = "current_thread")]
 #[cfg(unix)]

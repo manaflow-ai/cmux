@@ -3,7 +3,7 @@
 //! lock is held (`remote_table::under_writer`), for a peer with 2,000 live chats, the count a
 //! goal's attached chats reach.
 //!
-//! On cosmic-gray (2026-11-27) the daemon sat at 94% CPU with the writer lock held 53 to 181 ms
+//! On host-carbon (2026-11-27) the daemon sat at 94% CPU with the writer lock held 53 to 181 ms
 //! at a time by four writers: a row that closed walked every row of its peer to trim the closed
 //! ones, an idle close or drop parsed and wrote again every row of the peer, and a restart built
 //! every saved row of each peer, all under the lock every other peer's notices wait on. Each of

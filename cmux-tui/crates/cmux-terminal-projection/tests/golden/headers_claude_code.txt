@@ -4,7 +4,7 @@
 ## after the welcome screen
 ### Mac
 grid 120x24
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
        ^ 0-119 fg=174
 s   2|│ ✻ Welcome to Claude Code!                                                                                            │|
@@ -36,7 +36,7 @@ s  16|  ? for shortcuts                                                         
 cursor col 4 row 14
 ### phone
 grid 54x38
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭────────────────────────────────────────────────────╮|
        ^ 0-53 fg=174
 s   2|│ ✻ Welcome to Claude Code!                          │|
@@ -71,7 +71,7 @@ cursor col 4 row 15
 ## after typing "hello" in the input box
 ### Mac
 grid 120x24
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮|
        ^ 0-119 fg=174
 s   2|│ ✻ Welcome to Claude Code!                                                                                            │|
@@ -103,7 +103,7 @@ s  16|  ? for shortcuts                                                         
 cursor col 9 row 14
 ### phone
 grid 54x38
-s   0|leo@cosmic-gray ~/Projects/cmux % claude|
+s   0|leo@host-carbon ~/Projects/cmux % claude|
 s   1|╭────────────────────────────────────────────────────╮|
        ^ 0-53 fg=174
 s   2|│ ✻ Welcome to Claude Code!                          │|

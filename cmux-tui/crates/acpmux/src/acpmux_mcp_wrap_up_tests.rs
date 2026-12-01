@@ -155,7 +155,7 @@ fn a_string_where_a_list_goes_is_read_as_a_list_and_said_so() {
 /// cmuxterm-hq#18786: the refused call of 2026-11-21T15:24Z sent `summary`, not `recap`.
 #[test]
 fn summary_and_other_aliases_are_taken_as_their_field_and_said_so() {
-    let summary = "The scheduler grant works end to end. In smoke run 44913484985, both Mac jobs ran on cmux18 under per-run labels the scheduler granted.";
+    let summary = "The scheduler grant works end to end. In smoke run 44913484985, both Mac jobs ran on mac-18 under per-run labels the scheduler granted.";
     let result = call(&json!({"summary": summary}));
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(box_of(&json!({"summary": summary})).unwrap()["recap"], summary);

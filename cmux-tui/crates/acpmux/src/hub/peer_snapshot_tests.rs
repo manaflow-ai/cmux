@@ -6,7 +6,7 @@
 
 use super::*;
 
-const PEER: &str = "huge-blue";
+const PEER: &str = "host-hill";
 
 fn rec(mux: &str, seq: u64) -> Value {
     json!({"sessionId": mux, "seq": seq, "at": seq, "dir": "in", "kind": "agent_message_chunk",

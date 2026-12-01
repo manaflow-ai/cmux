@@ -863,7 +863,7 @@ impl Hub {
         // rows writer lock, from the rows with the epoch they go with (read first, as the list
         // path does); under the lock they go in only if no writer changed the peer's rows since,
         // else they are built there, as before. Built under the lock, a peer's every idle close
-        // and drop held every other peer's notices for its whole list (cosmic-gray, 2026-11-27).
+        // and drop held every other peer's notices for its whole list (host-carbon, 2026-11-27).
         let Some(current) = self.peer(peer).filter(|p| p.generation == generation) else {
             return;
         };
@@ -1830,8 +1830,8 @@ impl Hub {
     /// For each of `ids`, the row [`Self::all_session_summaries`] puts first for that
     /// `sessionId` (the newest; at one time, a local chat's before a peer's), without
     /// summarizing any other chat: a wait reads them on every record (`server/wait.rs`),
-    /// and summarizing all 460 chats there kept huge-blue's daemon at 6 to 8 cores and
-    /// 4.5 GB (2026-10-22), and cosmic-gray's at 2 to 3 cores (2026-10-25).
+    /// and summarizing all 460 chats there kept host-hill's daemon at 6 to 8 cores and
+    /// 4.5 GB (2026-10-22), and host-carbon's at 2 to 3 cores (2026-10-25).
     pub fn session_summaries_of(&self, ids: &[String]) -> HashMap<String, Value> {
         let local: Vec<Arc<Session>> = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());

@@ -1,6 +1,6 @@
 //! A cmux NIGHTLY install replaces the binary every agent host runs from, then starts `daemon run
 //! --take-over`; the new daemon adopts each host and marks it stale (`hub/stale_host_respawn.rs`).
-//! On cosmic-gray (2026-11-17) each install, every 20-30 min, then restarted a coordinator 10-20 s
+//! On host-carbon (2026-11-17) each install, every 20-30 min, then restarted a coordinator 10-20 s
 //! after its host was adopted (09:48Z, 10:14Z, 10:42Z, 11:20Z): no turn was open, but its
 //! background subagents and waits were running, and the restart cut them all mid-task. Now an
 //! agent at work keeps its host and harness through the take-over, and restarts on the installed

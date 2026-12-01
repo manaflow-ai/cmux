@@ -1134,7 +1134,7 @@ suite() {
   check "signed in: nothing of claude's status is shown" eval '! out_has "x@example.com"'
 
   new_case harnesses-none
-  # A fixed name: the host name (gcp-codex-lane-11) would put "codex" in the join's argv.
+  # A fixed name: the host name (box-codex-lane-11) would put "codex" in the join's argv.
   run_join env CMUX_JOIN_HARNESSES=none CMUX_JOIN_NAME=box
   check "none: exit 0 (got $rc)" rc_is 0
   check "none: no installer" eval '! grep -q "claude.ai" "$d/log/argv"'

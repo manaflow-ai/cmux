@@ -27,8 +27,8 @@ fn resolve_cards_skip_closed_sessions_and_refuse_several_live_ones() {
                         "qualifiedSessionId": "local/m1"});
     let live = json!({"name": "hb/review", "host": "hb", "status": "idle",
                       "qualifiedSessionId": "hb/m3"});
-    let other = json!({"name": "cmux16/review", "host": "cmux16", "status": "running",
-                       "qualifiedSessionId": "cmux16/m5"});
+    let other = json!({"name": "mac-16/review", "host": "mac-16", "status": "running",
+                       "qualifiedSessionId": "mac-16/m5"});
     let one = [closed.clone(), live.clone()];
     assert_eq!(one_match("review", &one).unwrap()["qualifiedSessionId"], "hb/m3");
     let only_closed = [closed.clone()];
@@ -37,9 +37,9 @@ fn resolve_cards_skip_closed_sessions_and_refuse_several_live_ones() {
     assert_eq!(e.detail, crate::hub::key_route::AMBIGUOUS);
     assert_eq!(
         e.message,
-        "\"review\" names 2 sessions: hb/review, cmux16/review; name one of them"
+        "\"review\" names 2 sessions: hb/review, mac-16/review; name one of them"
     );
-    assert_eq!(e.data.unwrap()["choices"][1]["use"], "cmux16/review");
+    assert_eq!(e.data.unwrap()["choices"][1]["use"], "mac-16/review");
 }
 
 #[test]

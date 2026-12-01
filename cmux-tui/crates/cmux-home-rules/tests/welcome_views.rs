@@ -10,14 +10,14 @@ use serde_json::{Value, json};
 #[test]
 fn lanes_map_to_the_four_states_and_keep_their_summary_fields() {
     let lane: Lane = serde_json::from_value(json!({
-        "id": "s1", "name": "huge-blue/chiefviews", "peer": "huge-blue", "cwd": "/w/chiefviews/cmux",
+        "id": "s1", "name": "host-hill/chiefviews", "peer": "host-hill", "cwd": "/w/chiefviews/cmux",
         "updatedAt": 1_792_535_000.0, "createdAt": 1_792_500_000.0, "harness": "claude",
         "state": "lost", "since": 1_792_534_000.0, "step": "Writing the Fleet view",
     }))
     .unwrap();
     let row = lane_row(&lane);
     assert_eq!(row.state, "failed");
-    assert_eq!(row.machine, "huge-blue");
+    assert_eq!(row.machine, "host-hill");
     assert_eq!(row.task.as_deref(), Some("Writing the Fleet view"));
     assert_eq!(row.folder.as_deref(), Some("/w/chiefviews/cmux"));
     assert_eq!(row.last_output_at, Some(1_792_535_000.0));
@@ -85,7 +85,7 @@ fn ws_json() -> Value {
 fn fleet_trims_the_dashboard() {
     let data = json!({"updated":"2026-10-20T22:40:42Z","history":[1,2,3],
      "minis":[{"host":"cmux7s-mac-mini","error":null,"load":[12.5,11,15],"ncpu":14,"cpu_pct":37,"mem_free_pct":72},
-              {"host":"aws-m4pro-9","error":"console locked","load":null,"ncpu":14}],
+              {"host":"mac-m4pro-9","error":"console locked","load":null,"ncpu":14}],
      "runners":[{"host":"cmux7s-mac-mini","status":"online","busy":true},{"host":"cmux7s-mac-mini","status":"online","busy":false},
                 {"host":"cmux7s-mac-mini","status":"offline","busy":true}],
      "queued":[{"job":"a"},{"job":"b"}],

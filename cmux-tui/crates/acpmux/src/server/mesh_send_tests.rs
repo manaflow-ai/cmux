@@ -148,7 +148,7 @@ fn a_prompt_id_the_hub_would_refuse_as_a_key_is_digested() {
     let short = idempotency_key("abc");
     assert!(short.starts_with("p:") && short.len() == 42, "{short}");
     assert_eq!(idempotency_key("has space in it"), idempotency_key("has space in it"));
-    assert_eq!(recipient("huge-blue/dep-land").host.as_deref(), Some("huge-blue"));
+    assert_eq!(recipient("host-hill/dep-land").host.as_deref(), Some("host-hill"));
     assert_eq!(recipient("dep-land").host, None);
     assert_eq!(
         recipient("@lawrence/coordinator").team_address.as_deref(),

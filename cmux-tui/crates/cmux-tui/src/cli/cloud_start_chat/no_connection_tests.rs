@@ -8,7 +8,7 @@ use serde_json::json;
 use super::*;
 
 /// Leo, 2026-11-29: "a user with no model login should get a clear error and a sign-in path, not a 1 s silent
-/// failure." cmux34, signed in to an account whose team gateway serves nothing: `cmux chat --on vm:new --harness
+/// failure." mac-34, signed in to an account whose team gateway serves nothing: `cmux chat --on vm:new --harness
 /// claude|codex --wait --json` was refused at once with the app's generic `unavailable`. The answer is now the stable
 /// `cloud.no_connection`, names the harness and why, and carries the command that opens the connect-a-login setup.
 #[test]

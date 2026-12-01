@@ -2615,7 +2615,7 @@ def main():
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
     # FAKE_START_GATE=<path>: start (read stdin) only once that file exists: a slow agent start.
     # It still watches stdin while it waits: once the daemon that started it is gone (EOF), it exits, so a
-    # test that never opens the gate leaves no agent behind (257 of them polled forever on huge-blue, 2026-10-21).
+    # test that never opens the gate leaves no agent behind (257 of them polled forever on host-hill, 2026-10-21).
     # What arrives meanwhile is kept for after the gate.
     gate = os.environ.get("FAKE_START_GATE")
     early = b""

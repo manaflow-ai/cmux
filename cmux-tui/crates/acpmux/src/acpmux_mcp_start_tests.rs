@@ -18,7 +18,7 @@ fn a_sessions_chat_lists_the_start_tools_once() {
 fn new_runs_acpmux_new_detached_in_the_sessions_own_policy() {
     let (name, argv, prompt) = new_argv(&json!({
         "prompt": "run the suite",
-        "machine": "cosmic-gray",
+        "machine": "host-carbon",
         "harness": "claude/opus",
         "folder": "~/src/app",
         "name": "Suite run",
@@ -37,7 +37,7 @@ fn new_runs_acpmux_new_detached_in_the_sessions_own_policy() {
             "--model",
             "claude/opus",
             "--machine",
-            "cosmic-gray",
+            "host-carbon",
             "--cwd",
             "~/src/app",
             "--prompt-file",
@@ -64,13 +64,13 @@ fn new_refuses_no_prompt_and_a_word_that_reads_as_a_flag() {
 #[test]
 fn fork_sends_what_acpmux_session_fork_sends() {
     let p = fork_params(
-        "cosmic-gray/01abc",
-        &json!({"chat": "cosmic-gray/coord", "name": "coord-alt", "folder": "/tmp/x", "harness": "codex"}),
+        "host-carbon/01abc",
+        &json!({"chat": "host-carbon/coord", "name": "coord-alt", "folder": "/tmp/x", "harness": "codex"}),
     );
     assert_eq!(
         p,
         json!({
-            "sessionId": "cosmic-gray/01abc",
+            "sessionId": "host-carbon/01abc",
             "mcpServers": [],
             "_meta": {"acpmux": {"name": "coord-alt", "harness": "codex"}},
             "cwd": "/tmp/x",

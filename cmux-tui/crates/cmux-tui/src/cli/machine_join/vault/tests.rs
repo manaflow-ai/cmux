@@ -229,11 +229,11 @@ fn grant_and_revoke_put_the_machines_vault_flag_by_name() {
             (404, "{}".to_owned())
         }));
         let ran =
-            run_vault(&["machine", "vault", verb, "lane-vm-3"], &origin, OutputMode::Json, VALUE);
+            run_vault(&["machine", "vault", verb, "work-vm-3"], &origin, OutputMode::Json, VALUE);
         assert_eq!(ran.code, Ok(0), "{verb}");
         assert_eq!(
             serde_json::from_str::<Value>(ran.out.trim()).unwrap(),
-            json!({"machineId": "m_1", "name": "lane-vm-3", "granted": granted})
+            json!({"machineId": "m_1", "name": "work-vm-3", "granted": granted})
         );
         let body: Value = serde_json::from_str(&bodies.lock().unwrap()[0]).unwrap();
         assert_eq!(body, json!({"granted": granted}));

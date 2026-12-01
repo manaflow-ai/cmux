@@ -56,7 +56,7 @@ pub(super) async fn named(hub: &Arc<Hub>, name: &str) -> Arc<Session> {
 async fn a_bare_name_only_a_peer_has_routes_to_that_peer() {
     let hub = test_hub();
     list(&hub, "hb", "0199aaaa-1111", "acpmux-owner", "idle");
-    list(&hub, "cmux16", "0199bbbb-2222", "builder", "idle");
+    list(&hub, "mac-16", "0199bbbb-2222", "builder", "idle");
     assert_eq!(hub.key_route("acpmux-owner").unwrap().as_deref(), Some("hb/0199aaaa-1111"));
     assert_eq!(hub.key_route("nobody").unwrap(), None);
     // `HOST/NAME` names it too (`hb` is no configured peer here, only a host its rows name, so
@@ -140,8 +140,8 @@ async fn a_sub_sessions_whole_name_is_routed_across_hosts_too() {
 async fn closed_sessions_do_not_count_while_a_live_one_matches() {
     let hub = test_hub();
     list(&hub, "hb", "0199aaaa-1111", "deploy", "closed");
-    list(&hub, "cmux16", "0199bbbb-2222", "deploy", "idle");
-    assert_eq!(hub.key_route("deploy").unwrap().as_deref(), Some("cmux16/0199bbbb-2222"));
+    list(&hub, "mac-16", "0199bbbb-2222", "deploy", "idle");
+    assert_eq!(hub.key_route("deploy").unwrap().as_deref(), Some("mac-16/0199bbbb-2222"));
     let old = named(&hub, "fixer").await;
     hub.set_status(&old, NotWaiting::Closed);
     list(&hub, "hb", "0199dddd-4444", "fixer", "idle");
@@ -221,7 +221,7 @@ fn several_live_sessions_are_refused_with_each_host_and_name() {
         c("mac-a", "review", "m1", false),
         c("hb", "review", "hb/m3", false),
         c("hb", "review", "hb/m4", false),
-        c("cmux16", "review", "cmux16/m5", true),
+        c("mac-16", "review", "mac-16/m5", true),
     ];
     let e = pick("review", &found).unwrap_err();
     assert_eq!(

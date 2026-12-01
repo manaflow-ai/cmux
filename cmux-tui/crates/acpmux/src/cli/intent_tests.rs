@@ -80,7 +80,7 @@ fn a_known_miss_session_inbox_mark_read_needs_a_thread() {
     assert_eq!(r.outcome, Kind::None, "{r:?}");
 }
 
-/// The acpmux forms clap refused on gcp-agent-lane-2 in the 7 days to 2026-11-25 (leo-workspace
+/// The acpmux forms clap refused on box-agent-lane-2 in the 7 days to 2026-11-25 (leo-workspace
 /// `tools/cli_misses.py scan --since 7d`, hook refusals left out), as typed, ids made generic.
 /// Before: every one was a refused call the agent then retried. The receipt prints what each does now.
 const MEASURED: &[&[&str]] = &[

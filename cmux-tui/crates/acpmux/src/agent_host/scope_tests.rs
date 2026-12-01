@@ -5,7 +5,7 @@ use std::time::Instant;
 fn only_a_user_managers_service_unit_moves_hosts() {
     let hand_written = "0::/user.slice/user-1001.slice/user@1001.service/acpmux.slice/\
                             acpmux-agent.slice/acpmux-agent-huge.slice/\
-                            acpmux-agent-huge-blue.slice/acpmux-agent-huge-blue.service\n";
+                            acpmux-agent-host-hill.slice/acpmux-agent-host-hill.service\n";
     assert!(in_user_service(hand_written));
     assert!(in_user_service(
         "0::/user.slice/user-1000.slice/user@1000.service/app.slice/acpmux.service\n"

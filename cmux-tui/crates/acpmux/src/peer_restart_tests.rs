@@ -85,12 +85,12 @@ async fn restart_summary_and_notice_keep_real_failure_backoff() {
     assert_eq!(peer.summary()["state"], "connected");
 }
 
-/// huge-blue's daemon restarts at each update: its links were ready for minutes, but the
+/// host-hill's daemon restarts at each update: its links were ready for minutes, but the
 /// failures after each restart added up across restarts, so the next one waited 32-57 s.
 #[tokio::test]
 async fn a_stable_link_that_restarts_starts_its_backoff_over() {
     let (tx, _notices) = mpsc::channel(64);
-    let peer = Peer::new("huge-blue", "ws://127.0.0.1:9", None, None, tx);
+    let peer = Peer::new("host-hill", "ws://127.0.0.1:9", None, None, tx);
     let mut backoff = Backoff::default();
     for _ in 0..8 {
         backoff.next(0.0);
@@ -221,7 +221,7 @@ async fn a_peer_that_restarts_again_and_again_is_back_within_a_second_each_time(
     let mut daemon = Daemon::start(0).await;
     let (tx, mut notices) = mpsc::channel(64);
     let url = format!("ws://127.0.0.1:{}", daemon.port);
-    let peer = Peer::new("huge-blue", &url, None, None, tx);
+    let peer = Peer::new("host-hill", &url, None, None, tx);
     let running = tokio::spawn(peer.clone().run());
     daemon.accepted().await;
     while !matches!(next_notice(&mut notices).await, PeerNotice::Connected) {}
@@ -251,7 +251,7 @@ async fn a_handshake_that_fails_once_reconnects_within_a_second() {
     let mut daemon = Daemon::start(1).await;
     let (tx, mut notices) = mpsc::channel(64);
     let url = format!("ws://127.0.0.1:{}", daemon.port);
-    let peer = Peer::new("huge-blue", &url, None, None, tx);
+    let peer = Peer::new("host-hill", &url, None, None, tx);
     peer.refuse_early(); // the fake daemon is a plain tungstenite accept, as before the early request
     let running = tokio::spawn(peer.clone().run());
     let refused = daemon.accepted().await;

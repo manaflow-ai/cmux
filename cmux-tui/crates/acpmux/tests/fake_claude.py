@@ -32,7 +32,7 @@ before that result arrives).
 "long-step" is one step (a long tool call) that runs until the interrupt, as
 Claude Code 2.1 does it: user lines written during the step wait; at the
 interrupt the step's result comes first, then each waiting line is echoed and
-answered ("read: TEXT") as one more turn (cosmic-gray, 2026-10-20); a
+answered ("read: TEXT") as one more turn (host-carbon, 2026-10-20); a
 cancel_async_message drops a waiting line by its uuid.
 "gated: PATH" runs turn after turn on gates PATH.1, PATH.2, ...: user lines written meanwhile
 wait. A gate that says "read" reads them at a tool boundary (each echoed), then the turn ends and

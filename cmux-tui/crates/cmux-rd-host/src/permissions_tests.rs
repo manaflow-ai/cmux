@@ -49,8 +49,8 @@ fn a_missing_screen_recording_grant_names_the_mac_and_the_item_to_turn_on() {
     let cua = Path::new("/Applications/cmux Computer Use.app/Contents/MacOS/cmux-screen-sharing");
     assert_eq!(listed_as(cua), "cmux Computer Use");
     assert_eq!(listed_as(Path::new("/usr/local/bin/cmux-rd")), "cmux Computer Use");
-    let words = screen_recording_missing("cosmic-gray", "cmux Computer Use");
-    assert!(words.starts_with("Screen Recording not granted on cosmic-gray."), "{words}");
+    let words = screen_recording_missing("host-carbon", "cmux Computer Use");
+    assert!(words.starts_with("Screen Recording not granted on host-carbon."), "{words}");
     assert!(words.contains(
         "System Settings > Privacy & Security > Screen & System Audio Recording and turn on \"cmux Computer Use\""
     ));
@@ -59,7 +59,7 @@ fn a_missing_screen_recording_grant_names_the_mac_and_the_item_to_turn_on() {
 
 #[test]
 fn a_grant_that_lists_no_display_is_its_own_cause() {
-    let words = no_display_listed("cosmic-gray", "cmux NIGHTLY Screen Sharing");
+    let words = no_display_listed("host-carbon", "cmux NIGHTLY Screen Sharing");
     assert!(words.contains("macOS listed no display to capture"), "{words}");
     assert!(words.contains("turn \"cmux NIGHTLY Screen Sharing\" off and on again"), "{words}");
     assert!(!words.contains("not granted"), "never read as a missing grant: {words}");

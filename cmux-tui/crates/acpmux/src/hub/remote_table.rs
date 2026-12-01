@@ -80,7 +80,7 @@ impl RemoteTable {
     ///
     /// A taken lock is waited for off the runtime's worker ([`crate::qos::off_worker`]): the
     /// worker hands its other tasks on first. Waited for in place, each of ~200 peers' notice
-    /// loops parked a worker on this mutex while a holder sat preempted (cosmic-gray,
+    /// loops parked a worker on this mutex while a holder sat preempted (host-carbon,
     /// 2026-11-27: load 187 on 15 CPUs, "std mutex held long" on this lock 1646 times), and with
     /// every worker parked nothing else ran: `acpmux session inbox` hung 60 s and prompt
     /// admission leases lapsed. A free lock is taken in place, as before.
@@ -131,7 +131,7 @@ impl<'a> WriteGuard<'a> {
 /// peer it walks (`RemoteRows::of_peer`) and each row it builds from JSON (`PeerRow::new`). A
 /// peer's refresh (an idle close, a drop, a row that closes, a restart's saved rows) must build
 /// its rows before the lock and walk none of them under it: every other peer's notices wait on
-/// this lock (cosmic-gray, 2026-11-27: held 53 to 181 ms at each of those four writers, the
+/// this lock (host-carbon, 2026-11-27: held 53 to 181 ms at each of those four writers, the
 /// daemon at 94% CPU). A no-op outside tests.
 pub(crate) mod under_writer {
     #[cfg(test)]

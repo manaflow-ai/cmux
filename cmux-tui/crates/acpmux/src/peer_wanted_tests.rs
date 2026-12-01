@@ -3,7 +3,7 @@ use tokio::sync::mpsc;
 
 fn peer() -> std::sync::Arc<Peer> {
     let (tx, _notices) = mpsc::channel(64);
-    Peer::new("huge-blue", "ws://127.0.0.1:9", None, None, tx)
+    Peer::new("host-hill", "ws://127.0.0.1:9", None, None, tx)
 }
 
 /// remote-ssh-reconnect probe: a chat started as the network comes back after a 150 s drop
@@ -28,7 +28,7 @@ fn a_new_chat_waits_on_a_young_outage_only() {
     assert!(!gone.reconnects_soon(), "a machine gone for long is refused at once");
 }
 
-/// cosmic-gray, 2026-11-21: reads that kept asking about swarm VMs long gone re-dialed each
+/// host-carbon, 2026-11-21: reads that kept asking about swarm VMs long gone re-dialed each
 /// one's ssh about once a second. Past `WANTED_OUTAGE_FOR` an ask no longer cuts the wait;
 /// a message still does.
 #[tokio::test(start_paused = true)]
@@ -250,7 +250,7 @@ async fn a_message_runs_peer_wake_once_per_window_with_the_peer_name() {
     peer.set_wake_hook(hook.clone());
     assert_eq!(peer.wake_argv(), None, "no peerWake configured: nothing runs");
     *hook.lock().unwrap() = Some(vec!["sh".into(), "-c".into(), script, "wake".into()]);
-    assert_eq!(peer.wake_argv().unwrap().last().map(String::as_str), Some("huge-blue"));
+    assert_eq!(peer.wake_argv().unwrap().last().map(String::as_str), Some("host-hill"));
     peer.wake();
     peer.wake(); // the same window: no second run
     let read = || std::fs::read_to_string(&log).unwrap_or_default();
@@ -260,7 +260,7 @@ async fn a_message_runs_peer_wake_once_per_window_with_the_peer_name() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     tokio::time::sleep(Duration::from_millis(200)).await;
-    assert_eq!(read(), "1 huge-blue\n");
+    assert_eq!(read(), "1 host-hill\n");
     // A window that lapsed opens again on the next message.
     *peer.wanted.wake_until.lock().unwrap() = Some(Instant::now());
     *peer.wanted.hook_at.lock().unwrap() = Instant::now().checked_sub(WAKE_FOR);

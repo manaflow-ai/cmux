@@ -202,7 +202,7 @@ fn only_a_missing_listener_counts_toward_giving_up_on_a_hint() {
 
 #[test]
 fn a_list_past_four_mib_is_read_whole_and_an_at_once_end_is_no_success() {
-    // cosmic-gray (2026-10-27): 2786 sessions were one 14.7 MB line. A 4 MiB read
+    // host-carbon (2026-10-27): 2786 sessions were one 14.7 MB line. A 4 MiB read
     // cut it, counted the cut as a success and reconnected every second.
     let filler = "x".repeat(4096);
     let mut sessions: Vec<Value> = (0..1500)

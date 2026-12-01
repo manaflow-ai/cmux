@@ -1,7 +1,7 @@
 //! Part of `Hub`; see `hub/mod.rs`. A sandboxed Claude Code that never starts.
 //!
 //! A remote chain runs Claude Code under the remote-chain sandbox (`remote_sandbox.rs`). On
-//! air-blue (2026-11-28) its launcher (`sr`) hung before its main as the sandbox denied a
+//! host-ace (2026-11-28) its launcher (`sr`) hung before its main as the sandbox denied a
 //! mach-lookup: the child wrote nothing on stdout, acpmux answered `initialize` itself (the
 //! translator does), and the chat read `running` for good with no error anywhere.
 //!

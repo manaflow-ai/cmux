@@ -31,7 +31,7 @@
 //!   (its link did not last) counts as a miss, and only a punched link that lasted that long
 //!   clears the count. At most [`MAX_PUNCHES_AT_ONCE`] punches run and at most
 //!   [`MAX_ANSWERS_AT_ONCE`] offers are answered at once on this machine; past either a dial
-//!   rides the relay. cosmic-gray at load 187, 2026-11-27: 18.5k punch attempts and about 6k
+//!   rides the relay. host-carbon at load 187, 2026-11-27: 18.5k punch attempts and about 6k
 //!   peer disconnects across about 200 peers, with a flat 120 s hold that a short-lived punched
 //!   link cleared each time.
 //!

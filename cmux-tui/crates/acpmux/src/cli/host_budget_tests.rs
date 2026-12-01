@@ -29,7 +29,7 @@ fn w5s_a_host_warning_comes_once_per_caller_and_host_per_ten_minutes() {
     let again = "host-budget: gray over its CPU/RAM budget: load1 191 >= 18";
     assert!(!warning_due(&dir, "person", again, t0 + 60_000));
     assert!(warning_due(&dir, "session-a", &over("gray"), t0 + 60_000), "another caller");
-    assert!(warning_due(&dir, "person", &over("cmux16"), t0 + 60_000), "another host");
+    assert!(warning_due(&dir, "person", &over("mac-16"), t0 + 60_000), "another host");
     assert!(!warning_due(&dir, "person", &over("gray"), t0 + 9 * 60_000));
     assert!(warning_due(&dir, "person", &over("gray"), t0 + 10 * 60_000 + 1));
     let _ = std::fs::remove_dir_all(&dir);
@@ -53,7 +53,7 @@ fn w5s_a_host_warning_does_not_create_a_missing_acpmux_home() {
 #[test]
 fn an_over_budget_line_after_new_says_the_session_started_and_nothing_was_refused() {
     // 2026-11-25: the bare line read as a refusal, the coordinator ran `acpmux new` again,
-    // and fs-agent-lane-2 and gcp-agent-lane-6 each got a duplicate lane.
+    // and fs-agent-lane-2 and box-agent-lane-6 each got a duplicate lane.
     let line = "host-budget: fs-agent-lane-2 over its CPU/RAM budget: load1 9.1 >= 2 (2 cores)";
     let started = warning_text(line, Done::Started);
     assert!(started.starts_with(line), "{started}");

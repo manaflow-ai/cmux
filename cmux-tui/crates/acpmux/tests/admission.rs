@@ -1,6 +1,6 @@
 //! The daemon checks a new session against its host's room (deputy-2, 2026-10-22).
 //!
-//! About 25 Codex reviewers were started on huge-blue with a raw `acpmux new` over
+//! About 25 Codex reviewers were started on host-hill with a raw `acpmux new` over
 //! reach from other hosts. That went around lane-place's cap of 12, filled the disk
 //! to 98-100% and pushed the load to 50-80. Every path to a new session goes through
 //! the daemon's `session/new`, so the daemon checks there, reading two files when the
@@ -12,7 +12,7 @@
 //!   leo-workspace checkout's `machines/fleet-registry.json`) is this host's cap of live
 //!   sessions (running, ready, waiting). A create at the cap starts with a warning
 //!   (`admission` in the reply, `acpmux: warning:` on stderr), never a refusal: no launch
-//!   is refused for load or a cap (huge-blue at its 12 refused the stall reconciler's
+//!   is refused for load or a cap (host-hill at its 12 refused the stall reconciler's
 //!   PONG to claude-sr2, 2026-10-26).
 //!
 //! Disk floors and lane caps are advisory; `--force-admit` remains compatible. A send to an existing session and a restart
@@ -415,7 +415,7 @@ fn a_registry_read_once_keeps_the_caps_warning_while_every_copy_is_gone() {
 #[test]
 fn a_leo_workspace_checkouts_registry_caps_a_host_with_no_rendered_copy() {
     // The cap warns (`max_lanes_warns_at_the_cap_and_never_refuses`).
-    // cmux16 has ~/Projects/leo-workspace and no ~/.ssh/config.d copy.
+    // mac-16 has ~/Projects/leo-workspace and no ~/.ssh/config.d copy.
     let daemon = Daemon::start("lws", None, false);
     daemon.write_registry(
         "Projects/leo-workspace/machines",

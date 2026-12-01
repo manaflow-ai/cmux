@@ -762,7 +762,7 @@ fn cut_long_strings(value: &mut Value) -> bool {
 }
 
 /// Drops a log file's pages from the page cache once it is read or written: a pass reads every
-/// old log once, and a daemon under a memory limit (huge-blue's cgroup) is charged for its cache.
+/// old log once, and a daemon under a memory limit (host-hill's cgroup) is charged for its cache.
 #[cfg(target_os = "linux")]
 pub(super) fn drop_cache(file: &File) {
     use std::os::fd::AsRawFd;

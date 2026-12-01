@@ -4,7 +4,7 @@
 //! when a supervisor or a test starts it. A log line was written on the thread that logged it,
 //! often under a lock, so a log output that stopped taking bytes (a pipe nobody read, a stalled
 //! or full disk, a slow network home) stopped every thread that logged and every thread waiting
-//! on their locks. aws-m4pro-5, 2026-11-10: a daemon whose stdout pipe was full answered no
+//! on their locks. mac-m4pro-5, 2026-11-10: a daemon whose stdout pipe was full answered no
 //! `acpmux ls` for 2 h 41 min, its request waiting on a lock held by a thread that logged.
 //!
 //! Now a logging thread only queues its line: [`Sink`] hands each formatted line to one writer

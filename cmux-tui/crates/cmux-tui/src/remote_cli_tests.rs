@@ -3282,7 +3282,7 @@ fn enroll_create_takes_a_via_machine_node_key() {
     };
     let parsed = parse_enroll_admin_args(&args(&["--via-machine", HUB_KEY])).unwrap();
     assert_eq!(parsed.via_machine.as_deref(), Some(HUB_KEY));
-    assert!(parse_enroll_admin_args(&args(&["--via-machine", "cmux16"])).is_err());
+    assert!(parse_enroll_admin_args(&args(&["--via-machine", "mac-16"])).is_err());
     assert!(parse_enroll_admin_args(&args(&["--via-machine"])).is_err());
     let pending = ["pending", "--via-machine", HUB_KEY].map(String::from);
     assert!(parse_enroll_admin_args(&pending).is_err());

@@ -18,7 +18,7 @@ against the first:
               something polls; the bound is what N idle sessions may cost, not what they cost today.
   wakeups     the same shape for wakeups/s, where the platform reports them (macOS; Linux reports none).
 
-Why (fanout-budget-gate, 2026-11-29): Leo's Mac (cosmic-gray) sat at load 243 on 15 cores, and nothing in cmux
+Why (fanout-budget-gate, 2026-11-29): Leo's Mac (host-carbon) sat at load 243 on 15 cores, and nothing in cmux
 CI noticed when a change made a process or a poll per session. Leo: "we need to improve cmux". The gate holds the
 shape (flat in N), so it costs one short bench per run however many sessions a user opens.
 """

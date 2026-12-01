@@ -95,7 +95,7 @@ fn a_group_is_a_human_label_and_never_an_object_id() {
 fn a_remote_session_can_join_a_group_without_an_explicit_name() {
     let prepared = launch(&[
         "--host",
-        "gcp-codex-lane-2",
+        "box-codex-lane-2",
         "-m",
         "codex",
         "--group",

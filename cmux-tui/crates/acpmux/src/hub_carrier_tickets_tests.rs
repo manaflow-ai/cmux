@@ -231,26 +231,26 @@ fn named(peer: &str, name: Option<&str>, host: Option<&str>) -> CarrierAnswer {
 #[test]
 fn a_pre_minted_machine_is_reached_by_the_name_the_platform_gave_it() {
     let cache = TicketCache::new(Minting::new(300));
-    assert_eq!(cache.named("cmux16"), None);
+    assert_eq!(cache.named("mac-16"), None);
     cache.name_peers(&[
-        named("K16", Some("cmux16"), Some("cmux16.local")),
-        named("KLANE", Some("gcp-agent-lane-10"), Some("gcp-agent-lane-10.us-west1-c.internal")),
+        named("K16", Some("mac-16"), Some("mac-16.local")),
+        named("KLANE", Some("box-agent-lane-10"), Some("box-agent-lane-10.us-west1-c.internal")),
         named("KA", Some("twice"), None),
         named("KB", Some("Twice"), None),
         named("KNONE", None, None),
     ]);
-    assert_eq!(cache.named("cmux16").as_deref(), Some("K16"));
-    assert_eq!(cache.named("CMUX16").as_deref(), Some("K16"));
-    assert_eq!(cache.named("cmux16.local").as_deref(), Some("K16"));
-    assert_eq!(cache.named("gcp-agent-lane-10").as_deref(), Some("KLANE"));
+    assert_eq!(cache.named("mac-16").as_deref(), Some("K16"));
+    assert_eq!(cache.named("MAC-16").as_deref(), Some("K16"));
+    assert_eq!(cache.named("mac-16.local").as_deref(), Some("K16"));
+    assert_eq!(cache.named("box-agent-lane-10").as_deref(), Some("KLANE"));
     // Exact first, then without case: two machines one name apart only by case are told apart
     // by the exact name, and neither is picked by a third spelling.
     assert_eq!(cache.named("twice").as_deref(), Some("KA"));
     assert_eq!(cache.named("TWICE"), None);
     assert_eq!(cache.named(""), None);
     // The next pre-mint replaces the names: a machine no longer lent loses its name.
-    cache.name_peers(&[named("KLANE", Some("gcp-agent-lane-10"), None)]);
-    assert_eq!(cache.named("cmux16"), None);
+    cache.name_peers(&[named("KLANE", Some("box-agent-lane-10"), None)]);
+    assert_eq!(cache.named("mac-16"), None);
 }
 
 #[tokio::test]
@@ -270,12 +270,12 @@ async fn a_pre_mint_names_its_machines() {
     let answers: Vec<_> = answers
         .into_iter()
         .map(|mut a| {
-            a.peer_name = Some("cmux16".into());
+            a.peer_name = Some("mac-16".into());
             a
         })
         .collect();
     cache.name_peers(&answers);
-    assert_eq!(cache.named("cmux16").as_deref(), Some("K16"));
+    assert_eq!(cache.named("mac-16").as_deref(), Some("K16"));
 }
 
 #[tokio::test(start_paused = true)]

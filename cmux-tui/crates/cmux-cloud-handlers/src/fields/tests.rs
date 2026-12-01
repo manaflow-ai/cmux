@@ -9,7 +9,7 @@ fn machine(value: Value) -> Machine {
 
 fn lane_request() -> NewMachine {
     NewMachine {
-        name: Some("lane-vm-3".into()),
+        name: Some("work-vm-3".into()),
         size: Some("medium".into()),
         memory_mb: Some(8192),
         persistent: true,
@@ -49,7 +49,7 @@ fn a_paused_terminal_pending_says_it_resumes() {
 #[test]
 fn the_answer_says_persistent_only_when_the_server_stored_off() {
     let request = NewMachine {
-        name: Some("lane-vm-1".into()),
+        name: Some("work-vm-1".into()),
         size: Some("medium".into()),
         memory_mb: Some(8192),
         persistent: true,
@@ -64,7 +64,7 @@ fn the_answer_says_persistent_only_when_the_server_stored_off() {
     assert_eq!(fields["cpu"], json!(4));
     assert_eq!(fields["memory_mb"], json!(8192));
     assert_eq!(fields["address"], json!("10.0.0.7"));
-    assert_eq!(fields["name"], json!("lane-vm-1"));
+    assert_eq!(fields["name"], json!("work-vm-1"));
     let not_stored = machine(json!({"id": "vm-2", "status": "running", "idlePauseMinutes": 30}));
     assert_eq!(new_machine(&request, Some(&not_stored))["persistent"], json!(false));
     let pending = new_machine(&request, None);
@@ -103,7 +103,7 @@ fn a_lane_answer_names_the_registry_command() {
     let answer = enrollment(&lane_request(), &made);
     assert_eq!(
         answer["registry_command"],
-        json!("tools/lane-vm-enroll lane-vm-3 vm-3 --address 10.0.0.9 --apply")
+        json!("tools/lane-vm-enroll work-vm-3 vm-3 --address 10.0.0.9 --apply")
     );
     assert_eq!(answer["pending"], json!(["fleet-registry"]));
     assert!(
@@ -128,7 +128,7 @@ fn a_persistent_machine_the_server_still_pauses_says_how_to_finish() {
 #[test]
 fn the_created_answer_carries_bootstrap_repo_and_machine_config() {
     let made: Created = serde_json::from_value(json!({
-        "machine": {"id": "vm-3", "title": "lane-vm-3", "status": "running", "idlePauseMinutes": 0},
+        "machine": {"id": "vm-3", "title": "work-vm-3", "status": "running", "idlePauseMinutes": 0},
         "workspaceId": "ws-1", "scriptKind": "lane",
         "bootstrap": {"status": "started", "statusFile": "/b/status.json", "log": "/b/log"},
         "machineConfig": {"status": "failed", "reason": "bad toml", "statusFile": "/c/status.json", "log": "/c/log"},
@@ -159,7 +159,7 @@ fn the_created_answer_carries_bootstrap_repo_and_machine_config() {
     );
     assert_eq!(
         fields["enrollment"]["registry_command"],
-        json!("tools/lane-vm-enroll lane-vm-3 vm-3 --apply")
+        json!("tools/lane-vm-enroll work-vm-3 vm-3 --apply")
     );
 }
 
@@ -351,7 +351,7 @@ fn a_list_not_loaded_has_no_machines_but_keeps_creations() {
     let list: MachineList = serde_json::from_value(json!({
         "loaded": false, "signedIn": true,
         "machines": [{"machineId": "vm-1", "title": "box", "status": "running"}],
-        "creating": [{"creationId": "c-1", "name": "lane-vm-1"}, {"creationId": "c-2", "failed": "plan cap"}],
+        "creating": [{"creationId": "c-1", "name": "work-vm-1"}, {"creationId": "c-2", "failed": "plan cap"}],
     }))
     .unwrap();
     let fields = machine_list(&list);
@@ -359,7 +359,7 @@ fn a_list_not_loaded_has_no_machines_but_keeps_creations() {
     assert_eq!(fields["count"], json!(0));
     assert_eq!(
         fields["creating"],
-        json!([{"creation_id": "c-1", "name": "lane-vm-1", "status": "creating"},
+        json!([{"creation_id": "c-1", "name": "work-vm-1", "status": "creating"},
                {"creation_id": "c-2", "name": null, "status": "failed", "reason": "plan cap"}])
     );
     assert_eq!(fields["account"], json!({"signed_in": true, "user": null}));

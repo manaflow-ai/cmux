@@ -375,7 +375,7 @@ async fn chats_answer_not_ready_before_the_index_starts() {
 /// reports every open, and each store scan opens the database, so a
 /// watcher that took opens (or the `-shm` file) as changes scanned the
 /// whole database again every burst, forever (~28k pread/s seen on
-/// cmux-lawrence-2). A real write still lands.
+/// host-teammate-2). A real write still lands.
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_codex_state_db_is_not_read_again_and_again() {

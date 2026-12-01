@@ -1,4 +1,4 @@
-//! A session's event log is not held open forever. On cmux16 (2026-10-22) the
+//! A session's event log is not held open forever. On mac-16 (2026-10-22) the
 //! daemon held one descriptor per session it had written since it started,
 //! closed sessions included (193 of its 256), and `acpmux session stop` did not
 //! release it: every agent start then failed with "Too many open files".

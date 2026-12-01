@@ -208,7 +208,7 @@ fn receipts_keep_the_last_64() {
     assert!(snap.receipts[0].at_ms > snap.receipts[63].at_ms, "newest first");
 }
 
-/// The host's one timer says which part it waits for: at idle on cmux20-bench (2026-11-25) the timer fired
+/// The host's one timer says which part it waits for: at idle on mac-20-bench (2026-11-25) the timer fired
 /// every 5 s (`app.health.tick`, 0.22/s) and nothing named the part that kept it armed.
 #[test]
 fn each_reply_names_the_part_the_next_tick_is_for() {

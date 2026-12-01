@@ -129,16 +129,16 @@ fn the_file_keeps_at_most_max_hosts_and_drops_expired_ones() {
 fn a_listed_machine_the_pick_passes_over_says_why() {
     let now = 10 * COOLDOWN_MS;
     let mut f = Failures::default();
-    f.record_refused("cmux23", "session_new.internal: boom", now - 60_000);
+    f.record_refused("mac-23", "session_new.internal: boom", now - 60_000);
     let mut list = json!({"peers": [
-        {"name": "cmux23", "connected": true, "via": "hub", "healthAt": now},
+        {"name": "mac-23", "connected": true, "via": "hub", "healthAt": now},
         {"name": "fs-agent-lane-25", "connected": true, "via": "hub", "healthAt": now},
         {"name": "old", "connected": true, "healthAt": now - STALE_MS - 1},
         {"name": "gone", "connected": false},
     ]});
     let found = listed_unplaceable(&list, now, &f);
     let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
-    assert_eq!(names, ["cmux23", "old"]);
+    assert_eq!(names, ["mac-23", "old"]);
     assert_eq!(mark_unplaceable(&mut list, now, &f), 2);
     let peers = list["peers"].as_array().unwrap();
     assert_eq!(peers.len(), 4, "the listing is never made shorter");
@@ -149,18 +149,18 @@ fn a_listed_machine_the_pick_passes_over_says_why() {
 }
 
 /// A start the mesh hub failed before it passed it on (`teamWide`) or one still pending is
-/// not the host's refusal: the host stays in the pick (2026-11-29, cmux23 for a 503).
+/// not the host's refusal: the host stays in the pick (2026-11-29, mac-23 for a 503).
 #[test]
 fn a_hub_outage_is_not_the_hosts_refusal() {
     use crate::rpc::RpcError;
-    let hub = RpcError::new(-32000, "not started on cmux23")
+    let hub = RpcError::new(-32000, "not started on mac-23")
         .with_data(json!({"reason": "mesh.unavailable", "teamWide": true, "retryable": true}));
     assert_eq!(refused_start(&hub), None);
     let pending = RpcError::new(-32000, "pending")
         .with_data(json!({"reason": "mesh.start_pending", "retryable": true}));
     assert_eq!(refused_start(&pending), None);
     // The hub passed it on and the machine refused: that still counts.
-    let refused = RpcError::new(-32000, "cmux23 did not start it")
-        .with_data(json!({"reason": "mesh.start_refused", "peer": "cmux23"}));
+    let refused = RpcError::new(-32000, "mac-23 did not start it")
+        .with_data(json!({"reason": "mesh.start_refused", "peer": "mac-23"}));
     assert!(refused_start(&refused).is_some());
 }

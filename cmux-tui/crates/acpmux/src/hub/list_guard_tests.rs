@@ -22,7 +22,7 @@ fn a_page_and_a_whole_read_are_the_bytes_the_summaries_write() {
     let rows = sorted(
         (0..5)
             .map(|i| json!({"sessionId": format!("s{i}"), "updatedAt": 10 - i, "x": "q\"\n",
-                "status": if i % 2 == 0 { "idle" } else { "closed" }, "peer": (i == 3).then_some("cmux16")}))
+                "status": if i % 2 == 0 { "idle" } else { "closed" }, "peer": (i == 3).then_some("mac-16")}))
             .collect(),
     );
     let built = serialize_in_order(&rows);
@@ -34,7 +34,7 @@ fn a_page_and_a_whole_read_are_the_bytes_the_summaries_write() {
         json!({"limit": 2}),
         json!({"limit": 2, "cursor": next}),
         json!({"limit": 9}),
-        json!({"peer": "cmux16", "limit": 1}),
+        json!({"peer": "mac-16", "limit": 1}),
     ] {
         let picked = super::super::session_pages::pick_page(&rows, &params).unwrap();
         let keys: Vec<Value> =
@@ -43,7 +43,7 @@ fn a_page_and_a_whole_read_are_the_bytes_the_summaries_write() {
         let page = cut_page(text, &keys, picked.next, &params, usize::MAX);
         assert_eq!(page, reply(&params).unwrap().to_string(), "{params}");
     }
-    for params in [json!({}), json!({"status": "idle"}), json!({"peer": "cmux16"})] {
+    for params in [json!({}), json!({"status": "idle"}), json!({"peer": "mac-16"})] {
         let text = bounded_text(&rows, &params, usize::MAX);
         assert_eq!(text, reply(&params).unwrap().to_string(), "{params}");
     }

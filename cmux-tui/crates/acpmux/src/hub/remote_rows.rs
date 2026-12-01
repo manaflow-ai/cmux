@@ -4,7 +4,7 @@
 //! Each peer's rows are indexed too, by row key and by the peer's own session id, so a peer's
 //! notice (a streamed record, a `session_changed`, an ask check, a cache save) reads only that
 //! peer's rows, never every peer's: a Mac linked to peers listing thousands of sessions spent a
-//! core walking them for each record (cosmic-gray, 2026-11-02).
+//! core walking them for each record (host-carbon, 2026-11-02).
 //! The keys a lookup names a row by (`Hub::resolve_remote`: its name, its name without the
 //! `PEER/` the row carries, a prefix of its key or of its peer's session id, its short name) are
 //! indexed too, so a key that is not a row's exact key (a bare session id, as the app's chat

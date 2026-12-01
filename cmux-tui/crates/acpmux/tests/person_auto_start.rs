@@ -767,7 +767,7 @@ async fn auto_start_a_request_during_the_start_never_rebinds_the_approval() {
 
 /// The gated harness never outlives the daemon holding its stdin: a test that
 /// fails before it opens the gate leaves no agent polling for it (257 were
-/// left on huge-blue, 2026-10-21). What the daemon sent before the gate opens
+/// left on host-hill, 2026-10-21). What the daemon sent before the gate opens
 /// is still read after it.
 #[test]
 fn auto_start_a_gated_agent_exits_with_its_daemon_and_keeps_what_came_first() {

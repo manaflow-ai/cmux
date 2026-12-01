@@ -133,7 +133,7 @@ async fn a_read_answers_while_more_than_thirty_two_deliveries_hang() {
     relay.stop().await;
 }
 
-/// Door A timing run (huge-blue/door-a-join-timing, 2026-11-16): `cmux chat --on doora-vm-1`
+/// Door A timing run (host-hill/door-a-join-timing, 2026-11-16): `cmux chat --on doora-vm-1`
 /// was refused "this harness has no reviewed asking mode for a remote WebSocket connection
 /// (code -32602)", a text two refusals share. The ack names the refusal's reason, so the Mac
 /// says which one it was.

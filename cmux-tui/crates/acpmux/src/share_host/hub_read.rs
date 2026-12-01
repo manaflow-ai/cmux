@@ -4,7 +4,7 @@
 //! that bound reads back as `Resource temporarily unavailable (os error 35)` (`SO_RCVTIMEO`'s
 //! EAGAIN); a dropped connection as `Operation timed out (os error 60)`, a reset or an early
 //! end of file. A Mac's daemon logged one of these for `GET /v1/devices` 5.4 times an hour
-//! (cosmic-gray, 2026-11-29 07:55-11:15Z, 18 reads) and 3.5 an hour (cmux16) while the hub
+//! (host-carbon, 2026-11-29 07:55-11:15Z, 18 reads) and 3.5 an hour (mac-16) while the hub
 //! itself answered every other device. Each one left the device list as it was until the next
 //! `devices.changed`, so the host's routing and `peers` read a list one change behind.
 //! [`transient`] names these failures, and [`retrying`] repeats a call after them.

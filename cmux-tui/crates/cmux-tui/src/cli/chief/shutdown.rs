@@ -8,7 +8,7 @@
 //! way. Then it stops the home's session daemon
 //! with its terminals, also after a brain that did not stop in time (a
 //! daemon left running keeps the Chief on old code across an upgrade,
-//! cosmic-gray 2026-10-14). Nothing is started.
+//! host-carbon 2026-10-14). Nothing is started.
 
 use std::path::Path;
 use std::time::{Duration, Instant};

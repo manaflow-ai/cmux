@@ -27,12 +27,12 @@ fn verbs_and_the_device_flag_parse() {
     assert_eq!(parse(&args(&["redeem", "--help"])).unwrap(), Invocation::Help);
     assert_eq!(parse(&args(&["mint"])).unwrap(), Invocation::Mint { device: None });
     assert_eq!(
-        parse(&args(&["mint", "--device", "air-blue"])).unwrap(),
-        Invocation::Mint { device: Some("air-blue".to_owned()) }
+        parse(&args(&["mint", "--device", "host-ace"])).unwrap(),
+        Invocation::Mint { device: Some("host-ace".to_owned()) }
     );
     assert_eq!(
-        parse(&args(&["redeem", "--device=cosmic gray "])).unwrap(),
-        Invocation::Redeem { device: Some("cosmic gray".to_owned()) }
+        parse(&args(&["redeem", "--device=host carbon "])).unwrap(),
+        Invocation::Redeem { device: Some("host carbon".to_owned()) }
     );
     assert_eq!(
         parse(&args(&["redeem", "--device="])).unwrap(),
@@ -93,28 +93,28 @@ fn a_bad_stdin_refusal_never_echoes_what_was_read() {
 #[test]
 fn the_app_requests_carry_the_code_only_on_redeem() {
     assert_eq!(mint_params(None), json!({}));
-    assert_eq!(mint_params(Some("air-blue")), json!({ "device": "air-blue" }));
+    assert_eq!(mint_params(Some("host-ace")), json!({ "device": "host-ace" }));
     assert_eq!(redeem_params(CODE, None), json!({ "code": CODE }));
-    assert_eq!(redeem_params(CODE, Some("cmux16")), json!({ "code": CODE, "device": "cmux16" }));
+    assert_eq!(redeem_params(CODE, Some("mac-16")), json!({ "code": CODE, "device": "mac-16" }));
 }
 
 #[test]
 fn outputs_follow_the_contract() {
     let minted = json!({
-        "code": CODE, "expires_at": 1_763_100_000_000_i64, "user": "user_1", "email": "a@b.c", "device": "air-blue",
+        "code": CODE, "expires_at": 1_763_100_000_000_i64, "user": "user_1", "email": "a@b.c", "device": "host-ace",
     });
     assert_eq!(
         mint_output(&minted).unwrap(),
-        json!({ "code": CODE, "expiresAt": 1_763_100_000_000_i64, "user": "user_1", "email": "a@b.c", "device": "air-blue" })
+        json!({ "code": CODE, "expiresAt": 1_763_100_000_000_i64, "user": "user_1", "email": "a@b.c", "device": "host-ace" })
     );
     assert_eq!(mint_output(&json!({ "code": "x", "expires_at": 1 })), None);
     assert_eq!(mint_output(&json!({ "code": CODE })), None);
     let redeemed = json!({
-        "signed_in": true, "already_signed_in": false, "user": "user_1", "email": "a@b.c", "device": "cosmic-gray",
+        "signed_in": true, "already_signed_in": false, "user": "user_1", "email": "a@b.c", "device": "host-carbon",
     });
     assert_eq!(
         redeem_output(&redeemed).unwrap(),
-        json!({ "signedIn": true, "alreadySignedIn": false, "user": { "id": "user_1", "email": "a@b.c" }, "device": { "name": "cosmic-gray" } })
+        json!({ "signedIn": true, "alreadySignedIn": false, "user": { "id": "user_1", "email": "a@b.c" }, "device": { "name": "host-carbon" } })
     );
     assert_eq!(redeem_output(&json!({ "signed_in": false })), None);
     // A redeem answer never prints a token, even if an app sent one.
@@ -154,7 +154,7 @@ fn usage_is_localized_and_names_stdin() {
     for locale in ["en_US.UTF-8", "ja_JP.UTF-8"] {
         let messages = &crate::localization::catalog_for_locale(locale).auth_handoff;
         assert!(messages.usage.contains("cmux auth handoff mint"), "{locale}");
-        assert!(messages.usage.contains("| ssh air-blue cmux auth handoff redeem"), "{locale}");
+        assert!(messages.usage.contains("| ssh host-ace cmux auth handoff redeem"), "{locale}");
         assert!(messages.usage.ends_with('\n'), "{locale}");
         assert!(messages.unknown_verb.contains("{verb}"), "{locale}");
         assert!(messages.signed_in.contains("{user}"), "{locale}");

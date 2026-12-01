@@ -88,7 +88,7 @@ async fn a_chat_written_to_while_its_log_was_read_is_left_whole() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// huge-blue, 2026-10-27: something stopped its 464 closed chats again every few minutes, each
+/// host-hill, 2026-10-27: something stopped its 464 closed chats again every few minutes, each
 /// stop dated the chat now, and none was ever older than a day, so no pass compacted any.
 #[tokio::test]
 async fn a_closed_chat_stopped_again_keeps_its_age() {

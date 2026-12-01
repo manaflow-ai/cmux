@@ -1,7 +1,7 @@
 //! Only the holder of a home's `daemon.lock` removes the socket it serves. A bind that found the
 //! socket slow to answer took it from under a live daemon before: a connect fails on a daemon
 //! whose accept queue is full as it does on a dead socket, and `bind_unix` then unlinked the path
-//! (cosmic-gray, 2026-11-02: the lock's holder ran on with no socket). Synthetic temp homes only.
+//! (host-carbon, 2026-11-02: the lock's holder ran on with no socket). Synthetic temp homes only.
 #![cfg(unix)]
 
 #[path = "support/daemon_env.rs"]

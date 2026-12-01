@@ -7,7 +7,7 @@ use std::cell::RefCell;
 
 const TAILNET: &str = r#"{
   "BackendState": "Running",
-  "Self": {"HostName": "cosmic", "DNSName": "cosmic-gray.tail9.ts.net.", "OS": "macOS",
+  "Self": {"HostName": "cosmic", "DNSName": "host-carbon.tail9.ts.net.", "OS": "macOS",
            "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"], "Online": true},
   "Peer": {}
 }"#;
@@ -145,7 +145,7 @@ impl Fake {
 fn target<'a>(dest: Option<&'a str>) -> PeerTarget<'a> {
     PeerTarget {
         name: "hb",
-        host: "huge-blue",
+        host: "host-hill",
         port: crate::peer::SSH_PEER_PORT,
         local_name: "cosmic",
         local_dest: dest,
@@ -156,7 +156,7 @@ fn target<'a>(dest: Option<&'a str>) -> PeerTarget<'a> {
 fn names_and_destinations_refuse_option_like_values() {
     for bad in ["-oProxyCommand=x", "a b", "a;b", "", "host:22", "u@-x", "a'b"] {
         assert!(checked_host(bad).is_err(), "{bad}");
-        assert!(probe_argv("huge-blue", bad).is_err(), "{bad}");
+        assert!(probe_argv("host-hill", bad).is_err(), "{bad}");
     }
     assert!(probe_argv("-F/tmp/x", "leo@cosmic").is_err());
     for bad in ["-x", "", "a b", "a'b", "a/b", "n".repeat(65).as_str()] {
@@ -164,12 +164,12 @@ fn names_and_destinations_refuse_option_like_values() {
         assert!(remote_add_script(bad, "leo@cosmic").is_err(), "{bad}");
     }
     assert!(remote_add_script("cosmic", "-oProxyCommand=x").is_err());
-    assert_eq!(checked_name("cosmic-gray.1_a"), Ok("cosmic-gray.1_a"));
+    assert_eq!(checked_name("host-carbon.1_a"), Ok("host-carbon.1_a"));
 }
 
 #[test]
 fn the_probe_is_a_fixed_script_with_the_destination_quoted() {
-    let argv = probe_argv("huge-blue", "leo@cosmic-gray.tail9.ts.net").unwrap();
+    let argv = probe_argv("host-hill", "leo@host-carbon.tail9.ts.net").unwrap();
     assert_eq!(
         &argv[..9],
         [
@@ -184,11 +184,11 @@ fn the_probe_is_a_fixed_script_with_the_destination_quoted() {
             "--"
         ]
     );
-    assert_eq!(argv[9], "huge-blue");
+    assert_eq!(argv[9], "host-hill");
     assert_eq!(
         crate::cli::hosts::script_of(&argv[10]).unwrap(),
         format!(
-            "if ssh -o BatchMode=yes -o ConnectTimeout=8 -- 'leo@cosmic-gray.tail9.ts.net' true </dev/null; then echo {BACK_OK}; else echo {BACK_FAILED}; fi"
+            "if ssh -o BatchMode=yes -o ConnectTimeout=8 -- 'leo@host-carbon.tail9.ts.net' true </dev/null; then echo {BACK_OK}; else echo {BACK_FAILED}; fi"
         )
     );
     assert_eq!(argv.len(), 11);
@@ -201,7 +201,7 @@ fn the_probe_is_a_fixed_script_with_the_destination_quoted() {
 fn the_local_destination_comes_only_from_the_tailnet() {
     let fake = Fake::default();
     let ts = running_tailnet(&fake);
-    assert_eq!(local_dest(&fake, ts.as_ref()).as_deref(), Some("leo@cosmic-gray.tail9.ts.net"));
+    assert_eq!(local_dest(&fake, ts.as_ref()).as_deref(), Some("leo@host-carbon.tail9.ts.net"));
     assert!(fake.scripts.borrow().is_empty(), "the tailnet answers without ssh");
 
     // A tailnet that is not running is not used, and nothing else is guessed.
@@ -216,10 +216,10 @@ fn the_local_destination_comes_only_from_the_tailnet() {
     // No user: the bare name; a user name that is not plain is left out.
     let fake = Fake { user: None, ..Fake::default() };
     let ts = running_tailnet(&fake);
-    assert_eq!(local_dest(&fake, ts.as_ref()).as_deref(), Some("cosmic-gray.tail9.ts.net"));
+    assert_eq!(local_dest(&fake, ts.as_ref()).as_deref(), Some("host-carbon.tail9.ts.net"));
     let fake = Fake { user: Some("-oX"), ..Fake::default() };
     let ts = running_tailnet(&fake);
-    assert_eq!(local_dest(&fake, ts.as_ref()).as_deref(), Some("cosmic-gray.tail9.ts.net"));
+    assert_eq!(local_dest(&fake, ts.as_ref()).as_deref(), Some("host-carbon.tail9.ts.net"));
 }
 
 #[tokio::test]
@@ -234,7 +234,7 @@ async fn peer_back_without_a_tailnet_warns_instead_of_guessing() {
 #[tokio::test]
 async fn peer_back_matches_an_existing_peer_by_its_url_host() {
     // Listed under another name at this machine's short host name.
-    for url in ["ssh://leo@cosmic", "ssh://cosmic-gray", "ssh://COSMIC-GRAY.tail9.ts.net:47812"] {
+    for url in ["ssh://leo@cosmic", "ssh://host-carbon", "ssh://HOST-CARBON.tail9.ts.net:47812"] {
         let fake = Fake::default();
         *fake.remote_peers.borrow_mut() =
             Some(vec![json!({"name": "cg", "url": url, "connected": true})]);
@@ -244,7 +244,7 @@ async fn peer_back_matches_an_existing_peer_by_its_url_host() {
     }
     // A dotted name elsewhere is another machine, even with this one's
     // short name as its first label.
-    for url in ["ssh://cosmic.other.net", "ssh://cosmic-gray.local"] {
+    for url in ["ssh://cosmic.other.net", "ssh://host-carbon.local"] {
         let fake = Fake::default();
         *fake.remote_peers.borrow_mut() =
             Some(vec![json!({"name": "cg", "url": url, "connected": true})]);
@@ -265,7 +265,7 @@ async fn peer_adds_only_with_fix_and_then_connects() {
     let r = peer_with(&fake, &target(None), true).await;
     assert_eq!(
         (r.state, r.detail.as_str()),
-        (StepState::Fixed, "hb at ssh://huge-blue, connected")
+        (StepState::Fixed, "hb at ssh://host-hill, connected")
     );
     let r = peer_with(&fake, &target(None), false).await;
     assert_eq!(r.state, StepState::Ok);
@@ -277,7 +277,7 @@ async fn peer_reports_an_attempt_still_running_when_the_wait_ran_out() {
     let fake = Fake { local_connects: false, local_waits_out: true, ..Fake::default() };
     let r = peer_with(&fake, &target(None), true).await;
     assert_eq!(r.state, StepState::Fail);
-    assert_eq!(r.detail, "hb at ssh://huge-blue is still in its handshake after 30s");
+    assert_eq!(r.detail, "hb at ssh://host-hill is still in its handshake after 30s");
 }
 
 /// A peer that stopped before its attempt settled is not "still connecting after 0s".
@@ -286,7 +286,7 @@ async fn peer_reports_a_peer_that_stopped_before_it_connected() {
     let fake = Fake { local_connects: false, local_stops: true, ..Fake::default() };
     let r = peer_with(&fake, &target(None), true).await;
     assert_eq!(r.state, StepState::Fail);
-    assert_eq!(r.detail, "hb at ssh://huge-blue stopped before it connected");
+    assert_eq!(r.detail, "hb at ssh://host-hill stopped before it connected");
 }
 
 #[tokio::test]
@@ -299,7 +299,7 @@ async fn peer_reports_a_peer_that_does_not_connect() {
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue", "connected": false}));
+        .push(json!({"name": "hb", "url": "ssh://host-hill", "connected": false}));
     assert_eq!(peer_with(&fake, &target(None), false).await.state, StepState::Fail);
     assert!(!fake.mutated_here());
     assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Fixed);
@@ -322,7 +322,7 @@ async fn peer_never_overwrites_a_name_taken_by_another_url() {
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue:47811", "connected": true}));
+        .push(json!({"name": "hb", "url": "ssh://host-hill:47811", "connected": true}));
     assert_eq!(peer_with(&fake, &target(None), false).await.state, StepState::Ok);
 }
 
@@ -331,14 +331,14 @@ async fn peer_back_adds_this_machine_only_with_fix() {
     let fake = Fake::default();
     let r = peer_back_with(&fake, &target(None), false).await;
     assert_eq!(r.state, StepState::Fail, "{}", r.detail);
-    assert_eq!(r.detail, "huge-blue does not list this machine");
+    assert_eq!(r.detail, "host-hill does not list this machine");
     assert!(!fake.mutated_there() && !fake.mutated_here());
 
     let r = peer_back_with(&fake, &target(None), true).await;
     assert_eq!(r.state, StepState::Fixed, "{}", r.detail);
     assert_eq!(
         r.detail,
-        "huge-blue lists this machine as cosmic at ssh://leo@cosmic-gray.tail9.ts.net, connected"
+        "host-hill lists this machine as cosmic at ssh://leo@host-carbon.tail9.ts.net, connected"
     );
     // Now listed: a check passes and adds nothing more.
     fake.scripts.borrow_mut().clear();
@@ -415,7 +415,7 @@ async fn identity_passes_a_connected_peer_by_name() {
     assert_eq!(identity_with(&fake, &target(None)).await.state, StepState::Fail);
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue", "connected": true}));
+        .push(json!({"name": "hb", "url": "ssh://host-hill", "connected": true}));
     let r = identity_with(&fake, &target(None)).await;
     assert_eq!((r.state, r.detail.as_str()), (StepState::Ok, "name hb (app sets icon)"));
     assert!(!fake.mutated_here());
@@ -427,12 +427,12 @@ async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_it
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue:47900", "connected": true, "githubBroker": true}));
+        .push(json!({"name": "hb", "url": "ssh://host-hill:47900", "connected": true, "githubBroker": true}));
     let t = PeerTarget { port: 47900, ..target(None) };
     let r = peer_with(&fake, &t, true).await;
     assert_eq!(
         (r.state, r.detail.as_str()),
-        (StepState::Ok, "hb at ssh://huge-blue:47900, connected")
+        (StepState::Ok, "hb at ssh://host-hill:47900, connected")
     );
     assert_eq!(identity_with(&fake, &t).await.state, StepState::Ok);
     assert!(!fake.mutated_here());
@@ -444,9 +444,9 @@ async fn a_peer_on_another_port_passes_peer_and_identity_and_fix_adds_it_with_it
     let r = peer_with(&fake, &t, true).await;
     assert_eq!(
         (r.state, r.detail.as_str()),
-        (StepState::Fixed, "hb at ssh://huge-blue:47900, connected")
+        (StepState::Fixed, "hb at ssh://host-hill:47900, connected")
     );
-    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://huge-blue:47900");
+    assert_eq!(fake.peers.borrow()[0]["url"], "ssh://host-hill:47900");
     assert_eq!(peer_with(&fake, &t, false).await.state, StepState::Ok);
     assert_eq!(identity_with(&fake, &t).await.state, StepState::Ok);
 }
@@ -462,7 +462,7 @@ async fn add_machine_lends_github_and_turns_it_on_for_an_older_peer() {
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://Huge-Blue", "connected": true}));
+        .push(json!({"name": "hb", "url": "ssh://Host-Hill", "connected": true}));
     // A check without fix changes nothing.
     assert_eq!(peer_step(&fake, &target(None), false, true).await.state, StepState::Ok);
     assert!(!fake.mutated_here());
@@ -470,7 +470,7 @@ async fn add_machine_lends_github_and_turns_it_on_for_an_older_peer() {
     let peers = fake.peers.borrow();
     assert_eq!(
         (peers.len(), &peers[0]["url"], &peers[0]["githubBroker"]),
-        (1, &json!("ssh://Huge-Blue"), &json!(true))
+        (1, &json!("ssh://Host-Hill"), &json!(true))
     );
 }
 
@@ -485,7 +485,7 @@ async fn doctor_never_lends_github() {
     let fake = Fake::default();
     fake.peers
         .borrow_mut()
-        .push(json!({"name": "hb", "url": "ssh://huge-blue", "connected": true}));
+        .push(json!({"name": "hb", "url": "ssh://host-hill", "connected": true}));
     assert_eq!(peer_with(&fake, &target(None), true).await.state, StepState::Ok);
     assert!(!fake.mutated_here());
 }

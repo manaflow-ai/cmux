@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. A running turn whose model went quiet for good.
 //!
-//! On huge-blue (2026-10-25) 72 Codex chats read `running` for a day: a broadcast woke old
+//! On host-hill (2026-10-25) 72 Codex chats read `running` for a day: a broadcast woke old
 //! reviewers while the machine was out of processes and its network timed out, each Codex
 //! sent its model request and never heard back, and its app-server lived on with the turn
 //! open. Nothing ended those turns: the agent never answered, Stop could not end a turn an

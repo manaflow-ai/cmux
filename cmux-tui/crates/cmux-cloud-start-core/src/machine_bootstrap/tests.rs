@@ -223,7 +223,7 @@ fn the_runner_retries_the_repo_step_only_after_needing_github() {
 fn a_start_uploads_into_its_own_folder_then_starts() {
     let request = StartRequest {
         kind: Kind::Lane,
-        name: Some("lane-vm-1".into()),
+        name: Some("work-vm-1".into()),
         repo: Some(repo()),
         start_id: "1234abcd-ef00-0000-0000-000000000000".into(),
     };
@@ -256,7 +256,7 @@ fn a_start_uploads_into_its_own_folder_then_starts() {
         Step::Write { payload: Some(Payload::Script), text: None, .. }
     ));
     assert!(matches!(&plan.steps[2], Step::Write { text: Some(env), .. }
-        if env == "export CMUX_MACHINE_NAME='lane-vm-1'\nexport LANE_VM_NAME='lane-vm-1'\n"));
+        if env == "export CMUX_MACHINE_NAME='work-vm-1'\nexport LANE_VM_NAME='work-vm-1'\n"));
     assert!(matches!(&plan.steps[4], Step::Write { text: Some(r), .. } if *r == repo().record()));
     assert!(matches!(&plan.steps[5], Step::Write { text: Some(r), .. } if *r == repo().step()));
     assert_eq!(

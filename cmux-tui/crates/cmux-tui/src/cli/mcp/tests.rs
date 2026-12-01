@@ -515,7 +515,7 @@ impl Backend for Fake {
                 "from": "acp:opus",
                 "to": "acp:qwen",
                 "target": "auto",
-                "host": "cmux16",
+                "host": "mac-16",
                 "stopCondition": "Report findings",
                 "status": "running",
                 "sessionId": "session_qwen_1"

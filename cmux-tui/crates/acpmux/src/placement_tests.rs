@@ -318,7 +318,7 @@ fn a_held_host_is_never_a_placement_candidate() {
 }
 
 /// A lane host the registry drains (`lanes.accept_new` false, leo-workspace lane-place's drain
-/// flag) takes no new work here either. 2026-11-17: gcp-agent-lane-5 was drained for a
+/// flag) takes no new work here either. 2026-11-17: box-agent-lane-5 was drained for a
 /// black-start drill, lane-place stopped placing there, and about 20 lanes still landed on it
 /// through `--machine auto`, because this pick read `hold` but never `accept_new`.
 #[test]

@@ -380,7 +380,7 @@ fn trim(n: f64) -> String {
     if n.fract() == 0.0 { format!("{n:.0}") } else { format!("{n:.1}") }
 }
 
-/// This machine's short name (`cosmic-gray` for `cosmic-gray.local`), the key
+/// This machine's short name (`host-carbon` for `host-carbon.local`), the key
 /// of its `hosts` entry.
 pub fn host_name() -> String {
     #[cfg(unix)]

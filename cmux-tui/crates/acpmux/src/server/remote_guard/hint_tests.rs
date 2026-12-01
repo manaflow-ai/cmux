@@ -78,8 +78,8 @@ fn each_refusal_suggests_a_start_the_peer_takes() {
 fn a_start_on_the_host_goes_through_ssh_only_for_an_ssh_peer() {
     let inner = "mkdir -p /x && acpmux new -d";
     assert_eq!(
-        on_host(Some("leo@huge-blue"), inner),
-        "ssh -- leo@huge-blue 'mkdir -p /x && acpmux new -d'"
+        on_host(Some("leo@host-hill"), inner),
+        "ssh -- leo@host-hill 'mkdir -p /x && acpmux new -d'"
     );
     assert_eq!(on_host(None, inner), inner);
 }
@@ -309,28 +309,28 @@ fn an_older_peer_refusing_a_start_with_no_folder_names_the_update() {
             "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder",
         )
     };
-    let argv = json!(["new", "--host", "gcp-codex-lane-1", "-m", "claude", "hi"]);
+    let argv = json!(["new", "--host", "box-codex-lane-1", "-m", "claude", "hi"]);
     let params = json!({"_meta": {"acpmux": {"harness": "claude", "argv": argv}}});
     let old = Some("972843ddd 2026-10-22");
     let e =
-        update_first(&refused(), "gcp-codex-lane-1", old, true, &params).expect("an update hint");
+        update_first(&refused(), "box-codex-lane-1", old, true, &params).expect("an update hint");
     let data = e.data.clone().unwrap();
     assert_eq!(data["reason"], "peer_version_skew");
     assert_eq!(data["refused"], CWD_OUTSIDE_ROOTS);
-    assert_eq!(data["try"], "acpmux machine update gcp-codex-lane-1 --if-idle");
-    assert_eq!(data["then"], "acpmux new --machine=gcp-codex-lane-1 -m claude hi");
+    assert_eq!(data["try"], "acpmux machine update box-codex-lane-1 --if-idle");
+    assert_eq!(data["then"], "acpmux new --machine=box-codex-lane-1 -m claude hi");
     assert!(e.message.contains("972843ddd"), "{}", e.message);
-    let update = "`acpmux machine update gcp-codex-lane-1 --if-idle`";
+    let update = "`acpmux machine update box-codex-lane-1 --if-idle`";
     assert!(e.message.contains(update), "{}", e.message);
     // A folder named, a peer that says how it served us, or one of this build: as before.
     let named = json!({"cwd": "/tmp/x", "_meta": {"acpmux": {"argv": argv}}});
-    assert!(update_first(&refused(), "gcp-codex-lane-1", old, true, &named).is_none());
+    assert!(update_first(&refused(), "box-codex-lane-1", old, true, &named).is_none());
     let told = refused().with_data(json!({"reason": CWD_OUTSIDE_ROOTS, "servedAs": "remote"}));
-    assert!(update_first(&told, "gcp-codex-lane-1", old, true, &params).is_none());
+    assert!(update_first(&told, "box-codex-lane-1", old, true, &params).is_none());
     let same = Some(crate::hub::build());
-    assert!(update_first(&refused(), "gcp-codex-lane-1", same, true, &params).is_none());
+    assert!(update_first(&refused(), "box-codex-lane-1", same, true, &params).is_none());
     // A peer that serves this daemon as Web refuses no folder on any build: no update hint.
-    assert!(update_first(&refused(), "gcp-codex-lane-1", old, false, &params).is_none());
+    assert!(update_first(&refused(), "box-codex-lane-1", old, false, &params).is_none());
 }
 
 /// A start this daemon forwards for a Web client keeps Web rules on the peer after any

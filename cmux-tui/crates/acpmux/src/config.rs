@@ -119,7 +119,7 @@ pub fn default_home_in(account_home: &Path) -> PathBuf {
 /// - A missing home is created only when it is the default one or this build's own
 ///   ([`set_home_override`]). Any other missing `ACPMUX_HOME` is most likely a test's removed
 ///   temporary folder: recreating it started a second daemon beside one still running on the
-///   deleted files (cosmic-gray, 2026-10-29).
+///   deleted files (host-carbon, 2026-10-29).
 /// - `ACPMUX_SOCKET` pairs only with an explicit `ACPMUX_HOME`, as in the app
 ///   (`AcpmuxEnvironment.swift`). Without one, a socket that is not the home's own names
 ///   another home's daemon: a start here would take this home's lock for that socket, and the

@@ -48,7 +48,7 @@ fn the_next_hop_gets_the_scope_and_no_machine() {
 #[test]
 fn the_minting_cli_replies_to_the_asking_machine_and_stores_nothing_of_its_own() {
     let parsed = parse(&ask(json!({"ttl": "12h", "expire_objects_days": 1}))).unwrap();
-    let argv = parsed.argv("gcp-agent-lane-2");
+    let argv = parsed.argv("box-agent-lane-2");
     assert_eq!(
         argv,
         [
@@ -64,7 +64,7 @@ fn the_minting_cli_replies_to_the_asking_machine_and_stores_nothing_of_its_own()
             "--expire-objects-days",
             "1",
             "--reply-to-machine",
-            "gcp-agent-lane-2"
+            "box-agent-lane-2"
         ]
     );
     assert!(!argv.iter().any(|w| w == "--store"));

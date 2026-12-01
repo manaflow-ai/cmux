@@ -4,10 +4,10 @@ use crate::tailnet::parse_status;
 const STATUS: &str = r#"{
       "BackendState": "Running",
       "User": {"1": {"ID": 1, "LoginName": "leo@example.com"}, "2": {"ID": 2, "LoginName": "sam@example.com"}},
-      "Self": {"HostName": "cosmic", "DNSName": "cosmic-gray.tail9.ts.net.", "OS": "macOS",
+      "Self": {"HostName": "cosmic", "DNSName": "host-carbon.tail9.ts.net.", "OS": "macOS",
                "TailscaleIPs": ["100.64.0.1"], "Online": true, "UserID": 1},
       "Peer": {
-        "nodekey:a": {"HostName": "huge-blue", "DNSName": "huge-blue.tail9.ts.net.", "OS": "macOS",
+        "nodekey:a": {"HostName": "host-hill", "DNSName": "host-hill.tail9.ts.net.", "OS": "macOS",
                       "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"], "Online": true, "UserID": 1},
         "nodekey:b": {"HostName": "box", "DNSName": "", "OS": "linux",
                       "TailscaleIPs": ["fd7a:115c:a1e0::3", "100.64.0.3"], "Online": true, "UserID": 1},
@@ -21,7 +21,7 @@ const STATUS: &str = r#"{
 const OTHERS: &str = r#"{
       "BackendState": "Running",
       "User": {"1": {"ID": 1, "LoginName": "leo@example.com"}, "2": {"ID": 2, "LoginName": "sam@example.com"}},
-      "Self": {"HostName": "cosmic", "DNSName": "cosmic-gray.tail9.ts.net.", "OS": "macOS",
+      "Self": {"HostName": "cosmic", "DNSName": "host-carbon.tail9.ts.net.", "OS": "macOS",
                "TailscaleIPs": ["100.64.0.1"], "Online": true, "UserID": 1},
       "Peer": {
         "nodekey:t": {"HostName": "ci", "DNSName": "ci.tail9.ts.net.", "OS": "linux", "Tags": ["tag:ci"],
@@ -42,9 +42,9 @@ fn tailscale_status_becomes_candidates() {
     let list = candidates(&status(), &[]);
     let names: Vec<&str> = list.iter().map(|c| c.name.as_str()).collect();
     // Sorted by MagicDNS name; a node without one is named by its host name.
-    assert_eq!(names, ["box", "huge-blue", "phone"]);
+    assert_eq!(names, ["box", "host-hill", "phone"]);
     assert_eq!(list[0].ip.as_deref(), Some("100.64.0.3"), "IPv4 first");
-    assert_eq!(list[1].dns_name, "huge-blue.tail9.ts.net");
+    assert_eq!(list[1].dns_name, "host-hill.tail9.ts.net");
     assert_eq!(list[1].os, "macOS");
     assert!(!list[2].online);
     assert!(list.iter().all(|c| !c.already_peer && c.ssh_ok.is_none()));
@@ -56,7 +56,7 @@ fn tailscale_status_becomes_candidates() {
 #[test]
 fn already_peer_matches_any_name_or_address_in_a_peer_url() {
     let peers = [
-        json!({"name": "hb", "url": "ssh://leo@HUGE-BLUE.tail9.ts.net"}),
+        json!({"name": "hb", "url": "ssh://leo@HOST-HILL.tail9.ts.net"}),
         json!({"name": "b", "url": "ssh://100.64.0.3:47812"}),
         json!({"name": "sandbox", "url": "ws://10.0.0.9:47811"}),
     ];
@@ -74,8 +74,8 @@ fn already_peer_matches_any_name_or_address_in_a_peer_url() {
     let list = candidates(
         &status(),
         &[
-            json!({"name": "web", "url": "ws://huge-blue.tail9.ts.net:47811?token=secret"}),
-            json!({"name": "bad", "url": "ssh://huge-blue.tail9.ts.net:47812?token=secret"}),
+            json!({"name": "web", "url": "ws://host-hill.tail9.ts.net:47811?token=secret"}),
+            json!({"name": "bad", "url": "ssh://host-hill.tail9.ts.net:47812?token=secret"}),
         ],
     );
     assert!(!list[1].already_peer && list[1].peer_url.is_none());
@@ -98,17 +98,17 @@ fn probe_runs_for_online_machines_only() {
     let seen = std::sync::Mutex::new(Vec::new());
     probe_all(&mut list, &|argv: &[String]| {
         seen.lock().unwrap().push(argv.to_vec());
-        Ran { ok: argv.iter().any(|a| a == "huge-blue.tail9.ts.net"), ..Ran::default() }
+        Ran { ok: argv.iter().any(|a| a == "host-hill.tail9.ts.net"), ..Ran::default() }
     });
     let mut seen = seen.into_inner().unwrap();
     seen.sort();
     assert_eq!(
         seen,
-        [probe_argv("100.64.0.3").unwrap(), probe_argv("huge-blue.tail9.ts.net").unwrap()]
+        [probe_argv("100.64.0.3").unwrap(), probe_argv("host-hill.tail9.ts.net").unwrap()]
     );
     assert_eq!(list.iter().map(|c| c.ssh_ok).collect::<Vec<_>>(), [Some(false), Some(true), None]);
     assert_eq!(
-        probe_argv("huge-blue").unwrap(),
+        probe_argv("host-hill").unwrap(),
         [
             "-o",
             "BatchMode=yes",
@@ -121,7 +121,7 @@ fn probe_runs_for_online_machines_only() {
             "-o",
             "LogLevel=ERROR",
             "--",
-            "huge-blue",
+            "host-hill",
             "true"
         ]
     );

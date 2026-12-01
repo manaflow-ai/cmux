@@ -53,7 +53,7 @@ fn beat_of_reads_only_the_named_pid_and_its_phase() {
 /// The beat rewrites its one file in place: no temporary file and no rename, so the home's folder
 /// keeps its entries. On macOS the home watch wakes on any entry change of the socket's folder
 /// (`home_watch.rs`), and a rename each 2 s woke it and its check about once a second at idle
-/// (cmux20-bench, 2026-11-28: an idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget).
+/// (mac-20-bench, 2026-11-28: an idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget).
 #[cfg(unix)]
 #[test]
 fn a_beat_rewrites_its_file_in_place_and_reads_back() {
@@ -76,7 +76,7 @@ fn a_beat_rewrites_its_file_in_place_and_reads_back() {
 
 /// The serving beat is written as the accept loop accepts, at most each [`BEAT_EVERY`]: no timer
 /// on an idle daemon (its 2 s beat timer and the home watch's wake for each write were about 1.5
-/// wakeups a second, cmux20-bench 2026-11-28), and a waiter's dials (one per probe) keep it fresh.
+/// wakeups a second, mac-20-bench 2026-11-28), and a waiter's dials (one per probe) keep it fresh.
 #[test]
 fn an_accept_beats_at_most_every_beat_every() {
     let t0 = std::time::Instant::now();

@@ -1,7 +1,7 @@
 use super::*;
 use std::path::Path;
 
-// `launchctl print gui/501/com.cmux.acpmux.daemon.93dddea71c4f4569` on cosmic-gray, 2026-11-30,
+// `launchctl print gui/501/com.cmux.acpmux.daemon.93dddea71c4f4569` on host-carbon, 2026-11-30,
 // cut to the lines read: the job's own fields one tab deep, a nested block two.
 const PRINT: &str = "gui/501/com.cmux.acpmux.daemon.93dddea71c4f4569 = {
 \tactive count = 1

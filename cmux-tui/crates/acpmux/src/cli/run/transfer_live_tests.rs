@@ -18,10 +18,10 @@ fn progress_reads_as_a_line() {
     let r = json!({"phase": "pre-copy", "round": 1, "totalBytes": 6_800_000_000u64,
                    "doneBytes": 120_300_000u64, "wireBytes": 12_100_000u64,
                    "bytesPerSec": 1_000_000u64, "etaSecs": 6720u64,
-                   "target": "lane-vm-7"});
+                   "target": "work-vm-7"});
     assert_eq!(
         progress_text(&r),
-        "pre-copy round 1 to lane-vm-7: 120.3 MB of 6.80 GB (wire 12.1 MB, 1.0 MB/s), \
+        "pre-copy round 1 to work-vm-7: 120.3 MB of 6.80 GB (wire 12.1 MB, 1.0 MB/s), \
              about 1h 52m left"
     );
     assert_eq!(move_progress_line(&json!({"moveProgress": null})), None);
@@ -34,9 +34,9 @@ fn progress_reads_as_a_line() {
 fn a_learned_level_reads_on_the_move_line() {
     let r = json!({"phase": "pre-copy", "round": 1, "totalBytes": 40_000_000u64,
                    "doneBytes": 4_000_000u64, "wireBytes": 400_000u64, "zstdLevel": 12u64,
-                   "zstdLearned": 12u64, "linkClass": "ssh:lane-vm-7"});
+                   "zstdLearned": 12u64, "linkClass": "ssh:work-vm-7"});
     let line = progress_text(&r);
-    assert!(line.contains("zstd 12 (learned 12 on ssh:lane-vm-7)"), "{line}");
+    assert!(line.contains("zstd 12 (learned 12 on ssh:work-vm-7)"), "{line}");
     let fresh = json!({"phase": "pre-copy", "round": 1, "zstdLevel": 3u64});
     assert!(!progress_text(&fresh).contains("learned"));
 }
@@ -45,8 +45,8 @@ fn a_learned_level_reads_on_the_move_line() {
 fn each_link_class_keeps_what_it_learned_and_a_new_one_takes_its_kinds_latest() {
     use cmux_bytes::serial::Learned;
     use move_levels::{class_of, kept_in, recall_in};
-    let ssh = Reach::Ssh { host: "lane-vm-7".into(), socket: "/s".into() };
-    assert_eq!(class_of(Some(&ssh)), ("ssh:lane-vm-7".to_owned(), "ssh"));
+    let ssh = Reach::Ssh { host: "work-vm-7".into(), socket: "/s".into() };
+    assert_eq!(class_of(Some(&ssh)), ("ssh:work-vm-7".to_owned(), "ssh"));
     let local = Reach::Socket { path: "/tmp/x.sock".into() };
     assert_eq!(class_of(Some(&local)), ("local".to_owned(), "local"));
     assert_eq!(class_of(None).1, "local");

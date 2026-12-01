@@ -48,7 +48,7 @@ fn a_bad_notice_field_refuses_the_prompt_naming_the_field() {
         (with("sender", json!("a\nb")), "sender"),
         (with("sender", json!("s".repeat(65))), "sender"),
         (with("sender", json!("x\u{202E}y")), "sender"),
-        (with("host", json!("cosmic gray")), "host"),
+        (with("host", json!("host carbon")), "host"),
         (with("host", json!("h".repeat(65))), "host"),
         (without("severity"), "severity"),
         (with("severity", json!("critical")), "severity"),

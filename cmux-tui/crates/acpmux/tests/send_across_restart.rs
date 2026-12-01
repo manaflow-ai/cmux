@@ -1,6 +1,6 @@
 //! A send made while one daemon hands over to the next waits for the next one and is delivered.
 //!
-//! On 2026-10-21/22 cosmic-gray's daemon logged "shutting down" four times (22:52, 00:55, 03:00,
+//! On 2026-10-21/22 host-carbon's daemon logged "shutting down" four times (22:52, 00:55, 03:00,
 //! 04:10 UTC): the cmux app stopping it (`_acpmux/shutdown`) so its bundled build takes over. The
 //! old daemon removes its socket at once but keeps `daemon.lock` until its agents settle, 4-13 s
 //! there. A send in that window started a daemon that found the lock taken ("another acpmux

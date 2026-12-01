@@ -5,7 +5,7 @@
 //! `cmux-app-*`) and of the app's Chief session (`cmux-chief-*`) detached,
 //! so that terminals outlive the app (pty-holder.md D1). With nothing to keep, that owner ran until reboot: after a quit, a
 //! crash or a deleted bundle, for every build and tag a person ran (STATUS
-//! 1370: 105 such processes on 8 fleet hosts; STATUS 8519: the cmux20
+//! 1370: 105 such processes on 8 fleet hosts; STATUS 8519: the mac-20
 //! nightly's owner after its app quit). Its state is durable, so a stop
 //! loses nothing: the next `ensure` (the app's launch, an interactive `cmux`)
 //! starts an owner that restores the session.

@@ -174,7 +174,7 @@ async fn the_queue_gauge_counts_the_bytes_a_slow_reader_has_not_read() {
     assert_eq!(after.lines, 2);
 }
 
-/// huge-blue, 2026-11-20: every connection under its own bound, 16.5 GB together. Past the
+/// host-hill, 2026-11-20: every connection under its own bound, 16.5 GB together. Past the
 /// daemon-wide bound, a reader over its fair share is disconnected; a small one is still served.
 #[tokio::test]
 async fn past_the_daemon_wide_bound_a_reader_over_its_fair_share_is_disconnected() {
@@ -247,7 +247,7 @@ async fn past_the_total_bound_a_stalled_reader_keeps_only_the_stalled_share() {
     assert!(TOTAL_OVERRUNS.load(Ordering::Relaxed) > cuts);
 }
 
-/// cosmic-gray, 2026-11-21 (ask-0e0d5a479b): past the daemon-wide bound, the cut fell on the app's
+/// host-carbon, 2026-11-21 (ask-0e0d5a479b): past the daemon-wide bound, the cut fell on the app's
 /// coordinator chats while they read a huge replay, and each cut cost a whole re-attach. A reader
 /// that is taking lines keeps its connection up to its own bound; one that took nothing for the
 /// stall bound is still disconnected.
@@ -377,7 +377,7 @@ async fn a_stalled_reader_over_its_share_ends_with_no_next_line() {
     assert!(pool.load(Ordering::Relaxed) < 2 * FAIR, "the stalled reader's bytes left the total");
 }
 
-/// Leo's iPhone, cosmic-gray 2026-11-30 19:40Z and 19:53Z ("ios not connceting right now"): its
+/// Leo's iPhone, host-carbon 2026-11-30 19:40Z and 19:53Z ("ios not connceting right now"): its
 /// first load of the chat list over a relay held 18 MB, then 4 MB, took nothing for the stall
 /// bound, and was cut both times. A reader over the network is slow, not stuck: past its fair
 /// share and the stall bound, and past the total bound too, it is kept, up to its own bound.
@@ -425,7 +425,7 @@ fn row_of(n: usize, pad: usize) -> String {
     line
 }
 
-/// cosmic-gray, 2026-11-22 22:05-22:11Z: the app's watchers (`cmux-tui-agent-chat-notices`,
+/// host-carbon, 2026-11-22 22:05-22:11Z: the app's watchers (`cmux-tui-agent-chat-notices`,
 /// `cmux-next-turn-states`) held 64 MiB of rows of up to 82 KB each and were cut ten times while
 /// Leo's chat pane showed "reconnecting". A reader that reads the list is spared its list notices
 /// instead: every other line comes in order, then one `_acpmux/lagged` that says to read the list

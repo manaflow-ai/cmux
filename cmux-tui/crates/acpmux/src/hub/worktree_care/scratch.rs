@@ -118,7 +118,7 @@ fn claude_scratchpad_parts(rel: &Path, uid: u32) -> Option<[String; 3]> {
 /// `revive_peer_scratch_in`, same rules): `Ok(true)` when it made it, `Ok(false)` when `cwd` is
 /// not one or is there. It is an empty per-session scratch folder under the temp dir, which a
 /// temp cleaner (macOS's, a reboot) empties; the agent's own history for that path resumes there.
-/// 2026-11-28, cosmic-gray: the coordinator chat's folder was such a scratchpad, gone, so every
+/// 2026-11-28, host-carbon: the coordinator chat's folder was such a scratchpad, gone, so every
 /// deadline wake was refused `session.folder_missing` and its held messages sat 23 h overdue until
 /// they expired unread.
 #[cfg(unix)]
@@ -230,7 +230,7 @@ mod tests {
         // There now: nothing to do.
         assert!(!revive_peer_scratch_in(&cwd, &t, uid).unwrap());
         // A second chat under the same remade root.
-        let other = cwd.parent().unwrap().join("cmux24-runner-heal");
+        let other = cwd.parent().unwrap().join("mac-24-runner-heal");
         assert!(revive_peer_scratch_in(&other, &t, uid).unwrap());
         std::fs::remove_dir_all(&t).unwrap();
     }

@@ -307,7 +307,7 @@ fn method_not_found(e: &anyhow::Error) -> bool {
 
 /// `--no-wait` to a daemon from before the outbox (`_acpmux/send_queue`, #23880): send the prompt
 /// straight to the session and return once the daemon recorded it, as `--no-wait` did then. A CLI
-/// updated ahead of the app's daemon (cosmic-gray, 2026-10-22) keeps working; the daemon gets the
+/// updated ahead of the app's daemon (host-carbon, 2026-10-22) keeps working; the daemon gets the
 /// outbox when it restarts on the new build.
 async fn queue_direct(
     client: &std::sync::Arc<crate::client::Client>,

@@ -529,7 +529,7 @@ fn removing_a_tree_refuses_a_file_and_removes_only_a_link() {
 /// the next daemon binds its own there. On macOS the held read opened the name for events only,
 /// which a socket refuses (`EOPNOTSUPP`): the old `share-host/device.sock` read as "nothing",
 /// stayed, the bind failed, and the app never reached the daemon's device (one Mac, two device
-/// rows). Leo: "i cant connect from air blue to cosmic gray even after turning on tons of shit".
+/// rows). Leo: "i cant connect from host ace to host carbon even after turning on tons of shit".
 #[cfg(unix)]
 #[cfg(acpmux_tests_rest)]
 #[test]

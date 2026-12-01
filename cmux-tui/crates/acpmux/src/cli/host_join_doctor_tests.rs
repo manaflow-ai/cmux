@@ -156,7 +156,7 @@ fn a_fresh_home_with_no_credential_fails_credential_with_the_machine_add_fix() {
     }
 }
 
-/// The user of the live report (cmux16, 2026-11-22): its personal team, as the hub derives it.
+/// The user of the live report (mac-16, 2026-11-22): its personal team, as the hub derives it.
 const USER: &str = "user_5921af13aa39138f191d";
 const PERSONAL: &str = "team_760c83ddd31c6360c927";
 
@@ -348,7 +348,7 @@ fn consent_is_informational_and_reports_grants() {
 #[test]
 fn the_output_parses_as_host_step_lines_then_a_report() {
     let checked = with_status(json!({"revoked": true}));
-    let (text, ok) = render("lane-vm-3", "this machine", &checked, Print::Lines);
+    let (text, ok) = render("work-vm-3", "this machine", &checked, Print::Lines);
     assert!(!ok);
     let lines: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(lines.len(), checked.len() + 1);
@@ -362,12 +362,12 @@ fn the_output_parses_as_host_step_lines_then_a_report() {
     }
     let report = &lines[checked.len()]["report"];
     assert_eq!(report["ok"], false);
-    assert_eq!(report["name"], "lane-vm-3");
+    assert_eq!(report["name"], "work-vm-3");
     assert_eq!(report["steps"].as_array().unwrap().len(), checked.len());
-    let (human, _) = render("lane-vm-3", "this machine", &checked, Print::Human);
+    let (human, _) = render("work-vm-3", "this machine", &checked, Print::Human);
     assert!(human.contains("fail   revoked    your team revoked this machine\n"), "{human}");
-    assert!(human.ends_with("lane-vm-3 (this machine): needs attention\n"), "{human}");
-    let (quiet, ok) = render("lane-vm-3", "this machine", &steps(&healthy(), NOW), Print::Quiet);
+    assert!(human.ends_with("work-vm-3 (this machine): needs attention\n"), "{human}");
+    let (quiet, ok) = render("work-vm-3", "this machine", &steps(&healthy(), NOW), Print::Quiet);
     assert!(quiet.is_empty());
     assert!(ok);
 }

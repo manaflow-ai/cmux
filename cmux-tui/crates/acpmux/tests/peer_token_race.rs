@@ -4,7 +4,7 @@
 //! one removes its token when it stops. A peer that reconnects inside that
 //! window reads no token, and the new daemon then accepts its connection as
 //! Web (`servedAs: remote`). That link held every prompt to the Web's rules
-//! until the next disconnect: a coordinator's `acpmux send air-blue/LANE`
+//! until the next disconnect: a coordinator's `acpmux send host-ace/LANE`
 //! to a Claude chat the Mac started was refused with "This chat runs with
 //! your Mac's Claude permissions" (2026-10-22). The peer reads again while
 //! the remote has no token, and a connection served as Web reconnects once

@@ -38,7 +38,7 @@ impl std::io::Write for Stuck {
 
 /// A failed refresh logs its error with the catalog unlocked: a log write that waits (stdout a
 /// full pipe) must not stop the requests that read the catalog in use (`current`), each on a
-/// tokio worker. aws-m4pro-5, 2026-11-10: a daemon whose log pipe nobody read answered no
+/// tokio worker. mac-m4pro-5, 2026-11-10: a daemon whose log pipe nobody read answered no
 /// `acpmux ls` for 2 h 41 min, its request waiting in `current` on this lock.
 #[test]
 fn a_stuck_log_write_does_not_hold_the_catalog() {

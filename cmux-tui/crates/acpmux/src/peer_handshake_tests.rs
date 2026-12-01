@@ -339,7 +339,7 @@ async fn a_request_of_a_gone_link_takes_no_page_of_the_watch_list() {
     fake.abort();
 }
 
-/// A peer from before #28182 (cosmic-gray's NIGHTLY on 2026-10-30): a list with no `limit` is
+/// A peer from before #28182 (host-carbon's NIGHTLY on 2026-10-30): a list with no `limit` is
 /// sent whole or refused as too large (`message.too_large`), with or without tools, and a list
 /// with `limit` is a keyset page of that many rows, newest first. Its first page request is
 /// paced once (`list.paced`). Each row is `bytes` long.

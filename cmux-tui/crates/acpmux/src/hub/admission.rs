@@ -1,5 +1,5 @@
 //! Admission of a new session: whether this host has room for one more
-//! (deputy-2, 2026-10-22). About 25 Codex reviewers started on huge-blue with
+//! (deputy-2, 2026-10-22). About 25 Codex reviewers started on host-hill with
 //! a raw `acpmux new` over reach went around lane-place's cap of 12, filled
 //! the disk and pushed the load to 50-80. Every new session goes through the
 //! daemon's create, so the daemon checks there, reading two files each time:
@@ -12,7 +12,7 @@
 //!   the cap and the host the placement engine would pick instead
 //!   (`placement.rs`, as `new --host auto` and lane-place weigh hosts). A cap
 //!   only warns: no launch is refused for load or a cap (Leo's rulebook; at
-//!   huge-blue's 12 the stall reconciler's PONG to claude-sr2 was refused,
+//!   host-hill's 12 the stall reconciler's PONG to claude-sr2 was refused,
 //!   2026-10-26). A create whose client asks (`_meta.acpmux.placeRedirect`) starts on
 //!   that peer instead (`admission_redirect.rs`), and here, warned, when it cannot.
 //!   Opt-in ([`saturated_hold_on`], off by default): past the cap with the host
@@ -22,7 +22,7 @@
 //!   else the first that exists of `~/.ssh/config.d/fleet-registry.json` (the
 //!   copy `reach --install` renders) and leo-workspace's own
 //!   `~/Projects/leo-workspace/machines/fleet-registry.json` (a fleet host
-//!   with a checkout and no rendered copy, like cmux16).
+//!   with a checkout and no rendered copy, like mac-16).
 //!
 //! This machine is `FLEET_ORIGIN` when set, else the registry machine whose
 //! name, `aliases` or origin `hostnames` match the host name, as `reach`

@@ -394,7 +394,7 @@ fn carried(pair: &Pair, delivery: &str, words: &str) -> Value {
 }
 
 /// Leo, 2026-11-22, on a lane's messages drawn in his chat as his own bubbles ("you · via CLI on
-/// cosmic-gray"): "these shouldn't have been shown like that." A send from an agent's shell that
+/// host-carbon"): "these shouldn't have been shown like that." A send from an agent's shell that
 /// proved no session to machine A is carried over ssh as a relayed message: B never records it
 /// as its owner's terminal send. The person's own send, carried the same way, stays the person's.
 #[test]

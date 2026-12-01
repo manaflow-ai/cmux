@@ -207,11 +207,11 @@ fn machines_reads_one_line_each_this_machine_first() {
 }
 
 /// A connected machine the pick passes over says so in `machines`, with why; one reached only
-/// through the hub says that too (2026-11-29: cmux23 read only `connected`).
+/// through the hub says that too (2026-11-29: mac-23 read only `connected`).
 #[test]
 fn machines_says_which_connected_machine_is_not_placeable() {
     let list = json!({"peers": [
-        {"name": "cmux23", "connected": true, "link": "connected", "via": "hub",
+        {"name": "mac-23", "connected": true, "link": "connected", "via": "hub",
          "pickPassesOver": "start refused: boom 60s ago; tried again in 9 min"},
         {"name": "lane-1", "connected": true, "link": "connected", "via": "hub"},
     ]});

@@ -7,7 +7,7 @@
 //! keepalive misses two 30 s periods. A dial in that window sent its OPEN and a PING on it, heard
 //! nothing for [`mux::ANSWER_SUSPECT`] (3 s), and only then opened a fresh circuit (0.4 to 2 s
 //! more): the NOW weft probe charged those dials 1.7 s at its kept p95 and the whole 5 s deadline
-//! at its tail (gcp-agent-lane-12, 2026-11-26 18:36Z to 18:44Z).
+//! at its tail (box-agent-lane-12, 2026-11-26 18:36Z to 18:44Z).
 //!
 //! The PING behind every OPEN is answered by the far machine's reader at once, whatever the
 //! service does with the OPEN, so a live circuit hears a record within one round trip. When

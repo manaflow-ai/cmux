@@ -19,12 +19,12 @@ fn no_options_is_the_default_create() {
 #[test]
 fn the_lane_options_parse_into_one_request() {
     let request = new_machine(
-        &args(json!({"name": "lane-vm-1", "size": "medium", "persistent": true,
+        &args(json!({"name": "work-vm-1", "size": "medium", "persistent": true,
                      "bootstrap": "lane", "bootstrapScript": "/tmp/lane-vm-bootstrap"})),
         HOME,
     )
     .unwrap();
-    assert_eq!(request.name.as_deref(), Some("lane-vm-1"));
+    assert_eq!(request.name.as_deref(), Some("work-vm-1"));
     assert_eq!(request.size.as_deref(), Some("medium"));
     assert_eq!(request.memory_mb, Some(8192), "medium is 4 vCPU / 8 GiB, the lane VM size");
     assert_eq!(request.cpu, Some(4), "the create sends the vCPUs too, not only the memory");
@@ -57,7 +57,7 @@ fn an_unknown_size_is_refused_with_the_choices() {
 fn a_lane_bootstrap_needs_its_script_and_a_name() {
     let refused = |value| new_machine(&args(value), HOME).unwrap_err().key;
     assert_eq!(
-        refused(json!({"bootstrap": "lane", "name": "lane-vm-1"})),
+        refused(json!({"bootstrap": "lane", "name": "work-vm-1"})),
         "bootstrapScriptRequired"
     );
     assert_eq!(refused(json!({"bootstrap": "lane", "bootstrapScript": "/tmp/x"})), "laneNeedsName");
@@ -99,8 +99,8 @@ fn a_name_is_a_plain_word_and_a_bare_flag_is_not_one() {
             "{bad}"
         );
     }
-    let named = new_machine(&args(json!({"name": " lane-vm-7\n"})), HOME).unwrap();
-    assert_eq!(named.name.as_deref(), Some("lane-vm-7"));
+    let named = new_machine(&args(json!({"name": " work-vm-7\n"})), HOME).unwrap();
+    assert_eq!(named.name.as_deref(), Some("work-vm-7"));
 }
 
 #[test]

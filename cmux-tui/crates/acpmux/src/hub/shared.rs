@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 /// [`super::SharedRow`], also held for the connections still owed it. The event ring and
 /// every connection's queue keep up to 8,192 events each (`Events::new`) whatever their size, and
 /// an encoding each event kept stayed until 8,192 later records pushed it out: a held row grew
-/// huge-blue's daemon about 1.1 GB an hour (cmuxterm-hq#14649), and the line and params, a copy of
+/// host-hill's daemon about 1.1 GB an hour (cmuxterm-hq#14649), and the line and params, a copy of
 /// the record's whole message each, kept every big tool output two more times while the fleet's
 /// daemons grew 520 to 900 MB an hour. The record itself is the one copy an event holds.
 /// `T` is a sized value whose heap the last strong share frees: a `Weak<str>` would keep a line's

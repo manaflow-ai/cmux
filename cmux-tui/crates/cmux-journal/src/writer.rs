@@ -48,7 +48,7 @@
 //! taken for `Config::kept_sync_quiet` after the last write. A burst of them (a person typing, a
 //! script renaming) writes each batch at once and syncs none until it pauses, and the next acked
 //! batch then syncs only its own records: before, it synced the whole burst in its turn (316
-//! records, 1.17 MB: 7.3 ms against 2.3 ms, probe job 01189fd6, aws-m4pro-8). The quiet time is
+//! records, 1.17 MB: 7.3 ms against 2.3 ms, probe job 01189fd6, mac-m4pro-8). The quiet time is
 //! longer than the gap between two typed keys: at 10 ms every key was a sync of its own.
 //!
 //! Group commit of acked batches: an acked batch that comes within `Config::ack_group_window` of

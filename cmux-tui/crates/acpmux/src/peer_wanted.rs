@@ -30,7 +30,7 @@ pub(super) use ssh_master::Tunnel;
 pub(super) const WANTED_FOR: Duration = Duration::from_secs(60);
 
 /// How long a restart (Close 1012) keeps it wanted: a loaded host's daemon can take a minute or
-/// more to listen again (huge-blue's updates, 2026-10-30).
+/// more to listen again (host-hill's updates, 2026-10-30).
 pub(super) const RESTART_WANTED_FOR: Duration = Duration::from_secs(180);
 
 /// How long into an outage a client's ask still shortens the reconnect wait

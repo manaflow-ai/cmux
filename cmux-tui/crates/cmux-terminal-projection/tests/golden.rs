@@ -348,7 +348,7 @@ fn rule(left: &str, right: &str, width: usize, color: &str) -> String {
 fn claude_code_screen(cols: usize) -> Vec<u8> {
     let c = "\x1b[38;5;174m";
     let mut s = String::new();
-    s += "leo@cosmic-gray ~/Projects/cmux % claude\r\n";
+    s += "leo@host-carbon ~/Projects/cmux % claude\r\n";
     s += &rule("╭", "╮", cols, c);
     s += "\r\n";
     s += &frame("│", " \x1b[38;5;174m✻\x1b[0m Welcome to \x1b[1mClaude Code\x1b[0m!", "│", cols, c);
@@ -493,7 +493,7 @@ fn left_and_right_aligned() {
     );
     let mut s = String::new();
     // zsh: left prompt, the right prompt by CUF, the cursor back after the left one.
-    s += "\x1b[32mleo@cosmic-gray\x1b[0m ~/Projects/cmux % \x1b[s\x1b[102G\x1b[33m[main ↑2] 09:12:44\x1b[0m\x1b[u";
+    s += "\x1b[32mleo@host-carbon\x1b[0m ~/Projects/cmux % \x1b[s\x1b[102G\x1b[33m[main ↑2] 09:12:44\x1b[0m\x1b[u";
     s += "ls\r\n";
     s += "AGENTS.md          Packages           cmux-next-ios      docs               scripts            workers\r\n";
     s += "CLAUDE.md          README.md          cmux-tui           schemas            vendor\r\n";
@@ -505,7 +505,7 @@ fn left_and_right_aligned() {
     let prose = "The quick brown fox jumps over the lazy dog while the terminal keeps its own width and the phone re-wraps lines at its";
     s += &prose.repeat(2)[..120];
     s += "\r\n";
-    s += "\x1b[32mleo@cosmic-gray\x1b[0m ~/Projects/cmux % \x1b[s\x1b[102G\x1b[33m[main ↑2] 09:12:51\x1b[0m\x1b[u";
+    s += "\x1b[32mleo@host-carbon\x1b[0m ~/Projects/cmux % \x1b[s\x1b[102G\x1b[33m[main ↑2] 09:12:51\x1b[0m\x1b[u";
     case.feed(s.as_bytes());
     case.snapshot("prompt, ls and aligned rows", 0);
     let phone = &case.phone.term;
@@ -538,12 +538,12 @@ fn left_and_right_aligned() {
         );
         let left = if t.starts_with("leo@") { t } else { &texts[i - 1] };
         assert!(
-            left.starts_with("leo@cosmic-gray ~/Projects/cmux % "),
+            left.starts_with("leo@host-carbon ~/Projects/cmux % "),
             "left part at column 0: {left:?}"
         );
     }
-    assert!(texts[prompt_rows[0] - 1].starts_with("leo@cosmic-gray ~/Projects/cmux % ls"));
-    assert!(texts[prompt_rows[1]].starts_with("leo@cosmic-gray ~/Projects/cmux %  [main"));
+    assert!(texts[prompt_rows[0] - 1].starts_with("leo@host-carbon ~/Projects/cmux % ls"));
+    assert!(texts[prompt_rows[1]].starts_with("leo@host-carbon ~/Projects/cmux %  [main"));
     let clock = texts
         .iter()
         .find(|t| t.contains("build finished"))
@@ -562,7 +562,7 @@ fn left_and_right_aligned() {
 
     // The cursor waits after the left prompt, as on the Mac.
     let (cx, _) = phone.cursor();
-    assert_eq!(cx, UnicodeWidthStr::width("leo@cosmic-gray ~/Projects/cmux % "));
+    assert_eq!(cx, UnicodeWidthStr::width("leo@host-carbon ~/Projects/cmux % "));
     case.finish();
 }
 

@@ -15,7 +15,7 @@
 //! with a token minted in process (`agent-token`, 0600). The directory is
 //! short because a Unix socket lives under it (optchat/tools.sock) and a
 //! socket path has at most 103 bytes; `<home>/chiefs/<id>` was 120 and more
-//! on a DEV build (2026-10-14, cmux-lawrence-2).
+//! on a DEV build (2026-10-14, host-teammate-2).
 //!
 //! One acpmux per Chief home (hq-6d 2026-10-14): every brain uses the Chief
 //! home's acpmux, `<home>/acpmux`, the default Chief's (one config, one

@@ -2,7 +2,7 @@
 //! segments and `session.json`, kept under `DIR/<chat id>/<pass>/` before the log is rewritten.
 //!
 //! An archive is a copy kept for a person, not state the daemon reads back, so the folders the
-//! person named may be any they chose (huge-blue's `~/archive` is group-writable). The path is
+//! person named may be any they chose (host-hill's `~/archive` is group-writable). The path is
 //! walked from `/` by handle, following only links no other account could have put there
 //! (`resolve`); the chat's and the pass's folders are made relative to their parent's handle and
 //! must be this user's and owner-only; and the copies go in by those handles, never over anything

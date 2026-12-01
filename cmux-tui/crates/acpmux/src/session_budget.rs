@@ -8,7 +8,7 @@
 //! (`session_scope.rs`, `systemd-run -p`) and every agent host and background task scope
 //! (`agent_host/scope.rs`, `StartTransientUnit` over `busctl`). Before this, a host or task scope
 //! got `TasksMax` alone, so a `cargo build` started with `bg_start` ran with no memory ceiling and
-//! full CPU weight (gcp-agent-lane-8, 2026-11-24: one task scope at 10.6 GB, `MemoryMax=infinity`).
+//! full CPU weight (box-agent-lane-8, 2026-11-24: one task scope at 10.6 GB, `MemoryMax=infinity`).
 //!
 //! Sizes, each from the profile's env, then the daemon config (`session.*`), then the daemon's
 //! env, then the default below; 0 turns one off:
@@ -528,7 +528,7 @@ pub(crate) fn daemon_budget() -> (Budget, Host) {
 /// The budget of an agent host or background task scope (`agent_host/scope.rs`): the daemon's,
 /// with no default `MemoryHigh` on a host without swap. There the kernel cannot push a scope's
 /// anonymous memory anywhere, so a scope over `MemoryHigh` is throttled without end and never
-/// reaches `MemoryMax` (gcp-agent-lane-8, 2026-11-24: a 6 GB hog under MemoryMax=2G and
+/// reaches `MemoryMax` (box-agent-lane-8, 2026-11-24: a 6 GB hog under MemoryMax=2G and
 /// MemoryHigh=1.8G sat at 1.79 GB under 96% memory pressure until it was ended; without the
 /// throttle it was OOM-killed at 2G in 0.7 s). A set `ACPMUX_SESSION_MEMORY_HIGH_MB` still wins.
 pub(crate) fn task_budget(class: TaskClass) -> (Budget, Host) {

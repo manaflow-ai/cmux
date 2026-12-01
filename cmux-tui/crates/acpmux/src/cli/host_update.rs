@@ -223,7 +223,7 @@ const APP_MANAGED: &str = "ACPMUX_APP_MANAGED=";
 /// acpmux's own `com.acpmux.daemon` is not. The app replaces that binary and
 /// restarts that daemon when it updates; `host update` would replace the
 /// app's link with a file and then find no job of its own to restart
-/// (cosmic-gray, 2026-10-31), so it changes nothing there.
+/// (host-carbon, 2026-10-31), so it changes nothing there.
 const APP_MANAGED_CHECK: &str = r#"acpmux_app=; acpmux_l=$(readlink "$HOME/.local/bin/acpmux" 2>/dev/null) && case "$acpmux_l" in *.app/*) acpmux_app="~/.local/bin/acpmux links into $acpmux_l";; esac
 if [ -z "$acpmux_app" ] && [ ! -e "$HOME/Library/LaunchAgents/com.acpmux.daemon.plist" ]; then for acpmux_f in "$HOME"/Library/LaunchAgents/com.cmux.acpmux.daemon.*.plist; do [ -e "$acpmux_f" ] && { acpmux_app="launchd runs the daemon as ${acpmux_f##*/}"; break; }; done; fi
 [ -z "$acpmux_app" ] || echo "ACPMUX_APP_MANAGED=$acpmux_app"
@@ -1079,7 +1079,7 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         return up.end(Outcome::Failed, &reason, why);
     }
     // The ssh link dropped under the restart (`Connection to UNKNOWN port 65535 timed out`: a
-    // keepalive timeout through a ProxyJump, huge-blue 2026-11-06), which says nothing about the
+    // keepalive timeout through a ProxyJump, host-hill 2026-11-06), which says nothing about the
     // new daemon. Ask again on a new connection: a daemon on the pushed build is updated, and a
     // host that still does not answer is unreachable, never rolled back blind.
     if restarted.link_lost {
@@ -1361,10 +1361,10 @@ fn cut(mut text: String, max: usize) -> String {
 /// `host ls --json` lists them), one ROW per peer:
 ///
 /// ```json
-/// {"peer": "huge-blue", "host": "huge-blue", "outcome": "updated", "ok": true,
+/// {"peer": "host-hill", "host": "host-hill", "outcome": "updated", "ok": true,
 ///  "build": "d5829ffea 2026-10-21", "target": "x86_64-unknown-linux-musl",
 ///  "version": "acpmux 1.0.0 (d5829ffea 2026-10-21)", "status": "{...}",
-///  "migratedFrom": "acpmux-agent-huge-blue.service"}
+///  "migratedFrom": "acpmux-agent-host-hill.service"}
 /// ```
 ///
 /// - `outcome`: `updated`, `current` (already that commit; or, reason

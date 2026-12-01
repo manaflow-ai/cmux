@@ -53,7 +53,7 @@ use crate::walk_counters::walk_counts_for_test;
 /// `sqlite_master`, `sidebar_sections`, `sidebar_items`). nextest runs one process for each test
 /// and does not see it.
 ///
-/// Seen on aws-m4pro-2, 2026-11-10: this test alone (with one other test in the process) counted
+/// Seen on mac-m4pro-2, 2026-11-10: this test alone (with one other test in the process) counted
 /// 198 SELECTs for a close of the last workspace at 60 and at 826; with the 282 tests of the
 /// `close` filter in one process each close of the session of 60 counted 202, and the tables whose
 /// reads differed were exactly those four (`meta` 43 against 41, `sqlite_master` 22 against 20,
@@ -70,7 +70,7 @@ const BACKGROUND_SELECTS: u64 = 16;
 /// state table that their decoration reads (7, `state/values.rs`) and 1 more that a close of the
 /// last workspace does not run. With statements for each later workspace a close runs 14 for each
 /// one (7 for the journal record and 7 for the public fold): 407 at 29 later workspaces, 11523 at
-/// 823 (aws-m4pro-2, 2026-11-10).
+/// 823 (mac-m4pro-2, 2026-11-10).
 const LATER_SELECTS: u64 = 8;
 
 /// State tables that a close reads for the workspaces after the closed one only to decorate their

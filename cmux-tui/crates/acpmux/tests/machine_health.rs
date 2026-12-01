@@ -59,12 +59,12 @@ fn rfc3339(secs: u64) -> String {
 async fn host_health_follows_the_file_fresh_stale_invalid_and_gone() {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let fresh = json!({"schema": 1, "checkedAt": rfc3339(now), "problems": [
-        {"check": "peer", "detail": "peer cosmic-gray: handshake not finished"}]});
+        {"check": "peer", "detail": "peer host-carbon: handshake not finished"}]});
     std::fs::write(HEALTH_FILE, fresh.to_string()).unwrap();
     let health = host_health().await;
     assert_eq!(
         health["problems"],
-        json!([{"check": "peer", "detail": "peer cosmic-gray: handshake not finished"}]),
+        json!([{"check": "peer", "detail": "peer host-carbon: handshake not finished"}]),
         "{health}"
     );
 

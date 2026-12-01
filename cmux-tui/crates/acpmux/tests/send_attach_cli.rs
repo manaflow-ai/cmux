@@ -1,7 +1,7 @@
 //! `acpmux send --attach FILE` from a terminal or an agent's shell, against a real daemon: the
 //! receiving lane's agent gets the image, the file is saved owner-only in the lane's uploads,
 //! `--no-wait` (the outbox) carries it too, and files of any size and number go by reference
-//! (`src/attach.rs`, claude-sr2's screenshots to big-red, 2026-10-25; Leo, 2026-10-26: "I ALREADY
+//! (`src/attach.rs`, claude-sr2's screenshots to host-bb, 2026-10-25; Leo, 2026-10-26: "I ALREADY
 //! SAID WE NEED ARBITARRILY LARGE FILES OF ANY TYPE").
 #![cfg(unix)]
 

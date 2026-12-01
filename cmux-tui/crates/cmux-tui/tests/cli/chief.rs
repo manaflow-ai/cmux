@@ -796,7 +796,7 @@ fn a_dead_end_runs_the_daemons_cli_only_when_every_check_passes() {
     );
 
     // A command this build does not know is a dead end too (live run on
-    // cmux-lawrence-2: an unknown-action hint used to end it first).
+    // host-teammate-2: an unknown-action hint used to end it first).
     let unknown_dir = dir.join("unknown");
     fs::create_dir_all(&unknown_dir).unwrap();
     let output = Command::new(&cli)
