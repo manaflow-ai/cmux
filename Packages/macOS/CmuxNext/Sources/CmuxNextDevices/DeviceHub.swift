@@ -25,7 +25,8 @@ public final class DeviceHub {
     public private(set) var connection: DeviceHubSocket.State = .disconnected
     public private(set) var me: HubMe?
     public private(set) var devices: [HubDevice] = [] {
-        didSet { if devices != oldValue { deviceNames = Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }); updateMacScreenDerived() } }
+        // A read that changed only `lastSeenAt` (most of them) changes nothing derived: no work on the main actor.
+        didSet { if !HubDevice.sameIgnoringLastSeen(devices, oldValue) { updateDerived() } }
     }
     /// Each device's name by id, kept with ``devices``: a tab title reads one name in O(1), never a scan of the
     /// device list per tab (hq#22524: `MacScreenPages.deviceName` hung the main thread titling every tab).
@@ -104,6 +105,10 @@ public final class DeviceHub {
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
     @ObservationIgnored private(set) var generation = 0
+    /// Bumped by each device list that lands: a prune for an older list is dropped (`generation`: start and stop).
+    @ObservationIgnored var listedRead = 0
+    /// Tests only: runs after a permission prune's walk, before its result is written (a read landing meanwhile).
+    @ObservationIgnored var afterPermissionWalk: (@MainActor () async -> Void)?
 
     public init(client: DeviceHubClient, socket: DeviceHubSocket? = nil, secrets: any RelaySecretStore, deviceName: String,
                 platform: DevicePlatform = .macos, machineKey: String? = nil, appId: String? = nil,
@@ -118,6 +123,8 @@ public final class DeviceHub {
         self.appId = appId
         self.renewIdentity = renewIdentity
         self.now = now
+        // An assignment in `init` runs no `didSet`: the derived state starts from the list as it is.
+        updateDerived()
     }
 
     /// The app's hub: its Secure Enclave identity under `<bundleIdentifier>.device-hub`
@@ -456,11 +463,12 @@ public final class DeviceHub {
             guard run == generation else { return }
             // An unchanged list writes nothing: each write wakes every observer of `devices`.
             if devices != value { devices = value }
+            listedRead += 1
             if !devicesListed { devicesListed = true }
             if devicesListError != nil { devicesListError = nil }
             let listsThis = value.contains { $0.id == identity.id }
             logger.info("device hub list read: \(value.count, privacy: .public) devices, this device listed: \(listsThis, privacy: .public)")
-            await forgetPermissions(notListedIn: value.map(\.id), run: run)
+            await forgetPermissions(notListedIn: value.map(\.id), run: run, read: listedRead)
         } catch {
             guard run == generation else { return }
             fail(error)
