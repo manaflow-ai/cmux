@@ -13,8 +13,8 @@ import Testing
 @Suite("Settings file integer range")
 struct SettingsFileIntegerRangeTests {
     /// `1e19` and `1e100` saturated to `Int.max`, which passed the `> 0` check;
-    /// the last literal is `2^64 + 9000`, which wrapped to a plausible `9000`.
-    @Test(arguments: ["1e19", "1e100", "18446744073709560616"])
+    /// `2^64 + 9000` wrapped to a plausible `9000`. A fraction is not a port.
+    @Test(arguments: ["1e19", "1e100", "18446744073709560616", "32100.5"])
     func oversizedPortBaseKeepsThePreference(literal: String) throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
@@ -28,7 +28,7 @@ struct SettingsFileIntegerRangeTests {
     }
 
     /// The second literal is `2^64 + 10`, which wrapped to `10`.
-    @Test(arguments: ["1e19", "18446744073709551626"])
+    @Test(arguments: ["1e19", "18446744073709551626", "42.5"])
     func oversizedPortRangeKeepsThePreference(literal: String) throws {
         let fixture = try Fixture()
         defer { fixture.tearDown() }
@@ -68,6 +68,41 @@ struct SettingsFileIntegerRangeTests {
         #expect(fixture.defaults.integer(forKey: AutomationSettings.portBaseKey) == 7000)
         #expect(fixture.defaults.integer(forKey: AutomationSettings.portRangeKey) == 42)
         #expect(!store.configurationIssues.isEmpty)
+    }
+
+    /// A key code that is present but is not a valid `UInt16` marks a corrupt
+    /// binding. `1e19` and a fraction must not import the shortcut from its key
+    /// string alone, and `2^64 + 20` must not wrap to the key code of "3".
+    @Test(arguments: ["1e19", "18446744073709551636", "70000", "-1", "20.5", "true"])
+    func corruptKeyCodeRejectsTheBinding(keyCode: String) throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+        try fixture.writePrimary(Self.openBrowserBinding(keyCode: keyCode))
+
+        let store = fixture.makeStore()
+
+        #expect(store.override(for: .openBrowser) == nil)
+    }
+
+    @Test
+    func validAndAbsentKeyCodesStillImportTheBinding() throws {
+        let fixture = try Fixture()
+        defer { fixture.tearDown() }
+
+        try fixture.writePrimary(Self.openBrowserBinding(keyCode: "20"))
+        let withKeyCode = fixture.makeStore().override(for: .openBrowser)
+        #expect(withKeyCode?.key == "3")
+        #expect(withKeyCode?.keyCode == 20)
+
+        try fixture.writePrimary(Self.openBrowserBinding(keyCode: nil))
+        let withoutKeyCode = fixture.makeStore().override(for: .openBrowser)
+        #expect(withoutKeyCode?.key == "3")
+        #expect(withoutKeyCode?.keyCode == nil)
+    }
+
+    private static func openBrowserBinding(keyCode: String?) -> String {
+        let keyCodeField = keyCode.map { ",\"keyCode\":\($0)" } ?? ""
+        return "{\"shortcuts\":{\"bindings\":{\"openBrowser\":{\"first\":{\"key\":\"3\",\"command\":true\(keyCodeField)}}}}}"
     }
 
     /// Whole numbers keep importing, including ones written with a fraction part.
