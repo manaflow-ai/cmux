@@ -189,7 +189,7 @@ public struct ComposerContextRecord: Codable, Equatable, Hashable, Sendable, Ide
         label = try values.decode(String.self, forKey: .label)
         let kind = try values.decode(String.self, forKey: .kind)
         guard version == 1, label.utf16.count <= 200,
-              ComposerContextReferences.parseHref("t3-context://v1/\(kind)/\(contextId)") != nil else {
+              ComposerContextReferences.parseHref("cmux-engine-context://v1/\(kind)/\(contextId)") != nil else {
             throw DecodingError.dataCorruptedError(forKey: .kind, in: values, debugDescription: "Invalid context identity")
         }
         switch kind {

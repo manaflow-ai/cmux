@@ -204,8 +204,8 @@ struct FeatureReviewGuideView: View {
             .padding()
             .frame(maxWidth: .infinity)
         }
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
         .navigationTitle(selection.map { "Stop \($0.position + 1)" } ?? "Review guide")
         .task(id: "\(scenePhase):\(model?.observationID ?? 0):\(model?.data?.isRunning == true)") {
             guard scenePhase == .active else { return }
@@ -223,11 +223,11 @@ struct FeatureReviewGuideView: View {
                  : "You can keep reading while the agent writes the update.")
         } else if let failure = model.startError ?? model.data?.failure {
             Text("Could not write guide").font(.headline)
-            Text(failure).foregroundStyle(T3Colors.danger)
+            Text(failure).foregroundStyle(EngineColors.danger)
             writeAction("Try again", model: model)
         } else if let error = model.errorMessage {
             Text("Could not refresh guide").font(.headline)
-            Text(error).foregroundStyle(T3Colors.danger)
+            Text(error).foregroundStyle(EngineColors.danger)
             Button("Try again") { Task { await model.refresh() } }
         } else if model.data == nil {
             Label("Checking for a saved guide…", systemImage: "clock")
@@ -247,7 +247,7 @@ struct FeatureReviewGuideView: View {
             Button(title) { Task { await model.generate() } }
         } else {
             Text("Writing a guide requires a connection and write access.")
-                .font(.footnote).foregroundStyle(T3Colors.textSecondary)
+                .font(.footnote).foregroundStyle(EngineColors.textSecondary)
         }
     }
 
@@ -274,7 +274,7 @@ struct FeatureReviewGuideView: View {
                             Text(guide.stops[index].title).font(.headline)
                             let paths = FeatureReviewGuideTour.paths(guide.stops[index])
                             Text(paths.isEmpty ? "Context, no code" : paths.joined(separator: ", "))
-                                .font(.caption).foregroundStyle(T3Colors.textSecondary)
+                                .font(.caption).foregroundStyle(EngineColors.textSecondary)
                         }
                         Spacer()
                         if guide.stops[index].attention != nil {
@@ -305,7 +305,7 @@ struct FeatureReviewGuideView: View {
             }
             if model.data?.isStale == true {
                 Text("Excerpts are hidden until the guide is rewritten for the current head.")
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
             } else {
                 FeatureReviewGuideExcerpts(client: client, target: target, guide: guide, stop: stop,
                                           onOpenFile: onOpenFile)
@@ -319,7 +319,7 @@ struct FeatureReviewGuideView: View {
                         Text(FeatureReviewGuideTour.marker(index)).font(.caption.monospaced().bold())
                         VStack(alignment: .leading, spacing: 8) {
                             Text(note.title).font(.headline)
-                            Text("\(note.path):\(note.line)").font(.caption).foregroundStyle(T3Colors.textSecondary)
+                            Text("\(note.path):\(note.line)").font(.caption).foregroundStyle(EngineColors.textSecondary)
                             MarkdownMessageView(note.body, copyActionTitle: "Copy review note")
                         }
                     }
@@ -393,7 +393,7 @@ private struct FeatureReviewGuideExcerpts: View {
                     .accessibilityLabel("Open \(excerpt.path) at line \(excerpt.start) in full diff")
                     if lines.isEmpty {
                         Text(isLoading ? "Loading excerpt…" : "This excerpt is not in the loaded diff.")
-                            .font(.caption).foregroundStyle(T3Colors.textSecondary)
+                            .font(.caption).foregroundStyle(EngineColors.textSecondary)
                     } else if wordWrap {
                         code(lines)
                     } else {
@@ -403,7 +403,7 @@ private struct FeatureReviewGuideExcerpts: View {
                 Divider()
             }
             if let errorMessage {
-                Text(errorMessage).foregroundStyle(T3Colors.danger)
+                Text(errorMessage).foregroundStyle(EngineColors.danger)
                 Button("Retry excerpts") { retryID += 1 }
             }
         }

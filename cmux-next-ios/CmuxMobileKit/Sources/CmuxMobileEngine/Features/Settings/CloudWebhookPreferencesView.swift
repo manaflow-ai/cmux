@@ -84,8 +84,8 @@ private struct CloudWebhookPreferencesSection: View {
         Section("Webhook delivery") {
             if let state = model.state {
                 if state.linkRevoked == true {
-                    Label("Removed from T3 Connect", systemImage: "link.badge.minus")
-                    Text("Run `t3 connect link` on the host to link this environment again.")
+                    Label("Removed from cmux relay", systemImage: "link.badge.minus")
+                    Text("Run `cmux-engine connect link` on the host to link this environment again.")
                         .font(.footnote).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                     Button("Check link again") { Task { await model.load() } }
@@ -96,8 +96,8 @@ private struct CloudWebhookPreferencesSection: View {
                     ))
                     .disabled(model.saving || !canWrite || !state.isLinked)
                     Text(state.isLinked
-                         ? "T3 Connect can hold requests for up to 24 hours. Each task can set a shorter age limit."
-                         : "Link this environment to T3 Connect to hold requests while offline.")
+                         ? "cmux relay can hold requests for up to 24 hours. Each task can set a shorter age limit."
+                         : "Link this environment to cmux relay to hold requests while offline.")
                         .font(.footnote).foregroundStyle(.secondary)
                 } else {
                     Text("Update this environment to configure offline webhook delivery.")

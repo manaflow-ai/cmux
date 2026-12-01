@@ -117,7 +117,7 @@ final class FeatureEmbeddedContentController: NSObject, ObservableObject, WKNavi
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if let configuration {
-            guard let scriptURL = Bundle.main.url(forResource: "T3EmbeddedContent", withExtension: "js") else {
+            guard let scriptURL = Bundle.main.url(forResource: "EngineEmbeddedContent", withExtension: "js") else {
                 throw RPCError.protocolViolation("App host resource is missing")
             }
             let script = try String(contentsOf: scriptURL, encoding: .utf8)
@@ -125,7 +125,7 @@ final class FeatureEmbeddedContentController: NSObject, ObservableObject, WKNavi
             let json = String(decoding: data, as: UTF8.self)
             config.userContentController.add(self, name: "embedded")
             config.userContentController.addUserScript(WKUserScript(
-                source: script + "\nwindow.t3Embedded.start(" + json + ");",
+                source: script + "\nwindow.engineEmbedded.start(" + json + ");",
                 injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
         let view = EmbeddedSizedWebView(frame: .zero, configuration: config)
@@ -145,7 +145,7 @@ final class FeatureEmbeddedContentController: NSObject, ObservableObject, WKNavi
                 "appearance": .string("dark"), "variables": .object(Self.themeVariables.mapValues(JSONValue.string)),
             ]))
             let encoded = String(decoding: theme, as: UTF8.self).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-            components?.percentEncodedFragment = "t3-theme=" + encoded
+            components?.percentEncodedFragment = "cmux-engine-theme=" + encoded
             view.load(URLRequest(url: components?.url ?? url))
             contentObservation = view.scrollView.observe(\.contentSize, options: [.new]) { [weak self, weak view] _, _ in
                 Task { @MainActor in
@@ -223,7 +223,7 @@ final class FeatureEmbeddedContentController: NSObject, ObservableObject, WKNavi
     private func dispose(_ previous: WKWebView?) async {
         // The shared host waits up to two seconds for the app's teardown acknowledgement.
         if case .mcp = reference {
-            _ = try? await previous?.callAsyncJavaScript("await window.t3Embedded?.teardown()", arguments: [:], in: nil, contentWorld: .page)
+            _ = try? await previous?.callAsyncJavaScript("await window.engineEmbedded?.teardown()", arguments: [:], in: nil, contentWorld: .page)
         }
         previous?.stopLoading()
     }
@@ -279,7 +279,7 @@ final class FeatureEmbeddedContentController: NSObject, ObservableObject, WKNavi
         guard isCurrent(token), let data = try? JSONEncoder().encode(result),
               let object = try? JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed) else { return }
         _ = try? await webView?.callAsyncJavaScript(
-            "window.t3Embedded.reply(documentID, id, result, error)",
+            "window.engineEmbedded.reply(documentID, id, result, error)",
             arguments: ["documentID": token, "id": id, "result": object, "error": error as Any? ?? NSNull()],
             in: nil, contentWorld: .page)
     }

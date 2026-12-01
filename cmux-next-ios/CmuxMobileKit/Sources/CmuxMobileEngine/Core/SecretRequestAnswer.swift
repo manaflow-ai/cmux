@@ -47,7 +47,7 @@ struct SecretRequestSafeError: LocalizedError, Sendable {
     var errorDescription: String? { message }
 }
 
-extension T3Client {
+extension EngineClient {
     public func answerSecretRequest(threadID: String, turnItemID: String, answer: SecretRequestAnswer) async throws {
         guard let answer = answer.payload else { return }
         do {

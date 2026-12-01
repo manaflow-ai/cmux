@@ -279,10 +279,10 @@ public struct PullRequestsView: View {
     public var body: some View {
         VStack(spacing: 0) {
             filters
-            Divider().overlay(T3Colors.separator)
+            Divider().overlay(EngineColors.separator)
             content
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Pull Requests")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -294,7 +294,7 @@ public struct PullRequestsView: View {
                 .accessibilityLabel("Refresh pull requests")
             }
         }
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .task { await model.load() }
         .onChange(of: model.state) { reload() }
         .onChange(of: model.involvement) { reload() }
@@ -318,7 +318,7 @@ public struct PullRequestsView: View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .foregroundStyle(EngineColors.textTertiary)
                 TextField("Search pull requests", text: $model.query)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -326,7 +326,7 @@ public struct PullRequestsView: View {
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 44)
-            .background(T3Colors.input, in: RoundedRectangle(cornerRadius: 12))
+            .background(EngineColors.input, in: RoundedRectangle(cornerRadius: 12))
 
             HStack(spacing: 12) {
                 Picker("State", selection: $model.state) {
@@ -344,7 +344,7 @@ public struct PullRequestsView: View {
                     }
                 } label: {
                     Label(model.involvement.label, systemImage: "person.2")
-                        .font(T3Typography.control)
+                        .font(EngineTypography.control)
                 }
             }
         }
@@ -418,7 +418,7 @@ public struct PullRequestsView: View {
         } label: {
             Image(systemName: hasExtraFilters ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 .font(.system(size: 18))
-                .foregroundStyle(hasExtraFilters ? T3Colors.accent : T3Colors.textSecondary)
+                .foregroundStyle(hasExtraFilters ? EngineColors.accent : EngineColors.textSecondary)
         }
         .accessibilityLabel("Filters")
         .accessibilityValue(hasExtraFilters ? Text("Active") : Text("None"))
@@ -459,14 +459,14 @@ public struct PullRequestsView: View {
                     Label {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(environment.environmentName)
-                                .font(T3Typography.supportingStrong)
+                                .font(EngineTypography.supportingStrong)
                             Text("Unavailable. Other computers are still shown.")
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                     } icon: {
                         Image(systemName: "exclamationmark.circle")
-                            .foregroundStyle(T3Colors.warning)
+                            .foregroundStyle(EngineColors.warning)
                     }
                 }
 
@@ -512,8 +512,8 @@ public struct PullRequestsView: View {
 private struct PullRequestLoadingText: View {
     var body: some View {
         Text("Loading")
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textTertiary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textTertiary)
     }
 }
 
@@ -527,20 +527,20 @@ private struct PullRequestRowView: View {
                     .foregroundStyle(row.entry.state.color)
                 if let conflict = row.entry.conflictLabel {
                     Image(systemName: "exclamationmark.triangle")
-                        .foregroundStyle(T3Colors.warning)
+                        .foregroundStyle(EngineColors.warning)
                         .accessibilityLabel(conflict)
                 }
                 Text("\(row.entry.repository) #\(row.entry.number)")
-                    .font(T3Typography.supportingStrong)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supportingStrong)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Spacer(minLength: 8)
                 Text(row.environmentName)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
             }
             Text(row.entry.title)
-                .font(T3Typography.threadBody.weight(.semibold))
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.threadBody.weight(.semibold))
+                .foregroundStyle(EngineColors.textPrimary)
                 .lineLimit(2)
             HStack(spacing: 10) {
                 if let author = row.entry.author { Text(author.login) }
@@ -548,12 +548,12 @@ private struct PullRequestRowView: View {
                     .lineLimit(1)
                 Spacer(minLength: 4)
                 if row.entry.additions > 0 || row.entry.deletions > 0 {
-                    Text("+\(row.entry.additions)").foregroundStyle(T3Colors.success)
-                    Text("−\(row.entry.deletions)").foregroundStyle(T3Colors.danger)
+                    Text("+\(row.entry.additions)").foregroundStyle(EngineColors.success)
+                    Text("−\(row.entry.deletions)").foregroundStyle(EngineColors.danger)
                 }
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
         }
         .padding(.vertical, 5)
     }
@@ -811,7 +811,7 @@ struct PullRequestDetailView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
 
-                    Divider().overlay(T3Colors.separator)
+                    Divider().overlay(EngineColors.separator)
                     tabContent(detail)
                 }
             } else {
@@ -822,13 +822,13 @@ struct PullRequestDetailView: View {
                 )
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("#\(target.reference.number)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { actionMenu }
         }
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .task { await model.load() }
         .task(id: model.detail?.updatedAt) {
             guard let client = rootModel.client as? any FeatureReviewGuideClient else { return }
@@ -922,19 +922,19 @@ struct PullRequestDetailView: View {
     private func detailHeader(_ detail: PullRequestDetail) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Text(detail.title)
-                .font(T3Typography.threadHeading3)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.threadHeading3)
+                .foregroundStyle(EngineColors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 7) {
                 Label(detail.state.label, systemImage: detail.state.systemImage)
                     .foregroundStyle(detail.state.color)
                 Text("\(detail.repository) · \(target.environmentName)")
                 Spacer()
-                Text("+\(detail.additions)").foregroundStyle(T3Colors.success)
-                Text("−\(detail.deletions)").foregroundStyle(T3Colors.danger)
+                Text("+\(detail.additions)").foregroundStyle(EngineColors.success)
+                Text("−\(detail.deletions)").foregroundStyle(EngineColors.danger)
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
         }
         .padding(16)
     }
@@ -1111,10 +1111,10 @@ private struct PullRequestSummaryView: View {
                    detail.canPerform(.updateBranch) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("Branch is behind").font(T3Typography.supportingStrong)
+                            Text("Branch is behind").font(EngineTypography.supportingStrong)
                             Text(detail.behindBy.map { "\($0) commits behind \(detail.baseBranch)" } ?? "Update from \(detail.baseBranch)")
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                         Spacer()
                         Menu("Update") {
@@ -1127,7 +1127,7 @@ private struct PullRequestSummaryView: View {
                         .buttonStyle(.borderedProminent)
                     }
                     .padding(14)
-                    .background(T3Colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .background(EngineColors.surface, in: RoundedRectangle(cornerRadius: 14))
                 }
 
                 if !detail.body.isEmpty {
@@ -1145,11 +1145,11 @@ private struct PullRequestSummaryView: View {
                                 Image(systemName: check.status.systemImage)
                                     .foregroundStyle(check.status.color)
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(check.name).font(T3Typography.control)
+                                    Text(check.name).font(EngineTypography.control)
                                     if let description = check.description {
                                         Text(description)
-                                            .font(T3Typography.supporting)
-                                            .foregroundStyle(T3Colors.textSecondary)
+                                            .font(EngineTypography.supporting)
+                                            .foregroundStyle(EngineColors.textSecondary)
                                     }
                                 }
                                 Spacer()
@@ -1163,7 +1163,7 @@ private struct PullRequestSummaryView: View {
                         sectionTitle("Reviewers")
                         ForEach(detail.reviewers, id: \.login) { reviewer in
                             Label(reviewer.name ?? reviewer.login, systemImage: "person.crop.circle")
-                                .font(T3Typography.control)
+                                .font(EngineTypography.control)
                         }
                     }
                 }
@@ -1183,8 +1183,8 @@ private struct PullRequestSummaryView: View {
 
     private func sectionTitle(_ value: String) -> some View {
         Text(value.uppercased())
-            .font(T3Typography.eyebrow)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.eyebrow)
+            .foregroundStyle(EngineColors.textSecondary)
     }
 }
 
@@ -1204,19 +1204,19 @@ private struct PullRequestActivityView: View {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 Label("\(thread.path):\(thread.line.map(String.init) ?? "file")", systemImage: "text.bubble")
-                                    .font(T3Typography.supportingStrong)
+                                    .font(EngineTypography.supportingStrong)
                                 Spacer()
                                 if model.detail?.canResolveThread(thread) == true {
                                     Button(thread.isResolved ? "Reopen" : "Resolve") {
                                         Task { await model.resolve(thread: thread) }
                                     }
-                                    .font(T3Typography.supportingStrong)
+                                    .font(EngineTypography.supportingStrong)
                                 }
                             }
                             ForEach(thread.comments) { comment in
                                 VStack(alignment: .leading, spacing: 5) {
                                     Text(comment.author?.login ?? "Unknown")
-                                        .font(T3Typography.supportingStrong)
+                                        .font(EngineTypography.supportingStrong)
                                     MarkdownMessageView(comment.body, copyActionTitle: "Copy comment")
                                     if model.detail?.capabilities.reactions == true {
                                         PullRequestReactionsView(
@@ -1236,11 +1236,11 @@ private struct PullRequestActivityView: View {
                             if model.detail?.capabilities.review.reply == true,
                                model.detail?.viewerPermissions.comment == true {
                                 Button("Reply") { replyThread = thread }
-                                    .font(T3Typography.control)
+                                    .font(EngineTypography.control)
                             }
                         }
                         .padding(14)
-                        .background(T3Colors.surface, in: RoundedRectangle(cornerRadius: 14))
+                        .background(EngineColors.surface, in: RoundedRectangle(cornerRadius: 14))
                     }
                     ForEach(activity.commits) { commit in
                         HStack(spacing: 10) {
@@ -1249,7 +1249,7 @@ private struct PullRequestActivityView: View {
                             Spacer()
                             Text(String(commit.oid.prefix(7))).monospaced()
                         }
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                     }
                     if activity.comments.isEmpty && activity.reviewThreads.isEmpty && activity.commits.isEmpty {
                         ContentUnavailableView("No activity", systemImage: "text.bubble")
@@ -1276,11 +1276,11 @@ private struct PullRequestCommentView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack {
                 Text(comment.author?.name ?? comment.author?.login ?? "Unknown")
-                    .font(T3Typography.supportingStrong)
+                    .font(EngineTypography.supportingStrong)
                 if let state = comment.reviewState {
                     Text(state.replacingOccurrences(of: "_", with: " ").lowercased())
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
                 Spacer()
             }
@@ -1300,7 +1300,7 @@ private struct PullRequestCommentView: View {
             }
         }
         .padding(14)
-        .background(T3Colors.surface, in: RoundedRectangle(cornerRadius: 14))
+        .background(EngineColors.surface, in: RoundedRectangle(cornerRadius: 14))
     }
 }
 
@@ -1318,7 +1318,7 @@ private struct PullRequestReactionsView: View {
                         Text("\(reaction.content.emoji) \(reaction.count)")
                     }
                     .buttonStyle(.bordered)
-                    .tint(reaction.viewerHasReacted ? T3Colors.accent : T3Colors.textSecondary)
+                    .tint(reaction.viewerHasReacted ? EngineColors.accent : EngineColors.textSecondary)
                 }
                 Menu {
                     ForEach(PullRequestReactionContent.allCases, id: \.self) { reaction in
@@ -1356,8 +1356,8 @@ private struct PullRequestFilesView: View {
                     "Some changes are missing from this diff.",
                     systemImage: "exclamationmark.triangle"
                 )
-                .font(T3Typography.supportingStrong)
-                .foregroundStyle(T3Colors.warning)
+                .font(EngineTypography.supportingStrong)
+                .foregroundStyle(EngineColors.warning)
                 .padding([.horizontal, .top], Self.inset)
             }
             if isLoading {
@@ -1456,15 +1456,15 @@ private struct PullRequestFilesView: View {
     private func fileHeader(_ file: PullRequestDiffFile, isFirst: Bool, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(file.path)
-                .font(T3Typography.supportingStrong.monospaced())
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.supportingStrong.monospaced())
+                .foregroundStyle(EngineColors.textPrimary)
                 .frame(width: width, alignment: .leading)
                 .padding(.vertical, 10)
                 // Keeps the path on screen while the lines scroll sideways.
                 .visualEffect { content, geometry in
                     content.offset(x: max(0, Self.inset - geometry.frame(in: .scrollView).minX))
                 }
-            Divider().overlay(T3Colors.separator)
+            Divider().overlay(EngineColors.separator)
         }
         .padding(.top, isFirst ? 0 : 18)
         // One menu per file. A menu per line costs one interaction per row.
@@ -1538,12 +1538,12 @@ private struct PullRequestDiffLineRow: View {
                 .padding(.leading, 10)
                 .fixedSize(horizontal: true, vertical: false)
         }
-        .font(T3Typography.code)
-        .t3CodeTextSize()
+        .font(EngineTypography.code)
+        .cmuxEngineTextSize()
         .foregroundStyle(line.foreground)
         .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isFocused ? T3Colors.accent.opacity(0.12) : line.background)
+        .background(isFocused ? EngineColors.accent.opacity(0.12) : line.background)
     }
 }
 
@@ -1568,8 +1568,8 @@ private struct PullRequestReviewSheet: View {
                     Section("Inline comments") {
                         ForEach(model.reviewDrafts) { draft in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(draft.path).font(T3Typography.supportingStrong.monospaced())
-                                Text(draft.body).font(T3Typography.threadBody)
+                                Text(draft.path).font(EngineTypography.supportingStrong.monospaced())
+                                Text(draft.body).font(EngineTypography.threadBody)
                             }
                         }
                         .onDelete { model.reviewDrafts.remove(atOffsets: $0) }
@@ -1616,11 +1616,11 @@ private struct PullRequestReviewerSheet: View {
                             Image(systemName: reviewer.kind == "team" ? "person.3" : "person.crop.circle")
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(reviewer.name ?? reviewer.login)
-                                    .foregroundStyle(T3Colors.textPrimary)
+                                    .foregroundStyle(EngineColors.textPrimary)
                                 if reviewer.name != nil {
                                     Text(reviewer.login)
-                                        .font(T3Typography.supporting)
-                                        .foregroundStyle(T3Colors.textSecondary)
+                                        .font(EngineTypography.supporting)
+                                        .foregroundStyle(EngineColors.textSecondary)
                                 }
                             }
                             Spacer()
@@ -1678,7 +1678,7 @@ private struct PullRequestTextSheet: View {
     var body: some View {
         NavigationStack {
             TextEditor(text: $value)
-                .font(T3Typography.threadBody)
+                .font(EngineTypography.threadBody)
                 .padding(12)
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
@@ -1722,16 +1722,16 @@ struct PullRequestDiffLine: Identifiable, Equatable, Sendable {
     }
     var foreground: Color {
         switch kind {
-        case .added: T3Colors.success
-        case .deleted: T3Colors.danger
-        case .header: T3Colors.accent
-        case .context: T3Colors.textPrimary
+        case .added: EngineColors.success
+        case .deleted: EngineColors.danger
+        case .header: EngineColors.accent
+        case .context: EngineColors.textPrimary
         }
     }
     var background: Color {
         switch kind {
-        case .added: T3Colors.success.opacity(0.08)
-        case .deleted: T3Colors.danger.opacity(0.08)
+        case .added: EngineColors.success.opacity(0.08)
+        case .deleted: EngineColors.danger.opacity(0.08)
         default: .clear
         }
     }
@@ -1887,9 +1887,9 @@ extension PullRequestState {
     }
     var color: Color {
         switch self {
-        case .open: T3Colors.success
-        case .closed: T3Colors.danger
-        case .merged: T3Colors.syntaxKeyword
+        case .open: EngineColors.success
+        case .closed: EngineColors.danger
+        case .merged: EngineColors.syntaxKeyword
         }
     }
 }
@@ -1905,10 +1905,10 @@ private extension PullRequestCheckStatus {
     }
     var color: Color {
         switch self {
-        case .success: T3Colors.success
-        case .failure: T3Colors.danger
-        case .pending: T3Colors.warning
-        case .skipped, .neutral, .cancelled: T3Colors.textTertiary
+        case .success: EngineColors.success
+        case .failure: EngineColors.danger
+        case .pending: EngineColors.warning
+        case .skipped, .neutral, .cancelled: EngineColors.textTertiary
         }
     }
 }

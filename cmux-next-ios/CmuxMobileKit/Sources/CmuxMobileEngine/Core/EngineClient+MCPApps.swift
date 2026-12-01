@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-extension T3Client {
+extension EngineClient {
     /// Item identity always comes from the native transcript, never from app JavaScript.
     func mcpAppRequest(operation: FeatureMCPOperation, sourceThreadID: String, itemID: String,
                        conversationThreadID: String, payload: JSONValue) async throws -> JSONValue {

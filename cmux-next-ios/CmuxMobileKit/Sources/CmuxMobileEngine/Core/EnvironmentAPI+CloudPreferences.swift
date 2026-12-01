@@ -10,7 +10,7 @@ extension EnvironmentAPI {
     public func updateCloudPreferences(_ preferences: EnvironmentCloudPreferences,
                                        environment: Environment) async throws -> EnvironmentCloudLinkState {
         try await authorized(environment: environment, path: "/api/connect/preferences", method: "POST",
-                             body: JSONEncoder.t3.encode(preferences), as: EnvironmentCloudLinkState.self)
+                             body: JSONEncoder.engine.encode(preferences), as: EnvironmentCloudLinkState.self)
     }
 }
 

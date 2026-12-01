@@ -83,7 +83,7 @@ struct PlatformWorkspaceGeometryObserver: UIViewRepresentable {
                     let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
                     let leadingInset = rtl ? safeAreaInsets.right : safeAreaInsets.left
                     let trailingInset = rtl ? safeAreaInsets.left : safeAreaInsets.right
-                    guard leading - leadingInset >= T3Metrics.minimumSidebarWidth,
+                    guard leading - leadingInset >= EngineMetrics.minimumSidebarWidth,
                           trailing - trailingInset >= 320 else { continue }
                     foldSidebarWidth = leading
                     break

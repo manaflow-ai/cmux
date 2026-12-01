@@ -120,7 +120,7 @@ actor FeatureProjectFaviconStore {
                 in: .userDomainMask
             ).first!
             self.directoryURL = root
-                .appendingPathComponent("T3CodeSwift", isDirectory: true)
+                .appendingPathComponent("CmuxEngineSwift", isDirectory: true)
                 .appendingPathComponent("project-favicons", isDirectory: true)
         }
     }
@@ -196,7 +196,7 @@ actor FeatureProjectFaviconStore {
             return document
         }
         do {
-            let document = try JSONDecoder.t3.decode(
+            let document = try JSONDecoder.engine.decode(
                 Document.self,
                 from: Data(contentsOf: manifestURL)
             )
@@ -216,7 +216,7 @@ actor FeatureProjectFaviconStore {
             at: directoryURL,
             withIntermediateDirectories: true
         )
-        try JSONEncoder.t3.encode(document).write(to: manifestURL, options: .atomic)
+        try JSONEncoder.engine.encode(document).write(to: manifestURL, options: .atomic)
         cachedDocument = document
     }
 

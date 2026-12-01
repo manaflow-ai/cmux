@@ -17,7 +17,7 @@ public struct PermissionNoticeEnvironment: Identifiable, Equatable, Sendable {
 /// dismissed, with dismissal retained across launches.
 public struct PermissionUpdateNotice: View {
     public let environments: [PermissionNoticeEnvironment]
-    @AppStorage("t3code.permission-update.v1") private var dismissedData = Data()
+    @AppStorage("cmux-engine.permission-update.v1") private var dismissedData = Data()
 
     public init(environments: [PermissionNoticeEnvironment]) {
         self.environments = environments
@@ -33,21 +33,21 @@ public struct PermissionUpdateNotice: View {
         }) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Permissions have changed for \(environment.label)")
-                    .font(T3Typography.supportingStrong)
+                    .font(EngineTypography.supportingStrong)
                 Text("Some actions need new permissions. Pair again using a new link with the permissions you need.")
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                 Button("Got it") {
                     var ids = dismissed
                     ids.insert(environment.id)
                     if let data = try? JSONEncoder().encode(ids) { dismissedData = data }
                 }
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .accessibilityLabel("Dismiss permission notice for \(environment.label)")
             }
-            .foregroundStyle(T3Colors.textPrimary)
+            .foregroundStyle(EngineColors.textPrimary)
             .padding()
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .accessibilityIdentifier("permission-update-\(environment.id)")
         }
     }

@@ -85,7 +85,7 @@ public struct FeatureFilesView: View {
                 )
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .toolbar { FeatureToolCloseToolbar(close: onClose) }
         .navigationDestination(for: FeatureFileEntry.self) { entry in
             Group {
@@ -148,10 +148,10 @@ private struct FeatureFileDirectoryView: View {
             if let errorMessage {
                 HStack(alignment: .top, spacing: 10) {
                     Image(systemName: "exclamationmark.circle")
-                        .foregroundStyle(T3Colors.warning)
+                        .foregroundStyle(EngineColors.warning)
                     Text(errorMessage)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Retry") { Task { await load(refresh: true) } }
                         .buttonStyle(.borderless)
@@ -160,8 +160,8 @@ private struct FeatureFileDirectoryView: View {
             }
             if isLoading {
                 Label(isSearching ? "Searching workspace…" : "Loading files…", systemImage: "folder")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .listRowBackground(Color.clear)
             } else if filteredEntries.isEmpty, errorMessage != nil {
                 ContentUnavailableView(
@@ -180,20 +180,20 @@ private struct FeatureFileDirectoryView: View {
             }
             if isSearching, search.request == searchRequest, search.result?.isTruncated == true {
                 Label("More matches available. Refine your search.", systemImage: "line.3.horizontal.decrease")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             ForEach(filteredEntries) { entry in
                 NavigationLink(value: entry) {
                     FeatureFileRow(entry: entry, showsPath: isSearching)
                 }
-                .listRowBackground(T3Colors.background)
+                .listRowBackground(EngineColors.background)
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .refreshable { await load(refresh: true) }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $searchText, prompt: "Search workspace")
@@ -265,12 +265,12 @@ private struct FeatureFileRow: View {
                 .frame(width: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(entry.name)
-                    .font(T3Typography.threadBody)
+                    .font(EngineTypography.threadBody)
                     .lineLimit(1)
                 if showsPath, entry.path != entry.name {
                     Text(entry.path)
-                        .font(T3Typography.tool)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.tool)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -278,8 +278,8 @@ private struct FeatureFileRow: View {
             Spacer()
             if let size = entry.sizeBytes, entry.kind != .directory {
                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
-                    .font(T3Typography.tool.monospacedDigit())
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.tool.monospacedDigit())
+                    .foregroundStyle(EngineColors.textSecondary)
             }
         }
         .padding(.vertical, 3)
@@ -354,15 +354,15 @@ private struct FeatureFilePreviewView: View {
         VStack(spacing: 0) {
             if let errorMessage {
                 Text(errorMessage)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.warning)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
             if isLoading, supportsPreview {
                 Text("Loading file…")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
             }
@@ -388,7 +388,7 @@ private struct FeatureFilePreviewView: View {
             } else if let content {
                 if content.isTruncated {
                     Label("Partial preview", systemImage: "exclamationmark.triangle")
-                        .font(T3Typography.supportingStrong)
+                        .font(EngineTypography.supportingStrong)
                         .foregroundStyle(.orange)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(12)
@@ -399,7 +399,7 @@ private struct FeatureFilePreviewView: View {
                             content.text, copyActionTitle: "Copy file contents",
                             imageContext: markdownImageContext
                         )
-                        .frame(maxWidth: T3Metrics.readingWidth, alignment: .leading)
+                        .frame(maxWidth: EngineMetrics.readingWidth, alignment: .leading)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 16)
@@ -414,7 +414,7 @@ private struct FeatureFilePreviewView: View {
                 Spacer()
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle(entry.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -578,8 +578,8 @@ private struct FeatureSourceTextView: View {
                                     .fixedSize(horizontal: !wrapsLines, vertical: true)
                                     .frame(maxWidth: wrapsLines ? .infinity : nil, alignment: .leading)
                             }
-                            .font(T3Typography.code)
-                            .t3CodeTextSize()
+                            .font(EngineTypography.code)
+                            .cmuxEngineTextSize()
                             .frame(minWidth: max(0, proxy.size.width - 14), minHeight: 22, alignment: .leading)
                             .background(line.number == selectedLine ? Color.accentColor.opacity(0.16) : .clear)
                             .id(line.number)
@@ -596,7 +596,7 @@ private struct FeatureSourceTextView: View {
                 }
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .accessibilityLabel("Source file")
     }
 }
@@ -617,12 +617,12 @@ private struct FeatureHighlightedSourceLine: View {
 
     private func color(for kind: FeatureSourceTokenKind) -> Color {
         switch kind {
-        case .plain: T3Colors.textPrimary.opacity(0.92)
-        case .comment: T3Colors.textTertiary
-        case .keyword: T3Colors.syntaxKeyword
-        case .literal: T3Colors.syntaxLiteral
-        case .number: T3Colors.syntaxNumber
-        case .property: T3Colors.syntaxProperty
+        case .plain: EngineColors.textPrimary.opacity(0.92)
+        case .comment: EngineColors.textTertiary
+        case .keyword: EngineColors.syntaxKeyword
+        case .literal: EngineColors.syntaxLiteral
+        case .number: EngineColors.syntaxNumber
+        case .property: EngineColors.syntaxProperty
         }
     }
 }

@@ -10,7 +10,7 @@ public struct CommandOutputFrame: Decodable, Sendable, Equatable {
     public let running: Bool
 }
 
-public extension T3Client {
+public extension EngineClient {
     func commandOutput(threadID: String, itemID: String) async -> AsyncThrowingStream<CommandOutputFrame, Error> {
         await rpc.subscribe("orchestration.subscribeCommandOutput", payload: .object([
             "threadId": .string(threadID), "itemId": .string(itemID),

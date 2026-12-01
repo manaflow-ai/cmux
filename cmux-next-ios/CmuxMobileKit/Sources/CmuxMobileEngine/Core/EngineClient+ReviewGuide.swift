@@ -106,7 +106,7 @@ public struct PullRequestReviewGuideResult: Codable, Equatable, Sendable {
     }
 }
 
-extension T3Client {
+extension EngineClient {
     // Decode only this setting so older hosts remain gated without changing shared settings models.
     private struct ReviewGuideSettings: Decodable {
         let reviewGuidesEnabled: Bool?

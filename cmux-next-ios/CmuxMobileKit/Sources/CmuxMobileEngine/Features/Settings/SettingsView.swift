@@ -43,10 +43,10 @@ public struct SettingsView: View {
                 .padding(.vertical, 20)
             }
             .scrollDismissesKeyboard(.interactively)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
-            .t3NavigationChrome()
+            .engineNavigationChrome()
             .navigationDestination(for: FeatureSettingsDestination.self) { destination in
                 switch destination {
                 case .appearance:
@@ -86,9 +86,9 @@ public struct SettingsView: View {
             isPresented = false
             model.setConnectionManagementPresented(false)
         }
-        .presentationBackground(T3Colors.background)
+        .presentationBackground(EngineColors.background)
         .presentationDragIndicator(.visible)
-        .t3CodeSizing(steps: model.snapshot.settings.codeSize.steps)
+        .cmuxEngineSizing(steps: model.snapshot.settings.codeSize.steps)
     }
 
     private var workspaceSection: some View {
@@ -224,7 +224,7 @@ public struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 settingsDivider
                 Picker("Hardware Return", selection: preference(\.composerEnterBehavior)) {
                     ForEach(FeatureComposerEnterBehavior.allCases, id: \.self) { behavior in
@@ -232,10 +232,10 @@ public struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 Text(model.snapshot.settings.composerEnterBehavior.explanation)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 12)
                 settingsDivider
@@ -287,7 +287,7 @@ public struct SettingsView: View {
 
     private var settingsDivider: some View {
         Divider()
-            .overlay(T3Colors.separator)
+            .overlay(EngineColors.separator)
             .padding(.leading, 54)
             .padding(.trailing, 20)
     }
@@ -295,21 +295,21 @@ public struct SettingsView: View {
     private var environmentSummary: (text: String, color: Color) {
         let environments = model.snapshot.environments
         guard !environments.isEmpty else {
-            return ("Add an environment", T3Colors.textTertiary)
+            return ("Add an environment", EngineColors.textTertiary)
         }
 
         let connected = connectedEnvironments
         if connected.count == 1, let environment = connected.first {
-            return ("\(environment.name) online", T3Colors.success)
+            return ("\(environment.name) online", EngineColors.success)
         }
         if connected.count > 1 {
-            return ("\(connected.count) online", T3Colors.success)
+            return ("\(connected.count) online", EngineColors.success)
         }
 
         let enabled = environments.filter(\.isEnabled)
         guard !enabled.isEmpty else {
             let text = environments.count == 1 ? "Off" : "All off"
-            return (text, T3Colors.textTertiary)
+            return (text, EngineColors.textTertiary)
         }
 
         if let connecting = enabled.first(where: {
@@ -318,18 +318,18 @@ public struct SettingsView: View {
             let state = connecting.connectionState == .reconnecting
                 ? "reconnecting"
                 : "connecting"
-            return ("\(connecting.name) \(state)", T3Colors.warning)
+            return ("\(connecting.name) \(state)", EngineColors.warning)
         }
 
         if let checking = enabled.first(where: { $0.connectionState == nil }) {
             let text = enabled.count == 1
                 ? "\(checking.name) checking"
                 : "Checking environments"
-            return (text, T3Colors.textTertiary)
+            return (text, EngineColors.textTertiary)
         }
 
         let text = enabled.count == 1 ? "\(enabled[0].name) offline" : "All offline"
-        return (text, T3Colors.danger)
+        return (text, EngineColors.danger)
     }
 
     private var connectedEnvironments: [FeatureEnvironment] {
@@ -420,10 +420,10 @@ private struct SettingsAppearanceView: View {
             }
             .padding(.vertical, 20)
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
     }
 }
 
@@ -437,15 +437,15 @@ private struct SettingsNotificationsView: View {
                 SettingsToggleRow(title: "Notifications", systemImage: "bell", isOn: $notificationsEnabled)
                     .accessibilityIdentifier("settings-notifications-enabled")
                 Text("Notifies you on this iPhone when a thread finishes or needs your input while cmux is in the background.")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             .padding(20)
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Notifications")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
     }
 }
 
@@ -453,18 +453,18 @@ private struct SettingsTextSizePreview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text("Rewrote the failing test and re-ran the suite.")
-                .font(T3Typography.threadBody)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.threadBody)
+                .foregroundStyle(EngineColors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
             Text(verbatim: "- expect(total).toBe(41)\n+ expect(total).toBe(42)")
-                .font(T3Typography.code)
-                .foregroundStyle(T3Colors.textSecondary)
-                .t3CodeTextSize()
+                .font(EngineTypography.code)
+                .foregroundStyle(EngineColors.textSecondary)
+                .cmuxEngineTextSize()
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
-                    T3Colors.surfaceRaised,
+                    EngineColors.surfaceRaised,
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
         }
@@ -504,17 +504,17 @@ private struct SettingsTextSizeRow: View {
             HStack(spacing: 12) {
                 SettingsRowIcon(systemName: systemImage)
                 Text(title)
-                    .font(T3Typography.threadBody)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.threadBody)
+                    .foregroundStyle(EngineColors.textPrimary)
                 Spacer(minLength: 12)
                 Text(valueLabel)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             .accessibilityHidden(true)
             HStack(spacing: 12) {
                 Image(systemName: "textformat.size.smaller")
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                 Slider(
                     value: steps,
                     in: Double(FeatureTextSizeAdjustment.range.lowerBound)
@@ -523,12 +523,12 @@ private struct SettingsTextSizeRow: View {
                 ) {
                     Text(title)
                 }
-                .tint(T3Colors.accent)
+                .tint(EngineColors.accent)
                 .accessibilityValue(valueLabel)
                 Image(systemName: "textformat.size.larger")
-                    .font(T3Typography.navigationTitle)
+                    .font(EngineTypography.navigationTitle)
             }
-            .foregroundStyle(T3Colors.textTertiary)
+            .foregroundStyle(EngineColors.textTertiary)
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
@@ -554,8 +554,8 @@ private struct SettingsSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
-                .font(T3Typography.navigationTitle)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.navigationTitle)
+                .foregroundStyle(EngineColors.textPrimary)
                 .padding(.horizontal, 20)
                 .accessibilityAddTraits(.isHeader)
 
@@ -563,8 +563,8 @@ private struct SettingsSection<Content: View>: View {
 
             if let footer {
                 Text(footer)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
                     .padding(.horizontal, 20)
             }
         }
@@ -573,7 +573,7 @@ private struct SettingsSection<Content: View>: View {
 
 private struct SettingsRowIcon: View {
     let systemName: String
-    var color: Color = T3Colors.textSecondary
+    var color: Color = EngineColors.textSecondary
 
     var body: some View {
         Image(systemName: systemName)
@@ -598,8 +598,8 @@ private struct SettingsNavigationRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(T3Typography.threadBody)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.threadBody)
+                    .foregroundStyle(EngineColors.textPrimary)
 
                 if let subtitle {
                     HStack(spacing: 6) {
@@ -611,8 +611,8 @@ private struct SettingsNavigationRow: View {
                         }
 
                         Text(subtitle)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                             .lineLimit(1)
                     }
                 }
@@ -621,14 +621,14 @@ private struct SettingsNavigationRow: View {
             Spacer(minLength: 8)
             if let value {
                 Text(value)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .lineLimit(1)
                     .layoutPriority(1)
             }
             Image(systemName: trailingSystemImage)
-                .font(T3Typography.supportingStrong)
-                .foregroundStyle(T3Colors.textTertiary)
+                .font(EngineTypography.supportingStrong)
+                .foregroundStyle(EngineColors.textTertiary)
                 .accessibilityHidden(true)
         }
         .padding(.horizontal, 20)
@@ -648,11 +648,11 @@ private struct SettingsToggleRow: View {
             HStack(spacing: 12) {
                 SettingsRowIcon(systemName: systemImage)
                 Text(title)
-                    .font(T3Typography.threadBody)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.threadBody)
+                    .foregroundStyle(EngineColors.textPrimary)
             }
         }
-        .tint(T3Colors.accent)
+        .tint(EngineColors.accent)
         .padding(.horizontal, 20)
         .frame(minHeight: 56)
     }

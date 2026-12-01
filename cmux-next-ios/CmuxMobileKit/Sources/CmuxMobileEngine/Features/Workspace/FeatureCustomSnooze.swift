@@ -69,7 +69,7 @@ struct FeatureCustomSnoozeSheet: View {
             Form {
                 Section {
                     Text(selection.title)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .foregroundStyle(EngineColors.textPrimary)
                     Picker("Snooze until", selection: $mode) {
                         ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -89,16 +89,16 @@ struct FeatureCustomSnoozeSheet: View {
                         .pickerStyle(.segmented)
                     }
                 }
-                .listRowBackground(T3Colors.background)
+                .listRowBackground(EngineColors.background)
                 if let error {
                     Text(error)
                         .foregroundStyle(.red)
-                        .listRowBackground(T3Colors.background)
+                        .listRowBackground(EngineColors.background)
                         .accessibilityLabel(error)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Custom snooze")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

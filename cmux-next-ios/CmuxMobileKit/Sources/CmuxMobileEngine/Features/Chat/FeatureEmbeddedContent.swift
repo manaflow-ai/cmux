@@ -82,7 +82,7 @@ enum FeatureEmbeddedContent: Equatable, Sendable {
             return .html(.init(attachmentID: id, title: title.isEmpty ? "HTML" : title,
                                height: FeatureHTMLReference.clamp(height), heights: heights.sorted { $0.width < $1.width }))
         }
-        if let app = data["t3McpApp"], let id = boundedName(app["attachmentId"]),
+        if let app = data["engineMcpApp"], let id = boundedName(app["attachmentId"]),
            let server = boundedName(app["server"]), let tool = boundedName(app["tool"]),
            name == "\(server).\(tool)", let uri = app["resourceUri"]?.stringValue,
            uri.hasPrefix("ui://"), uri.count <= 4096 {
@@ -102,10 +102,10 @@ enum FeatureEmbeddedContent: Equatable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if name == "html_render" { return true }
         for pattern in [
-            "(?i)^mcp__(?:t3-code|t3_code|t3code)__html_render$",
-            "(?i)^(?:t3-code|t3_code|t3code)(?:[.:/]|\\s*·\\s*)html_render$",
-            "(?i)^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ])html_render$",
-            "(?i)^t3-code-.+_html_render$",
+            "(?i)^mcp__(?:cmux-engine|cmux_engine)__html_render$",
+            "(?i)^(?:cmux-engine|cmux_engine)(?:[.:/]|\\s*·\\s*)html_render$",
+            "(?i)^(?:mcp[-_]{1,2})?cmux[-_ ]?engine(?:__|[-_.:/ ])html_render$",
+            "(?i)^cmux-engine-.+_html_render$",
         ] where name.range(of: pattern, options: .regularExpression) != nil { return true }
         return false
     }

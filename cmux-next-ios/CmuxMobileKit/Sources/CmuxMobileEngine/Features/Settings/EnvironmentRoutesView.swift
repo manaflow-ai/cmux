@@ -37,21 +37,21 @@ struct EnvironmentRoutesView: View {
                     HStack(alignment: .top) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack {
-                                Text(route.label).foregroundStyle(T3Colors.textPrimary)
+                                Text(route.label).foregroundStyle(EngineColors.textPrimary)
                                 if snapshot?.activeRouteID == route.id {
-                                    Text("In use").foregroundStyle(T3Colors.success)
+                                    Text("In use").foregroundStyle(EngineColors.success)
                                 }
                             }
                             Text(route.httpBaseURL.absoluteString)
                                 .textSelection(.enabled)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .foregroundStyle(EngineColors.textSecondary)
                             if route.isLearned {
-                                Text("Found automatically").foregroundStyle(T3Colors.textSecondary)
+                                Text("Found automatically").foregroundStyle(EngineColors.textSecondary)
                             }
                         }
                         Spacer(minLength: 4)
                     }
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                     .contextMenu {
                         Button("Move up", systemImage: "arrow.up") { move(route, by: -1) }
                             .disabled(!canMove(route, by: -1))
@@ -79,12 +79,12 @@ struct EnvironmentRoutesView: View {
                 Text("Routes are tried in this order. Add a pairing link for another address on this environment.")
             }
             if let errorMessage {
-                Section { Text(errorMessage).foregroundStyle(T3Colors.danger) }
+                Section { Text(errorMessage).foregroundStyle(EngineColors.danger) }
             }
         }
         .disabled(isSaving)
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Routes")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { EditButton() }
@@ -168,11 +168,11 @@ private struct AddEnvironmentRouteView: View {
                 } footer: {
                     Text("Create a new pairing link on this environment, then paste it here.")
                 }
-                if let errorMessage { Text(errorMessage).foregroundStyle(T3Colors.danger) }
+                if let errorMessage { Text(errorMessage).foregroundStyle(EngineColors.danger) }
             }
             .disabled(isSaving)
             .scrollContentBackground(.hidden)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Add route")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

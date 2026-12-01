@@ -294,8 +294,8 @@ struct FeatureComposerView: View {
                 LinearGradient(
                     colors: [
                         .clear,
-                        T3Colors.background.opacity(0.94),
-                        T3Colors.background,
+                        EngineColors.background.opacity(0.94),
+                        EngineColors.background,
                     ],
                     startPoint: .top,
                     endPoint: .bottom
@@ -409,7 +409,7 @@ struct FeatureComposerView: View {
             FeatureComposerHandoffPreview(source: handoffSource, selection: resolvedSelection, providers: providers)
             composerSurfaceContent
         }
-            .frame(maxWidth: T3Metrics.readingWidth)
+            .frame(maxWidth: EngineMetrics.readingWidth)
             .frame(maxWidth: .infinity))
     }
 
@@ -443,10 +443,10 @@ struct FeatureComposerView: View {
                 collapsedComposer
             }
         }
-        .background(T3Colors.input.opacity(0.98), in: composerShape)
+        .background(EngineColors.input.opacity(0.98), in: composerShape)
         .overlay {
             composerShape
-                .stroke(T3Colors.inputBorder, lineWidth: 1)
+                .stroke(EngineColors.inputBorder, lineWidth: 1)
         }
         .clipShape(composerShape)
         .onChange(of: attachmentPreparation.isPreparing || isAttachmentFlowActive || voiceInputController.isBusy || contextImportID != nil, initial: true) { _, busy in
@@ -471,13 +471,13 @@ struct FeatureComposerView: View {
                 }
             } label: {
                 Text(composerPlaceholder)
-                    .font(T3Typography.composer)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.composer)
+                    .foregroundStyle(EngineColors.textTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
             .accessibilityLabel("Message agent")
             .accessibilityHint("Opens the message editor")
 
@@ -503,7 +503,7 @@ struct FeatureComposerView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 Divider()
-                    .overlay(T3Colors.separator)
+                    .overlay(EngineColors.separator)
                     .padding(.horizontal, 13)
             }
 
@@ -536,8 +536,8 @@ struct FeatureComposerView: View {
 
                 if text.isEmpty {
                     Text(composerPlaceholder)
-                        .font(T3Typography.composer)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.composer)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .padding(.horizontal, 16)
                         .padding(.top, 14)
                         .allowsHitTesting(false)
@@ -551,8 +551,8 @@ struct FeatureComposerView: View {
 
             if let blocker = modelSelectionBlocker ?? attachmentBlocker {
                 Label(blocker, systemImage: "exclamationmark.circle")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.warning)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 15)
                     .padding(.bottom, 4)
@@ -560,8 +560,8 @@ struct FeatureComposerView: View {
 
             if attachmentPreparation.isPreparing {
                 Label(attachmentPreparation.statusLabel, systemImage: "hourglass")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 15)
                     .padding(.bottom, 4)
@@ -574,7 +574,7 @@ struct FeatureComposerView: View {
                     Spacer()
                     Button("Cancel paste") { contextImportTask?.cancel() }
                 }
-                .font(T3Typography.supporting)
+                .font(EngineTypography.supporting)
                 .padding(.horizontal, 15)
                 .padding(.bottom, 4)
             }
@@ -587,8 +587,8 @@ struct FeatureComposerView: View {
                         Button("Retry", action: onRetryDraftSave)
                     }
                 }
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.danger)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.danger)
                 .padding(.horizontal, 15)
                 .padding(.bottom, 4)
                 .accessibilityIdentifier("composer-draft-save-error")
@@ -685,9 +685,9 @@ struct FeatureComposerView: View {
                 }
             } label: {
                 Text(interactionMode.label)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
             }
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityLabel("Interaction mode")
@@ -721,8 +721,8 @@ struct FeatureComposerView: View {
         Button("Hide keyboard", systemImage: "keyboard.chevron.compact.down", action: dismissKeyboard)
             .labelStyle(.iconOnly)
             .font(.system(size: 15, weight: .medium))
-            .foregroundStyle(T3Colors.textSecondary)
-            .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+            .foregroundStyle(EngineColors.textSecondary)
+            .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
             .contentShape(Rectangle())
             .buttonStyle(.plain)
             .accessibilityHint("Keeps your draft and shows the thread")
@@ -737,8 +737,8 @@ struct FeatureComposerView: View {
         Button(action: startVoiceInput) {
             Image(systemName: "mic")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(T3Colors.textSecondary)
-                .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                .foregroundStyle(EngineColors.textSecondary)
+                .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -749,28 +749,28 @@ struct FeatureComposerView: View {
     private var voiceInputFooter: some View {
         HStack(spacing: 8) {
             voiceInputStatus
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
 
             Spacer(minLength: 0)
 
             Button("Cancel") {
                 voiceInputController.cancel()
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
 
             if voiceInputController.phase == .recording {
                 Button("Stop") {
                     voiceInputController.stop()
                 }
-                .font(T3Typography.supporting.weight(.semibold))
+                .font(EngineTypography.supporting.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
                 .frame(minHeight: 34)
-                .background(T3Colors.accent, in: Capsule())
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .background(EngineColors.accent, in: Capsule())
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .accessibilityLabel("Stop recording and transcribe")
             }
         }
@@ -799,8 +799,8 @@ struct FeatureComposerView: View {
     private var voiceInputError: some View {
         HStack(spacing: 8) {
             Text(voiceInputController.errorMessage ?? "Voice input failed.")
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.danger)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.danger)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if let action = voiceInputController.errorAction {
@@ -812,14 +812,14 @@ struct FeatureComposerView: View {
                         startVoiceInput()
                     }
                 }
-                .font(T3Typography.supporting.weight(.semibold))
+                .font(EngineTypography.supporting.weight(.semibold))
             }
 
             Button("Dismiss") {
                 voiceInputController.cancel()
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
         }
         .padding(.horizontal, 15)
         .padding(.bottom, 4)
@@ -836,8 +836,8 @@ struct FeatureComposerView: View {
         } label: {
             traitsPickerLabel(control)
                 .frame(
-                    minWidth: T3Metrics.minimumTapTarget,
-                    minHeight: T3Metrics.minimumTapTarget
+                    minWidth: EngineMetrics.minimumTapTarget,
+                    minHeight: EngineMetrics.minimumTapTarget
                 )
                 .contentShape(Rectangle())
         }
@@ -879,8 +879,8 @@ struct FeatureComposerView: View {
                 .font(.system(size: 8, weight: .bold))
                 .fixedSize()
         }
-        .font(T3Typography.supporting)
-        .foregroundStyle(T3Colors.textSecondary)
+        .font(EngineTypography.supporting)
+        .foregroundStyle(EngineColors.textSecondary)
         .contentShape(Rectangle())
     }
 
@@ -890,8 +890,8 @@ struct FeatureComposerView: View {
                 .font(.system(size: showsStop ? 11 : 14, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 34, height: 34)
-                .background(showsStop ? T3Colors.danger : T3Colors.accent, in: Circle())
-                .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                .background(showsStop ? EngineColors.danger : EngineColors.accent, in: Circle())
+                .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1070,8 +1070,8 @@ struct FeatureComposerView: View {
                 }
             }
         }
-        .font(T3Typography.supporting)
-        .foregroundStyle(status.failures.isEmpty ? T3Colors.textSecondary : T3Colors.danger)
+        .font(EngineTypography.supporting)
+        .foregroundStyle(status.failures.isEmpty ? EngineColors.textSecondary : EngineColors.danger)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 15)
         .padding(.bottom, 4)
@@ -1573,7 +1573,7 @@ private struct FeatureComposerTraitsMenu: View {
                 ForEach(Array(control.sections.enumerated()), id: \.element.id) { index, section in
                     if index > 0 {
                         Divider()
-                            .overlay(T3Colors.separator)
+                            .overlay(EngineColors.separator)
                             .padding(.vertical, 5)
                     }
                     traitSection(section)
@@ -1584,15 +1584,15 @@ private struct FeatureComposerTraitsMenu: View {
         .scrollIndicators(.hidden)
         .frame(width: 292)
         .frame(maxHeight: 520)
-        .background(T3Colors.surface)
+        .background(EngineColors.surface)
         .accessibilityIdentifier("composer-traits-menu")
     }
 
     private func traitSection(_ section: FeatureComposerTraitsControl.Section) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(section.label)
-                .font(T3Typography.supportingStrong)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supportingStrong)
+                .foregroundStyle(EngineColors.textSecondary)
                 .padding(.horizontal, 10)
                 .padding(.top, 5)
                 .padding(.bottom, 3)
@@ -1606,22 +1606,22 @@ private struct FeatureComposerTraitsMenu: View {
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 5) {
                                 Text(choice.label)
-                                    .font(T3Typography.control)
-                                    .foregroundStyle(T3Colors.textPrimary)
+                                    .font(EngineTypography.control)
+                                    .foregroundStyle(EngineColors.textPrimary)
                                     .lineLimit(1)
                                 if choice.isDefault {
                                     Text("Default")
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(T3Colors.textSecondary)
+                                        .foregroundStyle(EngineColors.textSecondary)
                                         .padding(.horizontal, 6)
                                         .padding(.vertical, 2)
-                                        .background(T3Colors.subtleStrong, in: Capsule())
+                                        .background(EngineColors.subtleStrong, in: Capsule())
                                 }
                             }
                             if let detail = choice.detail {
                                 Text(detail)
-                                    .font(T3Typography.supporting)
-                                    .foregroundStyle(T3Colors.textTertiary)
+                                    .font(EngineTypography.supporting)
+                                    .foregroundStyle(EngineColors.textTertiary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
@@ -1629,7 +1629,7 @@ private struct FeatureComposerTraitsMenu: View {
                         if isCurrent {
                             Image(systemName: "checkmark")
                                 .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(T3Colors.accent)
+                                .foregroundStyle(EngineColors.accent)
                                 .padding(.top, 3)
                         }
                     }
@@ -1637,7 +1637,7 @@ private struct FeatureComposerTraitsMenu: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, choice.detail == nil ? 1 : 4)
                     .background(
-                        isCurrent ? T3Colors.accent.opacity(0.12) : .clear,
+                        isCurrent ? EngineColors.accent.opacity(0.12) : .clear,
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                     .contentShape(Rectangle())
@@ -1711,17 +1711,17 @@ private struct FeatureContextMeter: View {
     var body: some View {
         ZStack {
             Circle()
-                .stroke(T3Colors.border, lineWidth: 2)
+                .stroke(EngineColors.border, lineWidth: 2)
             Circle()
                 .trim(from: 0, to: clampedUsage)
                 .stroke(
-                    T3Colors.textSecondary,
+                    EngineColors.textSecondary,
                     style: StrokeStyle(lineWidth: 2, lineCap: .round)
                 )
                 .rotationEffect(.degrees(-90))
         }
         .frame(width: 18, height: 18)
-        .frame(width: 30, height: T3Metrics.minimumTapTarget)
+        .frame(width: 30, height: EngineMetrics.minimumTapTarget)
         .accessibilityElement()
         .accessibilityLabel("Context used")
         .accessibilityValue("\(Int((clampedUsage * 100).rounded())) percent")

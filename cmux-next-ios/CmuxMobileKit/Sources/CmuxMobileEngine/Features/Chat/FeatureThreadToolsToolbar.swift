@@ -31,7 +31,7 @@ struct FeatureThreadNavigationChrome: ViewModifier {
             .navigationBarBackButtonHidden(false)
             .toolbar(.visible, for: .navigationBar)
             .toolbarRole(.editor)
-            .t3NavigationChrome()
+            .engineNavigationChrome()
             .toolbar {
                 ToolbarItem(placement: .principal) { header }
                 if #available(iOS 27, *), showsDirectTools {

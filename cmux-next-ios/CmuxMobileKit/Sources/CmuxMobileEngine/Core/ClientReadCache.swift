@@ -107,7 +107,7 @@ actor ClientReadCache {
     init(directoryURL: URL? = nil, writeDelay: Duration = .seconds(1)) {
         self.directoryURL = directoryURL ?? FileManager.default.urls(
             for: .cachesDirectory, in: .userDomainMask
-        ).first!.appendingPathComponent("T3CodeSwift/client-reads", isDirectory: true)
+        ).first!.appendingPathComponent("CmuxEngineSwift/client-reads", isDirectory: true)
         self.writeDelay = writeDelay
     }
 
@@ -176,7 +176,7 @@ actor ClientReadCache {
             schedule(lease)
             return
         }
-        guard let data = try? JSONEncoder.t3.encode(history), data.count <= Self.maximumHistoryBytes else {
+        guard let data = try? JSONEncoder.engine.encode(history), data.count <= Self.maximumHistoryBytes else {
             guard document.histories.removeValue(forKey: history.thread.id) != nil else { return }
             documents[lease.scope.environmentID] = document
             schedule(lease)
@@ -290,10 +290,10 @@ actor ClientReadCache {
         let id = lease.scope.environmentID
         writes.removeValue(forKey: id)?.cancel()
         document.savedAt = .now
-        var data = try JSONEncoder.t3.encode(document)
+        var data = try JSONEncoder.engine.encode(document)
         while data.count > Self.maximumEnvironmentBytes, let oldest = document.histories.min(by: { $0.value.savedAt < $1.value.savedAt }) {
             document.histories[oldest.key] = nil
-            data = try JSONEncoder.t3.encode(document)
+            data = try JSONEncoder.engine.encode(document)
         }
         guard data.count <= Self.maximumEnvironmentBytes else {
             documents[id] = Document(scope: lease.scope)
@@ -355,7 +355,7 @@ actor ClientReadCache {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               size <= Self.maximumEnvironmentBytes,
               let data = try? Data(contentsOf: url),
-              let document = try? JSONDecoder.t3.decode(Document.self, from: data), document.version == 1,
+              let document = try? JSONDecoder.engine.decode(Document.self, from: data), document.version == 1,
               document.shell.map({ $0.orchestrationProtocolVersion == 2 }) ?? true else { return nil }
         return document
     }

@@ -89,7 +89,7 @@ struct MarkdownMessageView: View {
                 // Parsing waits briefly so token-by-token streaming cancels stale revisions
                 // instead of scheduling work for content the user will never see.
                 Text(verbatim: source)
-                    .font(T3Typography.threadBody)
+                    .font(EngineTypography.threadBody)
                     .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -281,8 +281,8 @@ private enum MarkdownTextColor: Equatable, Sendable {
 
     var uiColor: UIColor {
         switch self {
-        case .primary: T3Colors.uiTextPrimary
-        case .secondary: T3Colors.uiTextSecondary
+        case .primary: EngineColors.uiTextPrimary
+        case .secondary: EngineColors.uiTextSecondary
         }
     }
 }
@@ -397,11 +397,11 @@ private struct MarkdownBlockView: View, Equatable {
                 spacing: 9,
                 textColor: .secondary
             )
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .padding(.leading, 14)
                 .overlay(alignment: .leading) {
                     Rectangle()
-                        .fill(T3Colors.textTertiary)
+                        .fill(EngineColors.textTertiary)
                         .frame(width: 2)
                 }
 
@@ -425,7 +425,7 @@ private struct MarkdownBlockView: View, Equatable {
 
         case .thematicBreak:
             Rectangle()
-                .fill(T3Colors.separator)
+                .fill(EngineColors.separator)
                 .frame(height: 1)
                 .padding(.vertical, 2)
                 .accessibilityHidden(true)
@@ -452,11 +452,11 @@ private struct MarkdownTableView: View {
             // Preserve the grid's measured column widths so it overflows and scrolls
             // instead of compressing prose columns into unreadable slivers.
             .fixedSize(horizontal: true, vertical: true)
-            .background(T3Colors.surface)
+            .background(EngineColors.surface)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .stroke(T3Colors.border, lineWidth: 1)
+                    .stroke(EngineColors.border, lineWidth: 1)
             }
         }
         .scrollIndicators(.visible)
@@ -490,16 +490,16 @@ private struct MarkdownTableView: View {
                     .overlay(alignment: .trailing) {
                         if columnIndex < cells.count - 1 {
                             Rectangle()
-                                .fill(T3Colors.separator)
+                                .fill(EngineColors.separator)
                                 .frame(width: 1)
                         }
                     }
             }
         }
-        .background(isHeader ? T3Colors.surfaceRaised : T3Colors.surface)
+        .background(isHeader ? EngineColors.surfaceRaised : EngineColors.surface)
         .overlay(alignment: .bottom) {
             Rectangle()
-                .fill(T3Colors.separator)
+                .fill(EngineColors.separator)
                 .frame(height: 1)
         }
     }
@@ -546,20 +546,20 @@ private struct MarkdownListView: View {
     private func marker(for item: MarkdownRenderedListItem, offset: Int) -> some View {
         if let task = item.task {
             Image(systemName: task == .complete ? "checkmark.square.fill" : "square")
-                .font(T3Typography.control)
+                .font(EngineTypography.control)
                 .foregroundStyle(
-                    task == .complete ? T3Colors.success : T3Colors.textSecondary
+                    task == .complete ? EngineColors.success : EngineColors.textSecondary
                 )
                 .accessibilityLabel(task == .complete ? "Completed" : "Not completed")
         } else if let start {
             Text("\(start + offset).")
-                .font(T3Typography.supporting.monospaced())
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting.monospaced())
+                .foregroundStyle(EngineColors.textSecondary)
                 .accessibilityLabel("Item \(start + offset)")
         } else {
             Text("•")
-                .font(T3Typography.threadBody.weight(.semibold))
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.threadBody.weight(.semibold))
+                .foregroundStyle(EngineColors.textSecondary)
                 .accessibilityHidden(true)
         }
     }
@@ -587,24 +587,24 @@ private struct MarkdownVideoView: View {
         VStack(alignment: .leading, spacing: 6) {
             if !canResolve {
                 Label("Video unavailable", systemImage: "video.slash")
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
             } else if playbackRequested {
                 FeatureVideoPlayerView(resolveURL: { try await media.resolveURL(context: context) })
                     .aspectRatio(16 / 9, contentMode: .fit)
             } else {
                 Button { playbackRequested = true } label: {
                     Label("Play video", systemImage: "play.rectangle")
-                        .font(T3Typography.control)
+                        .font(EngineTypography.control)
                         .frame(maxWidth: .infinity)
                         .frame(height: 160)
-                        .background(T3Colors.surfaceRaised)
+                        .background(EngineColors.surfaceRaised)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(image.alternativeText.isEmpty ? "Play video" : "Play \(image.alternativeText)")
             }
             if canResolve, let previewURL = media.previewURL {
                 Button("Open video", systemImage: "arrow.up.left.and.arrow.down.right") { openURL(previewURL) }
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                     .buttonStyle(.plain)
             }
         }
@@ -652,9 +652,9 @@ private struct MarkdownImageView: View {
                 } else {
                     Image(systemName: currentRequest && failed ? "exclamationmark.triangle" : "photo")
                         .font(.title2)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(T3Colors.surfaceRaised)
+                        .background(EngineColors.surfaceRaised)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -689,7 +689,7 @@ private struct MarkdownImageView: View {
             case let .workspaceFile(path):
                 guard let context else { return }
                 var components = URLComponents()
-                components.scheme = "t3code"
+                components.scheme = "cmux-engine"
                 components.host = "media-preview"
                 components.path = "/open"
                 components.queryItems = [
@@ -727,11 +727,11 @@ private struct CodexArtifactTemplateView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(template.displayName)
-                    .font(T3Typography.threadBody.weight(.medium))
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.threadBody.weight(.medium))
+                    .foregroundStyle(EngineColors.textPrimary)
                 Text(template.kind.label)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             Spacer(minLength: 8)
             Button("Use") {
@@ -814,20 +814,20 @@ private struct MarkdownCodeBlockView: View {
             HStack(spacing: 8) {
                 if let language, !language.isEmpty {
                     Text(language.uppercased())
-                        .font(T3Typography.supportingStrong)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supportingStrong)
+                        .foregroundStyle(EngineColors.textTertiary)
                 } else {
                     Text("CODE")
-                        .font(T3Typography.supportingStrong)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supportingStrong)
+                        .foregroundStyle(EngineColors.textTertiary)
                 }
                 Spacer(minLength: 8)
                 Button {
                     wrapOverride = !wrapsLines
                 } label: {
                     Label("Wrap", systemImage: "arrow.turn.down.left")
-                        .font(T3Typography.control)
-                        .foregroundStyle(wrapsLines ? T3Colors.accent : T3Colors.textSecondary)
+                        .font(EngineTypography.control)
+                        .foregroundStyle(wrapsLines ? EngineColors.accent : EngineColors.textSecondary)
                         .frame(minHeight: 32)
                 }
                 .buttonStyle(.plain)
@@ -837,8 +837,8 @@ private struct MarkdownCodeBlockView: View {
                     UIPasteboard.general.string = code
                 } label: {
                     Label("Copy", systemImage: "doc.on.doc")
-                        .font(T3Typography.control)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.control)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(minHeight: 32)
                 }
                 .buttonStyle(.plain)
@@ -848,7 +848,7 @@ private struct MarkdownCodeBlockView: View {
             .frame(minHeight: 40)
 
             Rectangle()
-                .fill(T3Colors.separator)
+                .fill(EngineColors.separator)
                 .frame(height: 1)
 
             Group {
@@ -875,13 +875,13 @@ private struct MarkdownCodeBlockView: View {
                     .scrollIndicators(.hidden)
                 }
             }
-            .t3CodeTextSize()
+            .cmuxEngineTextSize()
         }
-        .background(T3Colors.surfaceRaised)
+        .background(EngineColors.surfaceRaised)
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .overlay {
             RoundedRectangle(cornerRadius: 10)
-                .stroke(T3Colors.border, lineWidth: 1)
+                .stroke(EngineColors.border, lineWidth: 1)
         }
     }
 }
@@ -1031,7 +1031,7 @@ private struct MarkdownSelectableText: UIViewRepresentable {
         textView.textContainer.lineBreakMode = wrapsLines ? .byWordWrapping : .byClipping
         textView.adjustsFontForContentSizeCategory = true
         textView.linkTextAttributes = [
-            .foregroundColor: T3Colors.uiAccent,
+            .foregroundColor: EngineColors.uiAccent,
             .underlineStyle: 0,
         ]
         textView.accessibilityTraits = .staticText
@@ -1288,7 +1288,7 @@ enum MarkdownSelectableTextAttributes {
     static func make(
         from rendered: MarkdownRenderedInline,
         lineSpacing: CGFloat,
-        foregroundColor: UIColor = T3Colors.uiTextPrimary,
+        foregroundColor: UIColor = EngineColors.uiTextPrimary,
         dynamicTypeSize: DynamicTypeSize = .large,
         wrapsLines: Bool = true,
         skills: [FeatureProviderSkill] = [],
@@ -1311,7 +1311,7 @@ enum MarkdownSelectableTextAttributes {
                 .paragraphStyle: paragraphStyle,
             ]
             if intent?.contains(.code) == true {
-                attributes[.backgroundColor] = T3Colors.uiSurfaceRaised
+                attributes[.backgroundColor] = EngineColors.uiSurfaceRaised
             }
             if intent?.contains(.strikethrough) == true {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue

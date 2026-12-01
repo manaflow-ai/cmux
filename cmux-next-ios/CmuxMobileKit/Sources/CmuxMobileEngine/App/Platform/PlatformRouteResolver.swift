@@ -179,7 +179,7 @@ public struct PlatformThreadPromptRequest: Equatable, Hashable, Sendable {
 /// Decides which links tapped inside the app navigate in place instead of
 /// being handed to the system.
 ///
-/// A T3 link only stays in the app when it names a destination this device can
+/// A cmux link only stays in the app when it names a destination this device can
 /// already show, so unknown web links keep opening on the web instead of
 /// failing with an in-app error. Pairing links are always left to the system so
 /// onboarding keeps owning connection confirmation.

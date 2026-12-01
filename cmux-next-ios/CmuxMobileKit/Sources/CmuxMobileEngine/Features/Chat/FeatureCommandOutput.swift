@@ -73,11 +73,11 @@ struct FeatureCommandOutputView: View {
                 Text("Loading output…")
             }
             if case let .failed(message) = state.phase {
-                Text("Could not load output: \(message)").foregroundStyle(T3Colors.danger)
+                Text("Could not load output: \(message)").foregroundStyle(EngineColors.danger)
                 Button("Retry", action: retry).buttonStyle(.plain)
             }
         }
-        .font(T3Typography.tool)
+        .font(EngineTypography.tool)
     }
 }
 

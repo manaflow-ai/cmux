@@ -27,7 +27,7 @@ public struct EnvironmentRoute: Codable, Identifiable, Equatable, Sendable {
     }
 
     public var label: String {
-        if id == "relay" { return "T3 Connect" }
+        if id == "relay" { return "cmux relay" }
         switch endpointKind {
         case .lan: return "Local network"
         case .tailnet: return "Tailscale"

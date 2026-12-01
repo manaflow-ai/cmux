@@ -40,7 +40,7 @@ private enum AppleVoiceInputError: Error {
 
 /// Voice failures show one short message in the composer. The real error goes
 /// here so a failure on a device can be read in Console.
-private let voiceInputLogger = Logger(subsystem: "com.t3tools.t3code", category: "VoiceInput")
+private let voiceInputLogger = Logger(subsystem: "dev.cmux.mobile.engine", category: "VoiceInput")
 
 private struct AppleVoiceAudioSessionConfiguration {
     let category: AVAudioSession.Category
@@ -329,7 +329,7 @@ private final class AppleVoiceInputAdapter: FeatureVoiceInputAdapter {
     func startRecording(maximumDuration: TimeInterval) async throws {
         // Uncompressed PCM in the analyzer's format, so transcription reads it without conversion.
         let url = fileManager.temporaryDirectory
-            .appendingPathComponent("t3-voice-\(UUID().uuidString)")
+            .appendingPathComponent("cmux-engine-voice-\(UUID().uuidString)")
             .appendingPathExtension("caf")
         ownedRecordingURLs.insert(url)
         recordingURL = url

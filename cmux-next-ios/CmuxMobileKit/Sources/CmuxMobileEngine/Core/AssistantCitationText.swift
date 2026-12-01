@@ -3,7 +3,7 @@ import Foundation
 
 /// Queue previews expand citations for reading; editing and sending retain the original links.
 enum AssistantCitationText {
-    private static let pattern = try! NSRegularExpression(pattern: #"\[Assistant quote\]\((t3-citation://v1/[^\s)]{1,160000})\)"#)
+    private static let pattern = try! NSRegularExpression(pattern: #"\[Assistant quote\]\((cmux-engine-citation://v1/[^\s)]{1,160000})\)"#)
 
     static func plainText(_ source: String) -> String {
         var result = source
@@ -20,7 +20,7 @@ enum AssistantCitationText {
         guard var url = URLComponents(string: href) else { return nil }
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
         let path = url.path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-        guard url.scheme == "t3-citation", url.host == "v1",
+        guard url.scheme == "cmux-engine-citation", url.host == "v1",
               url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
               path.count == 3,
               path.allSatisfy({ !$0.isEmpty && $0.utf16.count <= 512 }),

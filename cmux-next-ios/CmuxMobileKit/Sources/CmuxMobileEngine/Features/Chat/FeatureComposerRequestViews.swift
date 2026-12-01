@@ -15,31 +15,31 @@ struct FeatureComposerApprovalPanel: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 8) {
                     Text("Pending approval")
-                        .font(T3Typography.eyebrow)
+                        .font(EngineTypography.eyebrow)
                         .tracking(1.3)
                         .textCase(.uppercase)
-                        .foregroundStyle(T3Colors.warning)
+                        .foregroundStyle(EngineColors.warning)
 
                     Spacer()
 
                     if total > 1 {
                         Text("\(position)/\(total)")
-                            .font(T3Typography.supportingStrong.monospacedDigit())
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .font(EngineTypography.supportingStrong.monospacedDigit())
+                            .foregroundStyle(EngineColors.textTertiary)
                     }
                 }
 
                 Text(approval.appName ?? approval.title)
-                    .font(T3Typography.navigationTitle)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.navigationTitle)
+                    .foregroundStyle(EngineColors.textPrimary)
                     .padding(.top, 5)
 
                 VStack(alignment: .leading, spacing: 5) {
                     Text(detailLabel)
-                        .font(T3Typography.supportingStrong)
+                        .font(EngineTypography.supportingStrong)
                         .tracking(0.7)
                         .textCase(.uppercase)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .foregroundStyle(EngineColors.textTertiary)
 
                     // A patch or command can be a whole diff. Scroll it so
                     // the decision buttons below never leave the screen.
@@ -47,54 +47,54 @@ struct FeatureComposerApprovalPanel: View {
                         Text(approval.detail)
                             .font(
                                 approval.kind == .command
-                                    ? T3Typography.code
-                                    : T3Typography.threadBody
+                                    ? EngineTypography.code
+                                    : EngineTypography.threadBody
                             )
-                            .foregroundStyle(T3Colors.textPrimary.opacity(0.92))
+                            .foregroundStyle(EngineColors.textPrimary.opacity(0.92))
                             .lineSpacing(3)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
-                            .t3CodeTextSize(approval.kind == .command)
+                            .cmuxEngineTextSize(approval.kind == .command)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: FeatureThreadViewport.panelHeight(220, in: viewportHeight))
                 }
                 .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(T3Colors.input, in: RoundedRectangle(cornerRadius: 10))
+                .background(EngineColors.input, in: RoundedRectangle(cornerRadius: 10))
                 .overlay {
                     RoundedRectangle(cornerRadius: 10)
-                        .stroke(T3Colors.border, lineWidth: 1)
+                        .stroke(EngineColors.border, lineWidth: 1)
                 }
                 .padding(.top, 9)
 
                 if !approval.canRespond {
                     Text("The provider process for this request is no longer available. Interrupt or restart the run to continue.")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .padding(.top, 9)
                 }
                 if let warning = options.compactMap(\.warning).first(where: { !$0.isEmpty }) {
                     Text(warning)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.warning)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.warning)
                         .padding(.top, 9)
                 }
             }
             .padding(.horizontal, 15)
             .padding(.vertical, 12)
-            .background(T3Colors.subtle)
+            .background(EngineColors.subtle)
 
-            Divider().overlay(T3Colors.separator)
+            Divider().overlay(EngineColors.separator)
 
             VStack(spacing: 9) {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 7) {
                     ForEach(positiveOptions) { option in
                         approvalButton(
                             option.label,
-                            background: option.decision == .allowOnce ? T3Colors.accent : .clear,
-                            border: option.decision == .allowOnce ? .clear : T3Colors.border,
-                            foreground: option.decision == .allowOnce ? .white : T3Colors.textPrimary,
+                            background: option.decision == .allowOnce ? EngineColors.accent : .clear,
+                            border: option.decision == .allowOnce ? .clear : EngineColors.border,
+                            foreground: option.decision == .allowOnce ? .white : EngineColors.textPrimary,
                             action: { onDecision(option.decision) }
                         )
                     }
@@ -107,17 +107,17 @@ struct FeatureComposerApprovalPanel: View {
                         Button(option.label, role: .destructive) {
                             onDecision(option.decision)
                         }
-                        .foregroundStyle(T3Colors.danger)
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .foregroundStyle(EngineColors.danger)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .disabled(!approval.canRespond)
                         .opacity(approval.canRespond ? 1 : 0.56)
                     }
 
                     Button("Cancel turn", action: onCancelTurn)
-                        .foregroundStyle(T3Colors.textTertiary)
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .foregroundStyle(EngineColors.textTertiary)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                 }
-                .font(T3Typography.supportingStrong)
+                .font(EngineTypography.supportingStrong)
                 .buttonStyle(.plain)
                 .frame(maxWidth: .infinity)
             }
@@ -139,10 +139,10 @@ struct FeatureComposerApprovalPanel: View {
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(T3Typography.control.weight(.semibold))
+                .font(EngineTypography.control.weight(.semibold))
                 .foregroundStyle(foreground)
                 .frame(maxWidth: .infinity)
-                .frame(height: T3Metrics.minimumTapTarget)
+                .frame(height: EngineMetrics.minimumTapTarget)
                 .background(background, in: RoundedRectangle(cornerRadius: 10))
                 .overlay {
                     RoundedRectangle(cornerRadius: 10)
@@ -206,17 +206,17 @@ struct FeatureComposerUserInputPanel: View {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(spacing: 8) {
                             Text(question.header)
-                                .font(T3Typography.eyebrow)
+                                .font(EngineTypography.eyebrow)
                                 .tracking(1.3)
                                 .textCase(.uppercase)
-                                .foregroundStyle(T3Colors.accent)
+                                .foregroundStyle(EngineColors.accent)
 
                             Spacer()
 
                             if input.questions.count > 1 {
                                 Text("\(questionIndex + 1)/\(input.questions.count)")
-                                    .font(T3Typography.supportingStrong.monospacedDigit())
-                                    .foregroundStyle(T3Colors.textTertiary)
+                                    .font(EngineTypography.supportingStrong.monospacedDigit())
+                                    .foregroundStyle(EngineColors.textTertiary)
                             }
                         }
 
@@ -224,30 +224,30 @@ struct FeatureComposerUserInputPanel: View {
                             markdown: question.question,
                             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
                         )) ?? AttributedString(question.question))
-                            .font(T3Typography.navigationTitle)
-                            .foregroundStyle(T3Colors.textPrimary)
+                            .font(EngineTypography.navigationTitle)
+                            .foregroundStyle(EngineColors.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 5)
 
                         if question.allowsMultiple {
                             Text("Select one or more options")
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textTertiary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textTertiary)
                                 .padding(.top, 4)
                         }
                         if !input.canRespond {
                             Text("The provider process for this request is no longer available. Interrupt or restart the run to continue.")
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textSecondary)
                                 .padding(.top, 9)
                         }
                     }
                     .padding(.horizontal, 15)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(T3Colors.subtle)
+                    .background(EngineColors.subtle)
 
-                    Divider().overlay(T3Colors.separator)
+                    Divider().overlay(EngineColors.separator)
 
                     if !question.options.isEmpty {
                         ScrollView {
@@ -284,27 +284,27 @@ struct FeatureComposerUserInputPanel: View {
                                 .disabled(restoredInputID != input.id)
                             }
                             Image(systemName: "pencil")
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textTertiary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textTertiary)
 
                             TextField(
                                 "Write custom answer",
                                 text: answerBinding(for: question),
                                 axis: .vertical
                             )
-                            .font(T3Typography.composer)
+                            .font(EngineTypography.composer)
                             .lineLimit(1...4)
                             .submitLabel(.return)
                         }
                         .padding(.horizontal, 12)
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .background(
-                            T3Colors.input,
+                            EngineColors.input,
                             in: RoundedRectangle(cornerRadius: 11)
                         )
                         .overlay {
                             RoundedRectangle(cornerRadius: 11)
-                                .stroke(T3Colors.inputBorder, lineWidth: 1)
+                                .stroke(EngineColors.inputBorder, lineWidth: 1)
                         }
                         .padding(.horizontal, 10)
                         .padding(.top, 7)
@@ -318,20 +318,20 @@ struct FeatureComposerUserInputPanel: View {
                     }
                     if preparation.isPreparing || isResponding || isSubmittingAnswer {
                         Text(preparation.isPreparing ? preparation.statusLabel : responseStatus)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                             .padding(.top, 6)
                     }
                     if let draftError {
                         Text(draftError)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.danger)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.danger)
                             .padding(.horizontal, 10)
                     }
                     if let attachmentBlocker {
                         Text(attachmentBlocker)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.danger)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.danger)
                             .padding(.horizontal, 10)
                     }
 
@@ -346,9 +346,9 @@ struct FeatureComposerUserInputPanel: View {
                                     await onDismiss()
                                 }
                             }
-                                .font(T3Typography.control)
-                                .foregroundStyle(T3Colors.textSecondary)
-                                .frame(minHeight: T3Metrics.minimumTapTarget)
+                                .font(EngineTypography.control)
+                                .foregroundStyle(EngineColors.textSecondary)
+                                .frame(minHeight: EngineMetrics.minimumTapTarget)
                                 .accessibilityLabel("Dismiss question without replying")
                                 .disabled(!input.canRespond || preparation.isPreparing || attachmentFlowActive)
                         }
@@ -357,11 +357,11 @@ struct FeatureComposerUserInputPanel: View {
                                 questionIndex -= 1
                             }
                             .disabled(preparation.isPreparing || attachmentFlowActive)
-                            .font(T3Typography.control.weight(.semibold))
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.control.weight(.semibold))
+                            .foregroundStyle(EngineColors.textSecondary)
                             .frame(
-                                minWidth: T3Metrics.minimumTapTarget,
-                                minHeight: T3Metrics.minimumTapTarget
+                                minWidth: EngineMetrics.minimumTapTarget,
+                                minHeight: EngineMetrics.minimumTapTarget
                             )
                         }
 
@@ -369,11 +369,11 @@ struct FeatureComposerUserInputPanel: View {
 
                         Button(action: advanceOrSubmit) {
                             Text(isLastQuestion ? "Submit" : "Next question")
-                                .font(T3Typography.control.weight(.semibold))
+                                .font(EngineTypography.control.weight(.semibold))
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 18)
-                                .frame(height: T3Metrics.minimumTapTarget)
-                                .background(T3Colors.accent, in: Capsule())
+                                .frame(height: EngineMetrics.minimumTapTarget)
+                                .background(EngineColors.accent, in: Capsule())
                         }
                         .buttonStyle(.plain)
                         .disabled(!canAdvance)
@@ -488,13 +488,13 @@ struct FeatureComposerUserInputPanel: View {
             HStack(alignment: .center, spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(option.label)
-                        .font(T3Typography.control)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.control)
+                        .foregroundStyle(EngineColors.textPrimary)
 
                     if !option.detail.isEmpty, option.detail != option.label {
                         Text(option.detail)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -503,30 +503,30 @@ struct FeatureComposerUserInputPanel: View {
 
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(T3Typography.supporting.weight(.bold))
-                        .foregroundStyle(T3Colors.accent)
+                        .font(EngineTypography.supporting.weight(.bold))
+                        .foregroundStyle(EngineColors.accent)
                 } else if number <= 9 {
                     Text("\(number)")
                         .font(.caption2.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .frame(width: 20, height: 20)
                         .overlay {
                             RoundedRectangle(cornerRadius: 5)
-                                .stroke(T3Colors.border, lineWidth: 1)
+                                .stroke(EngineColors.border, lineWidth: 1)
                         }
                 }
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, minHeight: T3Metrics.minimumTapTarget, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: EngineMetrics.minimumTapTarget, alignment: .leading)
             .background(
-                isSelected ? T3Colors.accent.opacity(0.12) : T3Colors.subtle,
+                isSelected ? EngineColors.accent.opacity(0.12) : EngineColors.subtle,
                 in: RoundedRectangle(cornerRadius: 10)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
                     .stroke(
-                        isSelected ? T3Colors.accent.opacity(0.46) : Color.clear,
+                        isSelected ? EngineColors.accent.opacity(0.46) : Color.clear,
                         lineWidth: 1
                     )
             }

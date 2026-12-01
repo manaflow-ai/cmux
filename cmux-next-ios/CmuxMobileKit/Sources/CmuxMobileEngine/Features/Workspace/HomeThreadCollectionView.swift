@@ -42,7 +42,7 @@ struct HomeThreadCollectionView: UIViewRepresentable {
     func makeUIView(context: Context) -> UICollectionView {
         context.coordinator.openURL = context.environment.openURL
         var configuration = UICollectionLayoutListConfiguration(appearance: .plain)
-        configuration.backgroundColor = T3Colors.uiBackground
+        configuration.backgroundColor = EngineColors.uiBackground
         configuration.showsSeparators = false
         configuration.headerMode = .none
         configuration.footerMode = .none
@@ -58,7 +58,7 @@ struct HomeThreadCollectionView: UIViewRepresentable {
             guard let collectionView else { return }
             coordinator?.applyQueuedUpdate(in: collectionView)
         }
-        collectionView.backgroundColor = T3Colors.uiBackground
+        collectionView.backgroundColor = EngineColors.uiBackground
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .interactive
         collectionView.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 74, right: 0)
@@ -439,7 +439,7 @@ struct HomeThreadCollectionView: UIViewRepresentable {
 
             cell.backgroundConfiguration = UIBackgroundConfiguration.clear()
             cell.accessories = []
-            cell.tintColor = T3Colors.uiTextPrimary
+            cell.tintColor = EngineColors.uiTextPrimary
             cell.clipsToBounds = true
             cell.contentView.clipsToBounds = true
             cell.contentView.accessibilityElementsHidden = true
@@ -1227,12 +1227,12 @@ private struct HomeCollectionCellContent: View {
                 title: shelf.title,
                 count: count,
                 isExpanded: isExpanded,
-                accent: shelf == .snoozed ? T3Colors.accent : nil
+                accent: shelf == .snoozed ? EngineColors.accent : nil
             )
         case let .empty(shelf):
             Text(shelf == .active ? "No active tasks" : "None")
-                .font(T3Typography.homeMetadata)
-                .foregroundStyle(T3Colors.textTertiary)
+                .font(EngineTypography.homeMetadata)
+                .foregroundStyle(EngineColors.textTertiary)
                 .frame(maxWidth: .infinity, minHeight: shelf == .active ? 68 : 34, alignment: .center)
         case let .showMoreSettled(remaining):
             HStack {
@@ -1240,19 +1240,19 @@ private struct HomeCollectionCellContent: View {
                 Spacer()
                 Text("\(remaining)")
                     .monospacedDigit()
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .foregroundStyle(EngineColors.textTertiary)
             }
-            .font(T3Typography.homeMetadata.weight(.semibold))
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.homeMetadata.weight(.semibold))
+            .foregroundStyle(EngineColors.textSecondary)
             .padding(.horizontal, 34)
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
         case .searchEmpty:
             ContentUnavailableView("No matching tasks", systemImage: "magnifyingglass")
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .frame(maxWidth: .infinity, minHeight: 160)
         case .pinnedDivider:
             Rectangle()
-                .fill(T3Colors.textTertiary.opacity(0.18))
+                .fill(EngineColors.textTertiary.opacity(0.18))
                 .frame(height: 1)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 3)

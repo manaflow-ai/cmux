@@ -26,7 +26,7 @@ enum MobileClientMetadata {
     }
 }
 
-public actor T3Client {
+public actor EngineClient {
     public let environment: Environment
     let api: EnvironmentAPI
     let rpc: WebSocketRPCClient
@@ -1848,9 +1848,9 @@ public actor EnvironmentRuntime {
     private let webSocketConnector: any WebSocketConnecting
     private let managedAuthorization: (any ManagedEnvironmentAuthorizing)?
     private let rpcConnectionWaitTimeout: Duration
-    private var clients: [String: T3Client] = [:]
+    private var clients: [String: EngineClient] = [:]
     private let routeResolver: EnvironmentRouteResolver
-    private var routeTasks: [String: Task<T3Client, Error>] = [:]
+    private var routeTasks: [String: Task<EngineClient, Error>] = [:]
     private var routeGenerations: [String: Int] = [:]
 
     public init(
@@ -1884,7 +1884,7 @@ public actor EnvironmentRuntime {
     }
 
     @discardableResult
-    public func activate(id: String) async throws -> T3Client {
+    public func activate(id: String) async throws -> EngineClient {
         let environments = try await environmentStore.load()
         guard let environment = environments.first(where: { $0.id == id }) else {
             throw RPCError.remote("Environment \(id) is not saved.")
@@ -1907,13 +1907,13 @@ public actor EnvironmentRuntime {
         }
     }
 
-    public func activeClient() async throws -> T3Client? {
+    public func activeClient() async throws -> EngineClient? {
         guard let environment = try await activeEnvironment() else { return nil }
         return await client(for: environment)
     }
 
     @discardableResult
-    public func pair(url: String, clientLabel: String? = nil) async throws -> T3Client {
+    public func pair(url: String, clientLabel: String? = nil) async throws -> EngineClient {
         let service = PairingService(
             transport: httpTransport,
             environmentStore: environmentStore,
@@ -1929,7 +1929,7 @@ public actor EnvironmentRuntime {
         host: String,
         code: String,
         clientLabel: String? = nil
-    ) async throws -> T3Client {
+    ) async throws -> EngineClient {
         let service = PairingService(
             transport: httpTransport,
             environmentStore: environmentStore,
@@ -1978,7 +1978,7 @@ public actor EnvironmentRuntime {
     public func saveManagedEnvironment(
         _ environment: Environment,
         credential: EnvironmentCredential
-    ) async throws -> T3Client {
+    ) async throws -> EngineClient {
         guard environment.kind == .managedDPoP,
               environment.descriptor?.environmentId == environment.id,
               credential.authorizationMethod == .dpop,
@@ -2118,7 +2118,7 @@ public actor EnvironmentRuntime {
 
     /// Returns the cached client for a saved environment without changing the
     /// environment used for new projects and threads.
-    public func client(for environment: Environment) async -> T3Client {
+    public func client(for environment: Environment) async -> EngineClient {
         if let existing = clients[environment.id] {
             // Labels are local catalog metadata. Renaming must not interrupt a
             // live socket or replace the client on the next catalog refresh.
@@ -2128,7 +2128,7 @@ public actor EnvironmentRuntime {
             // Publish the replacement before disconnecting the stale client.
             // Actor methods are reentrant across that await; removing first
             // allowed a concurrent caller to construct a second replacement.
-            let replacement = T3Client(
+            let replacement = EngineClient(
                 environment: environment,
                 credentialStore: credentialStore,
                 httpTransport: httpTransport,
@@ -2140,7 +2140,7 @@ public actor EnvironmentRuntime {
             Task { await existing.disconnect() }
             return replacement
         }
-        let client = T3Client(
+        let client = EngineClient(
             environment: environment,
             credentialStore: credentialStore,
             httpTransport: httpTransport,
@@ -2156,7 +2156,7 @@ public actor EnvironmentRuntime {
     /// the live client is replaced; pending commands on the old socket fail.
     public func resolveClient(
         for environment: Environment, promote: Bool = false, forceCheck: Bool = false, connectSocket: Bool = true
-    ) async throws -> T3Client {
+    ) async throws -> EngineClient {
         if let pending = routeTasks[environment.id] { return try await pending.value }
         guard let current = try await selectedEnvironment(id: environment.id), current.isEnabled else {
             throw EnvironmentRouteError.missingEnvironment
@@ -2180,14 +2180,14 @@ public actor EnvironmentRuntime {
 
     private func resolve(
         _ environment: Environment, promote: Bool, forceCheck: Bool, generation: Int, connectSocket: Bool
-    ) async throws -> T3Client {
+    ) async throws -> EngineClient {
         let credentials = credentialStore
         let transport = httpTransport
         let connector = webSocketConnector
         let authorization = managedAuthorization
         let timeout = rpcConnectionWaitTimeout
-        let authenticate: @Sendable (Environment) async throws -> T3Client = { candidate in
-            let client = T3Client(
+        let authenticate: @Sendable (Environment) async throws -> EngineClient = { candidate in
+            let client = EngineClient(
                 environment: candidate, credentialStore: credentials, httpTransport: transport,
                 webSocketConnector: connector, managedAuthorization: authorization,
                 rpcConnectionWaitTimeout: timeout
@@ -2207,7 +2207,7 @@ public actor EnvironmentRuntime {
                 throw error
             }
         }
-        let resolved: ResolvedEnvironmentRoute<T3Client>?
+        let resolved: ResolvedEnvironmentRoute<EngineClient>?
         if promote, let existing = clients[environment.id],
            Self.sameTransport(existing.environment, environment), await existing.liveConnectionActive() {
             resolved = try await routeResolver.promote(
@@ -2301,8 +2301,8 @@ public actor EnvironmentRuntime {
     /// Creates an uncached client for bounded one-shot WebSocket RPCs. Passive
     /// environment probes must not stop or mutate the shared client if that
     /// environment becomes active while the probe is in flight.
-    public func ephemeralClient(for environment: Environment) -> T3Client {
-        T3Client(
+    public func ephemeralClient(for environment: Environment) -> EngineClient {
+        EngineClient(
             environment: environment,
             credentialStore: credentialStore,
             httpTransport: httpTransport,

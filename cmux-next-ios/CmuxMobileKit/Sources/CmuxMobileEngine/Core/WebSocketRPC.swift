@@ -170,7 +170,7 @@ public actor WebSocketRPCClient {
     }
 
     private static let logger = Logger(
-        subsystem: "com.t3tools.t3code",
+        subsystem: "dev.cmux.mobile.engine",
         category: "WebSocketRPC"
     )
 
@@ -800,7 +800,7 @@ public actor WebSocketRPCClient {
 
     private func handle(_ data: Data, expectedConnectionID: UUID) async throws -> Bool {
         guard connectionID == expectedConnectionID else { return false }
-        let response = try JSONDecoder.t3.decode(RPCResponseEnvelope.self, from: data)
+        let response = try JSONDecoder.engine.decode(RPCResponseEnvelope.self, from: data)
         awaitingKeepaliveResponse = false
         try await handle(response)
         return connectionID == expectedConnectionID
@@ -872,7 +872,7 @@ public actor WebSocketRPCClient {
         unary[id] = request
         startUnarySendDeadline(id, connectionID: connectionID)
         do {
-            try await connection.send(JSONEncoder.t3.encode(request.envelope))
+            try await connection.send(JSONEncoder.engine.encode(request.envelope))
             startUnaryResponseDeadline(id)
         } catch {
             // A response, disconnect, or stop may have completed the request
@@ -902,7 +902,7 @@ public actor WebSocketRPCClient {
         subscriptions[subscriptionID] = subscription
         subscriptionByRequestID[requestID] = subscriptionID
         do {
-            try await connection.send(JSONEncoder.t3.encode(envelope))
+            try await connection.send(JSONEncoder.engine.encode(envelope))
         } catch {
             // Retain the subscription for the next socket, but make the send
             // failure visible to the connection loop by closing this socket.
@@ -966,7 +966,7 @@ public actor WebSocketRPCClient {
         guard let connection, let connectionID else { throw RPCError.disconnected }
         do {
             try await connection.send(
-                JSONEncoder.t3.encode(RPCControlEnvelope(tag, requestID: requestID))
+                JSONEncoder.engine.encode(RPCControlEnvelope(tag, requestID: requestID))
             )
         } catch {
             await disconnected(expectedConnectionID: connectionID)

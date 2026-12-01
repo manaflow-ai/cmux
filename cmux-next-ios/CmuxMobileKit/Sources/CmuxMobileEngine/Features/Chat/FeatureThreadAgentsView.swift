@@ -30,7 +30,7 @@ struct FeatureThreadAgentsView: View {
             .buttonStyle(.plain)
             .navigationTitle("Agents")
             .navigationBarTitleDisplayMode(.inline)
-            .t3NavigationChrome()
+            .engineNavigationChrome()
             .task(id: loadKey) { await loadStopTargets() }
             .onDisappear { stopTask?.cancel(); stopTask = nil }
     }
@@ -49,10 +49,10 @@ struct FeatureThreadAgentsView: View {
                     Divider().overlay(Color.white.opacity(0.18))
                 }
             } else {
-                Text("No agents in this turn.").font(T3Typography.supporting).padding(.vertical, 16)
+                Text("No agents in this turn.").font(EngineTypography.supporting).padding(.vertical, 16)
             }
             if let stopError {
-                Text(stopError).font(T3Typography.supporting).foregroundStyle(T3Colors.danger).padding(.vertical, 8)
+                Text(stopError).font(EngineTypography.supporting).foregroundStyle(EngineColors.danger).padding(.vertical, 8)
             }
         }
     }
@@ -131,8 +131,8 @@ struct FeatureThreadAgentRow: View {
             }
             if let onStop {
                 Button(isStopping ? "Stopping…" : "Stop", role: .destructive, action: onStop)
-                    .font(T3Typography.control)
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .font(EngineTypography.control)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
                     .disabled(stopDisabled)
                     .accessibilityLabel(isStopping ? "Stopping \(agent.title)" : "Stop \(agent.title)")
                     .accessibilityIdentifier("thread-agent-stop-\(agent.id)")
@@ -145,12 +145,12 @@ struct FeatureThreadAgentRow: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(agent.title)
-                    .font(T3Typography.control)
+                    .font(EngineTypography.control)
                     .lineLimit(2)
                 Spacer(minLength: 0)
                 Text(agent.status.label)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(agent.status == .failed ? T3Colors.danger : Color.white)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(agent.status == .failed ? EngineColors.danger : Color.white)
                 if agent.childThreadID != nil {
                     Image(systemName: "chevron.right")
                         .font(.caption)
@@ -168,10 +168,10 @@ struct FeatureThreadAgentRow: View {
                     .monospacedDigit()
                 }
             }
-            .font(T3Typography.supporting)
+            .font(EngineTypography.supporting)
             if let detail = agent.detail, !detail.isEmpty {
                 Text(detail)
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                     .lineLimit(3)
             }
         }
@@ -192,7 +192,7 @@ struct FeatureThreadForkButton: View {
         if let source, workflows.canFork(source) {
             Button { onFork(source) } label: {
                 Image(systemName: "arrow.triangle.branch")
-                    .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                    .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
             }
             .buttonStyle(.plain)
             .disabled(isBusy)

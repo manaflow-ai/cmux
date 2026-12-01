@@ -185,7 +185,7 @@ public struct FeatureTerminalView: View {
     public var body: some View {
         let target = inputTarget
         ZStack {
-            T3Colors.background
+            EngineColors.background
 
             GhosttyTerminalSurface(
                 terminalKey: "\(threadID):\(activeTerminalID)",
@@ -230,22 +230,22 @@ public struct FeatureTerminalView: View {
 
             if isLoading, terminal == nil {
                 ProgressView("Opening terminal…")
-                    .tint(T3Colors.textPrimary)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .tint(EngineColors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
             } else if let errorMessage, terminal == nil {
                 ContentUnavailableView(
                     "Terminal unavailable",
                     systemImage: "terminal",
                     description: Text(errorMessage)
                 )
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
             }
 
             if let errorMessage, terminal != nil {
                 VStack {
                     Spacer()
                     Text(errorMessage)
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .foregroundStyle(Color.white)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 14)
@@ -257,7 +257,7 @@ public struct FeatureTerminalView: View {
 
         }
         .safeAreaInset(edge: .top, spacing: 0) { terminalHeader }
-        .background(T3Colors.background.ignoresSafeArea())
+        .background(EngineColors.background.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .alert("Script could not start", isPresented: Binding(
             get: { scriptErrorMessage != nil },
@@ -329,8 +329,8 @@ public struct FeatureTerminalView: View {
     private var terminalHeader: some View {
         ZStack {
             Text("Terminal")
-                .font(T3Typography.navigationTitle)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.navigationTitle)
+                .foregroundStyle(EngineColors.textPrimary)
 
             HStack {
                 Button {
@@ -339,7 +339,7 @@ public struct FeatureTerminalView: View {
                     Image(systemName: "xmark")
                         .frame(width: 44, height: 44)
                 }
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
                 .accessibilityLabel("Close terminal")
 
                 Spacer()
@@ -349,7 +349,7 @@ public struct FeatureTerminalView: View {
             }
         }
         .frame(minHeight: 48)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
     }
 
     private var terminalMenu: some View {

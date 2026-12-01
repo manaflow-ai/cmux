@@ -45,7 +45,7 @@ extension NativeFeatureClient: FeatureThreadWorkflowClient {
     }
 
     private func workflowProjection(
-        client: T3Client, wireID: String
+        client: EngineClient, wireID: String
     ) async throws -> FeatureThreadWorkflows.Projection {
         let snapshot = try await client.fullThreadSnapshot(id: wireID)
         guard snapshot.orchestrationProtocolVersion == 2,

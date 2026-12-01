@@ -36,7 +36,7 @@ public struct ScheduledTasksView: View {
         .foregroundStyle(.white)
         .navigationTitle("Scheduled tasks")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
     }
 
     private var environments: [FeatureEnvironment] { root.snapshot.environments.filter(\.isEnabled) }

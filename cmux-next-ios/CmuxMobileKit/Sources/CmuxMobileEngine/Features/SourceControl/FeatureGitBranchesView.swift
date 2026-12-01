@@ -27,7 +27,7 @@ public struct FeatureGitBranchesView: View {
         List {
             if let errorMessage {
                 Section {
-                    Text(errorMessage).foregroundStyle(T3Colors.danger)
+                    Text(errorMessage).foregroundStyle(EngineColors.danger)
                     if let pendingWorkspace {
                         Button("Retry thread update") { Task { await sync(pendingWorkspace) } }
                             .disabled(busy || client.permissions(forThreadID: threadID)?.grants("orchestration:operate") != true)
@@ -40,7 +40,7 @@ public struct FeatureGitBranchesView: View {
             if let snapshot {
                 Section("Workspace") {
                     LabeledContent("Branch", value: snapshot.workspace.branch ?? "Detached HEAD")
-                    Text(snapshot.workingDirectory).font(T3Typography.tool).textSelection(.enabled)
+                    Text(snapshot.workingDirectory).font(EngineTypography.tool).textSelection(.enabled)
                 }
                 Group {
                     if snapshot.workspace.worktreePath != nil {
@@ -81,10 +81,10 @@ public struct FeatureGitBranchesView: View {
                                     }
                                     if !snapshot.isAvailable(branch) {
                                         Text("Checked out in another worktree")
-                                            .font(T3Typography.supporting).foregroundStyle(T3Colors.textSecondary)
+                                            .font(EngineTypography.supporting).foregroundStyle(EngineColors.textSecondary)
                                     } else if branch.isDefault {
-                                        Text("Default branch").font(T3Typography.supporting)
-                                            .foregroundStyle(T3Colors.textSecondary)
+                                        Text("Default branch").font(EngineTypography.supporting)
+                                            .foregroundStyle(EngineColors.textSecondary)
                                     }
                                 }
                             }
@@ -97,7 +97,7 @@ public struct FeatureGitBranchesView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Branches and worktrees")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

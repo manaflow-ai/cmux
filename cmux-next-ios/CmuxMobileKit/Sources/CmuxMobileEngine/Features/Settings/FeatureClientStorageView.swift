@@ -14,20 +14,20 @@ struct FeatureClientStorageView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Previously loaded lists and history are available offline. Older, unloaded history is not saved.")
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                 Text("Clearing removes saved copies and icons. Drafts, queued messages, connections, and server history stay intact. Online use can save new copies.")
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
 
                 if isBusy {
                     Text("Updating storage…")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .accessibilityIdentifier("client-storage-busy")
                 }
 
                 if let errorMessage {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(errorMessage)
-                            .font(T3Typography.supporting)
+                            .font(EngineTypography.supporting)
                             .textSelection(.enabled)
                         Button(failedClear == nil ? "Retry" : "Retry clear") {
                             if let failedClear {
@@ -36,7 +36,7 @@ struct FeatureClientStorageView: View {
                                 Task { await refresh() }
                             }
                         }
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .disabled(isBusy)
                         .accessibilityIdentifier("client-storage-retry")
                     }
@@ -46,11 +46,11 @@ struct FeatureClientStorageView: View {
                     LabeledContent("Total saved", value: ByteCountFormatter.string(
                         fromByteCount: summary.totalBytes, countStyle: .file
                     ))
-                    .font(T3Typography.control)
+                    .font(EngineTypography.control)
 
                     if summary.environments.isEmpty {
                         Text("No saved history or icons on this device.")
-                            .font(T3Typography.supporting)
+                            .font(EngineTypography.supporting)
                     }
                     ForEach(summary.environments) { environment in
                         Divider().overlay(.white.opacity(0.15))
@@ -61,7 +61,7 @@ struct FeatureClientStorageView: View {
                         Button("Clear all saved copies", role: .destructive) {
                             pendingClear = .all
                         }
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .disabled(isBusy)
                         .accessibilityIdentifier("client-storage-clear-all")
                     }
@@ -108,15 +108,15 @@ struct FeatureClientStorageView: View {
     private func environmentRow(_ environment: FeatureEnvironmentStorageSummary) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(environment.label)
-                .font(T3Typography.control)
+                .font(EngineTypography.control)
             Text(ByteCountFormatter.string(fromByteCount: environment.totalBytes, countStyle: .file))
-                .font(T3Typography.supporting)
+                .font(EngineTypography.supporting)
             Text("Saved lists: \(environment.shellCount) · Thread histories: \(environment.threadCount) · Icons: \(environment.faviconCount)")
-                .font(T3Typography.supporting)
+                .font(EngineTypography.supporting)
             Button("Clear saved copies", role: .destructive) {
                 pendingClear = .environment(environment)
             }
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
             .disabled(isBusy)
             .accessibilityLabel("Clear saved copies for \(environment.label)")
             .accessibilityIdentifier("client-storage-clear-\(environment.environmentID)")

@@ -10,11 +10,11 @@ public enum OutdatedHostUpdateError: LocalizedError, Equatable, Sendable {
 
     public var errorDescription: String? {
         switch self {
-        case .manualUpdateRequired: "Update T3 Code on this computer manually."
+        case .manualUpdateRequired: "Update cmux on this computer manually."
         case .hostAlreadyCompatible: "This host now supports this app. Reconnect and check for updates again."
         case .incompleteProgress: "The host did not confirm that the update finished. Check its installed version before retrying."
-        case .recoveryTimedOut: "The host did not return on a compatible T3 Code version. Check the host before retrying."
-        case .invalidTargetVersion: "Choose an exact T3 Code release version."
+        case .recoveryTimedOut: "The host did not return on a compatible cmux version. Check the host before retrying."
+        case .invalidTargetVersion: "Choose an exact cmux release version."
         }
     }
 }
@@ -226,7 +226,7 @@ public struct OutdatedHostUpdate: Sendable {
         try Task.checkCancellation()
         let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
         var request = URLRequest(
-            url: endpoint(baseURL, path: "/.well-known/t3/environment"),
+            url: endpoint(baseURL, path: "/.well-known/cmux/environment"),
             cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: seconds
         )
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
@@ -234,7 +234,7 @@ public struct OutdatedHostUpdate: Sendable {
         guard (200..<300).contains(response.statusCode) else {
             throw HTTPError.status(response.statusCode, message: "Could not check this host.", traceID: nil)
         }
-        return try JSONDecoder.t3.decode(EnvironmentDescriptor.self, from: data)
+        return try JSONDecoder.engine.decode(EnvironmentDescriptor.self, from: data)
     }
 
     private static func rejectNewerHost(_ descriptor: EnvironmentDescriptor) throws {

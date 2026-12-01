@@ -83,7 +83,7 @@ public struct UsageView: View {
             .allowsHitTesting(tab == .limits)
             .accessibilityHidden(tab != .limits)
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Usage")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -100,7 +100,7 @@ public struct UsageView: View {
                 ToolbarItem(placement: .topBarTrailing) { usageOptions }
             }
         }
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .onChange(of: tab, initial: true) { _, selected in
             if selected == .usage { hasActivatedUsage = true }
         }
@@ -194,8 +194,8 @@ private struct UsageSummaryContent: View {
             if state.isLoading, !hasCompatibleSummary,
                environments.isEmpty || environments.contains(where: \.isPending) {
                 Text("Scanning provider transcripts")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 64)
             } else if let errorMessage = state.errorMessage, environments.isEmpty {
@@ -307,8 +307,8 @@ private struct UsageCoverageNotice: View {
                     )
                 }
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -323,8 +323,8 @@ private struct UsageChartSection: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(metric == .cost ? "Raw token cost" : "Processed tokens")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Text(
                     metric == .cost
                         ? "\(UsageFormat.usd(merged.costUsd))*"
@@ -332,7 +332,7 @@ private struct UsageChartSection: View {
                 )
                 .font(.system(.largeTitle, design: .default, weight: .bold))
                 .monospacedDigit()
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.55)
                 Text(
@@ -343,8 +343,8 @@ private struct UsageChartSection: View {
                                 : "")
                         : "Across \(UsageFormat.count(merged.sessions)) sessions"
                 )
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -356,8 +356,8 @@ private struct UsageChartSection: View {
                 .frame(height: 180)
             } else {
                 Text("No activity in this window.")
-                    .font(T3Typography.threadBody)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.threadBody)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, minHeight: 180)
             }
 
@@ -381,7 +381,7 @@ private struct UsageChartSection: View {
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .font(.caption)
-            .foregroundStyle(T3Colors.textTertiary)
+            .foregroundStyle(EngineColors.textTertiary)
         }
     }
 }
@@ -417,7 +417,7 @@ private struct UsageProviderRow: View {
                     .frame(width: 10, height: 10)
                 Text(provider.provider.displayName)
                     .font(.title3)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
                 Spacer(minLength: 8)
                 Text(
                     metric == .cost
@@ -426,7 +426,7 @@ private struct UsageProviderRow: View {
                 )
                 .font(.title3)
                 .monospacedDigit()
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
             }
             UsageProgressBar(value: share, color: provider.provider.color)
             Text(
@@ -435,8 +435,8 @@ private struct UsageProviderRow: View {
                         + "\(UsageFormat.tokens(provider.totalTokens)) tokens"
                     : "\(UsageFormat.percent(share)) of tokens · \(UsageFormat.usd(provider.costUsd))"
             )
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
         }
         .padding(.vertical, 10)
     }
@@ -511,8 +511,8 @@ private struct UsageBreakdownSection: View {
 
                 if breakdown == .model ? models.isEmpty : periods.isEmpty {
                     Text("No activity in this window.")
-                        .font(T3Typography.threadBody)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.threadBody)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 24)
                 } else if breakdown == .model {
@@ -545,18 +545,18 @@ private struct UsageModelRow: View {
                 .frame(width: 10, height: 10)
             VStack(alignment: .leading, spacing: 2) {
                 Text(model.model)
-                    .font(T3Typography.threadBody)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.threadBody)
+                    .foregroundStyle(EngineColors.textPrimary)
                     .lineLimit(1)
                 Text("\(model.costShareLabel) · \(UsageFormat.tokens(model.totalTokens)) tokens")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             Spacer(minLength: 8)
             Text(model.costLabel)
-                .font(T3Typography.threadBody)
+                .font(EngineTypography.threadBody)
                 .monospacedDigit()
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
         }
         .padding(.vertical, 10)
     }
@@ -568,17 +568,17 @@ private struct UsagePeriodRowView: View {
     var body: some View {
         HStack(spacing: 12) {
             Text(period.label)
-                .font(T3Typography.threadBody)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.threadBody)
+                .foregroundStyle(EngineColors.textPrimary)
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
                 Text(UsageFormat.usd(period.costUsd))
-                    .font(T3Typography.threadBody)
+                    .font(EngineTypography.threadBody)
                     .monospacedDigit()
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
                 Text(UsageFormat.tokens(period.totalTokens))
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
         }
         .padding(.vertical, 10)
@@ -587,7 +587,7 @@ private struct UsagePeriodRowView: View {
 
 private struct UsageDivider: View {
     var body: some View {
-        Divider().overlay(T3Colors.separator)
+        Divider().overlay(EngineColors.separator)
     }
 }
 
@@ -628,8 +628,8 @@ private struct UsageSection<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(T3Typography.navigationTitle)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.navigationTitle)
+                .foregroundStyle(EngineColors.textPrimary)
                 .accessibilityAddTraits(.isHeader)
             content
         }
@@ -644,17 +644,17 @@ private struct UsageMetricCell: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
             Text(value)
                 .font(.title3.weight(.medium))
                 .monospacedDigit()
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
             Text(detail)
                 .font(.caption)
-                .foregroundStyle(T3Colors.textTertiary)
+                .foregroundStyle(EngineColors.textTertiary)
                 .lineLimit(2)
         }
         .padding(.vertical, 8)
@@ -670,7 +670,7 @@ private struct UsageProgressBar: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
-                Capsule().fill(T3Colors.subtle)
+                Capsule().fill(EngineColors.subtle)
                 Capsule()
                     .fill(color)
                     .frame(width: geometry.size.width * min(max(value, 0), 1))
@@ -687,9 +687,9 @@ extension UsageProviderKind {
 
     var color: Color {
         switch self {
-        case .codex: T3Colors.textPrimary
+        case .codex: EngineColors.textPrimary
         case .claude: Self.claudeColor
-        case .grok: T3Colors.textSecondary
+        case .grok: EngineColors.textSecondary
         case .cursor: .blue
         case .opencode: .purple
         case .antigravity: .green

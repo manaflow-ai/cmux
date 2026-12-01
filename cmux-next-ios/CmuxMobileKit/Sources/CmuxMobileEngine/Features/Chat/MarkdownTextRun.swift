@@ -216,7 +216,7 @@ enum MarkdownTextRunRenderer {
         case .bullet:
             return NSAttributedString(string: "•", attributes: [
                 .font: UIFont.systemFont(ofSize: body.pointSize, weight: .semibold),
-                .foregroundColor: T3Colors.uiTextSecondary,
+                .foregroundColor: EngineColors.uiTextSecondary,
             ])
         case let .number(value):
             let size = UIFont.preferredFont(
@@ -225,14 +225,14 @@ enum MarkdownTextRunRenderer {
             ).pointSize
             return NSAttributedString(string: "\(value).", attributes: [
                 .font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular),
-                .foregroundColor: T3Colors.uiTextSecondary,
+                .foregroundColor: EngineColors.uiTextSecondary,
                 .baselineOffset: (body.pointSize - size) / 4,
             ])
         case let .task(state):
             let complete = state == .complete
             let configuration = UIImage.SymbolConfiguration(pointSize: body.pointSize * 0.9, weight: .medium)
             let image = UIImage(systemName: complete ? "checkmark.square.fill" : "square", withConfiguration: configuration)?
-                .withTintColor(complete ? UIColor(T3Colors.success) : T3Colors.uiTextSecondary, renderingMode: .alwaysOriginal)
+                .withTintColor(complete ? UIColor(EngineColors.success) : EngineColors.uiTextSecondary, renderingMode: .alwaysOriginal)
             let attachment = NSTextAttachment()
             attachment.image = image
             if let image {

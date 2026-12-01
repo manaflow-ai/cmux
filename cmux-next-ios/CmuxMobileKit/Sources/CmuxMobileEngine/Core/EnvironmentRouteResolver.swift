@@ -79,14 +79,14 @@ public actor EnvironmentRouteResolver {
     /// Never send an access token to a host based only on a discovery hint.
     private func verified(_ environment: Environment) async throws -> Environment {
         let request = URLRequest(
-            url: endpoint(environment.httpBaseURL, path: "/.well-known/t3/environment"),
+            url: endpoint(environment.httpBaseURL, path: "/.well-known/cmux/environment"),
             timeoutInterval: 2.5
         )
         let (data, response) = try await transport.data(for: HTTPRequestPolicy.prepare(request))
         guard (200..<300).contains(response.statusCode) else {
             throw HTTPError.status(response.statusCode, message: "Route identity could not be checked.", traceID: nil)
         }
-        let descriptor = try JSONDecoder.t3.decode(EnvironmentDescriptor.self, from: data)
+        let descriptor = try JSONDecoder.engine.decode(EnvironmentDescriptor.self, from: data)
         guard descriptor.environmentId == environment.id else { throw EnvironmentRouteError.identityMismatch }
         _ = try OrchestrationProtocolSelection(descriptor: descriptor)
         var verified = environment
@@ -95,7 +95,7 @@ public actor EnvironmentRouteResolver {
     }
 
     private static func isRetryable(_ error: any Error) -> Bool {
-        if error is URLError || error is T3ConnectNetworkError { return true }
+        if error is URLError || error is EngineConnectNetworkError { return true }
         if case let HTTPError.status(code, _, _) = error { return code >= 500 || code == 408 || code == 429 }
         if let rpc = error as? RPCError {
             switch rpc {

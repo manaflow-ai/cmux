@@ -215,7 +215,7 @@ public enum OrchestrationV2Commands {
         ]
     }
 
-    /// Convenience for T3Client: transport selection stays with the caller; errors propagate unchanged.
+    /// Convenience for EngineClient: transport selection stays with the caller; errors propagate unchanged.
     public static func execute(
         _ command: JSONValue,
         projection: JSONValue? = nil,

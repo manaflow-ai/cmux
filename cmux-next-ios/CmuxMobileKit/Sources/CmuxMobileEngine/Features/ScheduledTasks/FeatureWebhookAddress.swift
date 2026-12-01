@@ -20,12 +20,12 @@ struct FeatureWebhookAddress: Equatable {
             let local = host == "localhost" || host.hasSuffix(".localhost") || host == "[::1]"
                 || host == "::1" || host.hasPrefix("127.")
             note = local
-                ? "Only this computer can call this address. Link T3 Connect for a public URL."
-                : "Works wherever this environment is reachable, including over Tailscale. Link T3 Connect for a public URL."
+                ? "Only this computer can call this address. Link cmux relay for a public URL."
+                : "Works wherever this environment is reachable, including over Tailscale. Link cmux relay for a public URL."
         } else {
             address = endpoint.path
             copyable = false
-            note = "Link this environment to T3 Connect for a public URL."
+            note = "Link this environment to cmux relay for a public URL."
         }
     }
 }

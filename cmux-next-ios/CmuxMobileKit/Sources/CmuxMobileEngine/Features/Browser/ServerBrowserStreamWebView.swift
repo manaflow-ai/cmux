@@ -11,7 +11,7 @@ final class ServerBrowserStreamController {
         webView?.evaluateJavaScript(command.javaScript, completionHandler: nil)
     }
 
-    func stop() { webView?.evaluateJavaScript("window.T3BrowserStream?.stop(); true;", completionHandler: nil) }
+    func stop() { webView?.evaluateJavaScript("window.EngineBrowserStream?.stop(); true;", completionHandler: nil) }
 }
 
 /// Loads only the bundled viewer. The remote page runs in server Chromium.
@@ -45,7 +45,7 @@ struct ServerBrowserStreamWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.active = false
-        uiView.evaluateJavaScript("window.T3BrowserStream?.stop(); true;", completionHandler: nil)
+        uiView.evaluateJavaScript("window.EngineBrowserStream?.stop(); true;", completionHandler: nil)
         uiView.stopLoading()
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "browserStream")
         uiView.navigationDelegate = nil
@@ -64,7 +64,7 @@ struct ServerBrowserStreamWebView: UIViewRepresentable {
 
         func load(_ view: WKWebView) {
             do {
-                guard let url = Bundle.main.url(forResource: "T3BrowserStream", withExtension: "js") else {
+                guard let url = Bundle.main.url(forResource: "EngineBrowserStream", withExtension: "js") else {
                     throw ServerBrowserError.missingResource
                 }
                 let document = try ServerBrowserStreamDocument.html(
@@ -84,7 +84,7 @@ struct ServerBrowserStreamWebView: UIViewRepresentable {
             switch event {
             case .hostSetup, .gone, .unauthorized, .status(.error, _):
                 failed = true
-                webView?.evaluateJavaScript("window.T3BrowserStream?.stop(); true;", completionHandler: nil)
+                webView?.evaluateJavaScript("window.EngineBrowserStream?.stop(); true;", completionHandler: nil)
             default: break
             }
         }
@@ -92,7 +92,7 @@ struct ServerBrowserStreamWebView: UIViewRepresentable {
         func fail(_ detail: String) {
             guard active, !failed else { return }
             failed = true
-            webView?.evaluateJavaScript("window.T3BrowserStream?.stop(); true;", completionHandler: nil)
+            webView?.evaluateJavaScript("window.EngineBrowserStream?.stop(); true;", completionHandler: nil)
             parent.onMessage(.status(.error, detail))
         }
 

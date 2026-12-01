@@ -50,7 +50,7 @@ public actor KeychainCredentialStore: CredentialStore {
     private let backend: (any KeychainCredentialBackend)?
 
     public init(
-        service: String = "codes.t3.swift-ios.environment-credentials",
+        service: String = "dev.cmux.mobile.engine.environment-credentials",
         accessibility: CFString = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     ) {
         self.service = service
@@ -140,7 +140,7 @@ public actor KeychainCredentialStore: CredentialStore {
         guard status == errSecSuccess else { throw CredentialStoreError.keychain(status) }
         guard let data = item as? Data else { throw CredentialStoreError.invalidData }
         do {
-            return try JSONDecoder.t3.decode(EnvironmentCredential.self, from: data)
+            return try JSONDecoder.engine.decode(EnvironmentCredential.self, from: data)
         } catch {
             throw CredentialStoreError.invalidData
         }
@@ -154,7 +154,7 @@ public actor KeychainCredentialStore: CredentialStore {
             try backend.setCredential(credential, for: environmentID)
             return
         }
-        let data = try JSONEncoder.t3.encode(credential)
+        let data = try JSONEncoder.engine.encode(credential)
         let lookup: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -263,7 +263,7 @@ public actor EnvironmentStore {
                 in: .userDomainMask
             ).first!
             self.fileURL = root
-                .appendingPathComponent("T3CodeSwift", isDirectory: true)
+                .appendingPathComponent("CmuxEngineSwift", isDirectory: true)
                 .appendingPathComponent("environments.json", isDirectory: false)
         }
     }
@@ -337,7 +337,7 @@ public actor EnvironmentStore {
             return Document(version: 2, environments: [], activeEnvironmentID: nil)
         }
         let data = try Data(contentsOf: fileURL)
-        let document = try JSONDecoder.t3.decode(Document.self, from: data)
+        let document = try JSONDecoder.engine.decode(Document.self, from: data)
         cached = document
         return document
     }
@@ -349,7 +349,7 @@ public actor EnvironmentStore {
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try JSONEncoder.t3.encode(document).write(to: fileURL, options: .atomic)
+        try JSONEncoder.engine.encode(document).write(to: fileURL, options: .atomic)
         cached = document
     }
 }

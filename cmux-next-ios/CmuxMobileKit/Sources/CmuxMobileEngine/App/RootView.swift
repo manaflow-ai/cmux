@@ -11,8 +11,8 @@ struct RootView<Content: View>: View {
 
     var body: some View {
         content
-            .background(T3Colors.background.ignoresSafeArea())
-            .tint(T3Colors.accent)
+            .background(EngineColors.background.ignoresSafeArea())
+            .tint(EngineColors.accent)
     }
 }
 

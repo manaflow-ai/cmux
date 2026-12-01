@@ -24,12 +24,12 @@ struct SettingsMicrophoneView: View {
                         }
                     }
                     .disabled(isRequestingPermission)
-                    .listRowBackground(T3Colors.background)
+                    .listRowBackground(EngineColors.background)
                 } header: {
                     Text("Microphone access")
                 } footer: {
                     Text(permission == .denied
-                         ? "Microphone access is off for T3 Code. Turn it on in Settings to use voice input."
+                         ? "Microphone access is off for cmux. Turn it on in Settings to use voice input."
                          : "Voice input needs microphone access before it can record or list your microphones.")
                 }
             }
@@ -39,21 +39,21 @@ struct SettingsMicrophoneView: View {
                     HStack(spacing: 12) {
                         Image(systemName: entry.microphoneKind.symbol)
                             .frame(width: 22)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .foregroundStyle(EngineColors.textSecondary)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(entry.deviceName ?? entry.microphoneKind.rowTitle)
-                                .font(T3Typography.threadBody)
+                                .font(EngineTypography.threadBody)
                             Text(entry.deviceUID == nil
                                  ? entry.microphoneKind.rowDescription : entry.microphoneKind.label)
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                         .padding(.vertical, 6)
                     }
                     .accessibilityElement(children: .combine)
                     .deleteDisabled(entry.deviceUID == nil)
-                    .listRowBackground(T3Colors.background)
+                    .listRowBackground(EngineColors.background)
                 }
                 .onMove { source, destination in
                     var entries = preferences.entries
@@ -73,12 +73,12 @@ struct SettingsMicrophoneView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
-        .tint(T3Colors.accent)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
+        .tint(EngineColors.accent)
         .navigationTitle("Microphone")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .toolbar { EditButton() }
         .onAppear { refreshPermission() }
         .onChange(of: scenePhase) { _, phase in

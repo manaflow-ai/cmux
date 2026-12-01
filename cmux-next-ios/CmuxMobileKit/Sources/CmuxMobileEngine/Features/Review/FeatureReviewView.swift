@@ -42,7 +42,7 @@ public struct FeatureReviewView: View {
                 )
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Review")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -86,7 +86,7 @@ public struct FeatureReviewView: View {
                 }
             }
             if let historyError = review.historyError {
-                Text(historyError).font(T3Typography.supporting).foregroundStyle(.orange)
+                Text(historyError).font(EngineTypography.supporting).foregroundStyle(.orange)
             }
             if let errorMessage {
                 Section {
@@ -100,11 +100,11 @@ public struct FeatureReviewView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(review.title)
-                            .font(T3Typography.navigationTitle)
+                            .font(EngineTypography.navigationTitle)
                         if let base = review.baseReference {
                             Text(base)
-                                .font(T3Typography.tool)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.tool)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                     }
                     Spacer()
@@ -114,7 +114,7 @@ public struct FeatureReviewView: View {
 
                 if review.isTruncated {
                     Label("Large diff, showing a partial result", systemImage: "exclamationmark.triangle")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .foregroundStyle(.orange)
                 }
             }
@@ -204,12 +204,12 @@ private struct FeatureReviewFileRow: View {
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
                 Text(fileName)
-                    .font(T3Typography.homeTitle)
+                    .font(EngineTypography.homeTitle)
                     .lineLimit(1)
                 if !directory.isEmpty {
                     Text(directory)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -262,7 +262,7 @@ struct FeatureDiffStatsLabel: View {
                 Text("−\(deletions)").foregroundStyle(.red)
             }
         }
-        .font(T3Typography.tool.monospacedDigit().weight(.medium))
+        .font(EngineTypography.tool.monospacedDigit().weight(.medium))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(additions) additions, \(deletions) deletions")
     }
@@ -350,7 +350,7 @@ private struct FeatureDiffView: View {
                 }
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle(file.path.split(separator: "/").last.map(String.init) ?? file.path)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -380,9 +380,9 @@ private struct FeatureDiffView: View {
                         selectedLine = nil
                     }
                 }
-                .font(T3Typography.supporting)
+                .font(EngineTypography.supporting)
                 .padding()
-                .background(T3Colors.surface)
+                .background(EngineColors.surface)
             }
             if isCommenting {
                 FeatureDiffCommentComposer(
@@ -410,7 +410,7 @@ private struct FeatureDiffView: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(T3Colors.surface)
+                .background(EngineColors.surface)
             }
         }
         .task(id: file.id) { await hydrate() }
@@ -512,20 +512,20 @@ private struct FeatureDiffCommentComposer: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("REVIEW COMMENT")
-                        .font(T3Typography.eyebrow)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.eyebrow)
+                        .foregroundStyle(EngineColors.textTertiary)
                     Text(location)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Button(action: close) {
                     Image(systemName: "xmark")
-                        .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                        .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .accessibilityLabel("Close review comment")
                 .disabled(isAppending)
             }
@@ -535,23 +535,23 @@ private struct FeatureDiffCommentComposer: View {
                 text: $comment,
                 axis: .vertical
             )
-            .font(T3Typography.composer)
+            .font(EngineTypography.composer)
             .lineLimit(2 ... 6)
             .focused(isFocused)
             .disabled(isAppending)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(T3Colors.input)
+            .background(EngineColors.input)
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(T3Colors.border, lineWidth: 1)
+                    .stroke(EngineColors.border, lineWidth: 1)
             }
 
             if let error {
                 Text(error)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.danger)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.danger)
             }
 
             HStack(spacing: 10) {
@@ -560,8 +560,8 @@ private struct FeatureDiffCommentComposer: View {
                         .frame(maxWidth: .infinity, minHeight: 42)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(T3Colors.textSecondary)
-                .background(T3Colors.surfaceRaised)
+                .foregroundStyle(EngineColors.textSecondary)
+                .background(EngineColors.surfaceRaised)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .disabled(trimmedComment.isEmpty)
 
@@ -579,19 +579,19 @@ private struct FeatureDiffCommentComposer: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.white)
-                .background(T3Colors.accent)
+                .background(EngineColors.accent)
                 .clipShape(RoundedRectangle(cornerRadius: 9))
                 .disabled(trimmedComment.isEmpty || isAppending)
             }
-            .font(T3Typography.control)
+            .font(EngineTypography.control)
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 8)
-        .background(T3Colors.surface)
+        .background(EngineColors.surface)
         .overlay(alignment: .top) {
             Rectangle()
-                .fill(T3Colors.separator)
+                .fill(EngineColors.separator)
                 .frame(height: 1)
         }
     }
@@ -627,19 +627,19 @@ private struct FeatureDiffLineRow: View {
                     .padding(.trailing, 12)
             }
         }
-        .font(T3Typography.code)
-        .t3CodeTextSize()
+        .font(EngineTypography.code)
+        .cmuxEngineTextSize()
         .fixedSize(horizontal: true, vertical: false)
         .frame(
             minWidth: minimumWidth,
             minHeight: line.kind == .hunk ? 30 : 22,
             alignment: .leading
         )
-        .background(isSelected ? T3Colors.accent.opacity(0.14) : background)
+        .background(isSelected ? EngineColors.accent.opacity(0.14) : background)
         .overlay(alignment: .leading) {
             if isSelected {
                 Rectangle()
-                    .fill(T3Colors.accent)
+                    .fill(EngineColors.accent)
                     .frame(width: 2)
             }
         }

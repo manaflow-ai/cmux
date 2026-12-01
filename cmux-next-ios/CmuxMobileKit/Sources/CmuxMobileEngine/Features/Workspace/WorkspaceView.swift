@@ -60,10 +60,10 @@ public struct WorkspaceView: View {
     @State private var workspaceToolSheetID: FeatureThreadDestination?
     @State private var workspaceInspectorIsVisible = false
     @State private var sidebarBeforeInspector: NavigationSplitViewVisibility?
-    @AppStorage("t3.swiftui.home.snoozedExpanded") private var isSnoozedExpanded = false
-    @AppStorage("t3.swiftui.home.workingExpanded") private var isWorkingExpanded = false
-    @AppStorage("t3.swiftui.home.settledExpanded") private var isSettledExpanded = true
-    @AppStorage("t3.swiftui.home.archiveExpanded") private var isArchiveExpanded = false
+    @AppStorage("cmux-engine.swiftui.home.snoozedExpanded") private var isSnoozedExpanded = false
+    @AppStorage("cmux-engine.swiftui.home.workingExpanded") private var isWorkingExpanded = false
+    @AppStorage("cmux-engine.swiftui.home.settledExpanded") private var isSettledExpanded = true
+    @AppStorage("cmux-engine.swiftui.home.archiveExpanded") private var isArchiveExpanded = false
     @State private var settledLimit = 10
     private struct NewTaskPresentation: Identifiable {
         let id = UUID()
@@ -137,9 +137,9 @@ public struct WorkspaceView: View {
         ), preferredCompactColumn: $preferredCompactColumn) {
             sidebar
                 .navigationSplitViewColumnWidth(
-                    min: foldSidebarWidth ?? T3Metrics.minimumSidebarWidth,
-                    ideal: foldSidebarWidth ?? T3Metrics.sidebarWidth,
-                    max: foldSidebarWidth ?? T3Metrics.maximumSidebarWidth
+                    min: foldSidebarWidth ?? EngineMetrics.minimumSidebarWidth,
+                    ideal: foldSidebarWidth ?? EngineMetrics.sidebarWidth,
+                    max: foldSidebarWidth ?? EngineMetrics.maximumSidebarWidth
                 )
         } detail: {
             detail
@@ -376,7 +376,7 @@ public struct WorkspaceView: View {
                 .padding(.trailing, 16)
                 .padding(.bottom, 14)
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: selectedProjectID) {
             settledLimit = 10
@@ -389,8 +389,8 @@ public struct WorkspaceView: View {
                 ForEach(model.submissionRecoveryDrafts) { recovery in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(recovery.reason ?? "This message was not sent.")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                             .lineLimit(2)
                         HStack(spacing: 20) {
                             Button(recovery.isNewTask ? "Edit task" : "Edit message") {
@@ -405,7 +405,7 @@ public struct WorkspaceView: View {
                                 pendingDiscardRecoveryID = recovery.id
                             }
                         }
-                        .font(T3Typography.control)
+                        .font(EngineTypography.control)
                         .disabled(model.recoveringSubmissionIDs.contains(recovery.id))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -440,8 +440,8 @@ public struct WorkspaceView: View {
             projectFilter
             if contentSearch.isSearching, searchRequest.canSearchContent {
                 Text("Searching conversations…")
-                    .font(T3Typography.homeMetadata)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.homeMetadata)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 4)
@@ -497,7 +497,7 @@ public struct WorkspaceView: View {
                 }
             )
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
     }
 
     private var detail: some View {
@@ -632,19 +632,19 @@ public struct WorkspaceView: View {
             VStack(spacing: 14) {
                 Image(systemName: "square.and.pencil")
                     .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .foregroundStyle(EngineColors.textTertiary)
                 Text("Start a task")
                     .font(.title3.weight(.semibold))
                 Text("Choose a thread or compose something new.")
                     .font(.subheadline)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Button("New task", action: openNewTaskOrProjectCreation)
                     .buttonStyle(.borderedProminent)
-                    .tint(T3Colors.primaryAction)
-                    .foregroundStyle(T3Colors.primaryActionForeground)
+                    .tint(EngineColors.primaryAction)
+                    .foregroundStyle(EngineColors.primaryActionForeground)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
         }
     }
 
@@ -669,27 +669,27 @@ public struct WorkspaceView: View {
             } label: {
                 Image(systemName: isSearching ? "xmark" : "magnifyingglass")
                     .font(.system(size: 17, weight: .medium))
-                    .frame(width: 40, height: T3Metrics.minimumTapTarget)
+                    .frame(width: 40, height: EngineMetrics.minimumTapTarget)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(T3Colors.textSecondary)
+            .foregroundStyle(EngineColors.textSecondary)
             .accessibilityLabel(isSearching ? "Close search" : "Search tasks")
             .accessibilityIdentifier("sidebar-search-button")
 
             Button { settingsDestination = nil; showingSettings = true } label: {
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 17, weight: .medium))
-                    .frame(width: 40, height: T3Metrics.minimumTapTarget)
+                    .frame(width: 40, height: EngineMetrics.minimumTapTarget)
             }
             .buttonStyle(.plain)
-            .foregroundStyle(T3Colors.textSecondary)
+            .foregroundStyle(EngineColors.textSecondary)
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("sidebar-settings-button")
         }
         .padding(.leading, 15)
         .padding(.trailing, 8)
         .frame(height: 49)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
     }
 
     @ViewBuilder
@@ -705,11 +705,11 @@ public struct WorkspaceView: View {
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .semibold))
                 }
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(T3Colors.danger)
+            .foregroundStyle(EngineColors.danger)
             .accessibilityLabel("\(unreachableBrandLabel). Manage environments")
             .accessibilityIdentifier("sidebar-environments-button")
         } else if let reconnecting = reconnectingEnvironments.first {
@@ -724,8 +724,8 @@ public struct WorkspaceView: View {
                         .opacity(0.76)
                 }
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(T3Colors.warning)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .foregroundStyle(EngineColors.warning)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -734,23 +734,20 @@ public struct WorkspaceView: View {
         } else {
             Button { showingEnvironments = true } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text("T3")
+                    Text("cmux")
                         .fontWeight(.bold)
-                        .foregroundStyle(T3Colors.textPrimary)
-                    Text("Code")
-                        .fontWeight(.medium)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textPrimary)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .padding(.leading, 2)
                 }
                 .font(.system(size: 16))
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("T3 Code. Manage environments")
+            .accessibilityLabel("cmux. Manage environments")
             .accessibilityIdentifier("sidebar-environments-button")
         }
     }
@@ -759,10 +756,10 @@ public struct WorkspaceView: View {
         HStack(spacing: 9) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(T3Colors.textTertiary)
+                .foregroundStyle(EngineColors.textTertiary)
             TextField("Search tasks and projects", text: $searchText)
                 .font(.subheadline)
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
                 .focused($isSearchFocused)
                 .submitLabel(.search)
                 .textInputAutocapitalization(.never)
@@ -771,7 +768,7 @@ public struct WorkspaceView: View {
             if !searchText.isEmpty {
                 Button { searchText = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
@@ -779,11 +776,11 @@ public struct WorkspaceView: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: T3Metrics.minimumTapTarget)
-        .background(T3Colors.input, in: RoundedRectangle(cornerRadius: 12))
+        .frame(height: EngineMetrics.minimumTapTarget)
+        .background(EngineColors.input, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .stroke(T3Colors.border, lineWidth: 1)
+                .stroke(EngineColors.border, lineWidth: 1)
         }
         .padding(.horizontal, 10)
         .padding(.bottom, 4)
@@ -796,10 +793,10 @@ public struct WorkspaceView: View {
         } label: {
             Image(systemName: "square.and.pencil")
                 .font(.system(size: 20, weight: .medium))
-                .foregroundStyle(T3Colors.primaryActionForeground)
+                .foregroundStyle(EngineColors.primaryActionForeground)
                 .frame(width: 52, height: 52)
-                .background(T3Colors.primaryAction, in: Circle())
-                .shadow(color: T3Colors.shadow, radius: 16, y: 8)
+                .background(EngineColors.primaryAction, in: Circle())
+                .shadow(color: EngineColors.shadow, radius: 16, y: 8)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("New task")
@@ -856,8 +853,8 @@ public struct WorkspaceView: View {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .bold))
             }
-            .font(T3Typography.homeMetadata.weight(.semibold))
-                .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.homeMetadata.weight(.semibold))
+                .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -869,8 +866,8 @@ public struct WorkspaceView: View {
             Button { showingAddProject = true } label: {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(T3Colors.textTertiary)
-                    .frame(width: T3Metrics.minimumTapTarget, height: 34)
+                    .foregroundStyle(EngineColors.textTertiary)
+                    .frame(width: EngineMetrics.minimumTapTarget, height: 34)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add project")
@@ -1470,13 +1467,13 @@ struct HomeShelfHeader: View {
             Text(count > 0 ? "\(title) (\(count))" : title)
                 .lineLimit(1)
             Rectangle()
-                .fill((accent ?? T3Colors.textTertiary).opacity(accent == nil ? 0.16 : 0.24))
+                .fill((accent ?? EngineColors.textTertiary).opacity(accent == nil ? 0.16 : 0.24))
                 .frame(height: 1)
             Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                 .font(.system(size: 8, weight: .bold))
         }
-        .font(T3Typography.homeMetadata.weight(.bold))
-        .foregroundStyle(accent ?? T3Colors.textTertiary)
+        .font(EngineTypography.homeMetadata.weight(.bold))
+        .foregroundStyle(accent ?? EngineColors.textTertiary)
         .padding(.horizontal, 10)
         .padding(.top, 4)
         .frame(minHeight: 40)
@@ -1765,25 +1762,25 @@ struct FeatureThreadRow: View {
                 projectBadge
                 Text(context.projectName)
                     .lineLimit(1)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Spacer(minLength: 8)
                 status(at: now)
             }
-            .font(T3Typography.homeMetadata.weight(.medium))
+            .font(EngineTypography.homeMetadata.weight(.medium))
             .frame(minHeight: 20)
 
             Text(thread.title)
-                .font(T3Typography.homeTitle)
+                .font(EngineTypography.homeTitle)
                 .tracking(-0.14)
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
                 .opacity(titleOpacity)
                 .lineLimit(allowsMultilineTitle ? 2 : 1)
                 .padding(.top, 4)
 
             if let snippet = context.searchSnippet, !snippet.isEmpty {
                 Text(snippet)
-                    .font(T3Typography.homeMetadata)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.homeMetadata)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .lineLimit(2)
                     .padding(.top, 4)
             }
@@ -1796,7 +1793,7 @@ struct FeatureThreadRow: View {
                 if context.providerLooksTerminal {
                     Text(">_")
                         .font(.system(size: 9.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(T3Colors.syntaxProperty)
+                        .foregroundStyle(EngineColors.syntaxProperty)
                 }
                 Spacer(minLength: 8)
                 if let environmentLabel {
@@ -1814,12 +1811,12 @@ struct FeatureThreadRow: View {
                 if thread.pinnedAt != nil {
                     Image(systemName: "pin.fill")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
                 providerIcon(size: 16)
             }
-            .font(T3Typography.homeMetadata)
-            .foregroundStyle(T3Colors.textTertiary)
+            .font(EngineTypography.homeMetadata)
+            .foregroundStyle(EngineColors.textTertiary)
             .frame(minHeight: 20)
             .padding(.top, 3)
         }
@@ -1827,7 +1824,7 @@ struct FeatureThreadRow: View {
         .padding(.vertical, 8)
         .frame(minHeight: 88)
         .background(
-            isSelected ? T3Colors.subtleStrong : Color.clear,
+            isSelected ? EngineColors.subtleStrong : Color.clear,
             in: RoundedRectangle(cornerRadius: 8)
         )
         .padding(.horizontal, 8)
@@ -1839,8 +1836,8 @@ struct FeatureThreadRow: View {
                 .saturation(0)
                 .opacity(0.48)
             Text(thread.title)
-                .font(T3Typography.homeTitle)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.homeTitle)
+                .foregroundStyle(EngineColors.textSecondary)
                 .opacity(titleOpacity)
                 .lineLimit(allowsMultilineTitle ? 2 : 1)
             Spacer(minLength: 8)
@@ -1850,18 +1847,18 @@ struct FeatureThreadRow: View {
             if thread.pinnedAt != nil {
                 Image(systemName: "pin.fill")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             providerIcon(size: 15)
             Text(SidebarRelativeAge.compact(since: thread.updatedAt, now: now))
-                .font(T3Typography.homeMetadata.monospacedDigit())
-                .foregroundStyle(T3Colors.textTertiary)
+                .font(EngineTypography.homeMetadata.monospacedDigit())
+                .foregroundStyle(EngineColors.textTertiary)
         }
         .padding(.horizontal, 10)
         .frame(minHeight: 44)
         .padding(.horizontal, 8)
         .background(
-            isSelected ? T3Colors.subtleStrong : Color.clear,
+            isSelected ? EngineColors.subtleStrong : Color.clear,
             in: RoundedRectangle(cornerRadius: 7)
         )
     }
@@ -1880,7 +1877,7 @@ struct FeatureThreadRow: View {
                     .monospacedDigit()
             }
         }
-        .font(T3Typography.status)
+        .font(EngineTypography.status)
         .foregroundStyle(statusColor)
     }
 
@@ -1899,12 +1896,12 @@ struct FeatureThreadRow: View {
 
     private var statusColor: Color {
         switch thread.homeStatus {
-        case .working: T3Colors.statusRunning
-        case .monitoring: T3Colors.statusRunning
-        case .approval: T3Colors.warning
-        case .input: T3Colors.statusInput
-        case .failed: T3Colors.danger
-        case .done, .ready: T3Colors.textTertiary
+        case .working: EngineColors.statusRunning
+        case .monitoring: EngineColors.statusRunning
+        case .approval: EngineColors.warning
+        case .input: EngineColors.statusInput
+        case .failed: EngineColors.danger
+        case .done, .ready: EngineColors.textTertiary
         }
     }
 
@@ -1924,11 +1921,11 @@ struct FeatureThreadRow: View {
     private var environmentColor: Color {
         switch context.connectionState {
         case .connecting, .reconnecting:
-            T3Colors.warning.opacity(0.78)
+            EngineColors.warning.opacity(0.78)
         case .disconnected, .needsPairing:
-            T3Colors.danger.opacity(0.78)
+            EngineColors.danger.opacity(0.78)
         case .connected, nil:
-            T3Colors.textTertiary
+            EngineColors.textTertiary
         }
     }
 
@@ -2017,7 +2014,7 @@ struct FeatureThreadRow: View {
                 Image(systemName: pullRequest.isStack ? "square.stack.3d.up" : "arrow.triangle.pull")
                     .font(.system(size: 10, weight: .semibold))
                 Text(pullRequest.label)
-                    .font(T3Typography.homeMetadata.monospacedDigit().weight(.medium))
+                    .font(EngineTypography.homeMetadata.monospacedDigit().weight(.medium))
                     .lineLimit(1)
             }
             .foregroundStyle(pullRequestColor(pullRequest.state))
@@ -2029,10 +2026,10 @@ struct FeatureThreadRow: View {
 
     private func pullRequestColor(_ state: HomeThreadPullRequestPresentation.State) -> Color {
         switch state {
-        case .open: T3Colors.success
-        case .merged: T3Colors.syntaxKeyword
-        case .closed: T3Colors.danger
-        case .draft: T3Colors.textSecondary
+        case .open: EngineColors.success
+        case .merged: EngineColors.syntaxKeyword
+        case .closed: EngineColors.danger
+        case .draft: EngineColors.textSecondary
         }
     }
 
@@ -2157,12 +2154,11 @@ private struct ProjectBadge: View {
     private var label: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "?" }
-        if trimmed.lowercased().hasPrefix("t3") { return "T3" }
         return String(trimmed.prefix(1)).uppercased()
     }
 
     private var paletteIndex: Int {
-        if label == "T3" { return 0 }
+        if name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "cmux" { return 0 }
         return name.unicodeScalars.reduce(0) { ($0 + Int($1.value)) % 4 }
     }
 

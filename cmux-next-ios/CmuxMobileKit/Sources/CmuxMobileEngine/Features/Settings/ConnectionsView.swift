@@ -24,11 +24,11 @@ struct ConnectionsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Environments")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .sheet(isPresented: $showingAddConnection) {
             ConnectionOnboardingView(
                 model: model,
@@ -91,7 +91,7 @@ struct ConnectionsView: View {
             Text(removalMessage(for: environment))
         }
         .alert(
-            "T3 Connect",
+            "Connection failed",
             isPresented: Binding(
                 get: { connectionErrorMessage != nil },
                 set: { if !$0 { connectionErrorMessage = nil } }
@@ -107,11 +107,11 @@ struct ConnectionsView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 12) {
                 Text("Direct")
-                    .font(T3Typography.supportingStrong)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supportingStrong)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Spacer(minLength: 0)
                 Button("Add") { showingAddConnection = true }
-                    .font(T3Typography.control)
+                    .font(EngineTypography.control)
                     .accessibilityIdentifier("connections-add-button")
             }
 
@@ -135,7 +135,7 @@ struct ConnectionsView: View {
                 HStack(spacing: 12) {
                     Image(systemName: environment.systemImage)
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(width: 25)
                         .accessibilityHidden(true)
 
@@ -157,7 +157,7 @@ struct ConnectionsView: View {
 
             Toggle("Enabled", isOn: enabledBinding(for: environment))
                 .labelsHidden()
-                .tint(T3Colors.success)
+                .tint(EngineColors.success)
                 .disabled(pendingEnabledValues[environment.id] != nil)
                 .accessibilityLabel(
                     toggleAccessibilityLabel(
@@ -183,8 +183,8 @@ struct ConnectionsView: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name)
-                .font(T3Typography.homeTitle)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.homeTitle)
+                .foregroundStyle(EngineColors.textPrimary)
                 .lineLimit(1)
 
             HStack(spacing: 7) {
@@ -198,21 +198,21 @@ struct ConnectionsView: View {
 
                 if let endpoint {
                     Text(endpoint)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }
 
     private func emptyRow(_ message: String) -> some View {
         Text(message)
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 38)
     }
@@ -220,24 +220,24 @@ struct ConnectionsView: View {
     private var accessSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Access")
-                .font(T3Typography.supportingStrong)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supportingStrong)
+                .foregroundStyle(EngineColors.textSecondary)
             Button {
                 showingDevices = true
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "laptopcomputer.and.iphone")
                         .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(T3Colors.accent)
+                        .foregroundStyle(EngineColors.accent)
                         .frame(width: 25)
                         .accessibilityHidden(true)
                     Text("Devices and sessions")
-                        .font(T3Typography.threadBody)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.threadBody)
+                        .foregroundStyle(EngineColors.textPrimary)
                     Spacer(minLength: 8)
                     Image(systemName: "chevron.right")
-                        .font(T3Typography.supportingStrong)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supportingStrong)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .accessibilityHidden(true)
                 }
                 .frame(minHeight: 54)
@@ -303,7 +303,7 @@ private struct ConnectionDetailView: View {
             if let environment {
                 Section {
                     Toggle("Enabled", isOn: enabledBinding(for: environment))
-                        .tint(T3Colors.success)
+                        .tint(EngineColors.success)
                         .disabled(pendingEnabledValues[environment.id] != nil)
                     LabeledContent(
                         "Status",
@@ -316,8 +316,8 @@ private struct ConnectionDetailView: View {
                     if environment.connectionState == .needsPairing,
                        environment.source == .direct {
                         Text(environment.connectionDetail ?? "The saved pairing was rejected.")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.danger)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.danger)
                         Button("Pair again") { showingPairAgain = true }
                     }
                 }
@@ -351,9 +351,9 @@ private struct ConnectionDetailView: View {
                 if let automaticSettlement {
                     Section("Automatic settlement") {
                         Toggle("When a pull request merges", isOn: mergeBinding)
-                            .tint(T3Colors.success)
+                            .tint(EngineColors.success)
                         Toggle("After inactivity", isOn: inactivityEnabledBinding)
-                            .tint(T3Colors.success)
+                            .tint(EngineColors.success)
                         if automaticSettlement.afterDays != nil {
                             Stepper(
                                 value: inactivityDaysBinding,
@@ -380,7 +380,7 @@ private struct ConnectionDetailView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle(environment?.name ?? "Connection")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -508,10 +508,10 @@ private extension FeatureEnvironment.Source {
 private extension ConnectionHubStatus {
     var color: Color {
         switch self {
-        case .disabled, .checking: T3Colors.textTertiary
-        case .connecting: T3Colors.warning
-        case .offline, .needsPairing: T3Colors.danger
-        case .online: T3Colors.success
+        case .disabled, .checking: EngineColors.textTertiary
+        case .connecting: EngineColors.warning
+        case .offline, .needsPairing: EngineColors.danger
+        case .online: EngineColors.success
         }
     }
 }
@@ -544,12 +544,12 @@ private struct SavedConnectionEditView: View {
                     .autocorrectionDisabled()
                     .keyboardType(.URL)
                 if let errorMessage {
-                    Text(errorMessage).foregroundStyle(T3Colors.danger)
+                    Text(errorMessage).foregroundStyle(EngineColors.danger)
                 }
             }
             .disabled(saving)
             .scrollContentBackground(.hidden)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Edit connection")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

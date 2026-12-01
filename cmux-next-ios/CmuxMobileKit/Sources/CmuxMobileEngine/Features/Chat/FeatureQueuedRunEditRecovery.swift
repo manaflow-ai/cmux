@@ -45,7 +45,7 @@ public struct FeatureQueuedRunEdit: Sendable, Equatable {
     func replacementPayload(
         uploads: [UploadChatAttachment], preparedAttachments: [JSONValue]
     ) throws -> (text: String, attachments: [JSONValue], context: JSONValue) {
-        let prepared = T3Client.prepareMessageContext(
+        let prepared = EngineClient.prepareMessageContext(
             text: draft.text.trimmingCharacters(in: .whitespacesAndNewlines),
             context: draft.context, attachments: uploads,
             uploadedAttachments: preparedAttachments, supportsContext: true

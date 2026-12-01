@@ -16,7 +16,7 @@ struct FeatureTypedMediaPreviewRoute: Equatable {
     let kind: FeatureFilePreviewKind
 
     static func parse(_ url: URL) -> Self? {
-        guard url.scheme?.lowercased() == "t3code",
+        guard url.scheme?.lowercased() == "cmux-engine",
               url.host?.lowercased() == "media-preview",
               url.path == "/open",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -79,7 +79,7 @@ enum FeatureMediaPreviewFiles {
 
     static func ownedDirectory(fileManager: FileManager = .default) throws -> URL {
         let directory = fileManager.temporaryDirectory
-            .appendingPathComponent("T3CodePreviews", isDirectory: true)
+            .appendingPathComponent("CmuxEnginePreviews", isDirectory: true)
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
@@ -253,10 +253,10 @@ struct FeatureNativeMediaPreviewView: View {
                 }
             } else {
                 Text("Loading preview…")
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .task(id: source) {
             loader.cleanUp()
             if loadsOnOpen {

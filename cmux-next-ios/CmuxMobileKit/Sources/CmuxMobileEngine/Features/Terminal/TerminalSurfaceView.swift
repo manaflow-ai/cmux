@@ -464,7 +464,7 @@ private final class TerminalAccessoryView: UIInputView {
     init() {
         super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 50), inputViewStyle: .keyboard)
         allowsSelfSizing = true
-        backgroundColor = T3Colors.uiBackground
+        backgroundColor = EngineColors.uiBackground
 
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = true
@@ -544,7 +544,7 @@ private final class TerminalAccessoryView: UIInputView {
     }
 
     func refreshAppearance() {
-        backgroundColor = T3Colors.uiBackground
+        backgroundColor = EngineColors.uiBackground
         for (action, button) in actionButtons {
             applyStyle(to: button, active: action == activeModifier)
         }
@@ -581,10 +581,10 @@ private final class TerminalAccessoryView: UIInputView {
         configuration.baseForegroundColor = if active {
             isDark ? UIColor(white: 0.04, alpha: 1) : .white
         } else {
-            isDark ? UIColor(white: 0.88, alpha: 1) : T3Colors.uiTextPrimary
+            isDark ? UIColor(white: 0.88, alpha: 1) : EngineColors.uiTextPrimary
         }
         configuration.background.backgroundColor = if active {
-            isDark ? UIColor(white: 0.94, alpha: 1) : T3Colors.uiTextPrimary
+            isDark ? UIColor(white: 0.94, alpha: 1) : EngineColors.uiTextPrimary
         } else {
             isDark ? UIColor(white: 0.08, alpha: 1) : .white
         }
@@ -682,8 +682,8 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
 
     var terminalKey = "" {
         didSet {
-            accessibilityIdentifier = "t3-terminal-\(terminalKey)"
-            inputField.accessibilityIdentifier = "t3-terminal-input-\(terminalKey)"
+            accessibilityIdentifier = "cmux-engine-terminal-\(terminalKey)"
+            inputField.accessibilityIdentifier = "cmux-engine-terminal-input-\(terminalKey)"
             guard oldValue != terminalKey else { return }
             pendingModifier = nil
             resetSurface()
@@ -1028,7 +1028,7 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
     }
 
     private func applyChromeAppearance() {
-        let background = T3Colors.uiBackground.resolvedColor(
+        let background = EngineColors.uiBackground.resolvedColor(
             with: UITraitCollection(userInterfaceStyle: isDarkMode ? .dark : .light)
         )
         backgroundColor = background
@@ -1038,7 +1038,7 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
 
         var keyboardConfiguration = UIButton.Configuration.filled()
         keyboardConfiguration.image = UIImage(systemName: "keyboard")
-        keyboardConfiguration.baseForegroundColor = isDarkMode ? .white : T3Colors.uiTextPrimary
+        keyboardConfiguration.baseForegroundColor = isDarkMode ? .white : EngineColors.uiTextPrimary
         keyboardConfiguration.baseBackgroundColor =
             isDarkMode ? UIColor(white: 0.10, alpha: 0.96) : .white
         keyboardConfiguration.background.cornerRadius = 24
@@ -1279,7 +1279,7 @@ final class GhosttyTerminalView: UIView, UITextFieldDelegate, UIContextMenuInter
 
     private func loadThemeConfig(into config: ghostty_config_t) {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("t3-swiftui-terminal.ghostty")
+            .appendingPathComponent("cmux-engine-terminal.ghostty")
         do {
             let themeConfig = isDarkMode ? Self.darkThemeConfig : Self.lightThemeConfig
             if (try? String(contentsOf: url, encoding: .utf8)) != themeConfig {

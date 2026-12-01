@@ -80,7 +80,7 @@ struct FeatureSecretRequestCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(item.raw["label"]?.stringValue ?? "Private secret", systemImage: "lock")
-                .font(T3Typography.tool.weight(.medium))
+                .font(EngineTypography.tool.weight(.medium))
             if let reason = item.raw["reason"]?.stringValue, !reason.isEmpty { Text(reason) }
             switch FeatureSecretRequestDisplay.display(item) {
             case .pending:
@@ -95,7 +95,7 @@ struct FeatureSecretRequestCard: View {
                         .disabled(controller.isSending)
                         .privacySensitive()
                     Text("Stored securely, never shown to the agent")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                     HStack(spacing: 20) {
                         Button("Save securely") {
                             controller.submit(.save(controller.value), item: item, context: context)
@@ -105,16 +105,16 @@ struct FeatureSecretRequestCard: View {
                             .disabled(controller.isSending)
                     }
                     .buttonStyle(.plain)
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
-                    if let error = controller.errorMessage { Text(error).foregroundStyle(T3Colors.danger) }
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
+                    if let error = controller.errorMessage { Text(error).foregroundStyle(EngineColors.danger) }
                 } else {
                     Text("Connect to answer this request.")
                 }
-            case let .outcome(label): Text(label).foregroundStyle(T3Colors.textSecondary)
+            case let .outcome(label): Text(label).foregroundStyle(EngineColors.textSecondary)
             }
         }
-        .font(T3Typography.supporting)
-        .foregroundStyle(T3Colors.textPrimary)
+        .font(EngineTypography.supporting)
+        .foregroundStyle(EngineColors.textPrimary)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: item.raw["secretStatus"]) { _, _ in controller.clear() }
         .onChange(of: context?.canAnswer) { _, canAnswer in controller.updatePermission(canAnswer) }

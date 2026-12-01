@@ -80,15 +80,15 @@ public enum JSONValue: Codable, Equatable, Hashable, Sendable {
 
     public static func encode<T: Encodable & Sendable>(
         _ value: T,
-        encoder: JSONEncoder = .t3
+        encoder: JSONEncoder = .engine
     ) throws -> JSONValue {
         let data = try encoder.encode(value)
-        return try JSONDecoder.t3.decode(JSONValue.self, from: data)
+        return try JSONDecoder.engine.decode(JSONValue.self, from: data)
     }
 
     public func decode<T: Decodable & Sendable>(
         _ type: T.Type,
-        decoder: JSONDecoder = .t3
+        decoder: JSONDecoder = .engine
     ) throws -> T {
         // Streams and requests often ask for JSONValue itself. Wire values are
         // already normalized, so the byte round trip would return an equal value.
@@ -98,7 +98,7 @@ public enum JSONValue: Codable, Equatable, Hashable, Sendable {
         }
         // The intermediate bytes are discarded immediately, so skip the
         // deterministic-output formatting the wire encoder pays for.
-        return try decoder.decode(type, from: JSONEncoder.t3Intermediate.encode(self))
+        return try decoder.decode(type, from: JSONEncoder.engineIntermediate.encode(self))
     }
 }
 
@@ -107,14 +107,14 @@ public enum JSONValue: Codable, Equatable, Hashable, Sendable {
 // state on every RPC message.
 extension JSONEncoder {
     /// Deterministic output for wire payloads.
-    public static let t3: JSONEncoder = {
+    public static let engine: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         return encoder
     }()
 
     /// Throwaway intermediate encoding (JSONValue -> concrete type bridging).
-    static let t3Intermediate: JSONEncoder = {
+    static let engineIntermediate: JSONEncoder = {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
         return encoder
@@ -122,7 +122,7 @@ extension JSONEncoder {
 }
 
 extension JSONDecoder {
-    public static let t3 = JSONDecoder()
+    public static let engine = JSONDecoder()
 }
 
 #endif

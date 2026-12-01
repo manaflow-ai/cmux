@@ -30,11 +30,11 @@ struct FeatureProjectCloneStatusView: View {
                 }
                 .disabled(controller.pendingActionID != nil)
                 if let errorMessage = controller.errorMessage {
-                    Text(errorMessage).font(.caption).foregroundStyle(T3Colors.textSecondary)
+                    Text(errorMessage).font(.caption).foregroundStyle(EngineColors.textSecondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(T3Colors.textPrimary)
+            .foregroundStyle(EngineColors.textPrimary)
             .confirmationDialog("Remove this project and its incomplete clone?", isPresented: $confirmsRemoval) {
                 Button("Remove project", role: .destructive) {
                     Task { if await controller.remove(clone, client: client) { onRemoved() } }

@@ -81,7 +81,7 @@ struct ProjectPreferencesSheet: View {
         }
         .onAppear { model.setConnectionManagementPresented(true) }
         .onDisappear { model.setConnectionManagementPresented(false) }
-        .presentationBackground(T3Colors.background)
+        .presentationBackground(EngineColors.background)
     }
 }
 
@@ -101,16 +101,16 @@ struct ProjectsSettingsView: View {
                             }
                         }
                     }
-                    .listRowBackground(T3Colors.background)
+                    .listRowBackground(EngineColors.background)
                 }
             }
             if model.snapshot.projects.isEmpty { Text("No projects") }
         }
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Projects")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
     }
 }
 
@@ -314,17 +314,17 @@ struct ProjectPreferencesView: View {
             if let errorMessage {
                 Section {
                     Text(errorMessage)
-                        .foregroundStyle(T3Colors.danger)
+                        .foregroundStyle(EngineColors.danger)
                     Button("Try again") { Task { await load() } }
                 }
             }
         }
         .disabled(busy)
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle(project?.name ?? "Project")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .task(id: project?.supportsProjectSettingsOverrides) { await load() }
     }
 
@@ -346,7 +346,7 @@ struct ProjectPreferencesView: View {
             }
         }
         .disabled(!canWriteSettings)
-        .listRowBackground(T3Colors.background)
+        .listRowBackground(EngineColors.background)
     }
 
     private var projectProviders: some View {
@@ -356,7 +356,7 @@ struct ProjectPreferencesView: View {
             }
         }
         .disabled(!canWriteSettings)
-        .listRowBackground(T3Colors.background)
+        .listRowBackground(EngineColors.background)
     }
 
     private func projectProviderRow(_ provider: FeatureProvider) -> some View {

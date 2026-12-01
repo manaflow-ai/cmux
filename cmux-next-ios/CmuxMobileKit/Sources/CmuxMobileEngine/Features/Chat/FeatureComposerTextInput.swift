@@ -60,8 +60,8 @@ struct FeatureComposerTextInput: UIViewRepresentable {
             textView.installDismissPanRecognizer()
         }
         textView.backgroundColor = .clear
-        textView.textColor = T3Colors.uiTextPrimary
-        textView.tintColor = T3Colors.uiAccent
+        textView.textColor = EngineColors.uiTextPrimary
+        textView.tintColor = EngineColors.uiAccent
         textView.font = UIFont.preferredFont(forTextStyle: .body)
         textView.adjustsFontForContentSizeCategory = true
         textView.smartQuotesType = .no
@@ -323,7 +323,7 @@ struct FeatureComposerTextInput: UIViewRepresentable {
 
             let baseAttributes: [NSAttributedString.Key: Any] = [
                 .font: font,
-                .foregroundColor: T3Colors.uiTextPrimary,
+                .foregroundColor: EngineColors.uiTextPrimary,
             ]
             let attributedText = FeatureInlineSkillPillRenderer.attributedText(
                 source: source,

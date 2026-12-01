@@ -197,7 +197,7 @@ final class MarkdownRenderCache: @unchecked Sendable {
 
     private let documents = NSCache<NSString, MarkdownRenderedDocument>()
     private let inlineRuns = NSCache<NSString, MarkdownRenderedInlineBox>()
-    private let inFlightQueue = DispatchQueue(label: "codes.t3.native.markdown-render-cache")
+    private let inFlightQueue = DispatchQueue(label: "dev.cmux.mobile.engine.markdown-render-cache")
     private struct InFlightRender {
         let task: Task<MarkdownRenderedDocument?, Never>
         var waiters: Set<UUID>

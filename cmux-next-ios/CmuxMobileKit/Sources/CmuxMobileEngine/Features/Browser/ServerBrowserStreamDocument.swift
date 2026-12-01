@@ -103,7 +103,7 @@ enum ServerBrowserStreamCommand {
             fields = ["type": .string("dialog"), "accept": .bool(accept), "promptText": .string(text)]
         }
         guard let data = try? JSONEncoder().encode(JSONValue.object(fields)) else { return "void 0;" }
-        return "window.T3BrowserStream?.command(\(String(decoding: data, as: UTF8.self))); true;"
+        return "window.EngineBrowserStream?.command(\(String(decoding: data, as: UTF8.self))); true;"
     }
 }
 
@@ -129,7 +129,7 @@ enum ServerBrowserStreamDocument {
         const failed = function() { window.ReactNativeWebView.postMessage(JSON.stringify({type:'status',status:'error',detail:'Browser viewer stopped unexpectedly.'})); };
         window.addEventListener('error', failed); window.addEventListener('unhandledrejection', failed);
         \(safeScript)
-        try { T3BrowserStream.start(\(json)); } catch { failed(); }
+        try { EngineBrowserStream.start(\(json)); } catch { failed(); }
         </script></body></html>
         """
     }

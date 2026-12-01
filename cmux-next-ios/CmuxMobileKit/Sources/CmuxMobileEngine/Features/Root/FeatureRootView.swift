@@ -38,9 +38,9 @@ public struct FeatureRootView: View {
             }
         }
         .preferredColorScheme(preferredColorScheme)
-        .t3AppTextSize(steps: model.snapshot.settings.textSize.steps)
-        .t3CodeSizing(steps: model.snapshot.settings.codeSize.steps)
-        .tint(T3Colors.accent)
+        .engineAppTextSize(steps: model.snapshot.settings.textSize.steps)
+        .cmuxEngineSizing(steps: model.snapshot.settings.codeSize.steps)
+        .tint(EngineColors.accent)
         .environment(\.featureWorkspaceFoldSidebarWidth, foldSidebarWidth)
         .background {
             // Detect the hinge before onboarding finishes, so connection
@@ -50,7 +50,7 @@ public struct FeatureRootView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .background(T3Colors.background.ignoresSafeArea())
+        .background(EngineColors.background.ignoresSafeArea())
         .task { await model.start() }
         .alert(
             "Something went wrong",
@@ -105,12 +105,12 @@ private struct FeatureLoadingView: View {
                 .font(.system(size: 30, weight: .semibold))
             ProgressView()
                 .controlSize(.small)
-            Text("Connecting to T3 Code")
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+            Text("Connecting to cmux")
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .accessibilityElement(children: .combine)
     }
 }

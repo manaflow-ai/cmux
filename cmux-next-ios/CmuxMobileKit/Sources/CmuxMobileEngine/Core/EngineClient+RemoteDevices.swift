@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-extension T3Client {
+extension EngineClient {
     // These environment services use the same RPCs under V1 and V2.
     func remoteDeviceStates() async -> AsyncThrowingStream<RemoteDeviceServiceState, Error> {
         await rpc.subscribe("subscribeDeviceState", payload: .object([:]), as: RemoteDeviceServiceState.self)

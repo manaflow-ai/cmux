@@ -13,8 +13,8 @@ struct FeatureComposerCommandPopover: View {
         VStack(alignment: .leading, spacing: 0) {
             if items.isEmpty {
                 Text(emptyMessage)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 12)
@@ -33,7 +33,7 @@ struct FeatureComposerCommandPopover: View {
 
                             if index < items.count - 1 {
                                 Divider()
-                                    .overlay(T3Colors.separator)
+                                    .overlay(EngineColors.separator)
                                     .padding(.leading, 40)
                             }
                         }
@@ -43,11 +43,11 @@ struct FeatureComposerCommandPopover: View {
             }
         }
         .frame(height: menuHeight, alignment: .top)
-        .background(T3Colors.surfaceRaised.opacity(0.98))
+        .background(EngineColors.surfaceRaised.opacity(0.98))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(T3Colors.border, lineWidth: 1)
+                .stroke(EngineColors.border, lineWidth: 1)
         }
         .accessibilityLabel(groupLabel)
         .accessibilityIdentifier("composer-command-menu")
@@ -101,19 +101,19 @@ private struct FeatureComposerCommandRow: View {
         HStack(spacing: 10) {
             Image(systemName: iconName)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(T3Colors.textTertiary)
+                .foregroundStyle(EngineColors.textTertiary)
                 .frame(width: 17)
 
             Text(displayLabel)
-                .font(T3Typography.control)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.control)
+                .foregroundStyle(EngineColors.textPrimary)
                 .lineLimit(1)
                 .layoutPriority(1)
 
             if !item.description.isEmpty {
                 Text(item.description)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {

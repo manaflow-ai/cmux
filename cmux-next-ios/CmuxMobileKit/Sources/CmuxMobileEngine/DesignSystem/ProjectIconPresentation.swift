@@ -41,7 +41,7 @@ enum ProjectIconPresentation {
         case "indigo": .indigo
         case "violet", "purple": .purple
         case "fuchsia", "pink": .pink
-        default: T3Colors.textSecondary
+        default: EngineColors.textSecondary
         }
     }
 }

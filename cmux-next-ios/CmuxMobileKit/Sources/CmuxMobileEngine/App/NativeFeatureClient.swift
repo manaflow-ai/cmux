@@ -54,9 +54,9 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     private let continuation: AsyncStream<FeatureEvent>.Continuation
 
     private var activeEnvironment: Environment?
-    private var client: T3Client?
+    private var client: EngineClient?
     private var latestShell: OrchestrationShellSnapshot?
-    private var environmentClients: [String: T3Client] = [:]
+    private var environmentClients: [String: EngineClient] = [:]
     private var environmentLoadGenerations: [String: Int] = [:]
     private var shellsByEnvironmentID: [String: OrchestrationShellSnapshot] = [:]
     private var shellProjectionCache: [String: NativeShellProjection] = [:]
@@ -305,7 +305,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         // Only wake the inbox connection and the selected thread's computer.
         // Other saved computers must not delay foreground recovery.
         if reconnect {
-            var wakingClients: [T3Client] = []
+            var wakingClients: [EngineClient] = []
             if let client { wakingClients.append(client) }
             if let selectedRoute, !wakingClients.contains(where: { $0 === selectedRoute.client }) {
                 wakingClients.append(selectedRoute.client)
@@ -358,15 +358,15 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     func pair(endpoint: String, token: String?) async throws {
-        let pairedClient: T3Client
+        let pairedClient: EngineClient
         if let token, !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             pairedClient = try await runtime.pair(
                 host: endpoint,
                 code: token,
-                clientLabel: "T3 Code Swift"
+                clientLabel: "cmux Swift"
             )
         } else {
-            pairedClient = try await runtime.pair(url: endpoint, clientLabel: "T3 Code Swift")
+            pairedClient = try await runtime.pair(url: endpoint, clientLabel: "cmux Swift")
         }
         revokedCacheEnvironmentIDs.remove(pairedClient.environment.id)
         await prepareReadCacheLeases([pairedClient.environment])
@@ -744,7 +744,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     func withPullRequestRoute<Result>(
         _ target: FeaturePullRequestTarget, write: Bool = false, allowStaleFallback: Bool = false,
         writeScope: String = "source-control:write",
-        operation: (T3Client, PullRequestRef, PullRequestRoutingIdentity?) async throws -> Result
+        operation: (EngineClient, PullRequestRef, PullRequestRoutingIdentity?) async throws -> Result
     ) async throws -> Result {
         let client = try await projectCreationClient(environmentID: target.environmentID)
         let environments = try await runtime.environments()
@@ -971,7 +971,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
 
     private func adoptEnvironment(
         _ environment: Environment,
-        client newClient: T3Client
+        client newClient: EngineClient
     ) async {
         if activeEnvironment?.id == environment.id, client === newClient {
             activeEnvironment = environment
@@ -1080,7 +1080,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         terminalSnapshots.removeAll()
     }
 
-    private func isCurrentSession(client: T3Client, generation: Int) -> Bool {
+    private func isCurrentSession(client: EngineClient, generation: Int) -> Bool {
         guard generation == environmentGeneration, let currentClient = self.client else {
             return false
         }
@@ -1088,7 +1088,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     private func isKnownClient(
-        _ client: T3Client,
+        _ client: EngineClient,
         environmentID: String,
         generation: Int
     ) -> Bool {
@@ -1409,7 +1409,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         try? await refresh(client: client)
     }
 
-    private func managedCloneClient(environmentID: String, requiresWrite: Bool) async throws -> T3Client {
+    private func managedCloneClient(environmentID: String, requiresWrite: Bool) async throws -> EngineClient {
         let client = try await projectCreationClient(environmentID: environmentID)
         guard try await client.serverConfig().environment?.capabilities.projectCloneTracking == true else {
             throw FeatureCapabilityUnavailable("Managed repository clones")
@@ -1418,7 +1418,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         return client
     }
 
-    private func createProject(client: T3Client, path: String) async throws {
+    private func createProject(client: EngineClient, path: String) async throws {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw NativeFeatureClientError.invalidProjectPath
@@ -1466,7 +1466,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     private func recoverCreatedProject(
-        client: T3Client,
+        client: EngineClient,
         projectID: String,
         path: String
     ) async -> Bool {
@@ -1902,7 +1902,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     private func recoverBootstrap(
-        client: T3Client,
+        client: EngineClient,
         pending: PendingBootstrapSubmission,
         projectID: String,
         text: String,
@@ -1965,7 +1965,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     /// Reset a local retry only when a fresh shell confirms its thread is gone.
     /// Worktree setup and cleanup stay server-owned and keep their stable IDs.
     private func resetFailedLocalBootstrapIfConfirmed(
-        client: T3Client,
+        client: EngineClient,
         pending: PendingBootstrapSubmission
     ) async {
         guard let shell = try? await client.shellSnapshot(),
@@ -2639,7 +2639,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     private func messageWasCommitted(
-        client: T3Client,
+        client: EngineClient,
         threadID: String,
         messageID: String
     ) async -> Bool {
@@ -3199,7 +3199,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         }
     }
 
-    func saveServerPreferences(client: T3Client, environmentID: String, change: ServerSettingsChange) async throws -> ServerSettingsSnapshot {
+    func saveServerPreferences(client: EngineClient, environmentID: String, change: ServerSettingsChange) async throws -> ServerSettingsSnapshot {
         let generation = environmentGeneration
         guard isKnownClient(client, environmentID: environmentID, generation: generation) else {
             throw CancellationError()
@@ -3368,7 +3368,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     /// Check all grants against the latest session and retain the original destination across awaits.
-    private func requireWorkspaceScopes(_ scopes: [String], client: T3Client, generation: Int) async throws {
+    private func requireWorkspaceScopes(_ scopes: [String], client: EngineClient, generation: Int) async throws {
         try Task.checkCancellation()
         guard isKnownClient(client, environmentID: client.environment.id, generation: generation) else {
             throw CancellationError()
@@ -3605,7 +3605,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     }
 
     private func observeSourceControlStatus(
-        client: T3Client,
+        client: EngineClient,
         key: NativeSourceControlMonitorKey,
         monitorID: UUID
     ) async {
@@ -4205,7 +4205,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         }
     }
 
-    private func requireClient() throws -> T3Client {
+    private func requireClient() throws -> EngineClient {
         guard let client else { throw NativeFeatureClientError.notConnected }
         return client
     }
@@ -4226,14 +4226,14 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         }
     }
 
-    func projectCreationClient(environmentID: String) async throws -> T3Client {
+    func projectCreationClient(environmentID: String) async throws -> EngineClient {
         guard let environment = try await runtime.selectedEnvironment(id: environmentID), environment.isEnabled else {
             throw NativeFeatureClientError.environmentNotFound
         }
         let existing = environmentClients[environmentID]
         if let existing, existing.environment.selectedRoute == environment.selectedRoute,
            await existing.liveConnectionActive() { return existing }
-        let selected: T3Client
+        let selected: EngineClient
         if environment.routes.count > 1 {
             selected = try await runtime.resolveClient(for: environment)
         } else {
@@ -4280,13 +4280,13 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         )
     }
 
-    func environmentServiceClient(environmentID: String) async throws -> T3Client {
+    func environmentServiceClient(environmentID: String) async throws -> EngineClient {
         try await projectCreationClient(environmentID: environmentID)
     }
 
     /// Resolve actions against the owning environment, including passive devices.
     func v2ActionContext(threadID: String) async throws
-        -> (client: T3Client, wireID: String, environmentID: String) {
+        -> (client: EngineClient, wireID: String, environmentID: String) {
         let route = try threadRoute(for: threadID)
         guard !restoredDetailIDs.contains(route.uiID) else {
             throw FeatureCapabilityUnavailable("Thread controls require live thread data")
@@ -4579,7 +4579,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         return String(tail)
     }
 
-    private func startPolling(_ activeClient: T3Client) {
+    private func startPolling(_ activeClient: EngineClient) {
         pollingTask?.cancel()
         fallbackPollingTask?.cancel()
         configurationTask?.cancel()
@@ -4834,7 +4834,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     /// Non-active environments do not hold WebSocket subscriptions. A quiet
     /// HTTP refresh keeps their home rows and reachability useful without
     /// multiplying live streams or creating a high-frequency battery cost.
-    private func startAggregateRefresh(_ activeClient: T3Client) {
+    private func startAggregateRefresh(_ activeClient: EngineClient) {
         aggregateRefreshTask?.cancel()
         let generation = environmentGeneration
         let refreshID = UUID()
@@ -4969,7 +4969,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
 
     private func consume(
         shell: OrchestrationShellSnapshot,
-        client: T3Client,
+        client: EngineClient,
         generation: Int,
         refreshActiveThread: Bool
     ) async {
@@ -4997,7 +4997,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     /// task from a previous environment session cannot publish late results.
     private func consumeFallbackShell(
         shell: OrchestrationShellSnapshot,
-        client: T3Client,
+        client: EngineClient,
         generation: Int
     ) async {
         guard isCurrentSession(client: client, generation: generation) else { return }
@@ -5023,7 +5023,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         scheduleDetailRefresh(threadID: threadID, client: client)
     }
 
-    private func consume(deltas: [ShellStreamItem], client: T3Client, generation: Int) async {
+    private func consume(deltas: [ShellStreamItem], client: EngineClient, generation: Int) async {
         guard !deltas.isEmpty, !Task.isCancelled,
               isCurrentSession(client: client, generation: generation) else { return }
         guard !restoredShellEnvironmentIDs.contains(client.environment.id), let current = latestShell else {
@@ -5133,7 +5133,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     /// Shell streams can emit many metadata updates during one provider turn.
     /// Home only needs the newest row state, so publish at most four times per
     /// second while the selected transcript continues on its dedicated stream.
-    private func scheduleShellPublish(_ client: T3Client) {
+    private func scheduleShellPublish(_ client: EngineClient) {
         guard shellPublishTask == nil else { return }
         let generation = environmentGeneration
         shellPublishTask = Task { [weak self] in
@@ -5151,7 +5151,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
 
     private func scheduleDetailRefresh(
         threadID: String,
-        client: T3Client,
+        client: EngineClient,
         force: Bool = false
     ) {
         guard activeThreadID == threadID,
@@ -5514,7 +5514,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         )
     }
 
-    private func finishDetailRefresh(generation: Int, client: T3Client) {
+    private func finishDetailRefresh(generation: Int, client: EngineClient) {
         guard detailRefreshGeneration == generation else { return }
         detailRefreshTask = nil
         let needsTrailingRefresh = detailRefreshPending
@@ -5561,7 +5561,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         let environmentsWithCachedConfig = Set(serverConfigsByEnvironmentID.keys)
         let shellTimeoutInterval = environmentShellTimeoutInterval
         let runtime = runtime
-        var clients: [(environment: Environment, client: T3Client)] = []
+        var clients: [(environment: Environment, client: EngineClient)] = []
         clients.reserveCapacity(environments.count)
         for environment in environments {
             guard !revokedCacheEnvironmentIDs.contains(environment.id),
@@ -5874,7 +5874,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         indexedProvisionalRoutes = provisionalThreadRoutes
     }
 
-    private func refresh(client: T3Client, includeArchived: Bool = false) async throws {
+    private func refresh(client: EngineClient, includeArchived: Bool = false) async throws {
         let environment = client.environment
         let generation = environmentGeneration
         let shell = try await client.shellSnapshot()
@@ -5903,7 +5903,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         await emitSnapshot(shell, client: client, expectedGeneration: generation)
     }
 
-    private func scheduleArchivedRefresh(client: T3Client, environment: Environment) {
+    private func scheduleArchivedRefresh(client: EngineClient, environment: Environment) {
         archivedRefreshTask?.cancel()
         let generation = environmentGeneration
         archivedRefreshTask = Task { [weak self] in
@@ -5930,13 +5930,13 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     /// snapshot here would replace `activeRawThread` with the first page and
     /// drop every "Load earlier" page the user opened. Only fall back to a
     /// read when the stream is not synchronized for this thread.
-    private func refreshThreadUnlessLive(id: String, client: T3Client) async {
+    private func refreshThreadUnlessLive(id: String, client: EngineClient) async {
         if activeThreadID == id, detailWasSynchronized { return }
         try? await refreshThread(id: id, client: client)
     }
 
     private func refreshThread(
-        id: String, client: T3Client, expectedStreamGeneration: Int? = nil
+        id: String, client: EngineClient, expectedStreamGeneration: Int? = nil
     ) async throws {
         let route = try threadRoute(for: id)
         guard route.client === client else {
@@ -6005,7 +6005,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
     /// connection. Keep that source and its session through the awaited read.
     private func emitSnapshot(
         _ shell: OrchestrationShellSnapshot,
-        client sourceClient: T3Client,
+        client sourceClient: EngineClient,
         expectedGeneration: Int,
         markSourceConnected: Bool = true
     ) async {
@@ -7819,7 +7819,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         return normalized
     }
 
-    private func modelValidationConfig(client: T3Client) async throws -> ServerConfigSnapshot {
+    private func modelValidationConfig(client: EngineClient) async throws -> ServerConfigSnapshot {
         var config = try await client.serverConfig()
         // serverConfig is a streamed cache. Read settings before dispatch so a
         // project override changed on another device also blocks outbox retries.
@@ -8158,7 +8158,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         return uploads
     }
 
-    func requireScope(_ scope: String, client: T3Client) async throws {
+    func requireScope(_ scope: String, client: EngineClient) async throws {
         let generation = environmentGeneration
         let environmentID = client.environment.id
         guard isKnownClient(client, environmentID: environmentID, generation: generation) else {
@@ -8210,7 +8210,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
 
     private static func temporaryWorktreeBranchName(seed: String? = nil) -> String {
         let suffix = seed ?? UUID().uuidString
-        return "t3code/\(suffix.prefix(8).lowercased())"
+        return "cmux/\(suffix.prefix(8).lowercased())"
     }
 
     /// Collapses whitespace runs and caps the result at 160 characters. It stops
@@ -8751,7 +8751,7 @@ private struct CachedAttachmentURL {
 
 private struct EnvironmentShellLoad: Sendable {
     let environment: Environment
-    let client: T3Client
+    let client: EngineClient
     let shell: OrchestrationShellSnapshot?
     let config: ServerConfigSnapshot?
     var session: AuthSessionState? = nil
@@ -8771,18 +8771,18 @@ private struct NativeProjectRoute {
     let uiID: String
     let wireID: String
     let environmentID: String
-    let client: T3Client
+    let client: EngineClient
 }
 
 struct NativeThreadRoute {
     let uiID: String
     let wireID: String
     let environmentID: String
-    let client: T3Client
+    let client: EngineClient
 }
 
 private struct NativeThreadResumeState {
-    let client: T3Client
+    let client: EngineClient
     let thread: OrchestrationThread
     let sequence: Int
     let page: FeatureThreadPage?
@@ -8900,8 +8900,8 @@ private enum NativeFeatureClientError: LocalizedError {
         switch self {
         case .invalidPullRequestLink:
             "Use a supported pull request URL. Older servers need a project for its repository."
-        case .notConnected: "Connect to a T3 environment first."
-        case .environmentNotFound: "That T3 environment is no longer available."
+        case .notConnected: "Connect to a cmux environment first."
+        case .environmentNotFound: "That cmux environment is no longer available."
         case .projectNotFound: "The selected project is no longer available."
         case .threadNotFound: "The selected thread is no longer available."
         case .threadSnapshotOutdated: "The computer has not finished updating this thread. Try again."
@@ -9237,7 +9237,7 @@ extension NativeFeatureClient: FeatureEnvironmentRoutesManaging {
     /// Bind every URL consumer before restarting subscriptions. Keep thread
     /// history and drafts, but discard origin-bound assets and session grants.
     @discardableResult
-    private func installResolvedRoute(_ replacement: T3Client) async -> Bool {
+    private func installResolvedRoute(_ replacement: EngineClient) async -> Bool {
         let environment = replacement.environment
         let id = environment.id
         guard environmentClients[id] !== replacement else {
@@ -9309,7 +9309,7 @@ struct PreparedPromptPullRequestWorkspace: Decodable, Sendable {
     }
 }
 
-private extension T3Client {
+private extension EngineClient {
     func preparePromptPullRequestWorkspace(cwd: String, reference: String) async throws -> PreparedPromptPullRequestWorkspace {
         try await rpc.request(
             "git.preparePullRequestThread",

@@ -23,10 +23,10 @@ struct FeatureUsageLimitRecoveryView: View {
                 checkbox("Snooze until reset", choice: .snooze, checked: recovery.snooze)
             }
             if let error {
-                Text(error).foregroundStyle(T3Colors.danger)
+                Text(error).foregroundStyle(EngineColors.danger)
             }
         }
-        .font(T3Typography.supporting)
+        .font(EngineTypography.supporting)
         .foregroundStyle(.white)
         .buttonStyle(.plain)
         .padding(.vertical, 8)
@@ -45,7 +45,7 @@ struct FeatureUsageLimitRecoveryView: View {
             }
         } label: {
             Label(title, systemImage: checked ? "checkmark.square.fill" : "square")
-                .frame(minHeight: T3Metrics.minimumTapTarget, alignment: .leading)
+                .frame(minHeight: EngineMetrics.minimumTapTarget, alignment: .leading)
         }
         .disabled(isUpdating || !controlsAvailable || !recovery.canChange(choice, enabled: !checked))
         .accessibilityValue(checked ? "On" : "Off")
@@ -66,7 +66,7 @@ struct FeatureQueuedRunEditBanner: View {
                 Text(isSaving ? "Saving queued message…" : "Editing queued message")
                 Spacer()
                 Button("Cancel", action: cancel).disabled(isSaving)
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
             }
             ForEach(edit.existingAttachments) { attachment in
                 HStack {
@@ -75,15 +75,15 @@ struct FeatureQueuedRunEditBanner: View {
                     Button {
                         edit.removeExistingAttachment(id: attachment.id)
                     } label: {
-                        Image(systemName: "xmark").frame(width: T3Metrics.minimumTapTarget,
-                                                        height: T3Metrics.minimumTapTarget)
+                        Image(systemName: "xmark").frame(width: EngineMetrics.minimumTapTarget,
+                                                        height: EngineMetrics.minimumTapTarget)
                     }
                     .disabled(isSaving)
                     .accessibilityLabel("Remove \(attachment.name)")
                 }
             }
         }
-        .font(T3Typography.supporting)
+        .font(EngineTypography.supporting)
         .foregroundStyle(.white)
         .buttonStyle(.plain)
     }

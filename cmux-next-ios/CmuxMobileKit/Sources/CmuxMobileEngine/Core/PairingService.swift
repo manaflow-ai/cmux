@@ -137,7 +137,7 @@ public actor PairingService {
             URLQueryItem(name: "subject_token", value: target.credential),
             URLQueryItem(
                 name: "subject_token_type",
-                value: "urn:t3:params:oauth:token-type:environment-bootstrap"
+                value: "urn:cmux-engine:params:oauth:token-type:environment-bootstrap"
             ),
             URLQueryItem(
                 name: "requested_token_type",
@@ -167,14 +167,14 @@ public actor PairingService {
         )
         let (data, response) = try await transport.data(for: HTTPRequestPolicy.prepare(request))
         guard (200..<300).contains(response.statusCode) else {
-            let body = try? JSONDecoder.t3.decode(JSONValue.self, from: data)
+            let body = try? JSONDecoder.engine.decode(JSONValue.self, from: data)
             throw HTTPError.status(
                 response.statusCode,
                 message: body?["reason"]?.stringValue ?? "Pairing failed.",
                 traceID: body?["traceId"]?.stringValue
             )
         }
-        return try JSONDecoder.t3.decode(TokenExchangeResult.self, from: data)
+        return try JSONDecoder.engine.decode(TokenExchangeResult.self, from: data)
     }
 }
 

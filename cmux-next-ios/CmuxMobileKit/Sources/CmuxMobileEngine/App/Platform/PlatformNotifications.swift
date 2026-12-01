@@ -4,12 +4,12 @@ import UIKit
 import Observation
 
 extension Notification.Name {
-    static let platformRouteReceived = Notification.Name("T3PlatformRouteReceived")
-    static let platformDeviceTokenChanged = Notification.Name("T3PlatformDeviceTokenChanged")
+    static let platformRouteReceived = Notification.Name("EnginePlatformRouteReceived")
+    static let platformDeviceTokenChanged = Notification.Name("EnginePlatformDeviceTokenChanged")
 }
 
 enum PlatformNotificationPayload {
-    private static let routeKeys = ["t3_route", "route", "url", "deep_link", "deeplink"]
+    private static let routeKeys = ["engine_route", "route", "url", "deep_link", "deeplink"]
 
     static func route(from userInfo: [AnyHashable: Any]) -> PlatformRoute? {
         for key in routeKeys {
@@ -218,7 +218,7 @@ final class PlatformNotificationService: NSObject, UNUserNotificationCenterDeleg
             environmentID: signal.thread.environmentID,
             threadID: signal.thread.wireID ?? signal.thread.id
         ).url {
-            content.userInfo = ["t3_route": url.absoluteString]
+            content.userInfo = ["engine_route": url.absoluteString]
         }
 
         let request = UNNotificationRequest(
@@ -284,7 +284,7 @@ final class PlatformNotificationService: NSObject, UNUserNotificationCenterDeleg
         case .success:
             "Task completed"
         case .warning:
-            "T3 Code needs you"
+            "cmux needs you"
         case .error:
             "Task failed"
         }

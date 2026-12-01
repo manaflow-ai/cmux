@@ -11,7 +11,7 @@ final class RemoteDeviceStreamController {
     }
 
     func stop() {
-        webView?.evaluateJavaScript("window.T3DeviceStream?.stop(); true;", completionHandler: nil)
+        webView?.evaluateJavaScript("window.EngineDeviceStream?.stop(); true;", completionHandler: nil)
     }
 }
 
@@ -58,7 +58,7 @@ struct RemoteDeviceStreamWebView: UIViewRepresentable {
     static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
         coordinator.active = false
         coordinator.bootstrapTask?.cancel()
-        uiView.evaluateJavaScript("window.T3DeviceStream?.stop(); true;", completionHandler: nil)
+        uiView.evaluateJavaScript("window.EngineDeviceStream?.stop(); true;", completionHandler: nil)
         uiView.stopLoading()
         uiView.configuration.userContentController.removeScriptMessageHandler(forName: "deviceStream")
         uiView.navigationDelegate = nil
@@ -78,7 +78,7 @@ struct RemoteDeviceStreamWebView: UIViewRepresentable {
 
         func load(_ view: WKWebView) {
             do {
-                guard let url = Bundle.main.url(forResource: "T3DeviceStream", withExtension: "js") else {
+                guard let url = Bundle.main.url(forResource: "EngineDeviceStream", withExtension: "js") else {
                     throw RemoteDeviceError.missingStreamResource
                 }
                 let script = try String(contentsOf: url, encoding: .utf8)
@@ -114,7 +114,7 @@ struct RemoteDeviceStreamWebView: UIViewRepresentable {
             guard active, !failed else { return }
             failed = true
             bootstrapTask?.cancel()
-            webView?.evaluateJavaScript("window.T3DeviceStream?.stop(); true;", completionHandler: nil)
+            webView?.evaluateJavaScript("window.EngineDeviceStream?.stop(); true;", completionHandler: nil)
             parent.onMessage(.status(.error, message))
         }
 

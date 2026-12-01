@@ -14,16 +14,16 @@ enum ConnectionDetailsError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .empty:
-            "Paste a T3 pairing link or enter your server address."
+            "Paste a cmux pairing link or enter your server address."
         case .invalidAddress:
             "That connection link does not include a valid server address."
         case .unsupportedScheme:
-            "Use an HTTP or HTTPS T3 server address."
+            "Use an HTTP or HTTPS cmux server address."
         }
     }
 }
 
-/// Parses the pairing links emitted by local, shared, and hosted T3 environments.
+/// Parses the pairing links emitted by local, shared, and hosted cmux environments.
 enum ConnectionDetailsParser {
     private static let tokenNames = [
         "token",
@@ -40,14 +40,14 @@ enum ConnectionDetailsParser {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw ConnectionDetailsError.empty }
 
-        let extracted = trimmed.lowercased().hasPrefix("t3code:")
+        let extracted = trimmed.lowercased().hasPrefix("cmux-engine:")
             ? trimmed
             : (firstURL(in: trimmed) ?? trimmed)
         let candidate = trimmingTrailingProsePunctuation(extracted)
         let loweredCandidate = candidate.lowercased()
         if candidate.contains("://")
-            || loweredCandidate.hasPrefix("t3code:")
-            || loweredCandidate.hasPrefix("t3:") {
+            || loweredCandidate.hasPrefix("cmux-engine:")
+            || loweredCandidate.hasPrefix("cmux-engine:") {
             return try parseURL(candidate)
         }
 
@@ -119,7 +119,7 @@ enum ConnectionDetailsParser {
         let allItems = queryItems + fragmentItems
         let token = firstValue(named: tokenNames, in: allItems)
 
-        if ["t3", "t3code", "t3code-swiftui", "t3code-swiftui-dev"].contains(scheme) {
+        if ["cmux-engine"].contains(scheme) {
             if let wrappedPairingURL = firstValue(named: wrappedPairingURLNames, in: allItems) {
                 var wrapped = try parse(wrappedPairingURL)
                 if wrapped.pairingCode == nil {
@@ -160,7 +160,7 @@ enum ConnectionDetailsParser {
 
     private static func firstURL(in input: String) -> String? {
         guard let expression = try? NSRegularExpression(
-            pattern: #"(?i)(?:(?:https?|wss?|t3)://|t3code(?:-swiftui(?:-dev)?)?:(?://)?)[^\s<>"']+"#
+            pattern: #"(?i)(?:(?:https?|wss?|cmux-engine)://|cmux-engine:(?://)?)[^\s<>"']+"#
         ) else {
             return nil
         }
@@ -245,7 +245,7 @@ enum ConnectionErrorCopy {
             return original
         }
         if message.isEmpty || message == "cancelled" || message == "canceled" {
-            return "The connection stopped before it finished. Make sure T3 Code is running, then try again."
+            return "The connection stopped before it finished. Make sure cmux is running, then try again."
         }
         if message.contains("expired") || message.contains("invalid_credential")
             || message.contains("invalid credential") || message.contains("401") {
@@ -258,7 +258,7 @@ enum ConnectionErrorCopy {
             || message.contains("could not connect") || message.contains("not connected") {
             return "This iPhone could not reach the server. Check the address and network, then try again."
         }
-        return "T3 Code could not complete pairing. Check the server address and use a fresh pairing code."
+        return "cmux could not complete pairing. Check the server address and use a fresh pairing code."
     }
 }
 

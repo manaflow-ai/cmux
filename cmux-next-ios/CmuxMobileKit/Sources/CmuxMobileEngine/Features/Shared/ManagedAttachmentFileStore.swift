@@ -39,7 +39,7 @@ public enum ManagedAttachmentFileError: LocalizedError, Equatable, Sendable {
         case .empty:
             "The selected attachment is empty."
         case let .tooLarge(actualBytes, maximumBytes):
-            "The attachment is \(actualBytes) bytes. T3 accepts up to \(maximumBytes) bytes."
+            "The attachment is \(actualBytes) bytes. cmux accepts up to \(maximumBytes) bytes."
         case .alreadyExists:
             "An owned attachment already exists for this ID."
         }
@@ -63,7 +63,7 @@ public struct ManagedAttachmentFileStore: Sendable {
                 in: .userDomainMask
             ).first!
             self.rootURL = applicationSupport
-                .appendingPathComponent("T3CodeSwift", isDirectory: true)
+                .appendingPathComponent("CmuxEngineSwift", isDirectory: true)
                 .appendingPathComponent("attachments", isDirectory: true)
                 .standardizedFileURL
         }

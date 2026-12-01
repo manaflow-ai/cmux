@@ -23,19 +23,9 @@ enum EnvironmentReleaseIndex {
     }
 
     static func findUpdate(for current: String) async throws -> String? {
-        var page = 1
-        while true {
-            try Task.checkCancellation()
-            let url = URL(string: "https://api.github.com/repos/pingdotgg/t3code/releases?per_page=100&page=\(page)")!
-            let (data, response) = try await URLSession.shared.data(from: url)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let releases = try JSONDecoder().decode([Release].self, from: data)
-            if let version = newest(releases, for: current) {
-                return version.compare(current, options: .numeric) == .orderedDescending ? version : nil
-            }
-            if releases.count < 100 { throw URLError(.cannotParseResponse) }
-            page += 1
-        }
+        // The cmux app ships the engine, so the phone never checks a public release feed.
+        try Task.checkCancellation()
+        return nil
     }
 }
 
@@ -56,7 +46,7 @@ struct EnvironmentUpdatesView: View {
 
     var body: some View {
         Form {
-            Section("T3 Code") {
+            Section("cmux") {
                 if let descriptor { LabeledContent("Installed", value: descriptor.serverVersion) }
                 if busy { Label("Updating status…", systemImage: "arrow.clockwise") }
                 if let targetVersion, supported {
@@ -65,7 +55,7 @@ struct EnvironmentUpdatesView: View {
                 Button("Check for updates") { Task { await check() } }
                 if let descriptor, !supported,
                    (descriptor.orchestrationProtocolVersion ?? 1) <= OrchestrationProtocolVersion.v2.rawValue {
-                    Text("Update T3 Code on this computer.")
+                    Text("Update cmux on this computer.")
                 }
                 if let notice { Text(notice).font(.footnote) }
             }
@@ -78,7 +68,7 @@ struct EnvironmentUpdatesView: View {
         }
         .disabled(busy)
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Software updates")
         .navigationBarTitleDisplayMode(.inline)
         .task { await check() }
@@ -104,7 +94,7 @@ struct EnvironmentUpdatesView: View {
             }
             targetVersion = try await EnvironmentReleaseIndex.findUpdate(for: current.serverVersion)
             if OutdatedHostUpdate.requiresHostUpdate(current) {
-                notice = "Update T3 Code on this host to connect."
+                notice = "Update cmux on this host to connect."
             } else if targetVersion == nil {
                 notice = "Up to date."
             }

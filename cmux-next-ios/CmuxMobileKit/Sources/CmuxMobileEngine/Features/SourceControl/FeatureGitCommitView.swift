@@ -43,8 +43,8 @@ struct FeatureGitCommitView: View {
                         } label: {
                             HStack {
                                 Image(systemName: selection.paths.contains(file.path) ? "checkmark.square.fill" : "square")
-                                Text(file.path).font(T3Typography.tool)
-                                    .foregroundStyle(T3Colors.textPrimary)
+                                Text(file.path).font(EngineTypography.tool)
+                                    .foregroundStyle(EngineColors.textPrimary)
                             }
                         }
                         .accessibilityLabel(file.path)
@@ -61,11 +61,11 @@ struct FeatureGitCommitView: View {
                 .disabled(selection.paths.isEmpty || message.utf16.count > 10_000)
                 if message.utf16.count > 10_000 {
                     Text("Commit messages must be at most 10,000 characters.")
-                        .foregroundStyle(T3Colors.danger)
+                        .foregroundStyle(EngineColors.danger)
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Commit changes")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

@@ -18,11 +18,11 @@ struct SettingsLicensesView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if loadFailed {
                     Text("Could not load bundled license notices.")
-                        .foregroundStyle(T3Colors.danger)
+                        .foregroundStyle(EngineColors.danger)
                         .padding(20)
                 } else if !search.isEmpty, filteredLicenses.isEmpty {
                     Text("No matching dependencies.")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .padding(20)
                 }
                 ForEach(filteredLicenses) { license in
@@ -31,31 +31,31 @@ struct SettingsLicensesView: View {
                     } label: {
                         HStack(spacing: 12) {
                             Text(license.name)
-                                .font(T3Typography.threadBody)
+                                .font(EngineTypography.threadBody)
                             Spacer(minLength: 8)
                             Text(license.versionLabel)
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textSecondary)
                             Image(systemName: "chevron.right")
                                 .font(.caption)
-                                .foregroundStyle(T3Colors.textTertiary)
+                                .foregroundStyle(EngineColors.textTertiary)
                         }
                         .padding(.horizontal, 20)
                         .padding(.vertical, 14)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    Divider().overlay(T3Colors.separator).padding(.horizontal, 20)
+                    Divider().overlay(EngineColors.separator).padding(.horizontal, 20)
                 }
             }
             .padding(.vertical, 8)
         }
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
         .searchable(text: $search, prompt: "Find a dependency")
         .navigationTitle("Open source licenses")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .task {
             do {
                 licenses = try NativeLicenseCatalog.load()
@@ -73,23 +73,23 @@ private struct LicenseNoticeView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text(license.version)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 ForEach(license.notices, id: \.sourceURL) { notice in
                     Link("Source", destination: notice.sourceURL)
                     Text(verbatim: notice.text)
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .textSelection(.enabled)
                 }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
         .navigationTitle(license.name)
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
     }
 }
 

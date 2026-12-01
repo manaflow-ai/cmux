@@ -237,7 +237,7 @@ struct EnvironmentPreferencesView: View {
         }
         .disabled(busy)
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Preferences")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

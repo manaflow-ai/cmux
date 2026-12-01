@@ -99,25 +99,8 @@ enum ThreadCopyModel {
     }
 
     private static func threadURL(environmentID: String?, threadID: String?) -> String? {
-        guard let environmentID,
-              let threadID,
-              let encodedEnvironmentID = pathSegment(environmentID),
-              let encodedThreadID = pathSegment(threadID) else {
-            return nil
-        }
-
-        var components = URLComponents()
-        components.scheme = "https"
-        components.host = "app.t3.codes"
-        components.percentEncodedPath = "/\(encodedEnvironmentID)/\(encodedThreadID)"
-        return components.url?.absoluteString
-    }
-
-    private static func pathSegment(_ value: String) -> String? {
-        let allowed = CharacterSet(
-            charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
-        )
-        return value.addingPercentEncoding(withAllowedCharacters: allowed)
+        guard let environmentID, let threadID else { return nil }
+        return PlatformRoute.thread(environmentID: environmentID, threadID: threadID).url?.absoluteString
     }
 
     /// Availability ignores surrounding whitespace, while the copied value remains byte-for-byte

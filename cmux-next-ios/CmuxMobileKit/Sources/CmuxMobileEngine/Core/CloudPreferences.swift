@@ -47,7 +47,7 @@ public enum EnvironmentCloudPreferencesError: LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .unsupported: "Update this environment to configure offline webhook delivery."
-        case .notLinked: "Link this host to T3 Connect before changing webhook delivery."
+        case .notLinked: "Link this host to cmux relay before changing webhook delivery."
         }
     }
 }

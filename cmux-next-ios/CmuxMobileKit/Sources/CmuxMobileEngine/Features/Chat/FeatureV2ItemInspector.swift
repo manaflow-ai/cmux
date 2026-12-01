@@ -121,7 +121,7 @@ struct FeatureV2WorkLogView: View {
                         Text(message.activeWorkLabel ?? message.toolName ?? "Work log")
                         Spacer(minLength: 0)
                     }
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -134,8 +134,8 @@ struct FeatureV2WorkLogView: View {
                     .padding(.leading, 10)
                 }
             }
-            .font(T3Typography.tool)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.tool)
+            .foregroundStyle(EngineColors.textSecondary)
         }
     }
 }
@@ -163,7 +163,7 @@ struct FeatureV2ItemInspector: View {
     private var expanded: Bool { state.expandedIDs.contains(item.id) }
     private var failure: Bool { item.indicatesFailure }
     private var warning: Bool { failure && item.raw["failure"]?["class"]?.stringValue == "usage_limit" }
-    private var color: Color { warning ? T3Colors.warning : failure ? T3Colors.danger : T3Colors.textSecondary }
+    private var color: Color { warning ? EngineColors.warning : failure ? EngineColors.danger : EngineColors.textSecondary }
 
     var body: some View {
         let presentation = ToolActivityPresentation(payload: item.raw)
@@ -195,7 +195,7 @@ struct FeatureV2ItemInspector: View {
                     Spacer(minLength: 0)
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
                 }
-                .frame(minHeight: T3Metrics.minimumTapTarget, alignment: .leading)
+                .frame(minHeight: EngineMetrics.minimumTapTarget, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -216,7 +216,7 @@ struct FeatureV2ItemInspector: View {
                 FeatureV2ExpandedItem(item: item, context: context, imageContext: imageContext, attachmentContext: attachmentContext)
             }
         }
-        .font(T3Typography.tool)
+        .font(EngineTypography.tool)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 4)
         .transaction { $0.animation = nil; $0.disablesAnimations = true }
@@ -298,7 +298,7 @@ private struct FeatureV2ExpandedItem: View {
                 FeatureCommandOutputView(state: commandOutput) { outputRetry += 1 }
             } else if let output = formatted?.output { textBlock(output, label: "Output") }
             FeatureToolOutputImagesView(images: outputImages, source: item.source, context: context.toolImages)
-            if let exit = formatted?.exitLabel { Text(exit).foregroundStyle(T3Colors.danger) }
+            if let exit = formatted?.exitLabel { Text(exit).foregroundStyle(EngineColors.danger) }
             if item.raw["responseCapability"]?["type"]?.stringValue == "not_resumable" {
                 Text(item.raw["responseCapability"]?["reason"]?.stringValue ?? "This request can no longer receive a response.")
             }
@@ -326,7 +326,7 @@ private struct FeatureV2ExpandedItem: View {
             .buttonStyle(.plain)
             .disabled(formatted == nil || (usesCommandStream ? commandOutput.output?.running != false : !complete))
         }
-        .foregroundStyle(T3Colors.textSecondary)
+        .foregroundStyle(EngineColors.textSecondary)
         .textSelection(.enabled)
         .padding(.leading, 10)
         .task(id: shown) {
@@ -376,10 +376,10 @@ private struct FeatureV2ExpandedItem: View {
     }
 
     @ViewBuilder private func textBlock(_ text: String, label: String?) -> some View {
-        if let label { Text(label).foregroundStyle(T3Colors.textPrimary) }
+        if let label { Text(label).foregroundStyle(EngineColors.textPrimary) }
         let excerpt = text.prefix(12_000)
         Text(String(excerpt))
-            .font(T3Typography.tool).textSelection(.enabled).t3CodeTextSize()
+            .font(EngineTypography.tool).textSelection(.enabled).cmuxEngineTextSize()
         if excerpt.endIndex != text.endIndex {
             Button("Open full output") { fullText = text }
                 .buttonStyle(.plain)
@@ -429,7 +429,7 @@ private struct FeatureV2HandoffEndpoints: View {
             Image(systemName: "arrow.right")
             endpoint(instanceID: raw["toProviderInstanceId"]?.stringValue ?? "", model: raw["toModel"]?.stringValue)
         }
-        .font(T3Typography.supporting)
+        .font(EngineTypography.supporting)
         .alert("Provider account", isPresented: Binding(get: { selectedAccount != nil }, set: { if !$0 { selectedAccount = nil } })) {
             Button("OK", role: .cancel) { selectedAccount = nil }
         } message: { Text(selectedAccount ?? "") }
@@ -453,9 +453,9 @@ struct FeatureV2TurnFoldButton: View {
     var body: some View {
         Button { state.toggle(id) } label: {
             Label(label, systemImage: state.expandedIDs.contains(id) ? "chevron.down" : "chevron.right")
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
         }
         .buttonStyle(.plain)
         .accessibilityValue(state.expandedIDs.contains(id) ? "Expanded" : "Collapsed")

@@ -19,13 +19,13 @@ public enum ConnectionProbeError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidURL:
-            "Enter a valid T3 server address."
+            "Enter a valid cmux server address."
         case let .unavailableHost(host):
             "Could not reach \(host). Check that the server is running and both devices are online."
         case let .timeout(host):
             "\(host) did not respond in time."
         case let .likelyLocalNetworkDenied(host):
-            "Local Network access appears to be off for T3 Code. Allow it in Settings, then retry \(host)."
+            "Local Network access appears to be off for cmux. Allow it in Settings, then retry \(host)."
         case let .serverRejected(status, message):
             "\(message) (HTTP \(status))"
         case let .transport(message):
@@ -63,7 +63,7 @@ public actor LocalNetworkProbe {
         }
 
         var request = URLRequest(
-            url: endpoint(baseURL, path: "/.well-known/t3/environment"),
+            url: endpoint(baseURL, path: "/.well-known/cmux/environment"),
             timeoutInterval: max(1, timeout)
         )
         request.httpMethod = "GET"
@@ -74,7 +74,7 @@ public actor LocalNetworkProbe {
                 for: HTTPRequestPolicy.prepare(request)
             )
             guard (200..<300).contains(response.statusCode) else {
-                let body = try? JSONDecoder.t3.decode(JSONValue.self, from: data)
+                let body = try? JSONDecoder.engine.decode(JSONValue.self, from: data)
                 throw ConnectionProbeError.serverRejected(
                     status: response.statusCode,
                     message: body?["message"]?.stringValue
@@ -82,7 +82,7 @@ public actor LocalNetworkProbe {
                         ?? "The server rejected the connection probe."
                 )
             }
-            let descriptor = try JSONDecoder.t3.decode(EnvironmentDescriptor.self, from: data)
+            let descriptor = try JSONDecoder.engine.decode(EnvironmentDescriptor.self, from: data)
             return ConnectionProbeResult(
                 baseURL: baseURL,
                 descriptor: descriptor,

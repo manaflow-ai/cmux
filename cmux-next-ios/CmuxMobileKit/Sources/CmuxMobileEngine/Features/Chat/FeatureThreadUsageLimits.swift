@@ -42,11 +42,11 @@ struct FeatureThreadUsageLimitsView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text("Usage limits").font(T3Typography.control)
+                Text("Usage limits").font(EngineTypography.control)
                 Spacer()
                 Button("Close", systemImage: "xmark", action: onClose)
                     .labelStyle(.iconOnly)
-                    .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                    .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -63,13 +63,13 @@ struct FeatureThreadUsageLimitsView: View {
                                     ))
                             } else {
                                 Text(UsageLimitsMath.creditSummary(credits, now: now))
-                                    .font(T3Typography.supporting)
+                                    .font(EngineTypography.supporting)
                             }
                         }
                     }
                     ForEach(report.sources) { source in
                         if let error = source.error {
-                            Text("\(source.label): \(error)").font(T3Typography.supporting)
+                            Text("\(source.label): \(error)").font(EngineTypography.supporting)
                         }
                     }
                 }
@@ -79,8 +79,8 @@ struct FeatureThreadUsageLimitsView: View {
             .frame(maxHeight: FeatureThreadViewport.panelHeight(230, in: viewportHeight))
         }
         .padding(.horizontal, 18)
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
     }
 }
 

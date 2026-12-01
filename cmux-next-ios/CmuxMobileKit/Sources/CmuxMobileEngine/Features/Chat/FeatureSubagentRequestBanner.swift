@@ -13,13 +13,13 @@ struct FeatureSubagentRequestBanner: View {
                 HStack(spacing: 8) {
                     Image(systemName: "hand.raised")
                     Text(OrchestrationV2SubagentRequests.childInputsTitle(children))
-                        .font(T3Typography.control)
+                        .font(EngineTypography.control)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                 }
                 .foregroundStyle(Color.white)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

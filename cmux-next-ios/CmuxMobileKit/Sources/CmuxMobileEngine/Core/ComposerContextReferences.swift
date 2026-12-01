@@ -12,12 +12,12 @@ public enum ComposerContextReferences {
     }
 
     private static let expression = try! NSRegularExpression(
-        pattern: #"(!?)\[([^\]\n]{0,512})\]\((t3-context://v1/[^\s)]{1,200})\)"#
+        pattern: #"(!?)\[([^\]\n]{0,512})\]\((cmux-engine-context://v1/[^\s)]{1,200})\)"#
     )
 
     public static func parseHref(_ href: String) -> (kind: String, contextId: String)? {
-        guard href.hasPrefix("t3-context://v1/") else { return nil }
-        let parts = href.dropFirst("t3-context://v1/".count).split(separator: "/", omittingEmptySubsequences: false)
+        guard href.hasPrefix("cmux-engine-context://v1/") else { return nil }
+        let parts = href.dropFirst("cmux-engine-context://v1/".count).split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count == 2,
               parts[0].range(of: #"^[a-z][a-z0-9-]{0,39}$"#, options: .regularExpression) != nil,
               parts[1].range(of: #"^[a-zA-Z0-9_-]{1,128}$"#, options: .regularExpression) != nil else { return nil }
@@ -37,11 +37,11 @@ public enum ComposerContextReferences {
     }
 
     public static func format(_ record: ComposerContextRecord) -> String {
-        "\(record.kind == "image" ? "!" : "")[\(sanitizeLabel(record.label, kind: record.kind))](t3-context://v1/\(record.kind)/\(record.contextId))"
+        "\(record.kind == "image" ? "!" : "")[\(sanitizeLabel(record.label, kind: record.kind))](cmux-engine-context://v1/\(record.kind)/\(record.contextId))"
     }
 
     public static func collect(_ text: String) -> [Reference] {
-        guard text.contains("](t3-context:") else { return [] }
+        guard text.contains("](cmux-engine-context:") else { return [] }
         let source = text as NSString
         return expression.matches(in: text, range: NSRange(location: 0, length: source.length)).compactMap { match in
             guard let parsed = parseHref(source.substring(with: match.range(at: 3))) else { return nil }
@@ -127,11 +127,11 @@ public enum ComposerContextReferences {
             guard let record else { return open + " unavailable=\"true\"/>" }
             return open + ">\n" + escapePayload(providerPayload(record)) + "\n</context>"
         }
-        return body + "\n\n<t3_context version=\"1\">\n" + entries.joined(separator: "\n") + "\n</t3_context>"
+        return body + "\n\n<engine_context version=\"1\">\n" + entries.joined(separator: "\n") + "\n</engine_context>"
     }
 
     private static func escapePayload(_ text: String) -> String {
-        text.replacingOccurrences(of: #"<(?=/?(?:t3_context|context)\b)"#, with: "&lt;", options: [.regularExpression, .caseInsensitive])
+        text.replacingOccurrences(of: #"<(?=/?(?:engine_context|context)\b)"#, with: "&lt;", options: [.regularExpression, .caseInsensitive])
     }
 
     private static func indent(_ text: String) -> String {
@@ -190,7 +190,7 @@ public enum ComposerContextReferences {
             }
             return lines.joined(separator: "\n")
         case let .unknown(_, value):
-            return (try? JSONEncoder.t3.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+            return (try? JSONEncoder.engine.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
         }
     }
 }

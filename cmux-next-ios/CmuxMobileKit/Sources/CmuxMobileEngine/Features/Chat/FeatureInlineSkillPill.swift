@@ -79,9 +79,9 @@ struct FeatureInlineSkillAttachmentSignature: Equatable {
 }
 
 extension NSAttributedString.Key {
-    static let featureInlineSkillRawText = NSAttributedString.Key("t3.inline-skill.raw-text")
-    static let featureInlineSkillDisplayName = NSAttributedString.Key("t3.inline-skill.display-name")
-    static let featureInlineSkillStyleKey = NSAttributedString.Key("t3.inline-skill.style-key")
+    static let featureInlineSkillRawText = NSAttributedString.Key("cmux-engine.inline-skill.raw-text")
+    static let featureInlineSkillDisplayName = NSAttributedString.Key("cmux-engine.inline-skill.display-name")
+    static let featureInlineSkillStyleKey = NSAttributedString.Key("cmux-engine.inline-skill.style-key")
 }
 
 enum FeatureInlineSkillProjection {

@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-public extension T3Client {
+public extension EngineClient {
     /// Reads an existing session without opening, restarting, or resizing its PTY.
     func observeTerminal(
         threadID: String,

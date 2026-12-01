@@ -83,7 +83,7 @@ public struct URLSessionHTTPTransport: HTTPTransport {
 /// Shared wire-level defaults for HTTP requests.
 ///
 /// Foundation's URL loading system transparently decompresses gzip response
-/// bodies. The explicit offer matters because T3 only compresses JSON when the
+/// bodies. The explicit offer matters because cmux only compresses JSON when the
 /// client advertises support.
 public enum HTTPRequestPolicy {
     public static let acceptEncoding = "gzip"
@@ -119,16 +119,16 @@ public enum HTTPError: LocalizedError, Sendable {
         case .incompatibleCredential:
             "This environment's saved authentication method is invalid. Connect it again."
         case .managedAuthorizationUnavailable:
-            "This build cannot authorize a managed T3 Connect environment."
+            "This build cannot authorize a managed cmux relay environment."
         case .unauthenticatedSession:
             "The environment rejected the session authorization."
         }
     }
 }
 
-struct T3ConnectNetworkError: LocalizedError, Sendable {
+struct EngineConnectNetworkError: LocalizedError, Sendable {
     static let hint =
-        "Your DNS or firewall may be blocking T3 Connect. Try another network, such as a phone hotspot."
+        "Your DNS or firewall may be blocking cmux relay. Try another network, such as a phone hotspot."
 
     let message: String
 
@@ -219,7 +219,7 @@ public actor EnvironmentAPI {
 
     public func descriptor(at httpBaseURL: URL) async throws -> EnvironmentDescriptor {
         try await send(
-            URLRequest(url: endpoint(httpBaseURL, path: "/.well-known/t3/environment"), timeoutInterval: 8),
+            URLRequest(url: endpoint(httpBaseURL, path: "/.well-known/cmux/environment"), timeoutInterval: 8),
             as: EnvironmentDescriptor.self
         )
     }
@@ -240,7 +240,7 @@ public actor EnvironmentAPI {
             path: path,
             queryItems: queryItems,
             method: "GET",
-            headers: ["x-t3-orchestration-protocol": "2"],
+            headers: ["x-cmux-orchestration-protocol": "2"],
             timeoutInterval: timeoutInterval,
             as: type
         )
@@ -254,7 +254,7 @@ public actor EnvironmentAPI {
             environment: environment,
             path: "/api/pull-requests/diff",
             method: "POST",
-            body: JSONEncoder.t3.encode(input),
+            body: JSONEncoder.engine.encode(input),
             timeoutInterval: 60,
             as: PullRequestDiffResult.self
         )
@@ -353,7 +353,7 @@ public actor EnvironmentAPI {
             environment: environment,
             path: "/api/auth/clients/revoke",
             method: "POST",
-            body: JSONEncoder.t3.encode(["sessionId": id]),
+            body: JSONEncoder.engine.encode(["sessionId": id]),
             as: AuthClientSessionRevokeResult.self
         )
     }
@@ -588,10 +588,10 @@ public actor EnvironmentAPI {
         do {
             (data, response) = try await transport.data(for: HTTPRequestPolicy.prepare(request))
         } catch {
-            throw isManagedRequest ? T3ConnectNetworkError.wrapping(error) : error
+            throw isManagedRequest ? EngineConnectNetworkError.wrapping(error) : error
         }
         guard (200..<300).contains(response.statusCode) else {
-            let body = try? JSONDecoder.t3.decode(EnvironmentErrorBody.self, from: data)
+            let body = try? JSONDecoder.engine.decode(EnvironmentErrorBody.self, from: data)
             if response.statusCode == 426, body?.code == "orchestration_protocol_incompatible" {
                 guard let version = body?.orchestrationProtocolVersion, version >= 2 else {
                     throw OrchestrationProtocolError.hostUpdateRequired
@@ -624,7 +624,7 @@ public actor EnvironmentAPI {
                 traceID: body?.traceId
             )
         }
-        let result = try JSONDecoder.t3.decode(type, from: data)
+        let result = try JSONDecoder.engine.decode(type, from: data)
         if isUnauthorizedResponse?(result) == true {
             throw HTTPError.unauthenticatedSession
         }

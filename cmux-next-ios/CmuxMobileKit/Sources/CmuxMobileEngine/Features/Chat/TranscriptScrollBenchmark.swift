@@ -2,11 +2,11 @@
 import UIKit
 
 enum TranscriptDebug {
-    /// `T3_DEBUG_SELECTABLE_TEXT=1` renders every message the way "Select Text"
+    /// `CMUX_ENGINE_DEBUG_SELECTABLE_TEXT=1` renders every message the way "Select Text"
     /// does, to compare against the drawn text. Always false in release builds.
     static let forcesSelectableText: Bool = {
         #if DEBUG
-        ProcessInfo.processInfo.environment["T3_DEBUG_SELECTABLE_TEXT"] == "1"
+        ProcessInfo.processInfo.environment["CMUX_ENGINE_DEBUG_SELECTABLE_TEXT"] == "1"
         #else
         false
         #endif
@@ -15,10 +15,10 @@ enum TranscriptDebug {
 
 #if DEBUG
 
-/// Debug-only scroll benchmark. With `T3_SCROLL_BENCHMARK=1` in the launch
+/// Debug-only scroll benchmark. With `CMUX_ENGINE_SCROLL_BENCHMARK=1` in the launch
 /// environment, the first transcript on screen is flung to the top and back
 /// at a fixed speed while a display link counts main-thread hitches. Results
-/// go to the console prefixed with `T3BENCH`. The first pass meets unmeasured
+/// go to the console prefixed with `ENGINEBENCH`. The first pass meets unmeasured
 /// rows; the second pass shows the cost once sizes are known.
 ///
 /// The simulator draws at 60 Hz, so frame gaps alone hide work that misses a
@@ -52,9 +52,9 @@ final class TranscriptScrollBenchmark: NSObject {
 
     static func startIfRequested(on view: BottomAnchoredTranscriptCollectionView) {
         let environment = ProcessInfo.processInfo.environment
-        // `T3_SCROLL_PARK=0.4` parks the transcript at that fraction of its height,
+        // `CMUX_ENGINE_SCROLL_PARK=0.4` parks the transcript at that fraction of its height,
         // for screenshots of a fixed spot without UI automation.
-        if !didStart, let park = environment["T3_SCROLL_PARK"].flatMap(Double.init) {
+        if !didStart, let park = environment["CMUX_ENGINE_SCROLL_PARK"].flatMap(Double.init) {
             didStart = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [weak view] in
                 guard let view else { return }
@@ -63,9 +63,9 @@ final class TranscriptScrollBenchmark: NSObject {
             }
             return
         }
-        guard !didStart, environment["T3_SCROLL_BENCHMARK"] == "1" else { return }
+        guard !didStart, environment["CMUX_ENGINE_SCROLL_BENCHMARK"] == "1" else { return }
         didStart = true
-        let speed = environment["T3_SCROLL_BENCHMARK_SPEED"].flatMap(Double.init).map { CGFloat($0) } ?? 3_000
+        let speed = environment["CMUX_ENGINE_SCROLL_BENCHMARK_SPEED"].flatMap(Double.init).map { CGFloat($0) } ?? 3_000
         let benchmark = TranscriptScrollBenchmark(view: view, speed: speed)
         active = benchmark
         // Let the thread load and settle at the bottom first.
@@ -75,7 +75,7 @@ final class TranscriptScrollBenchmark: NSObject {
     private func begin() {
         guard let view else { return }
         view.maintainsBottomAnchor = false
-        print("T3BENCH start items=\(view.numberOfItems(inSection: 0)) contentHeight=\(Int(view.contentSize.height)) speed=\(Int(speed))")
+        print("ENGINEBENCH start items=\(view.numberOfItems(inSection: 0)) contentHeight=\(Int(view.contentSize.height)) speed=\(Int(speed))")
         let observer = CFRunLoopObserverCreateWithHandler(
             nil, CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue, true, 0
         ) { [weak self] _, activity in
@@ -139,7 +139,7 @@ final class TranscriptScrollBenchmark: NSObject {
         let busy = busyFrames.sorted()
         let p95 = busy.isEmpty ? 0 : busy[min(busy.count - 1, Int(Double(busy.count) * 0.95))]
         print(String(
-            format: "T3BENCH pass=%d leg=%@ frames=%d hitches=%d hitchTime=%.0fms ratio=%.1fms/s worst=%.0fms duration=%.1fs"
+            format: "ENGINEBENCH pass=%d leg=%@ frames=%d hitches=%d hitchTime=%.0fms ratio=%.1fms/s worst=%.0fms duration=%.1fs"
                 + " busy: over8=%d over16=%d p95=%.1fms max=%.1fms mean=%.2fms",
             pass, leg, frames, hitches, hitchTime * 1000, ratio, worst * 1000, duration,
             busy.filter { $0 > 1.0 / 120 }.count, busy.filter { $0 > 1.0 / 60 }.count,
@@ -153,7 +153,7 @@ final class TranscriptScrollBenchmark: NSObject {
         link = nil
         if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
         observer = nil
-        print("T3BENCH done")
+        print("ENGINEBENCH done")
         Self.active = nil
     }
 }

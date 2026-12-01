@@ -39,7 +39,7 @@ enum RemoteDeviceStreamMessage: Equatable, Sendable {
 enum RemoteDeviceStreamCommand: String {
     case home, back, appSwitcher, rotate
 
-    var javaScript: String { "window.T3DeviceStream?.command('\(rawValue)'); true;" }
+    var javaScript: String { "window.EngineDeviceStream?.command('\(rawValue)'); true;" }
 }
 
 enum RemoteDeviceStreamDocument {
@@ -70,7 +70,7 @@ enum RemoteDeviceStreamDocument {
         window.addEventListener('error', failed);
         window.addEventListener('unhandledrejection', failed);
         \(safeScript)
-        try { T3DeviceStream.start(\(json)); } catch { failed(); }
+        try { EngineDeviceStream.start(\(json)); } catch { failed(); }
         </script></body></html>
         """
     }

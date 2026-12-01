@@ -93,8 +93,8 @@ public struct DevicesView: View {
         Group {
             if model.isLoading, model.sessions.isEmpty {
                 Text("Loading devices")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
             } else if let errorMessage = model.errorMessage, model.sessions.isEmpty {
                 ContentUnavailableView {
                     Label("Couldn’t load devices", systemImage: "exclamationmark.circle")
@@ -117,7 +117,7 @@ public struct DevicesView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -156,7 +156,7 @@ public struct DevicesView: View {
             Text(
                 model.manager.managesServerSessions
                     ? "\(device.displayName) will need a new pairing code to reconnect."
-                    : "\(device.displayName) will stop receiving T3 Connect notifications."
+                    : "\(device.displayName) will stop receiving cmux relay notifications."
             )
         }
         .confirmationDialog(
@@ -172,7 +172,7 @@ public struct DevicesView: View {
             Text(
                 model.manager.managesServerSessions
                     ? "Every other phone, tablet, browser, and desktop will be signed out."
-                    : "Other registered devices will stop receiving T3 Connect notifications."
+                    : "Other registered devices will stop receiving cmux relay notifications."
             )
         }
     }
@@ -216,12 +216,12 @@ public struct DevicesView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         Label(errorMessage, systemImage: "exclamationmark.circle")
-                            .font(T3Typography.control)
-                            .foregroundStyle(T3Colors.warning)
+                            .font(EngineTypography.control)
+                            .foregroundStyle(EngineColors.warning)
                         Button("Try again") {
                             Task { await model.reload() }
                         }
-                        .font(T3Typography.control.weight(.semibold))
+                        .font(EngineTypography.control.weight(.semibold))
                     }
                     .padding(.vertical, 4)
                 }
@@ -229,15 +229,15 @@ public struct DevicesView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .refreshable {
             await model.reload()
         }
         .overlay(alignment: .top) {
             if model.isRevoking {
                 Text("Updating device access")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
                     .padding(.top, 12)
             }
         }
@@ -245,8 +245,8 @@ public struct DevicesView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(T3Typography.navigationTitle)
-            .foregroundStyle(T3Colors.textPrimary)
+            .font(EngineTypography.navigationTitle)
+            .foregroundStyle(EngineColors.textPrimary)
             .textCase(nil)
             .accessibilityAddTraits(.isHeader)
     }
@@ -259,39 +259,39 @@ private struct DeviceSessionRow: View {
         HStack(alignment: .top, spacing: 13) {
             Image(systemName: session.deviceType.systemImage)
                 .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(session.isCurrent ? T3Colors.success : T3Colors.textSecondary)
+                .foregroundStyle(session.isCurrent ? EngineColors.success : EngineColors.textSecondary)
                 .frame(width: 26, height: 26)
 
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     Text(session.displayName)
-                        .font(T3Typography.homeTitle)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.homeTitle)
+                        .foregroundStyle(EngineColors.textPrimary)
                     if session.isCurrent {
                         Text("Current")
-                            .font(T3Typography.supportingStrong)
-                            .foregroundStyle(T3Colors.success)
+                            .font(EngineTypography.supportingStrong)
+                            .foregroundStyle(EngineColors.success)
                     } else if session.isConnected {
                         Text("Online")
-                            .font(T3Typography.supportingStrong)
-                            .foregroundStyle(T3Colors.success)
+                            .font(EngineTypography.supportingStrong)
+                            .foregroundStyle(EngineColors.success)
                     }
                 }
 
                 if !session.platformDescription.isEmpty {
                     Text(session.platformDescription)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
 
                 Text(lastSeenDescription)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
 
                 if let ipAddress = session.ipAddress, !ipAddress.isEmpty {
                     Text(ipAddress)
-                        .font(T3Typography.tool)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.tool)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
             }
             Spacer(minLength: 8)

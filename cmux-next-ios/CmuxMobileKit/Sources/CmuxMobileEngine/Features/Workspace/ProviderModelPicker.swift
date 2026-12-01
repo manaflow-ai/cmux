@@ -60,19 +60,19 @@ public struct ProviderModelPicker: View {
                         .frame(width: 24)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Model")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                         Text(selectionLabel)
-                            .font(T3Typography.control)
-                            .foregroundStyle(T3Colors.textPrimary)
+                            .font(EngineTypography.control)
+                            .foregroundStyle(EngineColors.textPrimary)
                             .lineLimit(1)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
-                        .font(T3Typography.supportingStrong)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supportingStrong)
+                        .foregroundStyle(EngineColors.textTertiary)
                 }
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             case .compact:
                 HStack(spacing: 5) {
@@ -84,10 +84,10 @@ public struct ProviderModelPicker: View {
                         .font(.system(size: 8, weight: .bold))
                         .fixedSize()
                 }
-                .font(T3Typography.supportingStrong)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supportingStrong)
+                .foregroundStyle(EngineColors.textSecondary)
                 .compositingGroup()
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             }
         }
@@ -212,7 +212,7 @@ public struct ProviderModelPicker: View {
         } else {
             Image(systemName: "cpu")
                 .font(.system(size: size * 0.72, weight: .semibold))
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .frame(width: size, height: size)
         }
     }
@@ -284,11 +284,11 @@ private struct ModelPickerSheet: View {
                     VStack(spacing: 12) {
                         Image(systemName: "cpu")
                             .font(.title2)
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .foregroundStyle(EngineColors.textTertiary)
                             .accessibilityHidden(true)
                         Text("Loading models")
-                            .font(T3Typography.control)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.control)
+                            .foregroundStyle(EngineColors.textSecondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if availableModelCount == 0 {
@@ -301,7 +301,7 @@ private struct ModelPickerSheet: View {
                     modelList
                 }
             }
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Choose model")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search models")
@@ -363,7 +363,7 @@ private struct ModelPickerSheet: View {
                     configuring = nil
                 }
             }
-            .t3NavigationChrome()
+            .engineNavigationChrome()
             .alert("Could not refresh models", isPresented: Binding(
                 get: { refreshError != nil },
                 set: { if !$0 { refreshError = nil } }
@@ -417,11 +417,11 @@ private struct ModelPickerSheet: View {
             if let preferenceError {
                 Section {
                     Text(preferenceError)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.danger)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.danger)
                     Button("Reload model preferences") { Task { await loadModelPreferences() } }
                 }
-                .listRowBackground(T3Colors.background)
+                .listRowBackground(EngineColors.background)
             }
             if modelChangesAreLocked {
                 Section {
@@ -429,8 +429,8 @@ private struct ModelPickerSheet: View {
                         "This task cannot change models.",
                         systemImage: "lock"
                     )
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 }
             }
 
@@ -491,11 +491,11 @@ private struct ModelPickerSheet: View {
                         } label: {
                             HStack {
                                 Text("Legacy models")
-                                    .font(T3Typography.control.weight(.semibold))
+                                    .font(EngineTypography.control.weight(.semibold))
                                 Spacer()
                                 Text("\(sections.legacy.count)")
-                                    .font(T3Typography.supporting.monospacedDigit())
-                                    .foregroundStyle(T3Colors.textTertiary)
+                                    .font(EngineTypography.supporting.monospacedDigit())
+                                    .foregroundStyle(EngineColors.textTertiary)
                             }
                         }
                     }
@@ -509,13 +509,13 @@ private struct ModelPickerSheet: View {
                         ForEach(models) { model in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(model.name)
-                                    .font(T3Typography.control)
+                                    .font(EngineTypography.control)
                                 Text(ProviderUpdateRequiredNotice.message(driver: provider.driver, model: model))
-                                    .font(T3Typography.supporting)
-                                    .foregroundStyle(T3Colors.textSecondary)
+                                    .font(EngineTypography.supporting)
+                                    .foregroundStyle(EngineColors.textSecondary)
                             }
                             .accessibilityIdentifier("model-update-required-\(provider.id)-\(model.slug)")
-                            .listRowBackground(T3Colors.background)
+                            .listRowBackground(EngineColors.background)
                         }
                     }
                 }
@@ -530,7 +530,7 @@ private struct ModelPickerSheet: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             selectionControls
         }
@@ -611,11 +611,11 @@ private struct ModelPickerSheet: View {
                 Image(systemName: isFavorite ? "star.fill" : "star")
                     .font(.system(size: 15))
                     .foregroundStyle(
-                        isFavorite ? T3Colors.warning : T3Colors.textTertiary
+                        isFavorite ? EngineColors.warning : EngineColors.textTertiary
                     )
                     .frame(
-                        width: T3Metrics.minimumTapTarget,
-                        height: T3Metrics.minimumTapTarget
+                        width: EngineMetrics.minimumTapTarget,
+                        height: EngineMetrics.minimumTapTarget
                     )
                     .contentShape(Rectangle())
             }
@@ -624,7 +624,7 @@ private struct ModelPickerSheet: View {
             .accessibilityLabel(isFavorite ? "Remove from favorites" : "Add to favorites")
             .accessibilityValue(option.model.name)
         }
-        .listRowBackground(T3Colors.background)
+        .listRowBackground(EngineColors.background)
         .contextMenu {
             if modelPreferences != nil, option.model.isCustom != true {
                 let isHidden = ProviderModelPreferencesPolicy.isHidden(option, preferences: modelPreferences)
@@ -643,8 +643,8 @@ private struct ModelPickerSheet: View {
         if let pickerSelection,
            !ProjectProviderModelPolicy.canSelect(pickerSelection, in: providers) {
             Text("\(pickerSelection.modelID) is unavailable. Choose another model or update its provider.")
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
         }
@@ -656,18 +656,18 @@ private struct ModelPickerSheet: View {
                 ) {
                     modelOptionControl(descriptor)
                     optionFooter(for: descriptor)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Reasoning effort")
-                            .font(T3Typography.control)
-                            .foregroundStyle(T3Colors.textPrimary)
+                            .font(EngineTypography.control)
+                            .foregroundStyle(EngineColors.textPrimary)
                         Text("This environment does not describe reasoning effort choices for this model.")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                     }
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
                     .accessibilityElement(children: .combine)
                     .accessibilityIdentifier("reasoning-effort-unavailable")
                 }
@@ -679,13 +679,13 @@ private struct ModelPickerSheet: View {
                     } label: {
                         HStack {
                             Text("Advanced options")
-                                .foregroundStyle(T3Colors.textPrimary)
+                                .foregroundStyle(EngineColors.textPrimary)
                             Spacer()
                             Image(systemName: "chevron.right")
-                                .font(T3Typography.supportingStrong)
-                                .foregroundStyle(T3Colors.textTertiary)
+                                .font(EngineTypography.supportingStrong)
+                                .foregroundStyle(EngineColors.textTertiary)
                         }
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -693,14 +693,14 @@ private struct ModelPickerSheet: View {
 
                     if !undescribedSelections.isEmpty {
                         Text(undescribedOptionsMessage)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textSecondary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textSecondary)
                     }
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 8)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
         }
     }
 
@@ -734,11 +734,11 @@ private struct ModelPickerSheet: View {
         case .select:
             HStack {
                 Text("Reasoning effort")
-                    .font(T3Typography.control)
+                    .font(EngineTypography.control)
                 Spacer()
                 if descriptor.choices.isEmpty {
                     Text("No choices available")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .accessibilityIdentifier("reasoning-effort-control")
                 } else {
                     Menu {
@@ -773,21 +773,21 @@ private struct ModelPickerSheet: View {
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.system(size: 8, weight: .bold))
                         }
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .foregroundStyle(EngineColors.textPrimary)
                     }
                     .accessibilityLabel("Reasoning effort")
                     .accessibilityValue(optionValueLabel(for: descriptor))
                     .accessibilityIdentifier("reasoning-effort-control")
                 }
             }
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
         case .boolean:
             BooleanModelOptionControl(
                 title: "Reasoning effort",
                 descriptor: descriptor,
                 value: optionBinding(for: descriptor)
             )
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
             .accessibilityIdentifier("reasoning-effort-control")
         }
     }
@@ -1560,7 +1560,7 @@ private struct BooleanModelOptionControl: View {
                 }
             }
             .pickerStyle(.menu)
-            .tint(T3Colors.textPrimary)
+            .tint(EngineColors.textPrimary)
         }
     }
 }
@@ -1598,7 +1598,7 @@ private struct ModelConfigurationView: View {
                             Spacer()
                             if descriptor.choices.isEmpty {
                                 Text("No choices available")
-                                    .foregroundStyle(T3Colors.textSecondary)
+                                    .foregroundStyle(EngineColors.textSecondary)
                             } else {
                                 Menu {
                                     if DailyUXModelOptions.defaultValue(for: descriptor) == nil {
@@ -1640,11 +1640,11 @@ private struct ModelConfigurationView: View {
                                         Image(systemName: "chevron.up.chevron.down")
                                             .font(.system(size: 8, weight: .bold))
                                     }
-                                    .foregroundStyle(T3Colors.textPrimary)
+                                    .foregroundStyle(EngineColors.textPrimary)
                                 }
                             }
                         }
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .accessibilityIdentifier("advanced-option-\(descriptor.id)")
                         .accessibilityValue(optionValueLabel(for: descriptor))
                     case .boolean:
@@ -1653,7 +1653,7 @@ private struct ModelConfigurationView: View {
                             descriptor: descriptor,
                             value: optionBinding(for: descriptor)
                         )
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                         .accessibilityIdentifier("advanced-option-\(descriptor.id)")
                     }
                 } footer: {
@@ -1664,13 +1664,13 @@ private struct ModelConfigurationView: View {
             if !undescribedSelections.isEmpty {
                 Section("Saved options") {
                     Text(undescribedOptionsMessage)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
             }
         }
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Model options")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -1698,7 +1698,7 @@ private struct ModelConfigurationView: View {
 
     private var undescribedOptionsMessage: String {
         let optionIDs = undescribedSelections.map(\.id).joined(separator: ", ")
-        return "This environment does not describe these saved options: \(optionIDs). T3 Code will keep them."
+        return "This environment does not describe these saved options: \(optionIDs). cmux will keep them."
     }
 
     private func optionValueLabel(
@@ -1812,23 +1812,23 @@ private struct ModelOptionLabel: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 7) {
                     Text(option.model.name)
-                        .font(T3Typography.homeTitle)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.homeTitle)
+                        .foregroundStyle(EngineColors.textPrimary)
                         .lineLimit(1)
                     if option.model.supportsImages {
                         capability("Images", icon: "photo")
                     }
                 }
                 Text(modelDetail)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .lineLimit(1)
             }
             Spacer(minLength: 6)
             if isSelected {
                 Image(systemName: "checkmark")
                     .font(.subheadline.weight(.bold))
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1853,8 +1853,8 @@ private struct ModelOptionLabel: View {
 
     private func capability(_ title: String, icon: String) -> some View {
         Label(title, systemImage: icon)
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
     }
 }
 

@@ -306,7 +306,7 @@ public final class FeatureAttachmentUploadCoordinator {
                     }
                 } catch {
                     // The upload is already accepted. Send can use its in-memory reference.
-                    Logger(subsystem: "com.t3tools.t3code.swiftui", category: "AttachmentUpload")
+                    Logger(subsystem: "dev.cmux.mobile.engine", category: "AttachmentUpload")
                         .error("Could not save the uploaded attachment in the draft: \(error.localizedDescription, privacy: .public)")
                 }
             }

@@ -121,14 +121,14 @@ public struct AddProjectView: View {
                     ContentUnavailableView(
                         "Environment unavailable",
                         systemImage: "server.rack",
-                        description: Text("Reconnect a T3 environment before adding a project.")
+                        description: Text("Reconnect a cmux environment before adding a project.")
                     )
                 }
             }
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Add project")
             .navigationBarTitleDisplayMode(.inline)
-            .t3NavigationChrome()
+            .engineNavigationChrome()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
@@ -213,12 +213,12 @@ public struct AddProjectView: View {
                 } label: {
                     VStack(spacing: 9) {
                         Label(candidate.label, systemImage: candidate.icon)
-                            .font(T3Typography.control)
+                            .font(EngineTypography.control)
                             .foregroundStyle(
-                                mode == candidate ? T3Colors.textPrimary : T3Colors.textTertiary
+                                mode == candidate ? EngineColors.textPrimary : EngineColors.textTertiary
                             )
                         Rectangle()
-                            .fill(mode == candidate ? T3Colors.textPrimary : Color.clear)
+                            .fill(mode == candidate ? EngineColors.textPrimary : Color.clear)
                             .frame(height: 2)
                     }
                     .frame(maxWidth: .infinity)
@@ -251,23 +251,23 @@ public struct AddProjectView: View {
                     Image(systemName: environment.systemImage)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(environment.name)
-                            .font(T3Typography.control)
-                            .foregroundStyle(T3Colors.textPrimary)
+                            .font(EngineTypography.control)
+                            .foregroundStyle(EngineColors.textPrimary)
                         Text(environment.endpoint)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textTertiary)
                             .lineLimit(1)
                     }
                     Spacer(minLength: 12)
                     Image(systemName: "chevron.up.chevron.down")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .foregroundStyle(EngineColors.textTertiary)
                 }
                 .padding(.horizontal, 13)
                 .frame(minHeight: 52)
-                .background(T3Colors.input, in: RoundedRectangle(cornerRadius: 12))
+                .background(EngineColors.input, in: RoundedRectangle(cornerRadius: 12))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 12).stroke(T3Colors.border, lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 12).stroke(EngineColors.border, lineWidth: 1)
                 }
             }
             .buttonStyle(.plain)
@@ -280,8 +280,8 @@ public struct AddProjectView: View {
                 sectionTitle("Workspace path")
                 Spacer()
                 Text("on \(environment.name)")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
             }
             pathField(
                 placeholder: "~/projects/my-app",
@@ -314,8 +314,8 @@ public struct AddProjectView: View {
                 sourcePicker
                 if let discoveryError {
                     Label(discoveryError, systemImage: "info.circle")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textTertiary)
                 }
             }
 
@@ -336,7 +336,7 @@ public struct AddProjectView: View {
                             }
                         }
                     }
-                    .t3ProjectInput()
+                    .engineProjectInput()
             }
 
             if let resolvedRepository {
@@ -353,8 +353,8 @@ public struct AddProjectView: View {
                         sectionTitle("Clone destination")
                         Spacer()
                         Text("on \(environment.name)")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textTertiary)
                     }
                     pathField(
                         placeholder: "~/projects/\(repositoryName)",
@@ -392,25 +392,25 @@ public struct AddProjectView: View {
                     .frame(width: 22)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(source.label)
-                        .font(T3Typography.control)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.control)
+                        .foregroundStyle(EngineColors.textPrimary)
                     if let detail = selectedSourceOption?.detail {
                         Text(detail)
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textTertiary)
                             .lineLimit(1)
                     }
                 }
                 Spacer(minLength: 12)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .foregroundStyle(EngineColors.textTertiary)
             }
             .padding(.horizontal, 13)
             .frame(minHeight: 52)
-            .background(T3Colors.input, in: RoundedRectangle(cornerRadius: 12))
+            .background(EngineColors.input, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
-                RoundedRectangle(cornerRadius: 12).stroke(T3Colors.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12).stroke(EngineColors.border, lineWidth: 1)
             }
         }
         .buttonStyle(.plain)
@@ -420,20 +420,20 @@ public struct AddProjectView: View {
         HStack(alignment: .top, spacing: 11) {
             Image(systemName: sourceIcon(source))
                 .font(.body.weight(.semibold))
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .frame(width: 24)
             VStack(alignment: .leading, spacing: 3) {
                 Text(repository.nameWithOwner)
-                    .font(T3Typography.control)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.control)
+                    .foregroundStyle(EngineColors.textPrimary)
                 Text(repository.sshUrl)
-                    .font(T3Typography.supporting.monospaced())
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting.monospaced())
+                    .foregroundStyle(EngineColors.textTertiary)
                     .lineLimit(2)
             }
             Spacer(minLength: 0)
             Image(systemName: "checkmark.circle.fill")
-                .foregroundStyle(T3Colors.success)
+                .foregroundStyle(EngineColors.success)
         }
         .padding(.vertical, 4)
     }
@@ -453,22 +453,22 @@ public struct AddProjectView: View {
                             .frame(width: 32, height: 32)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .accessibilityLabel("Refresh folders")
                 }
             }
 
             Text(browsePath)
-                .font(T3Typography.supporting.monospaced())
-                .foregroundStyle(T3Colors.textTertiary)
+                .font(EngineTypography.supporting.monospaced())
+                .foregroundStyle(EngineColors.textTertiary)
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            Divider().overlay(T3Colors.separator)
+            Divider().overlay(EngineColors.separator)
             if let browseError {
                 Text(browseError)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.warning)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.warning)
                     .padding(.vertical, 8)
             }
             if let parentPath = ProjectCreationPath.parentBrowsePath(of: browsePath) {
@@ -478,7 +478,7 @@ public struct AddProjectView: View {
             }
             if let entries = browseResult?.entries, !entries.isEmpty {
                 ForEach(entries, id: \.fullPath) { entry in
-                    Divider().overlay(T3Colors.separator)
+                    Divider().overlay(EngineColors.separator)
                     folderRow(name: entry.name, icon: "folder") {
                         await loadDirectory(
                             ProjectCreationPath.directoryBrowsePath(entry.fullPath),
@@ -488,8 +488,8 @@ public struct AddProjectView: View {
                 }
             } else if !isBrowsing, browseError == nil {
                 Text("No folders here")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
                     .frame(maxWidth: .infinity, minHeight: 54, alignment: .center)
             }
         }
@@ -507,18 +507,18 @@ public struct AddProjectView: View {
             HStack(spacing: 11) {
                 Image(systemName: icon)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(width: 24)
                 Text(name)
                     .font(.body.weight(.medium))
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
                     .lineLimit(1)
                 Spacer(minLength: 12)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .foregroundStyle(EngineColors.textTertiary)
             }
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -527,8 +527,8 @@ public struct AddProjectView: View {
 
     private func sectionTitle(_ title: String) -> some View {
         Text(title)
-            .font(T3Typography.supportingStrong)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supportingStrong)
+            .foregroundStyle(EngineColors.textSecondary)
     }
 
     private func pathField(
@@ -549,11 +549,11 @@ public struct AddProjectView: View {
                         .frame(width: 36, height: 36)
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .accessibilityLabel("Browse entered path")
             }
         }
-        .t3ProjectInput()
+        .engineProjectInput()
     }
 
     private func primaryAction(
@@ -568,16 +568,16 @@ public struct AddProjectView: View {
             HStack(spacing: 8) {
                 if isSubmitting {
                     ProgressView()
-                        .tint(T3Colors.primaryActionForeground)
+                        .tint(EngineColors.primaryActionForeground)
                 } else {
                     Image(systemName: icon)
                 }
                 Text(isSubmitting ? "Working…" : label)
             }
             .font(.body.weight(.semibold))
-            .foregroundStyle(T3Colors.primaryActionForeground)
+            .foregroundStyle(EngineColors.primaryActionForeground)
             .frame(maxWidth: .infinity, minHeight: 48)
-            .background(T3Colors.primaryAction, in: RoundedRectangle(cornerRadius: 12))
+            .background(EngineColors.primaryAction, in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)
         .disabled(isSubmitting)
@@ -588,12 +588,12 @@ public struct AddProjectView: View {
         HStack(alignment: .top, spacing: 9) {
             Image(systemName: "exclamationmark.triangle.fill")
             Text(message)
-                .font(T3Typography.supporting)
+                .font(EngineTypography.supporting)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(T3Colors.danger)
+        .foregroundStyle(EngineColors.danger)
         .padding(12)
-        .background(T3Colors.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+        .background(EngineColors.danger.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 
     private var destinationBinding: Binding<String> {
@@ -747,15 +747,15 @@ public struct AddProjectView: View {
         VStack(alignment: .leading, spacing: 16) {
             if let createdNewProject {
                 Text("Created \(createdNewProject.workspaceRoot)")
-                    .font(T3Typography.supporting).textSelection(.enabled)
+                    .font(EngineTypography.supporting).textSelection(.enabled)
                 Button("Done") { dismiss() }.buttonStyle(.borderedProminent)
             } else {
                 TextField("Project name", text: $newProjectName)
-                    .t3ProjectInput()
+                    .engineProjectInput()
                     .accessibilityIdentifier("new-project-name")
                 if let root = environment.newProjectsRoot {
                     Text("Creates \(ProjectCreationPath.appending(ProjectCreationPath.newProjectFolderName(newProjectName), to: root))")
-                        .font(T3Typography.supporting).foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting).foregroundStyle(EngineColors.textSecondary)
                 }
                 if sourceOptions.first(where: { $0.source == .github })?.isReady == true {
                     Toggle("Create private repository on GitHub", isOn: $publishesToGitHub)
@@ -1108,14 +1108,14 @@ public struct AddProjectView: View {
 }
 
 private extension View {
-    func t3ProjectInput() -> some View {
+    func engineProjectInput() -> some View {
         font(.body)
-            .foregroundStyle(T3Colors.textPrimary)
+            .foregroundStyle(EngineColors.textPrimary)
             .padding(.horizontal, 13)
             .frame(minHeight: 48)
-            .background(T3Colors.input, in: RoundedRectangle(cornerRadius: 12))
+            .background(EngineColors.input, in: RoundedRectangle(cornerRadius: 12))
             .overlay {
-                RoundedRectangle(cornerRadius: 12).stroke(T3Colors.border, lineWidth: 1)
+                RoundedRectangle(cornerRadius: 12).stroke(EngineColors.border, lineWidth: 1)
             }
     }
 }

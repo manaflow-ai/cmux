@@ -76,7 +76,7 @@ final class PlatformRecentThreadStore: @unchecked Sendable {
 }
 
 struct PlatformRecentThreadEntity: AppEntity {
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "T3 Code Thread")
+    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "cmux Thread")
     static let defaultQuery = PlatformRecentThreadQuery()
 
     let id: String
@@ -114,8 +114,8 @@ struct PlatformRecentThreadQuery: EntityQuery {
     }
 }
 
-struct NewT3TaskIntent: AppIntent {
-    static let title: LocalizedStringResource = "New T3 Code Task"
+struct NewEngineTaskIntent: AppIntent {
+    static let title: LocalizedStringResource = "New cmux Task"
     static let description = IntentDescription("Open the native composer and start a task.")
     static let openAppWhenRun = true
 
@@ -125,9 +125,9 @@ struct NewT3TaskIntent: AppIntent {
     }
 }
 
-struct OpenRecentT3ThreadIntent: AppIntent {
-    static let title: LocalizedStringResource = "Open Recent T3 Code Thread"
-    static let description = IntentDescription("Open a recent thread in T3 Code.")
+struct OpenRecentEngineThreadIntent: AppIntent {
+    static let title: LocalizedStringResource = "Open Recent cmux Thread"
+    static let description = IntentDescription("Open a recent thread in cmux.")
     static let openAppWhenRun = true
 
     @Parameter(title: "Thread")
@@ -141,26 +141,7 @@ struct OpenRecentT3ThreadIntent: AppIntent {
     }
 }
 
-struct T3PlatformShortcuts: AppShortcutsProvider {
-    static var appShortcuts: [AppShortcut] {
-        AppShortcut(
-            intent: NewT3TaskIntent(),
-            phrases: [
-                "Start a task in \(.applicationName)",
-                "New task in \(.applicationName)",
-            ],
-            shortTitle: "New Task",
-            systemImageName: "square.and.pencil"
-        )
-        AppShortcut(
-            intent: OpenRecentT3ThreadIntent(),
-            phrases: [
-                "Open a recent thread in \(.applicationName)",
-            ],
-            shortTitle: "Open Thread",
-            systemImageName: "bubble.left.and.bubble.right"
-        )
-    }
-}
+// The cmux app declares the one AppShortcutsProvider an app may have
+// (ChiefVoiceIntents.swift); these intents join it when Siri support moves here.
 
 #endif

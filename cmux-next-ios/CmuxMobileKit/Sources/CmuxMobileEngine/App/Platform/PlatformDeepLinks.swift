@@ -95,14 +95,14 @@ enum PlatformPromptLinkParser {
         let linkedPrompt = try prompt(query["prompt"])
         if let value = query["pr"] {
             guard let pr = pullRequest(value) else {
-                throw PlatformDeepLinkError.invalidPrompt("This link names a pull request T3 Code cannot read.")
+                throw PlatformDeepLinkError.invalidPrompt("This link names a pull request cmux cannot read.")
             }
             return .pullRequest(pr, prompt: linkedPrompt)
         }
         guard let linkedPrompt else { throw PlatformDeepLinkError.invalidPrompt("This link has no prompt.") }
         let parsedRepository = query["repo"].flatMap(repository)
         if query["repo"] != nil, parsedRepository == nil {
-            throw PlatformDeepLinkError.invalidPrompt("This link names a repository T3 Code cannot read.")
+            throw PlatformDeepLinkError.invalidPrompt("This link names a repository cmux cannot read.")
         }
         func optional(_ key: String) -> String? {
             guard let value = query[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
@@ -116,11 +116,11 @@ enum PlatformPromptLinkParser {
         guard let raw else { return nil }
         // JavaScript counts UTF-16 units, including both halves of supplementary characters.
         guard raw.utf16.count <= maximumPromptLength else {
-            throw PlatformDeepLinkError.invalidPrompt("This prompt is longer than 8,000 characters, so T3 Code did not open it.")
+            throw PlatformDeepLinkError.invalidPrompt("This prompt is longer than 8,000 characters, so cmux did not open it.")
         }
         let value = sanitize(raw)
         if value.text.isEmpty, value.hiddenCharacters > 0 {
-            throw PlatformDeepLinkError.invalidPrompt("This prompt had only hidden characters, so it may be malicious. T3 Code did not open it.")
+            throw PlatformDeepLinkError.invalidPrompt("This prompt had only hidden characters, so it may be malicious. cmux did not open it.")
         }
         return value.text.isEmpty ? nil : value
     }
@@ -194,11 +194,7 @@ enum PlatformPromptLinkParser {
 }
 
 enum PlatformRoute: Codable, Hashable, Identifiable, Sendable {
-    #if DEBUG
-    static let nativeScheme = "t3code-swiftui-dev"
-    #else
-    static let nativeScheme = "t3code-swiftui"
-    #endif
+    static let nativeScheme = "cmux-engine"
 
     case connection(endpoint: String, token: String?)
     case environment(id: String)
@@ -302,11 +298,11 @@ enum PlatformDeepLinkError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unsupportedURL:
-            "That T3 Code link is not supported."
+            "That cmux link is not supported."
         case .missingIdentifier:
-            "That T3 Code link is missing its destination."
+            "That cmux link is missing its destination."
         case .invalidIdentifier:
-            "That T3 Code link contains an invalid destination."
+            "That cmux link contains an invalid destination."
         case let .invalidPrompt(message):
             message
         }
@@ -314,15 +310,12 @@ enum PlatformDeepLinkError: LocalizedError, Equatable {
 }
 
 enum PlatformDeepLinkParser {
-    private static let trustedWebHosts: Set<String> = [
-        "app.t3.codes",
-        "t3.codes",
-        "www.t3.codes",
-    ]
+    /// The engine has no hosted web app, so no web host opens in the app.
+    private static let trustedWebHosts: Set<String> = []
 
     /// These links belong to the app even when their destination is unavailable.
     static func isThreadLink(_ url: URL) -> Bool {
-        url.scheme?.lowercased() == "t3-thread"
+        url.scheme?.lowercased() == "cmux-engine-thread"
     }
 
     static func parse(_ url: URL) throws -> PlatformRoute {
@@ -344,12 +337,10 @@ enum PlatformDeepLinkParser {
                 throw PlatformDeepLinkError.unsupportedURL
             }
             if ["http", "https"].contains(scheme) {
-                guard scheme == "https", components.host?.lowercased() == "app.t3.codes" else {
-                    throw PlatformDeepLinkError.unsupportedURL
-                }
+                throw PlatformDeepLinkError.unsupportedURL
             }
         }
-        if ["t3", "t3code", "t3code-dev", "t3code-swiftui", "t3code-swiftui-dev"].contains(scheme) {
+        if ["cmux-engine"].contains(scheme) {
             let segments = customSchemeSegments(components)
             if isConnectionRoute(segments: segments, query: query),
                !isPromptNavigation(segments, query: promptQuery) {
@@ -392,7 +383,7 @@ enum PlatformDeepLinkParser {
     static func parse(_ value: String) throws -> PlatformRoute {
         let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
         // Parse before Foundation can repair malformed percent escapes in a URL.
-        if value.lowercased().hasPrefix("t3-thread:") {
+        if value.lowercased().hasPrefix("cmux-engine-thread:") {
             return try threadLinkRoute(value)
         }
         guard let url = URL(string: value) else {
@@ -405,7 +396,7 @@ enum PlatformDeepLinkParser {
     /// Prefer the literal ID: delegated task IDs can contain percent escapes.
     static func threadLinkRoute(_ url: URL, environmentID: String, in snapshot: FeatureSnapshot) throws -> PlatformRoute {
         let value = url.absoluteString
-        let prefix = "t3-thread://v1/"
+        let prefix = "cmux-engine-thread://v1/"
         guard value.hasPrefix(prefix), !value.contains("?"), !value.contains("#") else {
             throw PlatformDeepLinkError.unsupportedURL
         }
@@ -431,7 +422,7 @@ enum PlatformDeepLinkParser {
     }
 
     private static func threadLinkRoute(_ value: String) throws -> PlatformRoute {
-        let prefix = "t3-thread://v1/"
+        let prefix = "cmux-engine-thread://v1/"
         guard value.hasPrefix(prefix), !value.contains("?"), !value.contains("#") else {
             throw PlatformDeepLinkError.unsupportedURL
         }

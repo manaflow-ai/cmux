@@ -105,7 +105,7 @@ enum FeatureMicrophonePriority {
 @Observable
 final class FeatureMicrophonePreferences {
     static let shared = FeatureMicrophonePreferences()
-    private static let key = "t3.microphonePriority"
+    private static let key = "cmux-engine.microphonePriority"
     private let defaults: UserDefaults
     private(set) var entries: [FeatureMicrophoneEntry]
 

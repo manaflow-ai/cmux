@@ -33,7 +33,7 @@ struct FeatureThreadPullRequestsView: View {
         Text("No linked pull requests.")
       } else {
         Text("\(links.filter(\.isOpen).count) open · \(links.count) linked")
-          .font(T3Typography.supporting)
+          .font(EngineTypography.supporting)
         ForEach(links) { link in
           linkedRow(link)
         }
@@ -45,7 +45,7 @@ struct FeatureThreadPullRequestsView: View {
     .tint(.white)
     .navigationTitle("Linked pull requests")
     .navigationBarTitleDisplayMode(.inline)
-    .t3NavigationChrome()
+    .engineNavigationChrome()
     .toolbar {
       ToolbarItem(placement: .cancellationAction) {
         Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
@@ -99,14 +99,14 @@ struct FeatureThreadPullRequestsView: View {
           )
           .foregroundStyle(
             link.snapshot?.isDraft == true
-              ? T3Colors.textSecondary : (link.snapshot?.state.color ?? T3Colors.textSecondary))
+              ? EngineColors.textSecondary : (link.snapshot?.state.color ?? EngineColors.textSecondary))
           VStack(alignment: .leading, spacing: 4) {
             Text(link.snapshot?.title ?? "\(link.repository)#\(link.number)")
-              .font(T3Typography.control).lineLimit(2)
+              .font(EngineTypography.control).lineLimit(2)
             Text("\(link.repository)#\(link.number)")
-              .font(T3Typography.supporting)
+              .font(EngineTypography.supporting)
             if link.isWatched && link.isOpen {
-              Label("Watching", systemImage: "eye").font(T3Typography.supporting)
+              Label("Watching", systemImage: "eye").font(EngineTypography.supporting)
             }
           }
           .frame(maxWidth: .infinity, alignment: .leading)

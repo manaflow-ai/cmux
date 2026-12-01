@@ -59,11 +59,11 @@ private struct FeatureKeyboardHost<Content: View>: UIViewControllerRepresentable
             .environment(\.featureKeyboardDispatcher, dispatcher)
             .environment(environment[FeatureWorkspaceActivity.self])
             .environment(\.featureWorkspaceFoldSidebarWidth, environment.featureWorkspaceFoldSidebarWidth)
-            .environment(\.t3CodeSizeSteps, environment.t3CodeSizeSteps)
+            .environment(\.cmuxEngineSizeSteps, environment.cmuxEngineSizeSteps)
             .environment(\.scenePhase, environment.scenePhase)
             .environment(\.openURL, environment.openURL)
             .dynamicTypeSize(environment.dynamicTypeSize)
-            .tint(T3Colors.accent)
+            .tint(EngineColors.accent)
     }
 
     static func dismantleUIViewController(_ controller: FeatureKeyboardHostingController, coordinator: ()) {

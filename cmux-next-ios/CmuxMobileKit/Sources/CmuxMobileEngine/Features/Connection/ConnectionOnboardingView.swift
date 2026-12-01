@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDesign
 import SwiftUI
 import UIKit
 
@@ -72,9 +73,9 @@ public struct ConnectionOnboardingView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(T3Colors.background.ignoresSafeArea())
+            .background(EngineColors.background.ignoresSafeArea())
             .animation(.snappy(duration: 0.24), value: stage)
-            .toolbarBackground(T3Colors.background, for: .navigationBar)
+            .toolbarBackground(EngineColors.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 if stage == .welcome, let onCancel {
@@ -140,19 +141,19 @@ public struct ConnectionOnboardingView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Spacer(minLength: 36)
 
-                Text("T3")
-                    .font(.system(size: 34, weight: .black, design: .rounded))
-                    .foregroundStyle(Color(red: 0.02, green: 0.74, blue: 0.5))
-                    .accessibilityLabel("T3 Code")
+                Text("cmux")
+                    .font(CmuxMobileTheme.standard.type.welcomeTitle)
+                    .foregroundStyle(EngineColors.textPrimary)
+                    .accessibilityLabel("cmux")
 
-                Text("Connect an environment")
+                Text("Connect your Mac")
                     .font(.largeTitle.bold())
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
                     .padding(.top, 20)
 
-                Text("Choose how to connect to T3 Code.")
+                Text("Pair this iPhone with cmux on your Mac over your local network or tailnet.")
                     .font(.body)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .padding(.top, 8)
 
                 if let errorMessage {
@@ -171,7 +172,7 @@ public struct ConnectionOnboardingView: View {
                         showingScanner = true
                     }
 
-                    Divider().overlay(T3Colors.border)
+                    Divider().overlay(EngineColors.border)
 
                     connectionAction(
                         title: "Paste connection link",
@@ -181,7 +182,7 @@ public struct ConnectionOnboardingView: View {
                         pasteConnectionLink()
                     }
 
-                    Divider().overlay(T3Colors.border)
+                    Divider().overlay(EngineColors.border)
 
                     connectionAction(
                         title: "Enter details",
@@ -218,7 +219,7 @@ public struct ConnectionOnboardingView: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text("Saved environments")
                     .font(.headline)
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
                     .padding(.top, 36)
                     .padding(.bottom, 8)
 
@@ -238,11 +239,11 @@ public struct ConnectionOnboardingView: View {
                                 .frame(width: 24)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(environment.name)
-                                    .font(T3Typography.threadBody)
+                                    .font(EngineTypography.threadBody)
                                     .foregroundStyle(.primary)
                                 Text(environment.endpoint)
-                                    .font(T3Typography.supporting)
-                                    .foregroundStyle(T3Colors.textSecondary)
+                                    .font(EngineTypography.supporting)
+                                    .foregroundStyle(EngineColors.textSecondary)
                                     .lineLimit(1)
                             }
                             Spacer()
@@ -259,7 +260,7 @@ public struct ConnectionOnboardingView: View {
                     .accessibilityHint("Connects to this saved environment")
 
                     if environment.id != knownEnvironmentValues.last?.id {
-                        Divider().overlay(T3Colors.border)
+                        Divider().overlay(EngineColors.border)
                     }
                 }
             }
@@ -277,22 +278,22 @@ public struct ConnectionOnboardingView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(entryHeading)
                         .font(.largeTitle.bold())
-                        .foregroundStyle(T3Colors.textPrimary)
-                    Text("Find these details in T3 Code on your computer.")
-                        .font(T3Typography.threadBody)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textPrimary)
+                    Text("Find these details in cmux on your computer.")
+                        .font(EngineTypography.threadBody)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Server address")
-                        .font(T3Typography.control)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.control)
+                        .foregroundStyle(EngineColors.textPrimary)
 
                     TextField(
                         "Server address",
                         text: $endpoint,
                         prompt: Text("http://192.168.1.5:3773")
-                            .foregroundStyle(T3Colors.placeholder)
+                            .foregroundStyle(EngineColors.placeholder)
                     )
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
@@ -310,14 +311,14 @@ public struct ConnectionOnboardingView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Pairing code")
-                        .font(T3Typography.control)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.control)
+                        .foregroundStyle(EngineColors.textPrimary)
 
                     TextField(
                         "Pairing code",
                         text: $pairingCode,
                         prompt: Text("Enter pairing code")
-                            .foregroundStyle(T3Colors.placeholder)
+                            .foregroundStyle(EngineColors.placeholder)
                     )
                         .textInputAutocapitalization(.never)
                         .textContentType(.oneTimeCode)
@@ -337,10 +338,10 @@ public struct ConnectionOnboardingView: View {
                     pasteConnectionLink()
                 } label: {
                     Label("Paste connection link", systemImage: "doc.on.clipboard")
-                        .font(T3Typography.control.weight(.semibold))
+                        .font(EngineTypography.control.weight(.semibold))
                 }
                 .buttonStyle(.plain)
-                .frame(minHeight: T3Metrics.minimumTapTarget, alignment: .leading)
+                .frame(minHeight: EngineMetrics.minimumTapTarget, alignment: .leading)
                 .accessibilityIdentifier("connection-onboarding-paste-link")
 
                 if let errorMessage {
@@ -387,7 +388,7 @@ public struct ConnectionOnboardingView: View {
 
             Text(stage == .checking ? "Checking connection" : "Connecting")
                 .font(.largeTitle.bold())
-                .foregroundStyle(T3Colors.textPrimary)
+                .foregroundStyle(EngineColors.textPrimary)
 
             VStack(alignment: .leading, spacing: 20) {
                 progressRow(
@@ -409,8 +410,8 @@ public struct ConnectionOnboardingView: View {
             Spacer()
 
             Text(endpoint)
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
                 .lineLimit(1)
         }
         .padding(.horizontal, 32)
@@ -427,8 +428,8 @@ public struct ConnectionOnboardingView: View {
             Text("Connected")
                 .font(.title.bold())
             Text("Loading your projects.")
-                .font(T3Typography.threadBody)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.threadBody)
+                .foregroundStyle(EngineColors.textSecondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -448,8 +449,8 @@ public struct ConnectionOnboardingView: View {
                     Text(title)
                         .font(.body.weight(.semibold))
                     Text(subtitle)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
@@ -461,14 +462,14 @@ public struct ConnectionOnboardingView: View {
             .padding(.vertical, 14)
         }
         .buttonStyle(.plain)
-        .frame(minHeight: T3Metrics.minimumTapTarget)
+        .frame(minHeight: EngineMetrics.minimumTapTarget)
         .accessibilityElement(children: .combine)
     }
 
     private func connectionError(message: String) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Label(message, systemImage: showsPermissionAction ? "network.slash" : "exclamationmark.circle")
-                .font(T3Typography.control)
+                .font(EngineTypography.control)
                 .foregroundStyle(Color(red: 1, green: 0.58, blue: 0.2))
 
             if showsPermissionAction {
@@ -476,7 +477,7 @@ public struct ConnectionOnboardingView: View {
                     guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                     UIApplication.shared.open(url)
                 }
-                .font(T3Typography.control.weight(.semibold))
+                .font(EngineTypography.control.weight(.semibold))
             }
         }
         .accessibilityElement(children: .contain)
@@ -534,7 +535,7 @@ public struct ConnectionOnboardingView: View {
         guard let value = UIPasteboard.general.string, !value.isEmpty else {
             entryHeading = "Connect manually"
             stage = .details
-            errorMessage = "Copy a T3 pairing link first, or enter the details below."
+            errorMessage = "Copy a cmux pairing link first, or enter the details below."
             focusedField = .endpoint
             return
         }
@@ -691,13 +692,13 @@ private extension View {
     func connectionInput() -> some View {
         self
             .font(.body.monospaced())
-            .foregroundStyle(T3Colors.textPrimary)
+            .foregroundStyle(EngineColors.textPrimary)
             .padding(.horizontal, 14)
             .frame(minHeight: 50)
-            .background(T3Colors.input)
+            .background(EngineColors.input)
             .overlay(alignment: .bottom) {
                 Rectangle()
-                    .fill(T3Colors.inputBorder)
+                    .fill(EngineColors.inputBorder)
                     .frame(height: 1)
             }
     }
@@ -707,13 +708,13 @@ private struct ConnectionPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(T3Colors.primaryActionForeground)
+            .foregroundStyle(EngineColors.primaryActionForeground)
             .padding(.horizontal, 16)
             .frame(minHeight: 52)
             .background(
                 configuration.isPressed
-                    ? T3Colors.primaryAction.opacity(0.76)
-                    : T3Colors.primaryAction
+                    ? EngineColors.primaryAction.opacity(0.76)
+                    : EngineColors.primaryAction
             )
             .clipShape(RoundedRectangle(cornerRadius: 12))
     }

@@ -217,7 +217,7 @@ struct FeatureRemoteDevicesView: View {
             policy = "Required tools install automatically when needed. Checking versions does not install or start anything."
         }
         return ([
-            "This environment's T3 server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tools.",
+            "This environment's cmux server chooses device tool versions for itself and its SSH hosts. Update that server to receive newer tools.",
             policy,
         ] + (tools?.labels ?? ["Device tool versions have not been checked."]) + [
             selectedHost?.toolInspectionError

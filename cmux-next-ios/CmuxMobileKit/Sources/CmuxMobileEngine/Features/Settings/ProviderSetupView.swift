@@ -54,7 +54,7 @@ struct ProvidersSettingsView: View {
                                 VStack(alignment: .leading) {
                                     Text(provider.name)
                                     Text(provider.isAvailable ? "Ready" : provider.statusMessage ?? "Setup needed")
-                                        .font(.caption).foregroundStyle(T3Colors.textSecondary)
+                                        .font(.caption).foregroundStyle(EngineColors.textSecondary)
                                 }
                             }
                         }
@@ -63,7 +63,7 @@ struct ProvidersSettingsView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Providers")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -224,14 +224,14 @@ private struct ProviderSetupView: View {
                 Section { Button("Refresh models") { Task { _ = await model.refreshProviders(environmentID: environmentID) } } }
                 Section { Text("Runtime and credentials stay on this environment.").font(.footnote) }
             }
-            if let errorMessage { Section { Text(errorMessage).foregroundStyle(T3Colors.textSecondary) } }
+            if let errorMessage { Section { Text(errorMessage).foregroundStyle(EngineColors.textSecondary) } }
         }
         .disabled(busy)
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle(provider?.name ?? "Provider")
         .navigationBarTitleDisplayMode(.inline)
-        .tint(T3Colors.accent)
+        .tint(EngineColors.accent)
         .task(id: subscriptionKey) {
             auth = nil
             install = nil

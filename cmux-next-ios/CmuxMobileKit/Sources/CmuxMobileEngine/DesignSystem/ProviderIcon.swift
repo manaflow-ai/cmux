@@ -103,15 +103,15 @@ struct ProviderIcon: View {
                 Image(brand.rawValue, bundle: .module)
                     .resizable()
                     .renderingMode(brand.usesTemplateRendering ? .template : .original)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .scaledToFit()
             } else {
                 Text(fallbackInitial)
                     .font(.system(size: max(9, size * 0.44), weight: .bold))
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .foregroundStyle(EngineColors.textPrimary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(
-                        T3Colors.surfaceRaised,
+                        EngineColors.surfaceRaised,
                         in: RoundedRectangle(cornerRadius: max(4, size * 0.22))
                     )
             }
@@ -126,7 +126,7 @@ struct ProviderIcon: View {
                     .frame(minWidth: 12, minHeight: 12)
                     .background(badgeColor(accountBadge.accentColor), in: RoundedRectangle(cornerRadius: 3))
                     .overlay {
-                        RoundedRectangle(cornerRadius: 3).stroke(T3Colors.background, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 3).stroke(EngineColors.background, lineWidth: 1)
                     }
                     .offset(x: 5, y: 5)
             }

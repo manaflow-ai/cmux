@@ -48,7 +48,7 @@ struct PlatformRootView: View {
         // Benchmarks open a thread without UI automation, which would keep
         // the accessibility tree busy and skew the timing.
         .task {
-            guard let link = ProcessInfo.processInfo.environment["T3_DEBUG_OPEN_URL"],
+            guard let link = ProcessInfo.processInfo.environment["CMUX_ENGINE_DEBUG_OPEN_URL"],
                   let url = URL(string: link) else { return }
             try? await Task.sleep(for: .seconds(4))
             handle(url: url, letOnboardingConfirmConnection: false)

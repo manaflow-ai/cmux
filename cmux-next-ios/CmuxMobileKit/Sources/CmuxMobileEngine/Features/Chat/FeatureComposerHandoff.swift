@@ -70,8 +70,8 @@ struct FeatureComposerHandoffPreview: View {
                 Text("\(label(handoff.from)) → \(label(handoff.to))")
                     .lineLimit(2)
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
             .accessibilityIdentifier("composer-pending-handoff")

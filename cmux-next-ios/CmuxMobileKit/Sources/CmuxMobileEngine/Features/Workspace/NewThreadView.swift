@@ -260,7 +260,7 @@ public struct NewThreadView: View {
 
     private var content: some View {
         ZStack {
-            T3Colors.background.ignoresSafeArea()
+            EngineColors.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
@@ -282,8 +282,8 @@ public struct NewThreadView: View {
 
                     if let submissionValidationError {
                         Label(submissionValidationError, systemImage: "exclamationmark.circle")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.danger)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.danger)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 6)
@@ -343,7 +343,7 @@ public struct NewThreadView: View {
                         }
                     )
                 }
-                .background(T3Colors.background)
+                .background(EngineColors.background)
             }
         }
         .featureKeyboardScope(
@@ -371,7 +371,7 @@ public struct NewThreadView: View {
         HStack {
             Button("Cancel") { dismiss() }
                 .font(.body)
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .frame(minHeight: 44)
                 .disabled(isSubmitting)
                 .accessibilityLabel("Cancel new task")
@@ -383,7 +383,7 @@ public struct NewThreadView: View {
                     Image(systemName: "gearshape")
                         .frame(width: 44, height: 44)
                 }
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .disabled(isSubmitting)
                 .accessibilityLabel("Project settings")
                 .accessibilityIdentifier("new-task-project-settings")
@@ -407,11 +407,11 @@ public struct NewThreadView: View {
                         Text(selectedProject?.isScratch == true ? "a project" : selectedProjectGroup?.name ?? selectedProject?.name ?? "a project")
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .foregroundStyle(T3Colors.textPrimary)
+                            .foregroundStyle(EngineColors.textPrimary)
                             .overlay(alignment: .bottom) {
                                 DottedUnderline()
                                     .stroke(
-                                        T3Colors.textPrimary.opacity(0.58),
+                                        EngineColors.textPrimary.opacity(0.58),
                                         style: StrokeStyle(lineWidth: 1, dash: [2, 3])
                                     )
                                     .frame(height: 1)
@@ -432,8 +432,8 @@ public struct NewThreadView: View {
                     Text("?")
                 }
             }
-            .font(T3Typography.threadHeading1.weight(.regular))
-            .foregroundStyle(T3Colors.textPrimary)
+            .font(EngineTypography.threadHeading1.weight(.regular))
+            .foregroundStyle(EngineColors.textPrimary)
             .multilineTextAlignment(.center)
 
             environmentPicker
@@ -459,8 +459,8 @@ public struct NewThreadView: View {
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textPrimary)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -503,15 +503,15 @@ public struct NewThreadView: View {
                     .truncationMode(.middle)
                 if let environmentStatus {
                     Text(environmentStatus)
-                        .foregroundStyle(T3Colors.warning)
+                        .foregroundStyle(EngineColors.warning)
                 }
                 if creationEnvironments.count > 1 {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .bold))
                 }
             }
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -526,10 +526,10 @@ public struct NewThreadView: View {
             VStack(spacing: 14) {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 28, weight: .regular))
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Text("No projects")
-                    .font(T3Typography.threadHeading1.weight(.regular))
-                    .foregroundStyle(T3Colors.textPrimary)
+                    .font(EngineTypography.threadHeading1.weight(.regular))
+                    .foregroundStyle(EngineColors.textPrimary)
                 if !unreachableEnvironments.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(unreachableEnvironments) { environment in
@@ -543,8 +543,8 @@ public struct NewThreadView: View {
                             )
                         }
                     }
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.warning)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 8)
 
@@ -571,7 +571,7 @@ public struct NewThreadView: View {
                 }
                 .disabled(scratchEnvironments.isEmpty || isSubmitting)
                 if let submissionValidationError {
-                    Text(submissionValidationError).foregroundStyle(T3Colors.danger)
+                    Text(submissionValidationError).foregroundStyle(EngineColors.danger)
                 }
                 Button("Add project") {
                     dismiss()
@@ -582,8 +582,8 @@ public struct NewThreadView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .tint(T3Colors.primaryAction)
-                .foregroundStyle(T3Colors.primaryActionForeground)
+                .tint(EngineColors.primaryAction)
+                .foregroundStyle(EngineColors.primaryActionForeground)
                 .padding(.top, 6)
             }
             .padding(.top, 82)
@@ -654,16 +654,16 @@ public struct NewThreadView: View {
                 .padding(.horizontal, 18)
             } else if cloneController.state(for: project, awaitingClone: initialManagedClone) == .pending {
                 Text("Loading clone status")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .padding(.horizontal, 18)
             }
             if let error = cloneController.errorMessage {
                 HStack {
-                    Text(error).font(T3Typography.supporting)
+                    Text(error).font(EngineTypography.supporting)
                     Button("Refresh") { cloneRefreshRevision += 1 }
                 }
-                .foregroundStyle(T3Colors.textSecondary)
+                .foregroundStyle(EngineColors.textSecondary)
                 .padding(.horizontal, 18)
             }
         }
@@ -673,13 +673,13 @@ public struct NewThreadView: View {
     private var initialBranchCheckoutStatus: some View {
         if needsInitialBranchCheckout {
             HStack {
-                Text(initialBranchCheckoutMessage).font(T3Typography.supporting)
+                Text(initialBranchCheckoutMessage).font(EngineTypography.supporting)
                 if branchLoadFailed || branchSelectionError != nil {
                     Button("Retry") { Task { await loadBranches(refresh: true) } }
                         .disabled(branchesLoading || isSwitchingBranch)
                 }
             }
-            .foregroundStyle(T3Colors.textSecondary)
+            .foregroundStyle(EngineColors.textSecondary)
             .padding(.horizontal, 18)
         }
     }
@@ -693,14 +693,14 @@ public struct NewThreadView: View {
         if pendingRecoveryID != nil {
             VStack(alignment: .leading, spacing: 6) {
                 Text(recoveryError ?? recoverySource?.reason ?? "Restore the saved task.")
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                 if selectedProject == nil {
                     Button("Choose a project to restore this task") { presentPicker(.project) }
                 } else if recoveryError != nil {
                     Button("Retry restore") { Task { await recoverPendingSubmission() } }
                 }
             }
-            .foregroundStyle(T3Colors.textSecondary)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)
             .padding(.vertical, 6)
@@ -844,7 +844,7 @@ public struct NewThreadView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(
-                        startFromOrigin ? T3Colors.textSecondary : T3Colors.textTertiary
+                        startFromOrigin ? EngineColors.textSecondary : EngineColors.textTertiary
                     )
                     .disabled(isSubmitting)
                     .accessibilityLabel("Start from latest origin")
@@ -853,7 +853,7 @@ public struct NewThreadView: View {
             }
             .padding(.horizontal, 18)
         }
-        .font(T3Typography.supporting)
+        .font(EngineTypography.supporting)
         .frame(minHeight: 44)
         .animation(.snappy(duration: 0.18), value: workspaceMode)
     }
@@ -873,7 +873,7 @@ public struct NewThreadView: View {
                     .font(.system(size: 8, weight: .bold))
             }
         }
-        .foregroundStyle(T3Colors.textSecondary)
+        .foregroundStyle(EngineColors.textSecondary)
         .frame(minHeight: 44)
         .contentShape(Rectangle())
     }
@@ -1050,9 +1050,9 @@ public struct NewThreadView: View {
                     runtimeMode.label,
                     systemImage: "checkmark.shield"
                 )
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
             }
             .accessibilityLabel("Permissions")
             .accessibilityValue(runtimeMode.label)
@@ -2068,11 +2068,11 @@ private struct NewTaskProjectPicker: View {
                                 Text(
                                     "And \(presentation.additionalUnavailableEnvironmentCount) more"
                                 )
-                                .foregroundStyle(T3Colors.textTertiary)
+                                .foregroundStyle(EngineColors.textTertiary)
                             }
                         }
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.warning)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.warning)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(presentation.unavailableAccessibilityLabel)
                         .accessibilityIdentifier(
@@ -2089,7 +2089,7 @@ private struct NewTaskProjectPicker: View {
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .navigationTitle("Project")
             .navigationBarTitleDisplayMode(.inline)
             .searchable(text: $query, prompt: "Search projects")
@@ -2100,7 +2100,7 @@ private struct NewTaskProjectPicker: View {
             }
         }
         .presentationDetents([.medium, .large])
-        .presentationBackground(T3Colors.background)
+        .presentationBackground(EngineColors.background)
     }
 
     private func projectUnavailableRow(_ title: String, systemImage: String) -> some View {
@@ -2115,7 +2115,7 @@ private struct NewTaskProjectPicker: View {
         }
             .frame(maxWidth: .infinity, minHeight: 220)
             .listRowSeparator(.hidden)
-            .listRowBackground(T3Colors.background)
+            .listRowBackground(EngineColors.background)
     }
 
     private func projectRow(_ group: DailyUXProjectGroup) -> some View {
@@ -2125,11 +2125,11 @@ private struct NewTaskProjectPicker: View {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(group.name)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .foregroundStyle(EngineColors.textPrimary)
 
                     Text(projectLocation(group))
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textTertiary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
@@ -2139,7 +2139,7 @@ private struct NewTaskProjectPicker: View {
                 if group.id == selectionID {
                     Image(systemName: "checkmark")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(T3Colors.accent)
+                        .foregroundStyle(EngineColors.accent)
                 }
             }
             .frame(minHeight: 46)
@@ -2151,7 +2151,7 @@ private struct NewTaskProjectPicker: View {
         .accessibilityAddTraits(
             group.id == selectionID ? .isSelected : []
         )
-        .listRowBackground(T3Colors.background)
+        .listRowBackground(EngineColors.background)
     }
 
     private var filteredGroups: [DailyUXProjectGroup] {
@@ -2203,7 +2203,7 @@ private struct NewTaskBranchPicker: View {
             Group {
                 if isLoading, branches.isEmpty {
                     ProgressView("Loading branches")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if filteredBranches.isEmpty {
                     ContentUnavailableView {
@@ -2231,24 +2231,24 @@ private struct NewTaskBranchPicker: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: "arrow.triangle.branch")
-                                    .foregroundStyle(T3Colors.textTertiary)
+                                    .foregroundStyle(EngineColors.textTertiary)
 
                                 Text(branch.name)
-                                    .foregroundStyle(T3Colors.textPrimary)
+                                    .foregroundStyle(EngineColors.textPrimary)
                                     .lineLimit(1)
 
                                 Spacer(minLength: 10)
 
                                 if let badge = branch.badge {
                                     Text(badge)
-                                        .font(T3Typography.supporting)
-                                        .foregroundStyle(T3Colors.textTertiary)
+                                        .font(EngineTypography.supporting)
+                                        .foregroundStyle(EngineColors.textTertiary)
                                 }
 
                                 if branch.id == selection?.id {
                                     Image(systemName: "checkmark")
                                         .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(T3Colors.accent)
+                                        .foregroundStyle(EngineColors.accent)
                                 }
                             }
                             .frame(minHeight: 44)
@@ -2262,7 +2262,7 @@ private struct NewTaskBranchPicker: View {
                         .accessibilityAddTraits(
                             branch.id == selection?.id ? .isSelected : []
                         )
-                        .listRowBackground(T3Colors.background)
+                        .listRowBackground(EngineColors.background)
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -2270,15 +2270,15 @@ private struct NewTaskBranchPicker: View {
                     .refreshable { onRefresh() }
                 }
             }
-            .background(T3Colors.background)
+            .background(EngineColors.background)
             .safeAreaInset(edge: .bottom) {
                 if isSwitching || selectionError != nil {
                     Text(isSwitching ? "Switching branch..." : selectionError ?? "")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(selectionError == nil ? T3Colors.textSecondary : T3Colors.danger)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(selectionError == nil ? EngineColors.textSecondary : EngineColors.danger)
                         .padding()
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(T3Colors.background)
+                        .background(EngineColors.background)
                 }
             }
             .navigationTitle(title)
@@ -2300,7 +2300,7 @@ private struct NewTaskBranchPicker: View {
         }
         .presentationDetents([.medium, .large])
         .interactiveDismissDisabled(isSwitching)
-        .presentationBackground(T3Colors.background)
+        .presentationBackground(EngineColors.background)
     }
 
     private var filteredBranches: [FeatureWorkspaceBranch] {

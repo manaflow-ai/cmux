@@ -51,7 +51,7 @@ struct ScheduledTaskEditorView: View {
             .foregroundStyle(.white)
             .navigationTitle(initialDraft.original == nil ? "New scheduled task" : "Edit scheduled task")
             .navigationBarTitleDisplayMode(.inline)
-            .t3NavigationChrome()
+            .engineNavigationChrome()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -188,7 +188,7 @@ struct ScheduledTaskEditorView: View {
                 .font(.footnote).foregroundStyle(.secondary)
             TextField("Maximum delivery age (minutes)", text: $draft.maxDeliveryAgeMinutes)
                 .keyboardType(.numberPad)
-            Text("Leave empty to run every held request. Set 1–1440 minutes to skip older requests. Offline delivery is a separate T3 Connect setting.")
+            Text("Leave empty to run every held request. Set 1–1440 minutes to skip older requests. Offline delivery is a separate cmux relay setting.")
                 .font(.footnote).foregroundStyle(.secondary)
             if let task = liveTask, task.schedule.isWebhook, let endpoint = task.webhook {
                 let address = FeatureWebhookAddress(endpoint: endpoint, httpBaseURL: environment?.endpoint)
@@ -198,7 +198,7 @@ struct ScheduledTaskEditorView: View {
                 }
                 if let note = address.note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 if endpoint.url != nil, let held = cloudState?.holdWebhooksWhileOffline {
-                    Text(held ? "T3 Connect holds requests for up to 24 hours while offline."
+                    Text(held ? "cmux relay holds requests for up to 24 hours while offline."
                               : "Requests are delivered only while this environment is online.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }

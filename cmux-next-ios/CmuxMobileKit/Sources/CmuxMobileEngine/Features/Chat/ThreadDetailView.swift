@@ -5,7 +5,7 @@ import UIKit
 
 public struct ThreadDetailView: View {
     @SwiftUI.Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @SwiftUI.Environment(\.t3CodeSizeSteps) private var codeSizeSteps
+    @SwiftUI.Environment(\.cmuxEngineSizeSteps) private var codeSizeSteps
     @SwiftUI.Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @SwiftUI.Environment(\.scenePhase) private var scenePhase
     @SwiftUI.Environment(FeatureWorkspaceActivity.self) private var workspaceActivity: FeatureWorkspaceActivity?
@@ -323,7 +323,7 @@ public struct ThreadDetailView: View {
                     }
                 }
             }
-            .t3CodeSizing(steps: codeSizeSteps)
+            .cmuxEngineSizing(steps: codeSizeSteps)
             .featureKeyboardScope(
                 id: "thread-tool:\(thread.id)",
                 isActive: scenePhase == .active,
@@ -523,7 +523,7 @@ public struct ThreadDetailView: View {
                 }
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .alert("Link pull request", isPresented: $showsLinkPullRequest) {
             TextField("Pull request URL or #42", text: $pullRequestURL)
                 .textInputAutocapitalization(.never)
@@ -789,8 +789,8 @@ public struct ThreadDetailView: View {
     private var threadHeaderTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text(currentThread.title)
-                .font(T3Typography.navigationTitle)
-                .foregroundStyle(T3Colors.textPrimary)
+                .font(EngineTypography.navigationTitle)
+                .foregroundStyle(EngineColors.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .layoutPriority(1)
@@ -826,8 +826,8 @@ public struct ThreadDetailView: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
             }
-            .font(T3Typography.navigationMetadata)
-            .foregroundStyle(T3Colors.textTertiary)
+            .font(EngineTypography.navigationMetadata)
+            .foregroundStyle(EngineColors.textTertiary)
         }
         // Leave compact-width clearance for the trailing thread menu.
         .padding(.trailing, horizontalSizeClass == .compact ? 10 : 0)
@@ -849,8 +849,8 @@ public struct ThreadDetailView: View {
         let duration = currentThread.homeWorkingDuration(at: now)
         if isCompacting {
             Label("Compacting", systemImage: "arrow.down.right.and.arrow.up.left")
-                .font(T3Typography.status)
-                .foregroundStyle(T3Colors.statusRunning)
+                .font(EngineTypography.status)
+                .foregroundStyle(EngineColors.statusRunning)
                 .lineLimit(1)
         } else if let label = duration ?? currentThread.detailHeaderStatusLabel {
             HStack(spacing: 5) {
@@ -859,7 +859,7 @@ public struct ThreadDetailView: View {
                 }
                 headerStatusText(label, isDuration: duration != nil)
             }
-            .font(T3Typography.status)
+            .font(EngineTypography.status)
             .foregroundStyle(headerStatusColor)
             .lineLimit(1)
             .accessibilityElement(children: .combine)
@@ -1066,10 +1066,10 @@ public struct ThreadDetailView: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
-                .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(T3Colors.textSecondary)
+        .foregroundStyle(EngineColors.textSecondary)
         .accessibilityLabel("Thread actions")
         .accessibilityHint("Shows thread actions and workspace tools")
         .accessibilityIdentifier("thread-actions-menu")
@@ -1204,9 +1204,9 @@ public struct ThreadDetailView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "target")
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(presentation.title).font(T3Typography.supporting)
+                    Text(presentation.title).font(EngineTypography.supporting)
                     Text(presentation.objective).font(.caption).lineLimit(2)
-                    if let usage = presentation.usage { Text(usage).font(.caption).foregroundStyle(T3Colors.textSecondary) }
+                    if let usage = presentation.usage { Text(usage).font(.caption).foregroundStyle(EngineColors.textSecondary) }
                 }
                 Spacer(minLength: 4)
                 Menu {
@@ -1242,9 +1242,9 @@ public struct ThreadDetailView: View {
                         Spacer()
                         Image(systemName: "chevron.up")
                     }
-                    .font(T3Typography.control)
+                    .font(EngineTypography.control)
                     .foregroundStyle(Color.white)
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
                     .padding(.horizontal, 18)
                     .contentShape(Rectangle())
                 }
@@ -1256,18 +1256,18 @@ public struct ThreadDetailView: View {
         if let queueActionError {
             HStack {
                 Text(queueActionError)
-                    .foregroundStyle(T3Colors.danger)
+                    .foregroundStyle(EngineColors.danger)
                 Spacer(minLength: 4)
                 if !didRestoreQueuedEdit {
                     Button("Retry") { Task { await restoreQueuedEditIfNeeded() } }
                         .disabled(!canTransferDraft)
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                 } else {
                     Button("Dismiss") { self.queueActionError = nil }
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                 }
             }
-            .font(T3Typography.supporting)
+            .font(EngineTypography.supporting)
             .padding(.horizontal, 18)
         }
     }
@@ -1286,17 +1286,17 @@ public struct ThreadDetailView: View {
         if let refreshPresentation {
             HStack(spacing: 8) {
                 Label(refreshPresentation.title, systemImage: refreshPresentation.systemImage)
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 Spacer(minLength: 4)
                 if refreshPresentation.canRetry {
                     Button(action: reloadThread) {
                         Label("Retry", systemImage: "arrow.clockwise")
-                            .font(T3Typography.control)
+                            .font(EngineTypography.control)
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(T3Colors.accent)
-                    .frame(minHeight: T3Metrics.minimumTapTarget)
+                    .foregroundStyle(EngineColors.accent)
+                    .frame(minHeight: EngineMetrics.minimumTapTarget)
                     .accessibilityIdentifier("thread-refresh-retry")
                 }
             }
@@ -1320,13 +1320,13 @@ public struct ThreadDetailView: View {
 
     private var headerStatusColor: Color {
         switch currentThread.homeStatus {
-        case .working: T3Colors.statusRunning
-        case .monitoring: T3Colors.statusRunning
-        case .approval: T3Colors.warning
-        case .input: T3Colors.statusInput
-        case .failed: T3Colors.danger
-        case .done: T3Colors.success
-        case .ready: T3Colors.textTertiary
+        case .working: EngineColors.statusRunning
+        case .monitoring: EngineColors.statusRunning
+        case .approval: EngineColors.warning
+        case .input: EngineColors.statusInput
+        case .failed: EngineColors.danger
+        case .done: EngineColors.success
+        case .ready: EngineColors.textTertiary
         }
     }
 
@@ -1416,8 +1416,8 @@ public struct ThreadDetailView: View {
                         .padding(.horizontal, 18)
                 }
                 if let recoveryError {
-                    Text(recoveryError).font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.danger).padding(.horizontal, 18)
+                    Text(recoveryError).font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.danger).padding(.horizontal, 18)
                 }
                 if let edit = currentQueuedEdit {
                     FeatureQueuedRunEditBanner(edit: Binding(
@@ -1432,7 +1432,7 @@ public struct ThreadDetailView: View {
                     if let execution = detail.execution, !edit.isStillQueued(in: execution) {
                         Button("Recover queued edit", action: recoverStartedQueueEdit)
                             .disabled(isTransferringDraft || isUpdatingQueue)
-                            .frame(minHeight: T3Metrics.minimumTapTarget)
+                            .frame(minHeight: EngineMetrics.minimumTapTarget)
                     }
                 }
                 if let report = usageLimitsReport {
@@ -1442,22 +1442,22 @@ public struct ThreadDetailView: View {
                 }
                 if isRewinding {
                     Text("Rewinding conversation")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textPrimary)
                         .padding(.vertical, 8)
                         .accessibilityIdentifier("conversation-rewind-status")
                 }
                 if let error = model.rewindErrors[thread.id] {
                     Text(error)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.danger)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.danger)
                         .padding(.horizontal, 18)
                         .padding(.vertical, 8)
                 }
                 if model.pendingRewindRecoveryIDs.contains(thread.id), !isRewinding {
                     VStack(spacing: 4) {
                         Text("A prompt is saved from an unconfirmed rewind. Reload the thread to check its history.")
-                            .font(T3Typography.supporting)
+                            .font(EngineTypography.supporting)
                         Button("Recover saved prompt", action: recoverSavedRewind)
                             .disabled(!canTransferDraft)
                     }
@@ -1468,8 +1468,8 @@ public struct ThreadDetailView: View {
                     FeatureThreadOpenParentButton(workflows: detail.workflows ?? .unavailable,
                         onOpenThread: openRelatedThread)
                     Text("Read-only conversation")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 18)
                 } else {
@@ -1549,9 +1549,9 @@ public struct ThreadDetailView: View {
                     .disabled(isRewinding || isTransferringDraft || isUpdatingQueue)
                 }
             }
-            .frame(maxWidth: T3Metrics.readingWidth + 24)
+            .frame(maxWidth: EngineMetrics.readingWidth + 24)
             .frame(maxWidth: .infinity)
-            .background(T3Colors.background)
+            .background(EngineColors.background)
         }
         .onGeometryChange(for: CGFloat.self) { geometry in
             (geometry.size.height / 40).rounded(.down) * 40
@@ -1649,7 +1649,7 @@ public struct ThreadDetailView: View {
     }
 
     private func handleArtifactTemplateURL(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "t3code",
+        guard url.scheme?.lowercased() == "cmux-engine",
               url.host?.lowercased() == "codex-artifact-template",
               url.path == "/use",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -2099,7 +2099,7 @@ public struct ThreadDetailView: View {
         ForEach(model.submissionRecoveryDrafts.filter { $0.threadID == thread.id && !$0.isNewTask }) { recovery in
             VStack(alignment: .leading, spacing: 4) {
                 Text(recovery.reason ?? "This message could not be sent.")
-                    .font(T3Typography.supporting).foregroundStyle(T3Colors.danger)
+                    .font(EngineTypography.supporting).foregroundStyle(EngineColors.danger)
                 HStack(spacing: 20) {
                     Button("Edit message") {
                         transferSubmissionDraft { saved in
@@ -2111,7 +2111,7 @@ public struct ThreadDetailView: View {
                     }
                 }
                 .disabled(!canTransferDraft || model.recoveringSubmissionIDs.contains(recovery.id))
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 18)
@@ -2526,7 +2526,7 @@ public struct ThreadDetailView: View {
                     return .handled
                 }
             }
-            if url.scheme?.lowercased() == "t3code" { return .discarded }
+            if url.scheme?.lowercased() == "cmux-engine" { return .discarded }
             parent(url)
             return .handled
         }
@@ -2693,11 +2693,11 @@ private struct FeatureThreadOpeningView: View {
             ProgressView()
                 .controlSize(.regular)
             Text("Loading thread…")
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("thread-opening-state")
     }
@@ -2935,8 +2935,8 @@ private struct FeatureTranscriptOpenURL: ViewModifier {
 /// A recycled transcript surface. SwiftUI still owns each message's rendering,
 /// while UIKit keeps offscreen messages out of the active view hierarchy.
 private struct FeatureTranscriptCollectionView: UIViewRepresentable {
-    private static let workingIndicatorID = "__t3-working-indicator__"
-    private static let loadEarlierID = "__t3-load-earlier__"
+    private static let workingIndicatorID = "__engine-working-indicator__"
+    private static let loadEarlierID = "__engine-load-earlier__"
 
     private enum Section: Hashable {
         case transcript
@@ -2982,7 +2982,7 @@ private struct FeatureTranscriptCollectionView: UIViewRepresentable {
             frame: .zero,
             collectionViewLayout: Self.makeLayout()
         )
-        collectionView.backgroundColor = T3Colors.uiBackground
+        collectionView.backgroundColor = EngineColors.uiBackground
         collectionView.alwaysBounceVertical = true
         collectionView.keyboardDismissMode = .interactive
         collectionView.delaysContentTouches = false
@@ -3055,7 +3055,7 @@ private struct FeatureTranscriptCollectionView: UIViewRepresentable {
     private static func makeLayout() -> UICollectionViewLayout {
         UICollectionViewCompositionalLayout { _, environment in
             let width = environment.container.effectiveContentSize.width
-            let sideInset = max(18, (width - T3Metrics.readingWidth) / 2)
+            let sideInset = max(18, (width - EngineMetrics.readingWidth) / 2)
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1),
                 heightDimension: .estimated(BottomAnchoredTranscriptCollectionView.estimatedRowHeight)
@@ -3137,7 +3137,7 @@ private struct FeatureTranscriptCollectionView: UIViewRepresentable {
                   !message.text.isEmpty,
                   messageID != selectingMessageID,
                   !TranscriptDebug.forcesSelectableText,
-                  !message.text.contains("t3-context://"),
+                  !message.text.contains("cmux-engine-context://"),
                   let document = MarkdownRenderCache.shared.documentImmediately(for: MarkdownContentRevision(message.text))
             else { return nil }
             let segments = MarkdownTextRun.segments(document.blocks, spacing: 12)
@@ -3338,7 +3338,7 @@ private struct FeatureTranscriptCollectionView: UIViewRepresentable {
                             \.featureThreadPresentationDismissal,
                             self?.currentPresentationDismissal ?? FeatureThreadPresentationDismissal()
                         )
-                        .environment(\.t3CodeSizeSteps, self?.currentCodeSizeSteps ?? 0)
+                        .environment(\.cmuxEngineSizeSteps, self?.currentCodeSizeSteps ?? 0)
                         .environment(
                             \.markdownTextSelectable,
                             self?.selectingMessageID == messageID || TranscriptDebug.forcesSelectableText
@@ -3848,14 +3848,14 @@ private struct FeatureLoadEarlierTurnsButton: View {
             HStack(spacing: 7) {
                 if isLoading {
                     Image(systemName: "ellipsis")
-                        .font(T3Typography.supporting.weight(.semibold))
+                        .font(EngineTypography.supporting.weight(.semibold))
                 }
                 Text(isLoading ? "Loading earlier turns…" : "Load earlier turns")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
         }
         .buttonStyle(.plain)
         .disabled(isLoading)
@@ -3893,17 +3893,17 @@ private struct FeatureThreadWorkingIndicator: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: isCompacting ? "arrow.down.right.and.arrow.up.left" : "circle.dotted")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(T3Colors.statusRunning)
+                .foregroundStyle(EngineColors.statusRunning)
                 .frame(width: 22, height: 22)
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(T3Typography.supportingStrong)
-                    .foregroundStyle(T3Colors.statusRunning)
+                    .font(EngineTypography.supportingStrong)
+                    .foregroundStyle(EngineColors.statusRunning)
                 if let detail {
                     Text(detail)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textTertiary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textTertiary)
                 }
             }
         }
@@ -4250,8 +4250,8 @@ final class BottomAnchoredTranscriptCollectionView: UICollectionView {
         var configuration = UIButton.Configuration.filled()
         configuration.image = UIImage(systemName: "arrow.down")
         configuration.preferredSymbolConfigurationForImage = .init(pointSize: 17, weight: .semibold)
-        configuration.baseForegroundColor = T3Colors.uiTextPrimary
-        configuration.baseBackgroundColor = T3Colors.uiSurfaceRaised
+        configuration.baseForegroundColor = EngineColors.uiTextPrimary
+        configuration.baseBackgroundColor = EngineColors.uiSurfaceRaised
         configuration.cornerStyle = .capsule
         bottomButton.configuration = configuration
         bottomButton.accessibilityLabel = "Scroll to bottom"
@@ -4494,7 +4494,7 @@ final class BottomAnchoredTranscriptCollectionView: UICollectionView {
             // anchoring "Load earlier" would show the loaded turns instead of
             // keeping the reader's message in place.
             guard let indexPath = indexPath(for: cell),
-                  readerItemID?(indexPath)?.hasPrefix("__t3-") != true else { continue }
+                  readerItemID?(indexPath)?.hasPrefix("__engine-") != true else { continue }
             if first.map({ indexPath < $0.0 }) ?? true { first = (indexPath, cell.frame) }
         }
         guard let (indexPath, frame) = first else { return nil }
@@ -4593,7 +4593,7 @@ private struct FeatureRemoteAttachmentThumbnail: View {
     private func placeholder(systemImage: String) -> some View {
         Image(systemName: systemImage)
             .font(.system(size: 22, weight: .medium))
-            .foregroundStyle(T3Colors.textSecondary)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -4642,7 +4642,7 @@ private struct FeatureLocalAttachmentThumbnail: View {
     private func placeholder(systemImage: String) -> some View {
         Image(systemName: systemImage)
             .font(.system(size: 22, weight: .medium))
-            .foregroundStyle(T3Colors.textSecondary)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -4734,7 +4734,7 @@ struct FeatureMessageView: View {
     /// alerts) is SwiftUI graph work on every cell configuration while
     /// scrolling, so only messages that can contain context links carry it.
     var body: some View {
-        if message.context != nil || message.text.contains("t3-context://") {
+        if message.context != nil || message.text.contains("cmux-engine-context://") {
             messageBody.modifier(FeatureMessageContextLinks(message: message, attachmentContext: attachmentContext))
         } else {
             messageBody
@@ -4742,9 +4742,9 @@ struct FeatureMessageView: View {
     }
 
     private var renderedText: String {
-        // Images use the existing attachment preview. Do not ask Markdown to fetch t3-context URLs.
+        // Images use the existing attachment preview. Do not ask Markdown to fetch cmux-engine-context URLs.
         ComposerContextReferences.replace(message.text) {
-            "[\($0.label)](t3-context://v1/\($0.kind)/\($0.contextId))"
+            "[\($0.label)](cmux-engine-context://v1/\($0.kind)/\($0.contextId))"
         }
     }
 
@@ -4773,7 +4773,7 @@ struct FeatureMessageView: View {
                     FeatureMessageAttachmentsView(attachments: message.attachments, context: attachmentContext)
                     if message.workflowScript == true {
                         DisclosureGroup("Workflow script", isExpanded: $showsWorkflowScript) {
-                            Text(message.text).font(T3Typography.tool).textSelection(.enabled)
+                            Text(message.text).font(EngineTypography.tool).textSelection(.enabled)
                         }
                     } else if !message.text.isEmpty {
                         MarkdownMessageView(
@@ -4788,24 +4788,24 @@ struct FeatureMessageView: View {
                     }
                     if message.v2Timeline != nil {
                         Text(message.createdAt, format: .dateTime.hour().minute())
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textTertiary)
                     }
                     if message.state == .queued {
                         Label("Queued. Sends when connected.", systemImage: "clock")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.textTertiary)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.textTertiary)
                     } else if message.state == .failed {
                         Label("Not sent", systemImage: "exclamationmark.circle")
-                            .font(T3Typography.supporting)
-                            .foregroundStyle(T3Colors.danger)
+                            .font(EngineTypography.supporting)
+                            .foregroundStyle(EngineColors.danger)
                     }
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
-                .frame(maxWidth: T3Metrics.readingWidth * 0.88, alignment: .leading)
+                .frame(maxWidth: EngineMetrics.readingWidth * 0.88, alignment: .leading)
                 .background(
-                    T3Colors.subtleStrong,
+                    EngineColors.subtleStrong,
                     in: UnevenRoundedRectangle(
                         topLeadingRadius: 16,
                         bottomLeadingRadius: 16,
@@ -4838,8 +4838,8 @@ struct FeatureMessageView: View {
             if let source = message.v2Timeline, source.itemType == "assistant_message",
                message.state != .streaming, source.status == "completed" {
                 Text(NativeTimestampParser.parse(source.updatedAt) ?? message.createdAt, format: .dateTime.hour().minute())
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textTertiary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textTertiary)
             }
         case .tool:
             if let items = message.v2WorkItems, items.count == 1, let item = items.first,
@@ -4881,28 +4881,28 @@ struct FeatureMessageView: View {
         if message.toolName == "runtime.warning" {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "exclamationmark.triangle")
-                    .foregroundStyle(T3Colors.warning)
+                    .foregroundStyle(EngineColors.warning)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(message.text)
-                        .foregroundStyle(T3Colors.textPrimary)
+                        .foregroundStyle(EngineColors.textPrimary)
                         .textSelection(.enabled)
                     Text(message.createdAt, format: .dateTime.month(.abbreviated).day().hour().minute())
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
             }
-            .font(T3Typography.supporting)
+            .font(EngineTypography.supporting)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
         } else if message.toolName == "context-compaction" {
             Label(message.text, systemImage: "arrow.down.right.and.arrow.up.left")
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 4)
         } else {
             Text(message.text)
-                .font(T3Typography.supporting)
-                .foregroundStyle(T3Colors.textSecondary)
+                .font(EngineTypography.supporting)
+                .foregroundStyle(EngineColors.textSecondary)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
     }
@@ -4974,7 +4974,7 @@ private struct FeatureMessageContextLinks: ViewModifier {
                                         })
                             } else {
                                 Text(ComposerContextReferences.providerPayload(record))
-                                    .font(T3Typography.tool)
+                                    .font(EngineTypography.tool)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
@@ -4986,7 +4986,7 @@ private struct FeatureMessageContextLinks: ViewModifier {
                         }
                         .padding()
                     }
-                    .background(T3Colors.background)
+                    .background(EngineColors.background)
                     .navigationTitle(record.label)
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -4994,7 +4994,7 @@ private struct FeatureMessageContextLinks: ViewModifier {
                             Button("Close", systemImage: "xmark") { previewedContext = nil }.labelStyle(.iconOnly)
                         }
                     }
-                    .t3NavigationChrome()
+                    .engineNavigationChrome()
                 }
                 .preferredColorScheme(.dark)
             }
@@ -5030,16 +5030,16 @@ private struct FeatureWorkLogView: View {
                         if let activeWorkLabel = message.activeWorkLabel {
                             Text(activeWorkLabel)
                                 .lineLimit(1)
-                                .foregroundStyle(T3Colors.statusRunning)
+                                .foregroundStyle(EngineColors.statusRunning)
                         }
                     }
                     Spacer(minLength: 8)
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                         .font(.caption.weight(.semibold))
                 }
-                .font(T3Typography.tool.weight(.medium))
-                .foregroundStyle(T3Colors.textSecondary)
-                .frame(minHeight: T3Metrics.minimumTapTarget)
+                .font(EngineTypography.tool.weight(.medium))
+                .foregroundStyle(EngineColors.textSecondary)
+                .frame(minHeight: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -5048,12 +5048,12 @@ private struct FeatureWorkLogView: View {
 
             if isExpanded {
                 Text(message.text)
-                    .font(T3Typography.tool)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.tool)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .lineSpacing(3)
                     .textSelection(.enabled)
                     .padding(.top, 8)
-                    .t3CodeTextSize()
+                    .cmuxEngineTextSize()
                     .transition(.identity)
                 if FeatureWorkLogMedia.shouldRenderImages(
                     isExpanded: isExpanded,
@@ -5155,16 +5155,16 @@ private struct FeatureMessageAttachmentView: View {
             HStack(spacing: 9) {
                 Image(systemName: isImage ? "photo" : "doc")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(width: 30, height: 30)
-                    .background(T3Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 6))
+                    .background(EngineColors.surfaceRaised, in: RoundedRectangle(cornerRadius: 6))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(attachment.name)
-                        .font(T3Typography.control)
+                        .font(EngineTypography.control)
                         .lineLimit(1)
                     Text(showsStatus ? statusText : sizeText)
-                        .font(T3Typography.supporting.monospacedDigit())
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting.monospacedDigit())
+                        .foregroundStyle(EngineColors.textSecondary)
                         .lineLimit(1)
                 }
             }
@@ -5172,7 +5172,7 @@ private struct FeatureMessageAttachmentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(7)
         .overlay {
-            RoundedRectangle(cornerRadius: 8).stroke(T3Colors.border, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 8).stroke(EngineColors.border, lineWidth: 1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(isImage ? "Image attachment" : "File attachment")
@@ -5205,13 +5205,13 @@ private struct FeatureMessageAttachmentView: View {
             } else {
                 Image(systemName: failed ? "exclamationmark.triangle" : "photo")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .frame(height: 160)
         .frame(maxWidth: .infinity)
-        .background(T3Colors.surfaceRaised)
+        .background(EngineColors.surfaceRaised)
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
@@ -5275,7 +5275,7 @@ private struct FeatureAttachmentPreview: View {
                     Button("Close", systemImage: "xmark") { dismiss() }.labelStyle(.iconOnly)
                 }
             }
-            .t3NavigationChrome()
+            .engineNavigationChrome()
         }
         .preferredColorScheme(.dark)
     }

@@ -39,12 +39,12 @@ final class TranscriptTextMessageCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        timestampLabel.textColor = UIColor(T3Colors.textTertiary)
+        timestampLabel.textColor = UIColor(EngineColors.textTertiary)
         timestampLabel.adjustsFontForContentSizeCategory = false
         contentView.addSubview(timestampLabel)
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: "arrow.triangle.branch")
-        configuration.baseForegroundColor = T3Colors.uiTextPrimary
+        configuration.baseForegroundColor = EngineColors.uiTextPrimary
         configuration.contentInsets = .zero
         forkButton.configuration = configuration
         forkButton.addAction(UIAction { [weak self] _ in self?.content?.fork?.action() }, for: .primaryActionTriggered)
@@ -71,7 +71,7 @@ final class TranscriptTextMessageCell: UICollectionViewCell {
         for (canvas, run) in zip(canvases, content.runs) {
             canvas.attributedText = MarkdownTextRunRenderer.attributedText(
                 for: run,
-                textColor: T3Colors.uiTextPrimary,
+                textColor: EngineColors.uiTextPrimary,
                 dynamicTypeSize: content.dynamicTypeSize,
                 skills: content.skills,
                 traits: traitCollection
@@ -134,9 +134,9 @@ final class TranscriptTextMessageCell: UICollectionViewCell {
         }
         if !forkButton.isHidden {
             if apply {
-                forkButton.frame = CGRect(x: 0, y: y, width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                forkButton.frame = CGRect(x: 0, y: y, width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
             }
-            y += T3Metrics.minimumTapTarget
+            y += EngineMetrics.minimumTapTarget
         }
         return max(1, ceil(y))
     }

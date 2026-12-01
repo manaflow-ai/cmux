@@ -46,8 +46,8 @@ struct QRCodeScannerView: View {
 
                 if availability == .ready {
                     scannerFrame
-                    Text("Point your camera at the QR code shown by T3 Code.")
-                        .font(T3Typography.threadBody)
+                    Text("Point your camera at the QR code shown by cmux.")
+                        .font(EngineTypography.threadBody)
                         .foregroundStyle(.white.opacity(0.78))
                         .multilineTextAlignment(.center)
                         .padding(.top, 28)
@@ -104,7 +104,7 @@ struct QRCodeScannerView: View {
                 Text("Camera access is off")
                     .font(.title3.bold())
                 Text("Allow camera access in Settings to scan a pairing code.")
-                    .font(T3Typography.threadBody)
+                    .font(EngineTypography.threadBody)
                     .foregroundStyle(.white.opacity(0.78))
                     .multilineTextAlignment(.center)
                 Button("Open Settings") {
@@ -123,7 +123,7 @@ struct QRCodeScannerView: View {
                 Text("Camera unavailable")
                     .font(.title3.bold())
                 Text("Paste the connection link instead.")
-                    .font(T3Typography.threadBody)
+                    .font(EngineTypography.threadBody)
                     .foregroundStyle(.white.opacity(0.78))
             }
         }
@@ -206,7 +206,7 @@ private struct QRScannerCameraView: UIViewControllerRepresentable {
 @MainActor
 private final class QRScannerViewController: UIViewController {
     private let captureSession = AVCaptureSession()
-    private let sessionQueue = DispatchQueue(label: "codes.t3.swift-ios.qr-scanner")
+    private let sessionQueue = DispatchQueue(label: "dev.cmux.mobile.engine.qr-scanner")
     private var previewLayer: AVCaptureVideoPreviewLayer?
     private var metadataDelegate: AVCaptureMetadataOutputObjectsDelegate?
     private var availabilityChanged: (@MainActor (QRScannerAvailability) -> Void)?

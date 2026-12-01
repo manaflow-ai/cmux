@@ -34,19 +34,19 @@ struct FeatureThreadQueueView: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if !controlsAvailable {
                     Text("Queue controls unavailable")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .padding(.vertical, 8)
                 }
                 if let error {
                     Text(error)
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.danger)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.danger)
                         .padding(.vertical, 8)
                         .accessibilityIdentifier("thread-queue-error")
                 }
                 if isUpdating {
                     Text("Updating queue…")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .padding(.vertical, 8)
                 }
                 if execution.isQueueHeld {
@@ -55,14 +55,14 @@ struct FeatureThreadQueueView: View {
                         Spacer()
                         Button("Resume queue") { submit(.resume) }
                             .disabled(controlsDisabled || !execution.allows(.resume))
-                            .frame(minHeight: T3Metrics.minimumTapTarget)
+                            .frame(minHeight: EngineMetrics.minimumTapTarget)
                     }
-                    .font(T3Typography.control)
+                    .font(EngineTypography.control)
                     .accessibilityIdentifier("thread-queue-resume")
                 }
                 if execution.queuedEntries.isEmpty {
                     Text("No queued messages")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .padding(.vertical, 16)
                 }
                 ForEach(Array(execution.queuedEntries.enumerated()), id: \.element.id) { index, entry in
@@ -79,7 +79,7 @@ struct FeatureThreadQueueView: View {
         .buttonStyle(.plain)
         .navigationTitle("Queued")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .transaction {
             $0.animation = nil
             $0.disablesAnimations = true
@@ -89,12 +89,12 @@ struct FeatureThreadQueueView: View {
     private func queueRow(_ entry: FeatureThreadExecution.QueuedEntry, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Attachments" : AssistantCitationText.plainText(entry.text))
-                .font(T3Typography.threadBody)
+                .font(EngineTypography.threadBody)
                 .lineLimit(3)
                 .textSelection(.enabled)
             if !entry.attachments.isEmpty {
                 Label(entry.attachments.map(\.name).joined(separator: ", "), systemImage: "paperclip")
-                    .font(T3Typography.supporting)
+                    .font(EngineTypography.supporting)
                     .lineLimit(2)
             }
             HStack(spacing: 20) {
@@ -134,13 +134,13 @@ struct FeatureThreadQueueView: View {
                     }
                 } label: {
                     Image(systemName: "ellipsis")
-                        .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                        .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
                 }
                 .disabled(controlsDisabled || !execution.canManageQueue)
                 .accessibilityLabel("Actions for queued message \(index + 1)")
             }
-            .font(T3Typography.control)
-            .frame(minHeight: T3Metrics.minimumTapTarget)
+            .font(EngineTypography.control)
+            .frame(minHeight: EngineMetrics.minimumTapTarget)
         }
         .padding(.top, 12)
         .accessibilityIdentifier("thread-queue-entry-\(entry.id)")

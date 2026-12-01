@@ -108,8 +108,8 @@ struct FeatureImageAttachmentPicker: View {
         } label: {
             Image(systemName: preparationState.isPreparing ? "hourglass" : "paperclip")
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(T3Colors.textSecondary)
-                .frame(width: T3Metrics.minimumTapTarget, height: T3Metrics.minimumTapTarget)
+                .foregroundStyle(EngineColors.textSecondary)
+                .frame(width: EngineMetrics.minimumTapTarget, height: EngineMetrics.minimumTapTarget)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -532,7 +532,7 @@ private struct FeatureAttachmentThumbnail: View {
                         .scaledToFill()
                 } else if attachment.mimeType.hasPrefix("image/") {
                     Image(systemName: "photo")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 } else {
                     VStack(spacing: 3) {
                         Image(systemName: "doc")
@@ -545,11 +545,11 @@ private struct FeatureAttachmentThumbnail: View {
                         ))
                         .font(.caption2)
                     }
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                 }
             }
             .frame(width: 58, height: 58)
-            .background(T3Colors.surface)
+            .background(EngineColors.surface)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
             Button(action: onRemove) {
@@ -559,8 +559,8 @@ private struct FeatureAttachmentThumbnail: View {
                     .frame(width: 22, height: 22)
                     .background(.black.opacity(0.78), in: Circle())
                     .frame(
-                        width: T3Metrics.minimumTapTarget,
-                        height: T3Metrics.minimumTapTarget
+                        width: EngineMetrics.minimumTapTarget,
+                        height: EngineMetrics.minimumTapTarget
                     )
                     .contentShape(Rectangle())
             }

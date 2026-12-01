@@ -91,7 +91,7 @@ public struct FeatureSourceControlView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("Source Control")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -181,17 +181,17 @@ public struct FeatureSourceControlView: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 6) {
                 Label(failure.title, systemImage: "exclamationmark.triangle.fill")
-                    .font(T3Typography.supportingStrong)
-                    .foregroundStyle(T3Colors.danger)
+                    .font(EngineTypography.supportingStrong)
+                    .foregroundStyle(EngineColors.danger)
                 ScrollView {
                     Text(failure.message)
-                        .font(T3Typography.tool)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.tool)
+                        .foregroundStyle(EngineColors.textSecondary)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxHeight: T3Metrics.maximumToolFailureMessageHeight)
+                .frame(maxHeight: EngineMetrics.maximumToolFailureMessageHeight)
             }
             .accessibilityElement(children: .combine)
             .accessibilityLabel(failure.accessibilityLabel)
@@ -204,8 +204,8 @@ public struct FeatureSourceControlView: View {
                     Task { await run(operation) }
                 } label: {
                     Label("Retry", systemImage: "arrow.clockwise")
-                        .font(T3Typography.control)
-                        .frame(minHeight: T3Metrics.minimumTapTarget)
+                        .font(EngineTypography.control)
+                        .frame(minHeight: EngineMetrics.minimumTapTarget)
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(failure.isRetrying || runState.isBusy
@@ -216,17 +216,17 @@ public struct FeatureSourceControlView: View {
                 if failure.isRetrying {
                     ProgressView()
                     Text("Retrying…")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(T3Colors.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
+        .background(EngineColors.surfaceRaised, in: RoundedRectangle(cornerRadius: 12))
         .overlay {
             RoundedRectangle(cornerRadius: 12)
-                .stroke(T3Colors.danger.opacity(0.4), lineWidth: 1)
+                .stroke(EngineColors.danger.opacity(0.4), lineWidth: 1)
         }
         .padding(.horizontal, 16)
         .padding(.top, 12)
@@ -239,7 +239,7 @@ public struct FeatureSourceControlView: View {
             if let errorMessage {
                 Section {
                     Label(errorMessage, systemImage: "exclamationmark.triangle")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                         .foregroundStyle(.orange)
                 }
             }
@@ -256,8 +256,8 @@ public struct FeatureSourceControlView: View {
                         Spacer()
                         Label("\(status.behindCount) behind", systemImage: "arrow.down")
                     }
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 } else {
                     // Only claim to be checking while something actually is.
                     Label(
@@ -266,8 +266,8 @@ public struct FeatureSourceControlView: View {
                             ? "arrow.triangle.2.circlepath"
                             : "exclamationmark.triangle"
                     )
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 }
                 if let pullRequest = status.pullRequest {
                     if let url = pullRequest.url {
@@ -290,7 +290,7 @@ public struct FeatureSourceControlView: View {
 
                 if status.availableActions.isEmpty {
                     Text(status.isBusy ? "Source control operation in progress" : "No actions available")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
                 ForEach(status.availableActions, id: \.self) { action in
                     Button {
@@ -303,14 +303,14 @@ public struct FeatureSourceControlView: View {
                 }
                 if !canWrite {
                     Text("This connection has read-only source control.")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
             }
 
             Section("\(status.files.count) changed \(status.files.count == 1 ? "file" : "files")") {
                 if status.files.isEmpty {
                     Label("Working tree clean", systemImage: "checkmark.circle")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
                 ForEach(status.files) { file in
                     HStack(spacing: 10) {
@@ -319,12 +319,12 @@ public struct FeatureSourceControlView: View {
                             .foregroundStyle(file.state.color)
                             .frame(width: 18)
                         Text(file.path)
-                            .font(T3Typography.threadBody)
+                            .font(EngineTypography.threadBody)
                             .lineLimit(1)
                         Spacer()
                         if file.isStaged {
                             Text("STAGED")
-                                .font(T3Typography.eyebrow)
+                                .font(EngineTypography.eyebrow)
                                 .foregroundStyle(.green)
                         }
                     }

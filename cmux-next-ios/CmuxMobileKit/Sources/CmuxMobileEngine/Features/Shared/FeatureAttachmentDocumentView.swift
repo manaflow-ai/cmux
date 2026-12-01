@@ -65,7 +65,7 @@ struct FeatureAttachmentDocumentView: View {
                             .environment(\.openURL, OpenURLAction { url in
                                 FeatureAttachmentLinkPolicy.allowsExternal(url) ? .systemAction : .discarded
                             })
-                            .frame(maxWidth: T3Metrics.readingWidth, alignment: .leading)
+                            .frame(maxWidth: EngineMetrics.readingWidth, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(16)
                     }
@@ -74,11 +74,11 @@ struct FeatureAttachmentDocumentView: View {
                 }
             } else {
                 Text("Loading file…")
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .foregroundStyle(EngineColors.textSecondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -141,8 +141,8 @@ struct FeatureAttachmentDocumentView: View {
 
     private func notice(_ text: String) -> some View {
         Text(text)
-            .font(T3Typography.supporting)
-            .foregroundStyle(T3Colors.textSecondary)
+            .font(EngineTypography.supporting)
+            .foregroundStyle(EngineColors.textSecondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
     }
@@ -154,14 +154,14 @@ struct FeatureAttachmentDocumentView: View {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(table.rows[rowIndex].indices, id: \.self) { columnIndex in
                             Text(verbatim: table.rows[rowIndex][columnIndex])
-                                .font(rowIndex == 0 ? T3Typography.supportingStrong : T3Typography.supporting)
+                                .font(rowIndex == 0 ? EngineTypography.supportingStrong : EngineTypography.supporting)
                                 .frame(width: 168, alignment: .leading)
                                 .padding(12)
                                 .frame(maxHeight: .infinity, alignment: .topLeading)
-                                .overlay { Rectangle().stroke(T3Colors.border, lineWidth: 0.5) }
+                                .overlay { Rectangle().stroke(EngineColors.border, lineWidth: 0.5) }
                         }
                     }
-                    .background(rowIndex == 0 ? T3Colors.surfaceRaised : Color.clear)
+                    .background(rowIndex == 0 ? EngineColors.surfaceRaised : Color.clear)
                 }
             }
             .textSelection(.enabled)
@@ -181,7 +181,7 @@ private struct FeatureAttachmentSourceView: View {
                     ForEach(lines) { line in
                         HStack(alignment: .top, spacing: 10) {
                             Text("\(line.number)")
-                                .foregroundStyle(T3Colors.textTertiary)
+                                .foregroundStyle(EngineColors.textTertiary)
                                 .frame(width: 44, alignment: .trailing)
                                 .accessibilityHidden(true)
                             highlighted(line)
@@ -195,8 +195,8 @@ private struct FeatureAttachmentSourceView: View {
                 .frame(minWidth: max(0, geometry.size.width - 14), alignment: .leading)
                 .padding(.vertical, 10)
                 .padding(.trailing, 14)
-                .font(T3Typography.code)
-                .t3CodeTextSize()
+                .font(EngineTypography.code)
+                .cmuxEngineTextSize()
                 .textSelection(.enabled)
             }
         }
@@ -206,12 +206,12 @@ private struct FeatureAttachmentSourceView: View {
     private func highlighted(_ line: FeatureSourceLine) -> Text {
         line.spans.reduce(Text(line.spans.isEmpty ? " " : "")) { text, span in
             let color: Color = switch span.kind {
-            case .plain: T3Colors.textPrimary
-            case .comment: T3Colors.textTertiary
-            case .keyword: T3Colors.syntaxKeyword
-            case .literal: T3Colors.syntaxLiteral
-            case .number: T3Colors.syntaxNumber
-            case .property: T3Colors.syntaxProperty
+            case .plain: EngineColors.textPrimary
+            case .comment: EngineColors.textTertiary
+            case .keyword: EngineColors.syntaxKeyword
+            case .literal: EngineColors.syntaxLiteral
+            case .number: EngineColors.syntaxNumber
+            case .property: EngineColors.syntaxProperty
             }
             return text + Text(verbatim: span.text).foregroundColor(color)
         }
@@ -243,7 +243,7 @@ struct FeatureBrowserPreviewView: View {
             } else if let resolvedURL {
                 FeatureHTMLPreviewView(url: resolvedURL) { errorMessage = $0 }
             } else {
-                Text("Loading preview…").foregroundStyle(T3Colors.textSecondary)
+                Text("Loading preview…").foregroundStyle(EngineColors.textSecondary)
             }
         }
         .task(id: revision) {

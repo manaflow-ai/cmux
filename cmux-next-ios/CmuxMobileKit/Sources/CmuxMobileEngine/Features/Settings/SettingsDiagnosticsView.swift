@@ -9,15 +9,15 @@ struct SettingsDiagnosticsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 Text("Crash and slow-launch reports from iOS. Reports can arrive on a later launch. An empty list does not mean the app never crashed.")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
 
                 if let error = diagnostics.storageError {
-                    Text(error).foregroundStyle(T3Colors.danger)
+                    Text(error).foregroundStyle(EngineColors.danger)
                 }
                 if diagnostics.reports.isEmpty {
                     Text("No reports received.")
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .foregroundStyle(EngineColors.textSecondary)
                 }
                 ForEach(diagnostics.reports) { report in
                     NavigationLink {
@@ -25,16 +25,16 @@ struct SettingsDiagnosticsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(report.title)
-                                .font(T3Typography.threadBody)
+                                .font(EngineTypography.threadBody)
                             Text(report.periodEnd.formatted(date: .abbreviated, time: .shortened))
-                                .font(T3Typography.supporting)
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .font(EngineTypography.supporting)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    Divider().overlay(T3Colors.separator)
+                    Divider().overlay(EngineColors.separator)
                 }
                 if !diagnostics.reports.isEmpty || diagnostics.storageError != nil {
                     Button("Clear saved reports", role: .destructive) {
@@ -44,11 +44,11 @@ struct SettingsDiagnosticsView: View {
             }
             .padding(20)
         }
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
         .navigationTitle("Diagnostics")
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
         .confirmationDialog("Clear saved reports?", isPresented: $confirmingClear) {
             Button("Clear reports", role: .destructive) { diagnostics.clear() }
         } message: {
@@ -65,12 +65,12 @@ private struct DiagnosticReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Reporting period: \(report.periodStart.formatted()) to \(report.periodEnd.formatted())")
-                    .font(T3Typography.supporting)
-                    .foregroundStyle(T3Colors.textSecondary)
+                    .font(EngineTypography.supporting)
+                    .foregroundStyle(EngineColors.textSecondary)
                 if let json = report.json {
                     Text("Review before sharing. Reports can include app exception details.")
-                        .font(T3Typography.supporting)
-                        .foregroundStyle(T3Colors.textSecondary)
+                        .font(EngineTypography.supporting)
+                        .foregroundStyle(EngineColors.textSecondary)
                     HStack(spacing: 24) {
                         Button {
                             UIPasteboard.general.string = json
@@ -83,21 +83,21 @@ private struct DiagnosticReportView: View {
                         }
                     }
                     Text(verbatim: json)
-                        .font(T3Typography.code)
+                        .font(EngineTypography.code)
                         .textSelection(.enabled)
                 } else {
                     Text("This report exceeded the 256 KB limit. Only its reporting period was saved.")
-                        .font(T3Typography.supporting)
+                        .font(EngineTypography.supporting)
                 }
             }
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .foregroundStyle(T3Colors.textPrimary)
-        .background(T3Colors.background)
+        .foregroundStyle(EngineColors.textPrimary)
+        .background(EngineColors.background)
         .navigationTitle(report.title)
         .navigationBarTitleDisplayMode(.inline)
-        .t3NavigationChrome()
+        .engineNavigationChrome()
     }
 }
 

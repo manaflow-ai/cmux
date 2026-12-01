@@ -47,7 +47,7 @@ public enum ComposerContextClipboardError: LocalizedError, Equatable {
 
 /// Matches the web/native clipboard contract. Binary data and resolved asset URLs stay out of this payload.
 public enum ComposerContextClipboard {
-    public static let mimeType = "web application/x-t3-context-fragment+json"
+    public static let mimeType = "web application/x-cmux-context-fragment+json"
     public static let maximumCharacters = 16_000_000
     public static let maximumRecords = 200
 
@@ -58,7 +58,7 @@ public enum ComposerContextClipboard {
 
     public static func encode(_ fragment: ComposerContextClipboardFragment) throws -> String {
         try validate(fragment)
-        let data = try JSONEncoder.t3.encode(fragment)
+        let data = try JSONEncoder.engine.encode(fragment)
         let text = String(decoding: data, as: UTF8.self)
         guard text.utf16.count <= maximumCharacters else { throw ComposerContextClipboardError.tooLarge }
         return text
@@ -69,7 +69,7 @@ public enum ComposerContextClipboard {
         let fragment: ComposerContextClipboardFragment
         do {
             // Decode every record. An invalid record must not turn into a broken pasted link.
-            fragment = try JSONDecoder.t3.decode(ComposerContextClipboardFragment.self, from: Data(text.utf8))
+            fragment = try JSONDecoder.engine.decode(ComposerContextClipboardFragment.self, from: Data(text.utf8))
         } catch {
             throw ComposerContextClipboardError.invalidFragment
         }
@@ -85,7 +85,7 @@ public enum ComposerContextClipboard {
         guard fragment.records.count <= maximumRecords else { throw ComposerContextClipboardError.contextLimit }
         guard fragment.records.allSatisfy({ record in
             record.label.utf16.count <= 200
-                && ComposerContextReferences.parseHref("t3-context://v1/\(record.kind)/\(record.contextId)") != nil
+                && ComposerContextReferences.parseHref("cmux-engine-context://v1/\(record.kind)/\(record.contextId)") != nil
         }) else { throw ComposerContextClipboardError.invalidFragment }
     }
 
@@ -94,14 +94,14 @@ public enum ComposerContextClipboard {
         let encoded = fragment.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         let escaped = text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        return "<pre data-t3-context-fragment=\"\(encoded)\">\(escaped)</pre>"
+        return "<pre data-cmux-engine-context-fragment=\"\(encoded)\">\(escaped)</pre>"
     }
 
     public static func decodeHTML(_ html: String) throws -> ComposerContextClipboardFragment? {
         guard html.utf16.count <= maximumCharacters * 9 + 4_096 else {
             throw ComposerContextClipboardError.tooLarge
         }
-        let expression = try NSRegularExpression(pattern: #"data-t3-context-fragment=["']([^"']+)["']"#)
+        let expression = try NSRegularExpression(pattern: #"data-cmux-engine-context-fragment=["']([^"']+)["']"#)
         guard let match = expression.firstMatch(in: html, range: NSRange(location: 0, length: html.utf16.count)) else {
             return nil
         }
@@ -137,8 +137,8 @@ public enum ComposerContextClipboard {
         let text = ComposerContextReferences.replace(selected.text) { reference in
             let original = (selected.text as NSString).substring(with: reference.range)
             return original.replacingOccurrences(
-                of: "t3-context://v1/\(reference.kind)/\(reference.contextId)",
-                with: "t3-context://v1/\(reference.kind)/\(ids[reference.contextId]!)"
+                of: "cmux-engine-context://v1/\(reference.kind)/\(reference.contextId)",
+                with: "cmux-engine-context://v1/\(reference.kind)/\(ids[reference.contextId]!)"
             )
         }
         let records = selected.fragment.records.map { record in

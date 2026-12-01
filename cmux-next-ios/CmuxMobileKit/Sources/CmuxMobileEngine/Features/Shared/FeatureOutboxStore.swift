@@ -294,7 +294,7 @@ public actor FeatureOutboxStore {
                 in: .userDomainMask
             ).first!
             self.fileURL = root
-                .appendingPathComponent("T3CodeSwift", isDirectory: true)
+                .appendingPathComponent("CmuxEngineSwift", isDirectory: true)
                 .appendingPathComponent("outbox.json", isDirectory: false)
         }
     }
@@ -315,7 +315,7 @@ public actor FeatureOutboxStore {
             return empty
         }
         // Failed reads stay uncached. A later write must not replace unreadable input.
-        var document = try JSONDecoder.t3.decode(Document.self, from: Data(contentsOf: fileURL))
+        var document = try JSONDecoder.engine.decode(Document.self, from: Data(contentsOf: fileURL))
         document.submissions = document.submissions.map(resolveFiles).sorted {
             $0.identity.createdAt < $1.identity.createdAt
         }
@@ -399,7 +399,7 @@ public actor FeatureOutboxStore {
             at: fileURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        let data = try JSONEncoder.t3.encode(document)
+        let data = try JSONEncoder.engine.encode(document)
         try data.write(to: fileURL, options: .atomic)
         cached = document
     }

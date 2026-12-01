@@ -8,13 +8,13 @@ struct FeatureV2MessageAttribution: View {
     enum Attribution: String {
         case automation = "Sent by automation"
         case agent = "Sent by another agent"
-        case t3code = "Sent by T3 Code"
+        case engine = "Sent by cmux"
     }
 
     static func attribution(_ source: OrchestrationV2TimelineMetadata) -> Attribution? {
         if source.scheduledTaskID != nil { return .automation }
         guard source.createdBy == "agent" else { return nil }
-        return source.creationSource == "server" ? .t3code : .agent
+        return source.creationSource == "server" ? .engine : .agent
     }
 
     static func hasContent(_ source: OrchestrationV2TimelineMetadata) -> Bool {
@@ -36,8 +36,8 @@ struct FeatureV2MessageAttribution: View {
                     .accessibilityLabel(intentAccessibilityLabel ?? intentLabel)
             }
         }
-        .font(T3Typography.supporting)
-        .foregroundStyle(T3Colors.textSecondary)
+        .font(EngineTypography.supporting)
+        .foregroundStyle(EngineColors.textSecondary)
     }
 
     private var intentAccessibilityLabel: String? {

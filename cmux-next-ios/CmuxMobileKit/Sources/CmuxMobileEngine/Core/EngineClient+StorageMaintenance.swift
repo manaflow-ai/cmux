@@ -100,7 +100,7 @@ public extension ServerSettingsSnapshot {
     }
 }
 
-extension T3Client {
+extension EngineClient {
     public func getDatabaseStorage() async -> AsyncThrowingStream<DatabaseStorageStatus?, Error> {
         await rpc.subscribe("server.getDatabaseStorage", payload: .object([:]), as: DatabaseStorageStatus?.self)
     }

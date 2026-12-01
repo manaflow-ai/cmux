@@ -20,7 +20,7 @@ struct GitHubSettingsView: View {
     var body: some View {
         Form {
             if let errorMessage {
-                Section { Text(errorMessage).foregroundStyle(T3Colors.danger) }
+                Section { Text(errorMessage).foregroundStyle(EngineColors.danger) }
             }
             if let settings {
                 ForEach(GitHubSettingsHosts.groups(settings: settings, auth: auth)) { host in
@@ -46,15 +46,15 @@ struct GitHubSettingsView: View {
                         if let pinned = host.settings.account,
                            !host.selectableAccounts.contains(pinned) {
                             Text("The selected login is unavailable. The server may use the active CLI login.")
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                         ForEach(Array(host.brokenAccounts.enumerated()), id: \.offset) { _, account in
                             Text("\(account.account): \(account.error ?? "Login failed")")
-                                .foregroundStyle(T3Colors.danger)
+                                .foregroundStyle(EngineColors.danger)
                         }
                         if let variable = host.environmentVariable {
                             Text("\(variable) overrides the CLI account. A saved token takes priority.")
-                                .foregroundStyle(T3Colors.textSecondary)
+                                .foregroundStyle(EngineColors.textSecondary)
                         }
                         if host.hasSavedToken {
                             LabeledContent("Token", value: "Saved on environment (hidden)")
@@ -74,7 +74,7 @@ struct GitHubSettingsView: View {
                         .disabled((tokenDrafts[host.host] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                     .disabled(busy || !canWrite)
-                    .listRowBackground(T3Colors.background)
+                    .listRowBackground(EngineColors.background)
                 }
                 Section {
                     TextField("github.example.com", text: $newHost)
@@ -91,17 +91,17 @@ struct GitHubSettingsView: View {
                     Text("Tokens are stored on this environment and work without the GitHub CLI. Disabled hosts do not use any credential.")
                 }
                 .disabled(busy || !canWrite)
-                .listRowBackground(T3Colors.background)
+                .listRowBackground(EngineColors.background)
                 if !canWrite {
                     Section { Text("This connection has read-only GitHub settings.") }
-                        .listRowBackground(T3Colors.background)
+                        .listRowBackground(EngineColors.background)
                 }
             } else if busy {
                 Text("Loading GitHub settings…")
             }
         }
         .scrollContentBackground(.hidden)
-        .background(T3Colors.background)
+        .background(EngineColors.background)
         .navigationTitle("GitHub")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

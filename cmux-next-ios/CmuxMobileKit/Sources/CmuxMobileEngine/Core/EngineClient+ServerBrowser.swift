@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-extension T3Client {
+extension EngineClient {
     // Preview RPCs are environment services, independent of orchestration V1/V2.
     func serverBrowserEvents() async throws -> (events: AsyncThrowingStream<ServerBrowserEvent, Error>, connectionID: UUID) {
         try await rpc.subscribeOnCurrentConnection("subscribePreviewEvents", payload: .object([:]), as: ServerBrowserEvent.self)

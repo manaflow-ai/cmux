@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 
-enum T3TextSizing {
+enum EngineTextSizing {
     private static let categories: [UIContentSizeCategory] = [
         .extraSmall,
         .small,
@@ -28,7 +28,7 @@ enum T3TextSizing {
 }
 
 extension DynamicTypeSize {
-    func t3Shifted(by steps: Int) -> DynamicTypeSize {
+    func engineShifted(by steps: Int) -> DynamicTypeSize {
         guard steps != 0 else { return self }
         let sizes = DynamicTypeSize.allCases
         guard let index = sizes.firstIndex(of: self) else { return self }
@@ -36,34 +36,34 @@ extension DynamicTypeSize {
     }
 }
 
-private struct T3CodeSizeStepsKey: EnvironmentKey {
+private struct CmuxEngineSizeStepsKey: EnvironmentKey {
     static let defaultValue = 0
 }
 
 extension EnvironmentValues {
-    var t3CodeSizeSteps: Int {
-        get { self[T3CodeSizeStepsKey.self] }
-        set { self[T3CodeSizeStepsKey.self] = newValue }
+    var cmuxEngineSizeSteps: Int {
+        get { self[CmuxEngineSizeStepsKey.self] }
+        set { self[CmuxEngineSizeStepsKey.self] = newValue }
     }
 }
 
 extension View {
-    func t3AppTextSize(steps: Int) -> some View {
-        modifier(T3AppTextSize(steps: steps))
+    func engineAppTextSize(steps: Int) -> some View {
+        modifier(EngineAppTextSize(steps: steps))
     }
 
-    func t3CodeSizing(steps: Int) -> some View {
-        environment(\.t3CodeSizeSteps, steps)
+    func cmuxEngineSizing(steps: Int) -> some View {
+        environment(\.cmuxEngineSizeSteps, steps)
     }
 
-    func t3CodeTextSize(_ isEnabled: Bool = true) -> some View {
-        modifier(T3CodeTextSize(isEnabled: isEnabled))
+    func cmuxEngineTextSize(_ isEnabled: Bool = true) -> some View {
+        modifier(CmuxEngineTextSize(isEnabled: isEnabled))
     }
 }
 
 /// Uses the window trait so the preference reaches sheets and UIKit-hosted cells.
 /// Removing the override at zero preserves the reader's system Dynamic Type setting.
-private struct T3AppTextSize: ViewModifier {
+private struct EngineAppTextSize: ViewModifier {
     let steps: Int
     @State private var systemCategory = UIApplication.shared.preferredContentSizeCategory
 
@@ -86,7 +86,7 @@ private struct T3AppTextSize: ViewModifier {
 
     @MainActor
     private func apply() {
-        let category = T3TextSizing.contentSizeCategory(system: systemCategory, steps: steps)
+        let category = EngineTextSizing.contentSizeCategory(system: systemCategory, steps: steps)
         let windows = UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows)
@@ -100,13 +100,13 @@ private struct T3AppTextSize: ViewModifier {
     }
 }
 
-private struct T3CodeTextSize: ViewModifier {
+private struct CmuxEngineTextSize: ViewModifier {
     @SwiftUI.Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @SwiftUI.Environment(\.t3CodeSizeSteps) private var codeSteps
+    @SwiftUI.Environment(\.cmuxEngineSizeSteps) private var codeSteps
     let isEnabled: Bool
 
     func body(content: Content) -> some View {
-        content.dynamicTypeSize(dynamicTypeSize.t3Shifted(by: isEnabled ? codeSteps : 0))
+        content.dynamicTypeSize(dynamicTypeSize.engineShifted(by: isEnabled ? codeSteps : 0))
     }
 }
 

@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-extension T3Client {
+extension EngineClient {
     /// Send to the origin after a routed detail read so its linked thread badges refresh.
     public func reportPullRequestState(_ reference: PullRequestRef, state: PullRequestState) async throws {
         try await rpc.request(

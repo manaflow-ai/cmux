@@ -52,9 +52,9 @@ struct FeatureComposerImageDrop: ViewModifier {
             .overlay {
                 if isTargeted {
                     shape
-                        .fill(T3Colors.accent.opacity(0.1))
+                        .fill(EngineColors.accent.opacity(0.1))
                         .overlay {
-                            shape.strokeBorder(T3Colors.accent, lineWidth: 2)
+                            shape.strokeBorder(EngineColors.accent, lineWidth: 2)
                         }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)

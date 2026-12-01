@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-extension T3Client {
+extension EngineClient {
     public func cloudLinkState() async throws -> EnvironmentCloudLinkState {
         try await api.cloudLinkState(for: environment)
     }

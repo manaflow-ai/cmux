@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 
-/// The app-owned adapter between the native feature layer and T3's WebSocket/Core runtime.
+/// The app-owned adapter between the native feature layer and cmux's WebSocket/Core runtime.
 /// Implementations are main-actor isolated so UI state never depends on locking.
 @MainActor
 public protocol FeatureClient: AnyObject {

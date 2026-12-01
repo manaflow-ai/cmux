@@ -560,7 +560,7 @@ public enum OrchestrationV2Presentation {
     private static func displayText(_ json: JSONValue?) -> String? {
         guard let json, json != .null else { return nil }
         if let text = json.stringValue { return text }
-        guard let data = try? JSONEncoder.t3Intermediate.encode(json) else { return nil }
+        guard let data = try? JSONEncoder.engineIntermediate.encode(json) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 }
