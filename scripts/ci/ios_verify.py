@@ -581,6 +581,57 @@ def signed_queue_bound(now: float | None = None, environ=os.environ) -> int | No
     return left if fixed is None else min(fixed, left)
 
 
+# A signed step waited its whole bound and was cancelled whenever the simulator queue ran longer than it: the
+# cancel drops its queue place, so the requeue's next run starts at the back again. 11-30 (1,000 runs, ~4.3 h): 30
+# runs held a mac-gateway runner ~62 min each (1,952 of 3,138 dispatched runner-min) and parked with nothing posted,
+# while the controller reported a 16,649 s simulator p90 queue wait. When that p90 is over SIGNED_P90_FACTOR times
+# the bound the step is not sent and the run parks at once (QUEUED_EXIT); an unread status sends it as before.
+# IOS_VERIFY_SIGNED_P90_PARK=1 (the auto workflow) turns it on; a hand run sends as it always did.
+SIGNED_P90_FACTOR = float(os.environ.get("IOS_VERIFY_SIGNED_P90_FACTOR") or 2)
+FLEET_CONTROLLER = "http://100.89.225.106:18765"
+
+
+def controller_url(environ=os.environ) -> str:
+    """The fleet controller: FLEET_CONTROLLER, CMUX_CI_CONTROLLER, the fleet client's client.json, else the fleet's."""
+    for name in ("FLEET_CONTROLLER", "CMUX_FLEET_CONTROLLER", "CMUX_CI_CONTROLLER"):
+        if (environ.get(name) or "").strip():
+            return environ[name].strip().rstrip("/")
+    try:
+        config = Path.home() / ".local/share/cmux-fleet-client/client.json"
+        found = str(json.loads(config.read_text()).get("controller") or "").strip()
+    except (OSError, ValueError, AttributeError):
+        found = ""
+    return (found or FLEET_CONTROLLER).rstrip("/")
+
+
+def simulator_p90(read=None, environ=os.environ) -> float | None:
+    """The controller's simulator-class p90 queue wait in seconds (/v1/status), or None when unread."""
+    url = f"{controller_url(environ)}/v1/status"
+    try:
+        if read is None:
+            import urllib.request
+            with urllib.request.urlopen(url, timeout=10) as response:
+                body = response.read()
+        else:
+            body = read(url)
+        value = float(json.loads(body)["step_queue_wait_p90_seconds"]["simulator"])
+    except Exception:
+        return None
+    return value if value >= 0 and value != float("inf") else None
+
+
+def signed_queue_futile(bound: int | None, p90: float | None) -> bool:
+    """True when the simulator queue's p90 wait is over SIGNED_P90_FACTOR times a signed step's queue bound."""
+    return bool(bound and bound > 0 and p90 is not None and p90 > SIGNED_P90_FACTOR * bound)
+
+
+def signed_key_fresh(step: dict, head: str, pr: int, strict: bool, attempt: str) -> bool:
+    """True when the controller holds no step under this signed key (a send would start at the back of the queue);
+    False when it does or the head's jobs are unread."""
+    jobs = head_jobs(head)
+    return jobs is not None and not keyed_job(jobs, step_key(step, head, pr, strict, attempt))
+
+
 def cancel_step(step_id: str, why: str) -> bool:
     """`cmux-ci cancel STEP_ID`; True when the controller took it."""
     try:
@@ -703,8 +754,14 @@ def dispatch_step(step: dict, head: str, pr: int, strict: bool, attempt: str = "
     if sign_in(step) and not detach:
         signed_wait = signed_queue_bound()
         tries = signed_attempt(step, head, pr, strict, attempt) if signed_wait is not None else attempt
-        if tries is None or (signed_wait is not None and signed_wait <= 0):
+        p90 = (simulator_p90() if os.environ.get("IOS_VERIFY_SIGNED_P90_PARK") == "1" and tries is not None
+               and signed_wait and signed_wait > 0 else None)
+        # A key the controller already holds (a verdict, a session the worker took) is read, never parked.
+        futile = signed_queue_futile(signed_wait, p90) and signed_key_fresh(step, head, pr, strict, tries)
+        if tries is None or futile or (signed_wait is not None and signed_wait <= 0):
             why = (f"its keys are spent ({RESUBMITS + 1} sent)" if tries is None else
+                   f"the simulator queue's p90 wait is {int(p90)} s, over {SIGNED_P90_FACTOR:g}x its {signed_wait} s "
+                   "bound" if futile else
                    f"the job's deadline leaves under the {SIGNED_RUN_S + SIGNED_BUILD_S} s it builds and runs")
             if tries is None:
                 return step_result(step, {}, "error", f"signed step not sent: {why}")
