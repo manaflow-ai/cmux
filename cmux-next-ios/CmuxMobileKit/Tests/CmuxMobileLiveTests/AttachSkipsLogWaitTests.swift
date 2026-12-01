@@ -5,7 +5,7 @@ import Testing
 
 /// An attach asks the Mac not to wait for its log load (`waitLogs: false`) only with
 /// `AcpmuxSessionSource.skipLogWaitKey` on; off, the params are what they were.
-@Suite struct AttachSkipsLogWaitTests {
+@MainActor @Suite struct AttachSkipsLogWaitTests {
     typealias Source = AcpmuxSessionSource
 
     @Test func offLeavesTheParamsAsTheyWere() {
