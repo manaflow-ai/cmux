@@ -2113,6 +2113,8 @@ jobs:
           python3 tests/test_ci_rust_workspaces_reads_past_post_merge.py
           python3 tests/test_ci_tui_clippy_pool_warm.py
           python3 tests/test_ci_tui_clippy_red_skips_ratchet.py
+          python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
+          python3 tests/test_ci_tui_spec_clippy_kill_rerun.py
           python3 tests/test_ci_tui_darwin_on_linux_fat_runner.py
           python3 tests/test_cmux_linux_archive.py
           python3 tests/test_cmux_machine_channel_roll_request.py
