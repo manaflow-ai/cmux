@@ -114,6 +114,12 @@ export type Subagent = {
   /// row of eleven empty name pills that flickered in and out over a running turn: "ENTIRE THING
   /// FUCKING BLANKED AND FUCKING SHIFTED".
   startUnseen?: true;
+  /// No record said when it started: a spawn replayed from history (a resumed Codex thread lists
+  /// its old agents, spawn and end a few ms apart, with no times) or one first met through a
+  /// record with neither `startedAt` nor `elapsedMs`. `startedAt` is then only when this fold first
+  /// read it, so its time is unknown and no line, card or panel shows one: never a "0s" for a
+  /// subagent that ran for minutes (cmux#65887). A later record that says its start clears it.
+  startUnknown?: true;
 };
 
 /// Why a subagent was stopped: the person stopped it (Stop on the turn, or on the subagent), or a

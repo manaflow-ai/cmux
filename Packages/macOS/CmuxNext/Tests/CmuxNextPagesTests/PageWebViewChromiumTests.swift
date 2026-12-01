@@ -85,6 +85,41 @@ struct PageWebViewChromiumTests {
         view.close()
     }
 
+    /// Health times a page only while its document can beat. A Chromium page under a clear ancestor (the reserved Cmd-N
+    /// workspace) is told it is hidden, so its document stops beating; health read it as shown and silent, called it
+    /// stuck, reloaded it and restarted its renderer, again and again at idle (cmux20-bench, 2026-11-25: two hidden
+    /// agent pages reloaded every 10 s, their boot ops and DevTools replies about 1 wakeup/s of the app's 3.4).
+    @Test func aChromiumPageToldItIsHiddenIsNotShownForHealth() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: window.contentLayoutRect)
+        window.contentView = container
+        container.addSubview(view)
+        window.orderFrontRegardless()
+        let feed = RecordingHealthFeed()
+        view.healthFeed = feed
+        view.setChromiumVisibility(true)
+        #expect(view.chromiumShows)
+        let shownBefore = feed.visibilityChanges
+        container.alphaValue = 0
+        view.setChromiumVisibility(true)
+        #expect(!view.chromiumShows)
+        #expect(!view.isShownForHealth, "Chromium was told the page is hidden: its document sends no beats")
+        #expect(feed.visibilityChanges > shownBefore, "health hears that the page's visibility changed")
+        container.alphaValue = 1
+        view.setChromiumVisibility(true)
+        #expect(view.chromiumShows)
+        window.orderOut(nil)
+        window.close()
+        view.close()
+    }
+
     /// A page out of sight (a New Tab spare or a kept closed chat in an off-screen parking) draws until it painted at
     /// its size there, then reports hidden, so Chromium stops drawing it and it can be frozen and released (CMUX-571,
     /// cmux#43767: 3 of 4 live pages reported visible 150 s after the last chat opened, the GPU process at 93
@@ -443,9 +478,34 @@ extension PageWebViewChromiumTests {
         let page = try #require(hosting.made.first)
         #expect(view.router.userGestureEvent?() == nil)
         let uptime = ProcessInfo.processInfo.systemUptime
-        page.onEvent?(.userInput(uptime))
+        page.onEvent?(.userInput(uptime, press: true))
         #expect(view.lastUserEventUptime == uptime)
         #expect(view.router.userGestureEvent?() == uptime)
+        view.close()
+    }
+
+    /// #66860: App health times a page's input and reloads a page that has not answered it with a
+    /// beat in 10 s; the page's own listener answers only key downs and pointer downs it receives.
+    /// A release, a drag or a key the host kept is still the person's gesture, but timed as input it
+    /// went unanswered on a resting page, and agent chats and Settings reloaded (blank for a moment)
+    /// while the person used them.
+    @Test func onlyAPressThePageReceivesIsTimedAsItsInput() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hosting = FakeChromiumHosting()
+        let view = try makeView(hosting)
+        view.chromiumClock = PageTestClock.never
+        await view.chromiumStart?.value
+        let page = try #require(hosting.made.first)
+        let feed = RecordingHealthFeed()
+        view.healthFeed = feed
+        let uptime = ProcessInfo.processInfo.systemUptime
+        page.onEvent?(.userInput(uptime, press: false))
+        #expect(view.lastUserEventUptime == uptime, "a release is still the person's gesture")
+        #expect(feed.inputs == 0, "a release reaches no listener of the page: health must not wait for its answer")
+        page.onEvent?(.userInput(uptime + 1, press: true))
+        #expect(feed.inputs == 1, "a press the page receives is timed")
+        page.onEvent?(.filesChosen([]))
+        #expect(feed.inputs == 1, "a file chooser's choice is no press")
         view.close()
     }
 
@@ -569,4 +629,22 @@ private final class OneResource: PageDynamicResourceSource {
         default: return nil
         }
     }
+}
+
+/// Counts the page view's health reports (the App's feed is AppHealthPageFeed).
+@MainActor
+private final class RecordingHealthFeed: PageHealthFeed {
+    private(set) var visibilityChanges = 0
+    func pageBeat(_ page: PageWebView, handled: UInt64, resting: Bool) {}
+    var takesRestBeats: Bool { true }
+    private(set) var inputs = 0
+    func pageInput(_ page: PageWebView) { inputs += 1 }
+    func pageVisibilityChanged(_ page: PageWebView) { visibilityChanges += 1 }
+    func pageNavigationStarted(_ page: PageWebView) {}
+    func pageLoaded(_ page: PageWebView) {}
+    func pageLoadFailed(_ page: PageWebView) {}
+    func pageCrashed(_ page: PageWebView) {}
+    func pageBusy(_ page: PageWebView) {}
+    func pageRenderer(_ page: PageWebView, unresponsive: Bool) {}
+    func pageClosed(_ page: PageWebView) {}
 }

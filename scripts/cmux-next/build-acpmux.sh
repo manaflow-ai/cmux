@@ -76,7 +76,20 @@ normalize_archs() {
 archs="$(normalize_archs)"
 arch_key="${archs// /-}"
 cache_root="${CMUX_NEXT_ACPMUX_CACHE:-$repo_root/cmux-tui/target/hosted/acpmux}"
-cache_dir="$cache_root/in-tree-$source_commit/$arch_key"
+# A build under CARGO_PROFILE_RELEASE_* overrides (tools/devbuild, a fast
+# reload-build) is not the shipped binary: its cache entry and Cargo target dir
+# name the overrides, so a nightly or release never picks up a DEV binary and
+# the two profiles never invalidate each other's incremental state. With no
+# override both paths are exactly what they were.
+profile_spec=""
+for profile_var in $(compgen -v CARGO_PROFILE_RELEASE_ | LC_ALL=C sort); do
+  profile_spec+="${profile_var#CARGO_PROFILE_RELEASE_}=${!profile_var};"
+done
+profile_suffix=""
+if [[ -n "$profile_spec" ]]; then
+  profile_suffix="-profile-$(printf '%s' "$profile_spec" | shasum -a 256 | cut -c1-12)"
+fi
+cache_dir="$cache_root/in-tree-$source_commit$profile_suffix/$arch_key"
 cache_bin="$cache_dir/acpmux"
 
 sha256_of() { shasum -a 256 "$1" | awk '{print $1}'; }
@@ -134,10 +147,31 @@ fi
 # fetch-acpmux brings beside it (CMUX_TUI_TREE_TARGET=x86_64-apple-darwin) and
 # joins the two with lipo. When a slice is missing this says which, instead of
 # the resolver blaming the fetch (a RAM bench on a developer Mac at 7802ece0, 2026-11-22).
-if [[ ! -x "$cache_bin" && -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+#
+# Only this commit's own tree seeds it: the path is asked for with CMUX_TUI_TREE_KEY unset. That
+# override names an older published tree a build runs on when its own is not published yet
+# (path routing's fallback, the DEV daily's older tree), and that tree's acpmux is another
+# commit's. Seeding from it stamped an older acpmux with this commit and the app shipped it: the
+# NEXT DEV app at bc030e71 (run 46287127857) bundled tree b4bb880a's acpmux, built at ea55962b
+# without `acpmux machine echo` (#67510), though the step above it asks for a Cargo build on
+# exactly that mismatch. A cache entry an earlier run seeded that way (its ref names another
+# tree's path) is dropped and built again.
+own_tree_dir=""
+if [[ -x "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" ]]; then
+  own_tree_dir="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET=aarch64-apple-darwin \
+    "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+  own_tree_dir="${own_tree_dir%/acpmux}"
+fi
+cached_source="$(awk '/^source=/ { print; exit }' "$cache_bin.ref" 2>/dev/null || true)"
+if [[ -x "$cache_bin" && "$cached_source" == "source=same-tree "* &&
+      ( -z "$own_tree_dir" || "$cached_source" != "source=same-tree $own_tree_dir/"* ) ]]; then
+  echo "acpmux: dropping $cache_bin, seeded from another commit's tree (${cached_source})" >&2
+  rm -f "$cache_bin" "$cache_bin.ref"
+fi
+if [[ ! -x "$cache_bin" && -n "$own_tree_dir" ]]; then
   tree_bins=()
   for tree_target in aarch64-apple-darwin x86_64-apple-darwin; do
-    tree_bin="$(CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
+    tree_bin="$(env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_TARGET="$tree_target" "$repo_root/scripts/cmux-next/pin-cmux-tui.sh" acpmux-path 2>/dev/null || true)"
     [[ -n "$tree_bin" && -f "$tree_bin" && ! -L "$tree_bin" && -x "$tree_bin" ]] || continue
     [[ " ${tree_bins[*]-} " == *" $tree_bin "* ]] || tree_bins+=("$tree_bin")
   done
@@ -249,17 +283,41 @@ echo "==> ensuring Rust targets ${rust_targets[*]} for the cmux-tui toolchain"
 source "$repo_root/scripts/lib/rust-targets.sh"
 (cd "$source_root/cmux-tui" && ensure_rust_targets "${rust_targets[@]}")
 
+# acpmux links cmux-tui-core, whose ghostty-vt-sys build script compiles libghostty-vt from the
+# ghostty-next submodule with ghostty-next's Zig (0.17, not a Mac's default 0.16). A job that
+# reaches this Cargo build without them, the NEXT DEV app compile among them (it checks out no
+# submodules and installs only the app's Zig), otherwise panics in that build script ("missing
+# build.zig"): NEXT DEV daily runs 46326627258 and 46325925345 (2026-11-30), on a fallback
+# cmux-tui tree whose acpmux is another commit's and so is built here (#68808). Nightly installs
+# both itself first.
+if [[ -z "${CMUX_GHOSTTY_SRC:-}" && ! -f "$source_root/ghostty-next/build.zig" ]]; then
+  echo "==> initializing the ghostty-next submodule (libghostty-vt for acpmux)"
+  (cd "$source_root" && bash scripts/ci/init-submodule.sh ghostty-next)
+fi
+if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then
+  export ZIG="$CMUX_VT_ZIG"
+elif [[ -z "${ZIG:-}" && "${GITHUB_ACTIONS:-}" == true ]]; then
+  vt_zig_env="$(mktemp)"
+  (cd "$source_root" && GITHUB_ENV="$vt_zig_env" GITHUB_PATH="" GHOSTTY_ZIG_SOURCE=ghostty-next \
+    ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh) >&2
+  ZIG="$(sed -n 's/^CMUX_VT_ZIG=//p' "$vt_zig_env" | tail -1)"
+  rm -f "$vt_zig_env"
+  [[ -x "$ZIG" ]] || { echo "error: no ghostty-next Zig for libghostty-vt" >&2; exit 1; }
+  export ZIG
+fi
+[[ -n "${ZIG:-}" ]] && echo "==> libghostty-vt zig: $ZIG ($("$ZIG" version 2>/dev/null || echo unknown))"
+
 # A persistent target dir in the tree's own (ignored) cmux-tui/target: the
 # next commit of a warm tree or fleet slot compiles incrementally instead of
 # all 200+ crates (cx-t3e5). Cargo locks it against concurrent builds.
-build_root="${CMUX_NEXT_ACPMUX_TARGET_DIR:-$source_root/cmux-tui/target/acpmux-app}"
+build_root="${CMUX_NEXT_ACPMUX_TARGET_DIR:-$source_root/cmux-tui/target/acpmux-app}$profile_suffix"
 mkdir -p "$build_root" "$cache_dir"
 built_slices=()
 for arch in $archs; do
   target="$([[ "$arch" == arm64 ]] && printf aarch64 || printf x86_64)-apple-darwin"
   target_dir="$build_root"
   if [[ -n "$fleet_target_helper" ]]; then
-    target_dir="$(fleet_rust_target_dir acpmux "$target" "$source_root/cmux-tui")"
+    target_dir="$(fleet_rust_target_dir "acpmux$profile_suffix" "$target" "$source_root/cmux-tui")"
     mkdir -p "$target_dir"
   fi
   echo "==> building acpmux ($source_mode $source_commit, $target)"
@@ -281,7 +339,7 @@ else
 fi
 chmod 755 "$staged"
 mv -f "$staged" "$cache_bin"
-printf '%s\n' "commit=$source_commit" "source=$source_mode" "archs=$archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
+printf '%s\n' "commit=$source_commit" "source=$source_mode" "profile=${profile_spec:-release}" "archs=$archs" "sha256=$(sha256_of "$cache_bin")" > "$cache_bin.ref"
 
 if [[ -n "$output" && "$output" != "$cache_bin" ]]; then
   mkdir -p "$(dirname "$output")"

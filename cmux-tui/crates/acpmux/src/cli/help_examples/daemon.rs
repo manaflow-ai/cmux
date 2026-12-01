@@ -59,6 +59,40 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "daemon expect-relaunch",
+        &[
+            (
+                "Before an update quits the app: wait up to 60 s for it to relaunch",
+                "acpmux daemon expect-relaunch",
+            ),
+            (
+                "Wait up to two minutes, with a reason for the log",
+                "acpmux daemon expect-relaunch --within 120 --reason 'a nightly update'",
+            ),
+        ],
+    ),
+    (
+        "daemon lifecycle",
+        &[
+            (
+                "List the chats a lifecycle pass would take, and why the rest stay",
+                "acpmux daemon lifecycle --dry-run",
+            ),
+            ("Run one lifecycle pass now", "acpmux daemon lifecycle"),
+        ],
+    ),
+    (
+        "daemon transcript-offload",
+        &[
+            ("What a pass would copy and remove", "acpmux daemon transcript-offload --dry-run"),
+            (
+                "Offload transcripts unchanged for 30 days",
+                "acpmux daemon transcript-offload --older-than-days 30",
+            ),
+            ("Bring every transcript back", "acpmux daemon transcript-offload --restore-all"),
+        ],
+    ),
+    (
         "daemon restart",
         &[("Restart the daemon; hosted sessions resume after", "acpmux daemon restart")],
     ),
@@ -131,6 +165,31 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ),
         ],
     ),
+    (
+        "daemon history-delete",
+        &[
+            (
+                "Preview the chats a delete pass would remove",
+                "acpmux daemon history-delete --dry-run",
+            ),
+            (
+                "Delete chats unchanged over 180 days, exporting each first",
+                "acpmux daemon history-delete --older-than-days 180 --export ~/chat-export",
+            ),
+            (
+                "List Recently deleted: chats that can still be restored",
+                "acpmux daemon history-delete --deleted",
+            ),
+            ("Restore a deleted chat", "acpmux daemon history-delete --restore review-27310"),
+        ],
+    ),
+    (
+        "daemon history-offload",
+        &[(
+            "List old archived chats cloud history would take",
+            "acpmux daemon history-offload --dry-run",
+        )],
+    ),
     ("daemon schema", &[("Print the RPC schema as JSON", "acpmux daemon schema")]),
     (
         "daemon models",
@@ -139,7 +198,22 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             ("Probe every harness for its models again", "acpmux daemon models --refresh"),
         ],
     ),
-    ("daemon felt", &[("Show felt-latency p50, p90 and p99", "acpmux daemon felt")]),
+    (
+        "daemon heap-dump",
+        &[
+            ("Start sampling the heap, one sample per 512 KiB", "acpmux daemon heap-dump --start"),
+            ("The stacks holding the most bytes now", "acpmux daemon heap-dump --top 30"),
+            ("The profile as JSON", "acpmux --json daemon heap-dump"),
+            ("Stop sampling", "acpmux daemon heap-dump --stop"),
+        ],
+    ),
+    (
+        "daemon felt",
+        &[
+            ("Show felt-latency p50, p90 and p99", "acpmux daemon felt"),
+            ("The same as JSON", "acpmux --json daemon felt"),
+        ],
+    ),
     (
         "daemon placement",
         &[(
