@@ -240,6 +240,7 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     let session = SessionId([0xa7; 16]);
     let group = provider
         .connect(ConnectRequest {
+            // struct-literal-ok: no Default (endpoint and session have none); matches the other e2e tests
             endpoint,
             session,
             lane_policy: LanePolicy::Auto,
@@ -250,6 +251,7 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     let client = ClientConnection::connect(
         group,
         ClientConnectionConfig {
+            // struct-literal-ok: no Default (identity, auth have none); matches the other e2e tests
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
@@ -261,6 +263,7 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
             lane_policy: LanePolicy::Auto,
             limits: SessionLimits::default(),
             reconnect: ReconnectPolicy {
+                // struct-literal-ok: every timing is set on purpose for the paced-link measurement
                 initial_delay: Duration::from_millis(10),
                 maximum_delay: Duration::from_millis(50),
                 attempt_timeout: Duration::from_secs(5),
