@@ -782,7 +782,7 @@ impl Relay {
 
     async fn read_authenticated_control_within(
         &self,
-        reader: &mut SplitStream<WebSocket>,
+        reader: &mut impl SocketReader,
         peer: &Peer,
         idle: Duration,
     ) -> ConnectionResult<RelayControl> {
