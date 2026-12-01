@@ -4,6 +4,26 @@
 #[allow(unused_imports)]
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamVmSshCertRevokeResult {
+    pub revoked: Vec<i64>,
+    pub krl_version: i64,
+}
+
+wire_errors! {
+    /// The error codes team_vm.ssh_cert.revoke declares.
+    TeamVmSshCertRevokeError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        OwnerUnreachable = "owner.unreachable",
+        RevisionConflict = "revision.conflict",
+        TeamVmSshCaNotConfigured = "team_vm.ssh_ca_not_configured",
+        TeamVmSshRevocationsFull = "team_vm.ssh_revocations_full",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
 wire_op! {
     /// Show the team VM: its state, epoch and active wake leases.
     TeamVmStatusOp {

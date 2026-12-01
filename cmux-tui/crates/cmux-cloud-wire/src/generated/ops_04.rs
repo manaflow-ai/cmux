@@ -4,6 +4,20 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_errors! {
+    /// The error codes cloud.snapshot.list declares.
+    CloudSnapshotListError {
+        AuthForbidden = "auth.forbidden",
+        AuthSsoRequired = "auth.sso_required",
+        AuthUnauthenticated = "auth.unauthenticated",
+        ClientTooOld = "client.too_old",
+        CloudMachineNotFound = "cloud.machine.not_found",
+        OwnerUnreachable = "owner.unreachable",
+        SelectorNotFound = "selector.not_found",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
 wire_op! {
     /// Create a new machine booted from a ready snapshot (plan checks as create; a fresh bind like any create). A money op: a signed-in person only; limited per team. After mutation.indeterminate, retry with the same idempotency key. From an install: approval.pending {request, expires_at} (retryable) until the person answers the feed request with their own session; then the same key answers the op's result (replayed: true), approval.denied or approval.expired (ask again with a new key); approval.too_many_pending (retryable) past 5 pending requests per install or 20 per team. Agent principals are refused; the client asks a person first.
     CloudSnapshotRestoreOp {
@@ -660,10 +674,16 @@ wire_op! {
     }
 }
 
+wire_enum! {
+    ConversationCreateParamsKind {
+        Group = "group",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConversationCreateParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<LitGroup>,
+    pub kind: Option<ConversationCreateParamsKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub participants: Vec<HomeParticipantInput>,
@@ -762,9 +782,15 @@ wire_op! {
     }
 }
 
+wire_enum! {
+    ConversationImportParamsSourceKind {
+        Mac = "mac",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ConversationImportParamsSource {
-    pub kind: LitMac,
+    pub kind: ConversationImportParamsSourceKind,
     pub host: String,
     pub local_id: String,
 }
@@ -877,28 +903,4 @@ pub struct ConversationMembersParams {
     pub after: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct ConversationMembersResult {
-    pub members: Vec<HomeParticipant>,
-    pub member_count: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next: Option<i64>,
-}
-
-wire_errors! {
-    /// The error codes conversation.members declares.
-    ConversationMembersError {
-        Archived = "archived",
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        Forbidden = "forbidden",
-        IdempotencyConflict = "idempotency.conflict",
-        KindForbids = "kind_forbids",
-        NotParticipant = "not_participant",
-        OwnerUnreachable = "owner.unreachable",
-        UnknownConversation = "unknown_conversation",
-        ValidationInvalid = "validation.invalid",
-    }
 }
