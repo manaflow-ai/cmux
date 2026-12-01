@@ -46,6 +46,7 @@ public final class SidebarModel {
     @ObservationIgnored private var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
+    @ObservationIgnored var parentTitlesCache: (revision: UInt64, parents: [WorkspaceID: WorkspaceID], titles: [WorkspaceID: String])? // `parentTitles(_:)`
     /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
     /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
     let rowContents = RowContentCache()
@@ -438,13 +439,6 @@ public final class SidebarModel {
     @ObservationIgnored public var agentSignatures: SidebarAgentSignatures?
     /// Posted when favicons arrived: every list draws its link rows again.
     public static let itemFaviconsChanged = Notification.Name("cmux.sidebar.itemFaviconsChanged")
-
-    /// Every workspace in visual order.
-    public var allWorkspaces: [SidebarWorkspace] { sections.flatMap(\.workspaces) }
-    /// The rows a position-based pick (Cmd+1…9, next/previous sidebar tab,
-    /// select first/last, arrow keys) may land on: every row but
-    /// placeholders, which are no workspace yet.
-    public var selectableWorkspaces: [SidebarWorkspace] { allWorkspaces.filter { !$0.rowState.isPending } }
 
     /// Workspace `id`'s row, its first listing in visual order: O(1) through `rowIndex` (built once per structural set),
     /// never a walk of every row. A drag reads it each move for the dragged rows and their parents, hover cards and row
