@@ -43,6 +43,11 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
     "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     { probeUrl: "https://antigravity.google" },
   ),
+  openclaw: npmOrNative(
+    "openclaw",
+    "curl -fsSL https://openclaw.ai/install.sh | bash -s -- --runtime bun",
+    "https://openclaw.ai",
+  ),
 };
 
 /// A not-installed row's Install and its words, from acpmux's plan for the target machine
