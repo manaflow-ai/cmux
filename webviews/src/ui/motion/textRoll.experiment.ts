@@ -30,5 +30,3 @@ export const textRollLook = defineExperiment({
   },
   defaultArm: "roll",
 });
-
-export type TextRollLook = keyof typeof textRollLook.arms;

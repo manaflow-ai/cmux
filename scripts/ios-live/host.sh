@@ -109,7 +109,15 @@ pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' |
 signin_file="$base_root/signin/agent.json"
 # The Mac app's web bundles (pair-e2e, pair-up) need the host's own bun (~/.bun/bin), which a reach command's PATH
 # lacks: on aws-m4pro-7 (2026-12-01) the tagged Mac build stopped at "need bun 1.4.4 or newer" with 1.4.4 there.
-[[ -x "$HOME/.bun/bin/bun" ]] && export PATH="$HOME/.bun/bin:$PATH"
+if [[ -x "$HOME/.bun/bin/bun" ]]; then export PATH="$HOME/.bun/bin:$PATH"; fi
+
+# own_home DIR: a run's own HOME, as build-fleet gives each step one (HOME=<job>/home): pair-e2e's keychain refuses the
+# account's ("the rig's keychain needs the step's own HOME"), so a held pair and an ios-live pair-e2e run use DIR. The
+# toolchains stay the account's (CARGO_HOME, RUSTUP_HOME; bun is on PATH above).
+own_home() {
+  export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+  mkdir -p "$1/Library/Preferences" && chmod 700 "$1" && export HOME="$1"
+}
 
 # tui_client_env: in a cmux checkout (cwd), CMUX_TUI_CLIENT_LOCAL for reload.sh when no cmux-tui is published for this
 # tree, built here as cmux-next-pair-e2e-vm.yml does (a lane branch's tree never has a published client).
@@ -272,6 +280,9 @@ checkout() {
       git clone -q --filter=blob:none --no-checkout "$repo_url" "$src"
     fi
   fi
+  # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
+  # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
+  if [[ "$ref" == "origin/$branch" ]]; then git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true; fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
@@ -900,6 +911,7 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$tdir/run.log" "$self" _test-run "$
     [[ "${1:-}" != pair-e2e || ! -f "$signin_file" ]] || signin_env=("CMUX_CI_SIGNIN_FILE=$signin_file")
     [[ "${1:-}" != pair-e2e ]] || (cd "$src" && tui_client_env && echo "${CMUX_TUI_CLIENT_LOCAL:-}" >"$tdir/tui-client")
     [[ ! -s "$tdir/tui-client" ]] || signin_env+=("CMUX_TUI_CLIENT_LOCAL=$(cat "$tdir/tui-client")")
+    [[ "${1:-}" != pair-e2e ]] || own_home "$tdir/home"
     (cd "$src" && env ${signin_env[@]+"${signin_env[@]}"} CMUX_DERIVED_DATA_SLOT="$root/test-dd" \
       CMUX_CI_STEP_KEY="ios-live-${slot:-$person}" bash scripts/ci/cmux-next-ios-sim.sh "$@") >"$tdir/step.log" 2>&1 || rc=$?
     for f in SUMMARY.md evidence.zip; do cp "$src/artifacts/ios-sim/$f" "$tdir/" 2>/dev/null || true; done
@@ -1135,6 +1147,7 @@ PLIST
     find "$root" -maxdepth 1 -name '.gone.*' -exec rm -rf {} + 2>/dev/null || true
     mkdir -p "$root/rig-work" "$root/rig-out"
     cd "$src"
+    own_home "$root/home"
     exec env CMUX_CI_SIGNIN_FILE="$signin_file" CMUX_PAIR_E2E_DISCOVERY=0 python3 -I scripts/ci/cmux_next_pair_e2e.py \
       --hold "$root/pair.json" --mac-app "$mac_app" --ios-app "$app" --sims "$sims" --udid "$udid" --bundle-id "$bundle_id" \
       --work "$root/rig-work" --out "$root/rig-out" --summary "$root/rig-out/SUMMARY.md" ;;
@@ -1166,10 +1179,13 @@ sys.exit(3)' "$root/reserved.json" "$owner" "$base_root/leases.jsonl" "pair/$pai
     [[ "${1:-}" =~ ^[a-z0-9][a-z0-9._-]{0,31}$ ]] || die "pair-reserve NAME [IDLE_H]"
     printf '{"for": "%s", "idle_h": %s, "since": %s}\n' "$1" "${2:-4}" "$(date +%s)" >"$root/reserved.json"
     echo "pair $pair: reserved for $1 (others after ${2:-4} h idle)" ;;
-  pair-reset)  # pair-reset: with no holder, the pair back at the tip with no patch (detached: pair-up ios-live-pair-keeper)
-    [[ -n "$pair" ]] || die "pair-reset needs IOS_LIVE_PAIR"
-    [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
+  pair-reset|pair-start)  # pair-reset: with no holder, the pair back at the tip with no patch; pair-start: build and
+    # start it at the tip whatever it runs now (`ios-live pair setup`). Both detached (pair-up ios-live-pair-keeper): a
+    # cold pair-up (both apps, the cmux-tui client) runs past reach's 1800 s command bound (2026-12-01, three hosts).
+    [[ -n "$pair" ]] || die "$cmd needs IOS_LIVE_PAIR"
+    [[ "$cmd" == pair-reset ]] && [[ "$(state_get patch)" == "" || "$(state_get patch)" == none ]] && [[ "$(state_get base)" == "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]] \
       && { echo "pair $pair: already at the tip"; exit 0; }
+    mkdir -p "$root/logs"
     python3 -I -c 'import os, sys
 if os.fork(): sys.exit(0)
 os.setsid()
@@ -1177,7 +1193,7 @@ if os.fork(): sys.exit(0)
 fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
 os.dup2(os.open(os.devnull, os.O_RDONLY), 0); os.dup2(fd, 1); os.dup2(fd, 2)
 os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-up ios-live-pair-keeper
-    echo "pair $pair: going back to the tip (log $root/logs/reset.log)" ;;
+    echo "pair $pair: building and starting at the tip, detached (log $root/logs/reset.log; \`ios-live pair list\` says up)" ;;
   video)  # video SECONDS OUT.mp4: the device's screen for SECONDS (1-120), H.264 (read-only)
     secs="${1:-10}"; [[ "$secs" =~ ^[0-9]+$ ]] && (( secs >= 1 && secs <= 120 )) || die "video SECONDS (1-120)"
     out="$HOME/${2:?video SECONDS OUT}"; ensure_device
@@ -1189,6 +1205,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$root/logs/reset.log" "$self" pair-
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
     grep -q -- '"--dump"' "$src/scripts/ci/ios_grid_parity.py" 2>/dev/null \
       || die "this pair's base ($(state_get base | cut -c1-12)) has no grid dump (scripts/ci/ios_grid_parity.py --dump, after cmux#70827)"
+    # The phone may be relaunched on the Mac's terminal with its grid probe on: with the host's session, as launch does.
+    signin_export
     cd "$src" && python3 -I scripts/ci/ios_grid_parity.py --dump "$root/pair.json" ;;
   pair-status)  # pair-status: one JSON line, up or not, since when, the Mac app's pid and the phone (read-only)
     [[ -n "$pair" ]] || die "pair-status needs IOS_LIVE_PAIR"

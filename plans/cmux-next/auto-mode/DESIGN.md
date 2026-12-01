@@ -394,14 +394,13 @@ Rust mirror is `cmux-auto-session/src/fake/moves.rs`, and the conformance vector
 
 Known limits of the store's rules:
 
-- A chat whose machine cannot run it has a way back only when the machine was never heard from: the owner sets
-  another Auto machine, or the machine was the store's pick and is found gone (the rule above). A named machine
-  whose start is refused or given up (deleted, the owner left its team, six hours of failed starts), and a pick
-  that exists and cannot start, keep the chat's `takeover`, and a laptop that returns stands by with nothing
-  coming home.
-  The fix is a second `blocked` reason (the machine is unavailable) that parks the chat for a standby laptop or a
-  new machine; it adds a value to the wire's `blocked` and to both apps, so it is not in this change. `PUT
-  machine` also takes any well-formed id without reading the machine.
+- A chat given to a machine that is never heard from (no renewal, no ack of the chat or of a message) goes back
+  after `ASSIGN_ACK_MS` (180 s): to the laptop that stands by, which imports the Cloud copy, or parked for one,
+  `blocked: no_machine` and no longer kept in the Cloud. Move back on such a chat hands it to the laptop at once
+  (lease.ts `ackDue`, move.ts `toLaptop`; 2026-12-01, a Move to Cloud that sat at "Resuming…" for 6 minutes and
+  could not come back). The owner setting another Auto machine, or the store's pick found gone, still moves it
+  to that machine first. A machine that was heard from and then cannot run the chat keeps it: its log may hold
+  work only it has. `PUT machine` also takes any well-formed id without reading the machine.
 
 - A chat past the size cap. The laptop finds this before it uploads, so the store only sees copies stop. If the
   laptop then goes away and a message arrives, the machine goes on from the last snapshot that fit, with the log

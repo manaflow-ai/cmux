@@ -257,6 +257,7 @@ scripts/ci/screen_sharing_helper_release.py
 scripts/ci/seed-zig-package-archives.sh
 scripts/ci/signing-keychain.sh
 scripts/ci/signing_runner.py
+scripts/ci/sim_proc_bound.py
 scripts/ci/smoke-dmg.sh
 scripts/ci/spm_artifact_preflight.py
 scripts/ci/stable-next-identity.sh

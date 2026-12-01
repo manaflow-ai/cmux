@@ -27,6 +27,9 @@ pub(crate) struct MeshBook {
     left: BTreeMap<String, Bare>,
     /// Each machine listed, with its newest heartbeat (ms since the epoch).
     hosts: BTreeMap<String, u64>,
+    /// The machines listed that the hub knows as Cloud machines (`BookDaemon::cloud`): their
+    /// rows say `where: "cloud"`, every other hub machine's `where: "device"`.
+    cloud_hosts: std::collections::BTreeSet<String>,
     /// The health each machine's daemon pushed on its heartbeat (RFD 0181 T1), with when the hub
     /// took it (ms): placement weighs a hub-only machine from it with no ask.
     pushed: BTreeMap<String, (u64, Value)>,
@@ -74,6 +77,27 @@ fn is_mine(
         || own_daemon == Some(d.daemon_id.as_str())
         || super::mesh_rows::is_own_host(&d.host)
         || skip(&d.host))
+}
+
+/// The hosts of this person's machines in `book` that the hub knows as Cloud machines.
+fn cloud_hosts(
+    book: &AddressBook,
+    own_user: &str,
+    own_daemon: Option<&str>,
+    skip: &dyn Fn(&str) -> bool,
+) -> std::collections::BTreeSet<String> {
+    book.daemons
+        .iter()
+        .filter(|d| d.cloud && is_mine(d, own_user, own_daemon, skip))
+        .take(MAX_BOOK_ROWS)
+        .map(|d| d.host.clone())
+        .collect()
+}
+
+/// Where a hub machine runs, as a listing says it: `cloud` for a Cloud machine, `device` for a
+/// person's own computer or server. This machine's own rows carry no `where`.
+pub(crate) fn where_of(cloud: bool) -> &'static str {
+    if cloud { "cloud" } else { "device" }
 }
 
 /// The machines of `book` [`mine`] lists, by hub `daemonId`, to their host. A machine with no
@@ -402,7 +426,12 @@ impl Hub {
             book.machines_changed.notify_waiters();
         }
         let beats = beats(&book, own_user, own_daemon);
-        self.mesh_book.lock().unwrap_or_else(|e| e.into_inner()).beats = beats;
+        let cloud = cloud_hosts(&book, own_user, own_daemon, &skip);
+        {
+            let mut held = self.mesh_book.lock().unwrap_or_else(|e| e.into_inner());
+            held.beats = beats;
+            held.cloud_hosts = cloud;
+        }
         let pushed = pushed_health(&book, own_user, own_daemon, &skip);
         let (hosts, sessions) = mine(book, own_user, own_daemon, &skip);
         self.set_mesh_book_with_health(hosts, sessions, pushed);
@@ -600,6 +629,8 @@ impl Hub {
                 let bare = Bare::of(&fields, read, updated_at);
                 let mut fields = row_of(&s.session_id, &fields);
                 fields.set("updatedAt", json!(updated_at));
+                // Where it runs: another Cloud machine of this person, or one of their devices.
+                fields.set("where", json!(where_of(book.cloud_hosts.contains(&s.host))));
                 let summary = Self::remote_summary(&s.host, fields);
                 let row = PeerRow::new(&summary);
                 changed.push((s.host.clone(), summary));
@@ -749,6 +780,7 @@ impl Hub {
                         "connected": true,
                         "state": "connected",
                         "via": "hub",
+                        "where": where_of(book.cloud_hosts.contains(host)),
                         "lastSeen": seen,
                         "sessions": count,
                     });

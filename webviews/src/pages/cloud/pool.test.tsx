@@ -26,8 +26,10 @@ async function open(provider: MockCloudProvider) {
   return store;
 }
 const strings: Strings = { language: "en", t: (key) => key, format: (key) => key };
-const render = (store: CloudStore, pool: PoolStanding) =>
-  renderToStaticMarkup(<PoolPanel store={store} state={store.getSnapshot()} pool={pool} strings={strings} />);
+const render = (store: CloudStore, pool: PoolStanding, planId = "next_max") =>
+  renderToStaticMarkup(
+    <PoolPanel store={store} state={store.getSnapshot()} pool={pool} planId={planId} strings={strings} />,
+  );
 
 const POOL = 375 * 240;
 const standing = (patch: Partial<PoolStanding> = {}): PoolStanding => ({
@@ -43,11 +45,12 @@ const standing = (patch: Partial<PoolStanding> = {}): PoolStanding => ({
 });
 
 describe("pool (RFD 0081 spend limit)", () => {
-  test("the switch is off by default and follows the host's attribute over the URL", () => {
-    expect(spendLimitEnabled({ dataset: {} }, "")).toBe(false);
+  test("the switch is on by default and follows the host's attribute over the URL", () => {
+    expect(spendLimitEnabled({ dataset: {} }, "")).toBe(true);
+    expect(spendLimitEnabled({ dataset: {} }, "?spendLimit=0")).toBe(false);
     expect(spendLimitEnabled({ dataset: {} }, "?spendLimit=1")).toBe(true);
     expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "off" } }, "?spendLimit=1")).toBe(false);
-    expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "on" } }, "")).toBe(true);
+    expect(spendLimitEnabled({ dataset: { cloudSpendLimit: "on" } }, "?spendLimit=0")).toBe(true);
   });
 
   test("hours are counted on the 4 vCPU machine: Plus is 375 hours, $0.08 an hour past it", () => {
@@ -109,6 +112,9 @@ describe("pool (RFD 0081 spend limit)", () => {
     );
     expect(spendLimitRefusal({ code: "cmux.cloud.spend_limit_invalid" })).toBe("invalid");
     expect(spendLimitRefusal({ code: "cmux.cloud.forbidden" })).toBe("forbidden");
+    expect(
+      spendLimitRefusal({ code: "cmux.cloud.protocol_error", upstream_code: "cloud.spend_limit.plan_required" }),
+    ).toBe("plan_required");
     expect(spendLimitRefusal(new Error("x"))).toBeUndefined();
   });
 
@@ -129,5 +135,47 @@ describe("pool (RFD 0081 spend limit)", () => {
     const paused = render(store, standing({ warning: 100, percent: 100, may_run: false }));
     expect(paused).toContain("pool.pausedBody");
     expect(paused).toContain('role="alert"');
+  });
+
+  test("only NEXT Max sets a spend limit; Plus and Pro are offered a larger plan instead", async () => {
+    const store = await open(new MockCloudProvider({ signedIn: true, unsupported: [] }));
+    const max = render(store, standing());
+    expect(max).toContain("cloud-pool-input");
+    expect(max).not.toContain("pool.overageMaxOnly");
+    for (const plan of ["next_plus", "next_pro"]) {
+      const html = render(store, standing(), plan);
+      expect(html, plan).not.toContain("cloud-pool-input");
+      expect(html, plan).not.toContain("pool.limitHint");
+      expect(html, plan).toContain("pool.overageMaxOnly");
+      expect(html, plan).toContain("https://cmux.com/pricing");
+      const near = render(store, standing({ warning: 80, percent: 82 }), plan);
+      expect(near, plan).toContain("pool.nearUpgradeBody");
+      expect(near, plan).not.toContain("pool.nearBody");
+      const paused = render(store, standing({ warning: 100, percent: 100, may_run: false }), plan);
+      expect(paused, plan).toContain("pool.pausedUpgradeBody");
+      expect(paused, plan).not.toContain("pool.pausedBody");
+    }
+  });
+
+  test("a plan_required spend-limit refusal shows the upgrade notice with See plans", async () => {
+    const provider = new MockCloudProvider({ signedIn: true, unsupported: [] });
+    provider.pool = standing();
+    const origCall = provider.call.bind(provider);
+    provider.call = async (op, params) => {
+      if ((params as { action?: string } | undefined)?.action === "cmux.cloud.plan.spend_limit.set") {
+        throw Object.assign(new Error("requires Max"), {
+          code: "cmux.cloud.protocol_error",
+          upstream_code: "cloud.spend_limit.plan_required",
+        });
+      }
+      return origCall(op, params);
+    };
+    const store = await open(provider);
+    await store.setSpendLimit(20);
+    expect(store.getSnapshot().spendLimit).toEqual({ saving: false, planRequired: true });
+    const html = render(store, standing());
+    expect(html).toContain("pool.overageMaxOnly");
+    expect(html).toContain("https://cmux.com/pricing");
+    expect(html).not.toContain("error.actionFailed");
   });
 });
