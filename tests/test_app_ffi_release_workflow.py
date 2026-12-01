@@ -750,7 +750,8 @@ class RePinPublication(unittest.TestCase):
                        RUNNER_TEMP=temp, **({} if wait_bound is None else {"REPIN_RATE_LIMIT_WAIT_S": str(wait_bound)}),
                        **(env_extra or {}))
             result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work,
-                                    env=env, capture_output=True, text=True, timeout=10)
+                                    # 10 s timed out twice on a loaded PR-CI runner (8 cargo jobs beside it).
+                                    env=env, capture_output=True, text=True, timeout=60)
             state = json.loads(state_path.read_text())
             base_call = Path(temp) / "base-call"
             state["base_call"] = base_call.read_text().split() if base_call.exists() else None

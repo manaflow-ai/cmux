@@ -4837,12 +4837,14 @@ export function ownerKindGated(command: string): string {
 
 /**
  * A start behind the owner read, both in one exec ({@link ownerKindGated}). A record that reads owner calls `onOwner`
- * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, or no read) runs `waitKind`,
+ * with the read's guest ms and returns the start's answer. Any other answer (not owner yet, no read, or a throw) runs `waitKind`,
  * the journey's own wait, which fails the run as it did before, and then the start on its own.
  */
 export async function startAfterOwnerKind(exec: Exec, command: string, timeoutMs: number, waitKind: () => Promise<void>, onOwner: (kindMs: number | null) => void): Promise<ExecResult> {
-  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs);
-  if (/^vm-kind=owner$/m.test(r.stdout)) {
+  // A throw is an answer lost too (a 503 vm_unavailable on a claimed machine's first exec): the owner read then never
+  // answered, so its own wait runs and fails the run under "machine kind owner", naming the machine, as before #60809.
+  const r = await exec(guestTimed(ownerKindGated(command)), timeoutMs).catch(() => null);
+  if (r && /^vm-kind=owner$/m.test(r.stdout)) {
     const m = /@@kind_ms (\d+)/.exec(r.stdout);
     onOwner(m ? Number(m[1]) : null);
     return r;

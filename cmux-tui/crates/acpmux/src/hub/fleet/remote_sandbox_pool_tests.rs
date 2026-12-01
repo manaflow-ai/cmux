@@ -164,3 +164,62 @@ fn pool_behind_a_wrapper_runs_claude_through_the_wrapper() {
         .is_err()
     );
 }
+
+/// 2026-11-29 21:55Z: both of a Mac's stuck chats, restarted on a build with the wrapper fix,
+/// were refused at once (no hang now, but no turn): their profile argv ends with acpmux's own
+/// `--disallowedTools AskUserQuestion` (a chat started without that tool), which the pool plan
+/// took for a pool option. It is Claude Code's and only takes a tool away, so it passes
+/// through; a pattern or a flag in its place, or any other word, is still refused.
+#[test]
+fn pool_behind_a_wrapper_keeps_acpmux_disallowed_tools() {
+    let argv = [
+        "/Users/l/.local/bin/claude-coord-cap",
+        "209556",
+        "Workflow,ReportFindings,AskUserQuestion",
+        concat!("/Users/l/bin/", cmux_upstream_error::pool_launcher!()),
+        "claude2",
+        "--autocompact",
+        "149745",
+        "--disallowedTools",
+        "AskUserQuestion",
+    ];
+    let p = profile(&argv, &[(ROUTE_ENV, GATEWAY)]);
+    let mut args = strings(&argv[1..]);
+    args.extend(strings(&["-p"]));
+    let (program, out, routed) = pool_plan(&p, args, None, route(&p)).unwrap();
+    assert_eq!(program, "/Users/l/.local/bin/claude-coord-cap");
+    assert_eq!(
+        out,
+        strings(&[
+            "209556",
+            "Workflow,ReportFindings,AskUserQuestion",
+            "claude",
+            "--autocompact",
+            "149745",
+            "--disallowedTools",
+            "AskUserQuestion",
+            "-p",
+        ])
+    );
+    assert_eq!(routed.env["ANTHROPIC_BASE_URL"], GATEWAY);
+    // The planned argv still passes the chain's own flag check.
+    assert_eq!(refused_arg(&routed.argv), None);
+    for tail in [
+        &["--disallowedTools", "Bash(rm:*)"][..],
+        &["--disallowedTools", "--settings"],
+        &["--disallowedTools"],
+        &["--allowedTools", "Bash"],
+        &["--account", "a"],
+    ] {
+        let mut argv = strings(&[
+            "/w/claude-coord-cap",
+            "1",
+            "D",
+            concat!("/b/", cmux_upstream_error::pool_launcher!()),
+            "claude2",
+        ]);
+        argv.extend(strings(tail));
+        let p = profile(&argv.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
+        assert!(pool_plan(&p, argv[1..].to_vec(), None, Some(GATEWAY.into())).is_err(), "{tail:?}");
+    }
+}

@@ -60,13 +60,17 @@ fn claude_word(word: &str) -> bool {
     word.strip_prefix("claude").is_some_and(|n| n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Whether `words` (after pool's agent word) are Claude Code's own: only
-/// `--autocompact N` pairs, which pool hands Claude Code as they are.
+/// Whether `words` (after the pool's agent word) are Claude Code's own, which the pool hands
+/// Claude Code as they are: `--autocompact N` pairs, and acpmux's own `--disallowedTools NAME`
+/// pairs (`tools::disallowed_args`, a tool the chat started without), which `refused_arg` lets
+/// a chain keep. Refusing those refused every turn of a chat started without AskUserQuestion on
+/// a Mac whose profile is the pool launcher behind a wrapper (2026-11-29 21:55Z).
 fn claude_words(words: &[String]) -> bool {
     words.chunks(2).all(|pair| match pair {
-        [flag, n] => {
-            flag == "--autocompact" && !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
+        [flag, n] if flag == "--autocompact" => {
+            !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())
         }
+        [flag, name] if flag == "--disallowedTools" => tool_name(name),
         _ => false,
     })
 }
@@ -86,7 +90,7 @@ pub(super) fn pool_plan(
 ) -> Result<(String, Vec<String>, HarnessProfile), String> {
     let refused = || {
         format!(
-            "the pool launcher cannot run in a remote chain's sandbox, and {:?} is not `[WRAPPER ...] the pool launcher[N] [--autocompact N]` that acpmux can run as Claude Code on the pool gateway; set this harness to Claude Code with ANTHROPIC_BASE_URL",
+            "the pool launcher cannot run in a remote chain's sandbox, and {:?} is not `[WRAPPER ...] the pool launcher[N] [--autocompact N] [--disallowedTools NAME]` that acpmux can run as Claude Code on the pool gateway; set this harness to Claude Code with ANTHROPIC_BASE_URL",
             profile.argv.join(" ")
         )
     };

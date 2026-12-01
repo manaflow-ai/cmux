@@ -199,6 +199,17 @@ KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "agent_pane.", "h
 KEPT_MARKS_MAX = 200  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def kept_marks(marks: dict) -> dict:
     """The marks a round's line carries: KEPT_MARKS and every stage mark, then each mark under KEPT_MARK_PREFIXES in
     launch order, at most KEPT_MARKS_MAX in all."""
@@ -1053,7 +1064,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     drain_end = time.monotonic() + 2.0
     while time.monotonic() < drain_end:
         try:
-            ready, _, _ = select.select([fd], [], [], 0.2)
+            ready, _, _ = (_readable([fd], 0.2), [], [])
         except (OSError, ValueError):
             break
         if not ready:

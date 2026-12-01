@@ -96,7 +96,7 @@ scripts/cmux-next/build-acpmux.sh --output "$work/bin/acpmux"
 scripts/cmux-next/build-optchat-chief.sh --output "$work/bin/optchat-chief"
 key="$(python3 scripts/ci/cmux_tui_tree_key.py HEAD)"
 tree="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}/tree/$key"
-if curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/bin/cmux-tui"; then
+if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/bin/cmux-tui"; then
   sum="$(curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin.sha256" | awk '{print $1}')"
   [[ "$(shasum -a 256 "$work/bin/cmux-tui" | awk '{print $1}')" == "$sum" ]] || { echo "FIRST-TURN-COST cmux-tui sha256 mismatch ($key)" >&2; exit 1; }
   echo "FIRST-TURN-COST-BIN cmux-tui published tree $key"
@@ -116,9 +116,9 @@ git rev-parse HEAD > "$work/bin/REV"
 # release manifest), under the step only; a fresh HOME keeps the worker's own
 # settings and logins out of the run.
 dl="https://downloads.claude.ai/claude-code-releases/$claude_version"
-curl -fsSL --proto '=https' -m 60 "$dl/manifest.json" -o "$work/claude-manifest.json"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' -m 60 "$dl/manifest.json" -o "$work/claude-manifest.json"
 want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platforms"]["darwin-arm64"]["checksum"])' "$work/claude-manifest.json")"
-curl -fsSL --proto '=https' -m 600 "$dl/darwin-arm64/claude" -o "$work/claude"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' -m 600 "$dl/darwin-arm64/claude" -o "$work/claude"
 [[ "$(shasum -a 256 "$work/claude" | awk '{print $1}')" == "$want" ]] || { echo "FIRST-TURN-COST claude $claude_version sha256 mismatch" >&2; exit 1; }
 chmod 755 "$work/claude"
 if [[ "$force_full_tools" == 1 ]]; then
