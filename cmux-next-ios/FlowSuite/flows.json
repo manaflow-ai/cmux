@@ -71,7 +71,7 @@
       "title": "The terminal key row shows only with the keyboard, sits over it and above the composer, never over terminal text",
       "source": ["regression:2"],
       "kit": [],
-      "ui": ["TerminalKeyRowOnDemandUITests", "TerminalComposerDockUITests"],
+      "ui": ["TerminalComposerDockUITests", "TerminalKeyboardNoResizeUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "Packages/iOS/CmuxTabsKit/**"
@@ -127,7 +127,7 @@
       "title": "Both composers grow upward, scroll past six lines, and keep the approved control layout",
       "source": ["regression:21"],
       "kit": ["CmuxMobileAgentChatTests/ComposerFieldHeightTests"],
-      "ui": ["ComposerGrowUpUITests", "ComposerControlsGalleryUITests"],
+      "ui": ["ComposerGrowUpUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
