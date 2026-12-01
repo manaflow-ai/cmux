@@ -81,7 +81,6 @@ struct ChatTailCacheTests {
         #expect(AgentPaneTailCache.shared.tail(for: "s-1") != nil)
     }
 
-    static let context = PageCallContext(page: PageDescriptor.agent.id)
 
     /// A page tail of `count` records, as the page's own shape.
     /// #36650: a subagent's pane request carries the chat's tail (`handOver`); the host holds it

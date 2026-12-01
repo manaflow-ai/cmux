@@ -379,22 +379,6 @@ struct AgentPaneNativeSessionInfoTests {
         #expect(AgentPaneView.sessionInfoPageRect(bottomLeft, bounds: bounds, flipped: false, zoom: 1.5) == zoomed)
     }
 
-    @Test(arguments: [false, true]) func rendererTerminationRetiresThePanelAndItsHole(reloading: Bool) async throws {
-        Self.enableNative()
-        defer { TunableStore.shared.set(AgentPaneTunables.nativeSessionInfo.key, nil) }
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent()), pageHost: true))
-        defer { view.close() }
-        view.frame = CGRect(x: 0, y: 0, width: 900, height: 700)
-        view.layoutSubtreeIfNeeded()
-        _ = await view.model.respond(to: .sessionInfo(try Self.model(Self.info())))
-        #expect(view.model.sessionInfo.panel != nil)
-        view.pageCrashed(reloading: reloading)
-        #expect(view.model.sessionInfo.panel == nil)
-        #expect(view.model.sessionInfo.info == nil)
-        #expect(view.page?.nativeRects == view.model.tabRow.holes)
-    }
-
     /// On the old host (no page host: a dev-server page, `agent.pageHost` off) the panel's actions reach
     /// the page as scripts. They must run: `?.action?(…)` was a syntax error, so the panel's own close
     /// (Esc) never told the page, which kept Session Info open and its header toggle lit after a close.

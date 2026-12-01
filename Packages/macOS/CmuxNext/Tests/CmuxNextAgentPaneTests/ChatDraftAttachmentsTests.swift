@@ -12,7 +12,6 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct ChatDraftAttachmentsTests {
-    static let context = PageCallContext(page: PageDescriptor.agent.id)
     typealias Chip = AgentPaneWakeState.Attachment
 
     /// Writes chat `session`'s chips as the page does; answers the ids whose contents the host keeps.

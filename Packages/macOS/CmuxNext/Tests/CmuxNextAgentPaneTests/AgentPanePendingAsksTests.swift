@@ -32,7 +32,6 @@ struct AgentPanePendingAsksTests {
         func sockets() -> [String] { reads.map { $0.socket } }
     }
 
-    static let context = PageCallContext(page: PageDescriptor.agent.id)
 
     private actor NoHost: AgentPaneHostProviding {
         func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }

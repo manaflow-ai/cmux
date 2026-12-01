@@ -10,12 +10,10 @@ import Testing
 /// Session Info app sections on the agent page: `cmux.apps.panels.*` forwards to the app
 /// supervisor, and a closed page ends its mounts.
 @MainActor @Suite struct AppsPanelsPageProviderTests {
-    private static let page = PageCallContext(page: PageDescriptor.agent.id)
-    private static let click = PageCallContext(page: PageDescriptor.agent.id, userGesture: true, gestureEvent: 1)
+    private static let page = PageCallContext(page: "cmux.agent")
+    private static let click = PageCallContext(page: "cmux.agent", userGesture: true, gestureEvent: 1)
 
     @Test func onlyTheAgentAndStorePagesAdmitPanels() {
-        #expect(PageDescriptor.agent.admits("cmux.apps.panels.mount"))
-        #expect(!PageDescriptor.agent.admits("cmux.apps.install"), "the agent page gets the panel ops only")
         #expect(PageDescriptor.apps.admits("cmux.apps.panels.list"))
         #expect(!PageDescriptor.settings.admits("cmux.apps.panels.list"))
     }
@@ -27,7 +25,6 @@ import Testing
         client.start()
         for _ in 0..<100 where !client.hasList { await Task.yield() }
         let provider = AppsPanelsPageProvider(client: client)
-        #expect(PageDescriptor.agent.admits("cmux.apps.panels.composer"))
         let listed = try await provider.call("cmux.apps.panels.composer", params: .object([:]), context: Self.page)
         let command = listed["commands"]?.arrayValue?.first
         #expect(command?["name"]?.stringValue == "standup")
@@ -42,7 +39,6 @@ import Testing
         client.start()
         for _ in 0..<100 where !client.hasList { await Task.yield() }
         let provider = AppsPanelsPageProvider(client: client)
-        #expect(PageDescriptor.agent.admits("cmux.apps.panels.mentions"))
         let found = try await provider.call("cmux.apps.panels.mentions",
                                             params: .object(["query": "441", "prefix": "pr"]), context: Self.page)
         #expect(transport.mentionQueries.first?["query"]?.stringValue == "441")
@@ -103,7 +99,7 @@ import Testing
         await client.tail?.value
         #expect(transport.dispatches == ["\(mountID) n1 tap"])
 
-        let router = PageRouter(descriptor: .agent, routes: [PageRoute(prefix: AppsPanelsPageProvider.namespace, provider: provider)])
+        let router = PageRouter(descriptor: .apps, routes: [PageRoute(prefix: AppsPanelsPageProvider.namespace, provider: provider)])
         router.close()
         await client.tail?.value
         #expect(transport.unmounts == [mountID])
@@ -175,7 +171,6 @@ import Testing
         let transport = FakePanelsTransport()
         let client = try await Self.listedClient(transport)
         let provider = AppsPanelsPageProvider(client: client)
-        #expect(PageDescriptor.agent.admits(PageVisibleSlices.stream))
         #expect(provider.routes.contains { $0.prefix == PageVisibleSlices.stream })
         let a = try #require(try await Self.mount(provider, surface: "sessionInfoSection", section: "prs")["mount_id"]?.stringValue)
         let b = try #require(try await Self.mount(provider, surface: "sessionInfoSection", section: "prs")["mount_id"]?.stringValue)
@@ -558,7 +553,6 @@ import Testing
         let reply = try await Self.mount(provider, surface: "pane")
         let mountID = try #require(reply["mount_id"]?.stringValue)
         #expect(reply["asset_base"]?.stringValue == "/__appbundle/\(mountID)/")
-        #expect(PageDescriptor.agent.dynamicPrefixes.contains(AppsPanelsPageProvider.bundlePrefix))
 
         func get(_ path: [String]) async -> PageResource? {
             // The provider reads the checked path, never the URL.

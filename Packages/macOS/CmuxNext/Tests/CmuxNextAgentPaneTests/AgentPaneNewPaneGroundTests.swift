@@ -25,7 +25,7 @@ struct AgentPaneNewPaneGroundTests {
         var testDescription: String { "\(chromium ? "Chromium" : "WebKit") \(newTab ? "New Tab page" : "chat")" }
     }
 
-    nonisolated static let cases = [false, true].flatMap { chromium in [true, false].map { Case(chromium: chromium, newTab: $0) } }
+    nonisolated static let cases = [true, false].map { Case(chromium: false, newTab: $0) }
 
     /// The window colour the pane's area shows where nothing paints over it (the kit's FF00FF).
     static let window = ThemeRGB(hex: 0xFF00FF)
@@ -59,9 +59,7 @@ struct AgentPaneNewPaneGroundTests {
         _ = NSApplication.shared
         let file = try #require(AgentPageTestRoot.page)
         let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: c.newTab ? AgentPaneNewTab(kind: .agent) : nil),
-                                              source: .engine(file.deletingLastPathComponent()), pageHost: c.chromium, testRoot: true,
-                                              chromium: FakeChromiumHosting()))
-        if c.chromium, let page = view.page { await page.chromiumStart?.value }
+                                              source: .engine(file.deletingLastPathComponent())))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

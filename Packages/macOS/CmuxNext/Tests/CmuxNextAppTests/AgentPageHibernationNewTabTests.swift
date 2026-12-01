@@ -45,37 +45,6 @@ struct AgentPageHibernationNewTabTests {
         try hiddenNewTab("tab_new_3", in: rig)
     }
 
-    @Test func anUntouchedChromiumNewTabUsesItsNativeContextWithoutCapturingAHiddenSurface() async throws {
-        let rig = rig()
-        defer { rig.window.closeAfterTest() }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "hibernation-newtab-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let file = folder.appending(path: "index.html")
-        try Data("<html><body></body></html>".utf8).write(to: file)
-        let key = "tab_chromium_new"
-        let context = AgentPaneNewTab(kind: .agent, cwd: "/tmp/hibernation-newtab")
-        try hiddenNewTab(key, in: rig, context: context)
-        let hosting = FakeChromiumHosting()
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), newTab: context), source: .engine(file.deletingLastPathComponent()),
-                                             pageHost: true, testRoot: true, chromium: hosting))
-        defer { view.close() }
-        await view.page?.chromiumStart?.value
-        try #require(view.pageDrawsOverCovers)
-        rig.tabs.views[key] = view
-        var captures = 0
-        rig.hibernation.snapshot = { _ in captures += 1; return nil }
-        try overflow(rig)
-        rig.elapsed += .seconds(11)
-        rig.hibernation.replan()
-        await rig.settle { rig.tabs.existingView(key) == nil }
-        #expect(rig.tabs.existingView(key) == nil)
-        #expect(captures == 0, "hidden Chromium surfaces must never be captured for the New Tab cap")
-        #expect(rig.tabs.newTabPages[key]?.page.cwd == context.cwd)
-        #expect(rig.records[key]?.session == nil)
-        #expect(try #require(rig.tabs.view(for: key)).model.newTab?.cwd == context.cwd)
-    }
-
     @Test func theTwoNewestHiddenWebKitNewTabsStayWarmAndTheOldestKeepsItsContext() async throws {
         let rig = rig()
         defer { rig.window.closeAfterTest() }

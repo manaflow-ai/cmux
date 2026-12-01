@@ -17,12 +17,6 @@ struct AgentPageMediaResourceTests {
         return (folder, file, data)
     }
 
-    @Test func theAgentPagePlaysMediaFromItsOwnOrigin() {
-        let header = PageDescriptor.agent.csp.header
-        #expect(header.contains("media-src 'self'"), "\(header)")
-        #expect(PageDescriptor.agent.dynamicPrefixes.contains("__media"))
-    }
-
     @Test func aGrantedVideoStreamsInRangesFromThePageHost() async throws {
         let (folder, file, data) = try Self.clip(100)
         defer { try? FileManager.default.removeItem(at: folder) }

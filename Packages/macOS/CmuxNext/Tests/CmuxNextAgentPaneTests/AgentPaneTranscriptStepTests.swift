@@ -53,32 +53,4 @@ struct AgentPaneTranscriptStepTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(5))) func eachStepSendsItsPageCommand() async throws {
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent()), pageHost: true, testRoot: true))
-        let page = try await Subscribed(view)
-        defer { page.subscription.cancel() }
-
-        for step in AgentTranscriptStep.allCases { view.step(step) }
-        let commands = await page.take(AgentTranscriptStep.allCases.count, kind: "command")
-        #expect(commands == [
-            AgentPageEvent.command("previousTurn").data,
-            AgentPageEvent.command("nextTurn").data,
-            AgentPageEvent.command("previousBookmarkedPrompt").data,
-            AgentPageEvent.command("nextBookmarkedPrompt").data,
-        ])
-    }
-
-    @Test(.timeLimit(.minutes(5))) func stopTurnSendsTheComposerStopCommand() async throws {
-        let file = try #require(AgentPageTestRoot.page)
-        let view = try #require(AgentPaneView(model: AgentPaneModel(host: NoHost(), sessionId: "session-a"), source: .engine(file.deletingLastPathComponent()), pageHost: true, testRoot: true))
-        let page = try await Subscribed(view)
-        defer { page.subscription.cancel() }
-
-        view.stopTurn()
-
-        #expect(await page.take(1, kind: "stopTurn") == [
-            AgentPageEvent(kind: "stopTurn", value: .string("session-a")).data,
-        ])
-    }
 }

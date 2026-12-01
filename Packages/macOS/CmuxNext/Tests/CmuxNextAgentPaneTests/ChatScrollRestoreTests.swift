@@ -11,7 +11,6 @@ import Testing
 @Suite(.serialized)
 @MainActor
 struct ChatScrollRestoreTests {
-    static let context = PageCallContext(page: PageDescriptor.agent.id)
 
     @Test func aChatReopensWhereItRestedAfterARelaunch() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "scroll-anchors-\(UUID().uuidString)")

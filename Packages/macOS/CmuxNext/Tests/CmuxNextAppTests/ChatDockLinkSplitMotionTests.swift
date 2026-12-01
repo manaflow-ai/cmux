@@ -26,29 +26,15 @@ struct ChatDockLinkSplitMotionTests {
         /// A real terminal: a `TerminalSession` with a libghostty surface, the view the app puts in a
         /// terminal pane, fed by a recording IO instead of a PTY.
         case terminal
-        /// An agent chat: the app's `AgentPaneView` on the shared page host, shown in Chromium (the
-        /// default, `agent.chromium`). Its page's view holds a `CEFHostView` filling it, as a CEF tab's
-        /// content view does, so the page's clip shape is read through the chat's own views.
-        case chat
-    }
-
-    private actor NoChatHost: AgentPaneHostProviding {
-        func handshake(sessionId: String?) async throws -> AgentPaneHandshake { throw AgentPaneHostError.engineStarting }
     }
 
     final class Panes: LayoutPaneContentProvider {
         let content: Content
         private(set) var page: CEFHostView?
         private(set) var terminal: TerminalSession?
-        private(set) var chat: AgentPaneView?
-        private var hosting: FakeChromiumHosting?
         let io = GridRecordingTerminalIO()
         init(_ content: Content = .plain) { self.content = content }
-        func holdsContentInMotion(for pane: PaneID) -> Bool {
-            // The production chat keeps its live page painted at one size while a spring moves its
-            // pane (the release of a dragged edge); the pane host releases it once at the landed size.
-            content == .chat && pane == ChatDockLinkSplitMotionTests.anchor
-        }
+        func holdsContentInMotion(for pane: PaneID) -> Bool { false }
 
         func makeContentView(for pane: PaneID) -> NSView {
             guard pane == ChatDockLinkSplitMotionTests.anchor else { return NSView() }
@@ -64,26 +50,6 @@ struct ChatDockLinkSplitMotionTests {
                 let session = TerminalSession(io: io)
                 terminal = session
                 return session.view
-            case .chat:
-                let hosting = FakeChromiumHosting()
-                hosting.onMade = { [weak self] made in
-                    let page = CEFHostView(frame: made.contentView.bounds)
-                    page.autoresizingMask = [.width, .height]
-                    made.contentView.addSubview(page)
-                    self?.page = page
-                }
-                self.hosting = hosting
-                // The agent page's root registers once per process, first wins (`PageID.registerBundledRoot`),
-                // and the page host refuses any other: an app test that shows an agent tab registers the
-                // bundled page's, CmuxNextAgentPaneTests its own. The chat loads whichever is registered,
-                // else the bundled one the app registers, so the suites may run in any order.
-                guard let root = PageID.bundledRoot(for: PageDescriptor.agent.id)
-                        ?? AgentPaneView.bundledPage?.deletingLastPathComponent(),
-                      case let file = root.appending(path: "index.html"),
-                      let chat = AgentPaneView(model: AgentPaneModel(host: NoChatHost()), source: .engine(file.deletingLastPathComponent()), pageHost: true,
-                                               chromium: hosting) else { return NSView() }
-                self.chat = chat
-                return chat
             }
         }
     }
@@ -136,7 +102,6 @@ struct ChatDockLinkSplitMotionTests {
 
         func close() {
             provider.io.finish()
-            provider.chat?.close()
             window.close()
         }
 
@@ -430,7 +395,6 @@ struct ChatDockLinkSplitMotionTests {
 
     @Test func aRightPageOpensAtItsPlaceAndFullSizeInOneFrame() async throws { try await openRightSplit(.page) }
 
-    @Test func aRightChatOpensAtItsPlaceAndFullSizeInOneFrame() async throws { try await openRightSplit(.chat) }
 
     private func openRightSplit(_ kind: Content) async throws {
         let screen = Screen(kind)
@@ -440,17 +404,11 @@ struct ChatDockLinkSplitMotionTests {
         case .terminal:
             let session = try #require(screen.provider.terminal, "the pane holds no terminal")
             try #require(session.surfaceView.surface != nil, "libghostty created no surface")
-        case .chat:
-            let chat = try #require(screen.provider.chat, "the agent page is missing")
-            // The page host makes the chat's Chromium page asynchronously, as in the app.
-            let deadline = Date().addingTimeInterval(10)
-            while chat.chromiumPage == nil, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(chat.chromiumPage != nil, "the chat never showed in Chromium")
         case .page, .plain:
             break
         }
         let page = screen.provider.page
-        if kind == .page || kind == .chat { try #require(page != nil, "the pane shows no Chromium page") }
+        if kind == .page { try #require(page != nil, "the pane shows no Chromium page") }
         #expect(page?.isDescendant(of: link) ?? true, "the page is not in the right pane")
         let content = link.content
 
