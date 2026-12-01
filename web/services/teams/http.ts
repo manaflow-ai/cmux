@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import { readBoundedJsonRecord } from "../subrouter/boundedJson";
+import { readBoundedJsonRecord } from "../modelPool/boundedJson";
 import { hasAuthRateLimitSignal } from "../vms/authErrors";
 import { verifyRequest, type AuthedUser } from "../vms/auth";
 import {
