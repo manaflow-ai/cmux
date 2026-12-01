@@ -40,6 +40,13 @@ final class CEFPaneHost {
     /// The placeholder's page is frozen as soon as its browser exists (the spare window, `CEFSpareWindow`):
     /// it is never shown, so Chromium never learns it is hidden and would run its frames and timers.
     var freezesPlaceholder = false
+    /// How long a page that took the placeholder's browser (`adoptPlaceholder`) waits for its first navigation to
+    /// commit before it loads once more (CMUX-1004).
+    var adoptedCommitBudget: Duration = .milliseconds(1500)
+    /// The placeholder's browser is made with no URL (no navigation, so no history entry) and the first
+    /// page that joins this window takes it as its own browser (`adoptPlaceholder`), with no `tab_add`:
+    /// the cmux pages' spare window (`CEFRuntime.pageSpareWindow`).
+    var adoptablePlaceholder = false
     /// An extension's popup window (chrome.windows.create type popup, fork
     /// API 11): the hidden Chromium window this popup host attaches to its
     /// view when the panel first shows it (`CEFPaneHost+PopupWindows`).
@@ -274,7 +281,7 @@ final class CEFPaneHost {
             #if DEBUG || CMUX_BENCH_HOOKS
             ChatOpenTrace.shared.mark(.cefWindowCreate, chromiumPane: key.pane.rawValue)
             #endif
-            let initialURL = tab.takeInitialURLString()
+            let initialURL = adoptablePlaceholder && placeholder === tab ? "" : tab.takeInitialURLString()
             let create = {
                 CEFStartSteps.shared.createWindow {
                     shim.createWindow(request, Unmanaged.passUnretained(self.hostView).toOpaque(),
@@ -307,13 +314,17 @@ final class CEFPaneHost {
     /// a tab between tab strips would re-enter Chromium's tab insertion. True when it joined as the active tab.
     @discardableResult
     private func addToWindow(_ tab: CEFTab, takesSparePage: Bool = true) -> Bool {
-        guard runtime.shim != nil, let anchor = tabs.lazy.compactMap(\.browserID).first else {
+        guard runtime.shim != nil else { return false }
+        guard let anchor = tabs.lazy.compactMap(\.browserID).first else {
+            // No live browser remains in this host (e.g. its live tabs closed or moved out while an
+            // uncreated tab stayed in `tabs`): reset to `.none` and create a fresh window instead of
+            // dropping `tab`'s creation and leaving it stuck loading forever.
             window = .none
-            return false
+            return ensureCreated(tab)
         }
         tab.isCreationPending = true
         let activates = visibleTab === tab
-        let spare = takesSparePage ? joinSparePage(tab, anchor: anchor, activates: activates) : nil
+        let spare = adoptPlaceholder(tab) ?? (takesSparePage ? joinSparePage(tab, anchor: anchor, activates: activates) : nil)
         let browser = spare ?? tabAdd(tab, anchor: anchor, activates: activates)
         if browser == 0 {
             tab.creationFailed()
@@ -438,6 +449,12 @@ final class CEFPaneHost {
             hostView.layerHosting.stop()
             hostView.removeFromSuperview()
             if runtime.hosts[key] === self, holdsOwnTab || isOwnTabHost || isDroppable { runtime.hosts[key] = nil }
+        } else if case .live = window, !tabs.contains(where: { $0.browserID != nil }) {
+            // The last live browser left while uncreated tabs remain in `tabs`: the host no longer has a
+            // live Chromium window, so the next tab to materialize creates a new window cleanly.
+            runtime.spareWindow.closePage(in: self)
+            window = .none
+            hostView.layerHosting.stop()
         }
         // A lent tab closed while its window was still being made: the placeholder goes too.
         if isAgentHost { retireIfUnused() }
