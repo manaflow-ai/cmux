@@ -39,6 +39,12 @@ Two drivers, one matrix:
               skipped), never steals focus, and holds /tmp/cmux-live-driver.lock so only one driver works in
               a person's app at a time.
 
+The race (--only raceN, with --app): N composer starts and N `cmux chat --on vm:new` starts begun together in one
+app, so the two entry points are timed on the same backend in the same minute (Leo, 2026-12-01, on a CLI chat that
+took minutes where New Cloud Chat took 32 s: "creating a machine in gui is not that slow? i think? so what's
+happening?"). Each start's row: when its machine was first listed, when it first answered an exec (connected), and
+when its agent's transcript held the reply. No folder, the personal account, the default mode.
+
 Output: journey.json and journey.md (one row per cell) in --out; exit 1 when a cell fails or a machine is
 left. Run on demand on CI: `gh workflow run cloud-composer-journey.yml --ref feat-cmux-next -f nightly_build=4291415492601`.
 Live, in a person's NIGHTLY after a fix (one command; CMUX_BUNDLE_ID is read from the bundle):
@@ -64,6 +70,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -144,6 +151,10 @@ def parse_args(argv=None):
     args.parallel = 1
     args.cache_claude_login = False  # the composer's Claude sign-in is --grant-/--seed-claude-login
     args.projection_kinds = False
+    # Matrix.launch reads these since the matrix took --model-stub and --agents: the composer signs in
+    # for real (no stub), and its chats' agent is its own --harness, not Matrix's codex import.
+    args.model_stub = False
+    args.agents = "claude"
     return args
 
 
@@ -736,6 +747,204 @@ def cell_cli(journey: Journey, folder_kind: str, folder: Path | None, account: s
     return cell
 
 
+# The race: N composer starts against N CLI starts ----------------------------------------------------
+
+RACE = re.compile(r"race(\d+)")
+
+
+def race_count(only: str) -> int:
+    """`--only raceN`: N starts by each entry point (1 to 10); 0 for any other filter."""
+    found = RACE.fullmatch(only.strip())
+    return min(max(int(found.group(1)), 1), 10) if found else 0
+
+
+def race_token_command(tokens: dict[str, str]) -> str:
+    """One exec that says which driver's reply the machine's transcripts hold: `composer`, `cli`, or nothing."""
+    dirs = ('"$HOME/.claude/projects" /home/cmux/.claude/projects /root/.claude/projects '
+            '"$HOME/.codex/sessions" /home/cmux/.codex/sessions')
+    checks = "; ".join(f'grep -rqsF -- {json.dumps(token)} $d 2>/dev/null && echo {driver}'
+                       for driver, token in sorted(tokens.items()))
+    return f"d='{dirs}'; d=$(eval echo $d); {checks}; echo up"
+
+
+def race_rows(sends: list[dict], machines: dict[str, dict]) -> list[dict]:
+    """One row per start. A CLI start names its machine in its answer. A composer start is paired with the
+    machine its start card named, else with the composer machines left, in the order they were first listed
+    (`paired: "order"`: an estimate, said so in the row)."""
+    rows, taken = [], set()
+    by_name = {m.get("title"): mid for mid, m in machines.items() if m.get("title")}
+    for send in sends:
+        mid = send.get("machine") or by_name.get(send.get("card_machine") or "")
+        if mid and mid in machines and mid not in taken:
+            taken.add(mid)
+            send = {**send, "machine": mid, "paired": "answer" if send["driver"] == "cli" else "card"}
+        else:
+            send = {**send, "machine": ""}
+        rows.append(send)
+    for driver in ("composer", "cli"):
+        free = sorted((mid for mid, m in machines.items() if mid not in taken and m.get("driver") == driver),
+                      key=lambda mid: machines[mid].get("listed", 0))
+        for row in rows:
+            if row["driver"] == driver and not row["machine"] and free:
+                row["machine"], row["paired"] = free.pop(0), "order"
+                taken.add(row["machine"])
+    for row in rows:
+        seen = machines.get(row["machine"]) or {}
+        for key in ("listed", "connected", "replied"):
+            at = seen.get(key)
+            row[f"{key}_s"] = round(at - row["began"], 1) if at is not None else None
+        row["status"] = seen.get("status", "")
+    return rows
+
+
+def race_table(rows: list[dict]) -> str:
+    def cell(value):
+        return "-" if value is None else str(value)
+    lines = ["| Entry point | # | Machine listed (s) | Connected (s) | Reply (s) | Paired by | Note |",
+             "|---|---|---|---|---|---|---|"]
+    for row in rows:
+        note = clean(str(row.get("message") or ""), 140).replace("|", "/")
+        lines.append(f"| {row['driver']} | {row['index']} | {cell(row.get('listed_s'))} | {cell(row.get('connected_s'))} "
+                     f"| {cell(row.get('replied_s'))} | {row.get('paired', '')} | {note} |")
+    for driver in ("composer", "cli"):
+        mine = [r for r in rows if r["driver"] == driver]
+        done = sorted(r["replied_s"] for r in mine if r.get("replied_s") is not None)
+        middle = done[len(done) // 2] if done else None
+        lines.append(f"| **{driver}** | {len(done)} of {len(mine)} replied | | | median {cell(middle)} | | |")
+    return "\n".join(lines) + "\n"
+
+
+def race(journey: Journey, count: int, timeout: int) -> dict:
+    """`count` composer starts and `count` CLI starts, each pair begun together; every new machine is followed
+    until its agent replied or `timeout` passed. Deletes the machines it has evidence it made."""
+    before = set(journey.machine_rows())
+    creations_before = creation_ids(journey)
+    journey.cell_creations_before = creations_before
+    word = {driver: f"rc{secrets.token_hex(4)}" for driver in ("composer", "cli")}
+    asked = {driver: answer_prompt(word[driver]) for driver in word}  # (prompt, reply token)
+    tokens = {driver: asked[driver][1] for driver in asked}
+    command = race_token_command(tokens)
+    clock = time.monotonic()
+    sends: list[dict] = []
+    lock = threading.Lock()
+
+    def now() -> float:
+        return round(time.monotonic() - clock, 1)
+
+    def cli_start(row: dict) -> None:
+        words = ["chat", "--on", "vm:new", "--prompt", asked["cli"][0], "--wait", "--timeout", f"{timeout}s", "--json"]
+        if journey.args.harness:
+            words[3:3] = ["--harness", journey.args.harness]
+        code, out, err = journey.cmux(*words, timeout=timeout + 120)
+        answer = journey.parsed(out)
+        problem = journey.error(out, err) if code != 0 else {}
+        details = problem.get("details") if isinstance(problem.get("details"), dict) else {}
+        with lock:
+            row["answered"] = now()
+            row["exit"] = code
+            row["machine"] = str(answer.get("machine_id") or details.get("machine_id") or "")
+            row["stages_ms"] = answer.get("stages_ms")
+            if code != 0:
+                row["message"] = clean(str(problem.get("message") or err or out), 300)
+                row["code"] = problem.get("code")
+
+    threads = []
+    for index in range(1, count + 1):
+        # The composer's start: a new chat on this Mac, Cloud picked, Return.
+        opened = journey.call("action.run", {"action": "palette.newAgentChat", "args": {"host": "local"}, "wait": True})
+        answered = opened.get("result") if isinstance(opened.get("result"), dict) else opened
+        pane = answered.get("pane") if isinstance(answered.get("pane"), str) and answered.get("pane") else None
+        for _ in range(30):
+            state = journey.pane("chat_state", pane)
+            if state.get("pane") and not state.get("error") and (state.get("runPlace") or {}).get("freshChat") is not False:
+                pane = state["pane"]
+                break
+            time.sleep(1)
+        row = {"driver": "composer", "index": index, "pane": pane}
+        picked = journey.pane("run_mode", pane, mode="cloud")
+        if picked.get("error") or picked.get("runMode") != "cloud":
+            row.update(began=now(), message=f"Cloud pick: {picked.get('error') or picked.get('runMode')}")
+        else:
+            sent = journey.pane("compose_send", pane, text=asked["composer"][0], timeout=60)
+            row["began"] = now()
+            if sent.get("error") or sent.get("sent") is not True:
+                row["message"] = f"compose_send: {clean(str(sent.get('error') or sent.get('blocked') or sent), 200)}"
+        with lock:
+            sends.append(row)
+        # The CLI's start, begun beside it.
+        mine = {"driver": "cli", "index": index, "began": now()}
+        with lock:
+            sends.append(mine)
+        thread = threading.Thread(target=cli_start, args=(mine,), daemon=True)
+        thread.start()
+        threads.append(thread)
+        # The composer start's card names its machine a moment after Return, while its tab is still the pane's.
+        for _ in range(4):
+            card = journey.pane("run_mode", pane).get("cloudStart") if pane and "message" not in row else None
+            if isinstance(card, dict) and isinstance(card.get("machine"), str) and card["machine"].strip():
+                row["card_machine"] = card["machine"].strip()
+                break
+            if isinstance(card, dict) and card.get("state") == "failed":
+                row["message"] = clean(str(card.get("message") or "the start failed"), 300)
+                break
+            time.sleep(1)
+
+    machines: dict[str, dict] = {}
+
+    def probe(mid: str) -> None:
+        code, out, _ = journey.cmux("cloud", "exec", "--target", f"machine:{mid}", "--command", command, "--json", timeout=60)
+        said = str((journey.parsed(out) if code == 0 else {}).get("stdout") or "").split()
+        at = now()
+        with lock:
+            seen = machines[mid]
+            if "up" in said:
+                seen.setdefault("connected", at)
+            for driver in tokens:
+                if driver in said:
+                    seen["driver"] = driver
+                    seen.setdefault("replied", at)
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        rows = journey.machine_rows()
+        made = creation_ids(journey) - creations_before
+        at = now()
+        with lock:
+            answered_ids = {s["machine"] for s in sends if s.get("machine")}
+            for mid, row in rows.items():
+                if mid in before or OTHER_RUNS.match(str(row.get("title") or "")):
+                    continue
+                seen = machines.setdefault(mid, {"listed": at, "title": machine_name(row)})
+                seen["status"] = str(row.get("status") or "")
+                if mid in answered_ids:
+                    seen["driver"] = "cli"
+                elif mid in made or seen["title"] in {s.get("card_machine") for s in sends}:
+                    seen.setdefault("driver", "composer")
+            waiting = [mid for mid, seen in machines.items() if mid in rows and "replied" not in seen]
+            finished = all("answered" in s for s in sends if s["driver"] == "cli")
+            expected = sum(1 for s in sends if "message" not in s or s.get("machine"))
+        if finished and not waiting and len(machines) >= expected:
+            break
+        probes = [threading.Thread(target=probe, args=(mid,), daemon=True) for mid in waiting]
+        for thread in probes:
+            thread.start()
+        for thread in probes:
+            thread.join(90)
+        time.sleep(2)
+    for thread in threads:
+        thread.join(5)
+    with lock:
+        table = race_rows([dict(s) for s in sends], {mid: dict(seen) for mid, seen in machines.items()})
+        # Ours to delete: a machine a CLI answer named, one the app's creation record or a start card names, or one
+        # whose transcript holds this race's own reply token. Any other new machine is reported, never deleted.
+        ours = {mid for mid, seen in machines.items() if seen.get("driver")}
+    journey.owned |= ours
+    left = [mid for mid in sorted(ours) if not journey.kill(mid)]
+    journey.owned.difference_update(ours - set(left))
+    return {"count": count, "rows": table, "machines_made": sorted(ours), "machines_left": left,
+            "machines_seen_not_ours": sorted(set(machines) - ours)}
+
+
 def untrusted_rules(folder_kind: str, outcome: str, message: str, problems: list[str]) -> None:
     """The untrusted cell: refused before any lease (the shared rules catch a lease), naming this Mac."""
     if folder_kind != UNTRUSTED:
@@ -776,7 +985,8 @@ def finish(report: dict, out: Path, code: int, quiet: bool = False) -> int:
                            "note": "the full report held a secret-shaped value and was not written"})
     (out / "journey.json").write_text(text + "\n")
     head = f"## Cloud composer journey ({report.get('tag')}{', nightly ' + report['nightly'] if report.get('nightly') else ''})\n\n"
-    (out / "journey.md").write_text(head + f"{report.get('result', '')}\n\n" + grid(report.get("cells") or []))
+    body = race_table(report["race"]["rows"]) if report.get("race") else grid(report.get("cells") or [])
+    (out / "journey.md").write_text(head + f"{report.get('result', '')}\n\n" + body)
     if not quiet:
         print((out / "journey.md").read_text(), flush=True)
     return code
@@ -872,6 +1082,16 @@ def main(argv=None) -> int:
             problem = journey.seed_claude_login(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", ""),
                                                 [personal, args.team, args.removed_team])
             report["claude_login"] = problem or f"seeded {len(journey.seeded_logins)} scopes"
+        racers = race_count(args.only) if args.app else 0
+        if racers:
+            report["race"] = race(journey, racers, args.timeout)
+            report["cells"] = [{"folder": "none", "account": "personal", "mode": "default", "result": "pass",
+                                "machines_made": report["race"]["machines_made"], "machines_left": report["race"]["machines_left"]}]
+            report["machines_left"] = sorted(set(sweep(journey)) | set(report["race"]["machines_left"]))
+            replied = [r for r in report["race"]["rows"] if r.get("replied_s") is not None]
+            report["result"] = (f"race: {len(replied)} of {len(report['race']['rows'])} starts replied"
+                                + (f", {len(report['machines_left'])} machines left" if report["machines_left"] else ""))
+            return finish(report, out, 0 if not report["machines_left"] else 1)
         order = [a for a in ("personal", "team", "removed") if a in ACCOUNTS]
         for account in order:
             team = {"personal": personal, "team": args.team, "removed": args.removed_team}[account]
