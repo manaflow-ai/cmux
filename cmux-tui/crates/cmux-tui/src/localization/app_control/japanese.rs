@@ -265,7 +265,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
         build_request_refused: "この変更には本物のビルドが必要ですが、GitHub が依頼を拒否しました ({why})。`gh auth login` でサインインするか、次を実行してください:\n  {line}",
         build_requested: "この変更には本物のビルドが必要です: CI が {commit} をビルドしています (通常 20〜30 分)。できあがると自動で開きます。Ctrl-C で待つのをやめてもビルドは続きます。",
         build_waiting: "  CI でビルド中 (これまで {minutes} 分)...",
-        build_wait_timeout: "45 分たってもビルドが公開されていません。実行は GitHub Actions (reload-build) にあります。成功すれば `cmux try` で開けます。または次を実行:\n  {line}",
+        build_wait_timeout: "45 分たってもビルドが公開されていません。実行は GitHub Actions の reload-build ワークフローです。成功すれば `cmux try` で開けます。または次を実行:\n  {line}",
         build_ready: "{commit} のビルドができました: 今開きます (`cmux try undo` で今の cmux に戻せます)。",
         share_hint: "この行を送ってください: 相手はターミナルに貼り付けるか、チャットで /try と同じ対象を入力します。チェックアウトは不要です。",
     },

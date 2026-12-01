@@ -747,7 +747,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         build_request_refused: "This change needs a real build, and GitHub refused the request ({why}). `gh auth login` signs you in; or run:\n  {line}",
         build_requested: "This change needs a real build: CI is building {commit} now (usually about 20 to 30 minutes). It opens by itself when it is ready; Ctrl-C stops waiting and the build goes on.",
         build_waiting: "  still building on CI ({minutes} min so far)...",
-        build_wait_timeout: "The build is not published after 45 minutes; its run is on GitHub Actions (reload-build). Once it is green, `cmux try` opens it; or run:\n  {line}",
+        build_wait_timeout: "The build is not published after 45 minutes; its GitHub Actions run is the reload-build workflow. Once it is green, `cmux try` opens it; or run:\n  {line}",
         build_ready: "The build of {commit} is ready: opening it now (`cmux try undo` puts your cmux back).",
         share_hint: "Send that line: the other person pastes it in a terminal (or types /try and the same target in a chat). They need no checkout.",
     },
