@@ -1119,5 +1119,61 @@ class LinuxAppBuildTest(unittest.TestCase):
         self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
 
 
+
+class FailedCaseRerunTest(unittest.TestCase):
+    """cmux#70817 run 46566464554: the Macs' /bin/bash 3.2 has no mapfile, so after real failures the verdict died on
+    "failed_ids: unbound variable" and never named the failed tests. The rerun block runs here under set -u with
+    mapfile and readarray disabled, as bash 3.2 has them."""
+
+    SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+
+    def run_block(self, failed: str, test_exit: int, rerun_exit: int) -> tuple[int, str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "cmux-next-ios/CmuxMobileKit").mkdir(parents=True)
+        (d / "scripts/ci").mkdir(parents=True)
+        (d / "scripts/ci/hung_test_watchdog.py").write_text(
+            "import sys\nprint('RERUN', *sys.argv[1:])\nsys.exit(%d)\n" % rerun_exit)
+        failed_file = d / "failed.txt"
+        failed_file.write_text(failed)
+        block = self.SCRIPT[self.SCRIPT.index("    # FLAKE_RERUN_ALONE"):
+                            self.SCRIPT.index('phase "kit rerun of the failed cases"')]
+        body = "\n".join([
+            "enable -n mapfile readarray", "set -uo pipefail", f"tmp={d}", f"failed_file={failed_file}",
+            f"GITHUB_WORKSPACE_ROOT={d}", f"summary={d}/summary.md", "width=4", "status=1",
+            f"test_exit={test_exit}", "test_common=(-scheme X)", 'phase() { echo "phase $1"; }',
+            "if true; then", block, "    fi", "fi", 'echo "STATUS=$status"'])
+        r = subprocess.run(["bash", "-c", body], cwd=d, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_failures_are_named_and_rerun_without_mapfile(self) -> None:
+        code, out = self.run_block("A/B/one()\nA/B/two()\n", test_exit=65, rerun_exit=0)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("unbound variable", out)
+        self.assertNotIn("command not found", out)
+        self.assertIn("rerunning 2 failed case(s) alone: A/B/one() A/B/two()", out)
+        self.assertIn("-only-testing:A/B/one() -only-testing:A/B/two()", out)
+        self.assertIn("STATUS=0", out)
+
+    def test_a_second_failure_stays_red(self) -> None:
+        code, out = self.run_block("A/B/one()\n", test_exit=65, rerun_exit=1)
+        self.assertNotIn("unbound variable", out)
+        self.assertIn("STATUS=1", out)
+
+    def test_no_failed_ids_is_no_crash(self) -> None:
+        # A crash before any case result (an empty file, or no trailing newline) reads as zero ids, not a crash.
+        for failed in ("", "A/B/one()"):
+            code, out = self.run_block(failed, test_exit=65, rerun_exit=0)
+            self.assertNotIn("unbound variable", out)
+            self.assertEqual(code, 0, out)
+
+    def test_no_bash4_only_builtins(self) -> None:
+        # The Macs run /bin/bash 3.2: no mapfile/readarray, associative arrays, case-folding expansions or wait -n.
+        code = "\n".join(l for l in self.SCRIPT.splitlines() if not l.lstrip().startswith("#"))
+        for pattern in (r"\bmapfile\b", r"\breadarray\b", r"declare -A", r"\$\{\w+(,,|\^\^)\}", r"wait -n"):
+            self.assertIsNone(re.search(pattern, code), pattern)
+
+
 if __name__ == "__main__":
     unittest.main()

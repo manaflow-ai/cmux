@@ -20,9 +20,9 @@
 //!   `agent.chat.memory`), read here before and after (`cmux_tui_platform::process_resources`): CPU
 //!   is the process's CPU time over the window, as a percent of one core; memory is the footprint
 //!   at the end. Chats that share one WebContent process share its row (`shared_with`).
-//! - where the CPU goes, per process: besides the handover's pids, every process under the app (terminal
-//!   hosts, helpers), each `acpmux` (the relay and its keepalives) and `fseventsd` (the system's file
-//!   watcher: what our folder watchers cost it). Each row has `wakeups_per_s` (timers, polling, run-loop
+//! - where the CPU goes, per process: besides the handover's pids, every process under the app and under
+//!   each daemon (terminal hosts, the acpmux daemon's harnesses and helpers), found by walking their trees,
+//!   never by scanning every process. Each row has `wakeups_per_s` (timers, polling, run-loop
 //!   sources and watchers waking that process) and `disk_write_bytes_per_s` (store writes and log volume),
 //!   from `proc_pid_rusage` on macOS (`cmux_tui_platform::process_resources::process_activity`).
 //!
@@ -30,7 +30,7 @@
 //! (an older build) is reported `unavailable` with its error; the rest still run.
 //!
 //! `--log` appends the report as one JSON line to the opt-in log (macOS
-//! `~/Library/Logs/cmux/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux/perf-doctor.jsonl`);
+//! `~/Library/Logs/cmux-next/perf-doctor.jsonl`, else `$XDG_STATE_HOME/cmux-next/perf-doctor.jsonl`);
 //! `--log-file <path>` to another file. Without either nothing is written.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,13 +102,13 @@ pub(super) fn parse(rest: &[String]) -> Result<AppCommand, UsageError> {
 pub(super) fn default_log_path() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     if cfg!(target_os = "macos") {
-        return home.map(|home| home.join("Library/Logs/cmux/perf-doctor.jsonl"));
+        return home.map(|home| home.join("Library/Logs/cmux-next/perf-doctor.jsonl"));
     }
     let state = std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| home.map(|home| home.join(".local/state")))?;
-    Some(state.join("cmux/perf-doctor.jsonl"))
+    Some(state.join("cmux-next/perf-doctor.jsonl"))
 }
 
 /// One process read at one instant.
@@ -122,13 +122,9 @@ pub(super) struct Sample {
 }
 
 fn sample(pid: u32) -> Option<(String, Sample)> {
-    use cmux_tui_platform::process_resources::{
-        process_activity, sample_other_user, sample_process,
-    };
+    use cmux_tui_platform::process_resources::{process_activity, sample_process};
     let activity = process_activity(pid);
-    // Another user's process (fseventsd runs as root) refuses proc_pid_rusage: ps reads its CPU and RSS, and its
-    // wakeups and disk writes stay unknown (null rates).
-    sample_process(pid).or_else(|| sample_other_user(pid)).map(|sample| {
+    sample_process(pid).map(|sample| {
         (
             sample.name,
             Sample {
@@ -141,25 +137,23 @@ fn sample(pid: u32) -> Option<(String, Sample)> {
     })
 }
 
-/// Processes named here are read too, wherever they run: the relay and the system's file watcher.
-pub(super) const RELATED_NAMES: &[&str] = &["acpmux", "fseventsd"];
-
-/// The pids beyond the handover's: every process under the app (`child`), then each [`RELATED_NAMES`]
-/// process not already read (`related`), each with its role.
+/// The pids beyond the handover's: every process under the app and under each of its daemons (the acpmux daemon's
+/// harnesses and helpers, the app's terminal hosts), each once, as `child`. These are the walks the daemon already
+/// does for its own children (`Sampler::tree`); cmux-next never scans every process for a name, so a system
+/// process (fseventsd) is not a row.
 fn related_pids(handover: &Value, known: &[u32]) -> Vec<(u32, &'static str)> {
-    use cmux_tui_platform::process_resources::{Sampler, pids_named};
+    use cmux_tui_platform::process_resources::Sampler;
     let mut seen: BTreeSet<u32> = known.iter().copied().collect();
     let mut out = Vec::new();
-    if let Some(app) = pid_of(&handover["app_pid"]) {
-        for node in Sampler::new().tree(app).nodes {
+    let sampler = Sampler::new();
+    let roots = pid_of(&handover["app_pid"])
+        .into_iter()
+        .chain(handover["daemon_pids"].as_array().into_iter().flatten().filter_map(pid_of));
+    for root in roots {
+        for node in sampler.tree(root).nodes {
             if seen.insert(node.pid) {
                 out.push((node.pid, "child"));
             }
-        }
-    }
-    for (pid, _) in pids_named(RELATED_NAMES) {
-        if seen.insert(pid) {
-            out.push((pid, "related"));
         }
     }
     out
@@ -174,7 +168,7 @@ pub(super) struct Measured {
     /// `agent.chat.memory`'s handover, or its error.
     pub handover: Result<Value, Value>,
     pub names: BTreeMap<u32, String>,
-    /// The pids read beyond the handover's, with their role (`child`, `related`).
+    /// The pids read beyond the handover's, with their role (`child`).
     pub related: Vec<(u32, &'static str)>,
     pub before: BTreeMap<u32, Sample>,
     pub after: BTreeMap<u32, Sample>,
@@ -260,7 +254,7 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
     // The probes: read their state; turn them on for the window if they were off.
     let probes_on = match call("perf.probes.enable", json!({})) {
         Ok(Ok(state)) => {
-            let was_on = state["enabled"].as_bool() == Some(true);
+            let was_on = state.get("enabled").and_then(Value::as_bool) == Some(true);
             measured.probes_were_on = Some(was_on);
             if was_on {
                 true
@@ -318,10 +312,13 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
 
     let mut report = report(&measured);
     if let Some(path) = &command.log {
-        report["log"] = match append_line(path, &report) {
+        let log = match append_line(path, &report) {
             Ok(()) => json!({ "path": path.display().to_string() }),
             Err(error) => json!({ "path": path.display().to_string(), "error": error.to_string() }),
         };
+        if let Some(fields) = report.as_object_mut() {
+            fields.insert("log".into(), log);
+        }
     }
     match global.output {
         OutputMode::Human => {
@@ -357,7 +354,7 @@ fn probe_value(result: Option<&Result<Value, Value>>, probes_error: Option<&Valu
 pub(super) fn report(measured: &Measured) -> Value {
     let at_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let frames = probe_value(measured.frames.as_ref(), measured.probes_error.as_ref());
-    let frame_count = frames["frames"].as_u64().unwrap_or(0);
+    let frame_count = frames.get("frames").and_then(Value::as_u64).unwrap_or(0);
     let layout = match &measured.layout {
         Some((Ok(before), Ok(after))) => layout(before, after, frame_count, measured.top),
         Some((Err(error), _) | (_, Err(error))) => json!({ "unavailable": true, "error": error }),
@@ -430,7 +427,7 @@ pub(super) fn layout(before: &Value, after: &Value, frames: u64, top: usize) -> 
         .flatten()
         .filter_map(|(site, count)| {
             let now = count.as_u64()?;
-            let was = before["sources"][site].as_u64().unwrap_or(0);
+            let was = before.pointer("/sources").and_then(|s| s.get(site)).and_then(Value::as_u64).unwrap_or(0);
             let delta = now.checked_sub(was).unwrap_or(now);
             (delta > 0).then(|| (site.clone(), delta))
         })
@@ -465,9 +462,9 @@ fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
     let after: Vec<i64> =
         after.as_array().into_iter().flatten().filter_map(Value::as_i64).collect();
     for start in 0..=before.len() {
-        let tail = &before[start..];
-        if after.starts_with(tail) {
-            return after[tail.len()..].to_vec();
+        let tail = before.get(start..).unwrap_or_default();
+        if let Some(new) = after.strip_prefix(tail) {
+            return new.to_vec();
         }
     }
     after
@@ -475,7 +472,7 @@ fn new_pane_counts(before: &Value, after: &Value) -> Vec<i64> {
 
 /// How many times a count came straight back (1, 2, 1): a pane shown then taken back, a flicker.
 fn flips(changes: &[i64]) -> usize {
-    changes.windows(3).filter(|w| w[0] == w[2] && w[0] != w[1]).count()
+    changes.windows(3).filter(|w| matches!(w, [a, b, c] if a == c && a != b)).count()
 }
 
 /// The app, its daemons and each chat page's process: CPU over the window and memory at its end.
@@ -537,10 +534,15 @@ pub(super) fn processes(measured: &Measured) -> Value {
             }
             _ => Value::Null,
         };
-        row["wakeups_per_s"] = per_s(before.wakeups, after.wakeups);
-        row["disk_write_bytes_per_s"] = per_s(before.disk_written_bytes, after.disk_written_bytes);
-        if let Some(tabs) = chats_by_pid.get(&pid) {
-            row["chats"] = json!(tabs);
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert("wakeups_per_s".into(), per_s(before.wakeups, after.wakeups));
+            fields.insert(
+                "disk_write_bytes_per_s".into(),
+                per_s(before.disk_written_bytes, after.disk_written_bytes),
+            );
+            if let Some(tabs) = chats_by_pid.get(&pid) {
+                fields.insert("chats".into(), json!(tabs));
+            }
         }
         rows.push(row);
     }
@@ -688,11 +690,11 @@ pub(super) fn human(report: &Value) -> String {
             );
         }
     }
-    if report["probes"]["left_on"] == true {
+    if report.pointer("/probes/left_on") == Some(&Value::Bool(true)) {
         let _ = writeln!(out, "  {}", messages.left_on);
     }
-    if let Some(path) = report["log"]["path"].as_str() {
-        match report["log"]["error"].as_str() {
+    if let Some(path) = report.pointer("/log/path").and_then(Value::as_str) {
+        match report.pointer("/log/error").and_then(Value::as_str) {
             Some(error) => {
                 let _ = writeln!(
                     out,
