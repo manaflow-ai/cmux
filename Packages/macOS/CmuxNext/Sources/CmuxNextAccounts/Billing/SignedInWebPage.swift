@@ -73,6 +73,7 @@ public struct SignedInWebPage {
     public func prepare(_ url: URL, profile: BrowserProfileID) async -> Bool {
         guard mayHandOff(url), let host = url.host?.lowercased() else { return false }
         let names = await cookieNames(profile, host)
+        // main-actor-ok: one request of eight short fields out and one answer line of a few cookies back, once per page open.
         guard let request = await request(url, names), let body = try? JSONEncoder().encode(request),
               let output = try? await run(body),
               let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
