@@ -184,11 +184,6 @@ pub(super) fn app_target(value: Value) -> Value {
     }
 }
 
-/// A VM selector without its `vm:` (or old `machine:`) prefix.
-pub(super) fn bare_id(selector: &str) -> &str {
-    selector.strip_prefix("vm:").or_else(|| selector.strip_prefix("machine:")).unwrap_or(selector)
-}
-
 #[cfg(all(test, unix))]
 mod tests {
     use serde_json::json;
@@ -263,8 +258,5 @@ mod tests {
         assert_eq!(app_target(json!("vm:vm-1")), json!("machine:vm-1"));
         assert_eq!(app_target(json!("machine:vm-1")), json!("machine:vm-1"));
         assert_eq!(app_target(json!("dev")), json!("dev"));
-        assert_eq!(bare_id("vm:vm-1"), "vm-1");
-        assert_eq!(bare_id("machine:vm-1"), "vm-1");
-        assert_eq!(bare_id("dev"), "dev");
     }
 }

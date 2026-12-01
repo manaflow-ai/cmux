@@ -75,17 +75,6 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
             }
         }
         Err(Failure::Daemon(code, message)) => failure(code, message, global.output, 3),
-        Err(Failure::Refused(error)) => {
-            let code = error
-                .pointer("/data/code")
-                .and_then(Value::as_str)
-                .or_else(|| error.pointer("/data/reason").and_then(Value::as_str))
-                .unwrap_or("machine.refused")
-                .to_owned();
-            let message =
-                error.get("message").and_then(Value::as_str).unwrap_or("refused").to_owned();
-            failure(&code, message, global.output, 1)
-        }
     }
 }
 
@@ -126,8 +115,6 @@ fn human(machine: &str, shaped: &Value) -> String {
 enum Failure {
     /// This machine's acpmux did not answer.
     Daemon(&'static str, String),
-    /// It, or the far machine, answered with an error.
-    Refused(Value),
 }
 
 /// The far machine's ports. The old agent daemon relayed the call to the machine; until the

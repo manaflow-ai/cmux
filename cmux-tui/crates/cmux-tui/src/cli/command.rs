@@ -52,8 +52,6 @@ mod terminal;
 mod values;
 mod workspace;
 use journal_flags::{add_journal_subscription, apply_journal_hook_context};
-#[cfg(test)]
-pub(super) use list_filter::CwdFilter;
 pub(super) use list_filter::ListFilter;
 use notification::{parse_notification, parse_notify};
 pub(super) use plan::{

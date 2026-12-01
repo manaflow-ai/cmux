@@ -332,22 +332,20 @@ fn list_threads(link: &AcpmuxLink, socket: &Path) -> Result<Option<(usize, usize
     Ok(list_read(link, socket)?.map(|read| (read.live, read.running)))
 }
 
-/// What [`list_threads`] read: its counts, and how many summaries its walk read (a bounded-away
-/// one counted once, its row by key not again), which a gate checks to prove the read did its work.
+/// What [`list_threads`] read: its counts.
 struct ListRead {
     live: usize,
     running: usize,
-    // Read by the gate only (`list_tests`): the plan needs the counts.
-    #[cfg_attr(not(test), allow(dead_code))]
-    rows: usize,
 }
 
-/// [`list_threads`], with the rows it read.
+/// [`list_threads`]'s read.
 fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failure> {
     use crate::server::agent_session_attach::agent_session_link::list_source::{
         self, INFO_ROWS, Opened, bounded_away, extras, v1_status,
     };
-    use crate::server::agent_session_attach::agent_session_link::list_source::{ListFilter, ListView};
+    use crate::server::agent_session_attach::agent_session_link::list_source::{
+        ListFilter, ListView,
+    };
     use std::ops::ControlFlow;
     if !link.capabilities(None, CALL_TIMEOUT).iter().any(|c| c == INFO_ROWS) {
         return Ok(None);
@@ -356,11 +354,10 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
         Opened::List(source) => source,
         Opened::V1 => return Ok(None),
     };
-    let (mut live, mut running, mut read, mut by_key) = (0, 0, 0, Vec::new());
+    let (mut live, mut running, mut by_key) = (0, 0, Vec::new());
     let local = ListFilter { origin: Some("local".into()) };
     source
         .walk(ListView::Live, Some(local), |summaries| {
-            read += summaries.len();
             for summary in summaries {
                 if bounded_away(&summary) {
                     by_key.push(summary.chat_id);
@@ -412,7 +409,7 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
             queue.push_front(key);
         }
     }
-    Ok(Some(ListRead { live, running, rows: read }))
+    Ok(Some(ListRead { live, running }))
 }
 
 /// A list read that failed: past its deadline, or a socket or wire error.
@@ -428,7 +425,8 @@ fn list_failure(error: std::io::Error) -> Failure {
 /// `residency` (acpmux `hub/residency.rs`) when it has one, else its status (an older acpmux).
 fn count(status: &str, residency: Option<&Value>, live: &mut usize, running: &mut usize) {
     // The versioned residency (`{"v": 1, "resident", "busy"}`), read as plain JSON.
-    if let Some(r) = residency.filter(|r| r.get("v").and_then(Value::as_u64).is_some_and(|v| v >= 1))
+    if let Some(r) =
+        residency.filter(|r| r.get("v").and_then(Value::as_u64).is_some_and(|v| v >= 1))
     {
         let flag = |key: &str| r.get(key).and_then(Value::as_bool).unwrap_or(false);
         *live += usize::from(flag("resident"));
@@ -599,4 +597,3 @@ impl Mux {
 #[cfg(all(test, unix))]
 #[path = "agent_update_owner_tests.rs"]
 mod owner_tests;
-

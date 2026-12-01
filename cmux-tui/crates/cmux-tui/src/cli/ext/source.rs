@@ -56,7 +56,7 @@ pub(super) fn parse(raw: &str, cwd: &Path) -> Result<Source, String> {
             Invalid::CredentialsInUrl => {
                 format!("{raw}: the URL holds a login or token; give it without one (git uses your own)")
             }
-            Invalid::InvalidRef => format!("{raw}: the @REF is not a branch, tag or commit"),
+            Invalid::BadRef => format!("{raw}: the @REF is not a branch, tag or commit"),
         }
     })?;
     // `@REF` wins over a `/tree/` tail (as `machine_repo::parse` reads them).

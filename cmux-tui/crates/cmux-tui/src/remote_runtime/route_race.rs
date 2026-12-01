@@ -45,13 +45,10 @@ pub(crate) struct RouteRace {
 }
 
 impl RouteRace {
-    /// The stagger with no connect time to go by (`cmux_braid_path::STAGGER_UNKNOWN`).
-    pub(crate) const UNKNOWN: Duration = cmux_braid_path::race::STAGGER_UNKNOWN;
-
     /// The race for a dial whose leading route last connected in `lead` (`None`: not known),
     /// on Braid's one stagger rule (RFD 0164 A2, `cmux_braid_path::stagger_for`, the same as
     /// cmux-remote's redial): 1.5 times `lead`, at least the floor, at most
-    /// `cmux_braid_path::race::STAGGER_CEILING` (2 s); [`Self::UNKNOWN`] with no `lead`. A route
+    /// `cmux_braid_path::race::STAGGER_CEILING` (2 s); `cmux_braid_path::race::STAGGER_UNKNOWN` with no `lead`. A route
     /// that took 400 ms over a long path last time gets 600 ms before the next one starts beside
     /// it, one on a LAN gets the floor.
     pub(crate) fn after(lead: Option<Duration>) -> Self {

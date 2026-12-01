@@ -319,7 +319,7 @@ pub(crate) fn take_standby<T>(
     Some(taken)
 }
 
-/// [`next_reconnect_route`] that starts from the standby: a fresh, live one is the answer
+/// [`next_reconnect_route_skipping`] that starts from the standby: a fresh, live one is the answer
 /// with no dial (the standby's route is dialed already). Without one, or when it is stale or
 /// closed, the ordinary pass. Returns the group and, for a stale or closed standby, the one to
 /// close.

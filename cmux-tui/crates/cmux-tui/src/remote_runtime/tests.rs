@@ -4,6 +4,27 @@ use cmux_remote::daemon::RemoteDaemon;
 
 use super::*;
 
+/// One pass over `routes` in their own order, one at a time.
+async fn select_initial_route<T: Send, E: RouteFailure>(
+    routes: &[ResolvedRouteCandidate],
+    session: SessionId,
+    lane_policy: LanePolicy,
+    auth: AuthKind,
+    upgrade: bool,
+    attempt: &impl InitialRouteAttempt<T, E>,
+) -> Result<T, InitialRouteSelectionError<E>> {
+    select_initial_route_from(
+        routes,
+        RouteOrder::default(),
+        session,
+        lane_policy,
+        auth,
+        upgrade,
+        attempt,
+    )
+    .await
+}
+
 #[cfg(unix)]
 mod first_connect_recovery;
 #[cfg(unix)]

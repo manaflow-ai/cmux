@@ -55,17 +55,6 @@ pub(super) fn apply(
     }
 }
 
-/// `result` with only the rows `plan.filter` keeps, for rows that did not
-/// come from this session (the app's Cloud machine workspaces): `--name`
-/// filters them, and a workspace or pane `--cwd`, which needs the session's
-/// terminals, is refused rather than ignored.
-pub(super) fn apply_listed(plan: &RequestPlan, result: Value) -> Result<Value, Value> {
-    let WireOperation::Typed(operation) = &plan.operation else { return Ok(result) };
-    let result = by_creator(&plan.filter, result);
-    let Some(scope) = scope_of(*operation) else { return Ok(result) };
-    listed(&plan.filter, scope, result)
-}
-
 /// The rows `--created-by` keeps: a space carries `created_by`, a workspace and a tab
 /// `extra.created_by`.
 fn by_creator(filter: &ListFilter, result: Value) -> Value {
@@ -78,32 +67,6 @@ fn by_creator(filter: &ListFilter, result: Value) -> Value {
             })
             .collect(),
     )
-}
-
-fn listed(filter: &ListFilter, scope: Scope, result: Value) -> Result<Value, Value> {
-    if filter.is_empty() {
-        return Ok(result);
-    }
-    if filter.tree && scope == Scope::Workspace {
-        return Err(serde_json::json!({
-            "code": "validation.invalid",
-            "message": "--tree needs the session's panes and tabs, and a Cloud machine's \
-                        workspaces come from the app without them; drop --tree, or list the \
-                        machine's terminals with `cmux --machine <machine> terminal list`",
-            "retryable": false,
-        }));
-    }
-    if filter.cwd.is_some() && scope != Scope::Terminal {
-        return Err(serde_json::json!({
-            "code": "validation.invalid",
-            "message": "--cwd needs the session's terminals, and a Cloud machine's workspaces \
-                        come from the app without them; filter with --name, or list the \
-                        machine's terminals with `cmux --machine <machine> terminal list --cwd <path>`",
-            "retryable": false,
-        }));
-    }
-    let Value::Array(rows) = result else { return Ok(result) };
-    Ok(Value::Array(rows.into_iter().filter(|row| keeps(filter, scope, None, row)).collect()))
 }
 
 fn scope_of(operation: ResourceOperation) -> Option<Scope> {

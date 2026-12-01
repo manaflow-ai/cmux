@@ -12,6 +12,7 @@
 //! a time, so the last change queued is the last one on disk.
 
 use std::sync::{Arc, Condvar, Mutex};
+#[cfg(test)]
 use std::time::{Duration, Instant};
 
 type Write<T> = dyn Fn(Vec<T>) + Send + Sync;
@@ -73,6 +74,8 @@ impl<T: Send + 'static> WriteBehind<T> {
     }
 
     /// Wait until every change queued so far is written, at most `bound`. Whether it was.
+    /// Tests only: a running client never waits for the write.
+    #[cfg(test)]
     pub fn flush(&self, bound: Duration) -> bool {
         let deadline = Instant::now() + bound;
         let mut state = self.shared.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -103,4 +106,3 @@ fn drain<T>(shared: &Shared<T>) {
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (shared.write)(batch)));
     }
 }
-

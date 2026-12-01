@@ -62,7 +62,7 @@ fn a_bundle_masks_every_string_of_its_records_its_title_and_its_diff() {
     let secret = token();
     let source = Source { title: Some(format!("use {secret}")), harness: None };
     let records = vec![json!({"seq": 1, "kind": "tool_call",
-        "msg": {"args": [format!("echo {secret}")], "nested": {"out": secret.clone()}}})];
+        "msg": {"args": [format!("echo {secret}")], "nested": {"out": secret}}})];
     let repo = Repo {
         remote_url: None,
         head: "abc".into(),

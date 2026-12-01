@@ -211,7 +211,10 @@ fn a_terminal_agent_with_the_cmux_tools_off_gets_only_computer_use() {
                         "params": {"clientInfo": {"name": "claude-code"}}}))
         .unwrap();
     let instructions = init["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.starts_with(crate::computer_use_bridge::tools::INSTRUCTIONS), "{instructions}");
+    assert!(
+        instructions.starts_with(crate::computer_use_bridge::tools::INSTRUCTIONS),
+        "{instructions}"
+    );
     assert!(instructions.contains("cu.click"), "{instructions}");
 
     let listed =
@@ -272,7 +275,10 @@ fn docs_for_cu_answer_the_family_with_example_scripts() {
     assert_eq!(names, expected, "{answer}");
     for tool in answer["tools"].as_array().unwrap() {
         let text = tool["description"].as_str().unwrap();
-        assert!(!text.contains(crate::computer_use_bridge::tools::INSTRUCTIONS), "rules once: {text}");
+        assert!(
+            !text.contains(crate::computer_use_bridge::tools::INSTRUCTIONS),
+            "rules once: {text}"
+        );
     }
     assert_eq!(
         answer["servers"][crate::computer_use_bridge::tools::SERVER_NAME],

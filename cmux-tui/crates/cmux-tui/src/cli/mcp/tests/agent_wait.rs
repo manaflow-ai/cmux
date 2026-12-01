@@ -81,9 +81,6 @@ fn agents_wait_idle_targets_the_tab_and_the_agent_id_too() {
     }
 }
 
-/// A GUI chat that starts while the app is unavailable still runs in acpmux, with
-/// a session UUID but no terminal, agent_ record or visible tab. Waiting on the
-/// UUID must read the scoped acpmux state instead of calling it missing.
 #[test]
 fn agents_wait_returns_at_once_when_the_condition_already_holds() {
     let mut server = Server::new(Fake::live(Some(daemon("idle")), None), None);

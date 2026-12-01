@@ -110,7 +110,6 @@ const MAX_NETWORKS: usize = 16;
 /// when none did here yet, the latest winner anywhere (the memory before B2).
 #[derive(Debug)]
 pub(super) struct LastGoodRoute {
-    daemon: String,
     /// This machine's network fingerprint at open (`None`: offline or switched off).
     network: Option<String>,
     remembered: Mutex<Option<Remembered>>,
@@ -161,13 +160,13 @@ impl LastGoodRoute {
             }
         });
         let broken = cmux_braid_path::LastGood::new(STALE_AFTER);
-        let writer = path.clone().map(|path| {
-            let (daemon, network) = (daemon.clone(), network.clone());
+        let writer = path.map(|path| {
+            let network = network.clone();
             super::write_behind::WriteBehind::new(move |ops: Vec<Op>| {
                 write_ops(&path, &daemon, network.as_deref(), ops);
             })
         });
-        Some(Self { daemon, network, remembered: Mutex::new(remembered), broken, writer })
+        Some(Self { network, remembered: Mutex::new(remembered), broken, writer })
     }
 
     /// The candidate to dial first: the remembered one, when it is still a candidate. `None`
@@ -265,7 +264,9 @@ impl LastGoodRoute {
         }
     }
 
-    /// Wait for the changes queued so far to reach the disk, at most `bound`.
+    /// Wait for the changes queued so far to reach the disk, at most `bound` (tests only: a
+    /// running client never waits for the write).
+    #[cfg(test)]
     pub(super) fn flush(&self, bound: Duration) -> bool {
         self.writer.as_ref().is_none_or(|writer| writer.flush(bound))
     }
@@ -320,10 +321,10 @@ fn apply(entry: &mut Entry, network: Option<&str>, change: Change) {
             entry.latest = Some(route);
         }
         Change::Failed(hash) => {
-            if let Some(network) = network {
-                if entry.networks.get(network).is_some_and(|route| route.route == hash) {
-                    entry.networks.remove(network);
-                }
+            if let Some(network) = network
+                && entry.networks.get(network).is_some_and(|route| route.route == hash)
+            {
+                entry.networks.remove(network);
             }
             if entry.latest.as_ref().is_some_and(|route| route.route == hash) {
                 entry.latest = None;

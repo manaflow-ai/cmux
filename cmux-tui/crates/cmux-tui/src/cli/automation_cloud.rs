@@ -251,16 +251,6 @@ pub(super) fn command_machine(body: &Value) -> Option<&str> {
     body.get("steps")?.as_array()?.iter().find_map(|s| s.get("machine")?.as_str())
 }
 
-/// The script `logs RUN --target cloud` runs on the machine: the run's log,
-/// wherever the machine user's home is.
-pub(super) fn log_script(run: &str) -> String {
-    let run = super::terminal_talk::shell_quote(run);
-    format!(
-        "for f in \"$HOME/.cmux/automations/runs/\"{run}/log /home/*/.cmux/automations/runs/{run}/log /root/.cmux/automations/runs/{run}/log; do \
-         if [ -r \"$f\" ]; then tail -c 262144 \"$f\"; exit 0; fi; done; echo \"no log for this run on the machine\" >&2; exit 3"
-    )
-}
-
 /// A fresh idempotency key for one mutation of this command (the global
 /// `--idempotency-key` wins, so a retried command applies once).
 pub(super) fn key(global: &GlobalArgs, verb: &str) -> String {

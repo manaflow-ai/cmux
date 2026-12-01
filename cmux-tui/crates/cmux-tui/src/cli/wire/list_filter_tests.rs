@@ -71,37 +71,11 @@ fn a_tree_gives_each_workspace_its_panes_tabs_and_creator() {
 fn ids_keep_only_the_named_workspaces() {
     let filter = ListFilter { ids: vec!["ws_a".into(), "ws_c".into()], ..ListFilter::default() };
     let rows = json!([{"id": "ws_api"}, {"id": "ws_b"}, {"id": "ws_c1"}]);
-    assert_eq!(
-        listed(&filter, Scope::Workspace, rows).unwrap(),
-        json!([{"id": "ws_api"}, {"id": "ws_c1"}])
-    );
-    let tree = ListFilter { tree: true, ..ListFilter::default() };
-    assert_eq!(
-        listed(&tree, Scope::Workspace, json!([])).unwrap_err()["code"],
-        "validation.invalid"
-    );
-}
-
-/// The app's Cloud machine workspaces skip the daemon's list: `--name`
-/// still filters them, and `--cwd` is refused instead of ignored.
-#[test]
-fn rows_from_the_app_are_filtered_by_name_and_refuse_a_workspace_cwd() {
-    let rows = json!([{"id": "ws_api", "name": "api"}, {"id": "ws_web", "name": "web"}]);
-    let by_name = ListFilter { name: Some("api".to_owned()), ..ListFilter::default() };
-    assert_eq!(
-        listed(&by_name, Scope::Workspace, rows.clone()).unwrap(),
-        json!([{"id": "ws_api", "name": "api"}])
-    );
-    assert_eq!(listed(&ListFilter::default(), Scope::Workspace, rows.clone()).unwrap(), rows);
-    let by_cwd = ListFilter {
-        cwd: Some(super::super::super::command::CwdFilter::for_test("/work")),
-        ..ListFilter::default()
-    };
-    let error = listed(&by_cwd, Scope::Workspace, rows).unwrap_err();
-    assert_eq!(error["code"], "validation.invalid");
-    let terminals = json!([{"id": "t1", "cwd": "/work/app"}, {"id": "t2", "cwd": "/home"}]);
-    assert_eq!(
-        listed(&by_cwd, Scope::Terminal, terminals).unwrap(),
-        json!([{"id": "t1", "cwd": "/work/app"}])
-    );
+    let kept: Vec<&Value> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| keeps(&filter, Scope::Workspace, None, row))
+        .collect();
+    assert_eq!(kept, [&json!({"id": "ws_api"}), &json!({"id": "ws_c1"})]);
 }

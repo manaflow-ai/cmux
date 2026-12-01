@@ -114,7 +114,7 @@ fn create_verb(words: &[String]) -> Result<i32, String> {
             "--base" => base = Some(value()?),
             "--expect" => expect.push(value()?),
             "--expect-exit" => {
-                expect_exit = Some(value()?.parse().map_err(|_| "--expect-exit takes a number")?)
+                expect_exit = Some(value()?.parse().map_err(|_| "--expect-exit takes a number")?);
             }
             "--setup" => setup = value()?,
             "--require" => {

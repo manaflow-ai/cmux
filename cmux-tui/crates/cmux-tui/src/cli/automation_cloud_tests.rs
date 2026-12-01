@@ -164,11 +164,6 @@ fn the_step_scripts_start_once_wait_and_answer_the_commands_exit() {
     let (code, _, err) = step(&wait_script(1, true), &home, "run_slow");
     assert_eq!(code, 124, "{err}");
     assert!(err.contains("timed out"));
-    let (code, out, _) = step(&log_script("run_fail"), &home, "x");
-    assert_eq!(code, 0);
-    assert!(out.contains("building"));
-    let (code, _, _) = step(&log_script("run_none"), &home, "x");
-    assert_eq!(code, 3);
     let _ = std::fs::remove_dir_all(&home);
 }
 

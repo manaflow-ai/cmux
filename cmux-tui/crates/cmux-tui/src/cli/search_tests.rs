@@ -43,28 +43,6 @@ fn search_page_filter_tokens_narrow_kinds() {
     assert_eq!(parsed.kinds, vec![Kind::Session]);
 }
 
-#[test]
-fn session_hits_become_rows_once_per_turn() {
-    let answer = json!({
-        "hits": [
-            {"session": "lane-a", "session_id": "s1", "host": "box", "turn_time": "09:00",
-             "role": "user", "preview": "fix the deploy"},
-            {"session": "lane-a", "session_id": "s1", "host": "box", "turn_time": "09:00",
-             "role": "assistant", "preview": "deploy fixed"},
-            {"session": "", "session_id": "s2", "host": "", "turn_time": "10:00",
-             "role": "user", "preview": "deploy again"}
-        ],
-        "incomplete": ["peer x: offline"]
-    });
-    let (rows, incomplete) = sessions::rows(&answer);
-    assert_eq!(rows.len(), 2);
-    assert_eq!(rows[0].title, "lane-a");
-    assert_eq!(rows[0].subtitle, "box · 09:00 · fix the deploy");
-    assert_eq!(rows[1].title, "s2");
-    assert!(rows.iter().all(|row| row.found));
-    assert_eq!(incomplete, ["peer x: offline"]);
-}
-
 fn row(kind: Kind, title: &str, found: bool) -> Row {
     Row {
         kind,

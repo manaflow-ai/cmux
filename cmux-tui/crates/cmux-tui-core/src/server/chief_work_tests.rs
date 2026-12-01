@@ -207,7 +207,7 @@ fn chief_work_command_bounds_report_only_omitted_rows() {
 fn chief_work_carries_each_chats_plan_from_its_row_with_no_extra_read() {
     let list = json!({"source": "agent", "done": 2, "total": 5, "current": "Wire the panel", "next": "Write tests", "updatedAt": 7});
     let mut child = session("child", json!({"mux.parent": "optchat-chief:12345678"}));
-    child["taskList"] = list.clone();
+    child["taskList"] = list;
     let mut root = session("turn", json!({"cmux.chief": "12345678"}));
     root["taskList"] =
         json!({"source": "chief", "done": 9, "total": 4, "current": "", "updatedAt": 8});

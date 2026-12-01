@@ -5,7 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 
-
 pub(crate) const GITHUB: &str = "github.com";
 
 /// A repository a machine clones.
@@ -36,14 +35,12 @@ pub(crate) enum Invalid {
     /// A token or password in the URL: it would land in the machine's git config.
     #[serde(rename = "credentialsInURL")]
     CredentialsInUrl,
-    InvalidRef,
+    /// The `@REF` is not a branch, tag or commit name.
+    #[serde(rename = "invalidRef")]
+    BadRef,
 }
 
 impl Repo {
-    pub(crate) fn new(owner: &str, name: &str) -> Self {
-        Self { owner: owner.into(), name: name.into(), r#ref: None, host: github() }
-    }
-
     pub(crate) fn is_github(&self) -> bool {
         self.host == GITHUB
     }
@@ -52,44 +49,9 @@ impl Repo {
         format!("https://{}/{}/{}.git", self.host, self.owner, self.name)
     }
 
-    /// Relative to the machine user's home.
-    pub(crate) fn directory(&self) -> String {
-        format!("work/{}", self.name)
-    }
-
     /// `OWNER/NAME` (the group path on another host), for a person reading why it failed.
     pub(crate) fn display(&self) -> String {
         format!("{}/{}", self.owner, self.name)
-    }
-
-    /// The spec that parses back to this repository.
-    pub(crate) fn spec(&self) -> String {
-        let base = if self.is_github() {
-            self.display()
-        } else {
-            format!("https://{}/{}/{}", self.host, self.owner, self.name)
-        };
-        match &self.r#ref {
-            Some(r) => format!("{base}@{r}"),
-            None => base,
-        }
-    }
-
-    /// `repo.json`: what the machine was asked to clone, for a person or a tool reading the
-    /// machine. Sorted keys, and `/` written `\/`, byte for byte as the app always wrote it.
-    pub(crate) fn record(&self) -> String {
-        let mut object = serde_json::Map::new();
-        object.insert("dir".into(), format!("~/{}", self.directory()).into());
-        if !self.is_github() {
-            object.insert("host".into(), self.host.clone().into());
-        }
-        object.insert("name".into(), self.name.clone().into());
-        object.insert("owner".into(), self.owner.clone().into());
-        if let Some(r) = &self.r#ref {
-            object.insert("ref".into(), r.clone().into());
-        }
-        object.insert("url".into(), self.url().into());
-        serde_json::Value::Object(object).to_string().replace('/', "\\/")
     }
 }
 
@@ -292,7 +254,7 @@ pub(crate) fn parse(raw: &str) -> Result<Repo, Invalid> {
     if let Some(r) = &r#ref
         && !is_ref(r)
     {
-        return Err(Invalid::InvalidRef);
+        return Err(Invalid::BadRef);
     }
     Ok(Repo { owner: owner.clone(), name, r#ref, host: github() })
 }
@@ -326,7 +288,7 @@ fn other(host: &str, mut path: Vec<String>, mut r#ref: Option<String>) -> Result
     if let Some(r) = &r#ref
         && !is_ref(r)
     {
-        return Err(Invalid::InvalidRef);
+        return Err(Invalid::BadRef);
     }
     Ok(Repo { owner: groups.join("/"), name, r#ref, host: host.to_owned() })
 }

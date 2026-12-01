@@ -129,12 +129,6 @@ impl CwdFilter {
         let cwd = Path::new(cwd);
         self.roots.iter().any(|root| cwd.starts_with(Path::new(root)))
     }
-
-    /// The filter of an absolute `path`, for tests elsewhere in the CLI.
-    #[cfg(test)]
-    pub(in crate::cli) fn for_test(path: &str) -> Self {
-        Self { roots: vec![path.to_owned()] }
-    }
 }
 
 /// `path` with `.` dropped and `..` taking off the previous part, without

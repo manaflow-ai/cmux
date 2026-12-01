@@ -91,7 +91,7 @@ pub(super) fn parse(rest: &[String]) -> Result<(Verb, Opts), UsageError> {
                         .map(|s| s.trim().to_owned())
                         .filter(|s| !s.is_empty())
                         .collect(),
-                )
+                );
             }
             "all" => all = true,
             "json" => {}
@@ -135,19 +135,14 @@ pub(super) fn parse(rest: &[String]) -> Result<(Verb, Opts), UsageError> {
             if !cmux_vault_e2e::valid_name(&name) {
                 return Err(UsageError::new(format!("{name} is not a name the vault keeps")));
             }
-            Verb::Set { name, scope: scope.clone().unwrap_or(Scope::All) }
+            Verb::Set { name, scope: scope.unwrap_or(Scope::All) }
         }
-        ("rm" | "remove", args) => Verb::Rm { name: one(args)?, scope: scope.clone() },
+        ("rm" | "remove", args) => Verb::Rm { name: one(args)?, scope },
         ("import", args) => {
             if only.is_some() && all {
                 return Err(UsageError::new("pick one of --only and --all"));
             }
-            Verb::Import {
-                file: one(args)?.into(),
-                only: only.clone(),
-                all,
-                scope: scope.clone().unwrap_or(Scope::All),
-            }
+            Verb::Import { file: one(args)?.into(), only, all, scope: scope.unwrap_or(Scope::All) }
         }
         ("sync", []) => Verb::Sync,
         _ => return Err(usage()),
