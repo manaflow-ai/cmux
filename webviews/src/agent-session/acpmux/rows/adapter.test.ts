@@ -101,17 +101,8 @@ test("a decided ask adapted before the chat's harness is known names its mode on
 });
 
 test("a tool call's times are the daemon's: started when its row is born, ended by a later patch", async () => {
-  const call = row(1, {
-    kind: "tool",
-    open: true,
-    body: {
-      callId: "c1",
-      title: "Read a.rs",
-      kind: "read",
-      status: "in_progress",
-      startedAt: 6000,
-    },
-  });
+  const body = { callId: "c1", title: "Read a.rs", kind: "read", status: "in_progress", startedAt: 6000 };
+  const call = row(1, { kind: "tool", open: true, body });
   const { snapshot, op } = await chat([call]);
   const adapter = new ChatAdapter({ sessionId: "s1" });
   const tool = () =>
@@ -128,7 +119,7 @@ test("a tool call's times are the daemon's: started when its row is born, ended 
       ...call,
       rev: 2,
       open: false,
-      body: { ...call.body, status: "completed", endedAt: 7000 },
+      body: { ...body, status: "completed", endedAt: 7000 },
     },
   });
   expect(tool().startedAt).toBe(6000);
