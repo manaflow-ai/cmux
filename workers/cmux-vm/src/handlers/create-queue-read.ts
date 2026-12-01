@@ -10,11 +10,6 @@
  *
  * Queue off (PROVIDER_CREATE_CONCURRENCY "none"): { enabled: false }.
  *
- * `admission`: "fixed" or "adaptive" (PROVIDER_CREATE_ADMISSION). Adaptive adds `limit` (the learned limit now; `cap`
- * is where it started), `floor`, `ceiling`, `in_slow_lane` and `slow_lane` (creates past their soft deadline, and how
- * many of them stop counting), `soft_ms`, `base_slow` (the long-run share of creates going slow) and
- * `held_under` (the limit it may not pass for now after a cut, or null). They are absent until the first create.
- *
  * `addresses`: the last address census (upstream/address-census.ts) the same object keeps, cut to counts: the
  * account's VMs by state, ours against customers', and each network's capacity and held addresses by id (never its
  * slug or range). null when no census has run. It rides here, queue on or off, so the platform's operator census
@@ -99,12 +94,6 @@ export const handleCreateQueueRead = async (request: Request, deps: CreateQueueR
     mean_hold_ms: snapshot.meanHoldMs,
     oldest_hold_ms: snapshot.oldestHoldMs,
     oldest_wait_ms: snapshot.oldestWaitMs,
-    admission: deps.settings.adaptive === undefined ? "fixed" : "adaptive",
-    ...(snapshot.adaptive === undefined ? {} : {
-      limit: snapshot.adaptive.limit, floor: snapshot.adaptive.floor, ceiling: snapshot.adaptive.ceiling,
-      in_slow_lane: snapshot.adaptive.inSlowLane, slow_lane: snapshot.adaptive.slowLane, soft_ms: snapshot.adaptive.softMs,
-      base_slow: snapshot.adaptive.baseSlow, held_under: snapshot.adaptive.heldUnder,
-    }),
   };
   console.log(JSON.stringify({ event: "cmux_vm_create_queue_read", reader: key.id, ...body }));
   return json({ ...body, addresses }, 200);

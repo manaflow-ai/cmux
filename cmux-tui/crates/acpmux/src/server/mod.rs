@@ -99,16 +99,12 @@ mod fanout_encode_tests;
 mod fanout_row_tests;
 // Which connections a hub event wakes, and what that costs at 4, 16 and 64 connections.
 #[cfg(test)]
-#[path = "ephemeral_restart_tests.rs"]
-mod ephemeral_restart_tests;
-#[cfg(test)]
 #[path = "fanout_interest_tests.rs"]
 mod fanout_interest_tests;
 mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
-mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;

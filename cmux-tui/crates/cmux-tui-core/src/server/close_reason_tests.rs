@@ -4,7 +4,6 @@
 //! opened for itself.
 
 use super::super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     // An undecodable request is a `bad request` on the wire (server/responses.rs).

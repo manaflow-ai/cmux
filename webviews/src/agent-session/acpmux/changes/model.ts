@@ -48,6 +48,11 @@ export type GitStatus = {
   detached?: boolean;
 };
 
+export type ChangesLoad =
+  | { state: "loading" }
+  | { state: "error"; message?: string }
+  | { state: "loaded"; changeSet: ChangeSet };
+
 /// Where the view reads a scope from: the session host, or the mock daemon in mock mode.
 /// `status` names the branch the Branch scope compares with its base.
 /// `turn` reads a turn's checkpoint pair (turnCheckpoint.ts), when the host keeps them.

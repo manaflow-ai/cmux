@@ -51,31 +51,7 @@ import Testing
         #expect(made == Self.machine)
         #expect(calls.prompts.isEmpty, "the person's own click is the confirmation")
         #expect(calls.approved == ["apr_1"])
-        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place"])
-    }
-
-    /// An app, Cloud app server or API with no `cloud.machine.place` (the bundled catalog before it, a downgrade):
-    /// the refusal ran nothing, so the same create goes as `cloud.machine.create`; any other refusal is the answer.
-    @Test func anUnknownPlaceFallsBackToCreateOnce() async throws {
-        let calls = Calls()
-        calls.pending = false
-        var create = flow(calls)
-        create.run = { op, _, _, _ in
-            await MainActor.run { calls.ops.append(op) }
-            if op == "cloud.machine.place" { throw CloudAppOpFailure(code: "apps.op.unknown", message: "cmux/cloud has no op cloud.machine.place") }
-            return .object(["machine": Self.machine])
-        }
-        #expect(try await create.create(name: nil, startedByPerson: true) == Self.machine)
-        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.create"])
-
-        let refused = Calls()
-        var plan = flow(refused)
-        plan.run = { op, _, _, _ in
-            await MainActor.run { refused.ops.append(op) }
-            throw CloudAppOpFailure(code: CloudAppOpFailure.planRequired, message: "needs a plan")
-        }
-        await #expect(throws: CloudAppOpFailure.self) { try await plan.create(name: nil, startedByPerson: true) }
-        #expect(refused.ops == ["cloud.machine.place"])
+        #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
     }
 
     @Test func aBackendCapabilityRefusalSendsNoCreateOrApproval() async throws {
@@ -152,7 +128,7 @@ import Testing
         #expect(made == Self.machine)
         #expect(calls.prompts.isEmpty)
         #expect(recorded.isEmpty, "nothing was answered here, so nothing is recorded as answered")
-        #expect(calls.ops == ["cloud.machine.place", "cloud.machine.place"])
+        #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
     }
 
     @Test func aClosedItemWhoseHoldStaysPendingEndsStillPending() async throws {

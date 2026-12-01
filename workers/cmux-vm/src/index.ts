@@ -97,12 +97,6 @@ export interface Env {
   readonly CMUX_VM_TEAM_KEYS?: string;
   /** Provider creates in flight per environment; the rest queue (src/limits/create-admission.ts). Default 3 (measured); "none" turns the queue off. */
   readonly PROVIDER_CREATE_CONCURRENCY?: string;
-  /** "adaptive": the create limit is learned between PROVIDER_CREATE_FLOOR and PROVIDER_CREATE_CEILING, starting at PROVIDER_CREATE_CONCURRENCY (limits/create-admission.ts AdaptiveSettings). Unset or "fixed": the fixed cap. */
-  readonly PROVIDER_CREATE_ADMISSION?: string;
-  /** Adaptive only: the limit's floor (default 3), its ceiling (default 24) and how many creates past their soft deadline stop counting (default twice the ceiling). */
-  readonly PROVIDER_CREATE_FLOOR?: string;
-  readonly PROVIDER_CREATE_CEILING?: string;
-  readonly PROVIDER_CREATE_SLOW_LANE?: string;
   /** Slots for a person's start beside the create slots (limits/create-admission.ts startSlots); unset or 0 is off. */
   readonly PROVIDER_START_SLOTS?: string;
   /** The longest a create waits in that queue before a retryable 503, in ms (0..120000). Default 25000 (the platform's 270 s create budget less 245 s of create work). */
@@ -169,12 +163,9 @@ const liveServices = (env: Env) => {
   );
 };
 
-const createAdmissionSettingsOf = (env: Env) =>
-  parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS, env.PROVIDER_CREATE_ADMISSION, env.PROVIDER_CREATE_FLOOR, env.PROVIDER_CREATE_CEILING, env.PROVIDER_CREATE_SLOW_LANE);
-
 /** The environment's one provider create queue (limits/create-admission.ts), unless PROVIDER_CREATE_CONCURRENCY is "none". */
 const createAdmissionOf = (env: Env) => {
-  const settings = createAdmissionSettingsOf(env);
+  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
   const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
@@ -388,7 +379,7 @@ const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
   const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
   return handleCreateQueueRead(request, {
     serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
-    settings: createAdmissionSettingsOf(env),
+    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS),
     read: () => queue().readCreateQueue(),
     addresses: () => queue().addressCensus(),
     now: () => Date.now(),

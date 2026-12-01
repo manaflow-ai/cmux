@@ -41,24 +41,3 @@ fn background_holds_for_the_guard_and_this_thread_only() {
     }
     assert!(!in_background());
 }
-
-/// The child starts lowered, and what it starts in turn (git's
-/// `pack-objects` under `bundle create`) inherits it: no renice after
-/// the spawn to race.
-#[cfg(target_os = "linux")]
-#[test]
-fn background_lowers_the_child_and_its_children_from_the_start() {
-    let nice_of = |background: bool| {
-        let _guard = background.then(super::background);
-        let mut command = Command::new("sh");
-        command.args(["-c", "sh -c 'cut -d\" \" -f19 /proc/$$/stat'"]);
-        lower_command_if_background(&mut command);
-        let output = command.output().unwrap();
-        String::from_utf8(output.stdout).unwrap().trim().parse::<i32>().unwrap()
-    };
-    let base = nice_of(false);
-    assert_eq!(nice_of(true), 19, "the grandchild runs at nice 19");
-    // SAFETY: getpriority(2) on this process.
-    let own = unsafe { libc::getpriority(libc::PRIO_PROCESS as _, 0) };
-    assert_eq!(base, own, "outside the guard it is unchanged");
-}

@@ -12,11 +12,25 @@
 // and its status dot together at the top) and claude/live/sidebar-project-groups-status-dots (a
 // dot, words only where there is something to read).
 import { WaitSpinner } from "./conversation/WaitSpinner";
-import { useT } from "./i18n";
+import { useT, type Translate } from "./i18n";
 import type { MachineCardModel } from "./machineCardModel";
-import { formatNumber, machineSpecsText, machineStatusWord } from "./machineCardText";
+import { machineStatusWord } from "./machineCardText";
 import "./planUsageCard.css";
 import "./machineCard.css";
+
+const formatNumber = (value: number) =>
+  value.toLocaleString(globalThis.document?.documentElement?.lang || undefined, { maximumFractionDigits: 1 });
+
+/// "4 vCPU · 16 GB · 64 GB disk", or as much of it as the record says.
+function machineSpecsText(specs: MachineCardModel["specs"], t: Translate): string | undefined {
+  if (!specs) return undefined;
+  const parts = [
+    specs.cpu !== undefined ? t("machineCard.specCpu", { n: formatNumber(specs.cpu) }) : undefined,
+    specs.memoryGB !== undefined ? t("machineCard.specMemory", { n: formatNumber(specs.memoryGB) }) : undefined,
+    specs.diskGB !== undefined ? t("machineCard.specDisk", { n: formatNumber(specs.diskGB) }) : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return parts.length > 0 ? parts.join(" · ") : undefined;
+}
 
 /// The card itself, from its model. No control of its own: its rows are the picker's (keyboard and
 /// pointer as every other row), so it is a labelled group of text and meters.

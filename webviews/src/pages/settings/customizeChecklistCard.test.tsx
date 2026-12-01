@@ -2,24 +2,14 @@
 // one click per customization. A switch writes the setting as its own row does, a managed key stays
 // locked, a library entry runs `customize library on|off`, every other switch waits in a collapsed
 // group, and one search opens every group to what matches.
-import type { ReactNode } from "react";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, test, spyOn } from "bun:test";
 import { installDom } from "./testDom";
-import type { MockOptions } from "./mockProvider";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderCard, settle, click, changeValue } = await import("./testing");
-const { useStore } = await import("./context");
-const { CustomizeChecklistCard } = await import("./components/CustomizeChecklist");
+const { renderPage, settle, click, changeValue } = await import("./testing");
 const { mockManagedKey } = await import("./mockProvider");
-
-function WithQuery({ children }: { children: ReactNode }) {
-  const store = useStore();
-  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
-}
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -37,13 +27,8 @@ const ids = (id: string) =>
   );
 const count = (id: string) => group(id)!.querySelector("[data-checklist-count]")!.textContent;
 
-async function open(mock?: MockOptions) {
-  page = await renderCard(
-    <WithQuery>
-      <CustomizeChecklistCard />
-    </WithQuery>,
-    { mock },
-  );
+async function open() {
+  page = await renderPage({ path: "/settings/customize" });
   await settle();
   return page;
 }
@@ -164,7 +149,10 @@ test("search does not narrow Turn All Off to only the matching switches", async 
 
 test("code recovery switches off PR layers without changing ordinary library entries", async () => {
   const { mockLibraryWithExperiments } = await import("./mockLibrary");
-  page = await open({ library: mockLibraryWithExperiments() });
+  page = await renderPage({
+    path: "/settings/customize",
+    mock: { library: mockLibraryWithExperiments() },
+  });
   await settle();
   const before = page.provider.library.entries.filter((entry) => !entry.code);
   await click(group("code")!.querySelector<HTMLButtonElement>('[data-checklist-turn-off="code"]')!);

@@ -286,9 +286,7 @@ class Fixture {
       {
         protocolVersion: 1,
         transport: "acpmux-websocket",
-        // Loopback, as the fake answers `origin: "local"`: an open guesses its origin from the endpoint to send
-        // the chat's attach with `initialize` (#55175, `guessLocalOrigin`), and a missed guess attaches again.
-        endpoint: "ws://127.0.0.1:1/",
+        endpoint: "ws://new-tab.invalid/",
         token: "t",
         sessionId,
       },

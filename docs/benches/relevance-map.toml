@@ -283,7 +283,7 @@ tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p cmux-chat-index", "c
 [[area]]
 name = "Agent chat transcript (web)"
 paths = ["webviews/src/agent-session"]
-benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag", "webviews/bench/thread-rail-hover.bench.ts"]
+benches = ["webviews/bench/transcript-*.bench.ts", "webviews/bench/chat-*.bench.ts", "webviews/bench/million-event-chat.bench.ts", "snappy", "typing", "pane-resize-drag"]
 tests = ["bash scripts/ci/run-webviews-tests.sh src/agent-session"]
 # A count, not a time (RFD 0225 gap 5): the same verdict on any runner.
 budget = "at 100,000 transcript rows: a streamed token makes at most 4 drawn rows new and reuses every turn before the live one"
@@ -318,9 +318,9 @@ run = ["cd webviews && bun bench/project-picker-open.bench.ts 3 1000,10000"]
 
 [[area]]
 name = "Session list readers"
-paths = ["webviews/src/agent-session/acpmux/sessionList.ts", "webviews/src/agent-session/acpmux/sessionIndex.ts", "webviews/src/agent-session/acpmux/session-list", "webviews/src/agent-session/acpmux/steerQueue", "webviews/src/agent-session/acpmux/dotGrid", "webviews/src/agent-session/acpmux/ChiefDock.tsx", "webviews/src/agent-session/acpmux/homeListsModel.ts", "webviews/src/agent-session/acpmux/newtab/recentProject.ts", "webviews/src/agent-session/acpmux/sessionReaders.ts"]
+paths = ["webviews/src/agent-session/acpmux/sessionList.ts", "webviews/src/agent-session/acpmux/sessionIndex.ts", "webviews/src/agent-session/acpmux/session-list", "webviews/src/agent-session/acpmux/steerQueue", "webviews/src/agent-session/acpmux/dotGrid", "webviews/src/agent-session/acpmux/ChiefDock.tsx", "webviews/src/agent-session/acpmux/homeListsModel.ts", "webviews/src/agent-session/acpmux/newtab/recentProject.ts"]
 benches = ["webviews/bench/session-store-change.bench.ts", "webviews/bench/session-scale-typing.bench.ts", "webviews/bench/session-change-cpu.bench.ts"]
-tests = ["bash scripts/ci/run-webviews-tests.sh sessionListCost.test sessionListGrowth.test session-list/ dotGrid/ ChiefDock.test HomeLists.test session-readers-dsa.test"]
+tests = ["bash scripts/ci/run-webviews-tests.sh sessionListCost.test sessionListGrowth.test session-list/ dotGrid/ ChiefDock.test HomeLists.test"]
 
 [[area]]
 name = "Model picker search"
@@ -365,8 +365,6 @@ situations = ["main-thread"]
 benches = ["LayoutDragBench", "PaneMotionBench"]
 tests = ["swift test --package-path Packages/macOS/CmuxNext --filter 'LayoutIncrementalBoundTests|LayoutDragBench|DividerCursorNoRegionRebuildTests'"]
 
-# RFD 0199 section 10 also names a `terminal-find-long-history` bench and a `run` with `budget_s`: not on main yet
-# (libghostty-vt needs zig on Linux); add them here when the bench lands.
 [[area]]
 name = "Terminal core (Rust)"
 paths = ["cmux-tui/crates/ghostty-vt", "cmux-tui/crates/cmux-terminal-find", "cmux-tui/crates/cmux-terminal-projection"]
@@ -391,8 +389,6 @@ benches = []
 tests = ["cargo test --manifest-path cmux-tui/Cargo.toml -p ghostty-vt a_long_history_page_looks_up_each_page_not_each_row"]
 budget = "under 1,024 row lookups per 8,192-row scrollback page"
 
-# RFD 0199 section 9 adds `GlobalSearchScaleTests` (CmuxNextAppTests) to this area's tests: not on main yet. When it lands,
-# add "swift test --package-path Packages/macOS/CmuxNext --filter GlobalSearchScaleTests" here.
 [[area]]
 name = "Palette and omnibar"
 paths = ["Packages/macOS/CmuxNext/Sources/CmuxNextPalette"]

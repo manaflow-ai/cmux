@@ -446,6 +446,12 @@
           "tests/test_ci_spec_checks.py"
         ]
       },
+      "nightly-guards": {
+        "why": "calls a reusable workflow (ci-guards.yml); the callee's own jobs route",
+        "suggested_inputs": [
+          ".github/workflows/ci-guards.yml"
+        ]
+      },
       "pr-red-checks": {
         "why": "a roll-up: it judges the results of jobs that are routed themselves; its cost is one small runner",
         "suggested_inputs": [

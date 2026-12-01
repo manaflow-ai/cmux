@@ -223,7 +223,7 @@ public final class SidebarDocSections {
             listed.formUnion(members.map(\.id))
             sections.append(CmuxNextDaemon.SidebarSection(group: model(group), workspaces: members))
         }
-        let placed = projection.placedBySession[session] ?? []
+        let placed = Set(projection.items.keys.filter { $0.sessionID == session }.map(\.workspaceID))
         var unplaced = workspaces.filter { w in !listed.contains(w.id) && !(w.resourceID.map { placed.contains($0.rawValue) } ?? false) }
         // One that listed before keeps its slot (its group, under the same row) until the document places it again.
         let waiting = holdSlots(unplaced, session: roomKey, in: &sections, machineSections: &machineSections)

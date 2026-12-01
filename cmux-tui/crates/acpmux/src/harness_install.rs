@@ -6,10 +6,6 @@
 //!   `machine-join.sh` runs on a joined machine), which puts `claude` in `~/.local/bin`.
 //! - `codex`: cmux's managed Codex runtime (`managed_codex`: the pinned official release, its
 //!   SHA-256 checked), on macOS and Linux.
-//! - `antigravity`: Google's own Antigravity CLI installer, which puts `agy` in `~/.local/bin`.
-//! - `opencode`, `pi`: their npm packages with `npm install -g` where npm is on this machine;
-//!   without npm, OpenCode's own installer script. Pi is two packages: the `pi` CLI and the
-//!   `pi-acp` adapter its profile starts.
 //!
 //! Each step is one JSON line on stdout with `--json` (`{"step", "state", "detail"}`), so a caller
 //! can draw progress; the last line is the result (`{"id", "installed", "path", "version"}`), or the
@@ -26,24 +22,7 @@ pub const AGENTS: &[(&str, &str, &str)] = &[
     ("codex", "Codex", "https://developers.openai.com/codex/cli"),
     // Google Antigravity's CLI, `agy` (speaks ACP as `agy acp`), not the Gemini CLI.
     ("antigravity", "Antigravity CLI", "https://antigravity.google/docs"),
-    ("opencode", "OpenCode", "https://opencode.ai/docs"),
-    ("pi", "Pi", "https://github.com/earendil-works/pi"),
 ];
-
-/// The npm packages an install of `id` puts on this machine, each with the program it provides;
-/// the last program is the one the harness profile starts (`config/discover.rs`).
-pub fn npm_packages(id: &str) -> &'static [(&'static str, &'static str)] {
-    match id {
-        "opencode" => &[("opencode", "opencode-ai")],
-        // pi-acp spawns `pi --mode rpc`: the adapter alone does not run.
-        "pi" => &[("pi", "@mariozechner/pi-coding-agent"), ("pi-acp", "pi-acp")],
-        _ => &[],
-    }
-}
-
-/// OpenCode's own installer, for a machine with no npm (it puts `opencode` in `~/.opencode/bin`;
-/// it redirects to raw.githubusercontent.com, measured 2026-11-30).
-const OPENCODE_INSTALLER: &str = "https://opencode.ai/install";
 
 const CLAUDE_INSTALLER: &str = "https://claude.ai/install.sh";
 /// Every hop [`CLAUDE_INSTALLER`] takes: it redirects to its bootstrap here (2026-11-29), and
@@ -112,42 +91,6 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }
-        "opencode" | "pi" => {
-            let packages = npm_packages(id);
-            let (program, _) = packages[packages.len() - 1];
-            if packages.iter().all(|(bin, _)| local_bin_path(bin).is_some())
-                && let Some(path) = local_bin_path(program)
-            {
-                step(
-                    "check",
-                    "done",
-                    &format!("{name} is already installed at {}", path.display()),
-                );
-                return Ok(result_line(id, &path));
-            }
-            if let Some(npm) = local_bin_path("npm") {
-                let names: Vec<&str> = packages.iter().map(|(_, pkg)| *pkg).collect();
-                step("install", "running", &format!("npm install -g {}", names.join(" ")));
-                let mut args = vec!["install", "-g"];
-                args.extend(&names);
-                run_program(&npm, &args).await.map_err(|e| fail(format!("{e:#}")))?;
-            } else if id == "opencode" {
-                step("download", "running", OPENCODE_INSTALLER);
-                let script = fetch(OPENCODE_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
-                step("download", "done", &format!("{} bytes", script.len()));
-                step("install", "running", "the official installer");
-                run_installer(&script).await.map_err(|e| fail(format!("{e:#}")))?;
-            } else {
-                return Err(fail(
-                    "it installs with npm, and this machine has no npm (install Node.js first)"
-                        .into(),
-                ));
-            }
-            let path = installed_path(program, &npm_global_bin().await)
-                .ok_or_else(|| fail(format!("the install finished but no {program} was found")))?;
-            step("install", "done", &path.display().to_string());
-            result_line(id, &path)
-        }
         "codex" => {
             step("download", "running", "the pinned official Codex release");
             let ready =
@@ -178,34 +121,6 @@ fn local_bin_path(program: &str) -> Option<PathBuf> {
         let local = dirs::home_dir()?.join(".local/bin").join(program);
         is_executable(&local).then_some(local)
     })
-}
-
-/// `program` where an install just put it: PATH, `~/.local/bin`, npm's global bin, or OpenCode's
-/// installer folder `~/.opencode/bin`.
-fn installed_path(program: &str, npm_bin: &Option<PathBuf>) -> Option<PathBuf> {
-    local_bin_path(program).or_else(|| {
-        let home = dirs::home_dir();
-        npm_bin
-            .iter()
-            .cloned()
-            .chain(home.map(|h| h.join(".opencode/bin")))
-            .map(|dir| dir.join(program))
-            .find(|path| is_executable(path))
-    })
-}
-
-/// The folder `npm install -g` puts programs in (`npm prefix -g`/bin), when npm answers.
-async fn npm_global_bin() -> Option<PathBuf> {
-    let npm = local_bin_path("npm")?;
-    let out = tokio::time::timeout(
-        Duration::from_secs(20),
-        tokio::process::Command::new(npm).args(["prefix", "-g"]).output(),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    let prefix = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && !prefix.is_empty()).then(|| PathBuf::from(prefix).join("bin"))
 }
 
 pub(crate) fn which_on_path(program: &str) -> Option<PathBuf> {
@@ -250,57 +165,21 @@ async fn run_installer(_script: &str) -> Result<()> {
 
 #[cfg(unix)]
 async fn run_installer(script: &str) -> Result<()> {
-    run_bounded("the installer", Path::new("/bin/bash"), &["-s"], Some(script)).await
-}
-
-/// `program ARGS` with no terminal, bounded as [`run_installer`] is; its own output is kept for
-/// the error.
-#[cfg(not(unix))]
-async fn run_program(_program: &Path, _args: &[&str]) -> Result<()> {
-    bail!("this install runs on macOS and Linux")
-}
-
-#[cfg(unix)]
-async fn run_program(program: &Path, args: &[&str]) -> Result<()> {
-    run_bounded(&program.display().to_string(), program, args, None).await
-}
-
-/// `program ARGS`, with `stdin` written to it (else no stdin), in a process group of its own; the
-/// limit covers the whole run: past it, the group (the program and anything it started) is
-/// killed, so nothing outlives the command. A failure names its last line of output.
-#[cfg(unix)]
-async fn run_bounded(
-    label: &str,
-    program: &Path,
-    args: &[&str],
-    stdin: Option<&str>,
-) -> Result<()> {
     use tokio::io::AsyncWriteExt as _;
-    let mut child = tokio::process::Command::new(program)
-        .args(args)
-        .stdin(if stdin.is_some() {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
+    let mut child = tokio::process::Command::new("/bin/bash")
+        .arg("-s")
+        .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .process_group(0)
         .kill_on_drop(true)
         .spawn()?;
     let group = child.id();
-    let input = match stdin {
-        Some(text) => Some((
-            child.stdin.take().ok_or_else(|| anyhow!("no stdin for {label}"))?,
-            text.to_owned(),
-        )),
-        None => None,
-    };
+    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin for bash"))?;
+    let script = script.to_owned();
     let run = async move {
-        if let Some((mut pipe, text)) = input {
-            pipe.write_all(text.as_bytes()).await?;
-            drop(pipe);
-        }
+        stdin.write_all(script.as_bytes()).await?;
+        drop(stdin);
         anyhow::Ok(child.wait_with_output().await?)
     };
     let out = match tokio::time::timeout(CLAUDE_INSTALL_LIMIT, run).await {
@@ -310,11 +189,11 @@ async fn run_bounded(
                 // SAFETY: killpg signals only the group this function started (process_group(0)).
                 unsafe { libc::killpg(group as i32, libc::SIGKILL) };
             }
-            bail!("{label} did not finish in {} s", CLAUDE_INSTALL_LIMIT.as_secs())
+            bail!("the installer did not finish in {} s", CLAUDE_INSTALL_LIMIT.as_secs())
         }
     };
     if !out.status.success() {
-        bail!("{label} exited with {}: {}", out.status, last_line(&out.stderr, &out.stdout))
+        bail!("the installer exited with {}: {}", out.status, last_line(&out.stderr, &out.stdout))
     }
     Ok(())
 }
