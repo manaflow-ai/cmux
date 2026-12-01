@@ -12,7 +12,6 @@ use cmux_tui_core::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[cfg(unix)]
 mod acp;
-// This build's identity, installed by the binary (cmux-tui src/bin/cmux-tui.rs).
 #[cfg(unix)]
 mod agent_browser_provider;
 #[cfg(unix)]
