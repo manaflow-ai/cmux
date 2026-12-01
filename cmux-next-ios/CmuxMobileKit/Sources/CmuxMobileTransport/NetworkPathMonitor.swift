@@ -150,8 +150,10 @@ public final class NetworkPathMonitor: @unchecked Sendable {
                 preferredWiFi: preferred?.type == .wifi,
                 preferredWired: preferred?.type == .wiredEthernet)
             #if canImport(CmuxMobileLinkFFI)
-            // The next WireGuard dial picks its ultra mode with it (Rust `ultra_for_dial`).
-            setCellularPath(cellular: kind == "lte")
+            // The next WireGuard dial picks its ultra mode with it (Rust `ultra_for_dial`), and
+            // with Low Data Mode it holds bulk uploads until the person's yes (Rust `metered`).
+            Self.updateMeteredPath(cellular: kind == "lte",
+                                   constrained: path.isExpensive || path.isConstrained)
             // The key-to-paint histogram's network tag (Rust `key_paint`).
             setNetworkKind(kind: kind)
             #endif
@@ -172,6 +174,16 @@ public final class NetworkPathMonitor: @unchecked Sendable {
     deinit {
         monitor.cancel()
     }
+
+    #if canImport(CmuxMobileLinkFFI)
+    static func updateMeteredPath(cellular: Bool, constrained: Bool) {
+        // Set the incoming metered flag before clearing the outgoing one. Moving
+        // between cellular and Low Data Mode Wi-Fi must never briefly open the gate.
+        if cellular { setCellularPath(cellular: true) }
+        setConstrainedPath(constrained: constrained)
+        if !cellular { setCellularPath(cellular: false) }
+    }
+    #endif
 
     static func signature(_ path: NWPath) -> String {
         NetworkPathFilter.signature(interfaces: path.availableInterfaces.map(\.name), gateways: path.gateways.map { "\($0)" })

@@ -175,6 +175,14 @@ pub struct LinkStat {
     /// handed them to the transport ([`crate::outbox_wait`]). Slow with `rtt` fast is this side.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outbox_us: Option<OutboxWaitSummary>,
+    /// Upload bytes this link sent on a metered network with the person's yes ([`crate::metered`]),
+    /// since it came up. Absent when none (and from libraries before it: v stays 1).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bulk_metered: Option<u64>,
+    /// Upload bytes this link sent on a metered network without the person's yes, since it came
+    /// up: the gate holds them, so this is absent unless the gate leaks (ledger W5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bulk_unconsented: Option<u64>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -224,7 +232,19 @@ impl LinkStat {
         self.outbox_us = wait.summary();
         self
     }
+
+    /// Add the link's metered upload bytes (absent when 0).
+    #[must_use]
+    pub fn with_metered_bulk(mut self, sent: crate::metered::MeteredBulkSent) -> Self {
+        let some = |n: u64| (n > 0).then_some(n.min(MAX_BULK_BYTES));
+        self.bulk_metered = some(sent.consented);
+        self.bulk_unconsented = some(sent.unconsented);
+        self
+    }
 }
+
+/// The most `bulkMetered` or `bulkUnconsented` says (1 TB).
+pub const MAX_BULK_BYTES: u64 = 1_000_000_000_000;
 
 /// Why a link closed, as one of a few fixed words (its reason is free text).
 pub fn end_kind(reason: &str) -> &'static str {
@@ -348,6 +368,8 @@ impl Reporter {
             spike_count: 0,
             spikes: Vec::new(),
             outbox_us: None,
+            bulk_metered: None,
+            bulk_unconsented: None,
         })
     }
 }
@@ -405,7 +427,9 @@ pub fn spawn(
                     cellular(),
                 )
                 .map(|stat| {
-                    stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait())
+                    stat.with_keys(&key_echo::take(), reporter.up_at)
+                        .with_outbox(&link.take_outbox_wait())
+                        .with_metered_bulk(link.metered_bulk_sent())
                 });
             if let Some(mut stat) = stat {
                 stat.portmap = portmap();
@@ -447,8 +471,10 @@ pub fn spawn(
                 cellular(),
             );
             let Some(stat) = stat else { return };
-            let mut stat =
-                stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait());
+            let mut stat = stat
+                .with_keys(&key_echo::take(), reporter.up_at)
+                .with_outbox(&link.take_outbox_wait())
+                .with_metered_bulk(link.metered_bulk_sent());
             stat.portmap = portmap();
             if !send(&signaling, &hop_session, stat).await || reason == Reason::End {
                 return;
@@ -564,6 +590,25 @@ mod tests {
         assert_eq!((c.pings, c.lost), (0, 0));
     }
 
+    /// Old Worker, new phone: with nothing sent metered the frame is the v1 shape it always was;
+    /// with bytes it only adds optional fields (the Worker ignores fields it does not know, and
+    /// `backend/test/link-stat.test.ts` reads both shapes).
+    #[test]
+    fn metered_bulk_bytes_are_optional_fields_of_v1() {
+        let up = Instant::now();
+        let mut reporter = Reporter::new(TransportKind::WireGuard, LinkPath::Direct, up);
+        let stat = reporter.build(Reason::First, up, &pings(1, 1, 0, &[9]), None, None, true).unwrap();
+        let none = stat.clone().with_metered_bulk(crate::metered::MeteredBulkSent::default()).to_text();
+        assert_eq!(none, stat.to_text());
+        assert!(!none.contains("bulk"), "{none}");
+        let some =
+            stat.with_metered_bulk(crate::metered::MeteredBulkSent { consented: 4_194_304, unconsented: 0 });
+        let json: serde_json::Value = serde_json::from_str(&some.to_text()).unwrap();
+        assert_eq!(json["v"], 1);
+        assert_eq!(json["bulkMetered"], 4_194_304);
+        assert!(json.get("bulkUnconsented").is_none(), "{json}");
+    }
+
     #[test]
     fn every_stat_is_bounded_whatever_its_numbers() {
         let up = Instant::now();
@@ -595,7 +640,11 @@ mod tests {
         stat.portmap = Some(PortmapStat { by: "nat-pmp", used: false });
         let mut wait = OutboxWait::default();
         wait.record(u64::MAX);
-        stat = stat.with_outbox(&wait);
+        stat = stat.with_outbox(&wait).with_metered_bulk(crate::metered::MeteredBulkSent {
+            consented: u64::MAX,
+            unconsented: u64::MAX,
+        });
+        assert_eq!(stat.bulk_unconsented, Some(MAX_BULK_BYTES));
         assert_eq!(stat.outbox_us.unwrap().max, crate::outbox_wait::MAX_US);
         let m = crate::outbox_wait::MAX_US;
         stat.outbox_us = Some(OutboxWaitSummary { n: 100_000_000, p50: m, p95: m, p99: m, max: m });

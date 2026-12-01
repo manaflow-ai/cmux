@@ -275,7 +275,8 @@ let package = Package(
                 .product(name: "CmuxSpinner", package: "CmuxSpinner"),
                 // The window's layout at its size (one pane or two), decided in Rust.
                 .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
-            ]
+            ],
+            resources: [.process("Resources")]
         ),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileDesignCoreTests", dependencies: ["CmuxMobileDesignCore"]),

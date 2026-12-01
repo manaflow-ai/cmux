@@ -199,6 +199,7 @@ public struct RootView: View {
                         : .opacity.combined(with: .scale(scale: 0.92)).animation(theme.motion.snap.animation.unlessReduceMotion))
             }
         }
+        .modifier(MeteredBulkAlert())
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
         // Sign in with GitHub on a Cloud start or a chat's card runs the account's GitHub connect.
