@@ -209,6 +209,8 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
     # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
     "cmux-tui/crates/cmux-window-rules/src/",
+    # CmuxNextHomeEngine's rule wire types likewise (HomeRulesWireTypesPlugin, home_rules.json).
+    "cmux-tui/crates/cmux-home-rules/src/",
     "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
