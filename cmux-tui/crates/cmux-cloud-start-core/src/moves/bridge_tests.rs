@@ -5,11 +5,11 @@ fn names() -> Names {
     Names { device: "Leo's MacBook Pro".into(), machine: "Cloud".into() }
 }
 
-fn line(status: serde_json::Value) -> Line {
+fn line(status: Value) -> Line {
     read(&json!({"chat": "c1", "status": status, "unknown": []}).to_string()).unwrap()
 }
 
-fn status(state: &str, set: (u64, u64), full: serde_json::Value) -> serde_json::Value {
+fn status(state: &str, set: (u64, u64), full: Value) -> Value {
     json!({
         "schema": "cmux.sync-status.v1", "state": state,
         "working_set": {"files": set.1, "bytes": set.1 * 100, "held_files": set.0, "held_bytes": set.0 * 100},

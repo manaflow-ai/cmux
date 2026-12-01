@@ -1420,7 +1420,7 @@ fn attach(
         if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref())
             && projected.overlay.bulk_resume_after_away()
         {
-            spawn_bulk_copy(projected.overlay.clone(), line.name.clone());
+            spawn_bulk_copy(projected.overlay.clone(), line.name);
         }
         let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
         return Ok((projected.clone(), with_pins(data, &projected)));
