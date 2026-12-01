@@ -175,7 +175,7 @@ public struct CloudChatEnv {
     /// The start card's text: names only, never a value.
     enum Strings {
         static func noHost(_ names: [String]) -> String {
-            String(localized: "cloudStart.chatEnv.noHost", defaultValue: "\(names.joined(separator: ", ")) looks like a secret with no known host, so it can't reach the Cloud machine safely. Turn it off in Cloud options, or add it to a Cloud environment with the host it is for.", bundle: .localizedModule)
+            String(localized: "cloudStart.chatEnv.noHost", defaultValue: "\(names.joined(separator: ", ")) looks like a secret with no known host, so Cloud won't send it. Turn it off in Cloud options and send again.", bundle: .localizedModule)
         }
 
         static func vaultOff(_ names: [String]) -> String {
