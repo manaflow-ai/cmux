@@ -18,7 +18,24 @@ final class ChatRowContext {
     var openDiff = OpenDiffAction { _, _ in }
     var openFile = OpenFileAction { _, _ in }
     var attachmentLoader = AttachmentLoader { _ in nil }
-    var openURL = OpenURLAction { _ in .systemAction }
+    /// Override for opening a link in a transcript row (used by tests); nil routes via `ChatLinkRouter`
+    /// (`cmux://` in-app, `FileLink` in preview, `http(s)` / system schemes via `UIApplication.shared.open`).
+    var openLink: ((URL) -> ChatLinkRouter.Outcome)?
+
+    @discardableResult
+    func open(_ url: URL) -> ChatLinkRouter.Outcome {
+        if let openLink { return openLink(url) }
+        return ChatLinkRouter.open(url, openFile: { [openFile] path, line in
+            openFile(path, line: line)
+        })
+    }
+
+    var openURL: OpenURLAction {
+        OpenURLAction { [weak self] url in
+            guard let self else { return .discarded }
+            return self.open(url) == .ignored ? .discarded : .handled
+        }
+    }
     /// A tapped disclosure holds its line while it opens or closes (the dock sets it).
     var foldHold = TranscriptFoldHold(begin: {}, end: {})
     /// A subagent row tapped in a nested-subagent card: the chat pushes its transcript (the
@@ -162,8 +179,6 @@ struct ChatRowView: View {
             EditedFilesCard(changeSet: changes)
         case .stopped:
             Text("Stopped").font(.footnote).foregroundStyle(.tertiary)
-        case .notSent:
-            NotSentLine(turnID: row.turnID, store: store)
         case .subagentOf(let parent):
             SubagentOfPill(parent: parent)
         case .subagentFooter(let footer):
@@ -275,27 +290,4 @@ enum ChatShare {
         top.present(sheet, animated: true)
     }
 }
-/// A message that could not reach the Mac within ``AgentChatStore/sendDeadline``: one quiet line
-/// under its bubble, in the chat's own secondary ink (no toast, no banner, no spinner). A tap sends
-/// it again under the same id, so the Mac runs it once.
-struct NotSentLine: View {
-    let turnID: String
-    let store: AgentChatStore
-
-    var body: some View {
-        Button {
-            store.sendAgain(turnID: turnID)
-        } label: {
-            Text(String(localized: "mobile.agentChat.notSent", defaultValue: "Not sent · Tap to send again", bundle: .module))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 18)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.cmuxPressFill)
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .accessibilityIdentifier("agentChat.notSent")
-    }
-}
-
 #endif

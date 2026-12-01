@@ -43,6 +43,7 @@ use ghostty_vt::KittyReplayState;
 use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(test)]
 use sha2::Digest;
 #[cfg(test)]
 use tungstenite::WebSocket;
@@ -94,7 +95,7 @@ use crate::{
     PairingDecision, PaneId, ScreenId, SplitDir, SplitId, SurfaceId, SurfaceKind,
     ViewportWidthError, WorkspaceId, WorkspaceMutation, ZoomMode,
 };
-// `Node`: only the tests below `server` build layout nodes; `node_json` is in `tree_wire`.
+// `Node`: only tests below `server` build layout nodes; `node_json` is in `tree_wire`.
 #[cfg(test)]
 use crate::Node;
 #[cfg(test)]
@@ -146,8 +147,6 @@ mod machine_chats;
 #[cfg(unix)]
 mod mobile_chat;
 #[cfg(unix)]
-pub(crate) use agent_session_attach::agent_session_link::chat_marks::ChatMarkError;
-#[cfg(unix)]
 pub use agent_session_attach::{
     AGENT_SESSION_ATTACH_CAPABILITY, AGENT_SESSION_FOLDERS_CAPABILITY,
     AGENT_SESSION_FORK_CAPABILITY, AGENT_SESSION_PREWARM_CAPABILITY,
@@ -176,13 +175,10 @@ mod command_args;
 #[cfg(unix)]
 mod fs_wire;
 mod input_qos;
-#[cfg(unix)]
-mod projection_away;
-#[cfg(all(test, target_os = "macos"))]
-pub(crate) use input_qos::current_thread_qos as current_input_thread_qos;
-pub(crate) use input_qos::raise_this_thread as raise_input_thread_qos;
 mod line_connection;
 mod line_value;
+#[cfg(unix)]
+mod projection_away;
 pub(crate) mod tree_reply_text;
 use command_args::{
     parse_direction, parse_split_dir, parse_zoom_mode, present_nullable, workspace_mutation,
@@ -209,6 +205,7 @@ mod browser_host_command;
 mod browser_profiles;
 pub(crate) mod clipboard_read;
 mod close_tabs_command;
+use close_tabs_command::batch_close_terminals_json;
 mod cloud_attachments;
 mod cloud_conversations;
 pub mod cloud_host_replica;
@@ -226,6 +223,8 @@ use resource_trust::{
     trusted_local_resource_client,
 };
 mod api_revision_wire;
+#[cfg(unix)]
+mod carrier_role;
 mod conversation_tabs_wire;
 mod conversations;
 mod detached_terminals;
@@ -238,11 +237,6 @@ mod frontend_browser_history;
 mod history_search;
 mod icon_assets;
 mod launch_snapshot;
-pub(crate) use launch_snapshot::{
-    LAUNCH_SNAPSHOT_FILE, LaunchSnapshotFlush, MAX_LAUNCH_SNAPSHOT_BYTES,
-};
-#[cfg(unix)]
-mod carrier_role;
 #[cfg(unix)]
 mod native_owner;
 mod new_screen;
@@ -300,7 +294,7 @@ mod tab_create_wire;
 mod tab_park;
 mod tab_restart;
 mod websocket_listener;
-use crate::tree_wire::{node_json, screen_json, tree_json};
+use crate::tree_wire::{node_json, tree_json};
 pub(crate) use cmd_subscribe::AGENT_PRESENCE_REPLAY_CAPABILITY;
 pub(crate) use cmd_subscribe::SCREEN_DEVICE_IDENTITY_CAPABILITY;
 pub(crate) use cmd_subscribe::SUBSCRIBE_SCROLL_ON_ATTACH_CAPABILITY;
@@ -353,7 +347,7 @@ pub use capabilities::{
 mod daemon_build;
 #[cfg(test)]
 use crate::socket_path::default_socket_path_in_runtime_dir;
-#[cfg(unix)]
+#[cfg(all(unix, test))]
 pub(crate) use crate::socket_path::unix_socket_path_fits;
 pub use crate::socket_path::{
     default_socket_path, try_default_socket_path, try_default_socket_path_in_base,
@@ -765,9 +759,6 @@ pub fn api_revision_compat() -> &'static cmux_api_compat::Compat {
 #[cfg(test)]
 use crate::protocol_key::PROTOCOL_KEY_TEXT_MAX_BYTES;
 pub use crate::protocol_key::ProtocolKeyInput;
-pub(crate) use crate::protocol_key::{
-    decode_terminal_host_clear_history, encode_terminal_host_clear_history,
-};
 
 mod wire_values;
 use wire_values::{default_renderer_capability_ttl_ms, json_line_payload_len, machine_usage_json};
@@ -1039,6 +1030,8 @@ enum Command {
     /// connections only; read-only: it saves nothing (`cmux gc` saves the
     /// unowned-host sightings).
     ProcessCensus,
+    /// `cmux live auto` (live_auto.rs). Trusted local connections only.
+    LiveAuto(crate::live_auto::Params),
     /// `terminal-command-history-v1`, trusted local only (server/command_history.rs).
     SetTerminalCommandHistory(command_history::SetParams),
     ListTerminalCommands(command_history::ListParams),
@@ -2797,21 +2790,6 @@ fn resolve_tab_refs(mux: &Mux, refs: &[TabRef]) -> anyhow::Result<Vec<SurfaceId>
 /// Upper bound on one `close-tabs` request; larger sets split into several.
 const MAX_CLOSE_TABS_SURFACES: usize = 4096;
 
-fn batch_close_terminals_json(outcome: &crate::mux::BatchCloseOutcome) -> Value {
-    Value::Array(
-        outcome
-            .terminals()
-            .into_iter()
-            .map(|terminal| {
-                json!({
-                    "terminal_id": terminal.terminal_id,
-                    "terminal_incarnation": terminal.terminal_incarnation,
-                })
-            })
-            .collect(),
-    )
-}
-
 /// A client transaction id: opaque, 1-128 printable ASCII characters.
 fn validate_client_transaction(transaction: Option<&str>) -> anyhow::Result<()> {
     if let Some(transaction) = transaction {
@@ -3149,10 +3127,12 @@ use journal_stream::run_session_journal_stream;
 use session_event_stream::run_session_event_stream;
 
 mod git_lane;
+pub mod hooks;
+pub(crate) use hooks::hooks;
 mod resource_waits;
 use resource_waits::start_resource_wait;
 mod resource_clients;
-pub(crate) use resource_clients::public_client_id;
+pub(crate) use crate::client_public_id::public_client_id;
 use resource_clients::{
     browser_cells_for_pixels, browser_pixels_for_cells, prepare_resource_client_detach,
     resource_browser_surface, resource_browser_viewer_release, resource_browser_viewer_resize,
@@ -3218,7 +3198,7 @@ fn layout_request_to_spec(layout: LayoutRequest) -> anyhow::Result<LayoutSpec> {
     }
 }
 
-use tree_json::{ShortIds, pane_json, tree_delta_json};
+use tree_json::tree_delta_json;
 // Tests below `server` build trees through these; the daemon reaches them via `tree_wire`.
 #[cfg(test)]
 use tree_json::{tree_entity_json, workspaces_json};
