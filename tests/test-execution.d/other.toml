@@ -774,6 +774,10 @@ path = "tests/test_mobile_live_tests_guard_ios_only_types.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_move_inline_tests.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_needs_verdict.py"
 lane = "linux-guard"
 
