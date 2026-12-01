@@ -604,6 +604,7 @@ agent-chat/public/app.css
 agent-chat/server.ts
 agent-chat/src/agentBrands.generated.ts
 agent-chat/src/components/Chat.tsx
+art/manifest.json
 backend/AGENTS.md
 backend/apps/api/src/auth.ts
 backend/apps/api/src/auto-sessions/routes.ts
@@ -720,6 +721,7 @@ cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/set-test-notes.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
+cmux-next-ios/verify/agentqa/aq.py
 cmux-next-ios/verify/agentqa/live.py
 cmux-next-ios/verify/alignment/alignscan.swift
 cmux-next-ios/verify/alignment/compare.py
@@ -753,7 +755,6 @@ cmux-tui/bindings/codegen/generate.py
 cmux-tui/bindings/codegen/naming.py
 cmux-tui/bindings/codegen/pane/__init__.py
 cmux-tui/bindings/codegen/swift_app/__init__.py
-cmux-tui/bindings/codegen/swift_app/bindings.json
 cmux-tui/bindings/codegen/swift_ffi/__init__.py
 cmux-tui/bindings/codegen/tests/__init__.py
 cmux-tui/bindings/codegen/validate.py
@@ -883,6 +884,7 @@ cmux-tui/build-support/source-watch-build.rs
 cmux-tui/build-support/source-watch.rs
 cmux-tui/crates/acpmux-book/src/lib.rs
 cmux-tui/crates/acpmux-core/src/lib.rs
+cmux-tui/crates/acpmux-tui/tests/tui_terminal.py
 cmux-tui/crates/acpmux/Cargo.toml
 cmux-tui/crates/acpmux/README.md
 cmux-tui/crates/acpmux/benches/icount.rs
@@ -1030,6 +1032,7 @@ cmux-tui/crates/cmux-tailnet-front/testing/move_probe.py
 cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh
 cmux-tui/crates/cmux-tailnet/build.rs
 cmux-tui/crates/cmux-tailnet/go-version
+cmux-tui/crates/cmux-terminal-prediction/examples/echo_traces/capture_echo.py
 cmux-tui/crates/cmux-terminal-projection/src/lib.rs
 cmux-tui/crates/cmux-transport/Cargo.toml
 cmux-tui/crates/cmux-transport/tests/vectors/relay-frames.json
@@ -1128,7 +1131,9 @@ cmux-tui/scripts/machine-join.ps1
 cmux-tui/scripts/machine-join.sh
 cmux-tui/scripts/machine-join.test.sh
 cmux-tui/scripts/requirements-windows-conpty.txt
+cmux-tui/scripts/smoke-attach.py
 cmux-tui/scripts/smoke-remote-release.sh
+cmux-tui/scripts/smoke-tui.py
 cmux-tui/scripts/smoke-windows-conpty-resize.py
 cmux-tui/scripts/smoke-windows-install-key-handoff.ps1
 cmux-tui/scripts/smoke-windows-long-state-path.py
@@ -1868,6 +1873,7 @@ schemas/workspace-auto-namer/vectors.json
 schemas/workspace-naming/vectors.json
 scripts/AGENTS.md
 scripts/CLAUDE.md
+scripts/agent-cli-render/record_session.py
 scripts/agent-icons/generate.py
 scripts/apple-developer-id-certs/DeveloperIDG2CA.cer
 scripts/bench/baselines-upload.sh
@@ -1903,6 +1909,7 @@ scripts/build-webviews-app.sh
 scripts/build_remote_daemon_release_assets.sh
 scripts/bump-version.sh
 scripts/cas/acpmux_update_files.py
+scripts/cas/acpmux_update_replay.py
 scripts/cas/derived_data_replay.py
 scripts/cas/web_ota_replay.py
 scripts/cef/test-embedder-step.sh
@@ -2166,6 +2173,7 @@ scripts/ci/cmux_tui_tree_takeover.py
 scripts/ci/cmux_workload_profile.py
 scripts/ci/compile-app-host-test-product.sh
 scripts/ci/compile_preflight.py
+scripts/ci/compile_rust_inputs_key.py
 scripts/ci/compile_test_plan.py
 scripts/ci/compose_stable_appcast.py
 scripts/ci/conflict_hotspots.py
@@ -2749,6 +2757,7 @@ scripts/ci/run_with_timeout.py
 scripts/ci/runner_label_policy.py
 scripts/ci/runner_routing_table.py
 scripts/ci/runs_on_values.py
+scripts/ci/same_head_compile_wait.py
 scripts/ci/same_head_job.py
 scripts/ci/same_tree_reuse.json
 scripts/ci/same_tree_reuse.py
@@ -2899,7 +2908,6 @@ scripts/ci/zig_package_mirror.py
 scripts/claude-launch-environment-policy.json
 scripts/cleanup-dev-builds.sh
 scripts/cmux-debug-cli.sh
-scripts/cmux-next/acpmux-skew-matrix.py
 scripts/cmux-next/action_export_inputs.py
 scripts/cmux-next/agent-conn-chaos/chaos_agent.py
 scripts/cmux-next/agent-conn-chaos/suite.py
@@ -3054,6 +3062,7 @@ scripts/cmux-next/check-objc-selectors.py
 scripts/cmux-next/check-objc-selectors.sh
 scripts/cmux-next/check-overlay-glass.py
 scripts/cmux-next/check-package-dependency-lists.py
+scripts/cmux-next/check-per-call-temp-files.py
 scripts/cmux-next/check-perf-source-guard.py
 scripts/cmux-next/check-pinned-assets.sh
 scripts/cmux-next/check-pr-split.py
@@ -3098,6 +3107,7 @@ scripts/cmux-next/claude-login-pool.ts
 scripts/cmux-next/claude_login_cache.py
 scripts/cmux-next/clear-stale-scheme-build-state.sh
 scripts/cmux-next/cli-swap.py
+scripts/cmux-next/clipboard-read-live-check.py
 scripts/cmux-next/cloud-chaos.ts
 scripts/cmux-next/cloud-chat-matrix.py
 scripts/cmux-next/cloud-chat-matrix.ts
@@ -3159,9 +3169,11 @@ scripts/cmux-next/concentric-containers-baseline.txt
 scripts/cmux-next/connection-notices-allowlist.tsv
 scripts/cmux-next/continue-nightly-next.sh
 scripts/cmux-next/count-swift-code-lines.py
+scripts/cmux-next/cpu-duress.py
 scripts/cmux-next/crash-allowlist.json
 scripts/cmux-next/crash-safety-baseline.json
 scripts/cmux-next/crash_ratchet.py
+scripts/cmux-next/daemon_capability_needs.py
 scripts/cmux-next/degenerate-lab/lab.py
 scripts/cmux-next/delay-proxy.py
 scripts/cmux-next/deps-bench.sh
@@ -3325,6 +3337,7 @@ scripts/cmux-next/publish-mobile-ffi-repin.sh
 scripts/cmux-next/push-from-host.sh
 scripts/cmux-next/push_range.py
 scripts/cmux-next/quarantine.json
+scripts/cmux-next/quit-launch-bound.py
 scripts/cmux-next/raw-flock-baseline.tsv
 scripts/cmux-next/raw-spawn-baseline.tsv
 scripts/cmux-next/react-pages.tsv
@@ -3379,6 +3392,7 @@ scripts/cmux-next/settings-exports.txt
 scripts/cmux-next/share-extension.entitlements
 scripts/cmux-next/share-latency-report.rs
 scripts/cmux-next/share-two-accounts.ts
+scripts/cmux-next/shell-integration-bench.py
 scripts/cmux-next/side-instance.sh
 scripts/cmux-next/sign-cef.sh
 scripts/cmux-next/spawn-owner-baseline.tsv
@@ -3401,6 +3415,7 @@ scripts/cmux-next/swift-test-with-hang-sampler.sh
 scripts/cmux-next/swift-type-scale-baseline.tsv
 scripts/cmux-next/swift_scope.py
 scripts/cmux-next/sync-app-runtime.sh
+scripts/cmux-next/tab_switch_foreign.py
 scripts/cmux-next/tab_switch_gate.py
 scripts/cmux-next/tag_teardown.py
 scripts/cmux-next/tailnet-move-vms.ts
@@ -3460,6 +3475,7 @@ scripts/cmux-next/tests/test_flicker_check.py
 scripts/cmux-next/tests/test_layer_gate.py
 scripts/cmux-next/tests/test_perf_completeness.py
 scripts/cmux-next/tests/test_perf_cron.py
+scripts/cmux-next/tests/test_terminal_throughput_bench.py
 scripts/cmux-next/tests/tree-key-v2.test.sh
 scripts/cmux-next/tool-packs.py
 scripts/cmux-next/tour-requirements.json
@@ -3568,6 +3584,8 @@ scripts/ios-live/ios-live
 scripts/ios-live/measure-slots.py
 scripts/iphone-install-queue.sh
 scripts/irx-soak.py
+scripts/journeys/tui-kit/test_tuikit.py
+scripts/journeys/tui-kit/tuikit.py
 scripts/launch-tagged-automation.sh
 scripts/lib/bun-options.sh
 scripts/lib/cmux-dev-shim-install
@@ -3625,6 +3643,7 @@ scripts/measure/bench-ab/driver.py
 scripts/measure/bin-cmux-compact-unwind.sh
 scripts/measure/budget_gate/budget_gate.py
 scripts/measure/chief-evals.sh
+scripts/measure/claude-vs-acpmux.py
 scripts/measure/cloud-mvp-nightly-readback.py
 scripts/measure/cu-driver-eval/cueval-guest.sh
 scripts/measure/dev-loop/startup_loop.sh
@@ -3681,6 +3700,7 @@ scripts/pr-media.py
 scripts/prebuild_sparkle_deltas.sh
 scripts/privacy_hosts_from_gate.py
 scripts/prune_nightly_release_assets.py
+scripts/pty-run.py
 scripts/react-doctor/bun.lock
 scripts/react-doctor/package.json
 scripts/reconcile-entitlements-with-profile.py
@@ -3878,7 +3898,6 @@ tests/short-timeout-allowlist.json
 tests/test-execution.d/ci.toml
 tests/test-execution.d/other.toml
 tests/test_accounts_nightly_transport.py
-tests/test_acpmux_skew_matrix.py
 tests/test_acpmux_soak.py
 tests/test_actions_artifact_prune.py
 tests/test_adhoc_seal_tools.py
@@ -3996,6 +4015,7 @@ tests/test_ci_cmux_tui_mac_legs_cargo_groups.py
 tests/test_ci_cmux_tui_mac_warm_target.py
 tests/test_ci_cmux_tui_tree_targets.py
 tests/test_ci_compile_preflight.py
+tests/test_ci_compile_rust_inputs_key.py
 tests/test_ci_compile_test_plan.py
 tests/test_ci_create_dmg_pinned.sh
 tests/test_ci_daemon_pr_crate_steps.py
@@ -4265,6 +4285,7 @@ tests/test_ci_rust_workspaces_jobs.py
 tests/test_ci_rust_workspaces_land_head.py
 tests/test_ci_rust_workspaces_reads_past_post_merge.py
 tests/test_ci_rust_workspaces_test_stall.py
+tests/test_ci_same_head_compile_wait.py
 tests/test_ci_same_head_job.py
 tests/test_ci_same_repo_linux_owned_first.py
 tests/test_ci_same_tree_status_pool_tokens.py
@@ -4496,6 +4517,7 @@ tests/test_cmux_tui_tree_critical_path.py
 tests/test_cmux_tui_tree_handoff.py
 tests/test_cmux_tui_tree_key_verb.py
 tests/test_cmux_tui_tree_request_pr.py
+tests/test_cmux_tui_tree_request_rechecks_after_wait.py
 tests/test_cmux_tui_tree_request_rerun.py
 tests/test_cmux_tui_tree_request_same_key_neighbour.py
 tests/test_cmux_tui_tree_request_waits_out_limit.py
@@ -4552,6 +4574,10 @@ tests/test_gh_pages.py
 tests/test_ghostty_cli_helper_cache.sh
 tests/test_ghostty_cli_helper_cache_failures.py
 tests/test_ghostty_zig_version_sync.sh
+tests/test_ghostty_zsh_job_table_saturation_guard.py
+tests/test_ghostty_zsh_prompt_redraw_uses_prompt_start.py
+tests/test_ghostty_zsh_pure_hidden_cr_omits_continuation_marker.py
+tests/test_ghostty_zsh_pure_preprompt_redraw.py
 tests/test_git_fetch_retry.py
 tests/test_git_mirror_bundle.py
 tests/test_github_git_gate.py
@@ -4628,12 +4654,15 @@ tests/test_iphone_clips_priority.py
 tests/test_iroh_monitor_simulator_plan.py
 tests/test_issue_11257_prompt_command_export.py
 tests/test_issue_1138_sidebar_pr_polling.py
+tests/test_issue_13766_terminal_history.py
+tests/test_issue_15066_zsh_watcher_sleep.py
 tests/test_issue_15067_bash_watcher_churn.py
 tests/test_issue_2448_shell_claude_wrapper_dispatch.py
 tests/test_issue_4148_remote_p10k_keyboard_reset.py
 tests/test_issue_5164_starship_prompt_composition.py
 tests/test_issue_6714_zsh_shim_noclobber.py
 tests/test_issue_7028_claude_shim_persistence.py
+tests/test_issue_8953_zsh_prompt_wrap_guard.py
 tests/test_issue_9356_bash_shim_noclobber.py
 tests/test_job_input_fingerprint.py
 tests/test_job_reuse.py
@@ -4645,6 +4674,7 @@ tests/test_lint_errno_in_test_assertions.py
 tests/test_lint_feature_flags_review_date.py
 tests/test_lint_feature_flags_scope.py
 tests/test_lint_ios_conventions_scope.py
+tests/test_lint_no_select_select.py
 tests/test_lint_stored_dispatch_work_items.py
 tests/test_lint_xcstrings.py
 tests/test_list_macho_candidates.py
@@ -4991,6 +5021,7 @@ tests/unittest_shard.py
 tests/upload_artifact_retention_allowlist.json
 tests/workflow_jobs.py
 tests_v2/cmux.py
+tests_v2/test_mobile_terminal_paste_submit.py
 vendor/stack-auth-swift-sdk-prerelease/Package.swift
 vendor/stack-auth-swift-sdk-prerelease/README.cmux.md
 web/.oxlintrc.json

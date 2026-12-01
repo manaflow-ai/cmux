@@ -50,6 +50,32 @@ class GuardReadPathsTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertFalse([glob for glob in listed if glob.endswith("/**") or glob in ("**", "*")])
 
+    def test_a_sparse_checkout_reads_a_tracked_file_from_the_index(self) -> None:
+        """A sparse lane once wrote a guard-reads.txt short of a file it had no copy of; CI's full checkout drifted."""
+        import tempfile
+
+        import guard_step_inputs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def run(*args: str) -> None:
+                subprocess.run(args, cwd=root, check=True, capture_output=True)
+
+            run("git", "init", "-q")
+            (root / "kept").mkdir()
+            (root / "gone").mkdir()
+            (root / "kept" / "a.py").write_text("x = 1\n")
+            (root / "gone" / "b.py").write_text("y = 2\n")
+            run("git", "add", ".")
+            run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "seed")
+            run("git", "sparse-checkout", "set", "--no-cone", "/kept/")
+            self.assertFalse((root / "gone" / "b.py").exists())
+            tree = guard_step_inputs.Tree(root)
+            self.assertEqual(tree.read("gone/b.py"), "y = 2\n")
+            self.assertEqual(tree.read("kept/a.py"), "x = 1\n")
+            self.assertIsNone(tree.read("gone/missing.py"))
+
 
 if __name__ == "__main__":
     unittest.main()
