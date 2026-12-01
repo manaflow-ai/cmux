@@ -67,6 +67,9 @@ pub enum MuxEvent {
     /// The latest agent state for one surface changed.
     AgentChanged {
         surface: SurfaceId,
+        /// The terminal's public id (`term_…`): a client finds every tab that shows the terminal by
+        /// it, whatever surface a restore or a reopen gave the tab. `None` from an older daemon.
+        terminal_id: Option<Arc<str>>,
         state: Arc<str>,
         source: Arc<str>,
         session: Option<Arc<str>>,
@@ -157,6 +160,12 @@ pub enum MuxEvent {
     SettingsChanged(cmux_config::Change),
     /// keybindings.json changed (`keybindings-v1`; mux/keybindings.rs).
     KeybindingsChanged(cmux_config::KeybindingsChange),
+    /// The link shares of acpmux session `session`'s chat changed
+    /// (`agent-session-share-events-v1`; server/agent_session_shares.rs): the
+    /// owner's Invite People sheet reads `agent-session-share-list` again.
+    AgentSessionShareChanged {
+        session: String,
+    },
     Conversation(Arc<crate::conversation_store::ConversationEvent>),
     /// An event of the cloud conversations proxy (`cloud-conversations-v1`).
     CloudConversation(Arc<crate::cloud_conversations::CloudEvent>),
@@ -247,6 +256,11 @@ pub enum MuxEvent {
     /// [`MuxEvent::ComputerUseActivity`]: the person's own local connections
     /// only.
     ComputerUsePreview(Arc<Value>),
+    /// One save `cmux live auto` routed (live_auto.rs): `{event: "swap.done",
+    /// worktree, layer, ms, trigger_ms, state_kept, paths, error?, reason?,
+    /// daemons?, outcome?}`. Delivered like [`MuxEvent::ComputerUseActivity`]:
+    /// the person's own local connections only.
+    SwapDone(Arc<Value>),
     /// The chats `chat.list` answers changed (`chat_index.rs`): the index's
     /// new revision. Apps hear it as `chat.changed` (apps/routing.rs); raw
     /// `subscribe` clients do not get it.
