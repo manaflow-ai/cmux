@@ -556,7 +556,8 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "migration_old_chiefs" => {
             let r: OldChiefsRequest = parse(request)?;
-            let olds = migration::old_chiefs(&r.user_home, &r.application_support, &r.tags, &r.existing);
+            let olds =
+                migration::old_chiefs(&r.user_home, &r.application_support, &r.tags, &r.existing);
             reply(&OldChiefsReply { olds })
         }
         "migration_run_step" => {
@@ -589,11 +590,15 @@ pub(super) fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         }
         "migration_host_state" => {
             let request: HostStateRequest = parse(request)?;
-            reply(&JsonTextReply { json: migration::host_state(&request.conversation, request.logged_seq) })
+            reply(&JsonTextReply {
+                json: migration::host_state(&request.conversation, request.logged_seq),
+            })
         }
         "migration_record" => {
             let request: MigrationRecordRequest = parse(request)?;
-            reply(&JsonTextReply { json: migration::record(&request.status, request.now, &request.olds) })
+            reply(&JsonTextReply {
+                json: migration::record(&request.status, request.now, &request.olds),
+            })
         }
         "migration_log_line" => {
             let r: LogLineRequest = parse(request)?;
