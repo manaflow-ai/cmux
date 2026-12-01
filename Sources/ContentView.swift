@@ -3379,7 +3379,9 @@ struct ContentView: View {
                     if isAgentInboxPresented {
                         dismissAgentInbox()
                     } else if remoteTmuxFindWindowModel != nil {
-                        dismissRemoteTmuxFindWindow(restoreFocus: dismissal.restoresFindWindowFocus)
+                        dismissRemoteTmuxFindWindow(
+                            restoreFocus: dismissal.restoresFindWindowFocus(windowIsKey: window.isKeyWindow)
+                        )
                     } else {
                         dismissCommandPalette(for: dismissal, in: window)
                     }
@@ -3660,7 +3662,9 @@ struct ContentView: View {
                         if isAgentInboxPresented {
                             dismissAgentInbox()
                         } else if remoteTmuxFindWindowModel != nil {
-                            dismissRemoteTmuxFindWindow(restoreFocus: dismissal.restoresFindWindowFocus)
+                            dismissRemoteTmuxFindWindow(
+                                restoreFocus: dismissal.restoresFindWindowFocus(windowIsKey: window.isKeyWindow)
+                            )
                         } else {
                             dismissCommandPalette(for: dismissal, in: window)
                         }
