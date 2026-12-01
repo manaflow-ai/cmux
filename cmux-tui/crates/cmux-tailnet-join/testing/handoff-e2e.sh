@@ -31,7 +31,9 @@ VAULT=${VAULT:-0}
 PIN=${CPUSET:+--cpuset-cpus=$CPUSET}
 HERE=$(cd "$(dirname "$0")" && pwd)
 SCRIPTS=${SCRIPTS:-$HERE/../../../target/debug/examples/handoff_scripts}
-TS_IMAGE=tailscale/tailscale:v1.84.3
+# The node's Tailscale (the VMs) and the user's (the laptop) apart: users update on their own.
+TS_IMAGE=${TS_IMAGE:-tailscale/tailscale:v1.84.3}
+LAPTOP_TS_IMAGE=${LAPTOP_TS_IMAGE:-$TS_IMAGE}
 HS_IMAGE=headscale/headscale:0.26.1
 PORT=${HS_PORT:-18181}
 WORK=$(mktemp -d /tmp/cmux-handoff-e2e.XXXXXX)
@@ -95,7 +97,7 @@ KEY_LAPTOP=$($HS preauthkeys create --user 1 --expiration 1h -o json | jq -r .ke
 say "laptop and two VMs"
 $D run -d --label $LABEL $PIN --network "$NET" --name che-laptop --hostname leo-laptop --init --cap-add NET_ADMIN --device /dev/net/tun \
   -e TS_AUTHKEY="$KEY_LAPTOP" -e TS_EXTRA_ARGS="--login-server=$LOGIN" -e TS_USERSPACE=false -e TS_HOSTNAME=leo-laptop \
-  -e TS_STATE_DIR=/var/lib/tailscale $TS_IMAGE >/dev/null
+  -e TS_STATE_DIR=/var/lib/tailscale $LAPTOP_TS_IMAGE >/dev/null
 new_vm() {
   $D run -d --label $LABEL $PIN --network "$NET" --name che-vm-$1 --hostname vm-$1 --init --cap-add NET_ADMIN --device /dev/net/tun \
     cmux-handoff-e2e-vm sleep infinity >/dev/null
@@ -208,7 +210,7 @@ stats() {
     p50=a[int((NR+1)*0.50)]; i=int(NR*0.95+0.999); if (i>NR) i=NR; p95=a[i];
     printf "%s: n=%d p50=%d p95=%d max=%d\n", k, NR, p50, p95, a[NR]}'
 }
-echo "vault=$VAULT duress=$DURESS moves=$MOVES identity=$(cut -d' ' -f1,2 <<<"$IDENT0") nodekey=$(cut -d' ' -f3 <<<"$IDENT0" | cut -c1-20)"
+echo "vault=$VAULT duress=$DURESS moves=$MOVES node_ts=$TS_IMAGE laptop_ts=$LAPTOP_TS_IMAGE identity=$(cut -d' ' -f1,2 <<<"$IDENT0") nodekey=$(cut -d' ' -f3 <<<"$IDENT0" | cut -c1-20)"
 stats gap_ms
 stats laptop_gap_ms
 stats pre_ms
