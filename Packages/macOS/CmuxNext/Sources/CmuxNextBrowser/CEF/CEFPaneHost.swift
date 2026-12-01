@@ -406,12 +406,15 @@ final class CEFPaneHost {
     /// handed to the host app through the opener's delegate as `.adoptTab`,
     /// which keeps `window.opener`.
     /// A `.popup` becomes a floating panel page with its own window
-    /// (`adoptPopup`); `bounds` are its window features.
-    func adoptChromiumTab(browser: Int32, disposition: BrowserNewTabDisposition = .foregroundTab, bounds: CGRect? = nil) {
+    /// (`adoptPopup`); `bounds` are its window features. `insideChromium`:
+    /// called from Chromium's tab creation or insertion (false from a block
+    /// that ran after it).
+    func adoptChromiumTab(browser: Int32, disposition: BrowserNewTabDisposition = .foregroundTab, bounds: CGRect? = nil,
+                          insideChromium: Bool = true) {
         // The spare window has no pane to announce it to: the tab that takes it adopts it.
         if let spare = runtime.spareWindowHolding(self) { return spare.park(browser, disposition: disposition, bounds: bounds) }
         let opener = visibleTab ?? tabs.last
-        if disposition == .popup { return adoptPopup(browser: browser, bounds: bounds, opener: opener) }
+        if disposition == .popup { return adoptPopup(browser: browser, bounds: bounds, opener: opener, insideChromium: insideChromium) }
         let tab = CEFTab(id: .random(), profile: key.profile, host: self, runtime: runtime)
         // Same window, same store: a popup of a remote machine's localhost
         // page keeps its store and navigation guard.

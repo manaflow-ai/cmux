@@ -17,8 +17,9 @@ extension CEFPaneHost {
 
     /// Chromium inserted popup `browser` into this window as its foreground
     /// tab. It becomes a page of its own popup host (same profile and
-    /// store), announced by the opener as `.openPopup`.
-    func adoptPopup(browser: Int32, bounds: CGRect?, opener: CEFTab?) {
+    /// store), announced by the opener as `.openPopup`. `insideChromium`:
+    /// called from Chromium's tab insertion (see `showOpenerBeforeCommit`).
+    func adoptPopup(browser: Int32, bounds: CGRect?, opener: CEFTab?, insideChromium: Bool = true) {
         let id = BrowserTabID.random()
         let popupKey = CEFPaneKey(pane: BrowserPaneID(rawValue: Self.popupPrefix + id.rawValue),
                                   profile: key.profile, machineKey: key.machineKey, offTheRecord: key.offTheRecord)
@@ -38,11 +39,25 @@ extension CEFPaneHost {
         tab.reachedFirstRealPage(settled: true)
         tab.replayEarlyEvents()
         tab.inheritDelegates(from: opener)
-        // Chromium made the popup this window's active tab. Show the opener
-        // again on the next turn (this may run inside Chromium's tab
-        // insertion, which forbids tab strip changes).
-        Task { @MainActor [weak self] in self?.reactivateVisibleTab() }
+        showOpenerBeforeCommit(insideChromium: insideChromium)
         opener?.emit(.openPopup(tab, BrowserPopupRequest(features: bounds)))
+    }
+
+    /// Chromium made the popup this window's active tab: the opener's page
+    /// went hidden and the popup's blank view took the opener's place in this
+    /// pane (in tree, the fork moves the active tab's view into the pane). The
+    /// opener is the active tab again before Core Animation commits this
+    /// run-loop turn, so no frame shows the popup's blank page in the opener's
+    /// pane. Inside Chromium's tab insertion, which forbids tab strip
+    /// changes, that waits for `endOfTurn`: a run-loop block, which runs after
+    /// Chromium's stack returned and before the turn's commit. A main-actor
+    /// Task ran after a commit: the opener's pane went white for one to three
+    /// frames on every popup (fleet recording, 2026-11-30). Already outside
+    /// Chromium (an adoption `placeUnplaced` deferred) it runs at once: a
+    /// block scheduled from inside a block can miss the commit.
+    private func showOpenerBeforeCommit(insideChromium: Bool) {
+        guard insideChromium else { return reactivateVisibleTab() }
+        endOfTurn { [weak self] in self?.reactivateVisibleTab() }
     }
 
     /// Makes the tab this host shows Chromium's active tab again.

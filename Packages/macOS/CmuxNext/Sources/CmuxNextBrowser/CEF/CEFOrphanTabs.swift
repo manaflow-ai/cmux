@@ -66,10 +66,14 @@ final class CEFOrphanTabs {
         let placement = runtime.takePlacement(window: window, fallback: disposition, created: created)
         // The event arrives inside Chromium's tab strip notification, which
         // forbids tab strip changes (the host may select the new tab): adopt
-        // on the next main-actor turn.
-        Task { @MainActor [weak self, weak host] in
+        // at the end of this run-loop turn (`endOfTurn`), after Chromium's
+        // stack returned and before the turn's Core Animation commit. A
+        // main-actor Task ran after a commit: Chromium had already made a
+        // popup its window's active tab, so the opener's pane showed the
+        // popup's blank page until then (`showOpenerBeforeCommit`).
+        host.endOfTurn { [weak self, weak host] in
             guard let self, let host, self.runtime.tabsByBrowser[browser] == nil, !self.ledger.isClosed(browser) else { return }
-            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds)
+            host.adoptChromiumTab(browser: browser, disposition: placement.disposition, bounds: placement.bounds, insideChromium: false)
         }
     }
 
