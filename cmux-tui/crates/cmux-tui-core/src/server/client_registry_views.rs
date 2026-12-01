@@ -610,6 +610,7 @@ impl ClientRegistry {
     /// idle-stop fence, `Mux::settle_idle_stop_fence`).
     pub(super) fn remove(&self, client: u64) -> Option<(ClientRecord, bool)> {
         self.url_opens.disconnect(client);
+        self.last_inputs.disconnect(client);
         self.clipboard_reads.disconnect(client);
         self.loopback.disconnect(client);
         #[cfg(unix)]
@@ -673,6 +674,16 @@ impl ClientRegistry {
 
     pub(crate) fn attached_client_ids_by_surface(&self) -> HashMap<SurfaceId, HashSet<u64>> {
         self.state.lock().recover_poison().attached_by_surface.clone()
+    }
+
+    /// Whether `client` holds an attach stream on `surface` (one map read, no copy).
+    pub(crate) fn is_attached_to(&self, client: u64, surface: SurfaceId) -> bool {
+        self.state
+            .lock()
+            .recover_poison()
+            .attached_by_surface
+            .get(&surface)
+            .is_some_and(|clients| clients.contains(&client))
     }
 
     /// Query one surface without walking every client's retained attachments.

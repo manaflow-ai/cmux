@@ -4,8 +4,12 @@
 // and after each separator lets the line end there instead; it is invisible, copies as nothing,
 // and Find still sees the token whole. Short words take none.
 import { Fragment } from "react";
-import { softBreaks } from "./softBreaksModel";
+import { codeBreaks, softBreaks } from "./softBreaksModel";
 /// A code span's or typed text's long tokens with break points, as one node.
 export function SoftBroken({ text }: { text: string }) {
   return <Fragment>{softBreaks(text, "sb")}</Fragment>;
+}
+/// A code span's text: break points as `SoftBroken`, and never a line end at a hyphen (`codeBreaks`).
+export function CodeBroken({ text }: { text: string }) {
+  return <Fragment>{codeBreaks(text, "cb")}</Fragment>;
 }

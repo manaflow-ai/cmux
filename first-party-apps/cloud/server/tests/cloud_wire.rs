@@ -353,7 +353,7 @@ fn machine_list_relays_disk_health_to_the_app() {
 
     let page = s.handle(&Request::new("cloud.machine.list", json!({}))).expect("list");
     // The relay adds the disk bar: 12 of 16 GB used, no split reported.
-    let mut relayed = disk_health.clone();
+    let mut relayed = disk_health;
     relayed["bar"] = page["machines"][0]["disk_health"]["bar"].clone();
     assert_eq!(relayed["bar"]["label"], "12 / 16 GB");
     assert_eq!(page["machines"][0]["disk_health"], relayed);
@@ -742,6 +742,13 @@ fn snapshots_plan_billing_migration_and_upgrade() {
     assert_eq!(plan["limits"]["max_active"], 5);
     assert_eq!(plan["usage"]["active"], 2, "usage folds into the plan");
     assert_eq!(plan["upgrade_plan"], "max", "the plan that lifts the limits (See plans)");
+    let allotment = s.handle(&Request::new("cloud.allotment.get", json!({})));
+    assert!(allotment.is_ok(), "{allotment:?}");
+    let allotment = allotment.unwrap();
+    assert_eq!(allotment["decision"]["position"], "up");
+    // Micros are JSON numbers the wire types hold as f64.
+    assert_eq!(allotment["decision"]["members"][0]["month_micros"].as_f64(), Some(96_000_000.0));
+    assert_eq!(allotment["names"]["user_vec_2"], "Sam", "the directory's names ride along");
     let usage = s.handle(&Request::new("cloud.usage.current", json!({})));
     assert!(usage.is_ok(), "{usage:?}");
     let usage = usage.unwrap();
@@ -780,6 +787,49 @@ fn snapshots_plan_billing_migration_and_upgrade() {
         "key-upgrade-fail",
     )));
     assert_eq!(failed["code"], "cmux.cloud.upgrade_failed", "{failed}");
+}
+
+#[test]
+fn allotment_set_passes_only_the_person_hold() {
+    let mut s = server();
+    let held = s.handle(&mutation(
+        "cloud.allotment.set",
+        json!({ "person_hold_seconds": 900 }),
+        "key-allot-hold-1",
+    ));
+    assert!(held.is_ok(), "{held:?}");
+    let held = held.unwrap();
+    assert_eq!(held["allotment"]["person_hold_seconds"].as_f64(), Some(900.0));
+    assert_eq!(held["allotment"]["mode"], "ask", "the platform's stored setting comes back");
+    let cleared = s.handle(&mutation(
+        "cloud.allotment.set",
+        json!({ "person_hold_seconds": null }),
+        "key-allot-hold-clear",
+    ));
+    assert!(cleared.is_ok(), "{cleared:?}");
+    assert!(cleared.unwrap()["allotment"]["person_hold_seconds"].is_null(), "null clears the hold");
+    let sent: Vec<Value> = s.control_plane().calls.iter().map(|c| c.params.clone()).collect();
+    assert_eq!(
+        sent,
+        [json!({ "person_hold_seconds": 900 }), json!({ "person_hold_seconds": null })]
+    );
+
+    // The keys that move the monthly commit (money), a missing hold, or a hold
+    // the platform does not offer never reach the wire.
+    for bad in [
+        json!({ "action": "up" }),
+        json!({ "auto": true }),
+        json!({ "person_hold_seconds": 900, "auto_max_micros": 0 }),
+        json!({ "person_hold_seconds": 900, "action": "hold" }),
+        json!({}),
+        json!({ "person_hold_seconds": 600 }),
+        json!({ "person_hold_seconds": 900.5 }),
+        json!({ "person_hold_seconds": "900" }),
+    ] {
+        let out = s.handle(&mutation("cloud.allotment.set", bad.clone(), "key-allot-bad"));
+        assert_eq!(err_json(out)["code"], "cmux.cloud.invalid_args", "{bad}");
+    }
+    assert_eq!(s.control_plane().count("cloud.allotment.set"), 2, "nothing refused is sent");
 }
 
 #[test]

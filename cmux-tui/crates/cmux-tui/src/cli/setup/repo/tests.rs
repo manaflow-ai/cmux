@@ -6,14 +6,16 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use cmux_customize::setup::looks::Scheme;
 use cmux_customize::setup::{Reference, SetupSource};
 use cmux_customize::{Customize, Roots};
 use serde_json::{Value, json};
 
 use super::super::super::OutputMode;
 use super::{
-    Apps, Checkout, Failure, Request, card_text, fetch_from, inert, install_as, install_link,
-    order, parse, reload, remove, set_on, stepped, swap, undo_redo, update, variant,
+    Apps, Checkout, Failure, Request, bounded_output, card_text, fetch_from, gallery, git, inert,
+    install_as, install_link, order, parse, preview, reload, remove, set_on, stepped, swap,
+    undo_redo, update, variant,
 };
 
 /// Installs `text` under its own id, as `cmux setup install TEXT` does.
@@ -87,7 +89,7 @@ fn the_grammar_takes_each_verb_and_refuses_the_rest() {
         Ok(Request::Remove { which: Some("a/b".to_owned()) })
     );
     assert_eq!(parse(&words(&["installed"])), Ok(Request::Installed));
-    let Ok(Request::Export { dir, header }) = parse(&words(&[
+    let Ok(Request::Export { dir, header, profile: None }) = parse(&words(&[
         "export",
         "out",
         "--id",
@@ -102,11 +104,18 @@ fn the_grammar_takes_each_verb_and_refuses_the_rest() {
     assert_eq!(dir, Path::new("out"));
     assert_eq!((header.id.as_str(), header.name.as_str()), ("leo/night", "night"));
     assert_eq!(header.extensions, ["github.com/a/b"]);
+    let Ok(Request::Export { profile, .. }) =
+        parse(&words(&["export", "out", "--id", "leo/night", "--profile", "kept-night"]))
+    else {
+        panic!()
+    };
+    assert_eq!(profile.as_deref(), Some("kept-night"));
     for bad in [
         &["install"][..],
         &["install", "a", "b"],
         &["export", "out"],
         &["export", "--id", "a/b"],
+        &["export", "out", "--id", "a/b", "--profile"],
         &["installed", "x"],
         &["remove", "--yes"],
         &["undo", "x"],
@@ -566,6 +575,233 @@ fn two_folders_stack_as_layers_that_turn_off_reorder_and_remove_alone() {
     assert_eq!(failure.code, "setup.id_taken");
 }
 
+/// Installing a look that is installed already puts it on, on top: the gallery's Install of
+/// Linen after Basalt and others went on above it showed Basalt's theme still (hq feature flow
+/// `looks`, NIGHTLY c6ff1246), since an update alone keeps its place in the order and its off.
+#[test]
+fn installing_an_installed_look_again_puts_it_on_top_and_on() {
+    let root = tempfile::tempdir().unwrap();
+    let world = world(root.path());
+    let home = root.path().join("home");
+    let customize = Customize::open(Roots::under(&home));
+    let dusk = views_setup(root.path(), "leo/dusk", "dusk");
+    let dawn = views_setup(root.path(), "leo/dawn", "dawn");
+    let theme = || -> Value {
+        let text = fs::read_to_string(home.join("config/cmux-next.json")).unwrap();
+        cmux_config::jsonc::parse(&text).unwrap()["appearance"]["themeFile"].clone()
+    };
+    let top = || customize.setups().unwrap().first().map(|receipt| receipt.id.clone());
+    install(&customize, &world, OutputMode::Json, dusk.to_str().unwrap(), true).unwrap();
+    install(&customize, &world, OutputMode::Json, dawn.to_str().unwrap(), true).unwrap();
+    assert_eq!(theme(), json!("dawn"));
+
+    // Again, unchanged: no update, and still on top with its theme.
+    let answer =
+        install(&customize, &world, OutputMode::Json, dusk.to_str().unwrap(), true).unwrap();
+    assert_eq!(answer["on_top"], json!(true), "{answer}");
+    assert_eq!(top().as_deref(), Some("leo/dusk"));
+    assert_eq!(theme(), json!("dusk"));
+
+    // Off, then installed again: on, on top.
+    set_on(&customize, &world, Some("leo/dawn"), false).unwrap();
+    install(&customize, &world, OutputMode::Json, dawn.to_str().unwrap(), true).unwrap();
+    assert!(customize.setup("leo/dawn").unwrap().unwrap().on);
+    assert_eq!(top().as_deref(), Some("leo/dawn"));
+    assert_eq!(theme(), json!("dawn"));
+
+    // Changed since: the update goes on on top too, not in its old place.
+    fs::write(dusk.join("customize/main.js"), "// leo/dusk, v2\nvar __cmuxAppExports = {};\n")
+        .unwrap();
+    install(&customize, &world, OutputMode::Json, dusk.to_str().unwrap(), true).unwrap();
+    assert_eq!(top().as_deref(), Some("leo/dusk"));
+    assert_eq!(theme(), json!("dusk"));
+}
+
+#[test]
+fn the_grammar_takes_gallery_and_preview() {
+    assert_eq!(parse(&words(&["gallery"])), Ok(Request::Gallery));
+    assert_eq!(
+        parse(&words(&["preview", "manaflow-ai/paper-look"])),
+        Ok(Request::Preview { which: "manaflow-ai/paper-look".to_owned(), scheme: Scheme::Dark })
+    );
+    assert_eq!(
+        parse(&words(&["preview", "--scheme", "light", "github.com/a/b"])),
+        Ok(Request::Preview { which: "github.com/a/b".to_owned(), scheme: Scheme::Light })
+    );
+    for bad in [
+        &["gallery", "x"][..],
+        &["gallery", "--yes"],
+        &["preview"],
+        &["preview", "a/b", "c/d"],
+        &["preview", "a/b", "--scheme"],
+        &["preview", "a/b", "--scheme", "dim"],
+        &["preview", "a/b", "--size", "2"],
+        &["preview", "a/b", "--yes"],
+    ] {
+        assert!(parse(&words(bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn an_empty_machine_gets_every_look_and_no_stack() {
+    let root = tempfile::tempdir().unwrap();
+    let customize = Customize::open(Roots::under(root.path()));
+    let answer = gallery(&customize).unwrap();
+    let looks = answer["looks"].as_array().unwrap();
+    assert_eq!(looks.len(), cmux_customize::setup::looks::catalog().unwrap().looks.len());
+    assert_eq!(
+        looks[0],
+        json!({
+            "id": "manaflow-ai/codex-profile",
+            "name": "Codex",
+            "tagline": "Like Codex.",
+            "repo": "github.com/manaflow-ai/cmux/examples/looks/codex/profile@feat-cmux-next",
+            "tags": ["chat", "sidebar", "new-tab"],
+            "traits": ["Light", "Round corners"],
+            "installed": null,
+        })
+    );
+    assert_eq!(answer["stack"], json!([]));
+}
+
+#[test]
+fn the_gallery_shows_installed_looks_in_the_stack_with_other_setups() {
+    let root = tempfile::tempdir().unwrap();
+    let world = world(root.path());
+    let customize = Customize::open(Roots::under(&root.path().join("home")));
+    let paper = views_setup(root.path(), "manaflow-ai/paper-look", "paper");
+    let dusk = views_setup(root.path(), "leo/dusk", "dusk");
+    for dir in [&paper, &dusk] {
+        install(&customize, &world, OutputMode::Json, dir.to_str().unwrap(), true).unwrap();
+    }
+    set_on(&customize, &world, Some("manaflow-ai/paper-look"), false).unwrap();
+    let answer = gallery(&customize).unwrap();
+    let stack = answer["stack"].as_array().unwrap();
+    let rows: Vec<(&str, u64, bool, bool)> = stack
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap(),
+                row["position"].as_u64().unwrap(),
+                row["on"].as_bool().unwrap(),
+                row["catalog"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(rows, [("leo/dusk", 1, true, false), ("manaflow-ai/paper-look", 2, false, true)]);
+    let paper_row = answer["looks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|look| look["id"] == "manaflow-ai/paper-look")
+        .unwrap();
+    assert_eq!(paper_row["installed"], stack[1]);
+    assert_eq!(answer["looks"][0]["installed"], json!(null));
+}
+
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\nimage";
+
+#[test]
+fn a_preview_is_fetched_once_kept_a_day_and_falls_back_file_by_file() {
+    let root = tempfile::tempdir().unwrap();
+    let customize = Customize::open(Roots::under(root.path()));
+    let asked = RefCell::new(Vec::<String>::new());
+    let mut get = |url: &str| -> Result<Option<Vec<u8>>, String> {
+        asked.borrow_mut().push(url.to_owned());
+        Ok(url.ends_with("screenshots/chat.png").then(|| PNG.to_vec()))
+    };
+    let now = 1_000_000;
+    let first = preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut get, now).unwrap();
+    assert_eq!(first["path"], "screenshots/chat.png");
+    assert_eq!(first["cached"], json!(false));
+    assert_eq!(first["scheme"], "dark");
+    assert_eq!(first["id"], "manaflow-ai/paper-look");
+    assert_eq!(first["dataUrl"], "data:image/png;base64,iVBORw0KGgppbWFnZQ==");
+    assert_eq!(
+        *asked.borrow(),
+        [
+            "https://raw.githubusercontent.com/manaflow-ai/cmux-paper-look/HEAD/preview/golden-dark.png",
+            "https://raw.githubusercontent.com/manaflow-ai/cmux-paper-look/HEAD/preview/golden-light.png",
+            "https://raw.githubusercontent.com/manaflow-ai/cmux-paper-look/HEAD/screenshots/chat.png",
+        ]
+    );
+    assert!(root.path().join("state/looks/previews/manaflow-ai-paper-look/dark.png").is_file());
+    // By its repo too, from the cache, without a request.
+    asked.borrow_mut().clear();
+    let again = preview(
+        &customize,
+        "https://github.com/manaflow-ai/cmux-paper-look",
+        Scheme::Dark,
+        &mut get,
+        now + 1000,
+    )
+    .unwrap();
+    assert_eq!(
+        (again["cached"].clone(), again["path"].clone()),
+        (json!(true), first["path"].clone())
+    );
+    assert!(asked.borrow().is_empty());
+    // A day on, it is fetched again.
+    preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut get, now + 86_400_000)
+        .unwrap();
+    assert_eq!(asked.borrow().len(), 3);
+}
+
+#[test]
+fn a_repo_with_no_preview_is_refused_and_that_is_kept_too() {
+    let root = tempfile::tempdir().unwrap();
+    let customize = Customize::open(Roots::under(root.path()));
+    let asked = RefCell::new(0);
+    let mut get = |_: &str| -> Result<Option<Vec<u8>>, String> {
+        *asked.borrow_mut() += 1;
+        // A page that is not a PNG counts as no file.
+        Ok(Some(b"<html>".to_vec()))
+    };
+    for _ in 0..2 {
+        let Err(failure) =
+            preview(&customize, "manaflow-ai/paper-look", Scheme::Light, &mut get, 5)
+        else {
+            panic!()
+        };
+        assert_eq!(failure.code, "setup.preview_missing");
+        assert_eq!(failure.details["tried"][0], "preview/golden-light.png");
+    }
+    assert_eq!(*asked.borrow(), 3, "the second ask is answered from the cache");
+    let mut broken = |_: &str| -> Result<Option<Vec<u8>>, String> { Err("offline".to_owned()) };
+    let Err(failure) = preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut broken, 5)
+    else {
+        panic!()
+    };
+    assert_eq!(failure.code, "setup.preview_fetch");
+    let Err(failure) = preview(&customize, "nobody/nothing", Scheme::Dark, &mut broken, 5) else {
+        panic!()
+    };
+    assert_eq!(failure.code, "customize.setup");
+}
+
+#[test]
+fn an_installed_folders_preview_is_read_in_place() {
+    let root = tempfile::tempdir().unwrap();
+    let world = world(root.path());
+    let customize = Customize::open(Roots::under(&root.path().join("home")));
+    let paper = views_setup(root.path(), "manaflow-ai/paper-look", "paper");
+    install(&customize, &world, OutputMode::Json, paper.to_str().unwrap(), true).unwrap();
+    let mut never = |url: &str| -> Result<Option<Vec<u8>>, String> { panic!("fetched {url}") };
+    let Err(failure) = preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut never, 5)
+    else {
+        panic!()
+    };
+    assert_eq!(failure.code, "setup.preview_missing");
+    fs::create_dir_all(paper.join("preview")).unwrap();
+    fs::write(paper.join("preview/golden-light.png"), PNG).unwrap();
+    let answer =
+        preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut never, 5).unwrap();
+    assert_eq!(
+        (answer["path"].clone(), answer["cached"].clone()),
+        (json!("preview/golden-light.png"), json!(false))
+    );
+}
+
 /// `git` in `dir` for the test's own repo; its output.
 fn sh_git(dir: &Path, args: &[&str]) -> String {
     let output = std::process::Command::new("git")
@@ -616,6 +852,45 @@ fn a_setup_in_a_folder_of_a_big_repo_fetches_only_that_folder() {
     )
     .unwrap();
     assert!(whole.dir.join("app/big.bin").is_file());
+}
+
+/// The keychain dialog on a fleet Mac (walk 46308249129, cmux10s) sat over the looks flow while
+/// its install never wrote `appearance.themeFile`: a git that waits must end, and say why.
+#[cfg(unix)]
+#[test]
+fn a_command_past_its_bound_ends_and_says_so() {
+    let started = std::time::Instant::now();
+    let mut command = cmux_process::Command::new("sh");
+    // The child it starts (as git starts git-remote-https) holds the pipes too.
+    command.args(["-c", "sleep 30 & sleep 30"]);
+    let answer = bounded_output(&mut command, std::time::Duration::from_millis(300));
+    assert_eq!(answer, Err("did not finish within 0 s".to_owned()));
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+
+    let mut quick = cmux_process::Command::new("sh");
+    quick.args(["-c", "echo out; echo err >&2"]);
+    assert_eq!(bounded_output(&mut quick, std::time::Duration::from_secs(10)), Ok("out".into()));
+    let mut failing = cmux_process::Command::new("sh");
+    failing.args(["-c", "echo out; echo why >&2; exit 3"]);
+    assert_eq!(bounded_output(&mut failing, std::time::Duration::from_secs(10)), Err("why".into()));
+}
+
+/// A setup's git reads none of the person's git config: no credential helper (a keychain), no
+/// URL rewrite, nothing handed down in the environment.
+#[test]
+fn a_setup_fetch_reads_no_git_config_of_the_computer() {
+    let root = tempfile::tempdir().unwrap();
+    sh_git(root.path(), &["init", "-q"]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let listed = git(root.path(), &[], &["config", "--list", "--show-scope"], deadline).unwrap();
+    let outside: Vec<&str> = listed
+        .lines()
+        .filter(|line| !line.starts_with("local\t") && !line.starts_with("command\t"))
+        .collect();
+    assert!(outside.is_empty(), "config from outside the setup: {outside:?}");
+    let helpers: Vec<&str> =
+        listed.lines().filter(|line| line.contains("credential.helper=")).collect();
+    assert_eq!(helpers, ["command\tcredential.helper="], "{listed}");
 }
 
 /// A world whose looks are folders on this computer: a fetch is a bug.
@@ -876,4 +1151,13 @@ fn a_setup_pages_open_in_cmux_link_asks_with_the_card_and_its_pinned_reference()
         };
         assert_eq!(failure.code, "setup.link", "{bad}");
     }
+}
+
+/// The setup's extension step waits on the App Store's consent card; its line names the
+/// extension and where to answer (ask-b6bc62ad66).
+#[test]
+fn the_extension_step_names_the_card_it_waits_on() {
+    let line = super::extension_wait_notice("github.com/manaflow-ai/cmux-extension-sample");
+    assert!(line.contains("github.com/manaflow-ai/cmux-extension-sample"), "{line}");
+    assert!(line.contains("App Store card in cmux"), "{line}");
 }
