@@ -60,12 +60,28 @@ def acp(sock, method, params=None, timeout=10):
         return {"error": str(error)}
 
 
-def running(sock):
+def census(sock):
+    """What the daemon at `sock` holds now: listed sessions, those running, and its live agents.
+
+    `_acpmux/status` gives `sessions` and `liveAgents` as counts; `session/list` gives each chat's
+    `_meta.acpmux.status` ("idle" until its first turn starts, then "running")."""
     status = acp(sock, "_acpmux/status").get("result") or {}
-    sessions = status.get("sessions")
-    if isinstance(sessions, list):
-        return sum(1 for s in sessions if (s or {}).get("status") == "running")
-    return status.get("liveAgents") if isinstance(status.get("liveAgents"), int) else None
+    listed = (acp(sock, "session/list").get("result") or {}).get("sessions")
+    listed = listed if isinstance(listed, list) else []
+    states = [((s or {}).get("_meta") or {}).get("acpmux", {}).get("status") for s in listed]
+    return {"listed": len(listed), "running": sum(1 for s in states if s == "running"),
+            "live_agents": status.get("liveAgents") if isinstance(status.get("liveAgents"), int) else None,
+            "answered": bool(status)}
+
+
+def tail(path, limit=4000):
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - limit))
+            return f.read().decode(errors="replace")
+    except OSError:
+        return None
 
 
 def unwrap(reply):
