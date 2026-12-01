@@ -299,7 +299,6 @@ pub(crate) fn is_loopback_origin(value: &str) -> bool {
 /// hub, Stack) may be pointed at it.
 const CLASSIC_STAGING_SIGN_IN_HOST: &str = "cmux-staging.vercel.app";
 
-
 /// A tailnet backend: `https://<machine>.tail137216.ts.net[:port]` ([`TEAM_TAILNET_SUFFIX`]), the
 /// name Tailscale Serve gives a dev VM's per-tag stack on the team's tailnet. HTTPS only (Serve's
 /// certificate); another tailnet's name, a bare `ts.net` or an IP never matches.
