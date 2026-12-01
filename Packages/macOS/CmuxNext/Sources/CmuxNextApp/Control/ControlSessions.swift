@@ -18,7 +18,7 @@ enum ControlSessions {
     static func sessions(machines: MachineRegistry) -> [ControlSessionInfo] {
         let daemons = machines.daemons
         let names = daemons.map { machineName($0, machines: machines) }
-        let qualifiers = ControlSessionNaming.shared.qualifiers(zip(daemons, names).map { daemon, name in
+        let qualifiers = Self.qualifiers(zip(daemons, names).map { daemon, name in
             ControlSessionNaming.Candidate(id: key(daemon), name: qualifierName(machine: name, session: sessionLabel(daemon)))
         })
         return zip(daemons, names).map { daemon, name in
@@ -28,6 +28,17 @@ enum ControlSessions {
                 sessionName: daemon.identity?.session, isHome: daemon.isLocal, state: state(daemon.store.connectionState),
                 transport: transport(daemon, machines: machines))
         }
+    }
+
+    /// The qualifiers of the last publish's sessions: every control snapshot publish (one per frame with a
+    /// change) asks again, and the sessions and their names rarely change between two.
+    private static var lastQualifiers: (candidates: [ControlSessionNaming.Candidate], qualifiers: [String: String])?
+
+    static func qualifiers(_ candidates: [ControlSessionNaming.Candidate]) -> [String: String] {
+        if let last = lastQualifiers, last.candidates == candidates { return last.qualifiers }
+        let qualifiers = ControlSessionNaming.shared.qualifiers(candidates)
+        lastQualifiers = (candidates, qualifiers)
+        return qualifiers
     }
 
     /// The session name a qualifier shows: the daemon's own, except for this
@@ -75,7 +86,9 @@ enum ControlSessions {
     /// Standard-library scans only: it runs in every control snapshot publish (per tab switch).
     static func shortHost(_ name: String) -> String {
         if name.utf8.contains(UInt8(ascii: "/")) || name.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 || $0 == 58 }) { return name }
-        return name.split(separator: ".").first.map(String.init) ?? name
+        // The first non-empty label, read up to its end (`split` cut the whole name into labels on every publish).
+        let label = name.drop { $0 == "." }.prefix { $0 != "." }
+        return label.isEmpty ? name : String(label)
     }
 
     /// Session names that add nothing to a machine's name.
