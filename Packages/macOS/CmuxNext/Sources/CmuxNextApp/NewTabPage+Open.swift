@@ -191,13 +191,12 @@ extension NewTabPage {
     }
 
     /// Whether what New Tab page `key` in `pane` opens goes beside it: the Debug toggle
-    /// `newTab.picksFollowLinks` is on, the link placement is not Same Pane, the page shares its pane
-    /// with another tab (a lone page has nothing to keep in view, so it is replaced in place), and it is no split's (a split's page, which lists Open
-    /// Tabs, fills the pane the person just made, NewTabPage.split). `mainPane` false for a chat pick:
+    /// `newTab.picksFollowLinks` is on, the link placement is not Same Pane, and the page shares its pane
+    /// with another tab (a lone page has nothing to keep in view, so it is replaced in place). `mainPane` false for a chat pick:
     /// main pane layout keeps chats out of the column right of the chat dock (NewChatPlacement).
     static func opensBeside(_ key: String, in pane: PaneController, kind: AgentPaneTabKind? = nil, mainPane: Bool = true) -> Bool {
-        let tabs = pane.services.agentTabs, scoped = tabs.tabKey(key, machine: pane.daemon.machineID), page = scoped.key
-        guard AgentPaneTunables.newTabPicksFollowLinks.value, tabs.newTabPages[scoped]?.page.openTabs == nil, pane.pane.tabs.contains(where: { $0.id != page }) else { return false }
+        let tabs = pane.services.agentTabs, page = tabs.tabKey(key, machine: pane.daemon.machineID).key
+        guard AgentPaneTunables.newTabPicksFollowLinks.value, pane.pane.tabs.contains(where: { $0.id != page }) else { return false }
         return pane.services.linkOpener.target(from: pane, mainPane: mainPane, kind: kind?.rightColumnKind) != .pane(pane.layoutPaneID)
     }
 
