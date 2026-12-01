@@ -118,6 +118,8 @@ mod start;
 mod watch;
 #[path = "acpmux_mcp_who_else.rs"]
 mod who_else;
+#[path = "acpmux_mcp_worktree.rs"]
+mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
@@ -147,6 +149,7 @@ pub(crate) fn tools() -> Value {
         list.push(machine_request::tool());
         list.push(keep_warm::tool());
         list.push(machine_preview::tool());
+        list.push(worktree::tool());
         for tool in list.iter_mut() {
             let named = tool.get("name").and_then(Value::as_str);
             if named.is_some_and(|n| ALWAYS_LOADED.contains(&n)) {
@@ -460,6 +463,9 @@ fn served_with(
                 }
                 if name == pr::NAME {
                     return pr::call(&daemon, &session, &args).await;
+                }
+                if name == worktree::NAME {
+                    return worktree::call(&daemon, &session, &args).await;
                 }
                 if name == pr::WAIT_NAME {
                     return pr::wait(&daemon, &session, &args).await;

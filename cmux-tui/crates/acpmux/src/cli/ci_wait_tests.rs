@@ -255,3 +255,110 @@ fn a_named_github_api_passes_the_egress_gate_and_nothing_else_does() {
     assert!(cmux_egress::check("ci-wait-named-test.org", "test").is_ok());
     assert!(cmux_egress::check("unrelated-ci-wait-test.org", "test").is_err());
 }
+
+#[tokio::test]
+async fn a_red_pull_request_names_the_failing_check_and_its_step() {
+    let bodies = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    {
+        let mut b = bodies.lock().unwrap();
+        b.insert("/repos/o/r/pulls/7".into(), open_pull());
+        b.insert(
+            "/repos/o/r/commits/abc123/check-runs?per_page=100&page=1".into(),
+            json!({"total_count": 3, "check_runs": [
+                {"id": 41, "name": "build", "status": "completed", "conclusion": "failure",
+                 "html_url": "https://github.test/o/r/runs/41", "app": {"slug": "github-actions"}},
+                {"id": 42, "name": "lint", "status": "completed", "conclusion": "success",
+                 "app": {"slug": "github-actions"}},
+                {"id": 43, "name": "review", "status": "completed", "conclusion": "failure",
+                 "app": {"slug": "another-app"}},
+            ]}),
+        );
+        b.insert("/repos/o/r/commits/abc123/status".into(), json!({"statuses": []}));
+        b.insert(
+            "/repos/o/r/actions/jobs/41".into(),
+            json!({"name": "build", "conclusion": "failure", "steps": [
+                {"name": "Set up job", "conclusion": "success"},
+                {"name": "cargo test", "conclusion": "failure"},
+                {"name": "Upload logs", "conclusion": "skipped"},
+            ]}),
+        );
+    }
+    let (origin, log) = fake_github(bodies).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = Reader::new(origin, "t".into(), Cache::new(dir.path().into())).unwrap();
+    let (state, _) =
+        wait(&mut reader, "o/r", Kind::Pr, "7", Duration::from_secs(5), Schedule::default())
+            .await
+            .unwrap();
+    assert_eq!(state, State::Red { note: "failing: build, review".into() });
+    let named = failures(&mut reader, "o/r", Kind::Pr, "7").await;
+    let lines: Vec<String> = named.iter().map(failed::Failure::line).collect();
+    assert_eq!(lines, ["build › step \"cargo test\"", "review"]);
+    assert_eq!(named[0].url.as_deref(), Some("https://github.test/o/r/runs/41"));
+    // One read for the one Actions job; the other app's check has no job to read.
+    let jobs = log.lock().unwrap().iter().filter(|(p, _)| p.contains("/actions/jobs/")).count();
+    assert_eq!(jobs, 1);
+}
+
+#[tokio::test]
+async fn a_red_run_names_its_failed_jobs_and_steps() {
+    let bodies = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    {
+        let mut b = bodies.lock().unwrap();
+        b.insert(
+            "/repos/o/r/actions/runs/9".into(),
+            json!({"status": "completed", "conclusion": "failure"}),
+        );
+        b.insert(
+            "/repos/o/r/actions/runs/9/jobs?filter=latest&per_page=100".into(),
+            json!({"jobs": [
+                {"name": "unit", "conclusion": "success", "steps": []},
+                {"name": "e2e", "conclusion": "failure", "steps": [
+                    {"name": "Checkout", "conclusion": "success"},
+                    {"name": "Run journey", "conclusion": "failure"}]},
+                {"name": "deploy", "conclusion": "cancelled", "steps": []},
+            ]}),
+        );
+    }
+    let (origin, _) = fake_github(bodies).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = Reader::new(origin, "t".into(), Cache::new(dir.path().into())).unwrap();
+    let (state, _) =
+        wait(&mut reader, "o/r", Kind::Run, "9", Duration::from_secs(5), Schedule::default())
+            .await
+            .unwrap();
+    assert!(matches!(state, State::Red { .. }), "{state:?}");
+    let named = failures(&mut reader, "o/r", Kind::Run, "9").await;
+    // The failed job, not the one its failure cancelled.
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].line(), "e2e › step \"Run journey\"");
+}
+
+#[test]
+fn a_timed_out_job_names_the_step_it_was_cancelled_in() {
+    let job = json!({"steps": [
+        {"name": "Build", "conclusion": "success"},
+        {"name": "Test", "conclusion": "cancelled"}]});
+    assert_eq!(failed::failed_step(&job).as_deref(), Some("Test"));
+    assert_eq!(failed::failed_step(&json!({"steps": []})), None);
+    let only_cancelled = json!({"jobs": [{"name": "a", "conclusion": "cancelled", "steps": []}]});
+    assert_eq!(failed::of_run(&only_cancelled).len(), 1);
+}
+
+#[test]
+fn wait_pr_and_wait_run_are_ci_waits_and_a_session_named_pr_is_not() {
+    assert!(wait_alias(&["pr", "12"]));
+    assert!(wait_alias(&["pr", "#12"]));
+    assert!(wait_alias(&["run", "o/r/987"]));
+    assert!(wait_alias(&["pr", "o/r#12"]));
+    // Sessions: `wait pr`, `wait pr worker`, `wait run --all`.
+    assert!(!wait_alias(&["pr"]));
+    assert!(!wait_alias(&["pr", "worker"]));
+    assert!(!wait_alias(&["run", "--all"]));
+    assert!(!wait_alias(&["worker", "12"]));
+    assert_eq!(split_target("#12"), Some((None, "12".into())));
+    assert_eq!(split_target("o/r#12"), Some((Some("o/r".into()), "12".into())));
+    assert_eq!(split_target("o/r/987"), Some((Some("o/r".into()), "987".into())));
+    assert_eq!(split_target("o/r"), None);
+    assert_eq!(split_target("a/b/c#1"), None);
+}

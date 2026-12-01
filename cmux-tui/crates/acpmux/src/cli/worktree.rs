@@ -1,6 +1,7 @@
-//! `acpmux worktree list|clean|restore|archives`: the machine's worktrees,
-//! cleaned up after the agents that made them (`cmux-worktree-care`).
+//! `acpmux worktree add|list|clean|restore|archives`: the machine's worktrees,
+//! made in seconds and cleaned up after the agents that made them (`cmux-worktree-care`).
 //!
+//! - `add`: a new checkout on its own branch, dependencies shared (`worktree_add.rs`).
 //! - `list`: every linked worktree of the repositories under the roots and
 //!   what a cleanup would do with it, and why.
 //! - `clean`: does it. A worktree whose work lives only there is archived
@@ -27,6 +28,11 @@ use crate::cli::output::print_json;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum WorktreeCmd {
+    /// A new checkout of this folder's repository on its own branch, in seconds: a git
+    /// worktree that shares the repository's history, with the installed dependencies
+    /// (node_modules, .venv, target) cloned copy-on-write where the disk can.
+    #[command(alias = "new")]
+    Add(crate::cli::worktree_add::AddArgs),
     /// Every linked worktree and what a cleanup would do with it.
     #[command(alias = "ls")]
     List(Scope),
@@ -79,9 +85,15 @@ pub enum PressureArg {
 }
 
 pub fn run(cmd: WorktreeCmd, json_out: bool) -> Result<()> {
+    // Before the care store: an add needs none of it.
+    let cmd = match cmd {
+        WorktreeCmd::Add(args) => return crate::cli::worktree_add::run(args, json_out),
+        other => other,
+    };
     let store = Store::open(Store::default_dir().ok_or_else(|| anyhow!("no home folder"))?)
         .map_err(|e| anyhow!(e))?;
     match cmd {
+        WorktreeCmd::Add(args) => crate::cli::worktree_add::run(args, json_out),
         WorktreeCmd::List(scope) => sweep(&scope, false, &store, json_out),
         WorktreeCmd::Clean { scope, dry_run } => sweep(&scope, !dry_run, &store, json_out),
         WorktreeCmd::Restore { key, path } => {

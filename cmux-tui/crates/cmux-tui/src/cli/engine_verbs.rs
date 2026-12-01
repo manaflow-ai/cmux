@@ -55,6 +55,7 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &[
     "forum",
     "task",
     "pr-wait",
+    "worktree",
     "briefs",
     "preset",
     "presets",
