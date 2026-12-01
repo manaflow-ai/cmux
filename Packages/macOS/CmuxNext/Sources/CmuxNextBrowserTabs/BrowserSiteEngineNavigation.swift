@@ -61,29 +61,46 @@ public nonisolated struct BrowserSiteEngineNavigation: Sendable, Equatable {
 }
 
 /// The legs of the sign-ins one tab runs. An OAuth 2.0 or OpenID Connect authorization request
-/// (RFC 6749 section 4.1.1: `client_id`, `response_type`, `redirect_uri`) or an OpenID 2.0 one
-/// (`openid.return_to`) starts a sign-in whose state lives in the cookies of the engine that sent it,
-/// on both ends: the identity provider's and the site the answer returns to. Moving the request, or
-/// the page it returns to, to WebKit loses them. The request is a leg; so is the first page the tab
-/// then commits on a host the sign-in returns to (its `redirect_uri` or `openid.return_to`, and the
-/// page that sent it), which ends that sign-in. A sign-in that never comes back keeps its hosts until
-/// the tab commits one. Pure.
+/// (RFC 6749 section 4.1.1: `client_id`, `response_type`, `redirect_uri`), an OpenID 2.0 one
+/// (`openid.return_to`) or a SAML one (`SAMLRequest`) starts a sign-in whose state lives in the
+/// cookies of the engine that sent it, on both ends: the identity provider's and the site the answer
+/// returns to. Moving the request, or the page it returns to, to WebKit loses them. An identity
+/// provider that has to ask for a password first redirects the request to its sign-in page and
+/// carries it in a parameter (`accounts.spotify.com/login?continue=<the authorize URL>`), so a URL
+/// that carries one counts too.
+///
+/// The request is a leg; so is the first page the tab then commits on a host the sign-in returns to
+/// (its `redirect_uri` or `openid.return_to`, and the page that sent it), which ends that sign-in. A
+/// sign-in that never comes back keeps its hosts until the tab commits one. Pure.
 nonisolated struct BrowserSignInLegs: Sendable, Equatable {
     /// Hosts a sign-in this tab started returns to.
     private var returns: Set<String> = []
 
     /// Notes `url`, the page the tab committed after `previous`; true when it is a leg of a sign-in.
     mutating func commit(_ url: URL, after previous: URL?) -> Bool {
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        if items.contains(where: { Self.request.contains($0.name) }) {
-            let answer = items.first { Self.answer.contains($0.name) }?.value.flatMap(URL.init(string:))
-            for host in [previous?.host(), answer?.host()].compactMap({ $0?.lowercased() }) { returns.insert(host) }
+        if let answers = Self.request(in: url, depth: 2) {
+            returns.formUnion([previous?.host()?.lowercased()].compactMap(\.self) + answers)
             return true
         }
         guard let host = url.host()?.lowercased() else { return false }
         return returns.remove(host) != nil
     }
 
-    private static let request: Set<String> = ["client_id", "response_type", "redirect_uri", "openid.return_to"]
-    private static let answer: Set<String> = ["redirect_uri", "openid.return_to"]
+    /// The hosts a sign-in request in `url`, or in a URL it carries (`depth` levels down), returns to;
+    /// nil when it carries none.
+    private static func request(in url: URL, depth: Int) -> Set<String>? {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        var found = items.contains { requestNames.contains($0.name) }
+        var answers = Set(items.filter { answerNames.contains($0.name) }.compactMap { $0.value.flatMap(URL.init(string:))?.host()?.lowercased() })
+        guard depth > 0 else { return found ? answers : nil }
+        for value in items.compactMap(\.value) where value.hasPrefix("http://") || value.hasPrefix("https://") {
+            guard let carried = URL(string: value), let inner = request(in: carried, depth: depth - 1) else { continue }
+            found = true
+            answers.formUnion(inner)
+        }
+        return found ? answers : nil
+    }
+
+    private static let requestNames: Set<String> = ["client_id", "response_type", "redirect_uri", "openid.return_to", "SAMLRequest"]
+    private static let answerNames: Set<String> = ["redirect_uri", "openid.return_to"]
 }
