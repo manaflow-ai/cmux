@@ -210,7 +210,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     public internal(set) var liveDocumentAttributes: [String: String] = [:]
 
     public var themeSurface: SurfaceKind? {
-        didSet { if themeSurface != oldValue { refreshDocumentStartTheme(); applyTheme() } }
+        didSet { if themeSurface != oldValue { applyTheme() } }
     }
     /// File drops the host opens itself (``PageFileDrop``); nil gives every drop to the page.
     public var fileDrop: PageFileDrop? {
@@ -810,7 +810,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); if superview != nil { applyTheme() }
+        themeFollower.rebind()
         let visible = superview != nil && window != nil && !isHiddenOrHasHiddenAncestor && !isDrawnAway
         if !visible { chromiumSession?.questionKeys?.invalidate() }
         onVisibilityChanged?(visible)
@@ -818,7 +818,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     }
 
     func applyTheme(force: Bool = false) {
-        themeFollower.rebind(); refreshDocumentStartTheme()
+        themeFollower.rebind()
         guard loaded else { return }
         let theme = currentTheme()
         if force || theme.payloadJSON != appliedTheme {

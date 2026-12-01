@@ -311,15 +311,6 @@ def route(event: dict, callees: dict, files: list[str] | None,
     cheap = tier == "cheap"
     landing_affected = head_tier.land_affected((tier, tier_reason))
     pr = event.get("pull_request") or {}
-    # A person's pull request lands by hand: nothing hands it to land, and land_status posts its cmux/land-tier
-    # success at once (agent gates do not apply, pr_author.py), so the land rule's "not handed off" cheap tier was the
-    # only tier any of its heads ran. cmux#53546 (a person's, 11-30) added MacReachabilityKind.tailscale; its every
-    # router run skipped ios-link-ffi-linux.yml ("not handed off to land yet"), it merged, and the Linux FFI test
-    # compile stayed red on feat-cmux-next until cmux#70795. Such a head runs the affected landing tier instead: the
-    # `land_affected` callees its changed files reach, as an agent's head does when land asks.
-    if (not landing_affected and tier == "cheap" and str(tier_reason).startswith(NOT_HANDED_OFF)
-            and not pr_author.agent_pr(event)):
-        landing_affected = True
     # Fast-track (scripts/ci/fast_track.py): a docs, plans, skills, copy or tests-only change gets the cheap tier.
     # full-ci asks for the full tier, so it beats fast-track.
     fast = False
@@ -857,8 +848,6 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
 
 
 HUMAN_DESC = "A person's pull request: agent gates do not apply (scripts/ci/pr_author.py)"
-# The start of head_tier.tier's land-rule reason for a ready head nobody has handed to land yet.
-NOT_HANDED_OFF = "not handed off to land yet"
 
 
 def land_status(event: dict, decided: tuple[str, str]) -> str:

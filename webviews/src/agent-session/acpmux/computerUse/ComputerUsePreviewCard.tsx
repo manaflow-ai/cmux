@@ -13,11 +13,10 @@
 // COMPUTER_USE_PREVIEW_DRAG_SLOP is still the click that enlarges it); it stays inside the pane at any
 // size, and the daemon remembers where it was for the session (computerUsePreview.ts). The button on the
 // window's top right corner makes it fill the pane and back (Leo, 2026-10-29: "And why can't I full
-// screen this picture?"). Closed, it is dismissed for the session with nothing left in its place. Moved
-// or larger, the column takes back the room it kept for the card. Small, its width is a share of the
-// pane's (computerUsePreview.ts computerUsePreviewWidth); enlarged, a larger share of the pane. Moving and
-// full size are behind `useComputerUsePreviewControls`: off, the card is the top right card a click
-// enlarges and the close button hides.
+// screen this picture?"). Hidden, a small "Show Preview" chip stays at the card's place and brings it
+// back. Moved, larger or hidden, the column takes back the room it kept for the card. Moving, full size
+// and the chip are behind Labs > Show Preview Features (off by default, `useComputerUsePreviewControls`):
+// off, the card is the top right card a click enlarges and the close button hides.
 // With Session Info open, the card sits directly under it (session-info/underSessionInfo.ts) and keeps
 // its own room there.
 // While it runs, the agent's cursor shows where the helper draws it on screen (the window stream
@@ -29,6 +28,7 @@
 import { memo, useState, type CSSProperties, useRef, type PointerEvent } from "react";
 import { useT } from "../i18n";
 import { Check, Close, Expand } from "../conversation/icons";
+import { Icon } from "../icons/Icon";
 import { useUnderSessionInfoRoom } from "../session-info/underSessionInfo";
 import { useLeavingCard, useLoadedFrame } from "./cardMotion";
 import { AgentCursorArt, PersonPointerArt } from "./cursorArt";
@@ -39,17 +39,14 @@ import {
   computerUsePreviewTitle,
   type ComputerUsePreview,
   COMPUTER_USE_PREVIEW_DRAG_SLOP,
-  COMPUTER_USE_PREVIEW_MIN_WIDTH,
   computerUsePreviewDocked,
   computerUsePreviewPlace,
-  computerUsePreviewWidth,
   dragFraction,
   moveComputerUsePreview,
-  resizePreviewBox,
+  showComputerUsePreview,
   useComputerUsePreviewControls,
   useComputerUsePreviewMoves,
   type ComputerUsePreviewMove,
-  type ComputerUsePreviewResizeEdge,
 } from "./computerUsePreview";
 import "./computerUsePreview.css";
 
@@ -63,27 +60,18 @@ type Press = {
   moved: boolean;
 };
 
-/// A drag on one of the card's resize handles.
-type ResizePress = {
-  edge: ComputerUsePreviewResizeEdge;
-  id: number;
-  x: number;
-  y: number;
-  start: { left: number; top: number; width: number; height: number };
-  pane: { width: number; height: number; top: number; margin: number };
-};
-
-const RESIZE_EDGES: readonly ComputerUsePreviewResizeEdge[] = ["n", "s", "e", "w", "nw", "ne", "sw", "se"];
-
 function ComputerUsePreviewCardView({
   preview,
   onClose,
   onMove,
+  onShow,
 }: {
   preview: ComputerUsePreview | null;
   onClose(session: string): void;
   /// The person moved or resized the card (the host remembers it).
   onMove?(session: string, move: ComputerUsePreviewMove): void;
+  /// The person brought back the card they hid.
+  onShow?(session: string): void;
 }) {
   const t = useT();
   const view = usePaneView();
@@ -94,13 +82,7 @@ function ComputerUsePreviewCardView({
   // the latest place in a ref so a fast release still sends the position the person saw.
   const draggingRef = useRef<{ x: number; y: number } | null>(null);
   const press = useRef<Press | null>(null);
-  // The place and width while a manual edge/corner resize runs.
-  const [resizing, setResizing] = useState<{ x: number; y: number; width: number } | null>(null);
-  const resizingRef = useRef<{ x: number; y: number; width: number } | null>(null);
-  const resizePress = useRef<ResizePress | null>(null);
-  // The frame's natural aspect ratio (height / width), used to keep vertical clamping distortion-free.
-  const [aspect, setAspect] = useState(0.625);
-  // A drag just ended: the click it fires is the drag's, not a plain click.
+  // A drag just ended: the click it fires is the drag's, not an enlarge.
   const dragged = useRef(false);
   const { card: left, leaving } = useLeavingCard(preview, card);
   const shown = useComputerUsePreviewMoves(left);
@@ -110,21 +92,13 @@ function ComputerUsePreviewCardView({
   if (!shown) return null;
   const session = shown.session;
   const place = computerUsePreviewPlace(shown);
-  const customWidth = resizing?.width ?? place.width;
-  const resized = customWidth !== undefined;
-  // Never take over the whole pane: "full" from an older daemon renders as the enlarged floating card.
-  const large = place.size === "large" || place.size === "full";
-  const expanded = large && !resized;
-  const docked = computerUsePreviewDocked(shown, movable) && !dragging && !resizing;
-  const at = resizing ?? dragging ?? place;
+  const expanded = place.size === "large";
+  const full = place.size === "full";
+  const docked = computerUsePreviewDocked(shown, movable) && !dragging;
+  const at = dragging ?? place;
   const move = (change: ComputerUsePreviewMove) => {
     moveComputerUsePreview(session, change, view);
-    // Only send keys the native host bridge accepts (x, y, size); manual width lives in the page store.
-    const hostMove: ComputerUsePreviewMove = {};
-    if (change.x !== undefined) hostMove.x = change.x;
-    if (change.y !== undefined) hostMove.y = change.y;
-    if (change.size !== undefined) hostMove.size = change.size;
-    if (Object.keys(hostMove).length > 0) onMove?.(session, hostMove);
+    onMove?.(session, change);
   };
   // The app's name is in the label only; with no name and no window title, the label names none
   // (never "Unknown app").
@@ -141,21 +115,35 @@ function ComputerUsePreviewCardView({
   const label = title
     ? t(shown.done ? "computerUse.preview.doneLabel" : "computerUse.preview.runningLabel", { app: title })
     : t(shown.done ? "computerUse.preview.doneLabelNoApp" : "computerUse.preview.runningLabelNoApp");
-  const cardStyle: Record<string, string | number> = {};
-  if (!docked) {
-    cardStyle["--cu-x"] = at.x;
-    cardStyle["--cu-y"] = at.y;
+  const placeStyle = docked || full ? undefined : ({ "--cu-x": at.x, "--cu-y": at.y } as CSSProperties);
+  if (shown.hidden) {
+    return (
+      <div
+        ref={setCard}
+        className="acpmux-cu-preview"
+        data-hidden=""
+        data-placed={docked ? undefined : ""}
+        data-leaving={leaving ? "" : undefined}
+        inert={leaving || undefined}
+        style={placeStyle}
+      >
+        <button
+          type="button"
+          className="acpmux-cu-preview__chip"
+          onClick={() => {
+            showComputerUsePreview(session, view);
+            onShow?.(session);
+          }}
+        >
+          <Icon name="computeruse.observe" size={12} />
+          <span>{t("computerUse.preview.show")}</span>
+        </button>
+      </div>
+    );
   }
-  if (customWidth !== undefined) {
-    cardStyle["--cu-width"] = `${customWidth}px`;
-    cardStyle["--cu-aspect"] = aspect;
-  }
-  const placeStyle = Object.keys(cardStyle).length > 0 ? (cardStyle as CSSProperties) : undefined;
-  const restingWidth = computerUsePreviewWidth(typeof window === "undefined" ? 900 : window.innerWidth);
-  const toggleEnlarged = large || (customWidth !== undefined && customWidth > restingWidth + 8);
-  // A press on the card body moves it; moving or clicking the body never resizes it when controls are on.
+  // A press on the card: a drag once it moves past the slop, else the click that enlarges it.
   const onPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
-    if (!movable || event.button !== 0 || !card) return;
+    if (!movable || event.button !== 0 || full || !card) return;
     const pane = card.offsetParent?.getBoundingClientRect();
     const box = card.getBoundingClientRect();
     if (!pane) return;
@@ -196,76 +184,15 @@ function ComputerUsePreviewCardView({
     move({ x: next.x, y: next.y });
     setDragging(null);
   };
-  // Edge and corner handles let the person freely resize the card while keeping the opposite edge anchored.
-  const onResizeDown = (edge: ComputerUsePreviewResizeEdge) => (event: PointerEvent<HTMLDivElement>) => {
-    if (!movable || event.button !== 0 || !card) return;
-    event.stopPropagation();
-    const pane = card.offsetParent?.getBoundingClientRect();
-    const box = card.getBoundingClientRect();
-    if (!pane || box.width <= 0 || box.height <= 0) return;
-    resizePress.current = {
-      edge,
-      id: event.pointerId,
-      x: event.clientX,
-      y: event.clientY,
-      start: {
-        left: box.left - pane.left,
-        top: box.top - pane.top,
-        width: box.width,
-        height: box.height,
-      },
-      pane: {
-        width: pane.width,
-        height: pane.height,
-        top: headerTop(card),
-        margin: PANE_MARGIN,
-      },
-    };
-    resizingRef.current = null;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-  const onResizeMove = (event: PointerEvent<HTMLDivElement>) => {
-    const start = resizePress.current;
-    if (!start || start.id !== event.pointerId) return;
-    event.stopPropagation();
-    const next = resizePreviewBox({
-      edge: start.edge,
-      dx: event.clientX - start.x,
-      dy: event.clientY - start.y,
-      start: start.start,
-      pane: start.pane,
-      minWidth: COMPUTER_USE_PREVIEW_MIN_WIDTH,
-    });
-    resizingRef.current = next;
-    setResizing(next);
-  };
-  const onResizeUp = (event: PointerEvent<HTMLDivElement>) => {
-    const start = resizePress.current;
-    if (!start || start.id !== event.pointerId) return;
-    event.stopPropagation();
-    resizePress.current = null;
-    const next = resizingRef.current;
-    resizingRef.current = null;
-    setResizing(null);
-    if (!next) return;
-    move({ x: next.x, y: next.y, width: next.width });
-  };
-  const onResizeCancel = () => {
-    resizePress.current = null;
-    resizingRef.current = null;
-    setResizing(null);
-  };
   return (
     <div
       ref={setCard}
       className="acpmux-cu-preview"
       data-done={shown.done ? "" : undefined}
       data-expanded={expanded ? "" : undefined}
-      data-resized={resized ? "" : undefined}
-      data-placed={docked ? undefined : ""}
-      data-movable={movable ? "" : undefined}
+      data-full={full ? "" : undefined}
+      data-placed={docked || full ? undefined : ""}
       data-dragging={dragging ? "" : undefined}
-      data-resizing={resizing ? "" : undefined}
       data-leaving={leaving ? "" : undefined}
       inert={leaving || undefined}
       style={placeStyle}
@@ -274,7 +201,7 @@ function ComputerUsePreviewCardView({
         type="button"
         className="acpmux-cu-preview__open"
         aria-label={label}
-        aria-expanded={toggleEnlarged}
+        aria-expanded={expanded || full}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
@@ -284,25 +211,17 @@ function ComputerUsePreviewCardView({
           setDragging(null);
         }}
         onClick={() => {
+          // The click that ends a drag is the drag's, not an enlarge.
           if (dragged.current) {
             dragged.current = false;
             return;
           }
-          // When drag/resize controls are on, clicking the preview body never resizes it unexpectedly.
-          if (movable) return;
-          move({ size: large ? "small" : "large", width: null });
+          if (full) return move({ size: "small" });
+          move({ size: expanded ? "small" : "large" });
         }}
       >
         <span className="acpmux-cu-preview__frame" style={agent || person ? frameStyle : undefined}>
-          <img
-            src={frame}
-            alt=""
-            draggable={false}
-            onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) setAspect(naturalHeight / naturalWidth);
-            }}
-          />
+          <img src={frame} alt="" draggable={false} />
           {person && <PersonPointerArt pointer={person} label={t("computerUse.preview.you")} />}
           {agent && (
             <>
@@ -324,19 +243,6 @@ function ComputerUsePreviewCardView({
           )}
         </span>
       </button>
-      {movable &&
-        RESIZE_EDGES.map((edge) => (
-          <div
-            key={edge}
-            className="acpmux-cu-preview__resize"
-            data-resize={edge}
-            aria-hidden="true"
-            onPointerDown={onResizeDown(edge)}
-            onPointerMove={onResizeMove}
-            onPointerUp={onResizeUp}
-            onPointerCancel={onResizeCancel}
-          />
-        ))}
       <button
         type="button"
         className="acpmux-cu-preview__close"
@@ -352,9 +258,9 @@ function ComputerUsePreviewCardView({
         <button
           type="button"
           className="acpmux-cu-preview__full"
-          aria-label={t(toggleEnlarged ? "computerUse.preview.exitFullSize" : "computerUse.preview.fullSize")}
-          aria-pressed={toggleEnlarged}
-          onClick={() => move({ size: toggleEnlarged ? "small" : "large", width: null })}
+          aria-label={t(full ? "computerUse.preview.exitFullSize" : "computerUse.preview.fullSize")}
+          aria-pressed={full}
+          onClick={() => move({ size: full ? "small" : "full" })}
         >
           <Expand size={12} />
         </button>

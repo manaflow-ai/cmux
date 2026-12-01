@@ -24,7 +24,7 @@ import { useOpenSide } from "../../ui/openSide";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { SearchIcon } from "./ComposerPickers";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
-import { isDefaultChoice, modelIdName } from "./defaultChoice";
+import { isDefaultChoice } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
 import { isModelRouterKind } from "./routerKinds";
@@ -687,8 +687,7 @@ function Columns({
     model.family === families.current && (model.id === current || runsOffers(model, current));
   // Only beside other rows: a tab listing none (a harness that picks its own model) keeps its note.
   if (!query && current && shown?.id && shown.id === families.current && rows.length > 0 && !rows.some(isRunning)) {
-    // Named as the chip names it ("Fable 5.2 · 1M context"), not by its id ("claude-fable-5-2[1m]").
-    rows.unshift({ id: current, name: modelIdName(current, t), family: shown.id });
+    rows.unshift({ id: current, name: current, family: shown.id });
   }
   // Rows listed twice under one name (two routes of one model) show their model id under the name, so
   // variants read apart (Lawrence 2026-11-05). One pass; `rows` is rebuilt each render.
@@ -755,7 +754,7 @@ function Columns({
   // A session that has not named its model yet is the same case (#48444: a level switched the model).
   const sessionRow: QuickModel | undefined =
     runningIndex < 0 && families.current && (current || effort || fast) && (!shown || shown.id === families.current)
-      ? { id: current ?? "", name: current ? modelIdName(current, t) : "", family: families.current }
+      ? { id: current ?? "", name: current ?? "", family: families.current }
       : undefined;
   // A search leads with its first match, which Enter lands.
   const hl =
@@ -1768,11 +1767,7 @@ function Columns({
                       data-tooltip-side="left"
                       className="acpmux-cols-tab"
                       data-hl={selected ? "" : undefined}
-                      data-off={
-                        family.setUp || family.notInstalled || family.unavailable || (family.note && family.logInLabel)
-                          ? ""
-                          : undefined
-                      }
+                      data-off={family.setUp || (family.note && family.logInLabel) ? "" : undefined}
                       // Starred stays first; other tabs move (railReorder.ts).
                       data-tab-key={entry.key}
                       data-movable={entry.starred ? undefined : ""}

@@ -9,7 +9,6 @@ use super::super::tests::captured_writer;
 use super::super::*;
 use crate::cloud_conversations::testing::{FakeBackend, wait_until};
 use crate::cloud_conversations::{CloudConversations, CloudError, ServiceOptions};
-use crate::server::feed_client_ops::MuxFeedClientOpsExt;
 
 const CONV: &str = "conv_0123456789ABCDEFGHJKMNPQRS";
 const ME: &str = "user_00000000000000000001";

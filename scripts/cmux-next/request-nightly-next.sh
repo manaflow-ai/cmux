@@ -487,24 +487,6 @@ else:
   fi
   echo "$word"
 }
-# The precheck's pending answer (Leo, 2026-12-01: "how much faster can we get these? how much more can we just fold
-# these into builds themselves and union the steps? how much more can we skip these and have a stripped-down
-# compile/build check only?"). The nightly compiles the commit in Release itself, so waiting for the build fleet's
-# separate Release compile of the same commit doubled that work on the merge-to-feed path: 2026-12-01, the fleet's
-# check of a pushed tip queued a median 7 min (max 18) and ran 8.3, and the tick passed over 27 newer commits at
-# 05:54Z for "no Release compile verdict yet". With `promote` (the default) a commit whose verdict is still pending
-# is promoted and the nightly's own Release compile is its check: a commit that does not compile fails that build and
-# publishes nothing. A known red verdict (its own, or the same app's nearest one) still refuses it, as before.
-# NIGHTLY_NEXT_PRECHECK_PENDING=wait restores waiting. main's nightly_next_precheck_scan.py reads the default below
-# from each commit's copy of this script, so the line stays literal.
-NIGHTLY_NEXT_PRECHECK_PENDING_DEFAULT=promote
-precheck_pending_mode() {
-  case "${NIGHTLY_NEXT_PRECHECK_PENDING:-$NIGHTLY_NEXT_PRECHECK_PENDING_DEFAULT}" in
-    wait) echo wait ;;
-    *) echo promote ;;
-  esac
-}
-
 # precheck <sha>: 0 = pass (or down, or off), 1 = red, 3 = no verdict yet. Sets precheck_reason.
 precheck() { # <sha>
   precheck_reason=""
@@ -589,12 +571,10 @@ request() { # <sha>
     echo "not promoting ${1:0:12}: precheck red: $precheck_reason; an older commit that compiles is promoted"
     precheck_refused=1
     return 1
-  elif (( precheck_rc != 0 )) && [[ "$(precheck_pending_mode)" != promote ]]; then
+  elif (( precheck_rc != 0 )); then
     echo "not promoting ${1:0:12}: not prechecked yet: $precheck_reason; an older prechecked commit is promoted, and the next tick asks again"
     precheck_refused=1
     return 1
-  elif (( precheck_rc != 0 )); then
-    precheck_reason="$precheck_reason; promoted without waiting for it (NIGHTLY_NEXT_PRECHECK_PENDING=promote): the nightly's own Release compile is its compile check, and a red one publishes nothing"
   fi
   echo "precheck ${1:0:12}: $precheck_reason"
   local strings_rc=0

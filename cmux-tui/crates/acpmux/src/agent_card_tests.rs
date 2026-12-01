@@ -24,8 +24,7 @@ fn a_cloud_card_says_what_its_ram_means_for_a_big_build_and_names_its_gpu() {
     let cloud = facts(Place::AutoCloud).line();
     assert!(cloud.contains("no GPU"), "{cloud}");
     assert!(cloud.contains("needing more than 8.2 GB RAM gets killed here"), "{cloud}");
-    assert!(cloud.contains("`cmux machine request --vcpu N") && cloud.contains("-j4"), "{cloud}");
-    assert!(!cloud.contains("cmux vm resize"), "{cloud}");
+    assert!(cloud.contains("`cmux vm resize`") && cloud.contains("-j4"), "{cloud}");
     assert!(cloud.contains("With no GPU"), "{cloud}");
     let with_gpu = MachineFacts { gpus: Some(vec!["NVIDIA L4".into()]), ..facts(Place::Cloud) };
     let line = with_gpu.line();
@@ -79,20 +78,10 @@ fn a_cloud_card_says_edits_sync_back_and_the_machine_grows_and_ends_with_its_num
     let text = render(&facts(Place::Cloud), &enabled(Place::Cloud, &all), &no_forks());
     assert!(text.starts_with("<where-you-are>\nYou're on cmux Cloud"), "{text}");
     assert!(text.contains("edits sync back to the Mac"), "{text}");
-    assert!(text.contains("grows THIS machine in place within the person's plan"), "{text}");
-    assert!(text.contains("It cannot shrink"), "{text}");
-    // From inside a Cloud machine the person's verb (`cmux vm resize NAME`) needs the app and
-    // the person's token; the machine's own is `cmux machine request` (cmux-host
-    // `cloud/machine_request.rs`), and the card never sends an agent to the one it cannot run.
-    assert!(text.contains("`cmux machine request --vcpu N"), "{text}");
-    assert!(
-        text.contains("`cmux machine info` (or machine_info) names this Cloud machine"),
-        "{text}"
-    );
-    assert!(!text.contains("cmux vm resize"), "{text}");
+    assert!(text.contains("This machine grows on demand"), "{text}");
+    assert!(text.contains("Never call it too small"), "{text}");
     assert!(text.contains("`cmux link access request PATH`"), "{text}");
-    // The browser pane is the `cmux` server's own tools, which a Cloud machine does not offer.
-    assert!(!text.contains("browser pane"), "{text}");
+    assert!(text.contains("browser pane"), "{text}");
     assert!(text.contains("GitHub repository"), "{text}");
     assert!(text.contains("details: `cmux capabilities`"), "{text}");
     let numbers = "This machine now: 4 vCPU, 8.2 GB RAM, 64 GB disk, no GPU. Tools on PATH: git, node, cargo.";
@@ -130,18 +119,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
         enabled(place, &servers(names)).iter().map(|c| c.id).collect()
     };
     assert_eq!(ids(Place::Local, &[]), vec!["move"]);
-    let verbs = vec![
-        "where",
-        "resize",
-        "keep-awake",
-        "move-chat",
-        "rename-chat",
-        "preview",
-        "message-agent",
-        "folders",
-        "apps",
-    ];
-    assert_eq!(ids(Place::Cloud, &[]), verbs);
+    assert_eq!(ids(Place::Cloud, &[]), vec!["move", "grow", "folders"]);
     let local =
         ids(Place::Local, &[agent_tools::CMUX_SERVER, crate::computer_use::mcp::SERVER_NAME]);
     assert_eq!(local, vec!["browser", "rich-output", "computer-use", "move"]);
@@ -151,7 +129,7 @@ fn the_card_lists_only_what_the_chats_tools_and_place_enable() {
     assert!(cloud.contains(&"helpers") && cloud.contains(&"machines"), "{cloud:?}");
     let local_card = render(&facts(Place::Local), &enabled(Place::Local, &[]), &no_forks());
     assert!(local_card.contains("on the person's own computer"), "{local_card}");
-    assert!(!local_card.contains("grows THIS machine"), "{local_card}");
+    assert!(!local_card.contains("grows on demand"), "{local_card}");
 }
 
 /// Every harness gets the card on its own rules channel with this machine's real numbers:
@@ -351,40 +329,5 @@ fn card_bytes_per_turn() {
             with.len() - without.len()
         );
         assert!(with.len() - without.len() < 900, "the part stays short");
-    }
-}
-
-/// Leo, 2026-12-01: "cloud machines need to be able to have a scoped set of cli commands/mcp".
-/// Every `cmux` command a Cloud card names runs there: the card, the CLI and the MCP server read
-/// one table (cmux-host `cloud/agent_scope.rs`), so they cannot drift.
-#[test]
-fn every_command_a_cloud_card_names_runs_on_a_cloud_machine() {
-    use cmux_host::cloud::agent_scope::{CliRoute, cli_route};
-    let all = servers(&[
-        agent_tools::CMUX_SERVER,
-        crate::acpmux_mcp_names::SERVER_NAME,
-        crate::cloud_repo_mcp::SERVER_NAME,
-        crate::github_mcp::SERVER_NAME,
-    ]);
-    for place in [Place::Cloud, Place::AutoCloud] {
-        let caps = enabled(place, &all);
-        let mut text = render(&facts(place), &caps, &no_forks());
-        for cap in &caps {
-            text.push_str(cap.detail);
-        }
-        let mut named = 0;
-        for span in text.split('`').skip(1).step_by(2) {
-            let Some(command) = span.strip_prefix("cmux ") else { continue };
-            let words: Vec<&str> = command
-                .split(' ')
-                .take_while(|w| !w.starts_with('-') && *w == w.to_lowercase() && !w.contains('"'))
-                .collect();
-            named += 1;
-            assert!(
-                matches!(cli_route(&words), CliRoute::Verb(_) | CliRoute::Plumbing),
-                "the {place:?} card names `cmux {command}`, which a Cloud machine refuses"
-            );
-        }
-        assert!(named >= 5, "{text}");
     }
 }

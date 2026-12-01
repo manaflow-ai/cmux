@@ -27,25 +27,21 @@ export const DNS_SCOPE_UNIT = "cmux-dns-scope";
 export const SECOND_PROVIDER_DROP_IN = "/etc/systemd/resolved.conf.d/65-cmux-dns-second-provider.conf";
 
 /**
- * Public resolvers of two operators, appended after the provider's list. The provider's
- * 60-freestyle-vms.conf names two operators over IPv6 but only one over IPv4, so a guest whose
- * IPv6 upstreams do not answer had a single operator for every name. A DNS= line in a later
- * drop-in adds to the list (only an empty DNS= resets it), so the provider's servers stay first
- * and current; systemd-resolved moves on to these only when the ones before do not answer.
- *
- * On an edge-rule machine the provider's 61- drop-in resets the list to its edge resolver alone;
- * this drop-in sorts after it, so the same public servers follow the edge one there too. That is
- * why it names both operators over both address families: cmux-dns-scope used to add them with a
- * drop-in of its own and a resolved restart per change, and a burst of those left a new machine
- * with no resolver (see the script). A server already in the list is not added twice. The Cloud
- * path probe reaches 1.1.1.1 on 443 from the guest (path-first-syn-edge-cloud-vm).
+ * A second resolver operator on IPv4, appended after the provider's list. The provider's
+ * 60-freestyle-vms.conf names two operators over IPv6 but only one (8.8.8.8, 8.8.4.4) over IPv4,
+ * so a guest whose IPv6 upstreams do not answer had a single operator for every name. A DNS= line
+ * in a later drop-in adds to the list (only an empty DNS= resets it), so the provider's servers
+ * stay first and current; systemd-resolved moves on to these only when the ones before do not
+ * answer. cmux-dns-scope's 62- drop-in sorts before this one, so on an edge-rule machine these
+ * follow its edge and public servers the same way. The Cloud path probe reaches 1.1.1.1 on 443
+ * from the guest (path-first-syn-edge-cloud-vm).
  */
 export function secondProviderDropIn(): string {
   return [
-    "# Written by the cmux VM image (web/scripts/cmux-vm-image/dns.ts): public resolvers of two operators",
-    "# after the provider's (and after its edge resolver), so one not answering does not take every name with it.",
+    "# Written by the cmux VM image (web/scripts/cmux-vm-image/dns.ts): a second resolver operator on",
+    "# IPv4 after the provider's, so one operator not answering does not take every name with it.",
     "[Resolve]",
-    "DNS=1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 2606:4700:4700::1111 2001:4860:4860::8888",
+    "DNS=1.1.1.1 1.0.0.1",
     "",
   ].join("\n");
 }

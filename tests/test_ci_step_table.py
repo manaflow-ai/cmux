@@ -564,14 +564,11 @@ class NightlyGateTest(unittest.TestCase):
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
-        # shell-guards-reading-changes (#70841, inputs_from ci/shell-guard-reads.txt) joins when a shell guard spells it.
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
+                                "ios-link-echo-budget", "phone-speed-icount"])
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices, shell-guards-reading-changes",
-                      why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices",
-                                                    "shell-guards-reading-changes"]))
+        self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
+        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
@@ -681,7 +678,7 @@ class NightlyGateTest(unittest.TestCase):
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
-                                                    "shell-guards-reading-changes", "phone-speed-icount"]
+                                                    "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -1240,70 +1237,8 @@ class StepResultsTest(unittest.TestCase):
         with mock.patch.object(ci_steps.urllib.request, "urlopen", counted):
             code, out, _ran = self.run_job(store)
         self.assertEqual(code, 0, out)
-        methods = [getattr(a[0], "method", None) or a[0].get_method() for a in calls]
-        self.assertEqual(methods.count("GET"), ci_steps.RETRY_CALLS,
-                         "an unreachable store is asked once more, then left alone for lookups")
-        self.assertLessEqual(methods.count("POST"), ci_steps.RETRY_CALLS, "writes try again on their own, once")
+        self.assertEqual(len(calls), 1, "an unreachable store is called once, then left alone")
         self.assertIn("lookup failed", out)
-
-    def test_a_lookup_that_timed_out_still_stores_the_passes(self) -> None:
-        # 2026-12-01 01:30Z: post-merge batch 46553659118's six linux legs each ended "step-results lookup failed:
-        # The read operation timed out; nothing reused or stored". The one timed-out lookup left the store down
-        # for the job's writes too, so 98 minutes of passes were never stored and the next batch reused 0 again.
-        import http.server
-        import threading
-
-        seen = []
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                seen.append("GET")
-                self.send_response(530)
-                self.end_headers()
-
-            def do_POST(self) -> None:
-                seen.append("POST")
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(b"{}")
-
-            def log_message(self, *args) -> None:
-                pass
-
-        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        try:
-            store = ci_steps.StepResults(f"http://127.0.0.1:{server.server_port}", True, {})
-            real = ci_steps.urllib.request.urlopen
-            first = []
-
-            def flaky(req, *args, **kwargs):
-                if getattr(req, "get_method", lambda: "GET")() == "GET" and not first:
-                    first.append(1)
-                    raise TimeoutError("The read operation timed out")
-                return real(req, *args, **kwargs)
-            with mock.patch.object(ci_steps.urllib.request, "urlopen", flaky):
-                code, out, _ran = self.run_job(store)
-        finally:
-            server.shutdown()
-            server.server_close()
-        self.assertEqual(code, 0, out)
-        self.assertIn("POST", seen, "the passes are written though a lookup timed out")
-        self.assertGreater(store.stored, 0)
-        self.assertIn("stored anyway", out)
-        self.assertNotIn("nothing reused or stored", out)
-
-    def test_a_gateway_5xx_is_asked_once_more(self) -> None:
-        store = ci_steps.StepResults("http://127.0.0.1:9", True, {})
-        answers = [ci_steps.urllib.error.HTTPError("u", 530, "origin unreachable", {}, None),
-                   ci_steps.urllib.error.HTTPError("u", 404, "miss", {}, None)]
-
-        def gateway(*args, **kwargs):
-            raise answers.pop(0)
-        with mock.patch.object(ci_steps.urllib.request, "urlopen", gateway):
-            self.assertIsNone(store.lookup("0" * 64, "a"))
-        self.assertEqual(answers, [], "the 530 was asked again")
-        self.assertEqual(store.error, "", "a 404 after a retried 530 is a plain miss")
 
     def test_a_pass_is_stored_then_reused_and_the_setup_skipped(self) -> None:
         store = FakeStore()
@@ -2382,12 +2317,7 @@ class PipelineTest(unittest.TestCase):
                     found += 1
                     for table_step in steps:
                         with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
-                            # A listed directory (`ci/`) holds its files: from #70841 shell-guards-reading-changes'
-                            # ci/shell-guard-reads.txt was missing from all five lists again, so they list ci/ whole.
-                            held = [table_step.inputs_from] if any(
-                                entry.endswith("/") and table_step.inputs_from.startswith(entry) for entry in sparse
-                            ) else []
-                            self.assertIn(table_step.inputs_from, sparse + held,
+                            self.assertIn(table_step.inputs_from, sparse,
                                           f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                           f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
@@ -2829,13 +2759,8 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        mac = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
-        # lifecycle-accounts-walk (#70592) is no tier: only its own files route it (asserted below), so it asks no router.
-        self.assertEqual(sorted(s.name for s in mac), ["lifecycle-accounts-walk", "mac-fast-tier"])
-        walk = ci_steps.load().steps["lifecycle-accounts-walk"]
-        self.assertTrue(all(i.startswith(("ci/steps.d/lifecycle-accounts-walk", "scripts/lifecycle/accounts-walk"))
-                            for i in walk.inputs), walk.inputs)
-        steps = [s for s in mac if s.name != "lifecycle-accounts-walk"]
+        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -3952,8 +3877,7 @@ class StepFilesTest(unittest.TestCase):
                 if line.strip() == "ci/steps.toml":
                     block = {l.strip() for l in lines[max(0, index - 40):index + 40]}
                     with self.subTest(workflow=workflow.name, line=index + 1):
-                        self.assertTrue({"ci/steps.d/", "ci/"} & block,
-                                        "a checkout of ci/steps.toml checks out ci/steps.d/ (or all of ci/) too")
+                        self.assertIn("ci/steps.d/", block, "a checkout of ci/steps.toml checks out ci/steps.d/ too")
 
 
 if __name__ == "__main__":
