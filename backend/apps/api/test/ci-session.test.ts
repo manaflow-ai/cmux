@@ -185,6 +185,23 @@ describe(`POST ${CI_SESSION_PATH}`, () => {
     expect(off.refresh_token).toBeUndefined()
   })
 
+  it("never trusts a refreshable row in production, and never returns a refresh token there", async () => {
+    const refreshable = JSON.stringify([{ ...ROW, refreshable: true }])
+    expect(parseCiSessionTrust(refreshable, "production")).toEqual({ ok: false, rows: [] })
+    expect(parseCiSessionTrust(JSON.stringify([ROW, { ...ROW, id: "ci-other", refreshable: true }]), "production").ok).toBe(false)
+    expect(parseCiSessionTrust(refreshable, "staging").ok).toBe(true)
+    expect(parseCiSessionTrust(JSON.stringify([{ ...ROW, refreshable: false }]), "production").ok).toBe(true)
+    const { stack, createSession } = fakeStack()
+    const refused = await handleCiSession(
+      new Request(`https://cloud-api.cmux.dev${CI_SESSION_PATH}`, { method: "POST", headers: { authorization: `Bearer ${await token()}` } }),
+      { ...testEnv, ENVIRONMENT: "production", CI_SESSION_TRUST: refreshable } as Env,
+      { getKey, stack, claimOnce: memoryClaims() }
+    )
+    expect(refused.status).toBe(401)
+    expect(JSON.stringify(await refused.json())).not.toContain("refresh-never-returned")
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
   it("refuses every mismatch with the same 401 and opens no session", async () => {
     const { stack, createSession } = fakeStack()
     for (const claims of [{ ref: "refs/heads/feat-cmux-next" }, { repository: "someone/cmux" }, { job_workflow_ref: "manaflow-ai/cmux/.github/workflows/x.yml@refs/heads/main" }]) {
@@ -257,10 +274,11 @@ describe("the production Worker's CI_SESSION_TRUST", () => {
   // main's cloud-journey-prod.yml job runs in this environment (its Claude login), so GitHub sets this sub.
   const ENV_SUB = "repo:manaflow-ai/cmux:environment:cmux-next-cloud-journey"
   const production = (JSON.parse(stripComments(wranglerText as string)) as { env: { production: { name: string; vars: Record<string, string> } } }).env.production
-  const parsed = parseCiSessionTrust(production.vars.CI_SESSION_TRUST)
+  const parsed = parseCiSessionTrust(production.vars.CI_SESSION_TRUST, production.vars.ENVIRONMENT)
 
   it("is valid and holds the one cloud-journey-prod row for cmux-cloud-capture-prod@manaflow.dev", () => {
     expect(production.name).toBe("cmux-api")
+    expect(production.vars.ENVIRONMENT).toBe("production")
     expect(parsed.ok).toBe(true)
     expect(parsed.rows).toEqual([{ ...ROW, subject: ENV_SUB, stackUser: "3d89cfba-ac68-4e64-93aa-370a913a8b1c" }])
   })
@@ -293,7 +311,7 @@ describe("the staging Worker's CI_SESSION_TRUST", () => {
   const AUD = "https://cloud-api-staging.cmux.dev"
   const HQ_CLAIMS = { repository: "manaflow-ai/cmuxterm-hq", repository_id: "1162953520", workflow_ref: HQ_WORKFLOW, job_workflow_ref: HQ_WORKFLOW, sub: ENV_SUB }
   const staging = (JSON.parse(stripComments(wranglerText as string)) as { env: { staging: { name: string; vars: Record<string, string> } } }).env.staging
-  const parsed = parseCiSessionTrust(staging.vars.CI_SESSION_TRUST)
+  const parsed = parseCiSessionTrust(staging.vars.CI_SESSION_TRUST, staging.vars.ENVIRONMENT)
 
   const CHAOS_ROW = {
     id: "ci-cloud-chaos-carrier-staging",

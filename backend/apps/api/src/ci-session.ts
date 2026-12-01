@@ -84,8 +84,15 @@ const validRow = (value: unknown): value is CiSessionRow => {
   return typeof r.ttlSeconds === "number" && Number.isInteger(r.ttlSeconds) && r.ttlSeconds >= 60 && r.ttlSeconds <= MAX_TTL_SECONDS
 }
 
-/** Parses CI_SESSION_TRUST. Absent or blank: no rows. Invalid (any row): none, and `ok` is false. */
-export const parseCiSessionTrust = (raw: string | undefined): { readonly ok: boolean; readonly rows: ReadonlyArray<CiSessionRow> } => {
+/**
+ * Parses CI_SESSION_TRUST. Absent or blank: no rows. Invalid (any row): none, and `ok` is false.
+ * `environment` is the Worker's ENVIRONMENT: in production a `refreshable` row makes the whole list invalid, so a
+ * CI job there only ever gets a short access token, never a refresh token (the staging-only probe stub sign-in).
+ */
+export const parseCiSessionTrust = (
+  raw: string | undefined,
+  environment?: string
+): { readonly ok: boolean; readonly rows: ReadonlyArray<CiSessionRow> } => {
   if (raw === undefined || raw.trim().length === 0) return { ok: true, rows: [] }
   let json: unknown
   try {
@@ -94,6 +101,7 @@ export const parseCiSessionTrust = (raw: string | undefined): { readonly ok: boo
     return { ok: false, rows: [] }
   }
   if (!Array.isArray(json) || !json.every(validRow) || new Set(json.map((r) => r.id)).size !== json.length) return { ok: false, rows: [] }
+  if (environment === "production" && json.some((r) => r.refreshable === true)) return { ok: false, rows: [] }
   return { ok: true, rows: json }
 }
 
@@ -191,7 +199,7 @@ export const handleCiSession = async (request: Request, env: Env, deps: CiSessio
   if (request.method !== "POST") return json({ error: "method not allowed" }, 405)
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/)?.[1]
   if (!token) return json({ error: "a GitHub Actions OIDC token is required" }, 401)
-  const parsed = parseCiSessionTrust(env.CI_SESSION_TRUST)
+  const parsed = parseCiSessionTrust(env.CI_SESSION_TRUST, env.ENVIRONMENT)
   if (!parsed.ok) console.error("cmux-api CI_SESSION_TRUST is invalid; no CI job is trusted")
   let match: Awaited<ReturnType<typeof matchCiSessionToken>>
   try {
@@ -220,7 +228,8 @@ export const handleCiSession = async (request: Request, env: Env, deps: CiSessio
   console.log(JSON.stringify({ event: "ci_session.opened", row: match.row.id, run_id: match.runId ?? null, ttl_s: match.row.ttlSeconds }))
   return json({
     access_token: session.access_token,
-    ...(match.row.refreshable === true ? { refresh_token: session.refresh_token } : {}),
+    // Never in production, even if a row got through: belt and braces with parseCiSessionTrust's refusal.
+    ...(match.row.refreshable === true && env.ENVIRONMENT !== "production" ? { refresh_token: session.refresh_token } : {}),
     user: match.row.stackUser,
     expires_at: new Date(Math.min(sessionEnds, accessExp ? accessExp * 1000 : sessionEnds)).toISOString(),
     session_expires_at: new Date(sessionEnds).toISOString()
