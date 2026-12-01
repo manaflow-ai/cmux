@@ -566,7 +566,11 @@ function monoUs(): number {
 /// renderer has ended GC_CYCLES + 1 major collections, or the deadline (performance.now()). Chrome returns trace events
 /// only when a trace ends, hence segments; a collection in the gap between two is missed, which moves no rate (taken
 /// over whole cycles between the first and last end seen).
-async function traceMajorGcs(browserCdp: CDPSession, deadline: number) {
+async function traceMajorGcs(
+  browserCdp: CDPSession,
+  deadline: number,
+  enough: (steadyEnds: number[]) => boolean = () => true,
+) {
   const events: { pid: number; ts: number; dur: number; heapBefore: number }[] = [];
   const onData = (e: { value: Record<string, any>[] }) => {
     for (const ev of e.value)
@@ -586,7 +590,9 @@ async function traceMajorGcs(browserCdp: CDPSession, deadline: number) {
       await complete;
       const found = majorGcEnds(events);
       // GC_CYCLES steady cycles: early ones after the forced collection don't count (ladderRatio.ts steadyStart).
-      if (found.ends.length - steadyStart(found.ends) >= GC_CYCLES + 1 || performance.now() >= deadline) return found;
+      // Past them, more whole cycles while the rate's error is over the rung's target (enough), up to the deadline.
+      const steady = found.ends.slice(steadyStart(found.ends));
+      if ((steady.length >= GC_CYCLES + 1 && enough(steady)) || performance.now() >= deadline) return found;
     }
   } finally {
     browserCdp.off("Tracing.dataCollected", onData as any);
@@ -730,7 +736,23 @@ async function measure(
   // CPU_WINDOWS windows.
   let gc: { pid: number | null; ends: number[]; heaps: number[] } = { pid: null, ends: [], heaps: [] };
   if (cycles) {
-    gc = await traceMajorGcs(browserCdp, t0 + capMs);
+    // Past GC_CYCLES, more whole cycles while the CPU rate's error is over rungSeTarget, as the tabs axis adds windows:
+    // three cycles read chats cpu_window to an interval of -0.44 .. 1.24 on the perf cron (cmux-gcp-perf-jit-x64,
+    // 2026-11-30 02:17Z, both marginals 0.03 and 0.20 ms/s per chat under the 0.5 floor), the judged number of
+    // goal sim-fidelity-flat-ladder-500-tabs (<= 1.1). Bounded by the rung's capMs, as before.
+    const seTarget = rungSeTarget("cpu_window_ms_per_s", rungs, rung);
+    let logged = 0;
+    gc = await traceMajorGcs(browserCdp, t0 + capMs, (steady) => {
+      const cpu = cycleRate(steady, cpuT, cpuV);
+      const se = cpu?.se == null ? null : cpu.se * 1e6;
+      if (se === null || se <= seTarget) return true;
+      if (cpu!.cycles !== logged)
+        console.log(
+          `SIM-LADDER   cpu se ${se.toFixed(1)} ms/s over ${cpu!.cycles} whole gc cycles, over its ${seTarget.toFixed(1)}: one more`,
+        );
+      logged = cpu!.cycles;
+      return false;
+    });
     lastTraceMs = performance.now() - t0;
     const from = steadyStart(gc.ends);
     if (from > 0)
