@@ -60,10 +60,6 @@ EXCEPTIONS: dict[re.Pattern[str], str] = {
 }
 # Whole selections that keep their literal on purpose -> why.
 SELECTIONS_KEPT_LITERAL: dict[tuple[str, str], str] = {
-    ("vmd-workvm-drill.yml", "jobs.drill.runs-on"): (
-        "boots real Firecracker VMs, so it needs /dev/kvm: the 8 vCPU host it was proven on (#68156). The linux_8 "
-        "pool leads with VMs that offer no nested KVM; it runs only on its lane branch's push and on dispatch"
-    ),
 }
 # A job that holds signing or release material keeps its route under its own trust rules
 # (tests/test_ci_release_sdk_lane.sh, tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py).
