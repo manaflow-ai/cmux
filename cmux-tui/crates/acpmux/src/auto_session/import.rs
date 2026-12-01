@@ -109,7 +109,15 @@ impl<C: AutoCloud + 'static> Importer<C> {
             // The chat is here and nothing new is in the copy: only its inbox has news.
             answered(view, view.last_seq, view.snapshot)
         } else {
+            let started = std::time::Instant::now();
             let copy = copy::read(self.cloud.as_ref(), &view.id).await?;
+            tracing::info!(
+                id = %view.id,
+                epoch = view.epoch,
+                events = copy.events.len(),
+                ms = started.elapsed().as_millis() as u64,
+                "auto mode: import: the copy was read"
+            );
             match &copy.snapshot {
                 Some(snapshot) => {
                     let cwd = local.as_ref().map(|session| session.read_meta(|m| m.cwd.clone()));
@@ -136,12 +144,21 @@ impl<C: AutoCloud + 'static> Importer<C> {
         let fresh = existing.is_none();
         let dir = existing.unwrap_or_else(|| folder_under(&self.root, view));
         let label = format!("{}-{}", view.id, view.epoch);
+        let started = std::time::Instant::now();
         place_snapshot(&dir, fresh, manifest, snapshot, &label).await?;
+        let placed_ms = started.elapsed().as_millis() as u64;
+        tracing::info!(id = %view.id, fresh, ms = placed_ms, "auto mode: import: the folder is in place");
         let staged = tempfile::tempdir().map_err(|e| local_error(format!("a temp folder: {e}")));
         let made = match staged {
             Ok(staged) => self.log_in(view, reason, copy, snapshot, &dir, staged.path()).await,
             Err(error) => Err(error),
         };
+        tracing::info!(
+            id = %view.id,
+            ok = made.is_ok(),
+            ms = started.elapsed().as_millis() as u64 - placed_ms,
+            "auto mode: import: the log is in"
+        );
         if made.is_err() && fresh {
             folder::discard(dir).await;
         }

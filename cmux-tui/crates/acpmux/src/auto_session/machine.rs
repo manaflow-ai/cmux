@@ -70,19 +70,25 @@ pub fn chats_root() -> PathBuf {
 
 /// The Cloud machine's side of Auto mode, for as long as the daemon runs. It first waits for
 /// the agent to name this machine (the agent binds a moment after a machine starts), asking
-/// again on a timer that backs off to a minute.
+/// again on a timer that backs off to a minute, and at once when the machine resumes.
 #[cfg(unix)]
 pub async fn serve(hub: Arc<Hub>, cloud: Arc<MachineCloud>, root: PathBuf) {
     use std::time::Duration;
+    // Subscribed first: a resume while the agent is not ready yet asks it again at once too.
+    let mut resumes = hub.subscribe_resumes();
     let mut wait = Duration::from_secs(1);
     let me = loop {
         match cloud.holder().await {
             Ok(me) => break me,
             Err(error) => tracing::debug!("auto mode: the Cloud agent is not ready: {error}"),
         }
-        tokio::time::sleep(wait).await;
-        wait = (wait * 2).min(Duration::from_secs(60));
+        tokio::select! {
+            () = tokio::time::sleep(wait) => wait = (wait * 2).min(Duration::from_secs(60)),
+            Ok(()) = resumes.changed() => wait = Duration::from_secs(1),
+        }
     };
+    tracing::info!(holder = ?me, "auto mode: reading this machine's assignments");
     let (machine, _holder) = attach(hub, cloud, me, root);
-    machine.run().await
+    // A resume ends the reader's ask or backoff at once (`assign.rs`).
+    machine.run_waking(resumes).await
 }
