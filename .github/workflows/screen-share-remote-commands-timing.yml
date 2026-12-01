@@ -91,15 +91,18 @@ jobs:
           # First over git, which spends no API budget (runs 46513455263 and 46520795790 found the installation's
           # budget spent for 5 min straight): the PR's head ref, and the same-repository check as "that commit is
           # the tip of one of this repository's branches" (a fork's head is not). The API is the fallback.
+          # The ref list is every branch (thousands of lines): never pipe it into an awk that exits on its first
+          # match, or printf dies of SIGPIPE and pipefail fails the step (run 46532002494: "printf: write error:
+          # Broken pipe"). Here-strings feed awk with no writer to kill.
           pr_row=""
           refs="$(git ls-remote "https://github.com/$GH_REPO.git" "refs/pull/$PR/head" 'refs/heads/*' 2>/dev/null || true)"
-          head="$(printf '%s\n' "$refs" | awk -v r="refs/pull/$PR/head" '$2 == r {print $1; exit}')"
-          if [ -n "$head" ] && printf '%s\n' "$refs" | awk -v h="$head" '$1 == h && $2 ~ /^refs\/heads\// {f=1} END {exit !f}'; then
+          head="$(awk -v r="refs/pull/$PR/head" '$2 == r {print $1; exit}' <<<"$refs")"
+          if [ -n "$head" ] && awk -v h="$head" '$1 == h && $2 ~ /^refs\/heads\// {f=1} END {exit !f}' <<<"$refs"; then
             pr_row="$(printf '%s\t%s' "$head" "$GH_REPO")"
           fi
           # A merged PR (its branch deleted, its change on feat-cmux-next): time feat-cmux-next's tip, given as
           # `sha`. Run 46527383837: #67638 merged 2 min before, so no branch tip matched its head.
-          base_tip="$(printf '%s\n' "$refs" | awk '$2 == "refs/heads/feat-cmux-next" {print $1; exit}')"
+          base_tip="$(awk '$2 == "refs/heads/feat-cmux-next" {print $1; exit}' <<<"$refs")"
           if [ -n "$SHA_INPUT" ] && [ "$SHA_INPUT" = "$base_tip" ]; then
             echo "Timing feat-cmux-next's tip $base_tip for #$PR" | tee -a "$GITHUB_STEP_SUMMARY"
             echo "sha=$base_tip" >> "$GITHUB_OUTPUT"
