@@ -188,7 +188,8 @@ pub(super) fn render(view: &UsageView) -> String {
         if let (Some(used), Some(included)) = (minutes("used_minutes"), minutes("included_minutes"))
         {
             out.push_str(&format!("  Plan     {used:.0} of {included:.0} machine min"));
-            if let Some(left) = minutes("left_minutes") {
+            // The server names it `remaining_minutes` (CloudUsagePlan); `left_minutes` never came.
+            if let Some(left) = minutes("remaining_minutes") {
                 out.push_str(&format!(", {left:.0} left"));
             }
             out.push('\n');
