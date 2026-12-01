@@ -21,26 +21,47 @@ mod agent_dispatch_tools;
 mod agent_events_tool;
 mod agent_tools;
 mod agent_wait_tool;
+mod app_op_tools;
+mod automation_tools;
 mod browser_tools;
-mod caller_scope;
+use super::caller_scope;
+mod chat_tools;
+mod cloud_connect_tools;
 mod cloud_repo_tools;
+mod cloud_tools;
 mod code_mode;
-mod computer_use_gate;
 mod config;
+mod customize_kit_tools;
+mod customize_library_tool;
+mod customize_tools;
+mod device_tools;
+mod exec_listing;
 mod keybinding_tools;
+mod keys_tools;
+mod live_code_tools;
+mod live_file;
+mod md_deck;
 mod messages;
+mod off;
 mod open_tool;
 mod placement;
+mod pptx_view;
+mod remote_tools;
 mod render_tool;
 mod schema;
 mod settings_tools;
+mod slides_tool;
 mod terminal_talk_tools;
 #[cfg(test)]
 mod tests;
+mod token_tools;
+mod tool_list;
 mod transport;
 mod upstream;
 mod upstream_listing;
+mod usage_insights_tool;
 mod v2_tools;
+mod vault_tools;
 mod video_tools;
 mod watch;
 mod workflow;
@@ -57,6 +78,7 @@ use super::cloud_workspaces;
 use super::command::RequestPlan;
 use super::{GlobalArgs, OutputMode};
 use action_tools::ActionTool;
+use code_mode::computer_use::TERMINAL_AGENT_ENV;
 use transport::Prefix;
 pub(super) use transport::{CallFailure, FailureKind};
 
@@ -113,6 +135,16 @@ pub(super) fn workflow_command(global: GlobalArgs, arguments: Value) -> i32 {
     }
 }
 
+/// `cmux cloud chat …` and `cmux cloud computer …` (cloud_agent.rs): the `cloud_*` tool `name`
+/// with `arguments`, run by the same code as the MCP tool, answered as its tool result.
+#[cfg(unix)]
+pub(super) fn cloud_tool(global: GlobalArgs, name: &str, arguments: &Map<String, Value>) -> Value {
+    let backend = LiveBackend { global };
+    cloud_tools::run(&backend, name, arguments, super::app::action_origin()).unwrap_or_else(|| {
+        tool_error(envelope(v2_tools::invalid(format!("no cloud tool {name}")), "not_run", None))
+    })
+}
+
 /// A failed owner call as the CLI prints it: the owner's error with its
 /// `state` and idempotency key in `details`.
 #[cfg(unix)]
@@ -135,20 +167,7 @@ const MAX_MESSAGE_BYTES: usize = 8 << 20;
 /// The largest tool result; a larger page is cut and says where to go on.
 pub(super) const MAX_RESULT_BYTES: usize = 256 << 10;
 
-const INSTRUCTIONS: &str = "These tools drive the cmux terminal app and its session daemon. \
-    This chat runs in cmux: a terminal, tab or workspace the person asks for is a cmux one, \
-    made with these tools, not your own shell. \
-    Objects have stable public ids (ws_…, screen_…, pane_…, tab_…, term_…, win_…) that the \
-    *_list tools report; a unique prefix works, and <session>:<id> reaches another session. \
-    `current` is this chat's own workspace or pane; `focused` is the one the person looks at. \
-    A change takes idempotency_key: when a call fails with state in_progress, retry it with the \
-    key from the error so it cannot apply twice. Tools never move the user's focus unless the \
-    call passes focus: true or the tool's purpose is focus. \
-    Name workspaces and tabs to the person by their titles, never by an id they cannot see. \
-    When the person must act in a tab (log in, confirm, approve, pick), mark it: tab_update \
-    {tab, attention: \"reason\"}; when they ask to go there, tab_focus it. \
-    In a cmux chat reply, show UI rather than describe it: ![alt](/abs/path.png), a bare image \
-    path or an https image address draws as a thumbnail, and two in one paragraph sit side by side.";
+const INSTRUCTIONS: &str = acpmux::agent_tools::prompt_sources::BASE_INSTRUCTIONS;
 
 /// A catalog entry that is not a tool, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +207,14 @@ pub(super) trait Backend {
         request: browser_tools::Request,
         mutation: bool,
     ) -> Result<Value, CallFailure>;
+    /// One legacy daemon command (cmux Remote's `remote-host-*`).
+    fn daemon(&self, _request: Value) -> Result<Value, CallFailure> {
+        Err(CallFailure::local(
+            FailureKind::NotRun,
+            "daemon.unavailable",
+            "this server cannot reach the daemon",
+        ))
+    }
     /// One harness-agnostic agent dispatch request. The acpmux daemon owns
     /// target selection, brief persistence and sender attribution; this
     /// surface deliberately carries no shell command or remote path.
@@ -205,19 +232,58 @@ pub(super) trait Backend {
             "this server cannot reach acpmux agent dispatch",
         ))
     }
+    /// One `cmux automation WORDS…` verb, run by the CLI's own code
+    /// (`automation_tools`); `idempotency_key` keys a Cloud mutation.
+    fn automation(
+        &self,
+        _words: &[String],
+        _idempotency_key: Option<&str>,
+    ) -> Result<Value, CallFailure> {
+        Err(CallFailure::local(
+            FailureKind::NotRun,
+            "automation.unavailable",
+            "this server cannot reach the automation store",
+        ))
+    }
+
+    /// The Cloud machine attached to the Chief this server runs for (its `engine.json`
+    /// `computer`, `cloud_tools::CHIEF_ENGINE_ENV`): `cloud_computer`'s default machine.
+    fn chief_computer(&self) -> Option<String> {
+        cloud_tools::chief_computer_from_env()
+    }
+
+    /// One `cmux customize WORDS…` verb, run by the CLI's own code
+    /// (`customize_tools`).
+    fn customize(&self, _words: &[String]) -> Result<Value, CallFailure> {
+        Err(CallFailure::local(
+            FailureKind::NotRun,
+            "customize.unavailable",
+            "this server cannot reach the customization files",
+        ))
+    }
+
     /// Cloud chat repo actions run on the selected machine daemon.
     fn cloud_repo(&self, _action: &str, _args: Value) -> Result<Value, CallFailure> {
         Err(CallFailure::local(
             FailureKind::NotRun,
             "repo.unavailable",
-            "Connect to the Cloud machine and retry.",
+            "This server has no Cloud machine daemon connection for repository actions.",
         ))
     }
 
-    /// App calls that may run on another thread: a computer use call's
-    /// setup card waits with the call, not on this server's thread
-    /// (`computer_use_gate`). `None`: the call runs without the card.
-    fn app_caller(&self) -> Option<computer_use_gate::AppCaller> {
+    /// Daemon requests from another thread: `open {live}` reloads a changed file's
+    /// tab from its watch thread (`live_file`). `None`: no live files.
+    fn resource_sender(&self) -> Option<live_file::Sender> {
+        None
+    }
+    /// One daemon request for `session` that may run on its own thread: a terminal wait
+    /// does ([`Server::detached_wait`]), so the calls after it are not held behind it.
+    /// `None`: this backend answers on the server's thread only.
+    fn resource_job(&self, _session: Option<&str>) -> Option<ResourceJob> {
+        None
+    }
+    /// `agents_wait` on its own thread, as [`Self::resource_job`]; `None`: on the server's.
+    fn agent_wait_job(&self) -> Option<AgentWaitJob> {
         None
     }
     /// The app's `system.identify` (`caller`, `beside`); `None` with no caller (placement.rs).
@@ -227,6 +293,15 @@ pub(super) trait Backend {
     /// The app's focus from `snapshot.get` (placement.rs).
     fn focus(&self) -> Result<Option<Value>, CallFailure> {
         Ok(None)
+    }
+    /// A Cloud chat's own-place call (`cloud_host_call.rs`, cmux#66086), carried to the app that
+    /// shows the chat: its answer, or `None` to run it here as before.
+    fn host_call(
+        &self,
+        _operation: &str,
+        _params: &Map<String, Value>,
+    ) -> Option<Result<Value, CallFailure>> {
+        None
     }
     /// The terminal this server's client runs in (`CMUX_TUI_TERMINAL_ID`),
     /// for placing it without an app (placement.rs `daemon_caller`).
@@ -290,6 +365,13 @@ pub(super) trait Backend {
     }
 }
 
+/// A daemon request sent from its own thread ([`Backend::resource_job`]).
+pub(super) type ResourceJob =
+    Box<dyn FnOnce(RequestPlan, Vec<Prefix>) -> Result<Value, CallFailure> + Send>;
+/// `agents_wait` run from its own thread ([`Backend::agent_wait_job`]).
+pub(super) type AgentWaitJob =
+    Box<dyn FnOnce(Map<String, Value>, Option<agent_wait_tool::Progress>) -> Value + Send>;
+
 /// The CLI's transport, with the CLI's global options.
 struct LiveBackend {
     global: GlobalArgs,
@@ -326,6 +408,39 @@ impl Backend for LiveBackend {
         super::cloud_repo::call(&self.global, action, args)
     }
 
+    fn automation(
+        &self,
+        words: &[String],
+        idempotency_key: Option<&str>,
+    ) -> Result<Value, CallFailure> {
+        let mut global = self.global.clone();
+        global.output = OutputMode::Json;
+        global.idempotency_key = idempotency_key.map(str::to_owned);
+        super::automation::run_json(&global, words).map_err(|(error, unknown)| CallFailure {
+            kind: if unknown { FailureKind::InProgress } else { FailureKind::Rejected },
+            error,
+            idempotency_key: idempotency_key.map(str::to_owned),
+        })
+    }
+
+    #[cfg(unix)]
+    fn customize(&self, words: &[String]) -> Result<Value, CallFailure> {
+        super::customize::run_json(&self.global, words, "mcp").map_err(|error| CallFailure {
+            kind: FailureKind::Rejected,
+            error,
+            idempotency_key: None,
+        })
+    }
+
+    #[cfg(unix)]
+    fn daemon(&self, mut request: Value) -> Result<Value, CallFailure> {
+        if let Some(fields) = request.as_object_mut() {
+            fields.insert("id".into(), json!(1));
+        }
+        super::remote_host::daemon_value(&self.global, &request)
+            .map_err(remote_tools::daemon_failure)
+    }
+
     fn resource(
         &self,
         session: Option<&str>,
@@ -339,10 +454,44 @@ impl Backend for LiveBackend {
         placement::app_identity(&self.global)
     }
 
-    fn app_caller(&self) -> Option<computer_use_gate::AppCaller> {
+    #[cfg(unix)]
+    fn host_call(
+        &self,
+        operation: &str,
+        params: &Map<String, Value>,
+    ) -> Option<Result<Value, CallFailure>> {
+        use super::cloud_host_call::{Answer, carried_session, carry, forwarded};
+        let params = forwarded(operation, params)?;
+        // An app that answers `system.identify` owns this daemon and places the chat itself.
+        if self.caller_terminal().is_some() || matches!(self.identity(), Ok(Some(_))) {
+            return None;
+        }
+        let session = carried_session(|key| std::env::var(key).ok(), false)?;
+        let (socket, derived) = super::wire::resolve_socket_with_origin(&self.global).ok()?;
+        match carry(&socket, derived, &session, operation, params) {
+            Answer::NoApp => None,
+            Answer::Done(value) => Some(Ok(value)),
+            Answer::Refused(error) => {
+                Some(Err(CallFailure { kind: FailureKind::Rejected, error, idempotency_key: None }))
+            }
+        }
+    }
+
+    fn resource_sender(&self) -> Option<live_file::Sender> {
         let global = self.global.clone();
-        Some(std::sync::Arc::new(move |method: &str, params: Value, timeout: Duration| {
-            transport::app_method(&global, method, params, timeout, None, false)
+        Some(std::sync::Arc::new(move |plan| transport::resource(&global, plan, &[])))
+    }
+
+    fn resource_job(&self, session: Option<&str>) -> Option<ResourceJob> {
+        // A session this server cannot route to answers its refusal on the server's thread.
+        let global = self.routed(session).ok()?;
+        Some(Box::new(move |plan, prefixes| transport::resource(&global, plan, &prefixes)))
+    }
+
+    fn agent_wait_job(&self) -> Option<AgentWaitJob> {
+        let backend = LiveBackend { global: self.global.clone() };
+        Some(Box::new(move |arguments, progress| {
+            agent_wait_tool::call(&backend, &arguments, progress)
         }))
     }
 
@@ -429,10 +578,12 @@ fn run(global: GlobalArgs, args: &[String]) -> i32 {
         [command] if command == "serve" => serve(global, true),
         [command, flag] if command == "serve" && flag == "--all-tools" => serve(global, false),
         [command] if command == "tools" => list_tools(global),
-        _ => {
-            eprintln!("cmux: {usage}");
-            2
-        }
+        _ => super::scope_usage_failure(
+            global.output,
+            "mcp",
+            &super::unknown_words("mcp", args),
+            usage.strip_prefix("usage: ").unwrap_or(usage),
+        ),
     }
 }
 
@@ -460,15 +611,85 @@ fn allowed_tools(value: Option<std::ffi::OsString>) -> Option<BTreeSet<String>> 
     )
 }
 
+/// Who started this `serve`, by the env acpmux gives the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Caller {
+    /// A client outside cmux's agent chats (a terminal agent, another app).
+    Outside,
+    /// An agent chat cmux started (`CMUX_AGENT_SESSION` set): also a server a
+    /// `cmux` entry in the person's own agent config starts inside a chat,
+    /// which inherits the chat's env or gets these keys from the chat's launch
+    /// (`acpmux::agent_tools::person_entry_env`), and one a Codex started in a
+    /// cmux terminal starts, which the shim gives `CMUX_AGENT_TOOLS_ANSWER`.
+    AgentChat,
+    /// A Chief turn: an agent chat whose preset names its cmux tools
+    /// (`CMUX_MCP_TOOLS`).
+    ChiefTurn,
+}
+
 /// Why `serve` must not run with the settings file at `path`, or `None`
-/// when cmux.json turns the server on. An agent chat that cmux started
-/// (`CMUX_AGENT_SESSION` set) has it on unless the file says `false`
-/// (cx-wx93i, Lawrence 2026-10-14: every agent chat gets the cmux MCP tools
-/// by default); any other client needs `"mcp": {"enabled": true}`. The env
-/// is no security boundary: the same process can run the cmux CLI.
+/// when it is on for this caller. The caller is told by the env: acpmux puts
+/// `CMUX_AGENT_SESSION` (and the Chief's `CMUX_MCP_TOOLS`) in the `cmux`
+/// server's own `env` (`agent_tools::for_session`), so it arrives whatever
+/// env the harness passes a stdio server (Codex passes only an allowlist and
+/// the server's own); a server a person's own entry starts in a Claude chat
+/// inherits the chat's. The env is no security boundary: the same process
+/// can run the cmux CLI. The setting is the person's switch for their
+/// agents, not a sandbox.
 pub(super) fn refusal(path: &std::path::Path) -> Option<String> {
-    let agent_chat = std::env::var_os(AGENT_SESSION_ENV).is_some_and(|v| !v.is_empty());
-    refusal_for(path, agent_chat)
+    let set = |key: &str| std::env::var_os(key).is_some_and(|v| !v.is_empty());
+    // An agent cmux started: a chat (`CMUX_AGENT_SESSION`), or a Codex cmux started whose
+    // person's own `cmux` entry it told the answer (`CMUX_AGENT_TOOLS_ANSWER`; the terminal shim).
+    let chat = set(AGENT_SESSION_ENV);
+    let caller = match (chat, std::env::var_os(ALLOWED_TOOLS_ENV).is_some()) {
+        (true, true) => Caller::ChiefTurn,
+        (true, false) => Caller::AgentChat,
+        _ if set(acpmux::agent_tools::TOOLS_ANSWER_ENV) => Caller::AgentChat,
+        _ => Caller::Outside,
+    };
+    let started_with = match std::env::var(acpmux::agent_tools::TOOLS_ANSWER_ENV).as_deref() {
+        Ok("on") => Some(true),
+        Ok("off") => Some(false),
+        _ => None,
+    };
+    refusal_for(path, caller, started_with)
+}
+
+/// [`refusal`] for `caller`. `"mcp": {"enabled": false}` turns it off for
+/// everyone. An agent chat follows the setting "cmux Tools for Agents in
+/// cmux" (`agents.cmuxMcp`, on unless `off`), whatever else the file says,
+/// so a `cmux` entry an older cmux wrote into the person's own config is the
+/// off server in every chat while the setting is off. A chat cmux-next
+/// started from another Mac (a peer link, a Cloud VM, a headless daemon)
+/// follows that Mac's setting, `started_with`
+/// (`acpmux::agent_tools::TOOLS_ANSWER_ENV`), over this machine's file. A
+/// Chief turn, cmux's own orchestrator, is served unless the file says
+/// `false`. Any other client needs `mcp.enabled` true, or unset with
+/// `agents.cmuxMcp` on.
+fn refusal_for(
+    path: &std::path::Path,
+    caller: Caller,
+    started_with: Option<bool>,
+) -> Option<String> {
+    let messages = messages::messages();
+    let shown = path.display().to_string();
+    let setting = match config::setting(path) {
+        Ok(setting) => setting,
+        Err(error) => return Some(messages.config_invalid.replace("{error}", &error)),
+    };
+    if setting == Some(false) {
+        return Some(messages.switched_off.replace("{path}", &shown));
+    }
+    let yes = started_with.unwrap_or_else(|| {
+        cmux_tui_core::user_settings::AgentsCmuxMcp::from_config_file(path)
+            == cmux_tui_core::user_settings::AgentsCmuxMcp::On
+    });
+    match caller {
+        Caller::ChiefTurn => None,
+        Caller::AgentChat if yes => None,
+        Caller::Outside if setting == Some(true) => None,
+        Caller::AgentChat | Caller::Outside => Some(messages.disabled.replace("{path}", &shown)),
+    }
 }
 
 /// The settings file, and whether it turns `serve` on for a client outside
@@ -480,36 +701,59 @@ pub(super) fn outside_chats() -> (PathBuf, Result<bool, String>) {
     (path, on)
 }
 
-fn refusal_for(path: &std::path::Path, agent_chat: bool) -> Option<String> {
-    let messages = messages::messages();
-    match config::setting(path) {
-        Ok(Some(true)) => None,
-        Ok(None) if agent_chat => None,
-        Ok(_) => Some(messages.disabled.replace("{path}", &path.display().to_string())),
-        Err(error) => Some(messages.config_invalid.replace("{error}", &error)),
-    }
-}
-
 fn serve(global: GlobalArgs, code_mode: bool) -> i32 {
     let path = config::path();
+    let terminal_agent = std::env::var_os(TERMINAL_AGENT_ENV).is_some_and(|v| v == "1");
+    let mut config = Some(path.clone());
+    let mut computer_use_only = false;
     if let Some(message) = refusal(&path) {
-        eprintln!("cmux: {message}");
-        return 1;
+        if !terminal_agent {
+            // Still complete the handshake and say why, so the agent shows the
+            // reason instead of a closed connection; no cmux tool runs (`off`).
+            eprintln!("cmux: {message}");
+            let _ = crate::restore_default_termination_signals();
+            acpmux::parent_watch::exit_with_parent();
+            let output = watch::Output::new(io::stdout());
+            return off::Off::new(message).run(io::stdin().lock(), &output);
+        }
+        // A terminal agent with the cmux tools off: Computer Use only.
+        computer_use_only = true;
+        config = None;
     }
-    // The client ends the server by closing stdin, then by SIGTERM; the
-    // blocking stdin read must not hide that signal.
+    // Closed stdin, SIGTERM (not hidden by the blocking read) or the client's death end it.
     let _ = crate::restore_default_termination_signals();
+    acpmux::parent_watch::exit_with_parent();
     let output = watch::Output::new(io::stdout());
-    watch::spawn(global.clone(), output.clone());
-    let mut server = Server::new(LiveBackend { global }, Some(path));
-    server.list_changed = true;
+    if !computer_use_only {
+        watch::spawn(global.clone(), output.clone());
+    }
+    let mut server = Server::new(LiveBackend { global }, config);
+    server.list_changed = !computer_use_only;
     server.code_mode = code_mode;
+    server.computer_use_only = computer_use_only;
     server.allowed = allowed_tools(std::env::var_os(ALLOWED_TOOLS_ENV));
+    // Behind acpmux's MCP gateway no notice of this server reaches the client, so a stored first
+    // answer could never be corrected there; the gateway starts a chat from its own kept answers.
+    server.exec_listings = upstream_listing::default_dir()
+        .filter(|_| std::env::var_os(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV).is_none());
     server.upstreams = upstream::specs(std::env::var_os(upstream::ENV))
         .into_iter()
         .map(|spec| upstream::Proxied::new(upstream::Upstream::new(spec)))
         .collect();
+    // An idle chat's other servers end (`upstream::IDLE_STOP`) while the harness keeps this one.
+    let idle = server.upstreams.iter().map(|p| std::sync::Arc::downgrade(&p.inner)).collect();
+    if let Err(error) = upstream::stop_idle(idle, upstream::IDLE_STOP) {
+        eprintln!("cmux mcp: idle servers keep running: no thread: {error}");
+    }
     server.run(io::stdin().lock(), &output)
+}
+
+/// Whether the client of `initialize` `params` lists the tools again on
+/// `notifications/tools/list_changed`: Claude Code does (cmux_exec is always loaded there, and it
+/// re-reads it). Codex and other clients keep their first list, so they never get a stored one.
+fn relists_on_change(params: &Value) -> bool {
+    let name = params.pointer("/clientInfo/name").and_then(Value::as_str).unwrap_or_default();
+    matches!(name.trim().to_ascii_lowercase().as_str(), "claude-code" | "claude code")
 }
 
 /// `cmux mcp tools [--json]`: what `serve` offers and what it leaves out.
@@ -591,7 +835,8 @@ fn history_text(mut value: Value) -> Value {
     value
 }
 
-/// The stdio JSON-RPC server: one request per line, answered in order.
+/// The stdio JSON-RPC server: one request per line, answered in order, but for a proxied
+/// server's call and a wait (`Server::detached_wait`), which answer from their own threads.
 pub(super) struct Server<B> {
     backend: B,
     /// The settings file to check before every call; `None` lists only.
@@ -599,6 +844,8 @@ pub(super) struct Server<B> {
     actions: Vec<ActionTool>,
     action_exclusions: Vec<Exclusion>,
     actions_loaded: bool,
+    /// Installed extensions' ops offered to agents (`app_op_tools`), as last read.
+    app_ops: Vec<app_op_tools::AppOpTool>,
     /// Sends `notifications/tools/list_changed` (`watch`); `serve` only.
     list_changed: bool,
     /// The client sent `notifications/initialized`.
@@ -615,11 +862,28 @@ pub(super) struct Server<B> {
     workflow_activity: Option<workflow::Internal>,
     /// The agent chat's other MCP servers (`upstream`), behind this one.
     upstreams: Vec<upstream::Proxied>,
+    /// The client keeps its own Computer Use first (`initialize`).
+    defer: bool,
+    /// Where the last code-mode `tools/list` answer is kept (`exec_listing`); `serve` only.
+    exec_listings: Option<PathBuf>,
+    /// A code-mode `tools/list` was answered in this process.
+    exec_listed: bool,
+    /// The first answer was not worked out whole (its key, its tools, and whether it is only
+    /// what was known without asking): `run` works it out again once it is sent, and tells the
+    /// client to list again when it differs.
+    exec_stale: Option<(String, Vec<Value>, bool)>,
+    /// The client lists the tools again on `notifications/tools/list_changed` (Claude Code), so
+    /// a stored first answer lasts only until the check after it.
+    relists: bool,
+    /// Only cmux Computer Use (`cu_*`, plus `cmux_exec` and `cmux_docs` to
+    /// script it): a terminal agent while the cmux tools are off
+    /// ([`TERMINAL_AGENT_ENV`]).
+    computer_use_only: bool,
     /// While a `cmux_exec` script runs: its time limit, which also bounds a
     /// proxied call it makes (the script holds this thread).
     call_cap: Option<Duration>,
-    /// While a `cmux_exec` script runs: when its time limit ends.
-    call_deadline: Option<Instant>,
+    /// While a `cmux_exec` script runs: the `_meta` its calls pass on (`upstream::passed_meta`).
+    call_meta: Option<Value>,
     /// Where `run` writes, for a call's `notifications/progress`.
     notes: Option<watch::Output>,
     /// The ids `render` returned in this process: a render may update only one of these.
@@ -627,6 +891,10 @@ pub(super) struct Server<B> {
     /// The last text `terminal_input_write` typed into each terminal (by the session and
     /// terminal the call named), for [`Self::wait_past_typed`].
     typed: std::cell::RefCell<std::collections::HashMap<(Option<String>, String), String>>,
+    /// The files `open {live}` reloads on change, started with the first.
+    live_files: std::cell::RefCell<Option<live_file::Watches>>,
+    /// The decks `open` previews, served on loopback, started with the first.
+    decks: std::cell::RefCell<Option<pptx_view::Decks>>,
 }
 
 impl<B: Backend> Server<B> {
@@ -637,6 +905,7 @@ impl<B: Backend> Server<B> {
             actions: Vec::new(),
             action_exclusions: Vec::new(),
             actions_loaded: false,
+            app_ops: Vec::new(),
             list_changed: false,
             initialized: false,
             code_mode: false,
@@ -644,9 +913,17 @@ impl<B: Backend> Server<B> {
             allowed: None,
             workflow_activity: None,
             upstreams: Vec::new(),
+            defer: false,
+            exec_listings: None,
+            exec_listed: false,
+            exec_stale: None,
+            relists: false,
+            computer_use_only: false,
             call_cap: None,
-            call_deadline: None,
+            call_meta: None,
             typed: std::cell::RefCell::default(),
+            live_files: std::cell::RefCell::default(),
+            decks: std::cell::RefCell::default(),
             notes: None,
             renders: std::collections::HashSet::new(),
         }
@@ -687,6 +964,9 @@ impl<B: Backend> Server<B> {
             if self.initialized {
                 output.set_ready();
             }
+            if self.exec_stale.is_some() {
+                self.check_exec_listing(output);
+            }
         }
     }
 
@@ -710,28 +990,41 @@ impl<B: Backend> Server<B> {
         let params = object.get("params").cloned().unwrap_or_else(|| json!({}));
         let result = match method {
             "initialize" => {
-                Ok(initialize(&params, self.list_changed, self.code_mode && self.allowed.is_none()))
+                chat_tools::remember_client(&params);
+                // Codex keeps its own Computer Use first: the folded cu_* tools say so.
+                let defer = acpmux::computer_use::mcp::defers_to_own_computer_use(&params);
+                self.defer = defer;
+                self.relists = relists_on_change(&params);
+                for proxied in &mut self.upstreams {
+                    proxied.set_defer(defer);
+                }
+                if self.computer_use_only {
+                    return Some(json!({"jsonrpc": "2.0", "id": id,
+                        "result": code_mode::computer_use::initialize(&params, defer, self.code_mode)}));
+                }
+                let code_mode = self.code_mode && self.allowed.is_none();
+                Ok(initialize(&params, self.list_changed, code_mode))
             }
             "ping" => Ok(json!({})),
             "tools/list" if self.code_mode && self.allowed.is_none() => {
-                let tools = self.list();
-                let mut exposed = code_mode::descriptors(&tools);
-                if let Some(workflow) =
-                    tools.iter().find(|tool| tool["name"] == workflow_tools::NAME)
-                {
-                    exposed.push(workflow.clone());
-                }
-                Ok(json!({ "tools": exposed }))
+                // cmux_workflow is not listed on its own: no chat called it in 172 NEXT
+                // transcripts while its schema cost every Claude chat about 450 tokens of
+                // deferred listing (2026-11-09 audit). A script still reaches it as
+                // `cmux.cmux_workflow`, and `cmux workflow` calls it directly.
+                Ok(json!({ "tools": self.exec_descriptors() }))
             }
             "tools/list" => Ok(json!({ "tools": self.list() })),
             "tools/call" => {
                 // A proxied server's call runs on its own thread, so one that
-                // waits (a secret card) never holds up the other tools.
+                // waits (a secret card) never holds up the other tools. A wait
+                // (`terminal_wait`, `terminal_wait_exit`, `agents_wait`) holds its answer up
+                // to minutes: it runs on its own thread too, so a call sent after it is
+                // answered meanwhile instead of queued behind it (head-of-line blocking).
                 if let Some(output) = self.notes.clone()
-                    && let Some(job) = self.proxied_job(&params)
+                    && let Some(job) = self.detached_job(&params)
                 {
                     std::thread::spawn(move || {
-                        let response = json!({"jsonrpc": "2.0", "id": id, "result": job.run(None)});
+                        let response = json!({"jsonrpc": "2.0", "id": id, "result": job()});
                         let _ = output.send(&response);
                     });
                     return None;
@@ -746,11 +1039,102 @@ impl<B: Backend> Server<B> {
         })
     }
 
+    /// The code-mode `tools/list` answer. A `serve` that can tell its client the list changed
+    /// answers its first from the last one stored (`exec_listing`), or with only what it knows
+    /// without asking when none is stored, and works it out after it is sent
+    /// ([`Self::check_exec_listing`]); every other answer is worked out now, and stored.
+    fn exec_descriptors(&mut self) -> Vec<Value> {
+        let first = !std::mem::replace(&mut self.exec_listed, true);
+        let key = self.exec_listings.as_ref().and_then(|_| self.exec_key());
+        // Only a client that lists again when told, told only once it is initialized
+        // (`watch::Output::tools_changed`): any other would keep the stored answer for its life.
+        if first
+            && self.list_changed
+            && self.relists
+            && self.initialized
+            && let (Some(dir), Some(key)) = (&self.exec_listings, &key)
+            && let Some(tools) = exec_listing::load(dir, key)
+        {
+            self.exec_stale = Some((key.clone(), tools.clone(), false));
+            return tools;
+        }
+        // Nothing stored yet (a fresh Cloud VM, a new build): Claude's first turn waits on this
+        // answer, and working it out starts every other server (the hosted one is a round trip
+        // to the platform) and asks the app for its actions. Answer with what is known without
+        // asking, and work the whole one out once it is sent.
+        if first
+            && self.list_changed
+            && self.relists
+            && self.initialized
+            && let (Some(_), Some(key)) = (&self.exec_listings, &key)
+        {
+            let tools = code_mode::descriptors(&self.listed(), self.computer_use_only);
+            self.exec_stale = Some((key.clone(), tools.clone(), true));
+            return tools;
+        }
+        let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
+        if let (Some(dir), Some(key)) = (&self.exec_listings, &key)
+            && self.listed_whole()
+        {
+            exec_listing::store(dir, key, &tools);
+        }
+        tools
+    }
+
+    /// The list read the app's actions (a Computer Use only server reads none): an answer worked
+    /// out while the app does not answer lacks every app family, so it is never stored over a
+    /// whole one, nor does it tell the client a whole one changed. (A daemon that does not list
+    /// extension ops answers the same way every time: its list is whole.)
+    fn listed_whole(&self) -> bool {
+        self.computer_use_only || self.actions_loaded
+    }
+
+    /// After a stored first answer went out: the answer as it is now, stored, and
+    /// `notifications/tools/list_changed` when it is not the one sent.
+    fn check_exec_listing(&mut self, output: &watch::Output) {
+        let Some((key, sent, known_only)) = self.exec_stale.take() else { return };
+        let tools = code_mode::descriptors(&self.list(), self.computer_use_only);
+        if !self.listed_whole() {
+            // An answer of only what was known lacks the other servers' tools too: those are
+            // news even while the app does not answer.
+            if known_only && tools != sent {
+                let _ = output.tools_changed();
+            }
+            // The app did not answer: the stored answer, a whole one, stays; the watch tells the
+            // client to list again once the app answers (`watch.rs`). Not checked again here: a
+            // hung app would hold each message up for its read timeout.
+            return;
+        }
+        if let Some(dir) = &self.exec_listings {
+            exec_listing::store(dir, &key, &tools);
+        }
+        if tools != sent {
+            let _ = output.tools_changed();
+        }
+    }
+
+    /// The `exec_listing` key of this chat: its other servers, its client's Computer Use and
+    /// whether it offers Computer Use only.
+    ///
+    /// `None` while a call holds one of the servers (its key cannot be read without waiting on
+    /// that call): the answer is then worked out, and not stored.
+    fn exec_key(&self) -> Option<String> {
+        let mut upstreams = Vec::with_capacity(self.upstreams.len());
+        for proxied in &self.upstreams {
+            let inner = proxied.inner.try_lock().ok()?;
+            upstreams.push((proxied.name.clone(), proxied.prefix.clone(), inner.listing_key()));
+        }
+        Some(exec_listing::key(&upstreams, self.defer, self.computer_use_only))
+    }
+
     /// Every tool: the daemon operations, the browser host's REPL ops,
     /// `window_list`, `agents_snapshot`, `agents_doctor`, `render`, and the app's CLI actions
     /// when the app answers.
     pub(super) fn list(&mut self) -> Vec<Value> {
-        self.refresh_actions();
+        if !self.computer_use_only {
+            self.refresh_actions();
+            self.refresh_app_ops();
+        }
         for proxied in &mut self.upstreams {
             proxied.refresh();
         }
@@ -760,29 +1144,19 @@ impl<B: Backend> Server<B> {
     /// [`Self::list`] from the actions and proxied tools as last read,
     /// asking nothing again.
     fn listed(&self) -> Vec<Value> {
-        let mut tools =
-            v2_tools::tools().iter().map(v2_tools::V2Tool::descriptor_json).collect::<Vec<_>>();
-        tools
-            .extend(browser_tools::tools().iter().map(browser_tools::BrowserTool::descriptor_json));
-        tools.push(action_tools::window_list_tool());
-        tools.push(super::agents::snapshot_tool());
-        tools.extend(agent_tools::TOOLS.iter().map(agent_tools::AgentTool::descriptor_json));
-        tools.extend(agent_dispatch_tools::descriptors());
-        tools.push(workflow_tools::descriptor());
-        tools.extend(cloud_repo_tools::descriptors());
-        tools.push(super::agents_doctor::mcp_tool());
-        tools.push(agent_wait_tool::descriptor());
-        tools.push(agent_events_tool::descriptor());
-        tools.extend(terminal_talk_tools::descriptors());
-        tools.push(render_tool::descriptor());
-        tools.push(open_tool::descriptor());
-        tools.extend(video_tools::descriptors());
-        tools
-            .extend(settings_tools::TOOLS.iter().map(settings_tools::SettingTool::descriptor_json));
-        tools.extend(
-            keybinding_tools::TOOLS.iter().map(keybinding_tools::KeybindingTool::descriptor_json),
-        );
+        let mut tools = tool_list::first_party();
         tools.extend(self.actions.iter().map(ActionTool::descriptor_json));
+        // An extension's op never takes a cmux tool's name.
+        let taken = tools
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().map(str::to_owned))
+            .collect::<BTreeSet<_>>();
+        tools.extend(
+            self.app_ops
+                .iter()
+                .filter(|tool| !taken.contains(&tool.name))
+                .map(app_op_tools::AppOpTool::descriptor_json),
+        );
         for proxied in &self.upstreams {
             let taken = tools
                 .iter()
@@ -799,6 +1173,10 @@ impl<B: Backend> Server<B> {
         if let Some(allowed) = &self.allowed {
             tools.retain(|tool| tool["name"].as_str().is_some_and(|name| allowed.contains(name)));
         }
+        if self.computer_use_only {
+            tools
+                .retain(|tool| tool["name"].as_str().is_some_and(code_mode::computer_use::is_tool));
+        }
         tools
     }
 
@@ -813,6 +1191,23 @@ impl<B: Backend> Server<B> {
                 eprintln!("cmux mcp: the cmux app's actions are unavailable: {message}");
             }
         }
+    }
+
+    /// Reads the offered extension ops again; a daemon that does not answer
+    /// keeps the last list (none before the first answer).
+    fn refresh_app_ops(&mut self) {
+        if let Some(app_ops) = app_op_tools::read(&self.backend) {
+            self.app_ops = app_ops;
+        }
+    }
+
+    /// The offered extension op called `name`, read again when it is not in
+    /// the last list (an app installed since).
+    fn app_op(&mut self, name: &str) -> Option<app_op_tools::AppOpTool> {
+        if !self.app_ops.iter().any(|tool| tool.name == name) {
+            self.refresh_app_ops();
+        }
+        self.app_ops.iter().find(|tool| tool.name == name).cloned()
     }
 
     fn tool_refusal(&self, name: &str) -> Option<Value> {
@@ -838,6 +1233,11 @@ impl<B: Backend> Server<B> {
             });
             return Some(tool_error(envelope(error, "not_run", None)));
         }
+        if self.computer_use_only
+            && let Some(error) = code_mode::computer_use::out_of_scope(name)
+        {
+            return Some(tool_error(envelope(error, "not_run", None)));
+        }
         None
     }
 
@@ -859,7 +1259,9 @@ impl<B: Backend> Server<B> {
             return Ok(workflow::internal_call(&self.backend, operation));
         }
         if name == workflow_tools::NAME {
-            return Ok(workflow_tools::call(&self.backend, &arguments));
+            // A script's own call carries no `_meta`: it passes on the script's (`call_meta`).
+            let meta = upstream::passed_meta(params).or_else(|| self.call_meta.clone());
+            return Ok(workflow_tools::call(&self.backend, &arguments, meta));
         }
         if name == code_mode::DOCS {
             let tools = self.list();
@@ -876,24 +1278,33 @@ impl<B: Backend> Server<B> {
             let mut tools = None;
             let mut images = Vec::new();
             self.call_cap = Some(self.script_limits.total);
-            self.call_deadline = Some(Instant::now() + self.script_limits.total);
+            self.call_meta = upstream::passed_meta(params);
             let answered = code_mode::exec(&arguments, self.script_limits, &mut |request| {
                 self.script_request(request, &mut tools, &mut images)
             });
             self.call_cap = None;
-            self.call_deadline = None;
+            self.call_meta = None;
             let mut result = answered.unwrap_or_else(|message| {
                 tool_error(envelope(v2_tools::invalid(message), "not_run", None))
             });
-            if let Some(content) = result["content"].as_array_mut() {
-                content.extend(images);
-            }
+            code_mode::computer_use::attach_images(&mut result, images);
             return Ok(result);
         }
-        if let Some(job) = self.proxied_tool(name, &arguments) {
+        if let Some(mut job) = self.proxied_tool(name, &arguments) {
+            // A script's own call carries no `_meta`: it passes on the script's (`call_meta`).
+            job.meta = upstream::passed_meta(params).or(job.meta);
             return Ok(job.run(self.call_cap));
         }
+        if let Some(result) = chat_tools::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = live_code_tools::call(name, &arguments) {
+            return Ok(result);
+        }
         if let Some(result) = cloud_repo_tools::call(&self.backend, name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = cloud_tools::call(&self.backend, name, &arguments) {
             return Ok(result);
         }
         if let Some(tool) = v2_tools::find(name) {
@@ -1008,11 +1419,23 @@ impl<B: Backend> Server<B> {
         if let Some(result) = self.call_video(name, &arguments) {
             return Ok(result);
         }
+        if keys_tools::owns(name) {
+            return Ok(self.call_keys(name, &arguments));
+        }
+        if vault_tools::owns(name) {
+            return Ok(self.call_vault(name, &arguments));
+        }
         if name == open_tool::NAME {
             if !self.actions_loaded {
                 self.refresh_actions();
             }
             return Ok(self.call_open(&arguments));
+        }
+        if name == slides_tool::NAME {
+            if !self.actions_loaded {
+                self.refresh_actions();
+            }
+            return Ok(self.call_slides(&arguments));
         }
         if name == render_tool::NAME {
             return Ok(match render_tool::receipt(&arguments, &mut self.renders) {
@@ -1021,6 +1444,33 @@ impl<B: Backend> Server<B> {
             });
         }
         if let Some(tool) = settings_tools::find(name) {
+            return Ok(tool.call(&self.backend, &arguments));
+        }
+        if let Some(result) = automation_tools::call(&self.backend, name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = customize_library_tool::call(&self.backend, name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = customize_kit_tools::call(&self.backend, name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = customize_tools::call(&self.backend, name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = cloud_connect_tools::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = device_tools::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = usage_insights_tool::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(result) = token_tools::call(name, &arguments) {
+            return Ok(result);
+        }
+        if let Some(tool) = remote_tools::find(name) {
             return Ok(tool.call(&self.backend, &arguments));
         }
         if let Some(tool) = keybinding_tools::find(name) {
@@ -1042,6 +1492,12 @@ impl<B: Backend> Server<B> {
         }
         if !self.actions.iter().any(|tool| tool.name == name) {
             self.refresh_actions();
+        }
+        if !self.computer_use_only
+            && !self.actions.iter().any(|tool| tool.name == name)
+            && let Some(tool) = self.app_op(name)
+        {
+            return Ok(tool.call(&self.backend, &arguments));
         }
         let Some(tool) = self.actions.iter().find(|tool| tool.name == name) else {
             return Err((-32602, self.unknown_tool(name)));
@@ -1214,7 +1670,8 @@ impl<B: Backend> Server<B> {
                     images,
                 )
             }
-            code_mode::Request::Call { name, arguments } => {
+            code_mode::Request::Call { name, mut arguments } => {
+                code_mode::computer_use::script_arguments(&name, &mut arguments);
                 let mut result = self.call(&json!({"name": name, "arguments": arguments}));
                 // A guessed name (`context`, `terminal_send`) gets the tools
                 // a docs search for it finds, so the next call can be right
@@ -1229,7 +1686,7 @@ impl<B: Backend> Server<B> {
                         message.push_str(&format!("; did you mean {}?", near.join(", ")));
                     }
                 }
-                code_mode::script_answer(result, images)
+                code_mode::computer_use::script_answer(&name, result, images)
             }
             code_mode::Request::Docs { query } => {
                 let tools = match tools {
@@ -1263,26 +1720,22 @@ impl<B: Backend> Server<B> {
                 }
             }
         }
-        let arguments = &*arguments;
-        let arguments = match self.place_beside(tool, arguments) {
-            Ok(arguments) => arguments,
-            Err(answer) => return answer,
-        };
-        let arguments = match self.terminal_of_tab(tool, &arguments) {
-            Ok(arguments) => arguments,
-            Err(answer) => return answer,
-        };
-        let arguments = match self.tab_move_destination(tool, &arguments) {
-            Ok(arguments) => arguments,
-            Err(answer) => return answer,
-        };
-        let mut call = match tool.plan(&arguments) {
-            Ok(call) => call,
-            Err(error) => return tool_error(envelope(error, "not_run", None)),
-        };
-        if let Err(error) = self.place_caller(&mut call) {
-            return tool_error(envelope(error, "not_run", None));
+        // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
+        if super::cloud_host_call::FORWARDED.contains(&tool.wire)
+            && let Ok(planned) = tool.plan(&arguments)
+            && planned.session.is_none()
+            && let Some(params) = planned.plan.params.as_object()
+            && let Some(answer) = self.backend.host_call(tool.wire, params)
+        {
+            return match answer {
+                Ok(value) => success(value, tool.mutation),
+                Err(failure) => failure_result(failure),
+            };
         }
+        let (arguments, mut call) = match self.plan_v2(tool, &arguments) {
+            Ok(planned) => planned,
+            Err(answer) => return answer,
+        };
         let page = call.page;
         // History an agent reads is plain lines: `styled` (colors and attributes per run)
         // defaults to true in the daemon, and a 300-line read was 88k characters
@@ -1300,7 +1753,15 @@ impl<B: Backend> Server<B> {
             })
             .flatten();
         let call_session = call.session.clone();
-        match self.backend.resource(call.session.as_deref(), call.plan, &call.prefixes) {
+        // A terminal wait that ran out of time says `timed_out`, as the CLI's does.
+        let wait = super::wire::wait_timeout::Wait::of(&call.plan);
+        let answer = self.backend.resource(call.session.as_deref(), call.plan, &call.prefixes);
+        match answer.map(|mut value| {
+            if let Some(wait) = &wait {
+                wait.mark(&mut value);
+            }
+            value
+        }) {
             Ok(value) if typed.is_some() => success(
                 {
                     let mut value = value;
@@ -1342,6 +1803,78 @@ impl<B: Backend> Server<B> {
         }
     }
 
+    /// A v2 call's arguments as placed and resolved, and its request; `Err`: the answer
+    /// that refuses it.
+    fn plan_v2(
+        &self,
+        tool: &v2_tools::V2Tool,
+        arguments: &Map<String, Value>,
+    ) -> Result<(Map<String, Value>, v2_tools::CallPlan), Value> {
+        let arguments = self.place_beside(tool, arguments)?;
+        let arguments = self.terminal_of_tab(tool, &arguments)?;
+        let arguments = self.tab_move_destination(tool, &arguments)?;
+        let mut call =
+            tool.plan(&arguments).map_err(|error| tool_error(envelope(error, "not_run", None)))?;
+        self.place_caller(&mut call)
+            .map_err(|error| tool_error(envelope(error, "not_run", None)))?;
+        Ok((arguments.into_owned(), call))
+    }
+
+    /// A top-level wait call as a job for its own thread: `terminal_wait` and
+    /// `terminal_wait_exit` planned here (their typed-command anchoring included), then
+    /// sent from the job; `agents_wait` whole. `None`: any other call, a refused one, or a
+    /// backend that answers on this thread only; [`Self::call`] answers it as before.
+    /// The call's job when it runs off the server's thread: a proxied server's call, or a wait.
+    fn detached_job(&mut self, params: &Value) -> Option<Box<dyn FnOnce() -> Value + Send>> {
+        if let Some(job) = self.proxied_job(params) {
+            return Some(Box::new(move || job.run(None)));
+        }
+        self.detached_wait(params)
+    }
+
+    fn detached_wait(&self, params: &Value) -> Option<Box<dyn FnOnce() -> Value + Send>> {
+        let name = params["name"].as_str()?;
+        let arguments = match params.get("arguments") {
+            None | Some(Value::Null) => Map::new(),
+            Some(Value::Object(arguments)) => arguments.clone(),
+            Some(_) => return None,
+        };
+        if self.tool_refusal(name).is_some() {
+            return None;
+        }
+        if name == agent_wait_tool::NAME {
+            let job = self.backend.agent_wait_job()?;
+            let progress = agent_wait_tool::Progress::requested(params, self.notes.as_ref());
+            return Some(Box::new(move || job(arguments, progress)));
+        }
+        let tool = v2_tools::find(name)?;
+        if !matches!(
+            tool.operation,
+            cmux_tui_core::resource::ResourceOperation::TerminalWait
+                | cmux_tui_core::resource::ResourceOperation::TerminalWaitExit
+        ) {
+            return None;
+        }
+        // A refusal while planning is answered on this thread, as before.
+        let (_, mut call) = self.plan_v2(tool, &arguments).ok()?;
+        let job = self.backend.resource_job(call.session.as_deref())?;
+        let typed = self.wait_past_typed(tool, &mut call);
+        let wait = super::wire::wait_timeout::Wait::of(&call.plan);
+        let mutation = tool.mutation;
+        Some(Box::new(move || match job(call.plan, call.prefixes) {
+            Ok(mut value) => {
+                if let Some(wait) = &wait {
+                    wait.mark(&mut value);
+                }
+                if let (Some(note), Some(object)) = (typed, value.as_object_mut()) {
+                    object.insert("note".into(), json!(note));
+                }
+                success(value, mutation)
+            }
+            Err(failure) => failure_result(failure),
+        }))
+    }
+
     /// The app's Cloud machines (`cloud.machines`), or `None` when the app has
     /// none to give (no app, Cloud off, an older app): the list stands alone.
     fn cloud_machines(&self) -> Option<Vec<Value>> {
@@ -1359,8 +1892,33 @@ impl<B: Backend> Server<B> {
             Ok(page) => page,
             Err(error) => return tool_error(envelope(error, "not_run", None)),
         };
-        let machines = self.cloud_machines().unwrap_or_default();
-        match cloud_workspaces::find(&machines, selector) {
+        let reply = self
+            .backend
+            .app("cloud.machines", json!({}), CLOUD_MACHINES_TIMEOUT, None, false)
+            .map_err(|_| "the cmux app did not answer cloud.machines".to_owned());
+        let machines =
+            reply.as_ref().ok().and_then(cloud_workspaces::machines_of).unwrap_or_default();
+        let found = cloud_workspaces::find(&machines, selector);
+        // A degraded or unread list says nothing about a machine missing from it.
+        if let Ok(None) = found
+            && let super::cloud_machines::Lookup::Unknown(why) =
+                super::cloud_machines::lookup(None::<()>, reply.as_ref().map_err(Clone::clone))
+        {
+            return tool_error(envelope(
+                json!({
+                    "code": "cloud.list_unread",
+                    "message": format!(
+                        "can't tell whether {selector:?} is one of your Cloud machines: {why}; \
+                         call workspace_list again in a moment"
+                    ),
+                    "details": {"scope": "machine", "selector": selector},
+                    "retryable": true,
+                }),
+                "not_run",
+                None,
+            ));
+        }
+        match found {
             Ok(Some(machine)) => success(
                 v2_tools::paginate(Value::Array(cloud_workspaces::machine_rows(machine)), page),
                 false,
@@ -1404,7 +1962,7 @@ impl<B: Backend> Server<B> {
         }
         // On screen the typed line follows the prompt, so an output line is the one
         // that starts with the match.
-        if !regex::Regex::new(&pattern).ok()?.is_match(&typed) {
+        if !cmux_tui_core::wait_pattern::compile(&pattern).ok()?.is_match(&typed) {
             return None;
         }
         let anchored = format!("(?m)^\\s*(?:{pattern})");
@@ -1442,6 +2000,9 @@ impl<B: Backend> Server<B> {
     }
 }
 
+/// In code mode the wrap-up and suggested-session steers are only in `cmux_exec`'s description,
+/// which Claude Code always loads (`anthropic/alwaysLoad`), so the instructions do not repeat
+/// them.
 fn initialize(params: &Value, list_changed: bool, code_mode: bool) -> Value {
     json!({
         "protocolVersion": acpmux::secret_mcp::protocol_version(params),
@@ -1450,7 +2011,7 @@ fn initialize(params: &Value, list_changed: bool, code_mode: bool) -> Value {
         "instructions": format!(
             "{} {}",
             if code_mode { code_mode::INSTRUCTIONS } else { INSTRUCTIONS },
-            acpmux::agent_tools::ASKING_RULE
+            acpmux::agent_tools::ASKING_RULE,
         ),
     })
 }
@@ -1545,15 +2106,19 @@ fn envelope(error: Value, state: &str, idempotency_key: Option<&str>) -> Value {
 
 pub(super) fn failure_result(failure: CallFailure) -> Value {
     // An owner that says whether the run started (the app's `busy` and
-    // `timeout`) decides the state.
+    // `timeout`) decides the state. So does one that says it decided the refusal
+    // itself (`rejected`: a pane that cannot split): the app marks that `not_run`
+    // too (nothing applied), and `not_run` alone would tell the agent to send it again.
     let data = failure.error.get("data").or_else(|| failure.error.get("details"));
     let owner_state = data.and_then(|data| {
+        let said = data.get("state").and_then(Value::as_str);
+        if said == Some("rejected") {
+            return Some("rejected");
+        }
         if data.get("not_run") == Some(&Value::Bool(true)) {
             return Some("not_run");
         }
-        data.get("state")
-            .and_then(Value::as_str)
-            .filter(|state| matches!(*state, "not_run" | "in_progress"))
+        said.filter(|state| matches!(*state, "not_run" | "in_progress"))
     });
     // The app's queue deadline (`timeout`) says nothing about whether the
     // run started; a retry with the same key is safe either way.

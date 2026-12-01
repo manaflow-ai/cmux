@@ -20,7 +20,7 @@ source of truth for all the others:
 - CodeRouter's account selection, request IDs, cooldowns, and route telemetry
   in [`web/services/coderouter/README.md`](../../web/services/coderouter/README.md);
 - the sticky, load-aware machine routing model in
-  [`docs/internal/machine-router.md`](../internal/machine-router.md).
+  the maintainers' machine-router notes.
 
 ## User outcome
 
@@ -61,7 +61,7 @@ but proposes a separate logical identity and an explicit attachment transaction
 for cross-surface moves. That identity change is not implemented by the cited
 session-tracking contract.
 
-Routing has a related boundary. CodeRouter and Subrouter can select among
+Routing has a related boundary. CodeRouter and the account gateway can select among
 accounts, but provider capacity is not always an HTTP error. A provider may
 return a successful streaming response whose first event is a quota or model
 capacity error. Once output bytes are visible, replaying the request can
@@ -113,12 +113,12 @@ state, but it must not silently become authoritative for it.
 | **cmux app** | Stable `surfaceID`, workspace attachment, visible session catalog, local process ownership, user actions | Provider account health or provider session IDs |
 | **Agent runtime / harness** | Agent process, provider protocol, native provider session ID, turn lifecycle, permissions, output boundary, transcript/event journal | Which account or machine is selected |
 | **CodeRouter** | Model/provider/account selection for its route, sticky binding, health windows, cooldowns, pre-output retry budget, route telemetry | cmux surface identity, chat transcript authority, user-visible fork lineage |
-| **Subrouter** | Account-pool brokering for requests that traverse Subrouter, hosted tenant capability and account assignment | cmux session identity or another router's mutable pool state |
+| **Account gateway** | Account-pool brokering for requests that traverse the account gateway, hosted tenant capability and account assignment | cmux session identity or another router's mutable pool state |
 | **Control plane** | Durable metadata, leases, idempotency records, entitlement and billing facts | Live UI state and provider output contents |
 | **Presence service** | Best-effort live device/session hints and versioned snapshots | Durable session history or authorization decisions outside its team scope |
 | **Agent-chat sidecar** | HTTP/WebSocket transport and adapter process supervision | The durable source of truth; it must be reconstructible from the journal |
 
-CodeRouter and Subrouter are separate routing planes. A request must carry a
+CodeRouter and the account gateway are separate routing planes. A request must carry a
 route envelope that identifies which plane handled it; the planes must not
 attempt to coordinate by mutating each other's account records. A session can
 remain sticky to a route while that route is healthy, but a capacity or health
@@ -299,7 +299,7 @@ HandoffPacket {
     requestedModel
     capabilityPolicy
     conversationKey
-    routePlane             // coderouter | subrouter | direct
+    routePlane             // coderouter | account gateway | direct
     bindingHint?
   }
   pendingOperations[]      // complete nonterminal OperationRecords, including recovery
@@ -368,7 +368,7 @@ RouteAttempt {
   requestID
   operationID
   routeAttemptID
-  plane                  // coderouter | subrouter | direct
+  plane                  // coderouter | account gateway | direct
   provider
   model
   accountClass?          // opaque class, never a credential or secret
@@ -409,7 +409,7 @@ requiring the destination to trust an old account assignment.
   for one model family and unavailable for another.
 
 The same policy applies whether the request goes through CodeRouter or
-Subrouter. Each plane owns its own account pool and emits the normalized route
+the account gateway. Each plane owns its own account pool and emits the normalized route
 attempt; the runtime only consumes the outcome and safe-retry boundary.
 
 ## User-visible state and observability
@@ -478,7 +478,7 @@ integration tests before exposing remote moves.
 
 ### Phase 3: capacity-aware routing
 
-Make CodeRouter and Subrouter emit the normalized route-attempt contract. Add
+Make CodeRouter and the account gateway emit the normalized route-attempt contract. Add
 pre-output streaming inspection, adaptive cooldowns, candidate exclusion, and
 policy-controlled model fallback. Surface rerouting state in agent-chat and
 include route IDs in the session status detail view.

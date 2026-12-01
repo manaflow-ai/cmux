@@ -127,3 +127,128 @@ fn summary_exit_codes() {
     assert_eq!(summary_exit_code("x failed (exit code )"), None);
     assert_eq!(summary_exit_code("done"), None);
 }
+
+/// The running update carries the Bash call's `description`, so the process the hub lists is named
+/// by it on a client that never loaded the call (webviews `session-info/commandRules.ts`).
+#[tokio::test]
+async fn the_running_update_carries_the_calls_description() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+        "id": "toolu_bg", "name": "Bash", "input": {"command": "glaeda-gh wait run o/r/1",
+        "description": "  Wait for the PR checks to finish ", "run_in_background": true}}]}}))
+        .await;
+    let out = t.inbound(&started()).await;
+    let running = out
+        .iter()
+        .find_map(|m| match m {
+            Message::Notification { params: Some(p), .. }
+                if p.pointer("/update/state") == Some(&json!("running")) =>
+            {
+                Some(p["update"].clone())
+            }
+            _ => None,
+        })
+        .expect("a running update");
+    assert_eq!(running["description"], json!("Wait for the PR checks to finish"));
+    // A call with no description sends none.
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&launch()).await;
+    let out = t.inbound(&started()).await;
+    assert!(out.iter().all(|m| match m {
+        Message::Notification { params: Some(p), .. } => p.pointer("/update/description").is_none(),
+        _ => true,
+    }));
+}
+
+/// A Monitor call runs its command in the background, and Claude's task events for it carry only its
+/// description: the running update names its command and its description, so the tray never reads
+/// the description ("hold") as the command.
+#[tokio::test]
+async fn a_monitor_call_keeps_its_command_and_description() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+        "id": "toolu_bg", "name": "Monitor", "input": {"command": "sleep 840; echo t",
+        "description": "hold", "timeout_ms": 900000, "persistent": "false"}}]}}))
+        .await;
+    let out = t
+        .inbound(&json!({"type": "system", "subtype": "task_started", "task_id": "b7x",
+            "tool_use_id": "toolu_bg", "task_type": "local_bash", "description": "hold"}))
+        .await;
+    let running = out
+        .iter()
+        .find_map(|m| match m {
+            Message::Notification { params: Some(p), .. }
+                if p.pointer("/update/state") == Some(&json!("running")) =>
+            {
+                Some(p["update"].clone())
+            }
+            _ => None,
+        })
+        .expect("a running update");
+    assert_eq!(running["command"], json!("sleep 840; echo t"));
+    assert_eq!(running["description"], json!("hold"));
+}
+
+#[tokio::test]
+async fn pleasant_tool_labels_keep_a_background_task_notice_in_prose() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let mut task = started();
+    task.set("description", json!(" Create worktree for lane "));
+    let running = t.inbound(&task).await;
+    let running = running
+        .iter()
+        .find_map(|message| match message {
+            Message::Notification { params: Some(p), .. }
+                if p.pointer("/update/state") == Some(&json!("running")) =>
+            {
+                Some(&p["update"])
+            }
+            _ => None,
+        })
+        .expect("a running update");
+    assert_eq!(running["description"], "Create worktree for lane");
+    assert_eq!(running["command"], "");
+
+    let end = ended(&t.inbound(&notification("completed", "done")).await).expect("an end");
+    assert_eq!(end["description"], "Create worktree for lane");
+    assert_eq!(end["command"], "");
+}
+
+#[tokio::test]
+async fn pleasant_tool_labels_keep_the_task_id_when_its_command_arrives_later() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    let mut task = started();
+    task.set("description", json!("Start the server"));
+    t.inbound(&task).await;
+    t.inbound(&launch()).await;
+    let end = t
+        .inbound(&json!({"type": "system", "subtype": "task_notification", "task_id": "b7x",
+        "status": "completed", "summary": "done"}))
+        .await;
+    let end = ended(&end).expect("a task-only completion");
+    assert_eq!(end["description"], "Start the server");
+    assert_eq!(end["command"], "npm run dev");
+}
+
+#[tokio::test]
+async fn pleasant_tool_labels_correct_a_task_description_that_was_its_command() {
+    let t = Translator::new("acp-1".into(), "default", "haiku", "default");
+    t.inbound(&started()).await;
+    let updates = t.inbound(&launch()).await;
+    let running = updates
+        .iter()
+        .find_map(|message| match message {
+            Message::Notification { params: Some(p), .. }
+                if p.pointer("/update/state") == Some(&json!("running")) =>
+            {
+                Some(&p["update"])
+            }
+            _ => None,
+        })
+        .expect("an updated running announcement with the Bash input");
+    assert_eq!(running["command"], "npm run dev");
+    assert!(running.get("description").is_none());
+    let end = ended(&t.inbound(&notification("completed", "done")).await).expect("an end");
+    assert_eq!(end["command"], "npm run dev");
+    assert!(end.get("description").is_none());
+}

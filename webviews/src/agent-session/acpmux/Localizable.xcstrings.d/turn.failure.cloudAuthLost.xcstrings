@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "turn.failure.cloudAuthLost" : {
+      "comment" : "Agent pane: a Cloud chat's sign-in from the Mac was lost when the machine's agent daemon restarted; do not reveal machine host.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Cloud machine lost your {harness} sign-in on restart. Keep cmux open on your Mac to resend, then retry."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "فقد جهاز Cloud هذا تسجيل دخول {harness} عند إعادة التشغيل. أبقِ cmux مفتوحًا على Mac لإعادة إرساله، أعد المحاولة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud računar je pri restartu izgubio prijavu za {harness}. Ostavite cmux otvoren na Macu da je pošalje, pa pokušajte ponovo."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-maskinen mistede {harness}-login ved genstart. Hold cmux åben på din Mac, så det sendes igen, prøv så igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Cloud-Maschine verlor beim Neustart die {harness}-Anmeldung. Lass cmux am Mac offen, zum erneuten Senden; dann wiederholen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta máquina Cloud perdió el acceso a {harness} al reiniciarse. Mantén cmux abierto en tu Mac para reenviarlo y reintenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cette machine Cloud a perdu la connexion {harness} au redémarrage. Gardez cmux ouvert sur le Mac pour la renvoyer, réessayez."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa macchina Cloud ha perso l’accesso a {harness} al riavvio. Tieni cmux aperto sul Mac per reinviarlo, poi riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Cloud マシンは再起動時に {harness} のサインインを失いました。Mac で cmux を開いたままにすると再送信されます。その後、再試行してください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ម៉ាស៊ីន Cloud នេះបានបាត់បង់ការចូល {harness} ពេលចាប់ផ្ដើមឡើងវិញ។ ទុក cmux ឱ្យបើកនៅលើ Mac ដើម្បីផ្ញើម្ដងទៀត រួចសាកម្ដងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 Cloud 머신이 다시 시작되면서 {harness} 로그인을 잃었습니다. Mac에서 cmux를 열어 두면 다시 보내집니다. 그런 다음 다시 시도하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cloud-maskinen mistet {harness}-pålogging ved omstart. Hold cmux åpen på Macen så den sendes igjen, prøv så igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta maszyna Cloud utraciła logowanie {harness} po restarcie. Zostaw cmux otwarty na Macu, by wysłał je ponownie, i spróbuj ponownie."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esta máquina Cloud perdeu o login do {harness} ao reiniciar. Mantenha cmux aberto no Mac para reenviar; tente de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта машина Cloud потеряла вход в {harness} при перезапуске. Не закрывайте cmux на Mac, чтобы он отправил его снова, повторите."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "เครื่อง Cloud นี้ทำการลงชื่อเข้าใช้ {harness} หายไปเมื่อรีสตาร์ต เปิด cmux ไว้บน Mac เพื่อส่งอีกครั้ง แล้วลองใหม่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu Cloud makinesi yeniden başlarken {harness} oturumunu kaybetti. Yeniden göndermesi için cmux'u Mac'te açık tutun, sonra tekrar deneyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця машина Cloud втратила вхід у {harness} під час перезапуску. Не закривайте cmux на Mac, щоб він надіслав знову, повторіть."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Máy Cloud mất đăng nhập {harness} khi khởi động lại. Giữ cmux mở trên Mac để gửi lại, thử lại."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "这台 Cloud 机器重启时丢失了 {harness} 登录。请在 Mac 上保持 cmux 打开以重新发送，然后重试。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "這台 Cloud 機器重新啟動時遺失了 {harness} 登入。請在 Mac 上保持 cmux 開啟以重新傳送，然後重試。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

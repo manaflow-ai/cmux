@@ -57,7 +57,7 @@ rift() { "$rift_bin" --database "$db" "$@"; }
 echo "rift: $rift_bin"
 
 # Pinned bun (webviews/package.json devEngines), from the fleet tool cache or bun's release.
-bun_pin="$(python3 -c 'import json; print(json.load(open("'"$repo"'/webviews/package.json"))["devEngines"]["packageManager"]["version"])')"
+bun_pin="$(python3 -I "$repo/scripts/webviews_bun_version.py" "$repo/webviews/package.json")"
 for d in "$HOME/Library/Caches/cmux-ci/tools/bun-$bun_pin/bin" "$HOME/.bun/bin"; do
   [[ -x "$d/bun" && "$("$d/bun" --version)" == "$bun_pin" ]] && export PATH="$d:$PATH" && break
 done
@@ -98,6 +98,9 @@ cache_dirs() { # W: build/dependency dirs relative to the checkout
 
 echo "== seed: clone at $(git -C "$repo" rev-parse HEAD)"
 t="$(timed "$work/seed.log" git clone -q --shared "$repo" "$work/seed")"
+# shellcheck source=../cmux-next/lib/clone-keeps-promisor.sh
+source "$repo/scripts/cmux-next/lib/clone-keeps-promisor.sh"
+clone_keeps_promisor "$repo" "$work/seed" # a blobless step checkout's clone lacks its blobs
 git -C "$work/seed" checkout -q --detach "$(git -C "$repo" rev-parse HEAD)" >> "$work/seed.log" 2>&1
 row "seed" "git clone --shared" "${t}s" "rc=$last_rc"
 for w in $WORKLOADS; do
@@ -189,7 +192,7 @@ done
   echo
   echo "| lane | step | time | notes |"
   echo "|---|---|---|---|"
-  printf '%s\n' "${rows[@]}"
+  printf '%s\n' ${rows[@]+"${rows[@]}"}
   echo
   echo '```'
   cat "$work/git-checks.txt" 2>/dev/null

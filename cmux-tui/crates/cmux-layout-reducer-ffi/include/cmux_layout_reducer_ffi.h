@@ -20,6 +20,113 @@ int32_t cmux_layout_reducer_json(
     uint8_t *output,
     size_t output_capacity,
     size_t *output_len);
+
+/* Tab drag rules (cmux NEXT TabMoveIndex and DropRevealPolicy).  Tab ids are
+ * caller-owned UInt32 values; arrays are read for the duration of the call.
+ * A non-zero boolean is true.  Index functions return -1 for a null pointer
+ * paired with a non-zero count. */
+int64_t cmux_tab_move_wire_index(
+    int64_t final_index,
+    uint8_t has_current_index,
+    int64_t current_index);
+int64_t cmux_tab_move_pane_final_index(
+    const uint32_t *display,
+    size_t display_len,
+    uint32_t moving,
+    int64_t display_index,
+    const uint32_t *pane,
+    size_t pane_len);
+int64_t cmux_tab_move_group_index(
+    const uint32_t *display,
+    size_t display_len,
+    const uint32_t *members,
+    size_t members_len,
+    uint32_t moving,
+    int64_t display_index);
+
+enum {
+    CMUX_DROP_REVEAL_NONE = 0,
+    CMUX_DROP_REVEAL_FOCUSES_TAB = 1,
+    CMUX_DROP_REVEAL_SHOWS_WORKSPACE = 2,
+    CMUX_DROP_REVEAL_MAKES_KEY = 4,
+};
+/* outcome values mirror TabDragOutcome: cancel 0, strip 1, newSplit 2,
+ * newColumn 3, newDock 4, newWorkspace 5, workspace 6, tearOff 7,
+ * moveWindow 8, moveWorkspaceToNewWindow 9, moveWorkspace 10. */
+uint8_t cmux_drop_reveal_decide(
+    uint8_t outcome,
+    uint8_t landed,
+    uint8_t user_initiated,
+    uint8_t focus_requested,
+    uint8_t files_away,
+    uint8_t crosses_windows,
+    uint8_t app_active,
+    uint8_t no_activate,
+    uint8_t landing_on_active_space);
+
+/* Tab/pane edge mapping values mirror the public Swift enums.  The four
+ * edges are stable codes 0...3; NONE (255) is returned for an optional
+ * center edge or an invalid input.  PaneDropZone center is 4, and the split
+ * axes are horizontal 0 and vertical 1. */
+enum {
+    CMUX_TAB_DROP_EDGE_LEFT = 0,
+    CMUX_TAB_DROP_EDGE_RIGHT = 1,
+    CMUX_TAB_DROP_EDGE_TOP = 2,
+    CMUX_TAB_DROP_EDGE_BOTTOM = 3,
+    CMUX_TAB_DROP_EDGE_NONE = 255,
+    CMUX_PANE_DROP_ZONE_LEFT = 0,
+    CMUX_PANE_DROP_ZONE_RIGHT = 1,
+    CMUX_PANE_DROP_ZONE_TOP = 2,
+    CMUX_PANE_DROP_ZONE_BOTTOM = 3,
+    CMUX_PANE_DROP_ZONE_CENTER = 4,
+    CMUX_PANE_DROP_ZONE_NONE = 255,
+    CMUX_SPLIT_AXIS_HORIZONTAL = 0,
+    CMUX_SPLIT_AXIS_VERTICAL = 1,
+    CMUX_SPLIT_AXIS_NONE = 255,
+};
+uint8_t cmux_pane_drop_zone_edge(uint8_t zone);
+uint8_t cmux_tab_drop_edge_pane_edge(uint8_t edge);
+uint8_t cmux_pane_edge_opposite(uint8_t edge);
+uint8_t cmux_pane_edge_drop_zone(uint8_t edge);
+uint8_t cmux_pane_edge_split_axis(uint8_t edge);
+/* The store's optimistic overlay rules, operation "optimistic" of
+ * cmux_layout_reducer_json (cmux-layout-reducer optimistic.rs). One request
+ * tagged by "op"; the answer is the view the pending intent shows, or null
+ * when it shows nothing:
+ *   split              {screen, target, dir, ratio, leaf, split_id, column?, row?} -> {layout, columns, pane_at}
+ *   dock               {screen, leaf, column, dock} -> {layout, columns}
+ *   remove_pane        {screen, pane} -> {layout, columns}
+ *   move_tab           {same_pane, from, index, target_count} -> {final}
+ *   place_workspace    {groups, from, kind, group?, index?} -> {index}
+ *   row_heights        {rows, heights} -> {heights}
+ *   daemon_move_index  {visible, moving, index, held} -> {final, current}
+ * Layout nodes and columns use the daemon's wire shapes. Called per intent
+ * apply and overlay restore, never per frame. */
+/* The sidebar's launch order hold, operation "sidebar_launch_order" of
+ * cmux_layout_reducer_json (cmux-layout-reducer sidebar_launch_order.rs): until
+ * the home owner serves, rows keep the order drawn at launch.
+ *   {hold, lists:[{key, reference?, next}]} -> {lists:[{key, order, reference, moved}]}
+ * Called once per structural sidebar pass while the hold is on, once at its end. */
+/* The sidebar's nav block, operation "sidebar_nav" of cmux_layout_reducer_json
+ * (cmux-layout-reducer sidebar_nav.rs): the sidebar.nav setting as written.
+ *   {nav} -> {rows:[{action, title?, symbol?}], problems:[{path, why}]}
+ * action is a canonical catalog id; an unknown, debug-only or destructive action, a
+ * duplicate or a row past 12 is a problem. Called once per settings change. */
+/* A workspace row's own layout, operation "sidebar_row_layout" of
+ * cmux_layout_reducer_json (cmux-layout-reducer sidebar_row_layout.rs): the
+ * sidebar.workspaceRow.lines / linesByKind / linesByAgent settings as written.
+ *   {lines?, linesByKind?, linesByAgent?, kind?, agent?}
+ *     -> {custom, source?, lines:[[token]], slots:{icon, working, progress},
+ *         problems:[{at, why, token?}]}
+ * custom false: no layout applies and the row keeps its element switches.
+ * Called once per (kind, agent) pair after a settings change, never per row. */
+/* New > Kind > Placement, operation "new_placement" of cmux_layout_reducer_json
+ * (cmux-layout-reducer new_placement.rs): open a terminal, browser, agent chat
+ * or New Tab Page at one of the fork's ten places.
+ *   {kind, placement, tabSplit?} -> {op, edge?, left?, make}
+ * op is split (edge right|left|top|bottom), column (left), row, tab,
+ * workspace or window; make is in_place or made_then_moved. Called once per
+ * New action run. */
 /* Focus operations of cmux_layout_reducer_json (cmux-focus-core wire.rs):
  *   focus_input_world   InputObservation -> {violations:[{invariant,window?,detail}], unsettled:[window]}
  *   focus_input_step    {old, event, new, window?} (FocusState read views, a FocusEvent) -> {violations}
@@ -43,7 +150,62 @@ int32_t cmux_layout_reducer_json(
  *   view(request)        {live, window, filter?, collapsed?} -> [row]
  *                        row = {key, kind, section, parent?, depth, item?, dimmed, ref?, collapsed?}
  *   drag_begin(items)    {items:[id]} -> {row_key:{before,into,after,refusal?}}
+ *   project(request)     view's request -> {sections, machines, items, machine_sections, machine_order,
+ *                        unplaced, band_groups, host_groups, archived, group_sorts, pinned_in_group,
+ *                        group_row_limits?, group_revealed?}
+ *                        (the rows regrouped as the list draws them; its rows are the last view's)
+ *   plan(request)        {plan:"subgroup", parent, id, name, color?} | {plan:"host_group", session, on?, title?}
+ *                        -> {"ok":true,"ops":[op]} | {"refusal":"unknown_group"|"too_deep"}
  */
+/*
+ * The sidebar's drop rules as a handle per drag (drag_handle.rs). The rows and
+ * sections cross once, as JSON, when a drag's base layout is made; each drag
+ * move crosses with numbers only. A move's reply is JSON, written only when it
+ * differs from the handle's last reply to the same question: otherwise the
+ * call answers CMUX_SIDEBAR_DRAG_SAME and leaves the output untouched. A reply
+ * larger than the buffer answers ERR_BUFFER with its length, as
+ * cmux_layout_reducer_json does. A handle is used on one thread.
+ *
+ *   cmux_sidebar_drag_new(request)      a sidebar_drop Request ({payload, rows, sections, ...}) -> handle | null
+ *   cmux_sidebar_drag_resolve(...)      the card's points -> null | {target, probe}
+ *   cmux_sidebar_tab_drag_new(request)  a TabRequest ({rows, sections, source_machine, ...}, y unused) -> handle | null
+ *   cmux_sidebar_tab_drag_drop(y, w)    -> null | tab drop (w non-zero: a workspace row takes the tab over its whole height)
+ *   cmux_sidebar_tab_drag_refusal(y)    -> null | {row, reason}
+ *   cmux_sidebar_base_y(...)            1 and *base_y set, or 0 inside the open gap
+ */
+#define CMUX_SIDEBAR_DRAG_SAME 1
+typedef struct CmuxSidebarDrag CmuxSidebarDrag;
+typedef struct CmuxSidebarTabDrag CmuxSidebarTabDrag;
+
+CmuxSidebarDrag *cmux_sidebar_drag_new(const uint8_t *request, size_t request_len);
+void cmux_sidebar_drag_free(CmuxSidebarDrag *drag);
+int32_t cmux_sidebar_drag_resolve(
+    CmuxSidebarDrag *drag,
+    double centre_y,
+    double leading_y,
+    uint8_t has_gap,
+    double gap_y,
+    double gap_height,
+    uint8_t *output,
+    size_t output_capacity,
+    size_t *output_len);
+CmuxSidebarTabDrag *cmux_sidebar_tab_drag_new(const uint8_t *request, size_t request_len);
+void cmux_sidebar_tab_drag_free(CmuxSidebarTabDrag *drag);
+int32_t cmux_sidebar_tab_drag_drop(
+    CmuxSidebarTabDrag *drag,
+    double y,
+    uint8_t whole_rows,
+    uint8_t *output,
+    size_t output_capacity,
+    size_t *output_len);
+int32_t cmux_sidebar_tab_drag_refusal(
+    CmuxSidebarTabDrag *drag,
+    double y,
+    uint8_t *output,
+    size_t output_capacity,
+    size_t *output_len);
+uint8_t cmux_sidebar_base_y(double display_y, uint8_t has_gap, double gap_y, double gap_height, double *base_y);
+
 typedef struct CmuxSidebarMirror CmuxSidebarMirror;
 
 CmuxSidebarMirror *cmux_sidebar_mirror_new(void);
@@ -54,6 +216,8 @@ char *cmux_sidebar_mirror_apply_batch(CmuxSidebarMirror *mirror, const uint8_t *
 char *cmux_sidebar_mirror_apply_intent(CmuxSidebarMirror *mirror, const uint8_t *json, size_t json_len);
 char *cmux_sidebar_mirror_view(CmuxSidebarMirror *mirror, const uint8_t *json, size_t json_len);
 char *cmux_sidebar_mirror_drag_begin(CmuxSidebarMirror *mirror, const uint8_t *json, size_t json_len);
+char *cmux_sidebar_mirror_project(CmuxSidebarMirror *mirror, const uint8_t *json, size_t json_len);
+char *cmux_sidebar_mirror_plan(CmuxSidebarMirror *mirror, const uint8_t *json, size_t json_len);
 
 /*
  * Typed replies (bead cx-x5jpp): the same calls, read with no JSON decode.
@@ -233,6 +397,7 @@ typedef struct CmuxFocusTopology {
     uint32_t column_pane_count;
     uint32_t screen_count;
     uint32_t reserved;
+    const CmuxFocusStr *column_siblings; /* NULL, or column_pane_count ids parallel to column_panes: each pane's close sibling (issue 38194); empty is none */
 } CmuxFocusTopology;
 
 typedef struct CmuxFocusResolved {
@@ -327,16 +492,52 @@ void cmux_focus_pane_emptied(CmuxFocus *focus, const uint8_t *pane, size_t pane_
 uint8_t cmux_focus_aims_at_emptied_pane(CmuxFocus *focus, double time, uint8_t is_key, uint8_t is_repeat);
 
 /*
+ * The app's one input handle (R-INPUT stage S2): the input router of
+ * cmux-focus-core, which owns every window's focus. Each cmux_input_focus_*
+ * call is the cmux_focus_* call of the same name for the window `window`
+ * (UTF-8 id bytes), with the same requests and the same reply bytes. A reply
+ * is valid until the next cmux_input_* call for that window; never free it.
+ * A call for a window that is not open returns null (0 for a number; CMUX_LAYOUT_REDUCER_ERR_INVALID
+ * from cmux_input_focus_import_json, ERR_NULL for a null handle or bad id bytes).
+ * memory: the machine's physical memory in bytes (it bounds the key lanes).
+ */
+typedef struct CmuxInput CmuxInput;
+CmuxInput *cmux_input_new(uint64_t memory);
+void cmux_input_free(CmuxInput *input);
+/* opens a window (a second open changes nothing); its first reply, as cmux_focus_current's */
+const CmuxFocusReply *cmux_input_window_open(CmuxInput *input, const uint8_t *window, size_t window_len);
+void cmux_input_window_close(CmuxInput *input, const uint8_t *window, size_t window_len);
+const CmuxFocusReply *cmux_input_focus_send(CmuxInput *input, const uint8_t *window, size_t window_len, const CmuxFocusEvent *event, const uint8_t *strings, size_t strings_len);
+const CmuxFocusReply *cmux_input_focus_set_topology(CmuxInput *input, const uint8_t *window, size_t window_len, const CmuxFocusTopology *topology, const uint8_t *strings, size_t strings_len);
+const CmuxFocusReply *cmux_input_focus_current(CmuxInput *input, const uint8_t *window, size_t window_len);
+void cmux_input_focus_set_close_focus(CmuxInput *input, const uint8_t *window, size_t window_len, uint8_t policy); /* 0 previous neighbor, 1 most recent */
+const CmuxFocusStrings *cmux_input_focus_recent_panes(CmuxInput *input, const uint8_t *window, size_t window_len, const uint8_t *workspace, size_t workspace_len, uint8_t has_workspace);
+const CmuxFocusStrings *cmux_input_focus_remembered(CmuxInput *input, const uint8_t *window, size_t window_len);
+/* Journal checkpoints and replay only, never per event; free the string with cmux_focus_string_free. */
+char *cmux_input_focus_export_json(CmuxInput *input, const uint8_t *window, size_t window_len);
+int32_t cmux_input_focus_import_json(CmuxInput *input, const uint8_t *window, size_t window_len, const uint8_t *json, size_t json_len);
+uint64_t cmux_input_focus_pane_moved(CmuxInput *input, const uint8_t *window, size_t window_len, const uint8_t *from, size_t from_len, uint8_t has_from);
+void cmux_input_focus_frame_presented(CmuxInput *input, const uint8_t *window, size_t window_len, uint64_t serial, double time);
+void cmux_input_focus_pane_emptied(CmuxInput *input, const uint8_t *window, size_t window_len, const uint8_t *pane, size_t pane_len, double time, uint8_t is_key, uint8_t is_repeat);
+uint8_t cmux_input_focus_aims_at_emptied_pane(CmuxInput *input, const uint8_t *window, size_t window_len, double time, uint8_t is_key, uint8_t is_repeat);
+
+/*
  * The close successor rules (cmux-focus-core close_focus), one call per
  * close, no handle. Ids are the caller's own uint32_t numbering of its tab
  * or workspace ids; CMUX_FOCUS_NONE is none. A null array with a nonzero
  * count gives CMUX_FOCUS_NONE (live_openers: -1).
  */
-/* the tab a pane selects after `selected` closed; opener_children[i] was opened by opener_parents[i] */
+/* 2026-11-08's rule, kept for the pinned app: the shown tab before `selected`, else after it; the opener arrays do not pick (null-checked only) */
 uint32_t cmux_close_focus_tab(uint32_t selected, const uint32_t *old, size_t old_count,
                               const uint32_t *surviving, size_t surviving_count,
                               const uint32_t *shown, size_t shown_count,
                               const uint32_t *opener_children, const uint32_t *opener_parents, size_t opener_count);
+/* Chrome's rule (DetermineNewSelectedIndex): a child, a sibling, the opener, the group's neighbor, else the shown tab after `selected`, else before it */
+uint32_t cmux_close_focus_tab_chrome(uint32_t selected, const uint32_t *old, size_t old_count,
+                                     const uint32_t *surviving, size_t surviving_count,
+                                     const uint32_t *shown, size_t shown_count,
+                                     const uint32_t *opener_children, const uint32_t *opener_parents, size_t opener_count,
+                                     const uint32_t *group_tabs, const uint32_t *group_ids, size_t group_count);
 /* the workspace a window shows after `shown` left; orders: order_count row orders flattened, order i holds order_lengths[i] ids */
 uint32_t cmux_close_focus_workspace(uint32_t shown, const uint32_t *old, size_t old_count,
                                     const uint32_t *surviving, size_t surviving_count,
@@ -344,6 +545,179 @@ uint32_t cmux_close_focus_workspace(uint32_t shown, const uint32_t *old, size_t 
 /* writes the live opener of order[i] (Chrome's FixOpeners) to parent_out[i], CMUX_FOCUS_NONE for none; 0 ok */
 int32_t cmux_close_focus_live_openers(const uint32_t *children, const uint32_t *parents, size_t count,
                                       const uint32_t *order, size_t order_count, uint32_t *parent_out);
+
+/*
+ * The one close-selection rule (cmux-focus-core close_selection): the opener
+ * relations of tabs or of workspaces and the item selected after a close.
+ * One handle holds the relations of every strip of one kind (every pane's
+ * tabs, or every window's workspaces); each call names its strip by its
+ * items. Ids are the caller's own uint32_t numbering, stable for the
+ * handle's life; CMUX_FOCUS_NONE is none. A handle is used by one thread; a
+ * null handle is no relation. A null array with a nonzero count changes
+ * nothing (a pick: CMUX_FOCUS_NONE; the slot: `opener`). An item that is
+ * CMUX_FOCUS_NONE changes nothing.
+ */
+typedef struct CmuxCloseSelection CmuxCloseSelection;
+enum {
+    CMUX_CLOSE_SELECTION_QUICK = 0, /* a person's new item: forgotten when the selection leaves it */
+    CMUX_CLOSE_SELECTION_TASK = 1,  /* a link's or a tab action's new tab */
+};
+CmuxCloseSelection *cmux_close_selection_new(void);
+void cmux_close_selection_free(CmuxCloseSelection *handle);
+/* `item` was made while `opener` was the strip's selected item; foreground: the new item is selected */
+void cmux_close_selection_made(CmuxCloseSelection *handle, uint32_t item, uint32_t opener, uint8_t kind, uint8_t foreground,
+                               const uint32_t *strip, size_t strip_count);
+/* the strip's selection moved; gesture: a person chose it (not a close's own selection, not automation) */
+void cmux_close_selection_selected(CmuxCloseSelection *handle, uint32_t old, uint32_t new_item, uint8_t gesture,
+                                   const uint32_t *strip, size_t strip_count);
+/* a typed navigation (not a link click) in `tab` */
+void cmux_close_selection_typed_navigation(CmuxCloseSelection *handle, uint32_t tab, const uint32_t *strip, size_t strip_count);
+/* any other navigation committed in `tab`: its next typed navigation is not a just-made tab's first */
+void cmux_close_selection_navigated(CmuxCloseSelection *handle, uint32_t tab);
+/* `item` left its strip (closed or moved); after the pick for a close, for every item that closes */
+void cmux_close_selection_left(CmuxCloseSelection *handle, uint32_t item);
+void cmux_close_selection_forget_all(CmuxCloseSelection *handle, const uint32_t *strip, size_t strip_count);
+/* nonzero while a relation is held, in any strip; while zero, cmux_close_selection_selected changes nothing */
+uint8_t cmux_close_selection_has_relations(CmuxCloseSelection *handle);
+uint32_t cmux_close_selection_opener(CmuxCloseSelection *handle, uint32_t item);
+/* the tab selected after `selected` closed: a child, a sibling, the opener, the group's neighbor, the next shown tab, else the previous */
+uint32_t cmux_close_selection_tab(CmuxCloseSelection *handle, uint32_t selected, const uint32_t *old, size_t old_count,
+                                  const uint32_t *surviving, size_t surviving_count,
+                                  const uint32_t *shown, size_t shown_count,
+                                  const uint32_t *group_tabs, const uint32_t *group_ids, size_t group_count);
+/* the workspace shown after `shown` left, by the same ranks over the sidebar's row orders (order i holds order_lengths[i] ids) */
+uint32_t cmux_close_selection_workspace(CmuxCloseSelection *handle, uint32_t shown, const uint32_t *old, size_t old_count,
+                                        const uint32_t *surviving, size_t surviving_count,
+                                        const uint32_t *orders, const uint32_t *order_lengths, size_t order_count,
+                                        const uint32_t *group_rows, const uint32_t *group_ids, size_t group_count);
+/* the item a background child of `opener` goes after */
+uint32_t cmux_close_selection_slot(CmuxCloseSelection *handle, uint32_t opener, const uint32_t *order, size_t order_count,
+                                   const uint32_t *pinned, size_t pinned_count);
+
+/*
+ * The close-selection state of every window's workspaces (cmux-focus-core
+ * close_selection::windows::WindowCloseSelection): the creates a window
+ * waits for, the window of each workspace with an opener relation, the
+ * selection repairs that run, and the opener relations. Rust holds the state
+ * and takes every decision; the caller reports facts and applies the pick.
+ * One handle for the app, used by one thread. Workspace ids and window ids
+ * are the caller's own uint32_t numberings (two separate ones), stable while
+ * cmux_window_close_selection_holds_ids is nonzero; CMUX_FOCUS_NONE is none
+ * and 0 is an id like any other. A null handle holds nothing: every pick is
+ * by position. A null array with a nonzero count, a null struct, or a
+ * workspace or window that is CMUX_FOCUS_NONE where one is needed changes
+ * nothing (a pick: CMUX_FOCUS_NONE).
+ *
+ * Cost: while cmux_window_close_selection_holds_ids is zero, every call is
+ * O(1), allocates nothing and reads no array, except the pick, which is the
+ * positional rule over its arrays. With relations held, a call reads the
+ * workspaces of those relations only, never a window's members (the pick
+ * reads the arrays it is given).
+ */
+typedef struct CmuxWindowCloseSelection CmuxWindowCloseSelection;
+enum {
+    CMUX_WINDOW_CLOSE_RELATION_NONE = 0,  /* the create starts no relation */
+    CMUX_WINDOW_CLOSE_RELATION_QUICK = 1, /* the quick look-up: ends when the window's selection leaves the new workspace */
+    CMUX_WINDOW_CLOSE_RELATION_TASK = 2,  /* lasts as a link tab's: until the person selects an unrelated workspace */
+};
+/* One close: `shown` left the window. `previous`: its members before; `members`: its members now; `order_count` row
+ * orders before the close, most preferred first (the rows as drawn, then the model's), flattened into `orders`
+ * (order i holds order_lengths[i] ids). */
+typedef struct {
+    uint32_t shown;
+    const uint32_t *previous;
+    size_t previous_count;
+    const uint32_t *members;
+    size_t member_count;
+    const uint32_t *orders;
+    const uint32_t *order_lengths;
+    size_t order_count;
+} CmuxWindowClosePick;
+/* One selection repair: the window showed `shown` (CMUX_FOCUS_NONE: nothing) and will show `pick`. `gesture`
+ * nonzero: the caller says a person asked, in this turn, for the selection of a `preferred` workspace. `pressed`
+ * nonzero: the repair runs at the press of a close that hid rows and that can still be cancelled or refused (the
+ * app's InstantClose); zero for a daemon delta, a move, a room change and every other repair. `members`: the
+ * window's members now; `preferred`: the workspaces just moved in. */
+typedef struct {
+    uint32_t shown;
+    uint32_t pick;
+    uint8_t gesture;
+    uint8_t pressed;
+    const uint32_t *members;
+    size_t member_count;
+    const uint32_t *preferred;
+    size_t preferred_count;
+} CmuxWindowCloseRepair;
+/* The answers to cmux_window_close_selection_settle_questions for `window`: workspaces[i] is listed now by window
+ * owners[i] (CMUX_FOCUS_NONE: by none) and claimed[i] is nonzero when it is a create its window waits for;
+ * windows[j] is registered when exists[j] is nonzero. A question with no answer reads as: listed by none, not
+ * claimed, not registered. */
+typedef struct {
+    uint32_t window;
+    const uint32_t *workspaces;
+    const uint32_t *owners;
+    const uint8_t *claimed;
+    size_t workspace_count;
+    const uint32_t *windows;
+    const uint8_t *exists;
+    size_t window_count;
+} CmuxWindowCloseSettle;
+/* the relation a create into a window starts (no handle): CMUX_WINDOW_CLOSE_RELATION_NONE unless the create opens
+ * the New Tab page in a run that is the person's action and may change the view; then TASK when the placement
+ * setting puts the row after the current one, else QUICK. Each fact: nonzero is true. */
+uint8_t cmux_window_close_selection_relation(uint8_t opens_new_tab_page, uint8_t persons_action, uint8_t may_change_view,
+                                             uint8_t after_current);
+CmuxWindowCloseSelection *cmux_window_close_selection_new(void);
+void cmux_window_close_selection_free(CmuxWindowCloseSelection *handle);
+/* nonzero while no opener relation is held (also for a null handle): every pick is by position */
+uint8_t cmux_window_close_selection_is_empty(CmuxWindowCloseSelection *handle);
+/* nonzero while the handle holds any workspace or window id (a create it waits for, a relation, a repair that
+ * runs). While zero: cmux_window_close_selection_shown, _left, _renamed and _settle change nothing and may be left
+ * out, and the caller may forget its numbering. Read it after a call, never inside a repair. */
+uint8_t cmux_window_close_selection_holds_ids(CmuxWindowCloseSelection *handle);
+/* a create of `workspace` into `window` starts `relation` (the result of cmux_window_close_selection_relation; NONE
+ * changes nothing). Call it before the window can show the workspace: it gets its opener when the window shows it. */
+void cmux_window_close_selection_expect(CmuxWindowCloseSelection *handle, uint32_t workspace, uint32_t window, uint8_t relation);
+/* `window` now shows `new_workspace`; it showed `old` (CMUX_FOCUS_NONE: nothing) before. gesture: the code running
+ * at the change is a person's own action (not the CLI, the socket, MCP or a script). Report every selection change
+ * of a window. A change inside a repair is never a gesture, whatever `gesture` says. */
+void cmux_window_close_selection_shown(CmuxWindowCloseSelection *handle, uint32_t new_workspace, uint32_t old, uint32_t window,
+                                       uint8_t gesture);
+/* `workspace` closed or left its window; after the pick for the close */
+void cmux_window_close_selection_left(CmuxWindowCloseSelection *handle, uint32_t workspace);
+/* window `old_window` took the identity `new_window`: its creates and relations follow it */
+void cmux_window_close_selection_renamed(CmuxWindowCloseSelection *handle, uint32_t old_window, uint32_t new_window);
+/* the selection that needs no pick (no handle): the first of `preferred` that is a member, else `current` when it
+ * is a member, else CMUX_FOCUS_NONE: then build the row orders and call cmux_window_close_selection_pick */
+uint32_t cmux_window_close_selection_kept(uint32_t current, const uint32_t *members, size_t member_count,
+                                          const uint32_t *preferred, size_t preferred_count);
+/* the workspace the window shows after close->shown left it: a workspace it opened, one its opener opened, its
+ * opener (also one that is a member and that no order lists), else the next row below as drawn, the row above only
+ * for the last row; `previous` is read as the last order. A close of several workspaces in one gesture (a
+ * multi-selection, Close Others, a group close) is this same call: `members` holds the survivors, so an opener that
+ * closes with it is no candidate. There is no batch flag. A `shown` that is a member stays; CMUX_FOCUS_NONE when
+ * no member is left. Call it before cmux_window_close_selection_left for the closed workspaces. */
+uint32_t cmux_window_close_selection_pick(CmuxWindowCloseSelection *handle, const CmuxWindowClosePick *close);
+/* a selection repair starts: call it when repair->pick differs from repair->shown, select the pick (the window
+ * reports it through cmux_window_close_selection_shown), then call cmux_window_close_selection_repair_end. The
+ * selection is the close's, not a person's, unless `gesture` is set and `pick` is one of `preferred`. With
+ * `pressed` set, a `shown` that is not in `members` (the press hid its row) keeps a QUICK relation through this
+ * repair: the committed close (cmux_window_close_selection_left, or the settle) ends it, and so does the window's
+ * next selection of any workspace but `shown`; a cancelled close shows the row again with its opener. Without
+ * `pressed`, a QUICK relation ends when the selection leaves its workspace. Repairs may nest. A null `repair` or a
+ * null array still starts a repair (with no member and no preferred workspace), so each begin has its end. */
+void cmux_window_close_selection_repair_begin(CmuxWindowCloseSelection *handle, const CmuxWindowCloseRepair *repair);
+void cmux_window_close_selection_repair_end(CmuxWindowCloseSelection *handle);
+/* after the repair of `window`: the facts Rust needs to end the creates and relations of workspaces that closed,
+ * moved, or whose window is gone. Writes up to `capacity` workspace ids to `workspaces` and up to `capacity` window
+ * ids to `windows`, the number of window ids to *window_count, and returns the number of workspace ids. Both zero
+ * (always, while nothing is held: O(1), no allocation, no walk of members): the settle is done, make no second
+ * call. A number above `capacity`: call again with larger arrays. Else answer with cmux_window_close_selection_settle. */
+size_t cmux_window_close_selection_settle_questions(CmuxWindowCloseSelection *handle, uint32_t window, uint32_t *workspaces,
+                                                    uint32_t *windows, size_t capacity, size_t *window_count);
+/* ends what the answers say is gone: a workspace of `window` that no window lists (and that is no waiting create)
+ * or that another window lists, and every workspace of a window that is not registered */
+void cmux_window_close_selection_settle(CmuxWindowCloseSelection *handle, const CmuxWindowCloseSettle *answers);
 
 /*
  * Agent cursor visibility (cmux-focus-core agent_cursor_visibility), typed:
@@ -515,7 +889,7 @@ typedef struct CmuxScrollSync {
     uint8_t source;
     uint8_t animated;
     uint8_t reveals;
-    uint8_t reserved[5];
+    uint8_t reserved[5]; /* [0]: keeps_view, a key resize press's trade: keep the anchor, reveal nothing */
 } CmuxScrollSync;
 
 typedef struct CmuxScrollEffects {
@@ -685,7 +1059,8 @@ typedef struct CmuxSidebarFaceRow {
     uint8_t notice;
     uint8_t progress;
     uint8_t progress_error;
-    uint8_t reserved[2];
+    uint8_t agent_in_terminal; /* 1: the agent tab's agent runs in a terminal, not a chat */
+    uint8_t reserved[1];
     uint32_t listed_start;     /* index into reply->listed: one per tab of the workspace */
     uint32_t kept_entry_start; /* index into reply->kept_entries: the status block's entries */
     uint32_t kept_entry_count;
@@ -698,6 +1073,8 @@ typedef struct CmuxSidebarFaceRow {
     CmuxSidebarFaceRange status_line;
     uint64_t last_activity_ms;
     double progress_value;
+    uint32_t front_chat;       /* the chat Copy Agent Identifier copies: the front tab's, else the first chat */
+    uint32_t reserved2;
 } CmuxSidebarFaceRow;
 
 typedef struct CmuxSidebarFaceListedTab {
@@ -736,5 +1113,279 @@ const CmuxSidebarFaceReply *cmux_sidebar_face_rows(CmuxSidebarFace *faces, const
 /* The daemon's next default workspace name: names[0 ..< existing_count] are the
  * machine's listed names (its home left out), the rest the reserved ones. */
 const CmuxSidebarFaceText *cmux_sidebar_face_default_name(CmuxSidebarFace *faces, const CmuxSidebarFaceRange *names, uint32_t count, uint32_t existing_count, const uint8_t *strings, size_t strings_len);
+
+/*
+ * The keyboard resize rules (cmux-layout-reducer shown_resize): which split
+ * ratios, column widths and dock widths show as different layouts, the width
+ * trade of a key press between two strip columns, and the row heights of a key
+ * press on a row edge. One call per key press, no handle, no JSON, no
+ * allocation. Each returns 1 and writes its answer, 0 when there is none (the
+ * press moves nothing), or CMUX_LAYOUT_REDUCER_ERR_NULL / ERR_PANIC with
+ * nothing written. Flags are 0 or 1.
+ */
+typedef struct CmuxShownResizeBounds {
+    double lower;
+    double upper;
+} CmuxShownResizeBounds;
+
+typedef struct CmuxShownResizeDock {
+    double width;
+    uint8_t is_target;
+    uint8_t is_band;
+    uint8_t is_docked;
+    uint8_t reserved[5];
+} CmuxShownResizeDock;
+
+typedef struct CmuxShownResizeTrade {
+    double strip_width;
+    double gap;
+    double scale;
+    double delta;
+    double left_min_x;
+    double left_max_x;
+    double left_width;
+    double right_min_x;
+    double right_max_x;
+    double right_width;
+    double left_minimum_width;
+    double right_minimum_width;
+    double left_fraction;
+    double right_fraction;
+    double strip_offset;
+    double uncovered_min_x;
+    double uncovered_max_x;
+    double strip_min_x;
+    uint8_t is_columns;
+    uint8_t has_strip_offset;
+    uint8_t reserved[6];
+} CmuxShownResizeTrade;
+
+typedef struct CmuxShownResizeTradeAnswer {
+    double move_points;
+    double first_left;
+    double first_right;
+    double second_left;
+    double second_right;
+} CmuxShownResizeTradeAnswer;
+
+typedef struct CmuxShownResizeRows {
+    const int64_t *heights;
+    const double *minimum_heights;
+    size_t count;
+    size_t pane_row;
+    double column_height;
+    double gap;
+    double scale;
+    double delta;
+    uint8_t rows_enabled;
+    uint8_t reserved[7];
+} CmuxShownResizeRows;
+
+/* container and divider: the split's and the divider's extents along its axis */
+int32_t cmux_shown_resize_ratio(double container, double divider, double minimum_a, double minimum_b,
+                                CmuxShownResizeBounds *out);
+int32_t cmux_shown_resize_column_width(uint8_t is_columns, uint8_t is_docked, double strip_width,
+                                       double minimum_width, double gap, CmuxShownResizeBounds *out);
+/* docks: every placed dock in the screen's order, one marked is_target */
+int32_t cmux_shown_resize_dock_width(const CmuxShownResizeDock *docks, size_t count, double viewport_width,
+                                     double gap, double minimum_width, CmuxShownResizeBounds *out);
+/* the move and the two width pairs to try, first to second; the caller keeps the first that places right */
+int32_t cmux_shown_resize_trade(const CmuxShownResizeTrade *input, CmuxShownResizeTradeAnswer *out);
+/* writes every row's height (out_count == input->count) */
+int32_t cmux_shown_resize_row_heights(const CmuxShownResizeRows *input, int64_t *out, size_t out_count);
+
+/* Per-project caps and the "Needs you" section (cmux_layout_reducer::sidebar_caps, Leo 2026-11-10).
+ * flags: PINNED 1, WAITING 2 (yellow), UNREAD 4 (blue), RUNNING 8, KEEP 16 (selected, renamed, dragged).
+ * A project passes its member count and only its active members, ascending by index. */
+enum {
+    CMUX_SIDEBAR_ACTIVE_PINNED = 1,
+    CMUX_SIDEBAR_ACTIVE_WAITING = 2,
+    CMUX_SIDEBAR_ACTIVE_UNREAD = 4,
+    CMUX_SIDEBAR_ACTIVE_RUNNING = 8,
+    CMUX_SIDEBAR_ACTIVE_KEEP = 16,
+    CMUX_SIDEBAR_TAIL_NONE = 0,
+    CMUX_SIDEBAR_TAIL_SHOW_MORE = 1,
+    CMUX_SIDEBAR_TAIL_SHOW_LESS = 2,
+};
+
+typedef struct CmuxSidebarActive {
+    uint32_t index;
+    uint8_t flags;
+    uint8_t reserved[3];
+} CmuxSidebarActive;
+
+typedef struct CmuxSidebarCaps {
+    uint32_t cap; /* 0: All */
+    uint32_t revealed;
+    uint8_t floats;
+    uint8_t include_working;
+    uint8_t reserved[2];
+} CmuxSidebarCaps;
+
+typedef struct CmuxSidebarProjectTail {
+    uint8_t kind;
+    uint8_t reserved[3];
+    uint32_t hidden;
+    uint32_t next;
+    uint32_t floated;
+    uint32_t rows; /* written, or needed on ERR_BUFFER */
+    uint32_t revealed_after_press;
+} CmuxSidebarProjectTail;
+
+int32_t cmux_sidebar_project_rows(uint32_t count, const CmuxSidebarActive *active, size_t active_len,
+                                  const CmuxSidebarCaps *caps, uint32_t *out, size_t out_capacity,
+                                  CmuxSidebarProjectTail *tail);
+/* rows: the sidebar's active rows in drawn order; limit 0 is three */
+int32_t cmux_sidebar_needs_you(const CmuxSidebarActive *rows, size_t rows_len, uint8_t include_working, uint32_t limit,
+                               uint32_t *out, size_t out_capacity, size_t *out_len, uint32_t *more);
+
+/* The app's calls into its own Keychain items, each bounded by Rust's deadline (cmux-cloud-config
+ * keychain::DEADLINE). request is JSON {service, account}: the generic password the call reads or writes.
+ * work(context) runs on a thread of Rust's and makes the Security call, keeping its result in context;
+ * done(context, answered, refusal, refusal_len) runs once, on another thread: answered 1 when work returned
+ * within the deadline, else 0 with refusal (refusal_len bytes of JSON {code, message, retryable, details},
+ * naming the item; valid during the call only). release(context) runs once both returned; a call that never
+ * returns never reaches it. Returns CMUX_LAYOUT_REDUCER_OK at once, never waiting on the call; any other code
+ * means no callback ran and the caller still owns context. context and the callbacks must be usable from any
+ * thread. */
+typedef void (*CmuxKeychainWork)(void *context);
+typedef void (*CmuxKeychainDone)(void *context, uint8_t answered, const uint8_t *refusal, size_t refusal_len);
+typedef void (*CmuxKeychainRelease)(void *context);
+int32_t cmux_keychain_bounded(const uint8_t *request, size_t request_len, void *context, CmuxKeychainWork work,
+                              CmuxKeychainDone done, CmuxKeychainRelease release);
+
+/* Pane drop zones (cmux-layout-reducer pane_drop_zones): where a dragged tab drops on a screen and what its
+ * preview fills. cmux_pane_drop_screen_new takes JSON {width, height, panes: [{rect: {x, y, width, height},
+ * fixed, header, footer}], gaps: [rect], docks: [{edge, frame, cover}], uncovered, stripMinX, style:
+ * {edgeFraction, edgeMinimum, edgeMaximum, hysteresis, dockBand, dockTopBand, panePadding, stripGap}}
+ * (flipped coordinates; panes in tie-break order) and returns null when it does not parse; free it with
+ * cmux_pane_drop_screen_free. Each move then crosses numbers only. A target's kind is a
+ * CMUX_PANE_DROP_KIND_*: a pane (index in panes, zone a CMUX_PANE_DROP_ZONE_*), a new column (index in
+ * gaps) or a new dock (zone a CMUX_TAB_DROP_EDGE_*); a previous pane of another screen is sent with an index
+ * past the panes. previous is nullable. Each query returns 1 and writes out, 0 for no answer, or
+ * CMUX_LAYOUT_REDUCER_ERR_NULL / ERR_PANIC with nothing written. */
+enum {
+    CMUX_PANE_DROP_KIND_NONE = 0,
+    CMUX_PANE_DROP_KIND_PANE = 1,
+    CMUX_PANE_DROP_KIND_COLUMN = 2,
+    CMUX_PANE_DROP_KIND_DOCK = 3,
+};
+
+typedef struct CmuxPaneDropTarget {
+    uint32_t index;
+    uint8_t kind;
+    uint8_t zone;
+    uint8_t reserved[2];
+} CmuxPaneDropTarget;
+
+typedef struct CmuxPaneDropRect {
+    double x;
+    double y;
+    double width;
+    double height;
+} CmuxPaneDropRect;
+
+/* body (a pane's, below its tab bar) counts only when has_body is 1 */
+typedef struct CmuxPaneDropRects {
+    CmuxPaneDropRect highlight;
+    CmuxPaneDropRect region;
+    CmuxPaneDropRect body;
+    uint8_t has_body;
+    uint8_t reserved[7];
+} CmuxPaneDropRects;
+
+typedef struct CmuxPaneDropScreen CmuxPaneDropScreen;
+
+CmuxPaneDropScreen *cmux_pane_drop_screen_new(const uint8_t *request, size_t request_len);
+void cmux_pane_drop_screen_free(CmuxPaneDropScreen *screen);
+/* view point (x, y) with the strip scrolled to offset */
+int32_t cmux_pane_drop_target(const CmuxPaneDropScreen *screen, double x, double y, double offset,
+                              const CmuxPaneDropTarget *previous, CmuxPaneDropTarget *out);
+/* content point (x, y): strip coordinates, no dock covers */
+int32_t cmux_pane_drop_target_in_content(const CmuxPaneDropScreen *screen, double x, double y,
+                                         const CmuxPaneDropTarget *previous, CmuxPaneDropTarget *out);
+/* the edge band opening a new dock, below a top_inset tab bar and above a bottom_inset one */
+int32_t cmux_pane_drop_dock(const CmuxPaneDropScreen *screen, double x, double y, double top_inset,
+                            double bottom_inset, const CmuxPaneDropTarget *previous, CmuxPaneDropTarget *out);
+/* the preview's rects in view space with the strip at offset */
+int32_t cmux_pane_drop_rects(const CmuxPaneDropScreen *screen, const CmuxPaneDropTarget *target, double offset,
+                             CmuxPaneDropRects *out);
+/* the zone of pane cell rect under (x, y) by the screen's style, below a header tab bar and above a footer one;
+ * previous is a CMUX_PANE_DROP_ZONE_* or any other value for none; out gets a CMUX_PANE_DROP_ZONE_* */
+int32_t cmux_pane_drop_zone(const CmuxPaneDropScreen *screen, double x, double y, CmuxPaneDropRect rect, double header,
+                            double footer, uint8_t previous, uint8_t *out);
+/* classic cmux's pane drop overlay inside body, inset padding */
+int32_t cmux_pane_drop_classic_highlight(CmuxPaneDropRect body, uint8_t zone, double padding,
+                                         CmuxPaneDropRect *out);
+
+/* Tab drag ghost (cmux NEXT TabDragGhostMotion, TabDragGhostLayout,
+ * TabDragWindowPick, TabDragLifecycle).  The app holds a
+ * CmuxTabDragGhostMotion by value; the mutating calls take it by pointer
+ * (null is a no-op).  Sizes travel as CmuxTabDragPoint (x width, y height). */
+typedef struct { double x, y, width, height; } CmuxTabDragRect;
+typedef struct { double x, y; } CmuxTabDragPoint;
+typedef struct { double value, velocity, target; } CmuxTabDragSpring;
+typedef struct { double response, damping_fraction; } CmuxTabDragSpringParameters;
+typedef struct {
+    CmuxTabDragRect target_rect;
+    CmuxTabDragSpring dx, dy, dw, dh, cardness, opacity, scale;
+    double requested_cardness;
+    CmuxTabDragSpringParameters rect_spring, morph_spring;
+    uint8_t reduce_motion;
+    uint8_t has_preview;
+} CmuxTabDragGhostMotion;
+typedef struct {
+    CmuxTabDragRect rect;
+    double cardness, opacity, scale;
+    uint8_t settled;
+} CmuxTabDragGhostPresented;
+typedef struct {
+    CmuxTabDragRect tab, card;
+    double cardness, scale;
+    CmuxTabDragPoint pivot;
+} CmuxTabDragGhostLayout;
+typedef struct {
+    CmuxTabDragRect frame;
+    uint8_t is_content;
+    uint8_t is_visible;
+} CmuxTabDragWindowCandidate;
+typedef struct {
+    uint8_t phase, begins_commit, restore, release;
+} CmuxTabDragLifecycleStep;
+enum {
+    CMUX_TAB_DRAG_PHASE_DRAGGING = 0,
+    CMUX_TAB_DRAG_PHASE_COMMITTING = 1,
+    CMUX_TAB_DRAG_PHASE_SETTLED = 2,
+    CMUX_TAB_DRAG_PHASE_RESTORED = 3,
+    CMUX_TAB_DRAG_LIFECYCLE_CANCEL = 0,
+    CMUX_TAB_DRAG_LIFECYCLE_BEGIN_COMMIT = 1,
+    CMUX_TAB_DRAG_LIFECYCLE_SETTLE = 2,
+};
+CmuxTabDragGhostMotion cmux_tab_drag_ghost_motion_new(
+    CmuxTabDragRect rect, double cardness, uint8_t reduce_motion,
+    CmuxTabDragSpringParameters rect_spring, CmuxTabDragSpringParameters morph_spring);
+void cmux_tab_drag_ghost_motion_set_target(
+    CmuxTabDragGhostMotion *state, CmuxTabDragRect rect, double cardness,
+    double opacity, double scale, uint8_t jump, CmuxTabDragPoint velocity);
+void cmux_tab_drag_ghost_motion_set_has_preview(CmuxTabDragGhostMotion *state,
+                                                uint8_t has_preview);
+uint8_t cmux_tab_drag_ghost_motion_step(CmuxTabDragGhostMotion *state, double dt);
+void cmux_tab_drag_ghost_motion_snap(CmuxTabDragGhostMotion *state);
+CmuxTabDragGhostPresented cmux_tab_drag_ghost_motion_presented(CmuxTabDragGhostMotion state);
+CmuxTabDragGhostLayout cmux_tab_drag_ghost_layout(
+    CmuxTabDragGhostMotion state, CmuxTabDragPoint card_size, double inset,
+    CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
+CmuxTabDragPoint cmux_tab_drag_ghost_grab_point(
+    CmuxTabDragRect tab, CmuxTabDragPoint grab_offset, CmuxTabDragPoint tab_size);
+CmuxTabDragPoint cmux_tab_drag_ghost_on_screen_point(CmuxTabDragGhostLayout layout,
+                                                     CmuxTabDragPoint point);
+CmuxTabDragRect cmux_tab_drag_ghost_on_screen_rect(CmuxTabDragGhostLayout layout,
+                                                   CmuxTabDragRect rect);
+/* candidates front to back; -1 when none holds the point */
+int64_t cmux_tab_drag_window_pick(CmuxTabDragPoint point,
+                                  const CmuxTabDragWindowCandidate *candidates,
+                                  size_t count);
+CmuxTabDragLifecycleStep cmux_tab_drag_lifecycle_step(uint8_t phase, uint8_t event,
+                                                      uint8_t current, uint8_t ok);
 
 #endif
