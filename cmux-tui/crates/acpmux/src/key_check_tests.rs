@@ -128,3 +128,67 @@ async fn key_check_never_blocks_saving_when_the_provider_is_away() {
     // An unknown provider with no base: nothing to ask, save.
     assert!(matches!(check("someone", "whatever-key", None, t).await, Verdict::Unreachable(_)));
 }
+
+/// cmux#57418: a Claude setup token is an OAuth bearer; asked as an `x-api-key` Anthropic refuses
+/// even a good one. It goes as `Authorization: Bearer` with the OAuth beta header.
+#[tokio::test(flavor = "multi_thread")]
+async fn key_check_asks_anthropic_about_a_setup_token_as_a_bearer() {
+    let t = Duration::from_secs(5);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let base = fake("401 Unauthorized", seen.clone());
+    assert_eq!(check("anthropic", "sk-ant-oat01-GOODKEY1", Some(&base), t).await, Verdict::Ok);
+    assert_eq!(
+        check("anthropic", "sk-ant-oat01-REVOKED1", Some(&base), t).await,
+        Verdict::BadKey(401)
+    );
+    let lines = seen.lock().unwrap().clone();
+    assert!(lines.contains(&"authorization".to_owned()), "{lines:?}");
+    assert!(!lines.contains(&"x-api-key".to_owned()), "{lines:?}");
+}
+
+/// Run 46450242852: the model stub's made-up Claude login is saved without asking Anthropic (which
+/// refuses it), and the key's shape is still checked first.
+#[tokio::test(flavor = "multi_thread")]
+async fn key_check_saves_the_model_stubs_made_up_claude_login_unasked() {
+    let t = Duration::from_secs(5);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let base = fake("401 Unauthorized", seen.clone());
+    let stub = format!("{MODEL_STUB_CLAUDE_TOKEN_PREFIX}0123456789abcdef");
+    let v = check("anthropic", &stub, Some(&base), t).await;
+    assert!(
+        matches!(&v, Verdict::Unreachable(why) if !why.contains("0123456789")) && !v.rejects(),
+        "{v:?}"
+    );
+    assert!(seen.lock().unwrap().is_empty(), "Anthropic was asked about the stub login");
+    // Any other setup token is still asked.
+    assert_eq!(
+        check("anthropic", "sk-ant-oat01-REVOKED1", Some(&base), t).await,
+        Verdict::BadKey(401)
+    );
+    // Only Anthropic's check knows the stub login.
+    assert_eq!(
+        check("openai", "sk-ant-oat01-proofstub", Some(&base), t).await,
+        Verdict::BadKey(401)
+    );
+}
+
+#[test]
+fn key_check_ci_base_is_loopback_only() {
+    assert_eq!(
+        loopback_base(Some("http://127.0.0.1:43123/")).as_deref(),
+        Some("http://127.0.0.1:43123")
+    );
+    assert_eq!(loopback_base(Some(" http://localhost:8 ")).as_deref(), Some("http://localhost:8"));
+    for off in [
+        None,
+        Some(""),
+        Some("http://127.0.0.1:"),
+        Some("http://127.0.0.1:80/v1"),
+        Some("http://127.0.0.1:80@evil.example"),
+        Some("https://api.anthropic.com"),
+        Some("http://127.0.0.1.evil.example:80"),
+        Some("http://localhost:123456"),
+    ] {
+        assert_eq!(loopback_base(off), None, "{off:?}");
+    }
+}

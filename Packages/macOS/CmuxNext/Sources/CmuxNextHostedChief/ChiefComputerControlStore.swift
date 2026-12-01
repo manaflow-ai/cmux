@@ -33,7 +33,7 @@ public final class ChiefComputerControlStore {
     }
 
     /// A run the store refuses, with the words the caller hears.
-    public enum Refusal: Error, Equatable {
+    public enum Refusal: String, Error, Equatable {
         /// No machine, an id no Cloud machine has, or (for an ask) one this app does not list.
         case noMachine
         /// An action other than the four.
@@ -52,7 +52,7 @@ public final class ChiefComputerControlStore {
         public var message: String {
             switch self {
             case .noMachine: String(localized: "cloud.computerControl.noMachine", defaultValue: "Name the Cloud machine whose computer it is (machine).", table: "HostedChief", bundle: .localizedModule)
-            case .badAction: String(localized: "cloud.computerControl.badAction", defaultValue: "Say what to do: status, take_over, hand_back or request_human.", table: "HostedChief", bundle: .localizedModule)
+            case .badAction: String(localized: "cloud.computerControl.badAction", defaultValue: "Unknown action. Try status.", table: "HostedChief", bundle: .localizedModule)
             case .notHere: String(localized: "cloud.computerControl.notHere", defaultValue: "Who drives a Chief's computer changes only on this Mac.", table: "HostedChief", bundle: .localizedModule)
             case .userOriginRequired: "computer.user_origin_required: " + String(localized: "cloud.computerControl.userOriginRequired", defaultValue: "Only the person can take over this computer or give it back once they took it.", table: "HostedChief", bundle: .localizedModule)
             case .humanHasControl: "computer.human_has_control: " + String(localized: "cloud.computerControl.humanHasControl", defaultValue: "The person is using this machine's computer. Wait until they give it back.", table: "HostedChief", bundle: .localizedModule)
@@ -66,13 +66,16 @@ public final class ChiefComputerControlStore {
          reason ?? String(localized: "cloud.computerControl.askBody", defaultValue: "Take over its computer to continue.", table: "HostedChief", bundle: .localizedModule))
     }
 
-    private struct Lease {
-        var state: HomeChiefComputerControlState
+    /// One lease as Rust's `chief_settings.computerLease*` reads and answers it.
+    nonisolated struct Lease: Codable, Equatable {
+        var state: Wire
         /// The person holds it because the Chief asked (``Action/requestHuman``), and has not taken
         /// it over themselves since.
         var askedByChief = false
         /// The person's last take-over or input, in ms since 1970; 0 while they did neither.
         var lastHumanMs: Int64 = 0
+
+        @MainActor init(state: HomeChiefComputerControlState) { self.state = Wire(state) }
     }
 
     /// A person's hold on a machine with no take-over or input for this long returns to the Chief,
@@ -111,39 +114,50 @@ public final class ChiefComputerControlStore {
 
     /// The machine id as the store keys it (the Cloud id as the machine list has it, trimmed), or nil
     /// for one no machine has (empty, too long, or with characters no Cloud machine id uses).
+    /// Rust's `chief_settings.computerMachineKey`.
     public nonisolated static func machineKey(_ raw: String) -> String? {
-        let id = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !id.isEmpty, id.count <= 128,
-              id.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || $0 == "-" || $0 == "_" }) else { return nil }
-        return id
+        let reply: MachineReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineKey", RawRequest(raw: raw))
+        return reply?.machine
     }
 
     /// A reason as the lease keeps it: trimmed, at most 200 characters, nil when empty.
+    /// Rust's `chief_settings.computerTrimmedReason`.
     public nonisolated static func trimmedReason(_ raw: String?) -> String? {
-        guard let text = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return String(text.prefix(200))
+        let reply: ReasonReply? = try? ChiefHomeRules.rule("chief_settings.computerTrimmedReason", RawRequest(raw: raw))
+        return reply?.reason
     }
 
     // MARK: Reads
 
     /// The lease of `key`; nil while a sandbox's is not known yet. A machine nobody changed reads `chief`.
     public func state(_ key: Key) -> HomeChiefComputerControlState? {
-        if let lease = current(key) { return lease.state }
+        if let lease = current(key) { return lease.state.value }
         if case .machine = key { return .chief }
         return nil
     }
 
     /// The lease of `key` now. The read that finds a machine's hold past its end gives it back: from
     /// that end, as the Worker dates it, and an ask's notice goes away (``onAskEnded``).
+    /// Rust's `chief_settings.computerLeaseCurrent` decides.
     private func current(_ key: Key) -> Lease? {
-        guard let lease = leases[key], case .machine(let machine) = key, lease.state.holder == .human else { return leases[key] }
-        let end = max(lease.state.sinceMs, lease.lastHumanMs) + Self.leaseIdleMs
-        guard now() >= end else { return lease }
-        let back = Lease(state: HomeChiefComputerControlState(holder: .chief, sinceMs: end))
-        leases[key] = back
-        if lease.askedByChief { onAskEnded?(machine) }
-        notify(key)
-        return back
+        guard let lease = leases[key], case .machine = key else { return leases[key] }
+        let reply: CurrentReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseCurrent",
+                                                       LeaseRequest(lease: lease, machine: true, nowMs: now()))
+        guard let reply, let next = reply.lease else { return lease }
+        leases[key] = next
+        runEffects(reply.effects, key, next)
+        return next
+    }
+
+    /// Runs Rust's effects for `key`, whose lease is `lease` now, in order.
+    private func runEffects(_ effects: [Effect], _ key: Key, _ lease: Lease) {
+        for effect in effects {
+            switch effect {
+            case .askEnded: if case .machine(let machine) = key { onAskEnded?(machine) }
+            case .humanRequested: if case .machine(let machine) = key { onHumanRequested?(machine, lease.state.value) }
+            case .notify: notify(key)
+            }
+        }
     }
 
     /// Whether the account may have a computer for Chief `agent`; nil until the route said.
@@ -164,8 +178,10 @@ public final class ChiefComputerControlStore {
     /// computer, as the Worker refuses a Cloud Chief's exec on its own sandbox then. The person's own
     /// gesture, and any run on a machine the Chief holds, pass.
     public func checkNotHeld(machine raw: String, byPerson: Bool) throws(Refusal) {
-        guard !byPerson, let machine = Self.machineKey(raw), state(.machine(machine))?.holder == .human else { return }
-        throw .humanHasControl
+        guard !byPerson, let machine = Self.machineKey(raw) else { return }
+        let reply: RefusalReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseNotHeld",
+                                                       HeldRequest(byPerson: byPerson, state: state(.machine(machine)).map(Wire.init)))
+        if let refusal = reply?.refusal.flatMap(Refusal.init(rawValue:)) { throw refusal }
     }
 
     /// An automated run just acted on machine `raw` (the Chief's `cloud_computer` runs through exec).
@@ -180,19 +196,23 @@ public final class ChiefComputerControlStore {
     /// Whether an automated run acted on machine `raw` within ``useWindowMs``.
     public func isInUse(machine raw: String) -> Bool {
         guard let machine = Self.machineKey(raw), let last = automatedUseMs[machine] else { return false }
-        return now() - last < Self.useWindowMs
+        let reply: InUseReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseInUse", InUseRequest(lastAutomatedMs: last, nowMs: now()))
+        return reply?.inUse ?? false
     }
 
     /// The person's input on machine `raw`'s desktop while they hold it: it stays theirs for
     /// ``leaseIdleMs`` more. The viewer's address carries the id in lower case, so the case is not
     /// compared. Runs per input event: only held machines compare.
     public func noteInput(machine raw: String) {
-        let id = raw.lowercased()
-        let held = leases.first { key, lease in
-            guard case .machine(let machine) = key, lease.state.holder == .human else { return false }
-            return machine.lowercased() == id
-        }?.key
-        guard let held, current(held)?.state.holder == .human else { return }
+        let ids = leases.compactMap { key, lease -> String? in
+            guard case .machine(let machine) = key, lease.state.value.holder == .human else { return nil }
+            return machine
+        }
+        guard !ids.isEmpty else { return }
+        let reply: MachineReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseInput", InputRequest(raw: raw, held: ids))
+        guard let machine = reply?.machine else { return }
+        let held = Key.machine(machine)
+        guard current(held)?.state.value.holder == .human else { return }
         leases[held]?.lastHumanMs = now()
     }
 
@@ -201,10 +221,12 @@ public final class ChiefComputerControlStore {
     /// `knows`: whether this app lists the machine; an ask about one it does not posts nothing.
     public func run(machine raw: String?, action rawAction: String?, reason: String?, fromAnotherClient: Bool,
                     byPerson: Bool, knows: (String) -> Bool) throws(Refusal) -> (machine: String, state: HomeChiefComputerControlState) {
-        guard let machine = raw.flatMap(Self.machineKey) else { throw .noMachine }
-        guard let action = rawAction.flatMap(Action.init(rawValue:)) else { throw .badAction }
-        if action != .status, fromAnotherClient { throw .notHere }
-        if action == .requestHuman, !knows(machine) { throw .noMachine }
+        let known = raw.flatMap(Self.machineKey).map(knows) ?? false
+        let reply: RunReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseRun",
+                                                   RunRequest(machine: raw, action: rawAction, fromAnotherClient: fromAnotherClient, knows: known))
+        if let refusal = reply?.refusal.flatMap(Refusal.init(rawValue:)) { throw refusal }
+        guard let machine = reply?.machine else { throw .noMachine }
+        guard let action = reply?.action.flatMap(Action.init(rawValue:)) else { throw .badAction }
         return (machine, try perform(action, machine: machine, reason: reason, byPerson: byPerson))
     }
 
@@ -213,37 +235,16 @@ public final class ChiefComputerControlStore {
     @discardableResult
     public func perform(_ action: Action, machine: String, reason: String? = nil, byPerson: Bool) throws(Refusal) -> HomeChiefComputerControlState {
         let key = Key.machine(machine)
-        let before = current(key) ?? Lease(state: .chief)
-        var lease = before
-        switch action {
-        case .status:
-            return lease.state
-        case .takeOver:
-            guard byPerson else { throw .userOriginRequired }
-            // A take-over while the Chief's ask stands keeps its since_ms: the person already holds it.
-            if lease.state.holder != .human { lease.state = HomeChiefComputerControlState(holder: .human, sinceMs: now()) }
-            lease.askedByChief = false
-            lease.state.reason = nil
-            lease.lastHumanMs = now()
-        case .handBack:
-            guard lease.state.holder == .human else { return lease.state }
-            guard byPerson || lease.askedByChief else { throw .userOriginRequired }
-            lease = Lease(state: HomeChiefComputerControlState(holder: .chief, sinceMs: now()))
-        case .requestHuman:
-            let reason = Self.trimmedReason(reason)
-            if lease.state.holder == .human {
-                // The person drives already: a Chief's later ask only updates the reason of its own ask.
-                guard lease.askedByChief else { return lease.state }
-                lease.state.reason = reason
-            } else {
-                lease = Lease(state: HomeChiefComputerControlState(holder: .human, sinceMs: now(), reason: reason), askedByChief: true)
-            }
+        let request = PerformRequest(lease: leases[key], action: action.rawValue, reason: reason, byPerson: byPerson, nowMs: now())
+        guard let reply: PerformReply = try? ChiefHomeRules.rule("chief_settings.computerLeasePerform", request) else {
+            return state(key) ?? .chief
         }
-        leases[key] = lease
-        if lease.askedByChief, !before.askedByChief { onHumanRequested?(machine, lease.state) }
-        if before.askedByChief, !lease.askedByChief { onAskEnded?(machine) }
-        if lease.state != before.state { notify(key) }
-        return lease.state
+        if let lease = reply.lease {
+            leases[key] = lease
+            runEffects(reply.effects, key, lease)
+        }
+        if let refusal = reply.refusal.flatMap(Refusal.init(rawValue:)) { throw refusal }
+        return reply.state?.value ?? reply.lease?.state.value ?? .chief
     }
 
     // MARK: Sandbox leases (the Worker owns them)
@@ -257,7 +258,9 @@ public final class ChiefComputerControlStore {
         // The Worker's since_ms only grows: an older answer (a status read that left before a
         // take-over's reply came back) never overwrites a newer lease. 0 is a lease the Worker reset
         // (a new sandbox), which always lands.
-        if let known = leases[key]?.state, known == state || (state.sinceMs != 0 && state.sinceMs < known.sinceMs) { return }
+        let reply: LandsReply? = try? ChiefHomeRules.rule("chief_settings.computerLeaseApply",
+                                                     ApplyRequest(known: leases[key]?.state, state: Wire(state)))
+        guard reply?.lands ?? true else { return }
         leases[key] = Lease(state: state)
         notify(key)
     }
@@ -291,3 +294,86 @@ public final class ChiefComputerControlStore {
         for observer in live { observer.onChange() }
     }
 }
+
+// MARK: Rust's `chief_settings.computer*` wire
+
+extension ChiefComputerControlStore {
+    /// `HomeChiefComputerControlState` on the wire.
+    nonisolated struct Wire: Codable, Equatable {
+        var holder: String
+        var sinceMs: Int64
+        var reason: String?
+
+        @MainActor init(_ state: HomeChiefComputerControlState) {
+            holder = state.holder.rawValue
+            sinceMs = state.sinceMs
+            reason = state.reason
+        }
+
+        @MainActor var value: HomeChiefComputerControlState {
+            HomeChiefComputerControlState(holder: HomeChiefComputerHolder(rawValue: holder) ?? .chief, sinceMs: sinceMs, reason: reason)
+        }
+    }
+
+    /// What the store does after a step, in order.
+    nonisolated enum Effect: String, Decodable {
+        case askEnded, humanRequested, notify
+    }
+
+    nonisolated struct RawRequest: Encodable { var raw: String? }
+    nonisolated struct MachineReply: Decodable { var machine: String? }
+    nonisolated struct ReasonReply: Decodable { var reason: String? }
+    nonisolated struct LeaseRequest: Encodable {
+        var lease: Lease?
+        var machine: Bool
+        var nowMs: Int64
+    }
+    nonisolated struct CurrentReply: Decodable {
+        var lease: Lease?
+        var effects: [Effect]
+    }
+    nonisolated struct PerformRequest: Encodable {
+        var lease: Lease?
+        var action: String
+        var reason: String?
+        var byPerson: Bool
+        var nowMs: Int64
+    }
+    nonisolated struct PerformReply: Decodable {
+        var lease: Lease?
+        var state: Wire?
+        var refusal: String?
+        var effects: [Effect]
+    }
+    nonisolated struct RunRequest: Encodable {
+        var machine: String?
+        var action: String?
+        var fromAnotherClient: Bool
+        var knows: Bool
+    }
+    nonisolated struct RunReply: Decodable {
+        var machine: String?
+        var action: String?
+        var refusal: String?
+    }
+    nonisolated struct HeldRequest: Encodable {
+        var byPerson: Bool
+        var state: Wire?
+    }
+    nonisolated struct RefusalReply: Decodable { var refusal: String? }
+    nonisolated struct InUseRequest: Encodable {
+        var lastAutomatedMs: Int64
+        var nowMs: Int64
+    }
+    nonisolated struct InUseReply: Decodable { var inUse: Bool }
+    nonisolated struct InputRequest: Encodable {
+        var raw: String
+        var held: [String]
+    }
+    nonisolated struct ApplyRequest: Encodable {
+        var known: Wire?
+        var state: Wire
+    }
+    nonisolated struct LandsReply: Decodable { var lands: Bool }
+}
+

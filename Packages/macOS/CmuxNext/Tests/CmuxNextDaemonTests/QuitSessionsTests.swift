@@ -11,7 +11,7 @@ import Testing
        .timeLimit(.minutes(2)), .liveDaemon)
 struct QuitSessionsTests {
     @Test func keepLeavesTheDaemonAndTerminalsForTheNextLaunch() async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
         do {
             let (_, _, surface) = try await h.workspaceWithTerminal("keep")
             // The terminal's host. The spare (R81) is not in this set: the
@@ -41,7 +41,7 @@ struct QuitSessionsTests {
     /// reopen with fresh shells); End Everything deletes them.
     @Test(arguments: [false, true])
     func endEndsEveryTerminalAndStopsTheDaemon(deletingWorkspaces: Bool) async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
         defer { try? FileManager.default.removeItem(at: h.root) }
         let hosts: Set<Int32>
         do {
@@ -71,7 +71,7 @@ struct QuitSessionsTests {
         let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: h.session, stateDirectory: h.root.appendingPathComponent("state")),
-            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
+            environment: { TerminalHosts.daemonEnvironment(base: base) })
         _ = try await launcher.ensure()
         let next = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
         _ = try await next.start()
@@ -89,7 +89,7 @@ struct QuitSessionsTests {
     /// run on cmux-lawrence-2 (plans/cmux-next/quit-persistence.md 2) stopped
     /// at Home and quit with every terminal still running.
     @Test func endEverythingWithHomeEndsTheRestAndKeepsHome() async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
         defer { try? FileManager.default.removeItem(at: h.root) }
         guard h.identity.supports(DaemonCapability.workspaceKind.rawValue) else { return await h.stop() }
         let hosts: Set<Int32>
@@ -119,7 +119,7 @@ struct QuitSessionsTests {
         let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: h.session, stateDirectory: h.root.appendingPathComponent("state")),
-            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
+            environment: { TerminalHosts.daemonEnvironment(base: base) })
         _ = try await launcher.ensure()
         let next = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
         _ = try await next.start()
@@ -136,7 +136,7 @@ struct QuitSessionsTests {
     /// directory the store recorded, without changing the layout. A pinned
     /// cmux-tui without the capabilities skips the check.
     @Test func endKeepLayoutRestartsEachTabInTheSameSplit() async throws {
-        let h = try await BranchDaemonHarness.start()
+        let h = try await BranchDaemonHarness.start(daemonEnvironment: TerminalHosts.daemonEnvironment())
         defer { try? FileManager.default.removeItem(at: h.root) }
         guard h.identity.supports(DaemonCapability.endTerminalsKeepLayout.rawValue),
               h.identity.supports(DaemonCapability.tabRestartKeptLayout.rawValue) else { return await h.stop() }
@@ -162,7 +162,7 @@ struct QuitSessionsTests {
         let base = ProcessInfo.processInfo.environment
         let launcher = DaemonLauncher(
             configuration: .init(binary: binary, session: h.session, stateDirectory: h.root.appendingPathComponent("state")),
-            environment: { LoginEnvironment.shared.daemonEnvironment(login: nil, base: base, overrides: [:]) })
+            environment: { TerminalHosts.daemonEnvironment(base: base) })
         _ = try await launcher.ensure()
         let next = DaemonConnection(configuration: BranchDaemonHarness.configuration(), endpointProvider: launcher.endpointProvider)
         _ = try await next.start()
