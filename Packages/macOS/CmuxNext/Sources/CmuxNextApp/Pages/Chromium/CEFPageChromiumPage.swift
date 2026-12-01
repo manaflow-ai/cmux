@@ -39,7 +39,7 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
 
     var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
-        didSet { tab.pageResources = resources.map { resources in { @MainActor url, range in CEFPageResponse(await resources(url, range)) } } }
+        didSet { if let resources { tab.pageResources = { url, range in CEFPageResponse(await resources(url, range)) } } else { tab.pageResources = nil } }
     }
 
     var readyResources: (@MainActor (URL) -> PageChromiumResponse?)? {
