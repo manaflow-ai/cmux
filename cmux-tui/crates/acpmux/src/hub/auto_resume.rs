@@ -858,6 +858,10 @@ impl Hub {
             }
             turn
         };
+        if turn.is_some() {
+            // A move waiting for the turn to end hears it (`transfer_out.rs`).
+            session.turn_ended_wake();
+        }
         let stopped = matches!(pending.as_ref(), Some(Mark::Stopped(t)) if t == turn_id);
         let took = turn.as_ref().is_some_and(|t| t.turn_id == turn_id);
         let carried_to = session

@@ -213,6 +213,11 @@ pub struct Session {
     /// Being moved to another daemon (`transfer_out.rs`): the transfer id. It takes no prompt
     /// and starts nothing queued until the move commits (it closes) or aborts.
     pub(super) moving: StdMutex<Option<String>>,
+    /// `--after-turn` moves waiting here for the running turn to end (`transfer_out.rs`): while
+    /// one waits, no queued prompt starts or steers and a new prompt queues, so a steady stream
+    /// of prompts cannot start turn after turn ahead of it (the ring probe's 180 s stall,
+    /// 2026-11-30). What queued moves with the bundle; a move that gives up lets them run.
+    pub(super) move_waits: std::sync::atomic::AtomicU32,
     /// Fencing epoch for the daemon that owns this session. A move increments it; transfer
     /// requests carry the value so a delayed writer from the previous owner cannot mutate state.
     pub(super) ownership_epoch: AtomicU64,
@@ -895,6 +900,8 @@ impl Session {
         let ended = self.turn.lock().unwrap().take();
         if let Some(t) = ended {
             *self.last_wchan.lock().unwrap_or_else(|e| e.into_inner()) = t.doing.wchan_row();
+            // A move waiting for this turn to end hears it now (`transfer_out.rs`).
+            self.turn_ended_wake();
         }
     }
     /// What it sleeps on, or slept on when its last turn ended (idea 18's `wchan`).
@@ -1154,6 +1161,15 @@ impl Session {
         while done.len() > 64 {
             done.pop_front();
         }
+        self.queue_moved.notify_waiters();
+    }
+    /// An `--after-turn` move waits for this chat's turn to end ([`Session::move_waits`]).
+    pub(super) fn move_waiting(&self) -> bool {
+        self.move_waits.load(Ordering::SeqCst) != 0
+    }
+    /// Ends the running turn's row and wakes what waits on the queue's head: queued prompts and
+    /// an `--after-turn` move waiting for the turn to end.
+    pub(super) fn turn_ended_wake(&self) {
         self.queue_moved.notify_waiters();
     }
     pub fn moving(&self) -> Option<String> {

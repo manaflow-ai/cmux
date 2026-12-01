@@ -512,3 +512,95 @@ async fn a_book_read_ends_with_the_relay() {
     tokio::time::sleep(Duration::from_secs(2)).await;
     assert!(!done.load(Ordering::SeqCst));
 }
+
+/// The hub's book and the posts made through it; posts to `unlisted` machines are refused as a
+/// closed copy is (`404 mesh.unknown_recipient`).
+struct ChainHub {
+    book: crate::mesh::AddressBook,
+    unlisted: Vec<&'static str>,
+    posts: std::sync::Mutex<Vec<crate::mesh::OutMessage>>,
+}
+
+impl MeshHub for ChainHub {
+    fn inbox(&self, _: Duration, _: usize) -> BoxFuture<'_, Result<Vec<InMessage>, HubError>> {
+        Box::pin(std::future::pending())
+    }
+    fn ack<'a>(&'a self, _: &'a str, _: &'a Ack) -> BoxFuture<'a, Result<(), HubError>> {
+        Box::pin(async { Ok(()) })
+    }
+    fn heartbeat<'a>(
+        &'a self,
+        _: &'a Heartbeat,
+    ) -> BoxFuture<'a, Result<crate::mesh::HeartbeatReply, HubError>> {
+        Box::pin(async {
+            Ok(crate::mesh::HeartbeatReply { daemon_id: "inst_a".into(), ttl_seconds: 90 })
+        })
+    }
+    fn sessions(&self) -> BoxFuture<'_, Result<crate::mesh::AddressBook, HubError>> {
+        let book = self.book.clone();
+        Box::pin(async move { Ok(book) })
+    }
+    fn send<'a>(
+        &'a self,
+        message: &'a crate::mesh::OutMessage,
+    ) -> BoxFuture<'a, Result<crate::mesh::Receipt, HubError>> {
+        self.posts.lock().unwrap().push(message.clone());
+        if message.to.host.as_deref().is_some_and(|h| self.unlisted.contains(&h)) {
+            let e = HubError {
+                status: Some(404),
+                code: Some("mesh.unknown_recipient".into()),
+                source: crate::mesh::HubErrorSource::Hub,
+                ..HubError::refused("no such recipient")
+            };
+            return Box::pin(async move { Err(e) });
+        }
+        let receipt: crate::mesh::Receipt = serde_json::from_value(json!({
+            "messageId": "msg_00000000000000000000000000000002", "state": "queued",
+            "createdAt": 1000
+        }))
+        .unwrap();
+        Box::pin(async move { Ok(receipt) })
+    }
+    fn receipt<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<crate::mesh::Receipt, HubError>> {
+        unreachable!()
+    }
+}
+
+/// A chain of moves: this copy's tombstone points at `mid`, which moved the chat on to `far` and
+/// closed its copy. The forward follows the book to `far` instead of refusing at `mid` (acpmux
+/// followed one hop per daemon; the ring probe's sends bounced at lane-4, 2026-11-30 23:41Z).
+#[tokio::test]
+async fn a_forward_follows_a_chain_of_moves_by_the_book() {
+    const CHAT: &str = "00000000-0000-7000-8000-00000000c4a1";
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": CHAT, "name": "chain",
+        "harness": "fake", "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 1
+    }))
+    .unwrap();
+    store.save(&meta).unwrap();
+    let hub = Hub::new(config, store);
+    let session = hub.resolve(CHAT).expect("the moved chat's copy here");
+    let book = crate::mesh::AddressBook {
+        daemons: vec![crate::mesh::BookDaemon { host: "far".into(), ..Default::default() }],
+        sessions: vec![crate::mesh::BookSession {
+            name: "chain".into(),
+            session_id: CHAT.into(),
+            host: "far".into(),
+            ..Default::default()
+        }],
+    };
+    let stub = Arc::new(ChainHub { book, unlisted: vec!["mid"], posts: Default::default() });
+    hub.mesh.set(stub.clone());
+    let mut message = from("sender-host", "sender");
+    message.message_id = "00000000-0000-7000-8000-00000000f0f0".into();
+    let ack = forward_moved(&hub, &session, &message, &format!("mid/{CHAT}"), "moved away")
+        .await
+        .expect("an answer for the hub");
+    assert_eq!(ack.state, AckState::Delivered, "{ack:?}");
+    let hosts: Vec<_> =
+        stub.posts.lock().unwrap().iter().map(|p| p.to.host.clone().unwrap_or_default()).collect();
+    assert_eq!(hosts, ["mid", "far"], "followed the chain to where the chat is now");
+}
