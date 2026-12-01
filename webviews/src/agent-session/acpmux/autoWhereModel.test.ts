@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import {
   PLACE_CHAT_METHOD,
   autoAddingMachineLine,
+  autoParent,
   autoTargets,
   decideAuto,
   keepCloudLanding,
@@ -12,6 +13,7 @@ import {
   takeCloudLanding,
   whenSendRefused,
 } from "./autoWhereModel";
+import { cloudMachinesFromReply } from "./cloudMachines";
 
 // The daemon's replies as server/place.rs answers them (place_chat_tests.rs).
 const OVER_BUDGET_TO_CLOUD = {
@@ -79,6 +81,45 @@ test("Auto asks the daemon with the targets as data, and never fails", async () 
     }, []),
   ).toEqual({ went: "here", code: "no_daemon" });
   expect(await decideAuto(async () => ({ nonsense: true }), [])).toEqual({ went: "here", code: "no_daemon" });
+});
+
+test("from a chat on a Cloud machine, Auto sends the parent and this start's key (RFD 0168 2b)", async () => {
+  const asked: unknown[] = [];
+  const machines = [{ id: "vm_a", fork: true as const }, { id: "vm_b" }];
+  const parent = autoParent("vm_a", machines);
+  expect(parent).toEqual({ machine: "vm_a", fork: true });
+  await decideAuto(
+    async (_method, params) => {
+      asked.push(params);
+      return OVER_BUDGET_TO_CLOUD;
+    },
+    autoTargets({ cloudOffered: true }),
+    { parent: parent!, key: "k1" },
+  );
+  expect(asked).toEqual([
+    {
+      where: "auto",
+      targets: [{ place: "cloud", headroom: "room" }],
+      parent: { machine: "vm_a", fork: true },
+      key: "k1",
+    },
+  ]);
+  // A machine whose record says no fork, or one the list does not hold yet: sent unforkable, the daemon keeps the warm path.
+  expect(autoParent("vm_b", machines)).toEqual({ machine: "vm_b", fork: false });
+  expect(autoParent("vm_c", machines)).toEqual({ machine: "vm_c", fork: false });
+  // Not on a Cloud machine: no parent.
+  expect(autoParent(undefined, machines)).toBeUndefined();
+  // The list row's `fork` (cloudMachine.list), read only when exactly true.
+  const rows = cloudMachinesFromReply({
+    signedIn: true,
+    loaded: true,
+    machines: [
+      { id: "vm_a", name: "a", stage: "ready", fork: true },
+      { id: "vm_b", name: "b", stage: "ready", fork: "yes" },
+    ],
+  });
+  expect(autoParent("vm_a", rows)?.fork).toBe(true);
+  expect(autoParent("vm_b", rows)?.fork).toBe(false);
 });
 
 test("each landing has one plain sentence and the chat's own move back", () => {

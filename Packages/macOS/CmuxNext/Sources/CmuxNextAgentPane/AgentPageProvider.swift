@@ -53,6 +53,8 @@ public nonisolated struct AgentPageOps {
             "chat.missing", "uiPointer.report", "designSelection.released", "acpmux.restart", "sandbox.run", "sandbox.state", "cloud.signIn", "cloud.signInCancel", "cloud.setUp", "cloud.setupState", "cloud.setup.state", "cloud.connect", "cloud.startChat", "cloud.repickChat", "cloud.answerStart", "cloud.handoffTurn",
             // Fork before a risky step (paneSnapshot.ts forkFirst): its own line so the list above merges cleanly.
             "cloud.forkFirst",
+            // AutoCloud's fork for a new chat from a Cloud chat (autoWhereModel.ts decideAuto, RFD 0168 2b).
+            "cloud.forkPlace",
             // The pricing card's Subscribe (cloud.plan.subscribe {plan}: pro or max), which opens that plan's checkout.
             "cloud.plan.subscribe",
             // The composer streams every upload (cloudUploads.ts); without these the page fell back to one frame, which refuses a file over 24 MiB (#28647).

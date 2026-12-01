@@ -17,6 +17,14 @@ public nonisolated struct AgentPaneForkFirst: Equatable, Sendable {
     /// The offer's key (`risky-<permissionId>`): a retry answers the same copy, never a second one.
     public var clientKey: String
 
+    init(sessionId: String, permissionId: String, optionId: String, machine: String, clientKey: String) {
+        self.sessionId = sessionId
+        self.permissionId = permissionId
+        self.optionId = optionId
+        self.machine = machine
+        self.clientKey = clientKey
+    }
+
     public init?(params: [String: Any]?) {
         func id(_ key: String, _ pattern: String) -> String? {
             guard let value = params?[key] as? String,
