@@ -55,6 +55,8 @@ extension PageChromiumPage {
     public var windowClip: CGPath? { nil }
     /// Not hosted: the page draws in Chromium's child window.
     public var drawsInHostLayer: Bool { false }
+    /// No detached state: the page's frames show where its view is.
+    public var drawsInWindow: Bool { true }
     /// No docked DevTools: the page has its whole view.
     public var dockedDevTools: (page: CGRect, devTools: CGRect)? { nil }
     /// No DevTools image.
@@ -106,6 +108,10 @@ public protocol PageChromiumPage: AnyObject {
     /// `CALayerHost` under ``contentView``), so a layer clip over the page cuts them; false while they show in
     /// Chromium's child window, which no layer clip cuts (``PageWebView/drawsInOwnWindow``).
     var drawsInHostLayer: Bool { get }
+    /// Whether Chromium's frames for the page reach the host window where the page's view is now: the page is the
+    /// shown tab of a host view in a window, and that view is attached and inside the window (not detached or parked
+    /// outside it). A frame the page reports while this is false is not on screen. Default: true (no such state).
+    var drawsInWindow: Bool { get }
     /// The page's own area and its docked DevTools' area, in ``contentView``'s coordinates, while
     /// DevTools are docked beside the page (Inspect Element); nil otherwise. A window image paints
     /// the page's image only in the page's area, and the DevTools' own image in theirs.
