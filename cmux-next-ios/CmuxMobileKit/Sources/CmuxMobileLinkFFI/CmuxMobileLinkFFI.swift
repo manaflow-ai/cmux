@@ -2594,6 +2594,14 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
     func nextWakeMs(nowMs: UInt64)  -> UInt64?
     
     /**
+     * Keeps held prompts at `path` (one file per chat) so they survive an app kill, and gives
+     * back the ones a previous run kept there, now queued again in tap order (each one that may
+     * already be on the Mac as a resend: acpmux runs a `promptId` once). `wall_now_ms`: the
+     * wall clock's milliseconds at `now_ms`. Turns on ``set_wait_offline``.
+     */
+    func openStore(path: String, nowMs: UInt64, wallNowMs: UInt64)  -> [ChatRestoredPrompt]
+    
+    /**
      * Prompts not ended yet.
      */
     func pending()  -> UInt32
@@ -2657,6 +2665,20 @@ public protocol ChatPromptOutboxProtocol: AnyObject, Sendable {
      * The link's state at `now_ms`; coming back, queued prompts go at once, in order.
      */
     func setLink(up: Bool, nowMs: UInt64) 
+    
+    /**
+     * What the source writes for `prompt_id` (its own encoding), kept beside it on disk by the
+     * next call that changes what is held: set it just before ``push`` (or the last
+     * ``uploaded``), so each send rewrites the file once. Without a store nothing happens.
+     */
+    func setPayload(promptId: String, payload: String) 
+    
+    /**
+     * "Keep Sends While Offline": unwritten prompts are held while the link is down, however
+     * long, instead of coming back past the hold (which then bounds only a stall on a live
+     * link). Off by default.
+     */
+    func setWaitOffline(on: Bool) 
     
     /**
      * The unwritten prompts' ids, in tap order.
@@ -2928,6 +2950,23 @@ open func nextWakeMs(nowMs: UInt64) -> UInt64?  {
 }
     
     /**
+     * Keeps held prompts at `path` (one file per chat) so they survive an app kill, and gives
+     * back the ones a previous run kept there, now queued again in tap order (each one that may
+     * already be on the Mac as a resend: acpmux runs a `promptId` once). `wall_now_ms`: the
+     * wall clock's milliseconds at `now_ms`. Turns on ``set_wait_offline``.
+     */
+open func openStore(path: String, nowMs: UInt64, wallNowMs: UInt64) -> [ChatRestoredPrompt]  {
+    return try!  FfiConverterSequenceTypeChatRestoredPrompt.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_open_store(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(path),
+        FfiConverterUInt64.lower(nowMs),
+        FfiConverterUInt64.lower(wallNowMs),$0
+    )
+})
+}
+    
+    /**
      * Prompts not ended yet.
      */
 open func pending() -> UInt32  {
@@ -3084,6 +3123,33 @@ open func setLink(up: Bool, nowMs: UInt64)  {try! rustCall() {
             self.uniffiCloneHandle(),
         FfiConverterBool.lower(up),
         FfiConverterUInt64.lower(nowMs),$0
+    )
+}
+}
+    
+    /**
+     * What the source writes for `prompt_id` (its own encoding), kept beside it on disk by the
+     * next call that changes what is held: set it just before ``push`` (or the last
+     * ``uploaded``), so each send rewrites the file once. Without a store nothing happens.
+     */
+open func setPayload(promptId: String, payload: String)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_set_payload(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(promptId),
+        FfiConverterString.lower(payload),$0
+    )
+}
+}
+    
+    /**
+     * "Keep Sends While Offline": unwritten prompts are held while the link is down, however
+     * long, instead of coming back past the hold (which then bounds only a stall on a live
+     * link). Off by default.
+     */
+open func setWaitOffline(on: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_method_chatpromptoutbox_set_wait_offline(
+            self.uniffiCloneHandle(),
+        FfiConverterBool.lower(on),$0
     )
 }
 }
@@ -12078,6 +12144,88 @@ public func FfiConverterTypeChatPromptTaken_lift(_ buf: RustBuffer) throws -> Ch
 #endif
 public func FfiConverterTypeChatPromptTaken_lower(_ value: ChatPromptTaken) -> RustBuffer {
     return FfiConverterTypeChatPromptTaken.lower(value)
+}
+
+
+/**
+ * A held prompt read back from disk at launch: the source rebuilds what it writes from
+ * `payload` (its own encoding).
+ */
+public struct ChatRestoredPrompt: Equatable, Hashable {
+    public var promptId: String
+    public var text: String
+    public var resend: Bool
+    public var tappedMs: UInt64
+    public var payload: String
+    /**
+     * Killed while its photo uploaded: not queued again; the source gives its text back to the
+     * composer as not sent.
+     */
+    public var photosLost: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(promptId: String, text: String, resend: Bool, tappedMs: UInt64, payload: String, 
+        /**
+         * Killed while its photo uploaded: not queued again; the source gives its text back to the
+         * composer as not sent.
+         */photosLost: Bool) {
+        self.promptId = promptId
+        self.text = text
+        self.resend = resend
+        self.tappedMs = tappedMs
+        self.payload = payload
+        self.photosLost = photosLost
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatRestoredPrompt: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatRestoredPrompt: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatRestoredPrompt {
+        return
+            try ChatRestoredPrompt(
+                promptId: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                resend: FfiConverterBool.read(from: &buf), 
+                tappedMs: FfiConverterUInt64.read(from: &buf), 
+                payload: FfiConverterString.read(from: &buf), 
+                photosLost: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatRestoredPrompt, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.promptId, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterBool.write(value.resend, into: &buf)
+        FfiConverterUInt64.write(value.tappedMs, into: &buf)
+        FfiConverterString.write(value.payload, into: &buf)
+        FfiConverterBool.write(value.photosLost, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRestoredPrompt_lift(_ buf: RustBuffer) throws -> ChatRestoredPrompt {
+    return try FfiConverterTypeChatRestoredPrompt.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatRestoredPrompt_lower(_ value: ChatRestoredPrompt) -> RustBuffer {
+    return FfiConverterTypeChatRestoredPrompt.lower(value)
 }
 
 
@@ -26511,6 +26659,31 @@ fileprivate struct FfiConverterSequenceTypeChatPromptTaken: FfiConverterRustBuff
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterSequenceTypeChatRestoredPrompt: FfiConverterRustBuffer {
+    typealias SwiftType = [ChatRestoredPrompt]
+
+    public static func write(_ value: [ChatRestoredPrompt], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeChatRestoredPrompt.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [ChatRestoredPrompt] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [ChatRestoredPrompt]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeChatRestoredPrompt.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceTypeChatUploadedAttachment: FfiConverterRustBuffer {
     typealias SwiftType = [ChatUploadedAttachment]
 
@@ -30358,6 +30531,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_next_wake_ms() != 11240) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_open_store() != 4785) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_pending() != 54210) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -30392,6 +30568,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_link() != 5462) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_payload() != 37998) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_set_wait_offline() != 13303) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_chatpromptoutbox_unwritten() != 3873) {
