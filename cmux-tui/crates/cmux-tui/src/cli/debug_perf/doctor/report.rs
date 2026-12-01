@@ -244,7 +244,7 @@ fn frames(samples: &[&Value], chat: Option<&Value>) -> Vec<Value> {
         let wall: f64 = samples.iter().map(|s| num(s, "wall_ms")).sum();
         let longest = samples.iter().map(|s| num(s, "main_longest_gap_ms")).fold(0.0, f64::max);
         out.push(json!({
-            "surface": "main thread",
+            "view": "main thread",
             "window_s": round1(wall / 1000.0),
             "over_8_3ms": samples.iter().map(|s| num(s, "main_gaps_over_8_3ms")).sum::<f64>() as u64,
             "over_16_7ms": samples.iter().map(|s| num(s, "main_gaps_over_16_7ms")).sum::<f64>() as u64,
@@ -252,7 +252,7 @@ fn frames(samples: &[&Value], chat: Option<&Value>) -> Vec<Value> {
         }));
     }
     if let Some(chat) = chat.and_then(|c| c.get("visible_chat")) {
-        let mut row = json!({"surface": "visible chat", "count": chat.get("frames").cloned().unwrap_or(json!(0))});
+        let mut row = json!({"view": "visible chat", "count": chat.get("frames").cloned().unwrap_or(json!(0))});
         for (from, to) in [
             ("window_s", "window_s"),
             ("p50_ms", "p50_ms"),
@@ -443,9 +443,9 @@ pub(crate) fn table(report: &Value) -> String {
     } else {
         out.push_str("  (app.hangs unavailable)\n");
     }
-    out.push_str("\nFrames by surface\n");
+    out.push_str("\nFrames by view\n");
     for row in report["frames"].as_array().into_iter().flatten() {
-        out.push_str(&format!("  {:<14}", text(&row["surface"])));
+        out.push_str(&format!("  {:<14}", text(&row["view"])));
         for key in ["count", "p50_ms", "p95_ms", "over_8_3ms", "over_16_7ms", "max_ms"] {
             if let Some(value) = row.get(key) {
                 out.push_str(&format!(" {key} {value}"));

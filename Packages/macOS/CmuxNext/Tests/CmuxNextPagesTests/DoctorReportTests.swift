@@ -24,7 +24,7 @@ import Testing
            "frames": ["SidebarRows.layout", {"symbol": "NSView.layout"}, {"image": "AppKit", "image_offset": 4096}, 7, "a", "b"]}
         ]
       },
-      "frames": [{"surface": "sidebar", "count": 600, "over_8_3ms": 40, "over_16_7ms": 12, "p50_ms": 3.1, "p95_ms": 14.0, "max_ms": 51.0}],
+      "frames": [{"view": "sidebar", "count": 600, "over_8_3ms": 40, "over_16_7ms": 12, "p50_ms": 3.1, "p95_ms": 14.0, "max_ms": 51.0}],
       "processes": [
         {"pid": 501, "kind": "app", "name": "cmux NEXT", "cpu_percent": 12.5, "cpu_ms": 9100, "wakeups": 230, "footprint_mb": 812.0},
         {"pid": 502, "kind": "daemon", "name": "cmux-tui", "cpu_percent": 1.0, "cpu_s": 2.5, "rss_mb": 96}

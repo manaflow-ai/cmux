@@ -97,11 +97,11 @@ fn worst_stalls_first_with_symbol_names() {
 fn frames_by_surface() {
     let built = report::build(&inputs());
     let frames = built["frames"].as_array().unwrap();
-    assert_eq!(frames[0]["surface"], "main thread");
+    assert_eq!(frames[0]["view"], "main thread");
     assert_eq!(frames[0]["over_16_7ms"], 8);
     assert_eq!(frames[0]["over_8_3ms"], 40);
     assert_eq!(frames[0]["max_ms"], 75.0);
-    assert_eq!(frames[1]["surface"], "visible chat");
+    assert_eq!(frames[1]["view"], "visible chat");
     assert_eq!(frames[1]["over_16_7ms"], 12);
 }
 
