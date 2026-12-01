@@ -137,7 +137,7 @@
     "cmux-tui/crates/acpmux/src/hub/stop_condition.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/hub/terminal_input.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
     "cmux-tui/crates/acpmux/src/hub/titles.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},
-    "cmux-tui/crates/acpmux/src/hub/transfer_pull.rs:rust-duration": {"count": 3, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
+    "cmux-tui/crates/acpmux/src/hub/transfer_pull.rs:rust-duration": {"count": 2, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
     "cmux-tui/crates/acpmux/src/hub/transfer_watch.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-28: added on base while this ratchet ran only on base pushes (feat PRs skip it without full-ci); remove or replace with liveness"},
     "cmux-tui/crates/acpmux/src/hub/turn_shots.rs:rust-duration": {"count": 1, "reason": "base-red catch-up 2026-11-25: added on base before this ratchet ran"},
     "cmux-tui/crates/acpmux/src/hub/turns/close.rs:rust-duration": {"count": 1, "reason": "debt: pre-existing short hard timeout; remove or replace with liveness"},

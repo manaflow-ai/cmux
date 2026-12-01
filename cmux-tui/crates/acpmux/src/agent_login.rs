@@ -105,6 +105,7 @@ pub const FEATURE: &str = "agent_login";
 pub const URL_WAIT: Duration = Duration::from_secs(20);
 /// How long `start` waits, after Claude printed its link, for the page Claude
 /// asked its `BROWSER` to open (it asks right after printing).
+// timeout: past it the sign-in offers the link Claude printed; nothing is lost
 pub const AUTO_URL_WAIT: Duration = Duration::from_secs(2);
 /// The file, in a sign-in's private folder, the `BROWSER` shim saves to.
 const AUTO_URL_FILE: &str = "auto-url";
@@ -1069,6 +1070,7 @@ pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value,
 
 async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::Output, LoginError> {
     tokio::time::timeout(
+        // timeout: a read of `claude auth status`; past it the status read says it failed and can be asked again; no sign-in is refused
         Duration::from_secs(5),
         cli.command(args, &std::env::temp_dir()).stdin(Stdio::null()).kill_on_drop(true).output(),
     )

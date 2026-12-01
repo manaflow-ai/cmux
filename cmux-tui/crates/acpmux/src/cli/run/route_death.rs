@@ -11,6 +11,7 @@ use tokio::time::{Instant, timeout_at};
 
 const HUB_READ_BUDGET: Duration = Duration::from_secs(3);
 /// How long the other-routes probe (`reach HOST true`) gets before the link's reading stands.
+// timeout: a probe for the death report; past it the link's own reading stands and nothing is refused
 const OTHER_ROUTES_BUDGET: Duration = Duration::from_secs(20);
 
 /// What the other routes said of a host this hub's link reads down.
@@ -61,6 +62,7 @@ async fn reach_answers(host: &str) -> OtherRoutes {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
+    // timeout: the probe's outer bound; past it the probe reads as not run and the link's own reading stands
     match tokio::time::timeout(OTHER_ROUTES_BUDGET + Duration::from_secs(5), cmd.status()).await {
         Ok(Ok(st)) if st.success() => OtherRoutes::Answered,
         Ok(Ok(_)) => OtherRoutes::Silent,

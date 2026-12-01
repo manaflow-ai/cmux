@@ -30,6 +30,7 @@ pub(super) const REAP_EVERY: Duration = Duration::from_secs(60);
 
 /// How long one `launchctl` call may take.
 #[cfg(target_os = "macos")]
+// timeout: a cleanup sweep's launchctl call; past it that job is skipped and left running as it was
 const LAUNCHCTL_BUDGET: Duration = Duration::from_secs(2);
 
 /// Why a job's process runs a superseded build, or `None` when it runs the file its program path
