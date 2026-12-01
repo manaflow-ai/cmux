@@ -673,3 +673,34 @@ test("AutoCloud keeps its own row and agent machines sit behind Other devices, n
     "lane-2",
   ]);
 });
+
+// A new chat's Other devices lists the person's Cloud machines inline (cloudDevices); only agent machines sit behind
+// Agent machines. Probe run 46610764642 (2026-12-01): a kept Cloud machine was only in the side list, so a cold start
+// with the Cloud API down showed it two clicks deep.
+test("Other devices lists Cloud machines inline, agent machines behind their row", async () => {
+  // A kept (last seen) Cloud machine row, as cloudMachineRows builds it: not connected, carrying its machine.
+  const cloud = {
+    id: "cloud-machine:m-1",
+    label: "my-cloud-box",
+    kind: "cloud" as const,
+    connected: false,
+    cloudMachine: { id: "m-1", name: "my-cloud-box", stage: "running" },
+  } as ComponentProps<typeof EnvironmentPicker>["environments"][number];
+  const { container } = await renderDevices([...WITH_AGENTS, cloud], {
+    ...autoCloudChat(false, []),
+    cloudDevices: true,
+    cloudLastSeenAt: Date.now() - 60_000,
+  });
+  await open(container);
+  await choose('[data-action="otherDevices"]');
+  const rows = optionRows().map(rowLabel);
+  expect(rows).toContain("my-cloud-box");
+  expect(rows.indexOf("my-cloud-box")).toBeLessThan(rows.indexOf(translate("composer.agentMachines")));
+  await choose('[data-action="agentMachines"]');
+  await settle();
+  const side = document.querySelector(".acpmux-env-agents")!;
+  expect([...side.querySelectorAll(".acpmux-menu-label")].map((label) => label.textContent)).toEqual([
+    "lane-1",
+    "lane-2",
+  ]);
+});
