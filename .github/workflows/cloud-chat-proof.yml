@@ -280,7 +280,7 @@ jobs:
           # can meet the moment the asset is gone (404) or a cut-off body: read it again, up to 5 times.
           for attempt in 1 2 3 4 5; do
             rm -f "$dir/app.zip"
-            if curl -fsSL --max-time 300 -o "$dir/app.zip" "$url" \
+            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --max-time 300 -o "$dir/app.zip" "$url" \
                && python3 -I -m zipfile -t "$dir/app.zip" > /dev/null; then
               break
             fi
