@@ -714,6 +714,217 @@ fn with_quiet_on_what_the_person_can_act_on_or_is_waiting_for_still_shows() {
     }
 }
 
+// MARK: Stack (CmuxToastStack, Toast/CmuxToast.swift:136-178)
+
+/// CmuxToastV2Tests.swift:62-69 (aPlainToastReplacedRestsNewest): a toast replaced under its id
+/// rests newest; a working toast's result (keepsSlot) takes its slot (CmuxToast.swift:152,155).
+#[test]
+fn a_plain_toast_replaced_rests_newest() {
+    let mut stack = ToastStack::default();
+    stack.push(1, "a", false, false, None);
+    stack.push(2, "b", false, false, None);
+    assert_eq!(stack.push(3, "a", false, false, None), [1]);
+    assert_eq!(stack.serials, [2, 3]);
+    assert_eq!(stack.push(4, "b", false, true, None), [2]);
+    assert_eq!(stack.serials, [4, 3]);
+}
+
+/// CmuxToast.swift:137 (`limit = 3`), :159-163 (the oldest over the limit goes, after the same-id
+/// ones) and :177 (`newestUndo`: the newest serial in `undo`; :171 `remove` drops it).
+#[test]
+fn the_stack_keeps_three_and_the_newest_undo() {
+    let mut stack = ToastStack::default();
+    stack.push(1, "a", true, false, None);
+    stack.push(2, "b", false, false, None);
+    stack.push(3, "c", true, false, None);
+    assert_eq!(stack.newest_undo(), Some(3));
+    assert_eq!(stack.push(4, "d", false, false, None), [1]);
+    assert_eq!(stack.serials, [2, 3, 4]);
+    stack.remove(3);
+    assert_eq!(stack.newest_undo(), None);
+}
+
+/// CmuxToast.swift:153: `removed` is `serials.filter { same id || same notice kind }`, so it is in
+/// stack order, kind and id matches together; :157 a pushed toast with no `noticeKind` holds none,
+/// so a later notice never folds it.
+#[test]
+fn a_notice_replaces_every_notice_of_its_kind_in_stack_order() {
+    let mut stack = ToastStack::default();
+    stack.push(1, "file-recovery:a", false, false, Some("file-recovery"));
+    assert_eq!(stack.push(2, "file-recovery:b", false, false, Some("file-recovery")), [1]);
+    assert_eq!(stack.push(3, "file-recovery:c", false, false, Some("file-recovery")), [2]);
+    assert!(stack.push(4, "recovery:1", false, false, None).is_empty());
+    assert!(stack.push(5, "recovery:2", false, false, None).is_empty());
+    assert_eq!(stack.serials, [3, 4, 5]);
+    // An id match and a kind match leave together, in stack order (the id one is older here).
+    let mut stack = ToastStack::default();
+    stack.push(1, "y", false, false, None);
+    stack.push(2, "z", false, false, Some("k"));
+    stack.push(3, "w", false, false, None);
+    assert_eq!(stack.push(4, "y", false, false, Some("k")), [1, 2]);
+    assert_eq!(stack.serials, [3, 4]);
+    // A toast with a real action of the same kind is not folded (no kind held for it).
+    let mut stack = ToastStack::default();
+    stack.push(1, "r:1", false, false, None);
+    assert!(stack.push(2, "r:2", false, false, Some("r")).is_empty());
+    assert_eq!(stack.serials, [1, 2]);
+}
+
+/// CmuxToast.swift:118-120 (`hasRealAction`): an action that is not Details, or a second choice.
+#[test]
+fn a_real_action_is_one_that_is_not_details_or_a_second_choice() {
+    assert!(!toast("a", "A").has_real_action());
+    assert!(!with_action(toast("a", "A"), ToastAction::details("Details")).has_real_action());
+    assert!(with_action(toast("a", "A"), ToastAction::undo()).has_real_action());
+    assert!(with_action(toast("a", "A"), ToastAction::reopen()).has_real_action());
+    let mut prompt = with_action(toast("a", "A"), ToastAction::details("Details"));
+    prompt.secondary_action = Some(ToastAction::new("Later"));
+    assert!(prompt.has_real_action());
+}
+
+/// CmuxToastBackgroundTests.swift:66-79 (noticesOfOneKindAreOneCard), through the center's push
+/// (CmuxToastCenter.swift:162-163: `noticeKind: toast.hasRealAction ? nil : toast.kind`).
+#[test]
+fn notices_of_one_kind_are_one_card() {
+    let mut c = Center::new();
+    for name in ["lane-a", "lane-b", "lane-c"] {
+        let mut t =
+            toast(&format!("file-recovery:{name}"), &format!("{name} has no recovery copy"));
+        t.kind = Some("file-recovery".into());
+        c.show(t, "w");
+    }
+    assert_eq!(c.messages("w"), ["lane-c has no recovery copy"]);
+    for n in [1, 2] {
+        let mut t = with_action(
+            toast(&format!("recovery:{n}"), &format!("Draft {n}")),
+            ToastAction::reopen(),
+        );
+        t.kind = Some("recovery".into());
+        c.show(t, "w");
+    }
+    let ids: Vec<String> = c.center.toasts("w").into_iter().map(|t| t.id).collect();
+    assert_eq!(ids, ["file-recovery:lane-c", "recovery:1", "recovery:2"]);
+}
+
+/// `toast.stackPush` / `toast.stackRemove` carry the notice kind (CmuxToast.swift:151,170).
+#[test]
+fn stack_push_takes_a_notice_kind_through_the_c_abi() {
+    let first = ok(
+        "toast.stackPush",
+        json!({"stack": {}, "serial": 1, "id": "a", "undo": false, "noticeKind": "k"}),
+    );
+    assert_eq!(first["stack"]["noticeKinds"], json!([[1, "k"]]));
+    let second = ok(
+        "toast.stackPush",
+        json!({"stack": first["stack"], "serial": 2, "id": "b", "undo": true, "noticeKind": "k"}),
+    );
+    assert_eq!(second["removed"], json!([1]));
+    assert_eq!(second["stack"]["serials"], json!([2]));
+    assert_eq!(second["newestUndo"], json!(2));
+    let removed = ok("toast.stackRemove", json!({"stack": second["stack"], "serial": 2}));
+    assert_eq!(removed["stack"]["noticeKinds"], json!([]));
+    assert_eq!(removed["newestUndo"], Value::Null);
+    // A stack from before the catch-up (no noticeKinds) still reads.
+    let old = ok(
+        "toast.stackPush",
+        json!({"stack": {"serials": [1], "ids": [[1, "a"]], "undo": []}, "serial": 2, "id": "b", "undo": false}),
+    );
+    assert_eq!(old["stack"]["serials"], json!([1, 2]));
+}
+
+// MARK: Undo step: performed and the real action name (Toast/ToastUndoStep.swift)
+
+fn undo_step(state: &Value, events: Value) -> Value {
+    let mut request = json!({"events": events});
+    if !state.is_null() {
+        request["state"] = state.clone();
+    }
+    ok("toast.undoStep", request)
+}
+
+fn run_inverses(reply: &Value) -> Vec<Value> {
+    reply["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "runInverse")
+        .cloned()
+        .collect()
+}
+
+fn attach_move(inverse: &str) -> Value {
+    json!({"kind": "attach", "title": "Move", "manager": "w", "inverse": inverse, "toast": true})
+}
+
+/// ToastUndoStep.swift:143-145 (`performUndo` runs `run(fromToast: false)`) and :190-203: the
+/// real manager, undoing, runs this step; the toast goes and the inverse's step goes on the redo
+/// side now, filled by the inverse. The app names the step, not this model's top.
+#[test]
+fn a_step_the_real_manager_performs_while_undoing_puts_its_redo() {
+    let reply = undo_step(&Value::Null, json!([attach_move("i1"), attach_move("i2")]));
+    let reply =
+        undo_step(&reply["state"], json!([{"kind": "performed", "step": 1, "mode": "undoing"}]));
+    let ran = run_inverses(&reply);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0]["step"], 1, "the step the manager ran, not this model's top (2)");
+    assert_eq!(ran[0]["inverse"], "i1");
+    assert_eq!(ran[0]["filling"], 3, "the redo step put at once (ToastUndoStep.swift:197-200)");
+    assert_eq!(ran[0]["finishes"], "w");
+    assert!(
+        reply["effects"].as_array().unwrap().contains(&json!({"kind": "dismissToast", "step": 1}))
+    );
+    assert!(
+        reply["effects"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"kind": "registered", "step": 3, "manager": "w", "side": "redo"}))
+    );
+    let state = &reply["state"];
+    let undo: Vec<&Value> =
+        state["stacks"]["w"]["undo"].as_array().unwrap().iter().map(|e| &e["step"]).collect();
+    assert_eq!(undo, [&json!(2)], "step 1 left the undo side");
+    assert_eq!(state["stacks"]["w"]["mode"], "undoing");
+    let reply = undo_step(state, json!([{"kind": "finished", "manager": "w"}]));
+    assert_eq!(reply["stacks"]["w"]["canRedo"], true);
+    // It ran once: a second perform finds no inverse (ToastUndoStep.swift:180, :211).
+    let reply =
+        undo_step(&reply["state"], json!([{"kind": "performed", "step": 1, "mode": "undoing"}]));
+    assert!(run_inverses(&reply).is_empty());
+}
+
+/// ToastUndoStep.swift:195-205: outside an undo or redo the inverse just runs (no redo step).
+#[test]
+fn a_step_performed_outside_an_undo_just_runs() {
+    let reply = undo_step(&Value::Null, json!([attach_move("i1")]));
+    let reply =
+        undo_step(&reply["state"], json!([{"kind": "performed", "step": 1, "mode": "idle"}]));
+    assert_eq!(
+        run_inverses(&reply),
+        [
+            json!({"kind": "runInverse", "step": 1, "inverse": "i1", "filling": null, "finishes": null})
+        ]
+    );
+}
+
+/// ToastUndoStep.swift:173-177 (`isTop(of:)`): the top only when the real manager's
+/// `undoActionName` is this step's title; another target's action on top makes it not.
+#[test]
+fn is_top_reads_the_real_managers_action_name() {
+    let reply = undo_step(&Value::Null, json!([attach_move("i1")]));
+    let state = &reply["state"];
+    let top = |name: Value| {
+        let reply = undo_step(
+            state,
+            json!([{"kind": "isTop", "step": 1, "manager": "w", "actionName": name}]),
+        );
+        reply["effects"][0]["isTop"].as_bool().unwrap()
+    };
+    assert!(top(json!("Move")));
+    assert!(!top(json!("Typing")), "another target's action is on top");
+    assert!(!top(json!("")), "nothing to undo");
+    assert!(top(Value::Null), "no name: this model's own stack (Move on top)");
+}
+
 // MARK: Overlay anchors (CmuxToastOverlayHostTests, through the C ABI)
 
 fn bounds() -> Value {
