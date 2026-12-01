@@ -102,7 +102,11 @@ impl Follower {
         };
         proto::write_frame(
             &mut w,
-            &Msg::Hello { protocol: proto::PROTOCOL, synced: synced.clone() },
+            &Msg::Hello {
+                protocol: proto::PROTOCOL,
+                synced: synced.clone(),
+                protocol_min: Some(proto::PROTOCOL_MIN),
+            },
             &[],
         )?;
         if let Some(id) = synced {
