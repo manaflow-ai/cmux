@@ -5,6 +5,7 @@
 # Run: cmux-ci run --os macos --class light --measurement --label measure --ref <sha> --script scripts/measure/chief-computer-frame-parse.sh
 set -euo pipefail
 D="$(mktemp -d)"
+trap 'rm -rf "$D"' EXIT
 cat > "$D/b.swift" <<'SW'
 import Foundation
 import CoreGraphics

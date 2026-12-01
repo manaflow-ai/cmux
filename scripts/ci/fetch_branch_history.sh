@@ -41,10 +41,11 @@ drop_stale_shallow() {
 }
 drop_stale_shallow
 # A reused pool workspace can hold full history already, and --unshallow refuses a complete repository.
+# macOS bash 3.2 calls an empty "${unshallow[@]}" unbound under set -u (cmux ios verify run 46415243938): hence the + guard.
 unshallow=()
 if [ "$(git -C "$dir" rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
 for try in 1 2 3; do
-  if git -C "$dir" -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none "${unshallow[@]}" origin \
+  if git -C "$dir" -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
     "+refs/heads/$branch:refs/remotes/origin/$branch"; then
     exit 0
   fi
