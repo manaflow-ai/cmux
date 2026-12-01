@@ -48,6 +48,9 @@
 # runs it at each feat-cmux-next tip on our own Linux workers; its pass is the channel marker lane
 # hosts install from (`acpmux host self-update`), with the Actions-written R2 channel as fallback.
 # A failed or timed-out run writes no marker. Linux only. No TEST_FILTER.
+# app-ffi: cargo check --all-targets and clippy -D warnings of cmux-tui/crates/cmux-app-ffi (its own
+# workspace and lockfile, the static library the macOS app links), so its macOS-only code is
+# compiled before an app build needs it. No TEST_FILTER.
 # optchat-chief: fmt, clippy and tests of Native/OptChat/optchat-chief (its own workspace)
 # on macOS, where the Chief host runs: its macOS-only code (the acpmux socket peer check,
 # cx-ggai: LOCAL_PEERPID, proc_pidpath, the Security framework) runs only here.
@@ -86,8 +89,8 @@ MSG
 fi
 mode="${1:-}"
 filter="${2:-}"
-case "$mode" in fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|files-host|optchat-chief|screen|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|files-host|optchat-chief|screen|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
-if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == channel ) && -n "$filter" ]]; then
+case "$mode" in fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|files-host|optchat-chief|screen|api-compat|api-compat-write|channel|app-ffi) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|files-host|optchat-chief|screen|api-compat|api-compat-write|channel|app-ffi [TEST_FILTER]" >&2; exit 2 ;; esac
+if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == channel || "$mode" == app-ffi ) && -n "$filter" ]]; then
   echo "error: $mode takes no TEST_FILTER" >&2
   exit 2
 fi
@@ -914,6 +917,15 @@ finish() {
   fi
   exit "$first_rc"
 }
+if [[ "$mode" == app-ffi ]]; then
+  # Its own workspace and lockfile, so its own target dir.
+  export CARGO_TARGET_DIR="$root/.build/cmux-app-ffi-target"
+  cd "$root/cmux-tui/crates/cmux-app-ffi"
+  warm_target_guard
+  step "app-ffi check" cargo check --locked --workspace --all-targets
+  step "app-ffi clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
+  finish
+fi
 if [[ "$mode" == optchat-chief ]]; then
   # Its own workspace and lockfile, so its own target dir.
   export CARGO_TARGET_DIR="$root/.build/optchat-chief-target"
