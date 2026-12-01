@@ -5,12 +5,12 @@ import Foundation
 import Testing
 
 /// The approval this device signs after the Allow click reads, byte for byte, as the Rust side
-/// that verifies it on the target Mac (`acpmux/src/share_approval.rs`): both read
+/// that verifies it on the target Mac (`cmux-share-host/src/share_approval.rs`): both read
 /// `share_approval_vectors.json`.
 @Suite struct CmuxRemoteShareApprovalTests {
     static func vectors() -> [[String: Any]] {
         let repo = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-        let file = repo.appendingPathComponent("cmux-tui/crates/acpmux/src/share_approval_vectors.json")
+        let file = repo.appendingPathComponent("cmux-tui/crates/cmux-share-approval/src/share_approval_vectors.json")
         guard let data = try? Data(contentsOf: file),
               let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [] }
         return list
