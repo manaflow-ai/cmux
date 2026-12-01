@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "build": "4674255743601",
+  "notes": "notes/4674255743601.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 70721,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-1be33f9c9bbf879d883c2159c09b12a1203c598b",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 70780,
+      "title": "webviews: a queued acpmux tooling prompt stays a system row, not a received message",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 63484,
+      "title": "egress seeded: 15 more payload paths covered (todo 22 -> 7)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72154,
+      "title": "measure(key-latency): a Debug Settings arm and the GPU process in the sample",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72241,
+      "title": "remote-commands timing: build against the newest app FFI release the tree contains",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71248,
+      "title": "post-merge: the legs of a leg-probed job share one daily probe cap",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72239,
+      "title": "ci: regenerate shell-guard-reads.txt (5 guard reads added on base without it)",
+      "author": "quota-goblin-9003[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72190,
+      "title": "Projected folders: a copy stopped by a sleeping Mac goes on when the Mac wakes",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72178,
+      "title": "acpmux register: one step from the chat's own shell, and every dead end names it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71060,
+      "title": "Revert \"Lifecycle p3: machines flow page (add, connect, reconnect, sleep/wake, remove) (#70655)\"",
+      "author": "manaflow-glaeda-route[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71974,
+      "title": "cmux-vm address census: count network members from the VM listing",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 71947,
+      "title": "cmux-action-catalog: then_some for the folder entry (clippy unnecessary_lazy_evaluations, base red since #67066)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72188,
+      "title": "Projected folders: the background copy sizes its batch to the link, so a first read is not behind 64 MiB",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
