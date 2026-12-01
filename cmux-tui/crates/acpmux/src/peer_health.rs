@@ -99,6 +99,9 @@ pub(crate) fn trim(v: Value) -> Value {
         // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
         // from another machine (`placement::claude_signin_refusal`): placement skips the host.
         "signIn",
+        // Configured and discovered harnesses/families (`server/peer_status.rs`): placement skips
+        // a host that reports its harnesses and does not have the requested one installed.
+        "harnesses",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
             out.insert(key.to_owned(), x.clone());
