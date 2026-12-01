@@ -45,7 +45,7 @@ fn params(path: &str) -> Params {
 #[test]
 fn the_owner_connection_gets_the_brain_answer() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     let (_dir, sock, seen) = tools_socket(json!({"status": 200, "body": {"name": "0+8"}}));
     let got = inspect_with(&mux, owner, params("/api/node"), Some(&sock)).unwrap();
     assert_eq!(got, json!({"status": 200, "body": {"name": "0+8"}}));
@@ -55,8 +55,8 @@ fn the_owner_connection_gets_the_brain_answer() {
 #[test]
 fn a_link_stamped_or_relayed_connection_is_refused_before_any_forward() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
-    let remote = mux.control_clients.register(ClientTransport::Remote, writer());
-    let socket = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let remote = mux.control_clients().register(ClientTransport::Remote, writer());
+    let socket = mux.control_clients().register(ClientTransport::WebSocket, writer());
     let (_dir, sock, seen) = tools_socket(json!({"status": 200, "body": {}}));
     for client in [remote, socket, 9_999] {
         let error = inspect_with(&mux, client, params("/api/status"), Some(&sock)).unwrap_err();
@@ -68,7 +68,7 @@ fn a_link_stamped_or_relayed_connection_is_refused_before_any_forward() {
 #[test]
 fn an_agent_bound_connection_is_refused() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
-    let user = mux.control_clients.register(ClientTransport::Unix, writer());
+    let user = mux.control_clients().register(ClientTransport::Unix, writer());
     let minted = handle_command(
         &mux,
         user,
@@ -77,7 +77,7 @@ fn an_agent_bound_connection_is_refused() {
         &writer(),
     )
     .unwrap();
-    let agent = mux.control_clients.register(ClientTransport::Unix, writer());
+    let agent = mux.control_clients().register(ClientTransport::Unix, writer());
     handle_command(
         &mux,
         agent,
@@ -97,7 +97,7 @@ fn an_agent_bound_connection_is_refused() {
 #[test]
 fn only_the_inspector_paths_and_a_configured_socket() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     let (_dir, sock, seen) = tools_socket(json!({"status": 200, "body": {}}));
     for path in ["/", "/api/ticket", "/api/write", "/api/../x", "api/status"] {
         assert!(inspect_with(&mux, owner, params(path), Some(&sock)).is_err(), "{path}");
@@ -110,7 +110,7 @@ fn only_the_inspector_paths_and_a_configured_socket() {
 #[test]
 fn an_oversized_brain_answer_is_refused_not_cut() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     let huge = "x".repeat(super::MAX_REPLY_BYTES + 10);
     let (_dir, sock, _) = tools_socket(json!({"status": 200, "body": huge}));
     assert!(inspect_with(&mux, owner, params("/api/turn"), Some(&sock)).is_err());
@@ -129,7 +129,7 @@ fn the_remote_relay_never_admits_it() {
 fn a_stamped_unix_connection_is_refused() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
     mux.record_remote_check("inst_1").unwrap();
-    let stamped = mux.control_clients.register(ClientTransport::Unix, writer());
+    let stamped = mux.control_clients().register(ClientTransport::Unix, writer());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_1".into(),
         user: "user_1".into(),
@@ -151,11 +151,11 @@ fn an_unconfigured_daemon_advertises_it_and_answers_not_configured() {
     assert!(!super::configured(), "the test environment sets no tools socket");
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
     assert!(identify_capabilities(&mux).contains(&CAPABILITY));
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
     let error = inspect_with(&mux, owner, params("/api/status"), None).unwrap_err();
     assert_eq!(response_error_code(&error).as_deref(), Some("chief.not_configured"), "{error}");
     // The owner gate still comes first: a non-owner learns nothing more.
-    let remote = mux.control_clients.register(ClientTransport::Remote, writer());
+    let remote = mux.control_clients().register(ClientTransport::Remote, writer());
     let error = inspect_with(&mux, remote, params("/api/status"), None).unwrap_err();
     assert_eq!(response_error_code(&error).as_deref(), Some("origin.forbidden"));
 }
@@ -187,8 +187,8 @@ fn recording_socket() -> (cmux_unix_socket::TestDir, PathBuf, Arc<Mutex<Vec<Valu
 #[test]
 fn the_owner_change_paths_are_forwarded_with_post_and_reads_with_get() {
     let mux = Mux::new_for_test("chief-inspect", crate::SurfaceOptions::default());
-    let owner = mux.control_clients.register(ClientTransport::Unix, writer());
-    let remote = mux.control_clients.register(ClientTransport::Remote, writer());
+    let owner = mux.control_clients().register(ClientTransport::Unix, writer());
+    let remote = mux.control_clients().register(ClientTransport::Remote, writer());
     let (_dir, sock, seen) = recording_socket();
     let ask = |client: u64, path: &str| {
         let params: Params = serde_json::from_value(json!({

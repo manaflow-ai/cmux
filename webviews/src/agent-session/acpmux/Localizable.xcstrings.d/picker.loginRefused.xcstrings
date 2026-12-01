@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "picker.loginRefused" : {
+      "comment" : "Model picker, Add account sheet (cmux#68911).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تعذّر على تسجيل دخول {cli} فتح طرفية هنا. انقر على إضافة حساب مرة أخرى."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prijava za {cli} ovdje nije mogla otvoriti terminal. Ponovo klikni Dodaj račun."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Login til {cli} kunne ikke åbne en terminal her. Klik på Tilføj konto igen."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Anmeldung bei {cli} konnte hier kein Terminal öffnen. Klicke erneut auf Konto hinzufügen."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The {cli} sign-in couldn’t open a terminal here. Click Add account again."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El inicio de sesión de {cli} no pudo abrir una terminal aquí. Vuelve a hacer clic en Añadir cuenta."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La connexion à {cli} n’a pas pu ouvrir de terminal ici. Clique à nouveau sur Ajouter un compte."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’accesso a {cli} non ha potuto aprire un terminale qui. Fai di nuovo clic su Aggiungi account."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{cli} のサインインでここにターミナルを開けませんでした。もう一度「アカウントを追加」をクリックしてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ការចូល {cli} មិនអាចបើកទែមីណាល់នៅទីនេះទេ។ ចុច បន្ថែមគណនី ម្ដងទៀត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{cli} 로그인이 여기에서 터미널을 열지 못했습니다. 계정 추가를 다시 클릭하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Påloggingen til {cli} kunne ikke åpne en terminal her. Klikk Legg til konto igjen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Logowanie do {cli} nie mogło otworzyć tu terminala. Kliknij ponownie Dodaj konto."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O login do {cli} não conseguiu abrir um terminal aqui. Clique em Adicionar conta de novo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вход в {cli} не смог открыть здесь терминал. Нажмите «Добавить аккаунт» ещё раз."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "การลงชื่อเข้า {cli} เปิดเทอร์มินัลที่นี่ไม่ได้ คลิก เพิ่มบัญชี อีกครั้ง"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{cli} oturum açma işlemi burada terminal açamadı. Hesap ekle'ye yeniden tıkla."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вхід у {cli} не зміг відкрити тут термінал. Натисніть «Додати обліковий запис» ще раз."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đăng nhập {cli} không mở được terminal ở đây. Hãy bấm Thêm tài khoản lần nữa."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{cli} 登录无法在此打开终端。请再次点按“添加账户”。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "{cli} 登入無法在此開啟終端機。請再次點按「新增帳號」。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

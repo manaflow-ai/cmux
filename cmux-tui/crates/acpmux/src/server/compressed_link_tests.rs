@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Compression negotiated on a WebSocket (`frame_compress.rs`): a fleet-sized list (20,000
 //! rows, past 50 MB of JSON) reaches a peer link whole, every row once, in far fewer bytes than
 //! its text, and whole from a server that does not compress; a client that does not ask the
@@ -127,6 +128,7 @@ async fn a_20k_row_list_reaches_a_peer_every_row_once_compressed_or_plain() {
         let (tx, mut notices) = mpsc::channel(64);
         let url = format!("ws://127.0.0.1:{port}");
         let peer = Peer::new("fleet", &url, Some(TOKEN.into()), None, tx);
+        peer.refuse_early(); // the paging server is a plain tungstenite accept, as before the early request
         let started = std::time::Instant::now();
         let link = tokio::spawn(peer.clone().run());
         let mut listed = None;
@@ -236,6 +238,7 @@ async fn a_compressed_frame_that_is_not_json_rpc_ends_the_link() {
     });
     let (tx, mut notices) = mpsc::channel(64);
     let peer = Peer::new("bad", &format!("ws://127.0.0.1:{port}"), Some(TOKEN.into()), None, tx);
+    peer.refuse_early(); // the server is a plain tungstenite accept, as before the early request
     let link = tokio::spawn(peer.clone().run());
     let why = loop {
         let (_, _, notice) = tokio::time::timeout(Duration::from_secs(10), notices.recv())
