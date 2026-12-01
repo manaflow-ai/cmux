@@ -26,7 +26,7 @@ enum TabLifecycle {
         #endif
         let cwd = invocation["cwd"]?.stringValue; guard let focused = ctx.daemonPane(invocation), !CloudChatFocus.openOnCloud(.terminal, pane: focused, invocation: invocation, cwd: cwd, services: ctx.services) else { return }
         // `--keep`: the terminal outlives its tab (a background terminal made on purpose).
-        let keep = invocation["keep"]?.boolValue == true ? true : nil
+        let keep = invocation["keep"]?.boolValue == true ? true : nil, onThisMac = invocation["onThisMac"]?.boolValue == true // `--on-this-mac`: here even beside a Cloud chat
         let opensWorkspace = NewTerminalWorkspaceSetting.resolves(
             setting: ctx.services.settings?.snapshot.newTerminalOpensWorkspace ?? NewTerminalWorkspaceSetting.fallback,
             toggled: invocation["toggleWorkspace"]?.boolValue == true
@@ -69,9 +69,10 @@ enum TabLifecycle {
             let placed = target.flatMap { HomeDockOpens.placing($0.pane, services: ctx.services, focus: true,
                                                                 then: NewTabSlot.placing(target === controller ? slot : nil, services: ctx.services, then: nil)) }
             target?.newTerminalTab(cwd: target === controller ? tabCwd : chatStart, keep: keep, fromSelectedTab: true, daemonResolvesCwd: target !== controller,
-                                   placementOwner: homePlacement, then: placed)
+                                   placementOwner: homePlacement, onThisMac: onThisMac, then: placed)
             return
         }
+        if ctx.services.remoteTerminals.openTerminal(besides: pane.firstTab, in: pane, home: ctx.services.daemon(for: pane), cwd: tabCwd, onThisMac: onThisMac) { return }
         let daemon = ctx.services.daemon(for: pane), store = daemon.store
         let handle = pane.handle, options = SpawnOptions(cwd: tabCwd ?? pane.tabs.first?.cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon), size: servicesSinglePaneTerminalSize(ctx.services), workspace: ctx.services.workspaceKey(of: pane), keep: keep)
         // Home's dock that no window shows opens nothing in itself either: the tab moves beside it, the focus kept; a dock taking no tab: a column right of it (as above).

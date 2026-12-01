@@ -159,7 +159,7 @@ enum AgentChatMenuHandlers {
             chatFolder: { $2 ? localFolder($0, context, $1) : anyFolder($0, context, $1) },
             workspaceFolder: { id, invocation in
                 guard let workspace = try? context.workspace(invocation).model else { return context.refuseQuietly(RefusalStrings.noWorkspaceToActOn) }
-                guard (machines.daemon(forWorkspace: workspace.id) ?? machines.local).isLocal else { return context.registry.refuse(.remote, id) }
+                guard id == "workspace.openTerminalHere" || (machines.daemon(forWorkspace: workspace.id) ?? machines.local).isLocal else { return context.registry.refuse(.remote, id) }
                 return WorkspaceVerbHandlers.directory(of: workspace, context, terminalsOnly: false) ?? context.refuseQuietly(RefusalStrings.workspaceHasNoDirectory)
             }, copy: context.copy,
             openTerminal: { folder, invocation in

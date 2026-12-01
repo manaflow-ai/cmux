@@ -5,16 +5,19 @@ import Foundation
 /// User-facing SSH machine text. Keys live in Resources/Remote.xcstrings. One accessor per line
 /// (the CmuxNextApp size cap, scripts/cmux-next/check-app-size.sh).
 enum RemoteStrings {
-    // Remote-terminal tab placeholder (plans/cmux-next/data-model.md 1.4).
     /// The one-list sidebar's pending row of an SSH machine that is connecting (cx-gaq9).
     static func sidebarConnecting(_ machine: String) -> String { String(format: String(localized: "remote.sidebar.connecting", defaultValue: "Connecting to %@…", table: "Remote", bundle: .module.inAppLanguage), machine) }
-    static func placeholderOffline(_ machine: String) -> String { String(format: String(localized: "remote.terminal.offline", defaultValue: "%@ is offline", table: "Remote", bundle: .module.inAppLanguage), machine) }
-    static func placeholderUnknown(_ machine: String) -> String { String(format: String(localized: "remote.terminal.unknown", defaultValue: "%@ is not connected on this Mac", table: "Remote", bundle: .module.inAppLanguage), machine) }
     // An agent chat tab whose session another Mac's acpmux runs.
     static func agentTabElsewhere(_ machine: String) -> String { String(format: String(localized: "remote.agentTab.elsewhere", defaultValue: "This chat runs on %@", table: "Remote", bundle: .module.inAppLanguage), machine) }
     static var agentTabElsewhereUnknown: String { String(localized: "remote.agentTab.elsewhereUnknown", defaultValue: "This chat runs on another Mac", table: "Remote", bundle: .module.inAppLanguage) }
-    static var placeholderConnect: String { String(localized: "remote.terminal.connect", defaultValue: "Connect", table: "Remote", bundle: .module.inAppLanguage) }
-    static var placeholderNoSnapshot: String { String(localized: "remote.terminal.noSnapshot", defaultValue: "No saved screen", table: "Remote", bundle: .module.inAppLanguage) }
+    // A new terminal on a Cloud machine that is paused or not answering yet (RemoteTerminalService.openWhenAwake).
+    static func wakingForTerminal(_ machine: String) -> String { String(format: String(localized: "remote.terminal.waking", defaultValue: "Waking %@ for your terminal…", table: "Remote", bundle: .module.inAppLanguage), machine) }
+    static func wakeGaveUp(_ reason: String, machine: String) -> String { reason == "gone" ? wakeGone(machine) : reason == "refused" ? wakeRefused(machine) : wakeTimedOut(machine) }
+    static func wakeTimedOut(_ machine: String) -> String { String(format: String(localized: "remote.terminal.wakeTimedOut", defaultValue: "%@ didn't answer in time. Try the terminal again.", table: "Remote", bundle: .module.inAppLanguage), machine) }
+    static func wakeGone(_ machine: String) -> String { String(format: String(localized: "remote.terminal.wakeGone", defaultValue: "%@ is gone, so the terminal can't open there.", table: "Remote", bundle: .module.inAppLanguage), machine) }
+    static func wakeRefused(_ machine: String) -> String { String(format: String(localized: "remote.terminal.wakeRefused", defaultValue: "This Mac can't reach %@ right now. Try the terminal again.", table: "Remote", bundle: .module.inAppLanguage), machine) }
+    /// The badge on a terminal tab of this Mac in a workspace whose chat runs on a Cloud machine.
+    static var thisMacBadge: String { String(localized: "remote.tab.thisMac", defaultValue: "This Mac", table: "Remote", bundle: .module.inAppLanguage) }
     static func terminalOn(_ machine: String) -> String { String(format: String(localized: "remote.terminal.title", defaultValue: "Terminal on %@", table: "Remote", bundle: .module.inAppLanguage), machine) }
     static var moveTabAcrossMachines: String { String(localized: "remote.tab.cannotMoveAcrossMachines", defaultValue: "Chief, conversation and app tabs cannot move to a workspace on another machine.", table: "Remote", bundle: .module.inAppLanguage) }
     static func openRemoteHostNotFound(_ host: String) -> String { String(format: String(localized: "remote.openRemote.hostNotFound", defaultValue: "No machine named %@ is added. Add it first, or check the name.", table: "Remote", bundle: .module.inAppLanguage), host) }

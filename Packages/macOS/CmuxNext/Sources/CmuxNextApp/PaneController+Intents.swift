@@ -120,7 +120,8 @@ extension PaneController {
     func newTerminalTab(cwd: String? = nil, typing text: String? = nil, running program: [String]? = nil, named name: String? = nil,
                         typingAhead page: String? = nil, keep: Bool? = nil,
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
-                        placementOwner: Bool = false, whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
+                        placementOwner: Bool = false, onThisMac: Bool = false,
+                        whenMade: (@MainActor (SurfaceID) -> Void)? = nil,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
         drawIfOnScreen("new terminal tab")
         // Placement owns selection in Home: selecting its provisional or real tab here releases
@@ -138,9 +139,9 @@ extension PaneController {
         // A selected agent chat's exact folder at once (NewTerminalStart.folder); the page's own
         // answer above still wins when it comes.
         let cwd = daemonResolvesCwd ? cwd : cwd ?? (fromSelectedTab ? (daemon.isLocal ? nil : selectedTab.flatMap { services.agentTabs.terminalFolder(of: $0.id, on: daemon) }) ?? NewTerminalStart.inherited(besides: selectedTab, in: pane, services: services) : nil) ?? selectedTab?.cwd
-        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t).
-        if fromSelectedTab, page == nil,
-           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, typing: text) {
+        // From another machine's terminal (an SSH tab in a mixed pane), a terminal on that machine (cx-2s5t); beside a Cloud chat, its machine unless `onThisMac`.
+        if fromSelectedTab, text == nil, page == nil,
+           services.remoteTerminals.openTerminal(besides: selectedTab, in: pane, home: daemon, cwd: cwd, onThisMac: onThisMac) {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }

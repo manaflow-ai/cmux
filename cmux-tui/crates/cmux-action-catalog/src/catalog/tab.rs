@@ -5,6 +5,10 @@ use super::args;
 use crate::model::*;
 use crate::text::t;
 
+#[rustfmt::skip]
+/// `--on-this-mac`: a terminal here even beside a Cloud chat, whose New Terminal Tab opens on its machine.
+const ON_THIS_MAC: Argument = Argument { name: "onThisMac", title: t("ActionCatalog", "argument.onThisMac", "On This Mac"), kind: ArgKind::Bool, required: true, suggestions: None, is_target_name: false, is_target_description: false, is_supplied_by_target: false, asked_in_palette: false };
+
 const GROUP: &str = "TabActionCatalog";
 
 #[rustfmt::skip]
@@ -159,12 +163,31 @@ pub static ACTIONS: &[Action] = &[
         symbol: "terminal",
         surfaces: PALETTE | KEYBOARD | MENU | CONTEXT_MENU,
         surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("tab", "create", 0).folder("new"), Placement::at("newTab", "create", 0)], ..SurfacePlan::DEFAULT },
-        arguments: &[args::CWD.optional(), args::KEEP.optional()],
+        arguments: &[args::CWD.optional(), args::KEEP.optional(), ON_THIS_MAC.optional()],
         targets: &["tab"],
         cli_name: "tab new-terminal",
         // In File so a person who has never used Ctrl-` can find a terminal: Cmd-T opens a chat
         // (the persona walk, hq docs/dogfood/personas/runs/2026-11-26/P0).
         main_menu: Some("file"),
+        starts_terminal: true,
+        opens_workspace_content: true,
+        ..Action::DEFAULT
+    },
+    // In a workspace whose chat runs on a Cloud machine, New Terminal Tab opens on that machine; this one opens on
+    // this Mac (Leo, 2026-12-01: "right-click the new terminal button or whatever it is to be able to make a local
+    // terminal"). The + menu's row, the palette and `cmux tab new-local-terminal`.
+    Action {
+        id: "newSurface.onThisMac",
+        group: GROUP,
+        title: t("ActionCatalog", "action.newSurface.onThisMac", "New Terminal Tab on This Mac"),
+        keywords: &["tab", "terminal", "create", "local", "mac", "cloud", "machine", "vm"],
+        category: "tab",
+        symbol: "laptopcomputer",
+        surfaces: PALETTE | CONTEXT_MENU,
+        surface_plan: SurfacePlan { cli: Some(Decision::Offered), context_menus: &[Placement::at("newTab", "create", 1)], ..SurfacePlan::DEFAULT },
+        arguments: &[args::CWD.optional(), args::KEEP.optional()],
+        targets: &["tab"],
+        cli_name: "tab new-local-terminal",
         starts_terminal: true,
         opens_workspace_content: true,
         ..Action::DEFAULT

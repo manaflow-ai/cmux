@@ -144,6 +144,8 @@ enum PaneHandlers {
         let sizingPolicy = insertion == nil ? LayoutSizingCoordinator.splitPolicy(daemon: daemon, layoutModel: content?.layoutModel) : nil
         let sizing = sizingPolicy != nil ? [] : (insertion?.sizing ?? controller.flatMap { content?.layoutModel.splitSizingChanges(splitting: $0.layoutPaneID, axis: axis) } ?? [])
         let daemonDirection = SplitDirection(rawValue: plan.daemonDirection) ?? .right
+        // Cmd-D and every split's terminal beside a Cloud chat: on its machine, as New Terminal Tab (RemoteTerminalService.openTerminal).
+        if insertion == nil, ctx.services.remoteTerminals.openTerminal(besides: controller?.selectedTab, in: pane, home: daemon, cwd: cwd, onThisMac: invocation["onThisMac"]?.boolValue == true, splitting: daemonDirection) { return }
         let swapTowards = plan.swapTowards.flatMap(PaneDirection.init(rawValue:))
         let intent = content?.beginFocusIntent()
         let splitSize = controller.flatMap { paneProjectedSplitTerminalSize($0, axis: axis, insertFirst: swapTowards != nil) }

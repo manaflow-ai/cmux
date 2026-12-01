@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextRemoteView
 import CmuxNextTerminal
 import Observation
 
@@ -174,12 +175,16 @@ final class RemoteTerminalService {
         let name = ref.map(machineName) ?? tab.displayTitle
         let daemon = ref.flatMap { services.machines.daemon(session: $0.sessionID) }
         view.onConnect = daemon.flatMap { connector(for: $0) }
-        let state: RemoteTerminalPlaceholderView.State = switch daemon?.store.connectionState {
-        case nil: .unknown
+        if let cloud = daemon.flatMap({ services.machines.session($0.machineID) }), cloud.machine.status == .paused {
+            services.agentTabs.cloudMachines.intent(cloud.machineID, signal: "terminal")
+        }
+        let paused = daemon.flatMap { services.machines.session($0.machineID) }?.machine.status == .paused && daemon?.connection == nil // says so, Connect wakes it
+        let linked: RemoteTerminalPlaceholderView.State = switch daemon?.store.connectionState {        case nil: .unknown
         case .connecting?, .connected?: .reconnecting
         case .disconnected?, .failed?: .offline
         }
-        view.show(machine: name, state: state, snapshot: view.snapshotText == RemoteStrings.placeholderNoSnapshot ? nil : view.snapshotText)
+        let state: RemoteTerminalPlaceholderView.State = paused ? .paused : linked
+        view.show(machine: name, state: state, snapshot: view.snapshotText == RemoteTerminalPlaceholderView.noSnapshot ? nil : view.snapshotText)
         return view
     }
 

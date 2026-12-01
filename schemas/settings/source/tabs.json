@@ -1122,6 +1122,31 @@
           ]
         },
         {
+          "key": "newTerminal.opensOnChatMachine",
+          "note": "In a workspace whose chat runs on a Cloud machine, New Terminal Tab (the strip's +, Ctrl-`, the palette, `cmux tab new-terminal`) opens a shell on that machine, in the agent's folder. New Terminal Tab on This Mac and `--on-this-mac` open one here. Leo, 2026-12-01: \"a new terminal would be inside that VM\".",
+          "title": {
+            "key": "settings.newTerminal.opensOnChatMachine",
+            "text": "Open New Terminals on the Chat's Cloud Machine"
+          },
+          "help": {
+            "key": "settings.newTerminal.opensOnChatMachine.help",
+            "text": "In a workspace whose chat runs in Cloud. Right-click + for a terminal on this Mac."
+          },
+          "kind": "toggle",
+          "swift_owner": "NewTerminalMachineSetting",
+          "default": true,
+          "keywords": [
+            "new terminal",
+            "cloud",
+            "machine",
+            "vm",
+            "remote",
+            "ssh",
+            "local",
+            "this mac"
+          ]
+        },
+        {
           "key": "tabs.verticalTabs",
           "note": "Tabs as a vertical list in every workspace; the tab bar's menu turns it on or off.",
           "title": {
