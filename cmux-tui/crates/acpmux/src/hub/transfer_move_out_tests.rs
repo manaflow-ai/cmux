@@ -55,11 +55,15 @@ impl TransferDial for Scripted {
         assert_eq!(daemon, HOLDER);
         let answer = self.answer.lock().unwrap().take();
         let asked = self.asked.clone();
-        Box::pin(async move { Ok(Box::new(ScriptedPages { answer, asked }) as Box<dyn PageSource>) })
+        Box::pin(
+            async move { Ok(Box::new(ScriptedPages { answer, asked }) as Box<dyn PageSource>) },
+        )
     }
 }
 
-fn scripted(answer: Result<Value, RpcError>) -> (Arc<Scripted>, Arc<StdMutex<Vec<(String, Value)>>>) {
+fn scripted(
+    answer: Result<Value, RpcError>,
+) -> (Arc<Scripted>, Arc<StdMutex<Vec<(String, Value)>>>) {
     let asked = Arc::new(StdMutex::new(Vec::new()));
     (Arc::new(Scripted { answer: StdMutex::new(Some(answer)), asked: asked.clone() }), asked)
 }
@@ -94,7 +98,10 @@ async fn the_holders_row_over_the_circuit_answers_with_no_hub() {
 async fn an_older_holders_refusal_goes_to_the_hub() {
     for refusal in [
         RpcError::method_not_found(MOVE_OUT_METHOD),
-        super::super::transfer_pull::pull_error("not_yours", "this move does not go to the machine that asks"),
+        super::super::transfer_pull::pull_error(
+            "not_yours",
+            "this move does not go to the machine that asks",
+        ),
         RpcError::new(-32001, "mesh.control_not_allowed"),
     ] {
         let hub = hub();
@@ -133,10 +140,10 @@ fn the_grant_is_the_relay_hooks_for_the_persons_own_machines() {
     use crate::mesh_relay_config::MeshControlFrom;
     let entry = |json: Value| -> MeshControlFrom { serde_json::from_value(json).unwrap() };
     let own = "person-1";
-    // `host join`'s entry lists `move` for the person's own machines.
-    assert!(granted_by(&[MeshControlFrom::same_user()], HOLDER, own));
+    // An entry listing `move` for the person's own machines grants it, as on the relay path.
     assert!(granted_by(&[entry(json!({"sameUser": true, "ops": ["move"]}))], HOLDER, own));
-    // Lifecycle ops alone never grant a move, nor does an entry for one daemon only.
+    // Lifecycle ops alone never grant a move (`host join`'s entry), nor does one daemon's entry.
+    assert!(!granted_by(&[MeshControlFrom::same_user()], HOLDER, own));
     assert!(!granted_by(&[entry(json!({"sameUser": true}))], HOLDER, own));
     assert!(!granted_by(&[entry(json!({"daemonId": HOLDER, "ops": ["move"]}))], HOLDER, own));
     assert!(!granted_by(&[], HOLDER, own));
@@ -162,10 +169,7 @@ async fn over_a_real_circuit_an_ungranted_holder_sends_the_ask_to_the_hub() {
     use crate::transfer_service::{CircuitPages, serve_pages};
     struct Duplexed(Arc<Hub>);
     impl TransferDial for Duplexed {
-        fn open<'a>(
-            &'a self,
-            _: &'a str,
-        ) -> BoxFuture<'a, Result<Box<dyn PageSource>, String>> {
+        fn open<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<Box<dyn PageSource>, String>> {
             let (near, far) = tokio::io::duplex(1 << 16);
             let holder = self.0.clone();
             tokio::spawn(async move { serve_pages(&holder, "asker-daemon", far).await });

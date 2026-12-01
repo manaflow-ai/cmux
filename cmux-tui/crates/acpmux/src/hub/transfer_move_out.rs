@@ -68,7 +68,10 @@ fn classify(answered: Result<Value, RpcError>) -> Asked {
             Asked::Unknown(
                 super::transfer_pull::pull_error(
                     "unknown",
-                    format!("the holder did not answer the move_out over its circuit: {}", e.message),
+                    format!(
+                        "the holder did not answer the move_out over its circuit: {}",
+                        e.message
+                    ),
                 )
                 .with_data(json!({"unknown": true})),
             )
