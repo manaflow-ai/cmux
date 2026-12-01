@@ -160,6 +160,27 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(u.classify_merge({"state": "success", "description": "UI proof is off (x)"})[0], "off")
         self.assertEqual(u.classify_merge({"state": "success", "description": "gui-flows at this head"})[0], "proved")
 
+    def test_report_times_push_to_proof_to_the_posted_record(self) -> None:
+        sha, other = "a" * 40, "b" * 40
+
+        def comment(head, suite, took, pushed, posted):
+            rec = record(suite=suite, head=head)
+            rec["timing"] = {"pushed_at": pushed, "push_to_proof_s": took}
+            return {"body": proof_record.render(rec), "created_at": posted}
+
+        comments = [comment(sha, "ios-flows", 400, "2026-11-29T10:05:50Z", "2026-11-29T12:08:19Z"),
+                    comment(sha, "web-flows", 165, "2026-11-29T13:03:40Z", "2026-11-29T13:06:25Z"),
+                    comment(other, "ios-flows", 60, "2026-11-29T13:03:40Z", "2026-11-29T13:04:40Z"),
+                    {"body": "no record", "created_at": "2026-11-29T13:04:40Z"}]
+        got = u.push_to_proof(comments, sha)
+        self.assertEqual([r["suite"] for r in got], ["ios-flows", "web-flows"])
+        self.assertEqual(got[0]["s"], 7349.0)  # posted 2 h late: the wait counts, not the look's 400 s
+        self.assertEqual(got[1]["s"], 165.0)
+        summary = u.time_summary(got)
+        self.assertEqual(summary["all"]["n"], 2)
+        self.assertEqual(summary["all"]["within_5_min"], 1)
+        self.assertEqual(summary["web-flows"]["p50_min"], 2.8)
+
 
 class PixelDiffTest(unittest.TestCase):
     def test_same_and_changed(self) -> None:
@@ -286,6 +307,19 @@ class SwiftDrawsTest(unittest.TestCase):
         self.assertEqual(u.affects([root + "A.swift", root + "B.swift"], read=read), "app")
         self.assertEqual(u.affects([root + "A.swift"], read=read), "")
 
+    def test_markdown_wrapped_declaration_counts(self) -> None:
+        # cmux#68796 (2026-11-30): "**Visual:** none (...)" read as undeclared and stopped its land twice.
+        for body in ("**Visual:** none (launch ordering only)", "**Visual: none** (launch ordering only)",
+                     "- Visual: none (launch ordering only)", "* __Visual:__ none: launch ordering only",
+                     "_Visual: none_ (launch ordering only)"):
+            with self.subTest(body=body):
+                state, why = u.verdict("app", body, {}, [], 7)
+                self.assertEqual(state, "success")
+                self.assertIn("launch ordering only", why)
+        self.assertNotEqual(u.verdict("app", "no Visual: none here", {}, [], 7)[0], "success")
+        self.assertTrue(u.DECLARED_COMPLETE.search("**Visible-UI:** complete"))
+        self.assertTrue(u.DECLARED_NOT_NEW.search("- **Visible-UI: none** (a fix)"))
+
     def test_declared_none_still_passes_a_drawing_file(self) -> None:
         state, why = u.verdict("app", "Visual: none (logging only)", {}, [], 7)
         self.assertEqual(state, "success")
@@ -405,7 +439,8 @@ class RouterTest(unittest.TestCase):
         wf = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text())
         route = wf["jobs"]["route"]
         self.assertIn("ui_status", route["outputs"])
-        sparse = route["steps"][0]["with"]["sparse-checkout"]
+        checkout = next(s for s in route["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+        sparse = checkout["with"]["sparse-checkout"]
         self.assertIn("scripts/ci/ui_proof_verdict.py", sparse)
         self.assertIn("scripts/ci/proof_record.py", sparse)
         self.assertTrue(any(s.get("name") == "Post the UI proof status" for s in route["steps"]))
@@ -425,7 +460,7 @@ class LookFailedTest(unittest.TestCase):
         state, desc = u.look_failed(self.CANCELLED, 61289)
         self.assertEqual(state, "failure")
         self.assertTrue(desc.startswith(u.LOOK_FAILED + ": " + self.CANCELLED))
-        self.assertIn("hot-verify.py look --pr 61289 --record", desc)
+        self.assertIn("cmux-ci hot-verify 61289 --look --record", desc)
         self.assertLessEqual(len(desc), 140)
         self.assertIn("one more look is queued", u.look_failed(self.CANCELLED, 1, again=True)[1])
         self.assertLessEqual(len(u.look_failed("x " * 200, 1)[1]), 140)
@@ -513,7 +548,7 @@ class LookFailedTest(unittest.TestCase):
         self.assertEqual(self.gate(RuntimeError("403"))[0], "pending")
 
     @staticmethod
-    def node(n, state, created, desc="Visual change, no look at this head: hot-verify.py look"):
+    def node(n, state, created, desc="Visual change, no look at this head: cmux-ci hot-verify 1 --look --record"):
         return {"number": n, "headRefOid": f"{n:040d}", "commits": {"nodes": [{"commit": {"status": {"context": (
             {"state": state, "createdAt": created, "description": desc} if state else None)}}}]}}
 
@@ -757,6 +792,26 @@ class LookFailedTest(unittest.TestCase):
 
 
 
+class LookHintTest(unittest.TestCase):
+    """The hint an agent is told to run for a waiting look must parse as written: `hot-verify.py look --pr N --record`
+    exits 2 (--source, --app, --out are required); `cmux-ci hot-verify N --look --record` works from any host."""
+
+    WORKS = "cmux-ci hot-verify {pr} --look --record"
+
+    def test_every_look_hint_names_a_command_that_parses(self) -> None:
+        for rel in ("scripts/ci/ui_proof_verdict.py", "scripts/ci/pr_router.py", "scripts/ci/base_red_excuse.py"):
+            text = (ROOT / rel).read_text()
+            self.assertNotRegex(text, r"hot-verify\.py look --pr", f"{rel} hints a look command that exits 2")
+        self.assertEqual(u.LOOK_CMD, self.WORKS)
+
+    def test_pending_and_failed_descriptions_name_the_working_command(self) -> None:
+        self.assertIn(self.WORKS.format(pr=7), u.look_failed("cancelled", 7)[1])
+        state, desc = u.verdict("app", "", {}, [], 7)
+        self.assertEqual(state, "pending")
+        self.assertIn(self.WORKS.format(pr=7), desc)
+        self.assertNotIn("hot-verify.py", desc)
+
+
 class BaseMergeCarryTest(unittest.TestCase):
     """cmux#46235: a look at 0bbdc46b, the train's base merges to cca4e6ce and 4abda3b6, and each head waited 2 h for
     a new look."""
@@ -823,6 +878,12 @@ class BaseMergeCarryTest(unittest.TestCase):
                    f"{self.B2}...{self.NEW}": {"webviews/src/a.tsx": self.OWN_SHIFTED}}
         chain = {self.NEW: [self.MID, self.B2], self.MID: [self.OLD, self.B1]}
         self.assertEqual(self.carry(chain, moved, patches=patches), "")
+
+    def test_seven_base_merges_carry(self) -> None:
+        # cmux#39685: a look at e6768a42, then 7 base merges (the train and cmux-bot, 11 h); the old cap of 6 refused it
+        shas = [self.OLD] + [f"{i:040x}" for i in range(1, 7)] + [self.NEW]
+        chain = {shas[i + 1]: [shas[i], f"{0xb0 + i:040x}"] for i in range(7)}
+        self.assertEqual(self.carry(chain), "")
 
     def test_caps_and_unread_carry_nothing(self) -> None:
         far = {self.NEW: [self.MID, self.B1], self.MID: [self.MID, self.B2]}  # never reaches OLD

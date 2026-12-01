@@ -55,13 +55,13 @@ mod inbound;
 mod pending;
 pub(crate) mod receipt;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod delivery_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod inbound_close_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod repo_sync_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod review_policy_tests;
 
 impl Hub {
@@ -248,7 +248,7 @@ impl Hub {
             .and_then(Value::as_str)
             .ok_or_else(|| RpcError::invalid_params("path is required"))?;
         let p = std::path::PathBuf::from(raw);
-        let p = if p.is_absolute() { p } else { session.meta().cwd.join(p) };
+        let p = if p.is_absolute() { p } else { session.read_meta(|m| m.cwd.clone()).join(p) };
         // Rules match the path text: resolve `.` and `..` first so
         // `src/../../secret` is judged (and written) as where it lands.
         Ok(normalize_path(&p))
@@ -278,7 +278,7 @@ impl Hub {
             .to_owned();
         // Show the path relative to the session directory; the harness may
         // hand back the canonical form (/private/var vs /var on macOS).
-        let cwd = session.meta().cwd;
+        let cwd = session.read_meta(|m| m.cwd.clone());
         let cwd_canon = cwd.canonicalize().unwrap_or_else(|_| cwd.clone());
         let shown = path
             .strip_prefix(&cwd)
@@ -286,7 +286,7 @@ impl Hub {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_else(|_| path.to_string_lossy().into_owned());
         let request = json!({
-            "sessionId": session.meta().agent_session_id.clone().unwrap_or_else(|| session.id.clone()),
+            "sessionId": session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_else(|| session.id.clone()),
             "toolCall": {"toolCallId": format!("fs-{}", uuid::Uuid::now_v7()), "title": format!("Write {shown}"), "kind": "edit", "status": "pending", "rawInput": {"path": path, "bytes": content.len()}, "locations": [{"path": path}]},
             "options": [
                 {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
@@ -348,7 +348,7 @@ impl Hub {
         // The remote floor: a Web turn judges, asks about and reads the
         // resolved file; outside its folder it asks first.
         let target = if Self::web_turn(session) {
-            let t = super::remote_floor::read_target(&path, &session.meta().cwd);
+            let t = super::remote_floor::read_target(&path, &session.read_meta(|m| m.cwd.clone()));
             if let Some(t) = &t {
                 path.clone_from(&t.real);
             }
@@ -362,14 +362,16 @@ impl Hub {
         let config_policy = self.config.read().await.permission_policy;
         let policy = Self::stored_policy_for(session, config_policy);
         let probe = json!({"toolCall": {"title": format!("Read {}", path.display()), "kind": "read", "rawInput": {"path": path}}});
-        let rule =
-            session.meta().permission_rules.as_ref().and_then(|r| super::rules::decide(r, &probe));
+        let rule = session
+            .read_meta(|m| m.permission_rules.clone())
+            .as_ref()
+            .and_then(|r| super::rules::decide(r, &probe));
         let mut denied = matches!(rule, Some(super::rules::RuleDecision::Deny))
             || (rule.is_none() && policy == PermissionPolicy::DenyAll);
         if !denied && (outside || matches!(rule, Some(super::rules::RuleDecision::Ask))) {
             // An `ask` rule prompts for the read like any other tool call.
             let request = json!({
-                "sessionId": session.meta().agent_session_id.clone().unwrap_or_else(|| session.id.clone()),
+                "sessionId": session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_else(|| session.id.clone()),
                 "toolCall": {"toolCallId": format!("fs-{}", uuid::Uuid::now_v7()), "title": format!("Read {}", path.display()), "kind": "read", "status": "pending", "rawInput": {"path": path}, "locations": [{"path": path}]},
                 "options": [
                     {"optionId": "allow_once", "name": "Allow", "kind": "allow_once"},
@@ -516,7 +518,7 @@ impl Hub {
         if !matches!(
             request.pointer("/toolCall/kind").and_then(Value::as_str),
             Some("read" | "search" | "think" | "fetch" | "switch")
-        ) && super::repo_sync::wait(session, session.meta().cwd, || {
+        ) && super::repo_sync::wait(session, session.read_meta(|m| m.cwd.clone()), || {
             session.permission_epoch.load(Ordering::SeqCst) != epoch
                 || stale_turn(session, &turn_id)
         })
@@ -810,7 +812,10 @@ impl Hub {
             // A tool prompt in a chat an agent or a script started is refused once nobody
             // attended it for the bound (`unattended_ask.rs`).
             let unattended = (!needs_person
-                && super::unattended_ask::applies(session.meta().created_by.as_ref(), policy))
+                && super::unattended_ask::applies(
+                    session.read_meta(|m| m.created_by.clone()).as_ref(),
+                    policy,
+                ))
             .then(super::unattended_ask::bound)
             .flatten()
             .map(|bound| (policy, bound));
@@ -1393,6 +1398,8 @@ fn full_access_mode(m: &SessionMeta) -> Option<String> {
 /// deny-all, rules and Web turns ahead of it. `start`: the full-access mode new chats of its
 /// profile start in now, when the chat ran it as the ask began (`Hub::plain_session_is`), which
 /// counts as cmux's own while the chat still runs it and no narrower mode cmux set stands.
+/// `standin`: full access's stand-in the chat ran as the ask began (`Hub::is_start_standin`), on a
+/// harness with no full-access mode; it counts while the chat still runs it.
 fn full_access_allow(
     session: &Session,
     request: &Value,
@@ -1557,7 +1564,7 @@ fn remember_stderr(tail: &mut std::collections::VecDeque<String>, clean: &str) {
     tail.push_back(short_text(clean, STDERR_LINE_CAP));
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod stderr_tests {
     /// Each raw line through one session's stream into its tail, as `Inbound::Stderr` does.
     fn feed(lines: &[String]) -> Vec<String> {
@@ -1728,7 +1735,7 @@ fn probe_env(
     local(own)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod probe_env_tests {
     use std::collections::BTreeMap;
 

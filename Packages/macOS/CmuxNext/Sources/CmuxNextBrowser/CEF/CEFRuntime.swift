@@ -95,7 +95,7 @@ final class CEFRuntime {
             self?.tabsByBrowser.values.filter { !$0.isClosed && $0.isContentHidden && CEFPageRendererGC.isCmuxPage($0.state.url) } ?? []
         },
         notify: { await CEFHiddenPageTrim.notice($0) })
-    /// The focused agent chat's own renderer (`CEFOwnChatRenderer`).
+    /// The focused agent chat's own renderer while a chat streams (`CEFOwnChatRenderer`).
     private(set) lazy var ownChatRenderer = CEFOwnChatRenderer(name: { [weak self] browser in
         self?.shim?.pageOwnRenderer?(browser)
     })
@@ -442,10 +442,10 @@ final class CEFRuntime {
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
     }
 
-    /// Returns once `gate` is open (at once when it is nil or already open); true when it waited.
+    /// Returns once `gate` is open (at once when nil or open; true when it waited), ahead of the gate's other launch work (``FirstFrameGate/openedFirst()``).
     static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
         guard let gate, !gate.isOpen else { return false }
-        await gate.opened()
+        await gate.openedFirst()
         return true
     }
 

@@ -314,13 +314,19 @@ public final class CEFEngine: BrowserEngine {
     @MainActor public var trackerStats: CEFTrackerStats { CEFHostView.trackerStats.with(hostedPages: hostedPageFields) }
     /// The page work a divider drag's frame-timing work line reports (`TransitionFrameLog.workCounts`): running totals of
     /// page window detaches and attaches and of resize fences made, joined, presented, missed and expired (goal
-    /// instant-splits, gap row 1). Integer reads only: no hosted page fields.
+    /// instant-splits, gap row 1), and the main-thread microseconds of the detach and attach calls and of the fence joins
+    /// (`detach_us`, `attach_us`, `fence_join_us`). Integer reads only: no hosted page fields.
     @MainActor public static var dragWorkCounts: [(String, Int)] {
         let stats = CEFHostView.trackerStats
         return [("detaches", stats.detaches), ("attaches", stats.attaches), ("fences", stats.resizeFences),
                 ("fence_joined", stats.resizeFenceJoined), ("fence_presented", stats.resizeFencePresented),
-                ("fence_missed", stats.resizeFenceMissed), ("fences_expired", stats.resizeFencesExpired)]
+                ("fence_missed", stats.resizeFenceMissed), ("fences_expired", stats.resizeFencesExpired),
+                ("detach_us", micros(stats.detachSeconds)), ("attach_us", micros(stats.attachSeconds)),
+                ("fence_join_us", micros(stats.resizeFenceJoinSeconds))]
     }
+
+    /// Whole microseconds of `seconds`, for the drag work line's integer deltas.
+    static func micros(_ seconds: Double) -> Int { Int((seconds * 1_000_000).rounded()) }
 
     /// Chromium asked for a window (a link, `window.open`,
     /// `chrome.windows.create`) and no Chromium window of its profile exists:

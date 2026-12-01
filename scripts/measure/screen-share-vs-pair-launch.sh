@@ -21,7 +21,10 @@
 set -uo pipefail
 [[ $# -ge 2 ]] || { sed -n '3,4p' "$0" >&2; exit 2; }
 host_mac=$1 viewer_mac=$2; shift 2
-[[ "$host_mac" =~ ^[A-Za-z0-9.-]+$ && "$viewer_mac" =~ ^[A-Za-z0-9.-]+$ && "$host_mac" != "$viewer_mac" ]] \
+# The same name check as screen-share-vs-pair.sh partner=, so a name either half would refuse fails here in seconds,
+# not after hours in the queue.
+name_re='^[A-Za-z0-9][A-Za-z0-9.-]*$'
+[[ "$host_mac" =~ $name_re && "$viewer_mac" =~ $name_re && "$host_mac" != "$viewer_mac" ]] \
   || { echo "HOST_MAC and VIEWER_MAC are two different fleet Mac names" >&2; exit 2; }
 ref="" viewer_ip="" run_args=() host_labels=() queue_anyway=
 while [[ $# -gt 0 ]]; do
@@ -60,7 +63,11 @@ for mac in "$host_mac" "$viewer_mac"; do
   (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
   # The reservation is read from the worker JSON: the --table form prints no RESERVED line on every route (a lane VM's
   # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
-  reserved=$(cmux-ci workers --name "$mac" 2>/dev/null | python3 -c '
+  # A worker's reservation outlives its lease by a heartbeat or more: a lease released and re-granted to you still
+  # showed the old holder (2026-11-29 07:45Z, rc=6 with both Macs leased). The lease list is the truth: a reservation
+  # whose lease id is no longer listed is stale and passes.
+  leases=$(cmux-ci lease list 2>/dev/null)
+  reserved=$(cmux-ci workers --name "$mac" 2>/dev/null | LEASES="$leases" python3 -c '
 import json, os, socket, sys, time
 # A lease this caller holds is its own pin (the controller takes pins from the lease owner account): pass it.
 mine = {"node:" + socket.gethostname().split(".")[0], os.environ.get("CMUX_CI_ACCOUNT", "")} - {"", "node:"}
@@ -69,6 +76,13 @@ except ValueError: sys.exit()
 w = o.get(sys.argv[1]) if isinstance(o, dict) else None
 r = (w or {}).get("reservation") or {}
 held = r.get("state") == "reserved" and (r.get("until") or 0) > time.time()
+import re
+lid = re.search(r"lease-[A-Za-z0-9-]+", r.get("purpose") or "")
+# Only a live row names its lease in brackets ("[lease-...]"); the list also prints ended leases bare ("lease lease-...
+# of cmux17 ended ..."), so a bare substring match kept a swept lease live (2026-11-29 09:20Z, rc=6 on a Mac you hold).
+if held and lid and os.environ.get("LEASES") and "[%s]" % lid.group(0) not in os.environ["LEASES"]:
+    print("mine")  # its row still reads state=reserved: let the state check pass it too
+    sys.exit()
 if held and r.get("owner") in mine:
     print("mine")
 elif held:
