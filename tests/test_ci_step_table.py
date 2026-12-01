@@ -140,6 +140,39 @@ class GuardStepsReachedTest(unittest.TestCase):
         self.assertEqual(dead, sorted(self.NEVER_ON_A_PULL_REQUEST))
         self.assertIn("tooling-tests-1", ci_steps.route(t, ["art/manifest.json"], pr_scope=True, tier="pr")["linux"])
 
+    # cmux-next-guards.yml jobs a feat-cmux-next pull request skips (no full-ci label), whose checks then run only
+    # after merge. nightly-guards, release-notary and ci-guard-group run ci-guards.yml groups (guard_read_paths.py);
+    # tooling-tests is tooling-tests-1..5; security-holes is the security-holes step.
+    PR_SKIPPED_GUARD_JOBS = ("static-checks", "own-change-checks", "pinned-asset-store", "rust-notices-tree")
+    # A script such a job runs that no step-table step runs, with why that is fine.
+    GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST = {
+        "scripts/ci/receipt_input_key.py": "shadow receipts of the job itself, no check",
+        "scripts/ci/toolchain-r2.sh": "toolchain restore, no check",
+        "scripts/ci/user_visible_defaults.py": "warning only; it never fails the job",
+        "tests/test_user_visible_defaults.py": "warning only; it never fails the job",
+        "tests/test_webviews_no_duplicate_import_names.py": "cmux-next-compile-preflight.yml runs it on a pull request "
+                                                            "whose change reaches a web bundle (pr-router.yml)",
+        "scripts/cmux-next/check-pinned-assets.sh": "reads the R2 asset store, whose keys the step table's linux job "
+                                                    "does not hold (pinned-asset-store, same-repo pushes)",
+        "scripts/cmux-next/check-menu-actions.py": "base red until ComputerUseMenuBarExtra.swift's 4 inline rows move "
+                                                   "to registered actions; then a step",
+    }
+
+    def test_a_guard_a_pull_request_skips_runs_its_scripts_on_the_pull_request(self) -> None:
+        # hosted#1651's class: a change to what a skipped guard reads merged untested. Every script those jobs run is
+        # a step-table step's too (routed on what it reads), or listed above with why not.
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-guards.yml").read_text(encoding="utf-8"))
+        table = (ROOT / "ci/steps.toml").read_text(encoding="utf-8") + "".join(
+            p.read_text(encoding="utf-8") for p in sorted((ROOT / "ci/steps.d").glob("*.toml")))
+        script = re.compile(r"(?:scripts|tests|webviews/scripts)/[\w./-]+\.(?:py|sh|mjs|js)(?![\w.])")
+        missing = set()
+        for job in self.PR_SKIPPED_GUARD_JOBS:
+            for step in workflow["jobs"][job].get("steps", []):
+                for path in script.findall(step.get("run") or ""):
+                    if path not in table and path not in self.GUARD_SCRIPT_NOT_ON_A_PULL_REQUEST:
+                        missing.add(f"{job}: {path}")
+        self.assertEqual(sorted(missing), [])
+
 
 class EgressScanGuardsTest(unittest.TestCase):
     """A product change that adds an outbound host or egress site runs the privacy and egress registry tests on its

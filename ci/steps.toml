@@ -238,13 +238,31 @@ job = "linux"
 timeout = 120
 title = "Runtime-added capabilities are runtime_only"
 about = "every capability identify_capabilities adds at runtime and the app lists is in check-daemon-capabilities.sh's runtime_only, so the nightly's static check passes"
+# It also reads every crate's consts (a renamed or moved capability const) and daemon_capability_needs.py's
+# RUNTIME_ONLY, so those route it too; `**` needs pr_scope = false to route on a pull request (#57511).
 inputs = [
+  "cmux-tui/crates/**.rs",
   "cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs",
   "plans/cmux-next/daemon-capabilities.json",
   "scripts/cmux-next/check-daemon-capabilities.sh",
+  "scripts/cmux-next/daemon_capability_needs.py",
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
+pr_scope = false
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
+
+# cmux-next-guards' static checks run check-group-menus.py, a job a pull request skips, so a change that moved a
+# group row into a folder merged with it skipped. Under a second, offline.
+[step.group-menus]
+job = "linux"
+timeout = 60
+title = "The group rows stay at the top of the right-click menus"
+about = "check-group-menus.py: the workspace and tab group actions are top-level rows of their context menus in action-surfaces.json"
+inputs = [
+  "plans/cmux-next/action-surfaces.json",
+  "scripts/cmux-next/check-group-menus.py",
+]
+run = "python3 scripts/cmux-next/check-group-menus.py"
 
 [step.fixture-daemon-capabilities]
 job = "linux"
@@ -5650,4 +5668,165 @@ channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' cmux-tui/rust-toolchain.to
 cargo +"$channel" test --release --locked --manifest-path scripts/bench/phone-speed/Cargo.toml
 cargo +"$channel" run --release --locked --manifest-path scripts/bench/phone-speed/Cargo.toml -- check
 python3 scripts/bench/tests/test_phone_speed.py
+'''
+
+# cmux-next-guards' static-checks and own-change-checks run these, jobs a feat-cmux-next pull request skips, so a
+# change that broke one merged with it skipped (hosted#1651's class). They run here on the pull request whose change
+# they read. A `**` input routes on a pull request only with pr_scope = false (#57511).
+[step.sans-io-guard]
+job = "linux"
+timeout = 120
+title = "cmux-next sans-IO guard"
+about = "check-sans-io.py: a sans-IO Rust module takes time, I/O and tasks from its caller; and the guard's own tests"
+inputs = [
+  "cmux-tui/crates/**.rs",
+  "scripts/cmux-next/check-sans-io.py",
+  "scripts/cmux-next/rust_test_modules.py",
+  "tests/test_sans_io_guard.py",
+]
+pr_scope = false
+run = '''
+python3 -I scripts/cmux-next/check-sans-io.py "$PWD"
+python3 tests/test_sans_io_guard.py
+'''
+
+[step.home-rules-ops]
+job = "linux"
+timeout = 180
+title = "Swift calls only home rules ops cmux-home-rules answers"
+about = "check-home-rules-ops.py: every op the Swift app sends cmux-home-rules is one its ops.rs lists"
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/**.swift",
+  "cmux-tui/crates/cmux-home-rules/src/**",
+  "scripts/cmux-next/check-home-rules-ops.py",
+]
+pr_scope = false
+run = "python3 scripts/cmux-next/check-home-rules-ops.py --self-test && python3 scripts/cmux-next/check-home-rules-ops.py"
+
+[step.defaults-guard-tests]
+job = "linux"
+timeout = 900
+title = "The defaults snapshot tests"
+about = "tests/test_defaults_guard.py: defaults_guard.py's snapshot of user-visible defaults, on fixture repos"
+inputs = [
+  "scripts/ci/defaults_guard.py",
+  "tests/test_defaults_guard.py",
+]
+run = "python3 tests/test_defaults_guard.py"
+
+[step.ghostty-vt-notices-data]
+job = "linux"
+timeout = 300
+title = "libghostty-vt notices: link graph, package notices, license fixtures"
+about = "cmux-next-guards' static checks of vt-link-graph.json against the ghostty gitlink, package-notices.json against the graph, and the nightly's Ghostty license checks on fixtures"
+inputs = [
+  "ghostty",
+  "ghostty-next",
+  "cmux-tui/rust-toolchain.toml",
+  "cmux-tui/crates/ghostty-vt-sys/**",
+  "cmux-tui/dist/notices/**",
+  "cmux-tui/dist/scripts/package_notices.py",
+  "cmux-tui/build-support/notices/**",
+  "scripts/cmux-next/notices/*",
+]
+pr_scope = false
+run = '''
+python3 scripts/cmux-next/notices/check_ghostty_vt_notices.py --check-link-graph scripts/cmux-next/notices/vt-link-graph.json
+python3 cmux-tui/dist/scripts/package_notices.py check-data
+python3 cmux-tui/build-support/notices/ghostty/test_ghostty_licenses.py
+python3 scripts/cmux-next/notices/test_check_bundle_notices.py
+python3 scripts/cmux-next/notices/test_check_ghostty_vt_notices.py
+'''
+
+# own-change-checks' base-relative ratchets: a pull request's checkout is its merge commit, so HEAD^1 is its base.
+[step.crash-ratchet-base]
+job = "linux"
+timeout = 600
+title = "cmux-next crash ratchet"
+about = "crash-ratchet-against-base.sh: crash-prone Swift and Rust patterns and env writes only go down against the base"
+inputs = [
+  "**.swift",
+  "**.rs",
+  "scripts/cmux-next/crash_ratchet.py",
+  "scripts/cmux-next/crash-*.json",
+  "scripts/cmux-next/env-write-allowlist.json",
+  "scripts/ci/crash-ratchet-against-base.sh",
+]
+pr_scope = false
+run = "EVENT_NAME=pull_request scripts/ci/crash-ratchet-against-base.sh"
+
+[step.localization-debt-ratchet]
+job = "linux"
+timeout = 300
+title = "cmux-next localization debt ratchet"
+about = "localization_catalog.py check: catalog debt only goes down against the base (and the base's own debt is the base's)"
+inputs = [
+  "**.xcstrings",
+  "scripts/localization_catalog.py",
+  "scripts/localization-*.json",
+  "scripts/cmux-next/string_catalogs.py",
+]
+pr_scope = false
+run = '''
+args=()
+base_baseline="$(mktemp)"
+if git show "HEAD^1:scripts/localization-debt-baseline.json" > "$base_baseline" 2>/dev/null; then
+  base_root="$(mktemp -d)"
+  git archive HEAD^1 -- ':(glob)Resources/**/*.xcstrings' ':(glob)Packages/macOS/*/Sources/**/*.xcstrings' \
+    scripts/localization_catalog.py scripts/localization-allowed-omissions.json scripts/localization-plurals.json \
+    | tar -x -C "$base_root"
+  args=(--base-baseline "$base_baseline" --base-root "$base_root")
+fi
+python3 scripts/localization_catalog.py check ${args[@]+"${args[@]}"}
+'''
+
+[step.app-size-cap]
+job = "linux"
+timeout = 300
+title = "CmuxNextApp size cap (warn-only)"
+about = "check-app-size.sh against the base: the App target's code lines stay under the cap; over it warns, a broken check fails"
+inputs = [
+  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/**",
+  "scripts/cmux-next/app-size-baseline.txt",
+  "scripts/cmux-next/check-app-size.sh",
+  "scripts/cmux-next/count-swift-code-lines.py",
+]
+pr_scope = false
+run = '''
+rc=0
+scripts/cmux-next/check-app-size.sh --base HEAD^1 "$PWD" || rc=$?
+if (( rc == 1 )); then
+  echo "::warning title=CmuxNextApp size cap (warn-only)::the App target is over its size cap; see this step's log"
+  exit 0
+fi
+exit "$rc"
+'''
+
+[step.generated-files-guard]
+job = "linux"
+timeout = 300
+title = "cmux-next no new generated files"
+about = "generated_files_guard.py check against the base: a change adds no committed generated output the manifest does not allow"
+# Any added file can be a generated one, so every change routes it (about 45 s).
+inputs = ["**"]
+pr_scope = false
+run = 'python3 scripts/ci/generated_files_guard.py check --repo . --base "$(git rev-parse HEAD^1)" --head HEAD'
+
+[step.generated-files-guard-tests]
+job = "linux"
+timeout = 600
+title = "The generated files guard's and generated merge's own tests"
+about = "tests/test_generated_files_guard.py and tests/test_generated_merge.py on fixture repos (about 2.5 min)"
+inputs = [
+  "scripts/ci/generated_files_guard.py",
+  "scripts/ci/generated-files.json",
+  "scripts/ci/generated-files-baseline.txt",
+  "scripts/cmux-next/generated_outputs.py",
+  "scripts/cmux-next/settings-exports.txt",
+  "tests/test_generated_files_guard.py",
+  "tests/test_generated_merge.py",
+]
+run = '''
+python3 tests/test_generated_files_guard.py
+python3 tests/test_generated_merge.py
 '''
