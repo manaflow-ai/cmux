@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46551791280",
+  "recorded_at": "2026-12-01T01:32:09Z",
+  "reason": "cmux-tui 8c859f0ae7c6 changes the image's cmux-tui (pinned 3ac5c9a17614)",
+  "dry_run": false,
+  "cmux_tui": "8c859f0ae7c6b52f06e345797f08740356166eac",
+  "fixes": [
+    {
+      "sha": "368501b2d344fc305064a021d80b7d14fb6d1079",
+      "mergedAt": "2026-12-01T00:18:22Z",
+      "subject": "acpmux-client: skip op kinds a newer daemon adds instead of dropping the frame (#70076)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T01:32:09Z",
+    "snapshot_id": "sh-2b4bb5b4e46147f1a483303f2960dbaf",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46551791280): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "e398e54172746cd5a2096725112e29f90831db50",
+    "image": "cloud-native-auto-8c859f0a-46551791280-1",
+    "revision": "ci-46551791280-1",
+    "at": "2026-12-01T01:32:09Z"
+  },
+  "rolled_back": false
+}
