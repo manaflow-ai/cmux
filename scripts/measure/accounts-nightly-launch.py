@@ -172,11 +172,13 @@ def main():
         while time.monotonic() < deadline:
             if launcher.poll() is not None:
                 raise RuntimeError("NIGHTLY exited before its private socket was ready")
-            reply = subprocess.run([cli, "app", "identify", "--json"], env=cli_env,
-                                   capture_output=True, text=True, timeout=10)
+            # Until the app's socket answers, `identify` can hang past its 10 s: retry to the deadline (one slow
+            # first answer used to end the walk as a bare TimeoutExpired, cmux#70799).
             try:
+                reply = subprocess.run([cli, "app", "identify", "--json"], env=cli_env,
+                                       capture_output=True, text=True, timeout=10)
                 identity = json.loads(reply.stdout)
-            except ValueError:
+            except (subprocess.TimeoutExpired, ValueError):
                 identity = {}
             if identity.get("app_bundle_path") == str(app) and isinstance(identity.get("pid"), int):
                 owned_pid = identity["pid"]
@@ -191,6 +193,9 @@ def main():
     except Exception as error:
         # RuntimeErrors here contain only our static diagnostics, never command output or credentials.
         reason = str(error) if type(error) is RuntimeError else type(error).__name__
+        if isinstance(error, subprocess.TimeoutExpired) and error.cmd:
+            # Name the step without its arguments (they can hold paths, never secrets, but stay short).
+            reason += ": " + " ".join(Path(str(part)).name for part in list(error.cmd)[:3])
         (evidence / "launcher-error.json").write_text(json.dumps({"ok": False, "reason": reason}) + "\n")
         print(f"Accounts NIGHTLY probe failed: {reason}", flush=True)
     finally:
