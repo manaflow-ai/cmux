@@ -16,7 +16,7 @@ mod queue_after_compaction;
 #[path = "queue_closing.rs"]
 mod queue_closing;
 use queue_closing::refuses_closing;
-pub(super) use queue_closing::{closing, closing_error, is_lane_report, refuses_closing_run};
+pub(super) use queue_closing::{closed_error, closing, is_lane_report, refuses_closing_run};
 
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
@@ -605,7 +605,7 @@ impl Hub {
                 session.queued.fetch_sub(1, Ordering::SeqCst);
                 // Its close may have begun while it waited for the turn.
                 if refuses_closing(&p) && closing(session) {
-                    return Err(Err(closing_error()));
+                    return Err(Err(closed_error(session)));
                 }
                 // A move began while it waited for the lock (`transfer_out.rs`): it runs nowhere.
                 if session.moving().is_some() {
@@ -875,7 +875,7 @@ impl Hub {
         // A lane's report to a parent whose close has begun: refused, never reopening it
         // (`lane_reports.rs`).
         if refuses_closing(p) && closing(session) {
-            return Some(closing_error());
+            return Some(closed_error(session));
         }
         // Nor once a shutdown began: no agent may start from then on (`shutdown.rs`).
         if refuses_closing(p) && self.shutting_down() {
