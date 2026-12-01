@@ -1600,6 +1600,14 @@ export interface ListWorkspacesRequest extends CmuxRequestBase {
 }
 export type ListWorkspacesResult = T.Tree;
 
+/** Protocol v12; authority: local-admin. */
+export interface LiveAutoRequest extends CmuxRequestBase {
+  cmd: "live-auto";
+  "op": string;
+  "worktree"?: (string) | null;
+}
+export type LiveAutoResult = T.JsonValue;
+
 /** Protocol v12; authority: control. */
 export interface MachineListeningTcpRequest extends CmuxRequestBase {
   cmd: "machine-listening-tcp";
@@ -2191,6 +2199,17 @@ export interface ReattachViewRequest extends CmuxRequestBase {
   "counts"?: (boolean) | null;
   "surface": T.Id;
 }
+
+/** Protocol v12; authority: control. */
+export interface RecordNotificationDeliveryRequest extends CmuxRequestBase {
+  cmd: "record-notification-delivery";
+  /** shown or suppressed. */
+  "desktop": string;
+  "notification": bigint;
+  /** Why: viewed, typing, muted, quiet-hours, desktop-never, app-active, poster-no-banner, permission-denied, incognito, digest. */
+  "reason"?: (string) | null;
+}
+export type RecordNotificationDeliveryResult = T.JsonValue;
 
 /** Protocol v10; authority: local-admin. */
 export interface RegisterBrowserProviderRequest extends CmuxRequestBase {
@@ -3180,6 +3199,16 @@ export interface UrlOpenSubscribeRequest extends CmuxRequestBase {
 }
 export type UrlOpenSubscribeResult = T.GuestUrlSubscribeResult;
 
+/** Protocol v12; authority: local-admin. */
+export interface VaultEnvRequest extends CmuxRequestBase {
+  cmd: "vault-env";
+  "access_token": string;
+  "action": string;
+  "params": (T.JsonValue) | null;
+  "platform_origin": string;
+}
+export type VaultEnvResult = T.JsonValue;
+
 /** Protocol v5; authority: control. */
 export interface VtStateRequest extends CmuxRequestBase {
   cmd: "vt-state";
@@ -3364,6 +3393,7 @@ export type CmuxRequest =
   | ListTerminalsRequest
   | ListWorkspaceGroupsRequest
   | ListWorkspacesRequest
+  | LiveAutoRequest
   | MachineListeningTcpRequest
   | MachineUsageRequest
   | MarkWorkspacesProviderManagedRequest
@@ -3418,6 +3448,7 @@ export type CmuxRequest =
   | ReadScreenRequest
   | ReadScrollbackRequest
   | ReattachViewRequest
+  | RecordNotificationDeliveryRequest
   | RegisterBrowserProviderRequest
   | ReleaseAttachedViewSizeRequest
   | ReleaseSurfaceSizeRequest
@@ -3523,6 +3554,7 @@ export type CmuxRequest =
   | UrlOpenClaimRequest
   | UrlOpenResultRequest
   | UrlOpenSubscribeRequest
+  | VaultEnvRequest
   | VtStateRequest
   | WaitForRequest
   | WsListenRequest
@@ -4746,6 +4778,14 @@ export interface CmuxCommandDefinitionMap {
     capability: null;
     stream: null;
   };
+  "live-auto": {
+    request: LiveAutoRequest;
+    result: LiveAutoResult;
+    authority: "local-admin";
+    since: 12;
+    capability: "live-auto-v1";
+    stream: null;
+  };
   "machine-listening-tcp": {
     request: MachineListeningTcpRequest;
     result: T.MachineListeningTcpResult;
@@ -5176,6 +5216,14 @@ export interface CmuxCommandDefinitionMap {
     authority: "control";
     since: 12;
     capability: "sizing-view-detach-v1";
+    stream: null;
+  };
+  "record-notification-delivery": {
+    request: RecordNotificationDeliveryRequest;
+    result: RecordNotificationDeliveryResult;
+    authority: "control";
+    since: 12;
+    capability: "notification-ack-v1";
     stream: null;
   };
   "register-browser-provider": {
@@ -6017,6 +6065,14 @@ export interface CmuxCommandDefinitionMap {
     since: 12;
     capability: null;
     stream: "subscribe";
+  };
+  "vault-env": {
+    request: VaultEnvRequest;
+    result: VaultEnvResult;
+    authority: "local-admin";
+    since: 12;
+    capability: "vault-env-v1";
+    stream: null;
   };
   "vt-state": {
     request: VtStateRequest;

@@ -13,7 +13,34 @@ built nothing and is passed over.
 --wait seconds; nothing when the run's build for a target ended without one (the push is then carried by
 the next point, which is forward-only: the same inputs would have failed this push's own build too).
 
-Every lookup that fails prints nothing, and the push builds as before.
+NO_SELF_WAITER: point-x86_64 waits for its own run's build job, not a `wait` on its own run. That waiter
+(POINT_AT_UPLOAD) held a runner through the build to skip the build job's 266-356 s delta save: 1,718
+runner-min over 206 runs 01-07Z on 2026-11-29 for 32 points.
+
+Every `find` lookup that fails prints nothing, and the push builds as before.
+
+TWIN_NO_WAITER: a twin push holds no runner while its ancestor builds. Its plan takes one `wait --wait 0` look per
+point (x86_64; x86_64 and aarch64): an ancestor build that is done is taken at once, as before; one still running
+is left to the ancestor, whose point jobs name `head SHA --tip REF`: the newest commit at the branch tip's first
+parents whose run of equal v2 tree keys reaches back to SHA. The twin is on the branch before its own run starts,
+so a point that comes after the twin's look always sees it; a look after that point finds the build done.
+The two waiter jobs (twin-x86_64, twin-linux) each held a cmux-linux runner, polling once a minute, for the rest of
+the ancestor's build (x86_64 then aarch64, 15-40 min) on every twin push.
+
+WAIT_THROUGH_REFUSALS: a `wait` read that fails (a 403 for the cmux-bot App's spent hourly quota, a 5xx, a
+timeout) is one miss, and the wait polls again until its --wait budget, which outlasts the quota's hourly reset.
+It used to end the wait at once with nothing, so the point job skipped: run 46156562765's own-run waiter read
+"API rate limit exceeded for installation" at 14:49:15Z on 2026-11-28, 6 s into a build that then uploaded,
+and its point never ran. No run pointed the channel from 13:11:58Z (d0e92049e) while merges landed every
+minute or so.
+
+PENDING_LANE: `find` takes an ancestor whose x86_64 build lane is still queued for its group, not only one whose
+`build x86_64-unknown-linux-musl` job is listed. A lane waiting on its concurrency group lists no build job yet, so
+the twin built the same bytes again: run 46564835416 (578ae30c, 2026-12-01 02:56Z) logged "2 same-key ancestors,
+none with a live or passed x86_64 build" while run 46564034373 (01ea461c, its parent, same v2 tree key) held lane 1
+pending from 02:50:32Z to 02:58:46Z; both then built x86_64 (11 and 18 min). All 4 machine-channel builds the
+ci-job-verdicts pass called waste:no-signal-for-diff (02:21-03:20Z) were such same-key rebuilds. A pending lane a
+newer push supersedes ends with no build: that push builds (or is a later tree), and the point is forward-only.
 """
 
 from __future__ import annotations
@@ -59,6 +86,8 @@ def build_job(target: str) -> re.Pattern[str]:
 
 
 X86 = "x86_64-unknown-linux-musl"
+# Every job of a push run's x86_64 build lane: the caller while it waits for its group, then its inner jobs.
+LANE_X86 = "build-machine-channel x86_64 lane "
 
 
 def first_parents(sha: str, depth: int = MAX_DEPTH) -> list[str]:
@@ -83,6 +112,26 @@ def same_key_ancestors(sha: str, key: Callable[[str], str], parents: Callable[[s
     return found
 
 
+def newest_same_key(sha: str, tip: str, key: Callable[[str], str],
+                    parents: Callable[[str], list[str]] = first_parents) -> str:
+    """The newest commit on TIP's first-parent line whose run of equal tree keys reaches back to SHA; SHA itself
+    when SHA is not on that line (within MAX_DEPTH), its key is unreadable, or the commit after it moved an input."""
+    line = [tip] + parents(tip)
+    if sha not in line:
+        log(f"{sha[:12]} is not within {MAX_DEPTH} first parents of {tip[:12]}: point it")
+        return sha
+    i = line.index(sha)
+    mine = key(sha)
+    if not mine:
+        return sha
+    j = i
+    while j > 0 and key(line[j - 1]) == mine:
+        j -= 1
+    if j < i:
+        log(f"{line[j][:12]} has {sha[:12]}'s tree key, {i - j} commit(s) newer: point it")
+    return line[j]
+
+
 def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str], list[str]] = first_parents
          ) -> int | None:
     twins = same_key_ancestors(sha, key, parents)
@@ -105,10 +154,14 @@ def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str],
             reads += 1
             jobs = (api(f"actions/runs/{run['id']}/jobs?per_page=100") or {}).get("jobs", [])
             for job in jobs:
-                if not pattern.match(job.get("name", "")):
-                    continue
-                if job.get("status") in LIVE or job.get("conclusion") == "success":
-                    log(f"run {run['id']} of {rev[:12]} builds this tree key ({job.get('status')}): take it")
+                name = job.get("name", "")
+                # PENDING_LANE (module docstring): a lane still waiting for its group lists no build TARGET job yet.
+                if pattern.match(name):
+                    took = job.get("status") in LIVE or job.get("conclusion") == "success"
+                else:
+                    took = name.startswith(LANE_X86) and job.get("status") in LIVE
+                if took:
+                    log(f"run {run['id']} of {rev[:12]} builds this tree key ({name}: {job.get('status')}): take it")
                     return int(run["id"])
     log(f"{len(twins)} same-key ancestors, none with a live or passed x86_64 build: build here")
     return None
@@ -119,33 +172,79 @@ def wait(api: Api, run_id: int, targets: list[str], prefix: str, wait_s: float,
     want = {f"{prefix}cmux-tui-{t}" for t in targets}
     deadline = now() + wait_s
     while True:
-        have = {
-            a["name"]
-            for a in (api(f"actions/runs/{run_id}/artifacts?per_page=100") or {}).get("artifacts", [])
-            if not a.get("expired")
-        }
-        if want <= have:
-            log(f"run {run_id} has {', '.join(sorted(want))}")
-            return run_id
-        jobs = (api(f"actions/runs/{run_id}/jobs?per_page=100") or {}).get("jobs", [])
-        for t in targets:
-            if f"{prefix}cmux-tui-{t}" in have:
-                continue
-            mine = [j for j in jobs if build_job(t).match(j.get("name", ""))]
-            if mine and all(j.get("status") == "completed" for j in mine):
-                # Its last artifact upload can trail the job's end by a moment: one more read.
-                again = {
-                    a["name"] for a in (api(f"actions/runs/{run_id}/artifacts?per_page=100") or {}).get("artifacts", [])
-                    if not a.get("expired")
-                }
-                if want <= again:
-                    return run_id
-                log(f"run {run_id}'s {t} build ended ({mine[0].get('conclusion')}) with no artifact")
-                return None
+        try:
+            done, run = _wait_once(api, run_id, targets, prefix, want)
+        except Exception as exc:  # WAIT_THROUGH_REFUSALS (see the module docstring): one read, not the wait
+            log(f"read failed, still waiting: {exc}")
+            done, run = False, None
+        if done:
+            return run
         if now() >= deadline:
-            log(f"run {run_id} has no {', '.join(sorted(want - have))} in {wait_s:.0f} s")
+            log(f"run {run_id} has no {', '.join(sorted(want))} in {wait_s:.0f} s")
             return None
         sleep(60)
+
+
+def _wait_once(api: Api, run_id: int, targets: list[str], prefix: str, want: set[str]) -> tuple[bool, int | None]:
+    """(done, run) after one look: done with run when every artifact is there, done with None when a build ended
+    without one, not done while it is still coming."""
+    have = {
+        a["name"]
+        for a in (api(f"actions/runs/{run_id}/artifacts?per_page=100") or {}).get("artifacts", [])
+        if not a.get("expired")
+    }
+    if want <= have:
+        log(f"run {run_id} has {', '.join(sorted(want))}")
+        return True, run_id
+    jobs = (api(f"actions/runs/{run_id}/jobs?per_page=100") or {}).get("jobs", [])
+    for t in targets:
+        if f"{prefix}cmux-tui-{t}" in have:
+            continue
+        mine = [j for j in jobs if build_job(t).match(j.get("name", ""))]
+        if mine and all(j.get("status") == "completed" for j in mine):
+            # Its last artifact upload can trail the job's end by a moment: one more read.
+            again = {
+                a["name"] for a in (api(f"actions/runs/{run_id}/artifacts?per_page=100") or {}).get("artifacts", [])
+                if not a.get("expired")
+            }
+            if want <= again:
+                return True, run_id
+            log(f"run {run_id}'s {t} build ended ({mine[0].get('conclusion')}) with no artifact")
+            return True, None
+        # A lane build superseded while pending ends before its build job is listed (run 46131463895: the
+        # x86_64 lane's "select binary targets" cancelled after 6 min pending): nothing will come.
+        lane = [j for j in jobs if j.get("name", "").startswith(f"build-machine-channel {t.split('-')[0]} ")]
+        if not mine and lane and all(j.get("status") == "completed" for j in lane) and any(
+                j.get("conclusion") not in ("success", "skipped") for j in lane):
+            log(f"run {run_id}'s {t} build lane ended ({', '.join(sorted({str(j.get('conclusion')) for j in lane}))}) with no build")
+            return True, None
+    return False, None
+
+
+def _key() -> Callable[[str], str]:
+    tk = _load("cmux_tui_tree_key", "cmux_tui_tree_key.py")
+
+    def key(rev: str) -> str:
+        try:
+            return tk.tree_key(rev, "v2")
+        except Exception:  # an unreadable revision ends the walk
+            return ""
+
+    return key
+
+
+def head(sha: str, tip: str) -> str:
+    """`head`: the commit a point names (TWIN_NO_WAITER); SHA on any failure. Needs no token."""
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{tip}^{{commit}}"],
+                             check=False, capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            log(f"no {tip}: point {sha[:12]}")
+            return sha
+        return newest_same_key(sha, out.stdout.strip(), _key())
+    except Exception as exc:
+        log(f"head lookup failed: {exc}")
+        return sha
 
 
 def main(argv: list[str]) -> int:
@@ -158,6 +257,13 @@ def main(argv: list[str]) -> int:
     w.add_argument("--target", action="append", required=True)
     w.add_argument("--wait", type=float, default=1500)
     w.add_argument("--prefix", default="")
+    h = sub.add_parser("head")
+    h.add_argument("sha")
+    h.add_argument("--tip", default="FETCH_HEAD")
+    if argv[:1] == ["head"]:
+        args = h.parse_args(argv[1:])
+        print(head(args.sha, args.tip))
+        return 0
     for p in (f, w):
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
     args = ap.parse_args(argv)
@@ -168,15 +274,7 @@ def main(argv: list[str]) -> int:
     api = _load("pr_head", "cmux_machine_channel_pr_head.py").github_api(args.repo, token)
     try:
         if args.cmd == "find":
-            tk = _load("cmux_tui_tree_key", "cmux_tui_tree_key.py")
-
-            def key(rev: str) -> str:
-                try:
-                    return tk.tree_key(rev, "v2")
-                except Exception:  # an unreadable revision ends the walk
-                    return ""
-
-            run = find(api, args.sha, key)
+            run = find(api, args.sha, _key())
         else:
             prefix = args.prefix or json.loads(
                 (ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json").read_text()

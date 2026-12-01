@@ -46,6 +46,7 @@ Packages/Shared/CmuxTerminalStream  CmuxTerminalStreamTests
 Packages/Shared/CmuxTextConfirmCore  CmuxTextConfirmCore
 Packages/Shared/CmuxTextConfirmCore  CmuxTextConfirmCoreTests
 Packages/Shared/CmuxTheme  CmuxTheme
+Packages/Shared/CmuxTheme  CmuxThemeTests
 Packages/Shared/CmuxVNC  CmuxVNC
 Packages/Shared/CmuxVNC  CmuxVNCDemoServer
 Packages/Shared/CmuxVNC  CmuxVNCTests
@@ -70,6 +71,8 @@ Packages/iOS/CmuxMobileSupport  CmuxMobileSupport
 Packages/iOS/CmuxMobileSupport  CmuxMobileSupportTests
 Packages/iOS/CmuxMobileTunnel  CmuxMobileTunnel
 Packages/iOS/CmuxMobileTunnel  CmuxMobileTunnelTests
+Packages/iOS/CmuxPushRegistration  CmuxPushRegistration
+Packages/iOS/CmuxPushRegistration  CmuxPushRegistrationTests
 Packages/iOS/CmuxTabsKit  CmuxTabsKit
 Packages/iOS/CmuxTabsKit  CmuxTabsKitTests
 Packages/macOS/CmuxNext  CmuxNextAgentPanePlacement

@@ -11,6 +11,7 @@ import {
   loadHighlightedCode,
   loadHighlightedLines,
 } from "./codeBlockModel";
+import type { LineWindow } from "./lineWindow";
 
 export type CodeBlockProps = {
   code: string;
@@ -22,20 +23,23 @@ export type CodeBlockProps = {
   /** Stable identity and source revision for an artifact in a streaming assistant row. */
   artifactIdentity?: string;
   artifactRevision?: number;
+  /** The fence has no closing line yet (a streaming reply): its highlight is not kept (codeCacheKey.ts). */
+  open?: boolean;
 };
 
 const HighlightedCode = lazy(() => loadHighlightedCode().then((module) => ({ default: module.HighlightedCode })));
 const HighlightedLines = lazy(() => loadHighlightedLines().then((module) => ({ default: module.HighlightedLines })));
 
 /// A file's bare lines (a read's peek, FileResultCard.tsx), highlighted by `path`'s language in the
-/// same chunk as the fenced card; plain while it loads and past the highlight limits.
-export function CodeLines({ code, path }: { code: string; path: string }) {
+/// same chunk as the fenced card; plain while it loads and past the highlight limits, where `lineWindow`
+/// names the lines its box shows (lineWindow.ts).
+export function CodeLines({ code, path, lineWindow }: { code: string; path: string; lineWindow?: LineWindow }) {
   // As CodeBlock's: read once, so a card never mounts twice.
   const [Loaded] = useState(() => highlightedLinesLoaded()?.HighlightedLines);
   const highlights = highlightsCode(code);
   const plain = (
     <div className="cv-filepeek__lines" data-highlight-pending={highlights ? "" : undefined}>
-      <PlainCodeLines code={code} />
+      <PlainCodeLines code={code} lineWindow={highlights ? undefined : lineWindow} />
     </div>
   );
   if (!highlights) return plain;
