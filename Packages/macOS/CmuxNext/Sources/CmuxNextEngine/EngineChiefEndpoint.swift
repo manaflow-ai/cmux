@@ -134,7 +134,7 @@ public actor EngineChiefEndpoint {
         written.withLock { $0 = bearer.token }
         logger.info("engine endpoint for the Chief written (port \(current.port, privacy: .public))")
         // EngineAuth's renewal time is a little before the engine's own expiry.
-        return bearer.refreshAfter.map { .seconds(max(1, $0.timeIntervalSinceNow)) } ?? Self.renewalWithoutExpiry
+        return bearer.refreshAfter.map { Duration.seconds(max(1, $0.timeIntervalSinceNow)) } ?? Self.renewalWithoutExpiry
     }
 
     // MARK: - The file
