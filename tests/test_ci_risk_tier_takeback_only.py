@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""risk-tier.yml keeps `risk evidence` red for one thing only: an unowned takeback.
+"""risk-tier.yml's takeback step fails for one thing only, an unowned takeback, and continue-on-error makes that
+a warning: `risk evidence` itself never goes red (cmux#69412).
 
 GitHub runs pull_request_target workflows from main's copy, so this file grades every pull request into
 feat-cmux-next. Its last step was "Hold high until a person looked" and failed whenever the classifier said
