@@ -1,6 +1,6 @@
 // An agent that steers takes Return into the running turn (it reads the prompt when its current
 // step ends) and ⌘Return queues it for after the turn (Leo 2026-10-20). Its empty prompt keeps
-// Claude desktop's "Type / for commands" and the Send button's tooltip names "↵ steer · ⌘↵ queue"
+// Claude desktop's "Type / for commands" and the Send button's tooltip names "↩ steer · ⌘↩ queue"
 // (Leo 2026-11-03). The Quick Composer, whose ⌘Return opens the window, says "Steer this turn…". Nothing sent stops the turn: an agent
 // that cannot take a prompt mid-turn queues on both keys and says "Queue a follow-up". An idle
 // chat, and a running one whose composer cannot send (blocked), keep the usual placeholder.
@@ -8,11 +8,14 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { noChat, summary, user } from "../src/gallery/fixtures/acpmux";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { SendBlock } from "../src/agent-session/acpmux/useFolderTrustAsk";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat, summary, user } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -75,12 +78,8 @@ afterEach(() => {
   host.replaceChildren();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 function Chips() {
@@ -93,6 +92,7 @@ async function render(
   extra: {
     blockSend?: boolean;
     authBlock?: string;
+    authChecking?: boolean;
     onOpenInWindow?: () => void;
     handle?: React.Ref<ComposerHandle>;
     onSend?: (text: string, attachments?: unknown, steer?: boolean) => boolean;
@@ -140,12 +140,12 @@ const steering = (fields: Partial<AcpmuxSnapshot> = {}) => {
 
 const sendTitle = () => host.querySelector<HTMLButtonElement>(".acpmux-send:not(.acpmux-cancel)")?.title;
 
-test("a running turn says Type / for commands; Send's tooltip names ↵ steer and ⌘↵ queue", async () => {
+test("a running turn says Type / for commands; Send's tooltip names ↩ steer and ⌘↩ queue", async () => {
   let handle: ComposerHandle | null = null;
   await render(steering({ isWorking: true }), undefined, { handle: (value) => void (handle = value) });
   expect(shown()).toBe("Type / for commands");
   await act(async () => handle!.restore("Use the cache", []));
-  expect(sendTitle()).toBe("↵ steer · ⌘↵ queue");
+  expect(sendTitle()).toBe("↩ steer · ⌘↩ queue");
 });
 
 /** Types `text` and presses Return (⌘Return with `command`); returns each send's steer flag. */
@@ -307,7 +307,7 @@ test("with only an attachment staged, Return steers it and ⌘Return queues it",
   };
   await act(async () => handle!.restore("", [note]));
   expect(shown()).toBe("Type / for commands");
-  expect(sendTitle()).toBe("↵ steer · ⌘↵ queue");
+  expect(sendTitle()).toBe("↩ steer · ⌘↩ queue");
   const field = host.querySelector<HTMLElement>("[role=combobox]")!;
   for (const metaKey of [false, true]) {
     await act(async () => handle!.restore("", [note]));
@@ -376,7 +376,7 @@ test("a trust read keeps the running turn's steer and queue choices", async () =
   await render(steering({ isWorking: true }), {}, { handle: (value) => void (handle = value) });
   expect(shown()).toBe("Type / for commands");
   await act(async () => handle!.restore("Use the cache", []));
-  expect(sendTitle()).toBe("↵ steer · ⌘↵ queue");
+  expect(sendTitle()).toBe("↩ steer · ⌘↩ queue");
 });
 
 test("a concrete trust block keeps the draft for click and Return", async () => {
@@ -432,36 +432,40 @@ test("a pending folder choice is a hard stop even for a trust-resend handle", as
   expect(host.querySelector("[role=combobox]")!.textContent).toContain("Choose a folder first");
 });
 
-test("an auth refusal blocks a trust-read draft and the trust-resend handle", async () => {
-  const sent: string[] = [];
-  let handle: ComposerHandle | null = null;
-  await render(
-    started(),
-    {},
-    {
-      authBlock: "Sign in to send",
-      handle: (value) => void (handle = value),
-      onSend: (text) => {
-        sent.push(text);
-        return true;
+for (const authChecking of [false, true])
+  test(`auth ${authChecking ? "preflight" : "refusal"} blocks sends without a transient notice`, async () => {
+    const sent: string[] = [];
+    let handle: ComposerHandle | null = null;
+    await render(
+      started(),
+      {},
+      {
+        authBlock: authChecking ? "Checking…" : "Sign in to send",
+        authChecking,
+        handle: (value) => void (handle = value),
+        onSend: (text) => {
+          sent.push(text);
+          return true;
+        },
       },
-    },
-  );
-  await act(async () => handle!.restore("Keep this draft", []));
-  const send = host.querySelector<HTMLButtonElement>(".acpmux-send:not(.acpmux-cancel)")!;
-  expect(send.disabled).toBe(true);
-  let accepted: boolean | undefined;
-  await act(async () => {
-    send.click();
-    host
-      .querySelector<HTMLElement>("[role=combobox]")!
-      .dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    accepted = handle!.send();
+    );
+    await act(async () => handle!.restore("Keep this draft", []));
+    const send = host.querySelector<HTMLButtonElement>(".acpmux-send:not(.acpmux-cancel)")!;
+    expect(send.disabled).toBe(true);
+    expect(send.title).toBe(authChecking ? "Checking…" : "Sign in to send");
+    expect(host.querySelector(".acpmux-composer-trust-note") !== null).toBe(!authChecking);
+    let accepted: boolean | undefined;
+    await act(async () => {
+      send.click();
+      host
+        .querySelector<HTMLElement>("[role=combobox]")!
+        .dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      accepted = handle!.send();
+    });
+    expect(accepted).toBe(false);
+    expect(sent).toEqual([]);
+    expect(host.querySelector("[role=combobox]")!.textContent).toContain("Keep this draft");
   });
-  expect(accepted).toBe(false);
-  expect(sent).toEqual([]);
-  expect(host.querySelector("[role=combobox]")!.textContent).toContain("Keep this draft");
-});
 
 // Leo's nightly (d5829ff): a dictated prompt, the agent working with three prompts queued, and
 // Return added a line instead of sending. macOS Dictation (like an IME) ends its text with the
