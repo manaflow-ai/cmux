@@ -174,9 +174,13 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     try {
       view.sessionStorage.setItem(LAST_REBUILD_KEY, String(now()));
     } catch {
-      return void console.info(`cmux.hiddenRebuildHeld storage frames=${frames}`);
+      console.info(`cmux.hiddenRebuildHeld storage frames=${frames}`);
+      return;
     }
-    if (!prepareSwap(doc)) return void console.info(`cmux.hiddenRebuildHeld swap frames=${frames}`);
+    if (!prepareSwap(doc)) {
+      console.info(`cmux.hiddenRebuildHeld swap frames=${frames}`);
+      return;
+    }
     console.info(`cmux.hiddenRebuild frames=${frames}`);
     reload();
   };
