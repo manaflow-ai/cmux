@@ -967,7 +967,7 @@ pub fn here_steps(fix: bool) -> (String, Vec<JoinStep>) {
         checked = mark_fixed(&checked, steps(&probe(), now()));
     }
     let name = here_name();
-    if let Some(step) = super::host_sandbox::local_step(fix) {
+    if let Some(step) = crate::cli::host_sandbox::local_step(fix) {
         checked.push(step);
     }
     if let Some(step) = super::host_agents::local_step(&name) {
