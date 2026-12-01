@@ -19,7 +19,7 @@ fn trimmed(name: &str) -> Option<String> {
 }
 
 /// One rename being saved: the name, and the record names it replaces.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Pending {
     pub name: String,
@@ -27,7 +27,7 @@ pub struct Pending {
 }
 
 /// The renames being saved, by conversation id.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Names {
     pub pending: BTreeMap<String, Pending>,
@@ -352,7 +352,7 @@ struct StepRequest {
     event: Option<NamesEvent>,
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, PartialEq, Eq, Hash)]
 #[serde(default)]
 struct OfRequest {
     state: Names,

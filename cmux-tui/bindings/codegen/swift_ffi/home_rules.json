@@ -4,6 +4,7 @@
   "output": "HomeRulesWire.generated.swift",
   "imports": [
     "import CmuxHomeCore",
+    "import CmuxNextDaemon",
     "public import CmuxNextHomeModel",
     "import Foundation"
   ],
@@ -280,6 +281,55 @@
           "type": "HomeMessageRequest?"
         }
       }
+    },
+    "chief_settings::chief_names::Pending": {
+      "swift": "HomeRules.ChiefNamesPending",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::Names": {
+      "swift": "HomeRules.ChiefNames",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::NamesEvent": {
+      "swift": "HomeRules.ChiefNamesEvent",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::StepRequest": {
+      "swift": "HomeRules.ChiefNamesStepRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::OfRequest": {
+      "swift": "HomeRules.ChiefNamesOfRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::AllRequest": {
+      "swift": "HomeRules.ChiefNamesAllRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::Row": {
+      "swift": "HomeRules.ChiefNamesRow",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::RowsRequest": {
+      "swift": "HomeRules.ChiefNamesRowsRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::CommandError": {
+      "swift": "HomeRules.ChiefRenameError",
+      "access": "internal",
+      "fields": {
+        "details": {
+          "type": "CmuxNextDaemon.JSONValue?"
+        }
+      }
+    },
+    "chief_settings::chief_names::FailureRequest": {
+      "swift": "HomeRules.ChiefRenameFailureRequest",
+      "access": "internal"
+    },
+    "chief_settings::chief_names::RenameFailure": {
+      "swift": "HomeRules.ChiefRenameFailure",
+      "access": "internal"
     }
   },
   "codable": {
