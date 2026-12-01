@@ -99,8 +99,7 @@ extension AppControl {
 
     /// Params: `last` (entries, default 200), `clear`, `marker` (appends a
     /// marker entry first).
-    private static func journal(_ params: [String: JSONValue]) -> JSONValue {
-        let journal = InputJournal.shared
+    static func journal(_ params: [String: JSONValue], in journal: InputJournal = .shared) -> JSONValue {
         if let marker = params["marker"]?.stringValue { journal.append(window: nil, .marker(marker)) }
         if params["clear"]?.boolValue == true { journal.clear() }
         let last = params["last"]?.intValue ?? 200
