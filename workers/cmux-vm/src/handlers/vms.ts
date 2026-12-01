@@ -37,6 +37,8 @@ import { CmuxVmApi, CreatedVm, Vm, VmList, type CreateVmRequest, type ForkVmRequ
 import { OwnershipStore, ownershipConflictOf } from "../db/stores.ts";
 import { StoreError } from "../db/sql.ts";
 import { MeshStore } from "../db/mesh.ts";
+import { MeshConfig } from "../mesh/config.ts";
+import { UpstreamMesh } from "../upstream/mesh.ts";
 import { agentBudgetAllows, agentSlotOwner, agentStartAllows, ciSizeAllowed, revokeVmClientSessions, withAgentLabels, withRunCap } from "./agent-sandboxes.ts";
 import { actorRef, carriesRequiredLabels, CurrentPrincipal, type Principal } from "../domain/principal.ts";
 import {
@@ -55,7 +57,7 @@ import {
   Conflict,
   type ServiceUnavailable,
 } from "../errors.ts";
-import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId } from "../lib/ids.ts";
+import { newSnapshotId, newVmId, parseMeshId, parseSnapshotId, parseVmId, TenantId, type MeshId, type SnapshotId, type VmId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
 import { UpstreamTime } from "../upstream/timing.ts";
 import { TenantLimits } from "../limits/service.ts";
@@ -758,6 +760,35 @@ const ownedAt = (phases: TimedPhases) =>
  */
 const admitOf = Effect.map(FiberRef.get(UpstreamTime), (tally) => tally?.steps?.["admit"]);
 
+/**
+ * RFD 0250, paused-VM address release (cmux-platform#2854): the cron detaches a long-paused mesh VM from its private
+ * network so it holds no address, and the live mesh member row keeps its network and address. Before a start or resume
+ * this puts the VM back on that network, at the recorded address when it is still free (a fresh one otherwise, which
+ * the member row then records). A no-op unless CMUX_VM_ADDRESS_RELEASE turns re-attach on, for a VM in no mesh, or for
+ * one already attached. A failed re-attach fails the start: a VM that boots off its mesh is unreachable to its peers.
+ */
+const reattachMeshAddress = <C, V>(caller: Named<C, Principal>, vm: Named<V, VmId>,
+  proofs: { readonly owns: TenantOwnsResource<C, V>; readonly scope: KeyHasScope<C, "vm:write"> }) =>
+  Effect.gen(function* () {
+    if (!(yield* MeshConfig).reattachAddresses) return;
+    const tenant = caller.value.tenantId, store = yield* MeshStore;
+    const member = yield* store.memberOf(tenant, vm.value).pipe(Effect.catchAll(dependencyDown("mesh.memberOf")));
+    if (Option.isNone(member)) return;
+    const parsed = parseMeshId(member.value.meshId);
+    if (Option.isNone(parsed)) return;
+    yield* name(parsed.value, (mesh) => Effect.gen(function* () {
+      const ownsMesh = yield* tenantOwnsMesh(caller, mesh).pipe(Effect.catchAll(dependencyDown("ownership.find")));
+      if (ownsMesh === null) return;
+      const upstream = yield* UpstreamMesh;
+      const { ipv4, sent } = yield* upstream.reattachVm(mesh, vm, { ownsMesh, ownsVm: proofs.owns, vmScope: proofs.scope }, member.value.ipv4)
+        .pipe(Effect.mapError(unavailable));
+      if (sent) yield* logTimedEvent("cmux_vm_address_reattached", { vmId: vm.value, meshId: mesh.value, renumbered: ipv4 !== member.value.ipv4 });
+      if (ipv4 !== member.value.ipv4) {
+        yield* store.updateMemberAddress(tenant, member.value, ipv4).pipe(Effect.catchAll(dependencyDown("mesh.updateMemberAddress")));
+      }
+    }));
+  });
+
 const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhases) => Effect.Effect<A, E, R>) =>
   Effect.flatMap(Clock.currentTimeMillis, (entered) => {
     const phases: TimedPhases = { enteredAt: entered };
@@ -765,6 +796,7 @@ const timedStart = <A, E, R>(route: "start" | "resume", run: (phases: TimedPhase
       ? Effect.flatMap(Effect.zip(Clock.currentTimeMillis, admitOf), ([at, admit]) => logTimedEvent("vm_start", {
           vmId: phases["vmId"] ?? null, route, ok: Exit.isSuccess(exit), stateBefore: phases["stateBefore"] ?? null, stateAfter: phases["stateAfter"] ?? null,
           ...("readMs" in phases ? { readMs: phases["readMs"] } : {}),
+          ...("reattachMs" in phases ? { reattachMs: phases["reattachMs"] } : {}),
           ...("ownMs" in phases ? { ownMs: phases["ownMs"] } : {}), ...("gateMs" in phases ? { gateMs: phases["gateMs"] } : {}),
           ...("rateMs" in phases ? { rateMs: phases["rateMs"] } : {}), ...("ownReadMs" in phases ? { ownReadMs: phases["ownReadMs"] } : {}),
           ...("dbConnectMs" in phases ? { dbConnectMs: phases["dbConnectMs"] } : {}),
@@ -1121,6 +1153,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             phases["vmId"] = vm.value;
             // A team key's running and spend caps (RFD 0016): read the VM only when the key sets one.
             yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, upstream.getVmForWrite(vm, proofs).pipe(Effect.mapError(onRead))));
+            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const started = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
               background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
@@ -1147,6 +1180,7 @@ export const vmsHandlers = HttpApiBuilder.group(CmuxVmApi, "vms", (handlers) =>
             phases["vmId"] = vm.value;
             phases["stateBefore"] = current.state;
             yield* timedPhase(phases, "gateMs", agentStartAllows(caller, proofs.scope, Effect.succeed(current)));
+            yield* timedPhase(phases, "reattachMs", reattachMeshAddress(caller, vm, proofs));
             const resumed = yield* timedPhase(phases, "startMs", upstream.startVm(vm, proofs, {
               tenant: caller.value.tenantId,
               background: headers["x-cmux-create-priority"] === "background" || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined,
