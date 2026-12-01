@@ -24,6 +24,13 @@ public final class ThemedTextField: NSTextField, ThemedTextInput {
         didSet { applyThemeColors() }
     }
 
+    /// A field in a menu item (an app scene's `TextField` in the menu bar menu) keeps ⌘A, ⌘C, ⌘V, ⌘X
+    /// and ⌘Z there (``MenuEditingTextFieldCell``); anywhere else the cell is a stock one.
+    public override class var cellClass: AnyClass? {
+        get { MenuEditingTextFieldCell.self }
+        set {}
+    }
+
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         focusRingType = .none

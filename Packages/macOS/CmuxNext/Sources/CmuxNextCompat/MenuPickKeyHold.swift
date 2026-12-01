@@ -46,8 +46,11 @@ public final class MenuPickKeyHold {
 
     /// Takes `event` (a key-down) when a menu tracks, to send it on after the picked item's action; false when it
     /// goes on now. Costs one comparison when no menu tracks (it runs for every key-down).
-    public func capture(_ event: NSEvent) -> Bool {
+    /// An edit shortcut (⌘A, ⌘V, …) typed into a text field of the open menu (its name field) is no pick's
+    /// blink: it runs in that field now (``MenuEditShortcut``), not after the menu closed, in another view.
+    public func capture(_ event: NSEvent, in window: NSWindow? = nil) -> Bool {
         guard openMenus > 0, event.type == .keyDown else { return false }
+        if MenuEditShortcut.perform(event, inMenuOf: window ?? event.window ?? NSApp.keyWindow) { return true }
         held.append(event)
         return true
     }
