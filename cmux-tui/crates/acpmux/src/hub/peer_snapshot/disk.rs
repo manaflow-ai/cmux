@@ -338,8 +338,11 @@ pub(super) fn read(path: &Path, key: &Key) -> Result<Option<(Head, BTreeMap<u64,
         let start = text.rfind('\n').map_or(0, |at| at + 1);
         let cut = text.as_bytes()[start..].to_vec();
         anyhow::ensure!(
-            start > 0 && (cut.starts_with(RECORDS_LINE) || cut.starts_with(HEAD_LINE)
-                || HEAD_LINE.starts_with(&cut) || RECORDS_LINE.starts_with(&cut)),
+            start > 0
+                && (cut.starts_with(RECORDS_LINE)
+                    || cut.starts_with(HEAD_LINE)
+                    || HEAD_LINE.starts_with(&cut)
+                    || RECORDS_LINE.starts_with(&cut)),
             "the copy is cut"
         );
         text.truncate(start);
