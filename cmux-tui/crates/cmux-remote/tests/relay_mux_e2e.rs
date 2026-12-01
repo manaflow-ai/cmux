@@ -110,8 +110,8 @@ async fn cross(front: std::net::SocketAddr, slot: &str) {
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
-                id: invitation.id,
                 secret: Zeroizing::new(invitation.secret_bytes().unwrap()),
+                id: invitation.id,
             },
             device_name: "relay-mux-client".into(),
             session,
