@@ -1072,8 +1072,14 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 // Every subagent the log starts, which a later turn's update may belong to.
                 || super::super::work_below::names_subagents(head)
                 // An agent request (an `id` and a `method`), answered or not.
-                || (current && head.may_contain(b"\"id\":") && head.may_contain(b"\"method\":"))
+                || (current && head.may_contain(&ID_KEY) && head.may_contain(&METHOD_KEY))
         }
         _ => true,
     }
 }
+
+/// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
+static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"method\":"));
