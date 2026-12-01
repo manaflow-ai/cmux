@@ -18,7 +18,7 @@
 //!   20-45 KB each); one warm round's row step (`Hub::peer_rows`), timed over `row_rounds`
 //!   rounds: µs a round and allocations a round (Linux).
 
-use super::*;
+use crate::hub::*;
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt as _;
 
