@@ -13,8 +13,16 @@ if [ -z "${CMUX_CHROME_HEADLESS_SHELL:-}" ] && [ -x ../scripts/ci/ensure-system-
   shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
   [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
 fi
-echo "host: cpus=$(getconf _NPROCESSORS_ONLN) load=$(cat /proc/loadavg)"
+before="$(cat /proc/loadavg)"
+echo "host: cpus=$(getconf _NPROCESSORS_ONLN) load=$before"
 status=0
+# BISECT_BASELINE=1: the bench's own viewport case first, in the same job, so the arms' control can
+# be read beside the number the bench reports (three drags pooled, and one more with spans on).
+if [ "${BISECT_BASELINE:-}" = 1 ]; then
+  bun bench/pane-resize-drag.bench.ts --driver=viewport --engines=webkit --turns="${BISECT_TURNS:-700}" \
+    --out="${FAST_CHECKS_OUT:-/tmp/pane-resize-drag}/baseline" 2>&1 | grep -E '^PANE_RESIZE_DRAG|^pane-resize-drag (build|engine)[^g]*$|gap ' | cut -c1-900 || true
+  echo "host: cpus=$(getconf _NPROCESSORS_ONLN) load=$(cat /proc/loadavg) (after baseline)"
+fi
 bun bench/pane-resize-drag.bench.ts --bisect "$@" || status=$?
-echo "host: cpus=$(getconf _NPROCESSORS_ONLN) load=$(cat /proc/loadavg) (after)"
+echo "host: cpus=$(getconf _NPROCESSORS_ONLN) load=$(cat /proc/loadavg) (after; before: $before)"
 exit "$status"

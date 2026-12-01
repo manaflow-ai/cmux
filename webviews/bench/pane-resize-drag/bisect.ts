@@ -92,6 +92,11 @@ type Arm = {
   sw?: "roOff" | "resizeOff";
   /// Rewrites the page's stylesheets (cannot be undone: the arm gets a page of its own).
   sheets?: "viewport-units" | "media-width" | "both";
+  /// Freezes width media queries at their answer at the wide size while the arm runs (undone after):
+  /// "*" every one, else the one media text.
+  media?: string;
+  /// Adds breakpoints that style nothing: `@media (max-width: N)` over a class no element has.
+  inert?: number[];
   /// What the arm's style must match for the arm to mean anything (counted, printed as n=).
   probe?: string;
 };
@@ -162,8 +167,11 @@ const ARMS: Arm[] = [
   { name: "resize-listeners-dropped", sw: "resizeOff" },
   // The viewport itself (what --driver=root never changes): units and media queries.
   { name: "no-viewport-units", sheets: "viewport-units" },
-  { name: "no-media-width", sheets: "media-width" },
-  { name: "no-viewport-units-or-media", sheets: "both" },
+  { name: "no-media-width", media: "*" },
+  // Whether a media query that flips costs a frame even when its rules match nothing: every width
+  // query frozen, then 28 breakpoints (340..880 px) over a class no element has.
+  { name: "inert-breakpoints(media-frozen)", media: "*", inert: Array.from({ length: 28 }, (_, i) => 340 + i * 20) },
+  { name: "one-inert-breakpoint(media-frozen)", media: "*", inert: [600] },
 ];
 
 // ---- in the page --------------------------------------------------------------------------------
@@ -503,6 +511,73 @@ function rewriteSheets(mode: "viewport-units" | "media-width" | "both"): {
   return { units, media, skipped };
 }
 
+/// The page's width media queries: each text, how many rules carry it and how many style rules sit
+/// under them, and whether it holds now.
+function listMedia(): { text: string; rules: number; styles: number; holds: boolean; first: string }[] {
+  const found = new Map<string, { text: string; rules: number; styles: number; holds: boolean; first: string }>();
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      const cond = rule as CSSMediaRule;
+      if (cond.media && /width|height|aspect|orientation/.test(cond.media.mediaText)) {
+        const text = cond.media.mediaText;
+        const one = found.get(text) ?? { text, rules: 0, styles: 0, holds: window.matchMedia(text).matches, first: "" };
+        one.rules += 1;
+        one.styles += cond.cssRules.length;
+        if (!one.first) one.first = ((cond.cssRules[0] as CSSStyleRule | undefined)?.selectorText ?? "").slice(0, 80);
+        found.set(text, one);
+      }
+      const group = rule as CSSGroupingRule;
+      if (group.cssRules) walk(group.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      walk(sheet.cssRules);
+    } catch {
+      // A sheet the page may not read.
+    }
+  }
+  return [...found.values()];
+}
+
+/// Freezes the width media queries (`which`: "*" or one media text) at their answer now; returns how
+/// many rules changed. `undoMedia` puts them back.
+function freezeMedia(which: string): number {
+  const win = window as unknown as { __bisectMedia?: { list: MediaList; text: string }[] };
+  const kept = (win.__bisectMedia ??= []);
+  let changed = 0;
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      const cond = rule as CSSMediaRule;
+      if (
+        cond.media &&
+        /width|height|aspect|orientation/.test(cond.media.mediaText) &&
+        (which === "*" || cond.media.mediaText === which)
+      ) {
+        const text = cond.media.mediaText;
+        kept.push({ list: cond.media, text });
+        cond.media.mediaText = window.matchMedia(text).matches ? "all" : "not all";
+        changed += 1;
+      }
+      const group = rule as CSSGroupingRule;
+      if (group.cssRules) walk(group.cssRules);
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try {
+      walk(sheet.cssRules);
+    } catch {
+      // A sheet the page may not read.
+    }
+  }
+  return changed;
+}
+function undoMedia(): void {
+  const win = window as unknown as { __bisectMedia?: { list: MediaList; text: string }[] };
+  for (const one of win.__bisectMedia ?? []) one.list.mediaText = one.text;
+  win.__bisectMedia = [];
+}
+
 /// A forced style + layout for one 7 px width step of the root, 40 times: [style p50, style+layout p50].
 function layoutStep(): { style: number; layout: number } {
   const root = document.getElementById("root") ?? document.body;
@@ -563,6 +638,8 @@ type ArmRun = {
   note?: string;
   split?: Record<string, number>;
   gaps: number[];
+  /// The frames over 25 ms: the width the frame began at, the width the next began at, the gap.
+  long: [number, number, number][];
 };
 
 async function sweep(page: Page): Promise<{ run: Run; set: number[]; setMs: number[] }> {
@@ -638,6 +715,9 @@ function summarize(
     style_ms: 0,
     layout_ms: 0,
     gaps: gaps.map(round1),
+    long: frames
+      .filter((frame) => gapOf(frame) > 25)
+      .map((frame) => [frame.w, run.frames[run.frames.indexOf(frame) + 1]!.w, round1(gapOf(frame))]),
   };
   if (deep) {
     // Over the long frames (> 50 ms), and over all: the mean of each part.
@@ -676,7 +756,7 @@ function summarize(
 
 const print = (one: ArmRun) =>
   console.log(
-    `RESIZE_BISECT arm=${one.arm} pass=${one.pass} page=${one.page} frames=${one.frames} p50=${one.p50} p95=${one.p95} max=${one.max} over50=${one.over50} ` +
+    `RESIZE_BISECT arm=${one.arm} pass=${one.pass} page=${one.page} frames=${one.frames} p50=${one.p50} p95=${one.p95} max=${one.max} over50=${one.over50} over25=${one.long.length} ` +
       `work_p50=${one.work_p50} work_p95=${one.work_p95} work_max=${one.work_max} layout_step_ms=${one.layout_ms} style_step_ms=${one.style_ms} ` +
       `ro/frame=${one.ro_per_frame} ro_entries/frame=${one.ro_entries_per_frame} resize_events=${one.resize_events} ` +
       `sizes=${one.sizes_ok ? "ok" : "BAD"} set=${one.sizes_set} seen=${one.sizes_seen} seen_min=${one.seen_min} seen_end=${one.seen_end} ` +
@@ -720,7 +800,11 @@ async function runArm(page: Page, arm: Arm, pass: number, pageName: string, deep
     const changed = await page.evaluate(rewriteSheets, arm.sheets);
     note = `rewrote_units=${changed.units},media=${changed.media},sheets_skipped=${changed.skipped}`;
   }
-  const style = arm.css ? await page.addStyleTag({ content: arm.css }) : undefined;
+  if (arm.media) note = `media_rules_frozen=${await page.evaluate(freezeMedia, arm.media)}`;
+  const css =
+    (arm.css ?? "") +
+    (arm.inert ?? []).map((px) => `@media (max-width:${px}px){.bisect-no-such-element{color:red}}`).join("");
+  const style = css ? await page.addStyleTag({ content: css }) : undefined;
   if (arm.sw)
     await page.evaluate(
       (sw) => ((window as unknown as { __bisect: Record<string, boolean> }).__bisect[sw] = true),
@@ -746,6 +830,7 @@ async function runArm(page: Page, arm: Arm, pass: number, pageName: string, deep
         arm.sw,
       );
     if (style) await style.evaluate((node) => (node as Element).remove());
+    if (arm.media) await page.evaluate(undoMedia);
     await page.evaluate(rest, 10_000);
   }
 }
@@ -773,7 +858,14 @@ try {
       if (pass === 0) console.log(`RESIZE_BISECT_PAGE ${JSON.stringify(await page.evaluate(tagSuspects))}`);
       else await page.evaluate(tagSuspects);
       const control = arms[0]!;
-      const rest1 = arms.filter((arm) => arm.name !== "control" && !arm.sheets);
+      // One arm per width media query the page has, that query alone frozen.
+      const media = await page.evaluate(listMedia);
+      if (pass === 0) for (const one of media) console.log(`RESIZE_BISECT_MEDIA ${JSON.stringify(one)}`);
+      const perQuery: Arm[] =
+        ONLY.length === 0 || ONLY.includes("per-media")
+          ? media.map((one) => ({ name: `freeze[${one.text.replace(/\s+/g, "")}]`, media: one.text }))
+          : [];
+      const rest1 = [...arms.filter((arm) => arm.name !== "control" && !arm.sheets), ...perQuery];
       // Rotated per pass, so no arm always follows the same one.
       const order = rest1.map((_, index) => rest1[(index + pass * 7) % rest1.length]!);
       let since = 0;
