@@ -205,6 +205,14 @@
         // startSlots, cmux#68072; staging since cmux#68225). Production 2026-11-29 07:45Z, paused-claim probe run 46239432160:
         // the resume waited 6371 ms for a slot held by creates, 7437 ms of its claim over the provider's own time.
         "PROVIDER_START_SLOTS": "2",
+        // The create limit is learned, not a fixed 3 (limits/create-admission.ts AdaptiveSettings), as on staging: it starts
+        // at 10 provider creates in flight, grows while creates answer before their soft deadline, shrinks on 429/503 and on
+        // creates that go slow with the limit in use, between the floor (3, today's fixed cap) and the ceiling (24); a slow
+        // create moves to a bounded slow lane and stops holding everyone else's slot. Leo, 2026-12-01: "honestly if users
+        // start creating stuff and they're all hitting our api key, we can't be doing this low level of concurrency".
+        // Rollback: remove these two lines (the fixed 3 is back).
+        "PROVIDER_CREATE_CONCURRENCY": "10",
+        "PROVIDER_CREATE_ADMISSION": "adaptive",
         // One provider call per create and the sized image, as development and staging have run them since at least
         // 2026-11-23 (README "One provider call per create"): a first attempt sends no exact-slug read and no boot image
         // read before the create, and an image create that asks for exactly its `large` snapshot's size boots it with no

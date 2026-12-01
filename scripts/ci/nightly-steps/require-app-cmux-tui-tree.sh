@@ -10,7 +10,11 @@
 # predates `cmux carrier supervise-hub` (https://github.com/manaflow-ai/cmux/pull/66520),
 # answered the app with bad_request and exit 64, and no Cloud machine connected. A
 # capability check cannot see every CLI subcommand the app spawns; the same tree can.
-# No fallback: a Nightly whose tree is not the app's own does not publish.
+# Another commit's tree publishes only with the contract's proof: the bundle step
+# (app-bundle-cmux-tui-client.sh) asked the bundled binary `cmux --contract`, it has
+# every subcommand the app commit spawns (scripts/ci/app_client_contract.py), and the
+# step wrote contract_serves=<sha256 of the app commit's list> to the version file.
+# Without that line, or with another list's digest, it does not publish.
 set -euo pipefail
 app="${1:?usage: require-app-cmux-tui-tree.sh <app> [<rev>]}"
 rev="${2:-HEAD}"
@@ -26,7 +30,14 @@ key="$(sed -n 's/^key=//p' "$version" | head -n 1)"
 commit="$(sed -n 's/^commit=//p' "$version" | head -n 1)"
 from="$(sed -n 's/^tree_from=//p' "$version" | head -n 1)"
 app_commit="$(git -C "$root" rev-parse --verify "$rev^{commit}")" || fail "cannot resolve the app commit $rev"
-[[ -z "$from" ]] || fail "the bundled cmux-tui is an older commit's tree (tree_from=$from), not app ${app_commit:0:12}'s own"
+serves="$(sed -n 's/^contract_serves=//p' "$version" | head -n 1)"
+contract_proved() {
+  local want
+  [[ "$serves" =~ ^[0-9a-f]{64}$ && -f "$root/scripts/ci/app_client_contract.py" ]] || return 1
+  want="$(python3 -I "$root/scripts/ci/app_client_contract.py" digest --repo "$root" --rev "$app_commit" 2>/dev/null)" || return 1
+  [[ "$want" == "$serves" ]]
+}
+[[ -z "$from" ]] || contract_proved || fail "the bundled cmux-tui is an older commit's tree (tree_from=$from), not app ${app_commit:0:12}'s own, and the version file has no contract_serves= proof for this app's list"
 [[ "$key" =~ ^[0-9a-f]{40}$ ]] || fail "the bundled cmux-tui names no tree key (key=$key); cannot prove it is app ${app_commit:0:12}'s tree"
 want=()
 for v in v2 v2-legacy v1; do
@@ -35,4 +46,8 @@ for v in v2 v2-legacy v1; do
   want+=("$k")
   [[ "$k" != "$key" ]] || { echo "cmux-tui tree: bundled tree $key (client of ${commit:0:12}) is app ${app_commit:0:12}'s own ($v)"; exit 0; }
 done
-fail "the bundled cmux-tui tree $key (client of ${commit:-?}) is not app $app_commit's tree (v2 ${want[0]}); a Nightly never ships another commit's cmux-tui"
+if contract_proved; then
+  echo "cmux-tui tree: bundled tree $key (client of ${commit:0:12}) is not app ${app_commit:0:12}'s own; it serves every cmux subcommand that app spawns (contract_serves=${serves:0:12}, cmux --contract)"
+  exit 0
+fi
+fail "the bundled cmux-tui tree $key (client of ${commit:-?}) is not app $app_commit's tree (v2 ${want[0]}) and has no contract_serves= proof for that app's list; a Nightly ships another commit's cmux-tui only when it serves every subcommand the app spawns"
