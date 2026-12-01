@@ -280,7 +280,7 @@ public final class WebMarkdownRenderer {
         view.removeFromSuperview()
         // The host waiting with the most demand, most recently asked, first: a row on screen never stays on its
         // text while a web view is free.
-        if let next = bestWaiter(above: .kept) {
+        if false, let next = bestWaiter(above: .kept) { // MUTATION no-handoff
             waiters.remove(next)
             holders.add(next)
             next.receive(view)
