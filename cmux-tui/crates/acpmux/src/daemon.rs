@@ -70,7 +70,7 @@ pub(crate) mod listener_keeper;
 mod managed_unit;
 // A launchd job's start stands by while another daemon holds its home (`daemon/launchd_standby.rs`).
 mod launchd_standby;
-// The serving daemon unloads its home's login job that runs a superseded build (`daemon/standby_reap.rs`).
+// Boots out a login job on a superseded build (`daemon/standby_reap.rs`).
 mod standby_reap;
 // A take-over start yields to a successor of its own build (`daemon/take_over_yield.rs`).
 mod take_over_yield;
@@ -346,8 +346,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         match acquire_daemon_lock(&lock, opts.take_over, opts.ready_fd.is_none()).await {
             Ok(lock) => Ok(Some(lock)),
             Err(e) => {
-                // A launchd standby whose build an update replaced: it held nothing, so it exits 0
-                // and the installed build serves next (`daemon/launchd_standby.rs`).
+                // A standby whose build an update replaced exits 0 (`daemon/launchd_standby.rs`).
                 if let Some(old) = e.downcast_ref::<launchd_standby::SupersededStandby>() {
                     tracing::info!("{old}");
                     return Ok(None);
@@ -1236,8 +1235,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let prune_scope = cmux_scope::Scope::new("daemon prune");
     #[cfg(unix)]
     prune_scope.spawn_until_cancelled("daemon prune", prune::every_while_running());
-    // One daemon per home: this home's launchd login job running a build an update superseded is
-    // booted out at once and every minute after (`daemon/standby_reap.rs`).
+    // One daemon per home: a superseded login job is booted out (`daemon/standby_reap.rs`).
     #[cfg(unix)]
     prune_scope
         .spawn_until_cancelled("superseded standby", standby_reap::every_while_serving(home()));
