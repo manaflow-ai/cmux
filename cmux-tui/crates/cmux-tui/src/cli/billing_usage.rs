@@ -1,5 +1,5 @@
 //! `cmux billing usage`: this period's plan and usage as meters, the one summary Settings >
-//! Accounts > Billing draws (Labs `labs.billingUsage`) and the terminal prints.
+//! Accounts > Billing draws and the terminal prints.
 //!
 //! Every number is the server's: `cloud.plan.get` (the plan, its limits, the machines running and
 //! saved, the period's end and the spending cap) and `cloud.usage.current` (the plan's machine

@@ -768,7 +768,7 @@ export interface BillingMeter {
   state: "ok" | "near" | "over" | "no_limit";
 }
 
-/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing (Labs labs.billingUsage),
+/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing,
  * the CLI's summary passed through. The page renders it and computes nothing. */
 export interface BillingSummary {
   plan_id: string;
@@ -2792,7 +2792,7 @@ export type SettingsOps = {
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
   /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
    * (`cloud.allotment.get`). Only the mock provider serves it today. */
-  /** Settings > Accounts > Billing (Labs labs.billingUsage): the plan and this period's meters,
+  /** Settings > Accounts > Billing: the plan and this period's meters,
    * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
   "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];

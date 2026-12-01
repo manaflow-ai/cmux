@@ -1,5 +1,5 @@
 // Settings > Accounts > Billing as `cmux billing usage --json` answers it (cmux-tui
-// cli/billing_usage.rs, whose tests build the same shapes): the gallery's three states and the
+// cli/billing_usage.rs, whose tests build the same shapes): the gallery's states and the
 // mock host's default. The numbers are made up; no price comes from here.
 import type { BillingMeter, BillingSummary } from "./ops";
 
@@ -13,7 +13,7 @@ function meter(id: BillingMeter["id"], unit: BillingMeter["unit"], used: number,
   return { id, unit, used, limit, left: Math.max(limit - used, 0), fraction, state };
 }
 
-export type MockBillingState = "noPlan" | "midUsage" | "overLimit";
+export type MockBillingState = "noPlan" | "planNoCard" | "midUsage" | "overLimit";
 
 export const mockBilling: Record<MockBillingState, BillingSummary> = {
   noPlan: {
@@ -23,6 +23,24 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
     upgrade_plan: "next_plus",
     period_end_ms: null,
     meters: [],
+    payment: { attached: false, brand: null, last4: null },
+    test_mode: false,
+    missing: [],
+  },
+  // A plan the server reports with no billing account behind it yet (a team or granted plan): usage
+  // shows, and there is no Manage button, since no portal exists to open.
+  planNoCard: {
+    plan_id: "next_team",
+    plan_name: "Team",
+    has_plan: true,
+    upgrade_plan: null,
+    period_end_ms: END,
+    meters: [
+      meter("machine_hours", "hours", 12, 100),
+      meter("machines_running", "machines", 1, 5),
+      meter("memory", "gib", 8, null),
+      meter("saved_machines", "machines", 0, 10),
+    ],
     payment: { attached: false, brand: null, last4: null },
     test_mode: false,
     missing: [],

@@ -1,33 +1,24 @@
-// Settings > Accounts > Billing (Labs labs.billingUsage, off by default): the Cloud plan, when this
+// Settings > Accounts > Billing, on for everyone: the Cloud plan as the server reports it, when this
 // period ends, this period's usage as meters, and the card on file, with Manage Plan and Payment (the
-// app's billing.openPortal, the page `cmux billing portal` opens) or Choose a Plan (palette.pro.upgrade).
+// app's billing.openPortal, the page `cmux billing portal` opens) only when a card is on file (so a
+// billing account exists for the portal to open), or Choose a Plan (palette.pro.upgrade) with no plan.
 // The numbers are `cmux billing usage --json` (cmux-tui cli/billing_usage.rs) passed through by the
 // app as `cmux.settings.billing.summary`: used, limit, left, the bar's fraction and its state all come
-// from there, so this card only formats and draws them. Off, it draws nothing and asks for nothing.
+// from there, so this card only formats and draws them. A failed read says so plainly, with Retry.
 // Leo, 2026-12-01: "and billing in teh settings page. and usage meters. [...] we need to at least put
-// that first pass in".
+// that first pass in"; on the flag: "stop doing all these as off by default".
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "../../../ui/Button";
 import { intl } from "../../../ui/intl";
-import { useSettingsSelector, useStore } from "../context";
+import { useStore } from "../context";
 import type { BillingMeter, BillingSummary } from "../ops";
 import { settingsKeys } from "../queries";
-import { valueOf } from "../store";
 import { locale, t } from "../strings";
-
-/** The Labs switch that mounts the card (schemas/settings/source/labs.json). */
-export const BILLING_LAB = "labs.billingUsage";
 
 const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 
-export function BillingCard() {
-  const on = useSettingsSelector((state) => valueOf(state, BILLING_LAB) === true);
-  if (!on) return null;
-  return <LiveBillingCard />;
-}
-
 /** One read when it mounts and on Retry; it never polls. */
-function LiveBillingCard() {
+export function BillingCard() {
   const store = useStore();
   const query = useQuery(
     {
@@ -204,9 +195,11 @@ export function BillingCardView({
               <p className="row-help m-0">{summary.has_plan ? ends : t("settingsPage.billing.noPlanHelp")}</p>
             </div>
             {summary.has_plan ? (
-              <Button size="sm" onClick={onManage} data-billing-action="manage">
-                {t("settingsPage.billing.manage")}
-              </Button>
+              summary.payment?.attached && (
+                <Button size="sm" onClick={onManage} data-billing-action="manage">
+                  {t("settingsPage.billing.manage")}
+                </Button>
+              )
             ) : (
               <Button size="sm" variant="solid" onClick={onChoosePlan} data-billing-action="choose">
                 {t("settingsPage.billing.choosePlan")}
