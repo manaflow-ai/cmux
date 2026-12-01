@@ -689,6 +689,7 @@ public final class AgentPaneModel {
         case .cloudReservation: break
         case .cloudEnvironment(let request) where request.action != "update": break
         case .cloudSnapshotList: break
+        case .cloudFolderEnv: break
         case .imessage(let action) where action.isPassive: break
         default:
             let name = String(String(describing: request).prefix { $0 != "(" })
@@ -993,6 +994,9 @@ public final class AgentPaneModel {
         case .cloudSnapshotList(let request):
             guard let onCloudSnapshotList else { return Self.unsupported("cloud.snapshot.list") }
             return await onCloudSnapshotList(request)
+        case .cloudFolderEnv(let request):
+            // Names only, never a value (AgentPaneCloudFolderEnv); two small files at most.
+            return await request.reply()
         case .imessage(let action):
             guard let onIMessage else { return Self.unsupported("imessage") }
             guard action.isPassive || userGesture || transport.gestures.consume() else {
