@@ -140,8 +140,7 @@ fn a_respawned_terminal_keeps_ten_thousand_lines_for_scroll_and_find() {
         std::env::temp_dir().join(format!("cmux-respawn-10k-{}-{stamp}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let store = crate::output_store::OutputStore::new(Some(&root));
-    let id =
-        crate::resource::TerminalPublicId::parse("term_00000000000000000000000000000f4b").unwrap();
+    let id = TerminalPublicId::parse("term_00000000000000000000000000000f4b").unwrap();
     let line = |n: usize| {
         let detail = format!("compiling crate {n} of the workspace, target/debug/deps ");
         format!("\x1b[3{}mline-{n:05}\x1b[0m {detail:.<64}\r\n", n % 8)
@@ -184,7 +183,7 @@ fn a_respawned_terminal_keeps_ten_thousand_lines_for_scroll_and_find() {
         restored.first()
     );
     assert!(found(&restored, "line-10000 ").is_some(), "the newest line was lost");
-    let kept: std::collections::HashSet<&String> = restored.iter().collect();
+    let kept: HashSet<&String> = restored.iter().collect();
     let lost = live_rows.iter().filter(|row| !kept.contains(row)).count();
     assert_eq!(lost, 0, "{lost} of the live terminal's {} rows were lost", live_rows.len());
     assert!(found(&restored, "restarted 05:34").is_some(), "the seam marker is missing");

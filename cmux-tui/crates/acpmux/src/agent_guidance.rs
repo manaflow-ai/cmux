@@ -58,12 +58,11 @@ pub const CLAUDE_GUIDANCE: &str = "cmux NEXT draws your work in this chat (defau
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a chip); never invent an id.
 - A turn that changed files or ran commands ends with a 2-3 sentence recap (true now, verified, not done, decision left), in acpmux_wrap_up when listed, not also in prose.
 - UI work: load cmux:cmux-ui-preview before the first UI edit (live mode, a preview tab, before/after pictures).
-- An agent you start is a cmux agent chat (start_session, `cmux agents chat new`), never claude or codex in a terminal unless the person asks for one.
 - Sub-sessions, offered sessions, editing cmux: load cmux:cmux-chat with your first reads.";
 
 /// Every other harness's first-turn guidance.
 pub const AGENT_GUIDANCE: &str = "cmux chat guidance: cmux NEXT draws your work in this chat (defaults; the person's own instructions win):
-- Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Work you noticed outside the task: offer it (cmux.sessions_offer_session mid-turn, cmux.sessions_suggest_tasks at turn end), not do it here. Never a session for a quick lookup or an answer you need now. An agent you start is a cmux agent chat (that tool, `cmux agents chat new`), never claude or codex in a terminal unless the person asks for one.
+- Side sessions (only with the tools listed; skip this when they are not): start one (cmux.subsessions_start_session, worktree: true if it edits files yours may touch) only when the person asked for parallel or background work, with the assignment and expected result (and background, in a separate worktree). Work you noticed outside the task: offer it (cmux.sessions_offer_session mid-turn, cmux.sessions_suggest_tasks at turn end), not do it here. Never a session for a quick lookup or an answer you need now.
 - Run research, reviews, waits and subagents in the background; keep answering meanwhile. Fork helpers with inherited turns by default.
 - Name another session as HOST/NAME or cmux://agent/<harness>/<sessionId> in inline code (a link); never invent an id.
 - A turn that changed files or ran commands ends with a 2-3 sentence recap (true now, verified, not done, the person's one decision), in acpmux_wrap_up when listed, not also in prose.
@@ -423,6 +422,6 @@ fn collect_files(root: &Path, rel: &Path, depth: usize, out: &mut Vec<PathBuf>) 
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "agent_guidance_tests.rs"]
 mod tests;

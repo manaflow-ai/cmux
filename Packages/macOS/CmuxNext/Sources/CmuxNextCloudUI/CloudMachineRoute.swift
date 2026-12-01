@@ -36,7 +36,7 @@ public struct CloudMachineRoute: Sendable {
 
     private let exec: Exec
     /// The exec as given, with no start of a machine that does not run (``report()``).
-    private let plain: Exec
+    let plain: Exec // internal: CloudMachineRoute+Facts.swift
 
     public init(exec: @escaping Exec, start: (@Sendable () async throws -> Void)? = nil) {
         self.exec = Self.startingWhenStopped(exec, start: start)
@@ -151,7 +151,7 @@ public struct CloudMachineRoute: Sendable {
     /// the machine's answer now. The app does not see a restart it did not make: an agent service that went down since
     /// the read ends the start at the chat's own start instead of here.
     public func prepare(serves: @MainActor () -> Bool = { true }, carriesConnection: Bool = false, family: String? = nil, ahead: String? = nil,
-                        requiresCredentialCapability: Bool = false,
+                        requiresCredentialCapability: Bool = false, ownSignIn: (@MainActor () async -> Bool)? = nil,
                         _ update: @escaping @Sendable () async -> Void) async throws {
         let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "app.cloud")
         var checked: (verdict: Verdict, agent: Agent?)?
@@ -169,7 +169,7 @@ public struct CloudMachineRoute: Sendable {
             }
         }
         if let route = checked {
-            if Self.starts(route.verdict, agent: route.agent, carriesConnection: carriesConnection) {
+            if await Self.startsHere(route.verdict, agent: route.agent, carriesConnection: carriesConnection, family: family, ownSignIn: ownSignIn) {
                 logger.info("cloud start chat: \(machineID ?? "", privacy: .public) already serves this start (\(route.verdict.rawValue, privacy: .public), \(route.agent?.summary ?? "no agent", privacy: .public)); no update")
                 return
             }
@@ -187,7 +187,7 @@ public struct CloudMachineRoute: Sendable {
         } catch let refused as Refused {
             if requiresCredentialCapability, !(await serves()) { throw tooOldFailure }
             if refused.verdict == .unsupported {
-                logger.info("cloud start chat: \(machineID ?? "", privacy: .public) has no model-route report after its update, or the update did not end in time; starting on its own software")
+                try await Self.startUnreported(machine: machineID ?? "", family: family, carriesConnection: carriesConnection, ownSignIn: ownSignIn, logger: logger)
                 return
             }
             // The update gave the machine no route, but the chat's agent reaches a model anyway: the machine's own sign-in,
@@ -279,6 +279,13 @@ public struct CloudMachineRoute: Sendable {
         var summary: String { "agent daemon=\(daemonRunning) routed=\(routed) signsIn=\(signsIn)" }
     }
 
+    /// Whether a start brings its model route with its launch, so the machine's own route report does not judge it:
+    /// the chat's own connection (start credentials), or a team start on the team's gateway, whose route acpmux takes
+    /// from the launch (`claude_team_route`, `claude_cloud_auth.rs` `team_origin`). A team start judged as if it carried
+    /// nothing hit ``needsConnection(_:agent:carriesConnection:)`` on every unrouted machine and showed "Connect Claude
+    /// to use Cloud" before the daemon saw the start (prod probe `gui.auto_reply.signed_out`, gateway calls 0, 2026-11-28).
+    public nonisolated static func carriesRoute(connection: Bool, teamRoute: Bool) -> Bool { connection || teamRoute }
+
     /// Whether a machine that answered `verdict` ends the start with ``NeedsConnection``: the chat brings no connection of
     /// its own and its agent (`agent`, when known) has neither the machine's route nor a sign-in of its own there.
     public nonisolated static func needsConnection(_ verdict: Verdict, agent: Agent? = nil, carriesConnection: Bool) -> Bool {
@@ -308,8 +315,8 @@ public struct CloudMachineRoute: Sendable {
         }
     }
 
-    private struct Request: Encodable { var stdout: String? }
-    private struct Reply: Decodable { var command: String, verdict: Verdict? }
+    struct Request: Encodable { var stdout: String? }
+    struct Reply: Decodable { var command: String, verdict: Verdict? }
 
     /// How long a start waits for its machine to run the app's own machine software (the update pushes the
     /// app's pinned build and restarts the machine's services on it) before it gives up with ``Refused``:
