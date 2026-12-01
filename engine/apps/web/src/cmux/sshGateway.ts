@@ -24,7 +24,11 @@ import {
 } from "@cmux-engine/contracts";
 import * as Schema from "effect/Schema";
 
-import { BRIDGE_HTTP_ORIGIN, BRIDGE_WS_ORIGIN, isCmuxEngineBridgeAvailable } from "./bridgeTransport";
+import {
+  BRIDGE_HTTP_ORIGIN,
+  BRIDGE_WS_ORIGIN,
+  isCmuxEngineBridgeAvailable,
+} from "./bridgeTransport";
 
 export type SshBridge = Pick<
   DesktopBridge,

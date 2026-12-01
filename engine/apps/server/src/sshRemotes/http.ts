@@ -24,7 +24,6 @@ import {
 } from "@cmux-engine/contracts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import {
@@ -42,11 +41,7 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { upstreamWebSocketConstructor } from "../device/DeviceHubProxy.ts";
 import { requestUrl } from "../requestUrl.ts";
-import {
-  SSH_REMOTES_ROUTE_PREFIX,
-  type SshRemoteError,
-  SshRemotes,
-} from "./SshRemotes.ts";
+import { SSH_REMOTES_ROUTE_PREFIX, type SshRemoteError, SshRemotes } from "./SshRemotes.ts";
 
 // A remote machine runs agents with full access there, so only a client with full control of
 // this engine may add one or reach one.
@@ -89,22 +84,28 @@ const authenticateOwner = Effect.gen(function* () {
     ),
     Effect.option,
   );
-  if (Option.isNone(session)) return jsonError(401, "unauthorized", "Sign in to this engine first.");
+  if (Option.isNone(session))
+    return jsonError(401, "unauthorized", "Sign in to this engine first.");
   const missing = REQUIRED_SCOPES.filter((scope) => !session.value.scopes.includes(scope));
   if (missing.length > 0) {
-    return jsonError(403, "forbidden", `Remote machines need full control (missing ${missing.join(", ")}).`);
+    return jsonError(
+      403,
+      "forbidden",
+      `Remote machines need full control (missing ${missing.join(", ")}).`,
+    );
   }
   return null;
 });
 
-const readBody = <A, E>(decode: (input: unknown) => Effect.Effect<A, E>) =>
-  Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const json = yield* request.json.pipe(
-      Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(64 * 1024)),
-    );
-    return yield* decode(json);
-  }).pipe(Effect.option);
+const readBody = Effect.fn("readBody")(function* <A, E>(
+  decode: (input: unknown) => Effect.Effect<A, E>,
+) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  const json = yield* request.json.pipe(
+    Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(64 * 1024)),
+  );
+  return yield* decode(json);
+}, Effect.option);
 
 const EnsureBody = Schema.decodeUnknownEffect(
   Schema.Struct({
@@ -117,86 +118,65 @@ const TargetBody = Schema.decodeUnknownEffect(
 );
 const ResolveBody = Schema.decodeUnknownEffect(Schema.Struct({ alias: Schema.String }));
 
-const guarded = <E, R>(handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-  Effect.gen(function* () {
-    const denied = yield* authenticateOwner;
-    if (denied !== null) return denied;
-    return yield* handler;
-  });
+const guarded = Effect.fn("guarded")(function* <E, R>(
+  handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+) {
+  const denied = yield* authenticateOwner;
+  if (denied !== null) return denied;
+  return yield* handler;
+});
 
 const badRequest = jsonError(400, "bad-request", "The request body is not valid.");
 
-const hostsRoute = HttpRouter.add(
-  "GET",
-  `${SSH_REMOTES_ROUTE_PREFIX}/hosts`,
-  guarded(
-    Effect.gen(function* () {
-      const remotes = yield* SshRemotes;
-      return yield* remotes.discoverHosts.pipe(
-        Effect.map((hosts) => HttpServerResponse.jsonUnsafe(hosts, { headers: NO_STORE })),
-        Effect.catch((error) => Effect.succeed(jsonError(500, "internal", error.message))),
-      );
-    }),
-  ),
+const hostsHandler = guarded(
+  Effect.gen(function* () {
+    const remotes = yield* SshRemotes;
+    return yield* remotes.discoverHosts.pipe(
+      Effect.map((hosts) => HttpServerResponse.jsonUnsafe(hosts, { headers: NO_STORE })),
+      Effect.catch((error) => Effect.succeed(jsonError(500, "internal", error.message))),
+    );
+  }),
 );
 
-const resolveRoute = HttpRouter.add(
-  "POST",
-  `${SSH_REMOTES_ROUTE_PREFIX}/resolve`,
-  guarded(
-    Effect.gen(function* () {
-      const body = yield* readBody(ResolveBody);
-      if (Option.isNone(body)) return badRequest;
-      const remotes = yield* SshRemotes;
-      const target = yield* remotes.resolveHost(body.value.alias.trim());
-      return HttpServerResponse.jsonUnsafe(target, { headers: NO_STORE });
-    }),
-  ),
+const resolveHandler = guarded(
+  Effect.gen(function* () {
+    const body = yield* readBody(ResolveBody);
+    if (Option.isNone(body)) return badRequest;
+    const remotes = yield* SshRemotes;
+    const target = yield* remotes.resolveHost(body.value.alias.trim());
+    return HttpServerResponse.jsonUnsafe(target, { headers: NO_STORE });
+  }),
 );
 
-const ensureRoute = HttpRouter.add(
-  "POST",
-  `${SSH_REMOTES_ROUTE_PREFIX}/ensure`,
-  guarded(
-    Effect.gen(function* () {
-      const body = yield* readBody(EnsureBody);
-      if (Option.isNone(body)) return badRequest;
-      const remotes = yield* SshRemotes;
-      return yield* remotes
-        .ensure(body.value.target, { pair: body.value.pair === true })
-        .pipe(
-          Effect.map((ensured) => HttpServerResponse.jsonUnsafe(ensured, { headers: NO_STORE })),
-          Effect.catchTag("SshRemoteError", (error) => Effect.succeed(errorResponse(error))),
-        );
-    }),
-  ),
+const ensureHandler = guarded(
+  Effect.gen(function* () {
+    const body = yield* readBody(EnsureBody);
+    if (Option.isNone(body)) return badRequest;
+    const remotes = yield* SshRemotes;
+    return yield* remotes.ensure(body.value.target, { pair: body.value.pair === true }).pipe(
+      Effect.map((ensured) => HttpServerResponse.jsonUnsafe(ensured, { headers: NO_STORE })),
+      Effect.catchTag("SshRemoteError", (error) => Effect.succeed(errorResponse(error))),
+    );
+  }),
 );
 
-const disconnectRoute = HttpRouter.add(
-  "POST",
-  `${SSH_REMOTES_ROUTE_PREFIX}/disconnect`,
-  guarded(
-    Effect.gen(function* () {
-      const body = yield* readBody(TargetBody);
-      if (Option.isNone(body)) return badRequest;
-      const remotes = yield* SshRemotes;
-      return yield* remotes.disconnect(body.value.target).pipe(
-        Effect.as(HttpServerResponse.empty({ status: 204, headers: NO_STORE })),
-        Effect.catchTag("SshRemoteError", (error) => Effect.succeed(errorResponse(error))),
-      );
-    }),
-  ),
+const disconnectHandler = guarded(
+  Effect.gen(function* () {
+    const body = yield* readBody(TargetBody);
+    if (Option.isNone(body)) return badRequest;
+    const remotes = yield* SshRemotes;
+    return yield* remotes.disconnect(body.value.target).pipe(
+      Effect.as(HttpServerResponse.empty({ status: 204, headers: NO_STORE })),
+      Effect.catchTag("SshRemoteError", (error) => Effect.succeed(errorResponse(error))),
+    );
+  }),
 );
 
-const listRoute = HttpRouter.add(
-  "GET",
-  `${SSH_REMOTES_ROUTE_PREFIX}/remotes`,
-  guarded(
-    Effect.gen(function* () {
-      const remotes = yield* SshRemotes;
-      return HttpServerResponse.jsonUnsafe(yield* remotes.list, { headers: NO_STORE });
-    }),
-  ),
+const listHandler = guarded(
+  Effect.gen(function* () {
+    const remotes = yield* SshRemotes;
+    return HttpServerResponse.jsonUnsafe(yield* remotes.list, { headers: NO_STORE });
+  }),
 );
 
 // ---------- proxy ----------
@@ -355,13 +335,26 @@ const proxyHandler = Effect.gen(function* () {
   );
 });
 
-const proxyRoute = HttpRouter.add("*", `${PROXY_PREFIX}*`, proxyHandler);
-
-export const layer = Layer.mergeAll(
-  hostsRoute,
-  resolveRoute,
-  ensureRoute,
-  disconnectRoute,
-  listRoute,
-  proxyRoute,
+/**
+ * Route handlers read the one `SshRemotes` this layer is built with (tunnels and remote tokens
+ * live in it), so it is resolved once here instead of per request.
+ */
+export const layer = HttpRouter.addAll(
+  Effect.gen(function* () {
+    const remotes = yield* SshRemotes;
+    const provide = <E, R>(handler: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
+      Effect.provideService(handler, SshRemotes, remotes);
+    return [
+      HttpRouter.route("GET", `${SSH_REMOTES_ROUTE_PREFIX}/hosts`, provide(hostsHandler)),
+      HttpRouter.route("POST", `${SSH_REMOTES_ROUTE_PREFIX}/resolve`, provide(resolveHandler)),
+      HttpRouter.route("POST", `${SSH_REMOTES_ROUTE_PREFIX}/ensure`, provide(ensureHandler)),
+      HttpRouter.route(
+        "POST",
+        `${SSH_REMOTES_ROUTE_PREFIX}/disconnect`,
+        provide(disconnectHandler),
+      ),
+      HttpRouter.route("GET", `${SSH_REMOTES_ROUTE_PREFIX}/remotes`, provide(listHandler)),
+      HttpRouter.route("*", `${PROXY_PREFIX}*`, provide(proxyHandler)),
+    ];
+  }),
 );

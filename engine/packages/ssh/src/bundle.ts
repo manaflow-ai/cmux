@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - hashing a bundle tree and packing it with tar need
+// synchronous fs walks and a direct tar child; the SSH side uses Effect ChildProcess.
 /**
  * cmux copies its own engine bundle to an SSH host instead of downloading a release there.
  *
@@ -138,7 +140,10 @@ export function resolveLocalBundle(
 /** The bundle this process runs from (`<dir>/node <dir>/server/bin.mjs`), if it runs from one. */
 export function detectOwnBundle(): RemoteBundleOptions["ownBundle"] {
   const dir = NodePath.dirname(process.execPath);
-  if (!isFile(NodePath.join(dir, "server", "bin.mjs")) || !isFile(NodePath.join(dir, "BUNDLE.json"))) {
+  if (
+    !isFile(NodePath.join(dir, "server", "bin.mjs")) ||
+    !isFile(NodePath.join(dir, "BUNDLE.json"))
+  ) {
     return null;
   }
   const target = `${process.platform}-${process.arch}`;
@@ -208,7 +213,10 @@ const runLocal = (command: string, args: ReadonlyArray<string>, env: NodeJS.Proc
     );
   });
 
-async function prepareArchive(source: LocalBundleSource, cacheDir: string): Promise<PreparedArchive> {
+async function prepareArchive(
+  source: LocalBundleSource,
+  cacheDir: string,
+): Promise<PreparedArchive> {
   if (source.kind === "archive") {
     const archiveSha256 = await sha256File(source.path);
     const { size } = await NodeFSP.stat(source.path);
@@ -255,7 +263,8 @@ async function prepareArchive(source: LocalBundleSource, cacheDir: string): Prom
 const prepareArchiveOnce = (source: LocalBundleSource, cacheDir: string) => {
   const stamp = (() => {
     try {
-      const marker = source.kind === "dir" ? NodePath.join(source.path, "BUNDLE.json") : source.path;
+      const marker =
+        source.kind === "dir" ? NodePath.join(source.path, "BUNDLE.json") : source.path;
       const stat = NodeFS.statSync(marker);
       return `${stat.mtimeMs}:${stat.size}`;
     } catch {
@@ -380,7 +389,11 @@ export const ensureRemoteBundle = Effect.fn("ssh/bundle.ensureRemoteBundle")(fun
   const runScript = (script: string, args: ReadonlyArray<string>, timeoutMs: number) =>
     runSshCommand(target, { ...auth, remoteCommandArgs: scriptArgs(script, args), timeoutMs });
 
-  const state = (yield* runScript(REMOTE_STATE_SCRIPT, [archive.id], STATE_TIMEOUT_MS)).stdout.trim();
+  const state = (yield* runScript(
+    REMOTE_STATE_SCRIPT,
+    [archive.id],
+    STATE_TIMEOUT_MS,
+  )).stdout.trim();
   if (state.endsWith("present")) {
     yield* Effect.logInfo("ssh.bundle.present", { ...sshTargetLogFields(target), id: archive.id });
     return { id: archive.id, target: bundleTarget, copiedBytes: 0 };
@@ -416,7 +429,11 @@ export const ensureRemoteBundle = Effect.fn("ssh/bundle.ensureRemoteBundle")(fun
       ),
     );
   }
-  yield* runScript(REMOTE_INSTALL_SCRIPT, [archive.id, archive.archiveSha256], INSTALL_TIMEOUT_MS).pipe(
+  yield* runScript(
+    REMOTE_INSTALL_SCRIPT,
+    [archive.id, archive.archiveSha256],
+    INSTALL_TIMEOUT_MS,
+  ).pipe(
     Effect.mapError((error) =>
       error._tag === "SshCommandError" && error.exitCode !== 255
         ? launchError(error.stderr.trim() || error.message, error)
@@ -439,7 +456,5 @@ export const makeBundleRunnerPreparer =
     runner?.nodeScriptPath?.trim()
       ? Effect.succeed(runner)
       : ensureRemoteBundle(target, authOptions, options).pipe(
-          Effect.map(
-            (bundle): RemoteEngineRunnerOptions => ({ ...runner, bundleId: bundle.id }),
-          ),
+          Effect.map((bundle): RemoteEngineRunnerOptions => ({ ...runner, bundleId: bundle.id })),
         );

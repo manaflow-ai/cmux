@@ -59,14 +59,14 @@ remote engine  ~/.cmux-engine/bundles/<id>/node .../server/bin.mjs serve --host 
 
 ## API (this engine's credential; needs full-control scopes)
 
-| Route | Body | Answer |
-|---|---|---|
-| `GET /api/cmux/ssh/hosts` | | hosts from `~/.ssh/config` and `known_hosts` |
-| `POST /api/cmux/ssh/resolve` | `{alias}` | `ssh -G` resolution |
-| `POST /api/cmux/ssh/ensure` | `{target, pair?}` | `{key, target, proxyPath, remotePort, remoteServerKind, paired}` |
-| `POST /api/cmux/ssh/disconnect` | `{target}` | 204; stops the server this Mac started, forgets the token |
-| `GET /api/cmux/ssh/remotes` | | saved remotes, `connected` |
-| `* /api/cmux/ssh/remotes/<key>/<path>` | | the remote engine |
+| Route                                  | Body              | Answer                                                           |
+| -------------------------------------- | ----------------- | ---------------------------------------------------------------- |
+| `GET /api/cmux/ssh/hosts`              |                   | hosts from `~/.ssh/config` and `known_hosts`                     |
+| `POST /api/cmux/ssh/resolve`           | `{alias}`         | `ssh -G` resolution                                              |
+| `POST /api/cmux/ssh/ensure`            | `{target, pair?}` | `{key, target, proxyPath, remotePort, remoteServerKind, paired}` |
+| `POST /api/cmux/ssh/disconnect`        | `{target}`        | 204; stops the server this Mac started, forgets the token        |
+| `GET /api/cmux/ssh/remotes`            |                   | saved remotes, `connected`                                       |
+| `* /api/cmux/ssh/remotes/<key>/<path>` |                   | the remote engine                                                |
 
 A proxied request authenticates to this engine with its `wsTicket`, Authorization header or
 cookie; the proxy removes `wsTicket`, `dpop`, cookies and Authorization before it forwards. Errors

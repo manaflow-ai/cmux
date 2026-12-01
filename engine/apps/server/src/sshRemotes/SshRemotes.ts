@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off - the launcher-id resolver the SSH manager takes has no
+// Effect context, and the bundle directory beside the running node is found synchronously.
 /**
  * SSH remotes run by this engine (cmux has no desktop shell that could do it, see
  * docs/ssh-remotes.md). The engine on the Mac:
@@ -35,6 +37,7 @@ import { remoteStateKey, resolveSshTarget } from "@cmux-engine/ssh/command";
 import { discoverSshHosts } from "@cmux-engine/ssh/config";
 import { SshPasswordPromptError, type SshHostDiscoveryError } from "@cmux-engine/ssh/errors";
 import * as SshTunnel from "@cmux-engine/ssh/tunnel";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -43,7 +46,8 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import type * as HttpClient from "effect/http/HttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../config.ts";
@@ -95,14 +99,16 @@ export class SshRemotes extends Context.Service<
       target: DesktopSshEnvironmentTarget,
       options?: { readonly pair?: boolean },
     ) => Effect.Effect<SshRemoteEnsured, SshRemoteError>;
-    readonly disconnect: (target: DesktopSshEnvironmentTarget) => Effect.Effect<void, SshRemoteError>;
+    readonly disconnect: (
+      target: DesktopSshEnvironmentTarget,
+    ) => Effect.Effect<void, SshRemoteError>;
     readonly list: Effect.Effect<ReadonlyArray<SshRemoteSummary>>;
     /** The live upstream for a proxy key; reconnects a saved remote after a restart. */
     readonly upstream: (key: string) => Effect.Effect<SshRemoteUpstream, SshRemoteError>;
     /** Drops a cached upstream after it stopped answering, so the next request reconnects. */
     readonly forget: (key: string) => Effect.Effect<void>;
   }
->()("@cmux-engine/server/sshRemotes/SshRemotes") {}
+>()("cmux-engine/sshRemotes/SshRemotes") {}
 
 type RuntimeServices =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -117,12 +123,11 @@ type RuntimeServices =
 // agent only. Claiming a prompt keeps ssh in BatchMode, which never hangs on a TTY question.
 const noPasswordPrompt = SshAuth.SshPasswordPrompt.of({
   isAvailable: true,
-  request: (request) =>
-    Effect.fail(
-      new SshPasswordPromptError({
-        message: `SSH login to ${request.destination} needs a password or a key passphrase. cmux signs in with your SSH keys and agent only: add a key for this host to ssh-agent (ssh-add) or to your SSH config, check that \`ssh ${request.destination} true\` works in a terminal without a prompt, then try again.`,
-      }),
-    ),
+  request: Effect.fn("SshAuth.SshPasswordPrompt.request")(function* (request) {
+    return yield* new SshPasswordPromptError({
+      message: `SSH login to ${request.destination} needs a password or a key passphrase. cmux signs in with your SSH keys and agent only: add a key for this host to ssh-agent (ssh-add) or to your SSH config, check that \`ssh ${request.destination} true\` works in a terminal without a prompt, then try again.`,
+    });
+  }),
 });
 
 const Credential = Schema.Struct({
@@ -138,6 +143,7 @@ const Credential = Schema.Struct({
 type Credential = typeof Credential.Type;
 const CredentialFile = Schema.Record(Schema.String, Credential);
 const decodeCredentialFile = Schema.decodeUnknownOption(Schema.fromJsonString(CredentialFile));
+const encodeCredentialFile = Schema.encodeSync(Schema.fromJsonString(CredentialFile));
 
 // Renew a pairing-derived bearer this long before it expires.
 const BEARER_RENEW_SKEW_MS = 10 * 60_000;
@@ -151,28 +157,29 @@ const messageOf = (cause: unknown) =>
 const sshFailure = (cause: unknown) =>
   new SshRemoteError({ reason: "ssh", message: messageOf(cause), cause });
 
-const fetchJson = (url: string, init: RequestInit) =>
-  Effect.tryPromise({
-    try: async (signal) => {
-      const response = await fetch(url, {
-        ...init,
-        signal: AbortSignal.any([signal, AbortSignal.timeout(REMOTE_HTTP_TIMEOUT_MS)]),
-      });
-      const text = await response.text();
-      return { status: response.status, body: text.length > 0 ? (JSON.parse(text) as unknown) : null };
-    },
-    catch: (cause) =>
-      new SshRemoteError({
-        reason: "pairing",
-        message: `The remote cmux engine did not answer: ${messageOf(cause)}`,
-        cause,
-      }),
-  });
-
 export const make = Effect.gen(function* () {
   const manager = yield* SshTunnel.SshEnvironmentManager;
   const config = yield* ServerConfig.ServerConfig;
   const runtime = yield* Effect.context<RuntimeServices>();
+  const httpClient = yield* HttpClient.HttpClient;
+
+  // Status and JSON body (null when empty or not JSON) of one request to a remote engine.
+  const fetchJson = Effect.fn("SshRemotes.fetchJson")(
+    function* (request: HttpClientRequest.HttpClientRequest) {
+      const response = yield* httpClient.execute(request);
+      const body = yield* response.json.pipe(Effect.orElseSucceed((): unknown => null));
+      return { status: response.status, body: body as unknown };
+    },
+    Effect.timeout(REMOTE_HTTP_TIMEOUT_MS),
+    Effect.mapError(
+      (cause) =>
+        new SshRemoteError({
+          reason: "pairing",
+          message: `The remote cmux engine did not answer: ${messageOf(cause)}`,
+          cause,
+        }),
+    ),
+  );
   const storeDir = NodePath.join(config.stateDir, "ssh-remotes");
   const credentialsPath = NodePath.join(storeDir, "credentials.json");
 
@@ -189,7 +196,7 @@ export const make = Effect.gen(function* () {
     try: () => {
       NodeFS.mkdirSync(storeDir, { recursive: true, mode: 0o700 });
       const temporary = `${credentialsPath}.${process.pid}.tmp`;
-      NodeFS.writeFileSync(temporary, JSON.stringify(credentials), { mode: 0o600 });
+      NodeFS.writeFileSync(temporary, encodeCredentialFile(credentials), { mode: 0o600 });
       NodeFS.renameSync(temporary, credentialsPath);
     },
     catch: (cause) =>
@@ -212,12 +219,18 @@ export const make = Effect.gen(function* () {
     );
 
   const sessionIsValid = (httpBaseUrl: string, bearerToken: string) =>
-    fetchJson(new URL("api/auth/session", httpBaseUrl).toString(), {
-      headers: { authorization: `Bearer ${bearerToken}` },
-    }).pipe(
+    fetchJson(
+      HttpClientRequest.get(new URL("api/auth/session", httpBaseUrl)).pipe(
+        HttpClientRequest.bearerToken(bearerToken),
+      ),
+    ).pipe(
       Effect.map(({ status, body }) => {
         if (status !== 200 || typeof body !== "object" || body === null) return false;
-        const session = body as { authenticated?: unknown; scopes?: unknown; permissions?: unknown };
+        const session = body as {
+          authenticated?: unknown;
+          scopes?: unknown;
+          permissions?: unknown;
+        };
         const granted = Array.isArray(session.permissions)
           ? session.permissions
           : Array.isArray(session.scopes)
@@ -231,33 +244,36 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const exchangePairingCredential = (httpBaseUrl: string, credential: string) =>
-    Effect.gen(function* () {
-      const { status, body } = yield* fetchJson(new URL("oauth/token", httpBaseUrl).toString(), {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
+  const exchangePairingCredential = Effect.fn("SshRemotes.exchangePairingCredential")(function* (
+    httpBaseUrl: string,
+    credential: string,
+  ) {
+    const { status, body } = yield* fetchJson(
+      HttpClientRequest.post(new URL("oauth/token", httpBaseUrl)).pipe(
+        HttpClientRequest.bodyUrlParams({
           grant_type: AuthTokenExchangeGrantType,
           subject_token: credential,
           subject_token_type: AuthEnvironmentBootstrapTokenType,
           requested_token_type: AuthAccessTokenType,
           scope: AuthStandardClientScopes.join(" "),
           client_name: "cmux engine (SSH remote)",
-        }).toString(),
+        }),
+      ),
+    );
+    const token = body as { access_token?: unknown; expires_in?: unknown } | null;
+    if (status !== 200 || typeof token?.access_token !== "string") {
+      return yield* new SshRemoteError({
+        reason: "pairing",
+        message: `The remote cmux engine refused this Mac's pairing (HTTP ${status}).`,
       });
-      const token = body as { access_token?: unknown; expires_in?: unknown } | null;
-      if (status !== 200 || typeof token?.access_token !== "string") {
-        return yield* new SshRemoteError({
-          reason: "pairing",
-          message: `The remote cmux engine refused this Mac's pairing (HTTP ${status}).`,
-        });
-      }
-      const expiresIn = typeof token.expires_in === "number" ? token.expires_in : null;
-      return {
-        bearerToken: token.access_token,
-        expiresAtEpochMs: expiresIn === null ? null : Date.now() + expiresIn * 1000,
-      };
-    });
+    }
+    const expiresIn = typeof token.expires_in === "number" ? token.expires_in : null;
+    return {
+      bearerToken: token.access_token,
+      expiresAtEpochMs:
+        expiresIn === null ? null : (yield* Clock.currentTimeMillis) + expiresIn * 1000,
+    };
+  });
 
   const ensure = Effect.fn("SshRemotes.ensure")(function* (
     target: DesktopSshEnvironmentTarget,
@@ -268,9 +284,10 @@ export const make = Effect.gen(function* () {
       manager.ensureEnvironment(target, { issuePairingToken: false }),
     ).pipe(Effect.mapError(sshFailure));
     const stored = credentials[key];
+    const now = yield* Clock.currentTimeMillis;
     const fresh =
       stored !== undefined &&
-      (stored.expiresAtEpochMs === null || stored.expiresAtEpochMs - Date.now() > BEARER_RENEW_SKEW_MS) &&
+      (stored.expiresAtEpochMs === null || stored.expiresAtEpochMs - now > BEARER_RENEW_SKEW_MS) &&
       (yield* sessionIsValid(bootstrap.httpBaseUrl, stored.bearerToken));
     let paired = false;
     if (!fresh || options?.pair === true) {
@@ -328,8 +345,9 @@ export const make = Effect.gen(function* () {
       });
     }
     let httpBaseUrl = tunnels.get(key);
+    const now = yield* Clock.currentTimeMillis;
     const expiring =
-      stored.expiresAtEpochMs !== null && stored.expiresAtEpochMs - Date.now() < BEARER_RENEW_SKEW_MS;
+      stored.expiresAtEpochMs !== null && stored.expiresAtEpochMs - now < BEARER_RENEW_SKEW_MS;
     if (httpBaseUrl === undefined || expiring) {
       yield* ensure(stored.target, { pair: expiring });
       httpBaseUrl = tunnels.get(key);
@@ -346,10 +364,11 @@ export const make = Effect.gen(function* () {
 
   return SshRemotes.of({
     discoverHosts: withRuntime(discoverSshHosts({})),
-    resolveHost: (alias) =>
-      withRuntime(resolveSshTarget(alias)).pipe(
+    resolveHost: Effect.fn("SshRemotes.resolveHost")(function* (alias) {
+      return yield* withRuntime(resolveSshTarget(alias)).pipe(
         Effect.orElseSucceed(() => ({ alias, hostname: alias, username: null, port: null })),
-      ),
+      );
+    }),
     ensure,
     disconnect,
     list: Effect.sync(() =>
@@ -361,7 +380,7 @@ export const make = Effect.gen(function* () {
       })),
     ),
     upstream,
-    forget: (key) => Effect.sync(() => void tunnels.delete(key)),
+    forget: Effect.fn("SshRemotes.forget")((key) => Effect.sync(() => void tunnels.delete(key))),
   });
 });
 

@@ -22,7 +22,10 @@ import {
 } from "@cmux-engine/client-runtime/connection";
 import { bootstrapRemoteBearerSession } from "@cmux-engine/client-runtime/authorization";
 import { fetchRemoteEnvironmentDescriptor } from "@cmux-engine/client-runtime/environment";
-import { managedRelayAccountChanges, managedRelaySessionAtom } from "@cmux-engine/client-runtime/relay";
+import {
+  managedRelayAccountChanges,
+  managedRelaySessionAtom,
+} from "@cmux-engine/client-runtime/relay";
 import { EnvironmentRpcRequestObserver } from "@cmux-engine/client-runtime/rpc";
 import { clearIssueCommentDraftsEnvironment } from "@cmux-engine/client-runtime/state/issues";
 import {
