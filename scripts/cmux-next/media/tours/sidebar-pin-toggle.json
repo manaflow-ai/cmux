@@ -1,0 +1,129 @@
+{
+ "title": "A pinned workspace row's pin is its own Unpin (Leo 2026-11-29: \"i can neither unpin by clicking the pin icon\"): hover previews Unpin, a click unpins and the row moves to its unpinned place. Record it with: cmux-ci capture SHA --state tour:sidebar-pin-toggle --video",
+ "settings": {
+  "sidebar": {
+   "hoverCards": {
+    "enabled": false
+   }
+  }
+ },
+ "steps": [
+  {
+   "title": "Launch",
+   "wait": 12,
+   "shot": false
+  },
+  {
+   "title": "New workspace Notes",
+   "cmux": [
+    "workspace",
+    "new",
+    "--name",
+    "Notes"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Show Notes",
+   "cmux": [
+    "workspace",
+    "name:Notes",
+    "focus"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Pin Notes",
+   "cmux": [
+    "action",
+    "run",
+    "palette.toggleWorkspacePin"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "New workspace Build",
+   "cmux": [
+    "workspace",
+    "new",
+    "--name",
+    "Build"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "New workspace Release notes",
+   "cmux": [
+    "workspace",
+    "new",
+    "--name",
+    "Release notes"
+   ],
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "Dark",
+   "rpc": {
+    "method": "debug.appearance",
+    "params": {
+     "mode": "dark"
+    }
+   },
+   "wait": 2,
+   "shot": false
+  },
+  {
+   "title": "At rest: the pinned workspace Notes leads with its pin",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 160,
+     "y": 300,
+     "action": "move"
+    }
+   },
+   "wait": 1
+  },
+  {
+   "title": "Hover the pin: it previews Unpin (the struck-through pin)",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 20,
+     "y": 99,
+     "action": "move"
+    }
+   },
+   "wait": 1.5
+  },
+  {
+   "title": "Click the pin: Notes leaves Pinned for its place in the list",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 20,
+     "y": 99,
+     "action": "click"
+    }
+   },
+   "wait": 2.5
+  },
+  {
+   "title": "After: Notes is unpinned",
+   "rpc": {
+    "method": "debug.mouse",
+    "params": {
+     "x": 160,
+     "y": 300,
+     "action": "move"
+    }
+   },
+   "wait": 1
+  }
+ ]
+}

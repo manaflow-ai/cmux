@@ -31,7 +31,7 @@ A file a hook never runs that needs a newer Python goes in EXCLUDED with its rea
 
 The 3.9 is $PY39, else python3.9 or /usr/bin/python3 when either is 3.9, else uv's managed 3.9 (installed when
 missing; uv itself from pip into a cache venv when the machine has none). With none to be had the test fails rather
-than pass unchecked. Run it on the fleet: `python3 tests/test_py39_names.py` (CLAUDE.md: no new CI tests).
+than pass unchecked. Run it on the fleet: `python3 tests/test_py39_names.py` (the 2026-10-23 no-new-CI rule, since lifted).
 """
 
 import ast
@@ -894,13 +894,13 @@ class UnderPython39(unittest.TestCase):
 
 def newer_python():
     """A Python 3.10 or newer to run this suite with, or None: the scan needs the newer stdlib's table."""
-    for cand in ("python3.13", "python3.12", "python3.11", "python3.10", "python3"):
+    for cand in ("python3.15", "python3.14", "python3.13", "python3.12", "python3.11", "python3.10", "python3"):
         path = shutil.which(cand)
         version = _version(path) if path else None
         if version and version >= (3, 10):
             return path
     uv = _uv()
-    found = subprocess.run(uv + ["python", "find", "3.12"], capture_output=True, text=True, timeout=120) if uv else None
+    found = subprocess.run(uv + ["python", "find", "3.15"], capture_output=True, text=True, timeout=120) if uv else None
     path = found.stdout.strip().splitlines()[-1] if found and found.returncode == 0 and found.stdout.strip() else None
     return path if path and (_version(path) or (0,)) >= (3, 10) else None
 
