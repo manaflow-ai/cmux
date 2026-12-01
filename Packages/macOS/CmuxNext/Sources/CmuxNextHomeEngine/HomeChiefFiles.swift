@@ -81,7 +81,7 @@ public nonisolated struct HomeChiefFiles: Sendable {
     var engineFile: URL { muxHome.appendingPathComponent("optchat/engine.json") }
     var profileFile: URL { muxHome.appendingPathComponent("optchat/profile.json") }
     var traceDirectory: URL { muxHome.appendingPathComponent("optchat/traces", isDirectory: true) }
-    /// The Chief home's acpmux config (`ChiefHome.acpmuxHome`), read only.
+    /// The Chief home's old agent daemon config (`<home>/acpmux/config.json`), read only.
     var acpmuxConfigFile: URL { muxHome.appendingPathComponent("acpmux/config.json") }
 
     private func object(_ file: URL) -> [String: Any] {

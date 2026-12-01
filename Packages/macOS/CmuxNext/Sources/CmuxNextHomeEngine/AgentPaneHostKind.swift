@@ -1,15 +1,15 @@
 public import CmuxNextDaemon
 
-/// Which acpmux an agent tab's pane attaches to.
+/// Which agent host an agent tab's pane attaches to.
 public enum AgentPaneHostKind: Equatable, Sendable {
-    /// This Mac's own acpmux (the app's chats).
+    /// This Mac's own engine (the app's chats).
     case local
-    /// This app's Chief home's acpmux, where the Chief host runs its subagents.
+    /// This app's Chief home, where the Chief host runs its subagents (Chief engine port pending).
     case chief
     /// Another machine's, through that tab's session daemon.
     case remote
 
-    /// The acpmux that runs `record`'s session: the record says who owns it, so a restored tab
+    /// The host that runs `record`'s session: the record says who owns it, so a restored tab
     /// attaches to the same daemon.
     ///
     /// - Parameters:

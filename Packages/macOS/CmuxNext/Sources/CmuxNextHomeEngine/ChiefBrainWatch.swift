@@ -176,8 +176,8 @@ public final class ChiefBrainWatch {
     /// One `.write` source on `url`, or nil when it cannot be opened (no such file yet).
     private func lockSource(at url: URL,
                             _ changed: @escaping @MainActor (ChiefBrainWatch) -> Void) -> (any DispatchSourceFileSystemObject)? {
-        // `O_CLOEXEC`, so the descriptor never reaches a child: the brain host and its acpmux
-        // daemon outlive the app's watch, and an inherited descriptor would keep the home's
+        // `O_CLOEXEC`, so the descriptor never reaches a child: the brain host outlives
+        // the app's watch, and an inherited descriptor would keep the home's
         // state folder busy after it (optchat-chief's `lock.rs` takes its own lock the same way).
         // concurrency-allow: one open of a local path while no host is watched
         let fd = open(url.path, O_EVTONLY | O_CLOEXEC)

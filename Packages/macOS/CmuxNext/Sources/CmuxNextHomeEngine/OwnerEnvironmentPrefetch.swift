@@ -1,8 +1,8 @@
 import Foundation
 
 /// The Chief owner's `CMUX_TUI_CHIEF_BRAINS` value, started when the owner's run task begins and awaited when `server ensure`
-/// spawns the owner. Its slow part (acpmux's team-signature check reads the whole executable) then overlaps
-/// the build-home adoption and the Chief adoption that run before the spawn, instead of following them.
+/// spawns the owner. Its slow part (resolving the brain executable on disk) then overlaps the Chief adoption
+/// that runs before the spawn, instead of following it.
 /// The spawn still builds the rest of the environment itself (it records the build space, which only a spawn may),
 /// and the value is the same one it built before: the daemon takes `CMUX_TUI_CHIEF_BRAINS` once, at its
 /// start, and starts a Chief's brain from it when a non-default Chief is created later, so the check cannot

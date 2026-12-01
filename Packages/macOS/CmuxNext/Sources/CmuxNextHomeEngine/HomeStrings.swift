@@ -42,6 +42,12 @@ public nonisolated enum HomeStrings {
                defaultValue: "Agents are disabled in this build session. The Chief does not answer.",
                table: "Home", bundle: .localizedModule)
     }
+    /// The Chief's notice while its brain waits for the cmux engine port (lane E): no brain starts.
+    public static var chiefEnginePortPending: String {
+        String(localized: "home.chief.enginePortPending",
+               defaultValue: "Chief engine port pending. The Chief does not answer in this build.",
+               table: "Home", bundle: .localizedModule)
+    }
     /// The Chief conversation's system notice while the compactor cannot build summaries (cx-oqnw3).
     static var chiefMemoryPaused: String {
         String(localized: "home.chief.memoryPaused", defaultValue: "Chief memory summaries are paused. The Chief still answers.",

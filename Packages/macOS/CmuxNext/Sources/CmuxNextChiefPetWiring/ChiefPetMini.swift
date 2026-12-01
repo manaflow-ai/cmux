@@ -20,24 +20,20 @@ public final class ChiefPetMini {
     public let subject: ChiefPetSubject
     private let uploads: ChiefAvatarUploads
     private let lanes: AgentLaneStore
-    /// `install:<id>` of this Mac: a chat of its own acpmux is kept under it.
+    /// `install:<id>` of this Mac: a chat of this Mac is kept under it.
     private let localHost: @MainActor () -> String?
     private let settings: @MainActor () -> SettingsController?
     let pet: @MainActor () -> ChiefPetController?
-    /// The acpmux this app runs (resolved once at startup), and the sender of the reply box's messages.
-    private let acpmux: AcpmuxEnvironment?
-    private let replies = AcpmuxReplySender()
 
     public init(subject: ChiefPetSubject = ChiefPetSubject(), uploads: ChiefAvatarUploads, lanes: AgentLaneStore = .shared,
                 localHost: @escaping @MainActor () -> String?, settings: @escaping @MainActor () -> SettingsController?,
-                pet: @escaping @MainActor () -> ChiefPetController?, acpmux: AcpmuxEnvironment?) {
+                pet: @escaping @MainActor () -> ChiefPetController?) {
         self.subject = subject
         self.uploads = uploads
         self.lanes = lanes
         self.localHost = localHost
         self.settings = settings
         self.pet = pet
-        self.acpmux = acpmux
     }
 
     /// The upload the mini wears: the chat's own avatar (Set Chat Avatar…); for the Chief, `chief`
@@ -58,7 +54,7 @@ public final class ChiefPetMini {
                   state: { self.state(chief: chiefActivity) }, home: { self.home() })
     }
 
-    /// The mini's chat's turn as acpmux decided its lane (this Mac's chat or a peer's); for the
+    /// The mini's chat's turn as its lane says (this Mac's chat or a peer's); for the
     /// Chief, its sidebar status `chief`.
     public func state(chief: () -> StatusIndicatorState) -> ChiefPetState {
         guard let chat = subject.chat else { return Self.state(chief()) }
@@ -85,7 +81,7 @@ public final class ChiefPetMini {
         }
     }
 
-    /// The mini's chat, its title (acpmux's) and its newest reply (acpmux's last message that is not
+    /// The mini's chat, its title (its lane's) and its newest reply (the last message that is not
     /// the person's).
     public func home() -> ChiefPetHome {
         guard let chat = subject.chat else { return .chief }
@@ -93,17 +89,18 @@ public final class ChiefPetMini {
         return ChiefPetHome(chat: chat, title: title, latest: AgentTurnStateStore.shared.lastMessage(session: chat.session))
     }
 
-    /// The key `acpmux send` takes for `chat`: its stable id (a peer's chat is the session this
-    /// Mac's acpmux mirrors), else `HOST/ID` with the host saved when it was picked.
+    /// The key a send takes for `chat`: its stable id (a peer's chat is the session this Mac
+    /// mirrors), else `HOST/ID` with the host saved when it was picked.
     func sendName(_ chat: ChiefPetSubject.Chat) -> String {
         guard chat.host != localHost(), !chat.session.contains("/") else { return chat.session }
         return chat.host + "/" + chat.session
     }
 
-    /// The reply box's message to `chat`, as the person's own `acpmux send` (queued behind a running
-    /// turn, off the main thread). One id per message: acpmux delivers a repeat of it once.
+    /// The reply box's message to `chat`. It went through the agent daemon this Mac ran, which is
+    /// gone; until the cmux engine port (lane E) sends it to `sendName(chat)` through the engine
+    /// (queued behind a running turn, one prompt id per message), the reply is not sent: false.
     public func send(_ text: String, to chat: ChiefPetSubject.Chat) async -> Bool {
-        await replies.send(session: sendName(chat), text: text, promptID: UUID().uuidString.lowercased(), environment: acpmux)
+        false
     }
 
     /// Opens `chat`'s agent chat tab (`agent.openSessionTab`; no `host` for this Mac's own).
@@ -113,9 +110,9 @@ public final class ChiefPetMini {
         _ = registry.perform("agent.openSessionTab", invocation: ActionInvocation(arguments: arguments, origin: .user))
     }
 
-    /// The chat `model` shows as the mini can stand for it: a chat of this Mac's acpmux, a peer's as
+    /// The chat `model` shows as the mini can stand for it: a chat of this Mac, a peer's as
     /// the session it mirrors here. None for a Chief home's or another machine's tab
-    /// (`miniUnreachable`): the mini reads state and sends through this Mac's acpmux.
+    /// (`miniUnreachable`): the mini reads state and sends through this Mac.
     public func chat(of model: AgentPaneModel) -> ChiefPetSubject.Chat? {
         guard !model.miniUnreachable, let session = model.sessionId, let host = localHost() else { return nil }
         return ChiefPetSubject.Chat(host: host, session: session)

@@ -1,4 +1,3 @@
-public import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextHomeModel
 import Darwin
@@ -20,9 +19,8 @@ public nonisolated enum ChiefHostStop {
     }
 
     /// An update: asks the host that holds the home's lock to hand off when idle (SIGUSR1). Its
-    /// running turn goes on to its end, then it exits without ending its acpmux, and the restart
-    /// (`ChiefBrainWatch` at a relaunch, `ChiefAcpmuxHeal` while the app runs) hands acpmux off and
-    /// starts the next host, so an update never cuts a Chief turn. Only a host whose
+    /// running turn goes on to its end, then it exits, and the restart (`ChiefBrainWatch` at a
+    /// relaunch) starts the next host, so an update never cuts a Chief turn. Only a host whose
     /// `state/host.handoff` names its own pid takes the signal (an older host would end at once on
     /// SIGUSR1); returns the pid it asked, nil when it asked none.
     @discardableResult
@@ -61,32 +59,11 @@ public nonisolated enum ChiefHostStop {
         var text: String?
     }
 
-    /// Quit, end sessions: the Chief home's host, then its acpmux daemon, so nothing of the Chief outlives the quit
-    /// with ppid 1. The Chief owner ends through `ChiefConversationOwner`.
-    /// What End Sessions keeps running in the Chief home's acpmux.
-    static let endSessionsKeep: AcpmuxQuit.Keep = .nothing
-
-    /// What End Sessions keeps running in the app's acpmux: nothing when the Chief runs there
-    /// (``ChiefHome/usesAppAcpmux``), so its turn, compactor and subagents end with the person's
-    /// agents; else the Home Chief's sessions, which its own daemon's end covers.
-    public nonisolated static func appAcpmuxEndKeep(chiefUsesAppAcpmux: Bool) -> AcpmuxQuit.Keep {
-        nonisolated struct Request: Encodable { var chiefUsesAppAcpmux: Bool }
-        nonisolated struct Reply: Decodable { var keep: String }
-        let reply = try? HomeRules.chiefBrain("app_acpmux_end_keep", Request(chiefUsesAppAcpmux: chiefUsesAppAcpmux)) as Reply
-        // Unknown reply: keep the Chief's sessions (the safer side: nothing of the person's ends).
-        return reply?.keep == "nothing" ? .nothing : .chief
-    }
-
+    /// Quit, end sessions: the Chief home's brain host, so nothing of the Chief outlives the quit
+    /// with ppid 1. The Chief owner ends through `ChiefConversationOwner`. `bundledBin` is unused:
+    /// the Chief's own agent daemon is gone, its turns wait for the cmux engine port (lane E).
     @concurrent public static func endChiefSessions(home: ChiefHome, bundledBin: URL?) async {
         _ = await stop(home: home)
-        // On the app's own acpmux the Chief's sessions end with the app's (QuitAgents, keeping
-        // nothing: ``appAcpmuxEndKeep(chiefUsesAppAcpmux:)``): ending
-        // that daemon here would end the person's chats too.
-        guard !home.usesAppAcpmux else { return }
-        let environment = AcpmuxEnvironment.resolve(build: nil, bundledBinDirectory: bundledBin,
-                                                    environment: ["ACPMUX_HOME": home.acpmuxHome.path])
-        // The daemon exits (Quit Everything's own end); the Chief's sessions stay on disk.
-        _ = await AcpmuxQuit.endAgents(environment, keep: endSessionsKeep)
     }
 
     /// Whether `pid` runs an `optchat-chief` executable.
@@ -135,8 +112,7 @@ public nonisolated enum ChiefHostStop {
     /// Whether a process with executable `path` (nil: `proc_pidpath` failed) and kernel process
     /// name `processName` is a Chief host. `proc_pidpath` fails once the executable's file is
     /// gone: an update replaced the bundle the host ran from. Such a host still holds the Chief
-    /// home's lock and runs the old acpmux, so it must stay stoppable (the Chief acpmux handoff
-    /// after an update); its process name is then the only fact left. Only a pid the held lock
+    /// home's lock, so it must stay stoppable (the handoff after an update); its process name is then the only fact left. Only a pid the held lock
     /// names reaches this check, and only one of this user's processes (`processName`).
     static func isChiefHost(path: String?, processName: String?) -> Bool {
         hostProcess(path: path, processName: processName)?.isChiefHost ?? false

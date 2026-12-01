@@ -1,33 +1,30 @@
 import CmuxHomeCore
-import CmuxNextAgentPane
 import CmuxNextCompat
 import Foundation
 import SQLite3
 
 /// Reads where the Chief's agents run now (plans/cmux-next/home-agent-pills-DESIGN.md, Identity): each
 /// agent's session, place and epoch from the Chief's spawn records (`host/spawns` in the Chief home's
-/// `optchat/memory.sqlite3`, a963), then its acpmux session's `movedTo` and `moveEpoch` (a964). Read at
-/// each call; nothing is cached.
+/// `optchat/memory.sqlite3`, a963), then its agent session's `movedTo` and `moveEpoch` (a964). Read at
+/// each call; nothing is cached. The session summary came from acpmux, which is gone: until the cmux
+/// engine port (lane E) gives it back, `init(home:)` reads no move and the spawn records' place stands.
 nonisolated struct HomeAgentSessionReader: Sendable {
     /// The Chief home's memory database (`<home>/optchat/memory.sqlite3`).
     let memory: URL
-    /// The acpmux session summary's move, by session id; nil when acpmux has no such session.
+    /// The agent session summary's move, by session id; nil when there is no such session.
     let move: @Sendable (String) async -> HomeAgentSessionMove?
 
-    /// The reader of `home`'s Chief: its memory database and its acpmux (the app's own for a Chief on it).
-    init(home: ChiefHome, userHome: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        let acpmux = home.usesAppAcpmux ? AcpmuxEnvironment.appHome(userHome: userHome) : home.acpmuxHome
-        let page = AcpmuxSessionPage(socketPath: AcpmuxEnvironment.socketPath(home: acpmux))
+    /// The reader of `home`'s Chief: its memory database. Chief engine port pending (lane E): no
+    /// session summary source yet, so no move is read; lane E passes the engine's summary through
+    /// ``move(in:)`` here.
+    init(home: ChiefHome) {
         memory = home.root.appendingPathComponent("optchat/memory.sqlite3")
-        move = { session in
-            guard let summary = try? await page.summary(session) else { return nil }
-            return HomeAgentSessionReader.move(in: summary)
-        }
+        move = { _ in nil }
     }
 
     /// - Parameters:
     ///   - memory: The Chief home's memory database.
-    ///   - move: The acpmux summary's move by session id (tests pass a fake).
+    ///   - move: The session summary's move by session id (tests pass a fake).
     init(memory: URL, move: @escaping @Sendable (String) async -> HomeAgentSessionMove?) {
         self.memory = memory
         self.move = move
@@ -39,7 +36,7 @@ nonisolated struct HomeAgentSessionReader: Sendable {
         var placed: [HomeAgentSessionRef] = []
         for var ref in Self.refs(spawns: spawns) where peers.contains(ref.peer) {
             guard !Task.isCancelled else { break }
-            // acpmux's own record of the session wins: it says where the session runs after any move.
+            // The session's own record wins: it says where the session runs after any move.
             if let moved = await move(ref.session) {
                 ref.moveEpoch = moved.moveEpoch
                 ref.place = moved.place ?? ref.place
@@ -82,7 +79,7 @@ nonisolated struct HomeAgentSessionReader: Sendable {
         return Data(String(cString: text).utf8)
     }
 
-    /// The move an acpmux session summary records (`movedTo.host`, `moveEpoch`); nil when it never moved.
+    /// The move an agent session summary records (`movedTo.host`, `moveEpoch`); nil when it never moved.
     static func move(in summary: [String: Any]) -> HomeAgentSessionMove? {
         let epoch = Self.epoch(summary["moveEpoch"])
         guard epoch > 0 else { return nil }

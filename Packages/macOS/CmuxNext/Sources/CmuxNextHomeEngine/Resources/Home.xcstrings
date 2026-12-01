@@ -14622,6 +14622,24 @@
         }
       }
     },
+    "home.chief.enginePortPending": {
+      "comment": "Home: the Chief's notice while its brain waits for the engine port; no Chief brain starts in this build.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief engine port pending. The Chief does not answer in this build."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chief のエンジン移行は保留中です。このビルドでは Chief は返信しません。"
+          }
+        }
+      }
+    },
     "home.engine.changePicture": {
       "extractionState": "manual",
       "localizations": {

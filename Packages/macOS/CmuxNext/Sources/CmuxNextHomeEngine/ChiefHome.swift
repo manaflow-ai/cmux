@@ -5,13 +5,13 @@ public import Foundation
 /// The home of one build's Chief (plans/cmux-next/home-state-ownership.md):
 /// the OptChat memory and host state (`optchat/`, `state/host.lock`), the
 /// conversation owner that holds Home's conversations (`tui/`, its own
-/// cmux-tui daemon session) and the acpmux daemon of the Chief's turns and
-/// subagents (`acpmux/`).
+/// cmux-tui daemon session). The Chief's turns and subagents wait for the
+/// cmux engine port (lane E); no agent daemon runs in this home.
 ///
 /// One Chief per build (Lawrence, 2026-10-14: "we need a chief per build,
 /// should not overlap"): every DEV and staging build, keyed by its bundle
 /// id, has its own home, so it never starts, stops or reads another build's
-/// brain, acpmux, tools socket or memory, and its quit stops only its own
+/// brain, tools socket or memory, and its quit stops only its own
 /// Chief. NIGHTLY (`com.cmuxterm.app.nightly` only), Lawrence's daily
 /// Chief, keeps the home all builds shared before (`~/.cmux/chief/<account>`)
 /// where it is: nothing is moved or copied, so its memory and history stay
@@ -85,44 +85,6 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     var shutdownMarker: URL { root.appendingPathComponent("state/shutdown") }
     /// While a turn waits for the compactor: how far it is (optchat-chief settle_status.rs).
     var settleStatusFile: URL { root.appendingPathComponent("state/settle.json") }
-    /// `ACPMUX_HOME` of the Chief's own daemon, where its turn, compactor and subagent sessions
-    /// run unless it uses the app's (``usesAppAcpmux``).
-    public var acpmuxHome: URL { root.appendingPathComponent("acpmux", isDirectory: true) }
-    /// Whether this Chief runs on the app's own acpmux (`~/.acpmux`, the one daemon of this
-    /// machine) instead of ``acpmuxHome``: NIGHTLY's home only, unless `CMUX_CHIEF_OWN_ACPMUX=1` in
-    /// the app's environment brings the old daemon back. The app then starts and hands off that
-    /// daemon; the Chief host only waits for it (`OPTCHAT_ACPMUX_SUPERVISED=1`) and never starts or
-    /// stops it, and the Chief's sessions stay apart by their tags (`cmux.chief`, `mux.parent`).
-    public var usesAppAcpmux: Bool {
-        Self.usesAppAcpmux(isolated: isolated, buildID: buildID, ownAcpmux: Self.ownAcpmuxAtLaunch)
-    }
-
-    /// `CMUX_CHIEF_OWN_ACPMUX=1`, read once from the process environment, so the tab wiring, the
-    /// error journal and the Chief host, which resolve at different points of the launch, agree.
-    private static let ownAcpmuxAtLaunch = ownAcpmux(ProcessInfo.processInfo.environment)
-
-    private struct AppAcpmuxRequest: Encodable {
-        var isolated = false
-        var buildID: String?
-        var ownAcpmux: Bool?
-        var environment: [String: String] = [:]
-    }
-
-    private struct AppAcpmuxReply: Decodable {
-        let ownAcpmux: Bool
-        let usesAppAcpmux: Bool
-    }
-
-    static func ownAcpmux(_ environment: [String: String]) -> Bool {
-        let reply: AppAcpmuxReply? = try? ChiefHomeRules().call("uses_app_acpmux", AppAcpmuxRequest(environment: environment))
-        return reply?.ownAcpmux ?? false
-    }
-
-    static func usesAppAcpmux(isolated: Bool, buildID: String?, ownAcpmux: Bool) -> Bool {
-        let reply: AppAcpmuxReply? = try? ChiefHomeRules().call(
-            "uses_app_acpmux", AppAcpmuxRequest(isolated: isolated, buildID: buildID, ownAcpmux: ownAcpmux))
-        return reply?.usesAppAcpmux ?? false
-    }
     /// The conversation owner's cmux-tui session (its socket name).
     public var session: String { Self.sessionName(root: root) }
 

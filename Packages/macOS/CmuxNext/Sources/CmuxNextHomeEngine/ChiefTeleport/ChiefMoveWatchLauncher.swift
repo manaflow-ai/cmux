@@ -1,4 +1,3 @@
-import CmuxNextAgentPane
 import CmuxNextDaemon
 public import Foundation
 
@@ -23,10 +22,11 @@ public struct ChiefMoveWatchLauncher {
         ["-c", #"set -m; "$@" >>"$0" 2>&1 </dev/null &"#, log, tool, "move", "watch", "--home", home]
     }
 
-    /// Starts it for `home` with the bundled `optchat-chief`; nothing without it or while agent
-    /// launches are off (the build-session kill switch).
+    /// Starts it for `home` with the bundled `optchat-chief`; nothing without it or while the Chief
+    /// cannot start (``HomeBrainHost/agentsDisabledNotice(environment:)``: the build-session kill
+    /// switch, or the Chief engine port pending, which keeps it off in this build).
     public func start(home: URL) {
-        guard !AcpmuxEnvironment.agentLaunchDisabled(), let tool = bundle.resourceURL?.appendingPathComponent("bin/optchat-chief") else { return }
+        guard HomeBrainHost.agentsDisabledNotice() == nil, let tool = bundle.resourceURL?.appendingPathComponent("bin/optchat-chief") else { return }
         let log = home.appendingPathComponent("state/move-watch.log").path
         let arguments = arguments(tool: tool.path, home: home.path, log: log)
         // task-owner: none; one file check, then one shell that backgrounds the watcher and exits at once (bounded by its timeout)

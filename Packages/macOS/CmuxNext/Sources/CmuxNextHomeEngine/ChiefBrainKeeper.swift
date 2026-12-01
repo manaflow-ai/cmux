@@ -34,7 +34,7 @@ public final class ChiefBrainKeeper {
     private var starting = false
     /// The watch of the host this app keeps. Readable inside the package so the replacement path
     /// below is under test: reaching it through a real start would run `HomeBrainHost.start`,
-    /// which adopts this Mac's build homes and moves its acpmux.
+    /// which launches a real host (Chief engine port pending: it throws, lane E).
     private(set) var watch: ChiefBrainWatch?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
 
@@ -111,7 +111,7 @@ public final class ChiefBrainKeeper {
         return reply?.running ?? false
     }
 
-    /// A Chief chat that found nothing on the Chief home's acpmux socket asks for the host
+    /// A Chief chat that found no running Chief asks for the host
     /// (#25570): it starts one when none was started in this run, and says whether a host runs
     /// or is starting. A watch that gave up (a host that kept dying) is armed again only by an
     /// ask, never by a chat's retries, which would relaunch a crashing host every few seconds.

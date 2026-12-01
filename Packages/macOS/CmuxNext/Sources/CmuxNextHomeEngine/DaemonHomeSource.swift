@@ -30,7 +30,7 @@ public nonisolated final class DaemonHomeSource: HomeSource {
     let attachmentCache: URL
     /// Most bytes `attachmentCache` keeps; least recently used files go first.
     let attachmentCacheLimit: Int
-    /// The Chief's subagents (`a<n>`) that have a session on its acpmux, and when each session began, read on the
+    /// The Chief's subagents (`a<n>`) that have an agent session, and when each session began, read on the
     /// main actor; an observable read, so ``agentStarts()`` yields each change. The app passes its Chief's lane watch.
     let startedAgents: @MainActor @Sendable () -> HomeAgentStarts
 
@@ -49,8 +49,8 @@ public nonisolated final class DaemonHomeSource: HomeSource {
     /// and, when online, the full inbox.
     /// - Parameters:
     ///   - connection: The owner's connection; nil when it went away.
-    ///   - chiefHome: The home of the Chief whose conversations this owner holds: its spawn records and
-    ///     acpmux say where its agents run.
+    ///   - chiefHome: The home of the Chief whose conversations this owner holds: its spawn records say
+    ///     where its agents run.
     public func connectionChanged(_ connection: DaemonConnection?, chiefHome: ChiefHome? = nil) {
         let agents = chiefHome.map { HomeAgentSessionReader(home: $0) }
         state.withLock {
@@ -67,14 +67,14 @@ public nonisolated final class DaemonHomeSource: HomeSource {
         rereadInbox()
     }
 
-    /// Where the Chief's agents `peers` run now (its spawn records and acpmux, ``HomeAgentSessionReader``);
+    /// Where the Chief's agents `peers` run now (its spawn records, ``HomeAgentSessionReader``);
     /// none before the owner connected with its Chief home.
     public func agentSessions(_ peers: [String], of conversation: ConversationID) async -> [HomeAgentSessionRef] {
         guard let agents = state.withLock({ $0.agents }) else { return [] }
         return await agents.read(peers)
     }
 
-    /// The Chief's subagents with a session on its acpmux (``startedAgents``, read on the main actor and
+    /// The Chief's subagents with an agent session (``startedAgents``, read on the main actor and
     /// observed): a queued agent that starts shows here first, with no word in the chat. Only the newest set waits.
     public func agentStarts() async -> AsyncStream<HomeAgentStarts> {
         let (stream, continuation) = AsyncStream.makeStream(of: HomeAgentStarts.self, bufferingPolicy: .bufferingNewest(1))
