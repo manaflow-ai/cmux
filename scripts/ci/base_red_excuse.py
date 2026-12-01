@@ -9272,7 +9272,7 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
         except ValueError:
             receipt = {}
         if not (isinstance(receipt, dict) and result.get("head") and receipt.get("source_sha") == result.get("head")
-                and str(receipt.get("run_id")) == run_id
+                and str(receipt.get("run_id")) == link[1]
                 and re.fullmatch(WS_CHECK_RUN_NAME.format(re.escape(str(result.get("head")))),
                                  run.get("display_title") or "")):
             raise Refused(f"{where}: the WS_CHECK_RESULT of run {link[1]} is from another checkout")
