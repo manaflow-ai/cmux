@@ -58,14 +58,13 @@ import { sameList } from "./toolGroupRowModel";
 
 const COMPUTER_USE_SERVER = /^cmux[-_]computer[-_]use$/i;
 const COMPUTER_USE_TOOL = /^cua?_/i;
-const COMPUTER_USE_SCRIPT = /\b(?:cu|cmux\.cu)_[a-z]|\bcu\.[a-z]/i;
 
 function isComputerUseCall(call: McpCall, tool: NonNullable<AcpmuxActivity["tool"]>): boolean {
   if (COMPUTER_USE_SERVER.test(call.server) || COMPUTER_USE_TOOL.test(call.tool)) return true;
   if (!isCmuxExec(call)) return false;
-  const view = execView(call, tool);
-  if (view.calls.some((entry) => COMPUTER_USE_TOOL.test(entry.tool))) return true;
-  return typeof view.script === "string" && COMPUTER_USE_SCRIPT.test(view.script);
+  const view = execView(tool, call.args);
+  if (view.scriptCalls.some((name) => COMPUTER_USE_TOOL.test(name))) return true;
+  return view.answer?.callLog.some((entry) => COMPUTER_USE_TOOL.test(entry.name)) ?? false;
 }
 
 function ComputerUseToolIcon() {
@@ -132,9 +131,7 @@ function McpGroupRow({ items, disclosureKey }: { items: readonly AcpmuxActivity[
         ref={fold.headerRef}
         onClick={fold.toggle}
       >
-        <span className="cv-tool__icon">
-          {computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}
-        </span>
+        <span className="cv-tool__icon">{computerUse ? <ComputerUseToolIcon /> : <ToolGroup size={16} />}</span>
         <span className="cv-tool__text" data-find-skip>
           <ToolLabel text={label} />
           {failures > 0 && <span className="cv-tool__failed"> {t("tools.failedCount", { n: failures })}</span>}
