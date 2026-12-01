@@ -17,6 +17,12 @@ export const LEASE_MS = 45_000
 export const SELF_STOP_MS = 35_000
 /** How long a wish to move a chat waits for its holder to act on it (move.ts). */
 export const MOVE_MS = 120_000
+/**
+ * How long a Cloud machine given a chat has to be heard from (a renewal, or an ack of the chat or of a message) before
+ * the chat goes back to the laptop that stands by, or waits parked for one: a machine that never came up does not keep
+ * a chat "resuming" for good (lease.ts `tick`).
+ */
+export const ASSIGN_ACK_MS = 180_000
 /** The longest one wait holds a request (a chat's wait and a machine's assignments). */
 export const MAX_WAIT_MS = 25_000
 /** One chunk, and all the chunks one snapshot of a chat may name. */
@@ -102,6 +108,8 @@ export type AutoRecord = {
   readonly createdAt: number
   readonly updatedAt: number
   readonly leaseExpiresAt: number
+  /** When the chat was given to the Cloud machine that holds it and has not been heard from yet (lease.ts `assign`); 0 otherwise, and on a row written before it was kept. */
+  readonly assignedAt: number
 }
 
 /** The view every route answers (DESIGN.md "Cloud API"). Times are milliseconds since the epoch. */

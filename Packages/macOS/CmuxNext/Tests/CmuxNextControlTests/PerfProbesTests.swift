@@ -51,8 +51,9 @@ import Testing
         #expect((on["expires_in_s"]?.doubleValue ?? 0) > 0)
         _ = try probes.handle("perf.frames", ["action": "start"])
         _ = try probes.handle("perf.tab_switch", [:])
+        // The counters pass through as counted; `cmux app perf doctor` (Rust) names the top callers from `sources`.
         let counters = try probes.handle("perf.layout_counters", [:])
-        #expect(counters["sources"] == nil) // call sites stay out of the reply
+        #expect(counters["sources"] == ["x.swift:1": 1])
         #expect(counters["count"] == 1)
         let hangs = try PerfProbes.hangs(gate: probes.gate, watchdog: MainThreadWatchdog())
         #expect(hangs["records"] == nil) // counters only, never stacks

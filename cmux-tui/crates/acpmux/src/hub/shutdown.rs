@@ -46,7 +46,7 @@ impl Hub {
     /// (`restart_resume.rs`). The shutdown ends or detaches agents only after `started` is set, so
     /// an end it caused reads this true. One read true may also have come on its own just before:
     /// that turn was cut too, and the next daemon continues it as this one would have.
-    pub(super) fn hands_off(&self, session: &Session) -> bool {
+    pub(crate) fn hands_off(&self, session: &Session) -> bool {
         let plan = self.shutdown_plan.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         plan.started && (!plan.end_agents || plan.keep.contains(&session.id))
     }
@@ -151,7 +151,7 @@ impl Hub {
     /// under (`start_retry.rs` `fail_unless_shutdown_settles`): that end is wholly before the
     /// shutdown began, or sees it. Returns the plan's `end_agents` and `keep`.
     fn start_shutdown(&self) -> (bool, std::collections::HashSet<String>) {
-        let _ends = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let _ends = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         let mut plan = self.shutdown_plan.lock().unwrap();
         plan.started = true;
         (plan.end_agents, plan.keep.clone())
@@ -446,7 +446,7 @@ impl Hub {
                 // next daemon that reads the log after it finds no cut turn. The shutdown's lock
                 // first, as `finish_turn` takes them.
                 let mut settled =
-                    self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+                    self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
                 let turn = s.turn.lock().unwrap_or_else(|e| e.into_inner()).take();
                 settled.extend(turn.map(|t| t.turn_id));
             }
@@ -497,7 +497,7 @@ impl Hub {
                 break;
             }
         }
-        let mut settled = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settled = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         for s in sessions {
             let ending = s.ending.lock().unwrap_or_else(|e| e.into_inner()).take();
             let Some(turn) = ending else { continue };
@@ -513,7 +513,7 @@ impl Hub {
     /// its prompt future writes nothing more.
     fn settle_cancelled(&self, s: &Arc<Session>) {
         // The shutdown's lock first, as `finish_turn` takes them.
-        let mut settled = self.settled_by_shutdown.lock().unwrap_or_else(|e| e.into_inner());
+        let mut settled = self.settled_by_shutdown.write().unwrap_or_else(|e| e.into_inner());
         let Some(turn) = s.turn.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
         settled.insert(turn.turn_id.clone());
         drop(settled);
@@ -522,7 +522,8 @@ impl Hub {
 
     /// The cancelled end Quit Everything gives a turn in progress (`settle_cancelled`).
     fn write_cancelled(&self, s: &Arc<Session>, turn: &TurnInfo) {
-        let result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        let mut result = json!({"status": "cancelled", "stopReason": "cancelled", "detail": "quit", "turnId": turn.turn_id, "promptId": turn.prompt_id, "turnSeq": turn.turn_seq, "trigger": turn.trigger});
+        Self::stamp_turn_harness(s, &mut result);
         self.end_trigger_background(s, &turn.turn_id);
         // Trigger results stay in the journal without moving the human-facing last turn.
         self.record_last_turn(s, &result);
