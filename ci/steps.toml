@@ -242,6 +242,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/server/capabilities.rs",
   "plans/cmux-next/daemon-capabilities.json",
   "scripts/cmux-next/check-daemon-capabilities.sh",
+  "scripts/cmux-next/daemon_capability_needs.py",
   "tests/test_cmux_next_static_capability_runtime_only.py",
 ]
 run = "python3 tests/test_cmux_next_static_capability_runtime_only.py"
