@@ -39,6 +39,8 @@ public final class ActiveTeam {
     public var managedTeamID: String?
     /// True while a switch is being saved.
     public private(set) var isSwitching = false
+    /// The team new Cloud machines and chats are made for (`cloud.activeTeam`; ``CloudAuth/cloudTeam``).
+    @ObservationIgnored public private(set) lazy var cloudTeam = CloudTeamChoice(active: self)
     /// Hears each saved switch with the new team's id (the app writes `cloud.activeTeam` from it).
     @ObservationIgnored public var onSelected: (@MainActor (String) -> Void)?
     /// Rust's team rows for the last teams and active team read (``rows``).
