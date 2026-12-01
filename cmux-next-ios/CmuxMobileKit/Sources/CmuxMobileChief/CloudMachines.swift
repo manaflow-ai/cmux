@@ -185,6 +185,9 @@ public struct CloudMachinePlan: Codable, Hashable, Sendable {
     public var active: Int
     public var saved: Int
     public var hoursUsed: Double?
+    /// `plan_state`: `active`, `none` (no plan: Cloud is locked until one is bought) or `unknown`. Only an explicit
+    /// `none` locks, so a reply from an older server, or one the platform could not judge, never locks anyone out.
+    public var state: String?
 
     public static func parse(_ value: Data) -> CloudMachinePlan? {
         guard let root = (try? JSONSerialization.jsonObject(with: value)) as? [String: Any],
@@ -196,8 +199,28 @@ public struct CloudMachinePlan: Codable, Hashable, Sendable {
                                 memoryOptionsMB: ints(limits["memory_options_mb"]), lockedMemoryOptionsMB: ints(limits["locked_memory_options_mb"]),
                                 hoursIncluded: (limits["vm_hours_included"] as? NSNumber)?.doubleValue,
                                 active: CloudMachine.int(usage["active"]) ?? 0, saved: CloudMachine.int(usage["saved"]) ?? 0,
-                                hoursUsed: (usage["vm_hours_used"] as? NSNumber)?.doubleValue)
+                                hoursUsed: (usage["vm_hours_used"] as? NSNumber)?.doubleValue,
+                                state: root["plan_state"] as? String)
     }
+
+    /// No plan: the phone makes no Cloud machine (cmux NEXT Plus is the smallest plan that does).
+    public var isLocked: Bool { state == "none" }
+
+    /// The memory sizes this plan shows locked (a larger plan includes them), smallest first.
+    public var lockedChoicesMB: [Int] { Set(lockedMemoryOptionsMB).subtracting(memoryChoicesMB).sorted() }
+
+    /// The smallest cmux NEXT plan whose machines take `memoryMB` (Plus up to 16 GB, Pro 32 GB, Max 64 GB;
+    /// cmux-platform `Plan.ts`), as the Mac's Cloud options name it; nil when none does.
+    public static func planIncluding(memoryMB: Int) -> String? {
+        nextPlans.first { memoryMB <= $0.memoryMB }?.name
+    }
+
+    /// cmux NEXT's plans, smallest first: product names, never translated.
+    static let nextPlans: [(id: String, name: String, memoryMB: Int)] = [
+        ("next_plus", "cmux NEXT Plus", 16 * 1024),
+        ("next_pro", "cmux NEXT Pro", 32 * 1024),
+        ("next_max", "cmux NEXT Max", 64 * 1024),
+    ]
 
     /// The memory sizes a new machine may take on this plan (the Mac's default, 4 GB, when the
     /// plan lists none).

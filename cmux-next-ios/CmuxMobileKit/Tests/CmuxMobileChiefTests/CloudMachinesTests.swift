@@ -91,6 +91,39 @@ extension AccountCloudTests {
         #expect(model.failure == nil)
     }
 
+    /// New Cloud Machine's Cloud options (the Mac composer's size and snapshot): a NEXT Plus plan offers 4, 8 and
+    /// 16 GB and shows 32 and 64 GB locked, each naming the smallest plan that includes it; only an explicit
+    /// `plan_state: none` locks Cloud, never a reply without one.
+    @Test func newCloudMachineSizesShowLockedOnesWithThePlanThatIncludesThem() throws {
+        let plus = #"{"plan_id":"next_plus","plan_state":"active","limits":{"max_active":8,"max_saved":32,"memory_options_mb":[4096,8192,16384],"locked_memory_options_mb":[32768,65536]},"usage":{"active":0,"saved":0}}"#
+        let plan = try #require(CloudMachinePlan.parse(Data(plus.utf8)))
+        #expect(plan.memoryChoicesMB == [4096, 8192, 16384])
+        #expect(plan.lockedChoicesMB == [32768, 65536])
+        #expect(!plan.isLocked)
+        #expect(CloudMachinePlan.planIncluding(memoryMB: 32768) == "cmux NEXT Pro")
+        #expect(CloudMachinePlan.planIncluding(memoryMB: 65536) == "cmux NEXT Max")
+        #expect(CloudMachinePlan.planIncluding(memoryMB: 131072) == nil)
+
+        let none = #"{"plan_id":"none","plan_state":"none","limits":{"memory_options_mb":[],"locked_memory_options_mb":[]},"usage":{}}"#
+        #expect(try #require(CloudMachinePlan.parse(Data(none.utf8))).isLocked)
+        // An older server's reply has no plan_state: never locked.
+        let old = #"{"plan_id":"pro","limits":{"memory_options_mb":[4096]},"usage":{}}"#
+        #expect(try #require(CloudMachinePlan.parse(Data(old.utf8))).isLocked == false)
+    }
+
+    @Test func newCloudMachineFromASnapshotKeepsThePickedSize() async throws {
+        var answers = Machines.reads
+        answers["cloud.machine.create"] = (200, #"{"value":{"machine":{"id":"vm_dddddddddddddddddddd","status":"provisioning","size":{},"idle_policy":{"idle_seconds":0}}}}"#)
+        Service.reset(answers)
+        let model = Machines.model()
+        await model.load()
+        await model.create(name: "", memoryMB: 8192, fromSnapshot: "snap_aaaaaaaaaaaaaaaaaaaa")
+        let create = try #require(Service.params("cloud.machine.create"))
+        #expect(create["from_snapshot"] as? String == "snap_aaaaaaaaaaaaaaaaaaaa")
+        #expect((create["size"] as? [String: Any])?["memory_mb"] as? Int == 8192)
+        #expect(create["name"] == nil)
+    }
+
     /// "Couldn't reach cmux Cloud" heals on its own, so a page with cached rows holds it
     /// (``QuietStatusGate/threshold``); a refusal the person must act on is said at once.
     @Test func onlyAnUnreachableCloudIsHeld() {
