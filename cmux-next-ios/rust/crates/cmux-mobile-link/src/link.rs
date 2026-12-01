@@ -325,6 +325,17 @@ pub(crate) fn is_liveness_answer(datagram: &[u8]) -> bool {
     datagram.first() == Some(&DATAGRAM_PONG)
 }
 
+/// The channel a class, screen or screen-ack datagram is for (`None`: liveness), for the byte meter.
+fn datagram_channel(datagram: &[u8]) -> Option<u32> {
+    if let Some((channel, _)) = crate::classes::parse_screen_ack(datagram) {
+        return Some(channel);
+    }
+    if matches!(datagram.first(), Some(&crate::classes::DATAGRAM_CLASS | &crate::classes::DATAGRAM_SCREEN)) {
+        return datagram.get(1..5).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
+    }
+    None
+}
+
 fn parse_liveness_datagram(datagram: &[u8]) -> Option<(u8, u64, u8)> {
     if datagram.len() != DATAGRAM_LEN || !matches!(datagram[0], DATAGRAM_PING | DATAGRAM_PONG) {
         return None;
@@ -1071,6 +1082,22 @@ impl Inner {
         crate::byte_meter::global().record(stream, direction, crate::byte_meter::frame_bytes(frame));
     }
 
+    /// Counts one datagram on the byte meter: a class, screen or screen-ack datagram as its
+    /// channel's stream, a liveness ping or pong as keepalive.
+    fn meter_datagram(&self, datagram: &[u8], direction: crate::byte_meter::Direction) {
+        let stream = match datagram_channel(datagram) {
+            Some(channel) => self
+                .meter_streams
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&channel)
+                .copied()
+                .unwrap_or(crate::byte_meter::Stream::Other),
+            None => crate::byte_meter::Stream::Keepalive,
+        };
+        crate::byte_meter::global().record(stream, direction, datagram.len() as u64);
+    }
+
     /// Remembers which stream channel `id` carries (opened to `service`).
     fn meter_open(&self, id: u32, service: &str) {
         let mut streams = self.meter_streams.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1413,7 +1440,17 @@ impl Inner {
 
     fn enqueue_datagram(&self, kind: u8, nonce: u64, attempt: u8) -> bool {
         let sender = self.datagrams.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        sender.is_some_and(|sender| sender.try_send(liveness_datagram(kind, nonce, attempt)).is_ok())
+        let datagram = liveness_datagram(kind, nonce, attempt);
+        let len = datagram.len() as u64;
+        let sent = sender.is_some_and(|sender| sender.try_send(datagram).is_ok());
+        if sent {
+            crate::byte_meter::global().record(
+                crate::byte_meter::Stream::Keepalive,
+                crate::byte_meter::Direction::Out,
+                len,
+            );
+        }
+        sent
     }
 
     fn datagram_pings(&self) -> bool {
@@ -1440,7 +1477,9 @@ impl Inner {
         };
         for _ in 0..copies {
             for datagram in &datagrams {
-                let _ = sender.try_send(datagram.clone());
+                if sender.try_send(datagram.clone()).is_ok() {
+                    self.meter_datagram(datagram, crate::byte_meter::Direction::Out);
+                }
             }
         }
     }
@@ -3214,6 +3253,7 @@ async fn aligned_keepalive(link: Link, interval: Duration, timeout: Duration) {
 /// first one says the peer listens, so this side's pings switch over.
 async fn read_datagrams(inner: Arc<Inner>, mut incoming: mpsc::Receiver<Vec<u8>>) {
     while let Some(datagram) = incoming.recv().await {
+        inner.meter_datagram(&datagram, crate::byte_meter::Direction::In);
         if let Some((channel, seq)) = crate::classes::parse_screen_ack(&datagram) {
             if inner.closed_reason().is_some() {
                 return;
@@ -3954,6 +3994,19 @@ impl Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn datagrams_meter_as_their_channel_or_keepalive() {
+        let mut class = vec![crate::classes::DATAGRAM_CLASS];
+        class.extend_from_slice(&7u32.to_be_bytes());
+        class.extend_from_slice(&[0; 12]);
+        assert_eq!(datagram_channel(&class), Some(7));
+        let mut screen = vec![crate::classes::DATAGRAM_SCREEN];
+        screen.extend_from_slice(&9u32.to_be_bytes());
+        assert_eq!(datagram_channel(&screen), Some(9));
+        assert_eq!(datagram_channel(&crate::classes::screen_ack(11, 3)), Some(11));
+        assert_eq!(datagram_channel(&liveness_datagram(DATAGRAM_PING, 1, 0)), None);
+    }
 
     #[test]
     fn probe_timeout_scales_with_the_round_trip() {

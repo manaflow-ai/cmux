@@ -20,6 +20,7 @@ use bytes::Bytes;
 use tokio::sync::{mpsc, watch};
 use webrtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use webrtc::rtp::packet::Packet;
+use webrtc::util::MarshalSize as _;
 
 use super::{InInner, MediaCarrier, ReceiverStats, RtcpPackets, h264};
 
@@ -421,6 +422,12 @@ pub(crate) async fn run(
             () = super::link_closed(&mut closed) => break,
             packet = carrier.recv_rtp() => {
                 let Some(packet) = packet else { break };
+                // Media RTP never crosses a link frame, so the frame meter cannot see it.
+                crate::byte_meter::global().record(
+                    crate::byte_meter::Stream::Screen,
+                    crate::byte_meter::Direction::In,
+                    (packet.header.marshal_size() + packet.payload.len()) as u64,
+                );
                 core.push(packet, super::micros_since(epoch));
             }
             request = keyframes.recv() => {
