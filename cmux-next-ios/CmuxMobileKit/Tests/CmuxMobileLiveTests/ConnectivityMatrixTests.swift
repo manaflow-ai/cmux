@@ -101,7 +101,7 @@ private struct Timeline {
             event = .linkDropped(generation: machine.generation, reason: reason)
         }
         let wasConnected = machine.phase.isConnected
-        let effects = machine.handle(event)
+        let effects = machine.handle(event, at: now)
         phases.append((now, machine.phase))
         if case .dialSucceeded = event, !wasConnected, machine.phase.isConnected, dials > 1 { newLinks += 1 }
         for effect in effects {
@@ -663,6 +663,57 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
                     }
                 }
             }
+        }
+    }
+
+    /// Leo, 2026-12-01: "on ther ios teminal thing im getting a still connecting to cosmic-gray".
+    /// The first dial hangs (its offer goes nowhere) until the 25 s dial budget; the person
+    /// presses Retry at 3 s or at 10 s. `before`: Retry is `.foreground`, a no-op while
+    /// connecting, so the hung dial runs out first. `after` (`restartStalledAttempt`): a Retry
+    /// on a dial out 6 s or longer starts it again; one at 3 s leaves a young dial alone.
+    @Test func cellRetryDuringHungDial() {
+        let budget: Duration = .seconds(25)
+        var measured: [String: Duration] = [:]
+        for (variant, restarts) in [("before", false), ("after", true)] {
+            for retryAt in [Duration.seconds(3), .seconds(10)] {
+                let world = World { t in t == .zero ? (false, budget, timeoutReason) : (true, dialTime, "") }
+                var timeline = Timeline()
+                timeline.machine.restartsStalledAttempt = restarts
+                timeline.run(world: world, external: [
+                    (.zero, .target(studio)),
+                    (retryAt, .userRetry),
+                ], until: .seconds(60))
+                let connected = timeline.connected(after: retryAt).map { $0 - retryAt }
+                let key = "\(variant)-retry\(retryAt.components.seconds)s"
+                measured[key] = connected
+                report("retry_during_hung_dial", key, [
+                    "retry_at_s": retryAt.seconds, "retry_to_connected_ms": (connected?.seconds ?? -1) * 1000,
+                    "dials": timeline.dials, "flag": restarts,
+                ])
+                #expect(connected != nil, "\(key): never connected")
+            }
+        }
+        // Before: Retry changes nothing; the hung dial's budget, then a silent redial.
+        #expect(measured["before-retry3s"] == budget + dialTime - .seconds(3))
+        #expect(measured["before-retry10s"] == budget + dialTime - .seconds(10))
+        // After: a Retry 6 s or more into the dial connects within one dial.
+        #expect(measured["after-retry10s"] == dialTime)
+        // A Retry 3 s in leaves the young dial alone (no thrash; #70277's deadline covers it).
+        #expect(measured["after-retry3s"] == measured["before-retry3s"])
+    }
+
+    /// The terminal page's `.open` (its auto-retries at 8, 15, 30, 60 s) restarts a dial out
+    /// 6 s or longer with the flag on, and only then.
+    @Test func openRestartsOnlyAStalledDialWithTheFlag() {
+        for restarts in [false, true] {
+            var machine = LinkMachine(transport: .wireGuard)
+            machine.restartsStalledAttempt = restarts
+            _ = machine.handle(.target(studio), at: .zero)
+            #expect(machine.handle(.open, at: .seconds(3)).isEmpty)
+            let late = machine.handle(.open, at: .seconds(8))
+            #expect(late.contains { if case .dial = $0 { true } else { false } } == restarts)
+            // Without a time (`handle(_:)`), never.
+            #expect(machine.handle(.open).isEmpty)
         }
     }
 

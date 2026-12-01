@@ -69,6 +69,10 @@ public struct LinkMachine: Sendable {
         /// 2026-11-21: "it just says like, you know, cosmic gray is offline
         /// or something. But like clearly it wasn't").
         case open
+        /// The person pressed Retry. Like ``foreground``; with ``restartsStalledAttempt`` on, a
+        /// dial out for ``stalledAttemptAge`` or longer starts again (Leo, 2026-12-01: "still
+        /// connecting to cosmic-gray").
+        case userRetry
         /// The scene actually entered the background; links may go stale
         /// while iOS suspends the process. Inactive scenes do not count.
         case background
@@ -201,11 +205,36 @@ public struct LinkMachine: Sendable {
     /// Whether an unanswered probe keeps the link beside the redial
     /// (``Effect/keepStandby``). Off only in tests that measure the old way.
     public var keepsStandby = true
+    /// Retry and ``Event/open`` restart a dial out ``stalledAttemptAge`` or longer. Off by default
+    /// until a real-phone run (`restartStalledAttempt`). Needs ``handle(_:at:)`` for the time.
+    public var restartsStalledAttempt = false
+    /// The `UserDefaults` key that turns on ``restartsStalledAttempt`` (and the terminal's own
+    /// restart of a stalled attach, `DaemonTerminalSession.reconnect()`).
+    public static let restartStalledAttemptKey = "cmuxMobile.settings.restartStalledAttempt"
+    /// A dial younger than this is left to finish: a Retry right after a dial started is not a stall.
+    public static let stalledAttemptAge: Duration = .seconds(6)
+    /// When the dial out now started (``handle(_:at:)``'s time); nil when the caller gave none.
+    public private(set) var attemptStartedAt: Duration?
+    /// The time of the event being handled (``handle(_:at:)``), nil otherwise.
+    private var eventTime: Duration?
 
     public init(transport: TransportKind, relayOnly: Bool = false, blockUDP: Bool = false) {
         self.transport = transport
         self.relayOnly = relayOnly
         self.blockUDP = blockUDP
+    }
+
+    /// ``handle(_:)`` at `now` (any fixed origin): a dial it starts records its start time.
+    public mutating func handle(_ event: Event, at now: Duration) -> [Effect] {
+        eventTime = now
+        defer { eventTime = nil }
+        return handle(event)
+    }
+
+    /// The dial out now has run ``stalledAttemptAge`` or longer and the flag is on.
+    private var attemptStalled: Bool {
+        guard restartsStalledAttempt, let now = eventTime, let start = attemptStartedAt else { return false }
+        return now - start >= Self.stalledAttemptAge
     }
 
     public mutating func handle(_ event: Event) -> [Effect] {
@@ -429,8 +458,12 @@ public struct LinkMachine: Sendable {
             switch phase {
             case .macOffline: return dial(attempt: 1, closing: false)
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
+            case .connecting(_, let attempt) where attemptStalled: return dial(attempt: attempt, closing: false)
             default: return []
             }
+        case .userRetry:
+            if case .connecting(_, let attempt) = phase, attemptStalled { return dial(attempt: attempt, closing: false) }
+            return handle(.foreground)
         case .foreground:
             switch phase {
             case .waiting(_, let attempt, _, _): return dial(attempt: attempt + 1, closing: false)
@@ -470,6 +503,7 @@ public struct LinkMachine: Sendable {
         generation += 1
         media = .off
         phase = .connecting(transport, attempt: attempt)
+        attemptStartedAt = eventTime
         let effects: [Effect] = [.dial(generation: generation, macID: target.macID, transport: transport)]
         // `.close` closes the standby link too.
         if closing && wasActive { standby = nil }
