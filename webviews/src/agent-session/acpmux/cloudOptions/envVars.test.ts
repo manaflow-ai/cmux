@@ -29,30 +29,36 @@ function environment(id: string, vars: Record<string, string>): CloudEnvironment
 }
 
 describe("folder variables", () => {
-  test("a pick is a reference to the file, never a value", () => {
-    const vars = withFolder(undefined, { name: "API_KEY", file: ".env.local", secret: true }, true);
-    expect(vars).toEqual([{ name: "API_KEY", scope: "folder", secretRef: "folder:.env.local#API_KEY" }]);
-    expect(folderPicked(vars, "API_KEY")).toBe(true);
-    expect(withFolder(vars, { name: "API_KEY", file: ".env.local", secret: true }, false)).toEqual([]);
+  test("a plain pick is a reference to the file, never a value; secret-shaped folder vars are refused", () => {
+    const vars = withFolder(undefined, { name: "PORT", file: ".env.local", secret: false }, true);
+    expect(vars).toEqual([{ name: "PORT", scope: "folder", secretRef: "folder:.env.local#PORT" }]);
+    expect(folderPicked(vars, "PORT")).toBe(true);
+    expect(withFolder(vars, { name: "PORT", file: ".env.local", secret: false }, false)).toEqual([]);
+
+    // Credential-shaped or secret-flagged local .env entries never enter plaintext VM delivery.
+    expect(withFolder(undefined, { name: "API_KEY", file: ".env.local", secret: true }, true)).toEqual([]);
+    expect(withFolder(undefined, { name: "OPENAI_API_KEY", file: ".env.local", secret: false }, true)).toEqual([]);
   });
 
-  test("include all picks each once and clears them", () => {
+  test("include all picks only plain variables and clears them", () => {
     const variables = [
-      { name: "A", file: ".env", secret: false },
-      { name: "B", file: ".env", secret: true },
+      { name: "PORT", file: ".env", secret: false },
+      { name: "NODE_ENV", file: ".env", secret: false },
+      { name: "STRIPE_SECRET", file: ".env", secret: true },
     ];
     const all = withAllFolder(withFolder(undefined, variables[0]!, true), variables, true);
-    expect(all.map((v) => v.name)).toEqual(["A", "B"]);
+    expect(all.map((v) => v.name)).toEqual(["PORT", "NODE_ENV"]);
     expect(withAllFolder(all, variables, false)).toEqual([]);
   });
 
-  test("the start strips any value a folder entry holds", () => {
+  test("the start strips any value a folder entry holds and drops secret-shaped folder names", () => {
     const vars: CloudEnvVar[] = [
-      { name: "A", scope: "folder", secretRef: "folder:.env#A", value: "leak" },
+      { name: "PORT", scope: "folder", secretRef: "folder:.env#PORT", value: "leak" },
+      { name: "GITHUB_TOKEN", scope: "folder", secretRef: "folder:.env#GITHUB_TOKEN" },
       { name: "B", scope: "dependency", value: "plain", secretRef: "env:e1" },
     ];
     expect(envVarsForStart(vars)).toEqual([
-      { name: "A", scope: "folder", secretRef: "folder:.env#A" },
+      { name: "PORT", scope: "folder", secretRef: "folder:.env#PORT" },
       { name: "B", scope: "dependency", value: "plain", secretRef: "env:e1" },
     ]);
     expect(envVarsForStart([])).toBeUndefined();
