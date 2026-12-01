@@ -102,5 +102,39 @@ class IosLivePairs(unittest.TestCase):
         self.assertIn('"reserved_for": "aziz"', self.ok("a", "pair", "list"))
 
 
+class OwnTag(unittest.TestCase):
+    """cmux_next_pair_e2e.py step_tag: a held pair's tag (host.sh pair_tag) is the run's own, as a step's is."""
+
+    def test_a_pair_tag_and_a_step_tag_are_a_runs_own_and_nothing_else_is(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pair_e2e", ROOT / "scripts" / "ci" / "cmux_next_pair_e2e.py")
+        text = spec.loader.get_source("pair_e2e")
+        import re
+        own = re.compile(re.search(r'OWN_TAG = re.compile\(r"([^"]+)"\)', text).group(1))
+        for tag in ("livepair-aws-m4pro-7-1", "livepair-cmux10s-mac-mini-1", "iospair-a14909c3-41250"):
+            self.assertTrue(own.fullmatch(tag), tag)
+        for tag in ("", "nightly", "livepair-", "iospair-x-1", "livepair-Host-1"):
+            self.assertFalse(own.fullmatch(tag), tag)
+
+
+class BrokenTip(unittest.TestCase):
+    """host.sh: a tip whose Mac app does not compile does not leave a pair down until someone runs `pair setup`."""
+
+    def setUp(self):
+        self.text = (ROOT / "scripts" / "ios-live" / "host.sh").read_text()
+
+    def test_pair_up_builds_once_more_at_a_newer_tip_and_records_the_base_that_failed(self):
+        self.assertIn('IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"', self.text)
+        self.assertIn('state_set failed_base="$base"', self.text)
+        self.assertIn('tag="$tag" failed_base= ', self.text)
+
+    def test_the_hold_builds_again_once_the_tip_moves_past_the_failed_base(self):
+        hold = self.text[self.text.index("  _pair-hold)"):]
+        hold = hold[:hold.index("ensure_device")]
+        for needle in ('failed="$(state_get failed_base)"', '! lock_busy "$drive_lock"', '"$tip" != "$failed"',
+                       'bash "$self" pair-start'):
+            self.assertIn(needle, hold)
+
+
 if __name__ == "__main__":
     sys.exit(unittest.main())
