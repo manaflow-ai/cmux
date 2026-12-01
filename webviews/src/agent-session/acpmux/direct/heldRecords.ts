@@ -46,6 +46,7 @@ export const FOLD_TURN_KEYS = [
   "streamingAssistantMessageId",
   "streamingSegment",
   "assistantCut",
+  "personCut",
   "streamingActivity",
   "planRow",
   "progressRow",
