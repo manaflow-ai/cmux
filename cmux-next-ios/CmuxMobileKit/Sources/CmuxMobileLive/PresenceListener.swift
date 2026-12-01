@@ -49,6 +49,14 @@ public final class PresenceListener {
     /// but a failed socket's retries skip the HTTP Mac-list refresh: nobody sees the
     /// list, and the foreground's `kick` reconnects and the socket's hello brings it.
     var backgrounded = false
+    /// Reconnects back off exponentially on an expensive path or Low Data Mode, and
+    /// wait a minute in the background (``QuietRetry``; off until a real-phone run).
+    var quietRetry = QuietRetry.isOn
+    /// The route's cost at a failure.
+    var pathCost: @MainActor () -> PathCost = { PathCost.current }
+    /// A factor in -0.2 ... 0.2 for a quiet retry on a paid path (phones on one
+    /// cell do not reconnect in step).
+    var jitter: @MainActor () -> Double = { Double.random(in: -0.2 ... 0.2) }
     /// Poll interval while the socket is down.
     static let pollInterval = PresenceTiming.pollInterval
     static let pingInterval: Duration = .seconds(15)
@@ -221,6 +229,16 @@ public final class PresenceListener {
         }
     }
 
+    /// The retry `delay` made quiet (``QuietRetry``), or as it is when that is off.
+    func quietDelay(_ delay: Duration) -> Duration {
+        guard quietRetry else { return delay }
+        let cost = pathCost()
+        let seconds = QuietRetry.seconds(Int(delay.components.seconds), retry: failures, cost: cost,
+                                         backgrounded: backgrounded)
+        guard cost != .free else { return .seconds(seconds) }
+        return .milliseconds(Int64((Double(seconds) * 1000 * (1 + jitter())).rounded()))
+    }
+
     private func failed(_ generation: UInt64, reason: String) {
         guard isCurrent(generation) else { return }
         log.error("presence socket: \(reason, privacy: .public)")
@@ -229,7 +247,7 @@ public final class PresenceListener {
         onUpdate(.connected(false))
         guard isCurrent(recoveryGeneration) else { return }
         failures += 1
-        let delay = Self.retryDelay(afterFailures: failures)
+        let delay = quietDelay(Self.retryDelay(afterFailures: failures))
         if backgrounded {
             task = timer(after: delay, generation: recoveryGeneration) { listener in
                 listener.connect()

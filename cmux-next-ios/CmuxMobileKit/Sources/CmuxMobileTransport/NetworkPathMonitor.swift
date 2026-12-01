@@ -149,6 +149,7 @@ public final class NetworkPathMonitor: @unchecked Sendable {
                 preferredCellular: preferred?.type == .cellular,
                 preferredWiFi: preferred?.type == .wifi,
                 preferredWired: preferred?.type == .wiredEthernet)
+            PathCost.current = PathCost.of(expensive: path.isExpensive, constrained: path.isConstrained)
             #if canImport(CmuxMobileLinkFFI)
             // The next WireGuard dial picks its ultra mode with it (Rust `ultra_for_dial`).
             setCellularPath(cellular: kind == "lte")

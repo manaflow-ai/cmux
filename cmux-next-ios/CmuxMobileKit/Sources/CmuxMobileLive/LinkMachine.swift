@@ -189,6 +189,12 @@ public struct LinkMachine: Sendable {
     public var retryJitter: Double = 0
     /// The jitter's generator state (SplitMix64).
     public var jitterSeed: UInt64 = 0x9E37_79B9_7F4A_7C15
+    /// Redials back off exponentially on an expensive path or Low Data Mode, and wait a
+    /// minute in the background with nothing holding the link awake (``QuietRetry``).
+    /// Off until a real-phone run (`QuietRetry.key`).
+    public var quietRetry = false
+    /// The route's cost when the next retry is scheduled (`LinkController` sets it).
+    public var pathCost: PathCost = .free
     /// The `UserDefaults` key that turns on the foreground cap and jitter.
     public static let fastForegroundRetryKey = "cmuxMobile.settings.fastForegroundRetry"
     /// The foreground cap and jitter `fastForegroundRetryKey` turns on.
@@ -488,14 +494,21 @@ public struct LinkMachine: Sendable {
     private mutating func retryDelay(attempt: Int) -> Duration {
         var seconds = backoff[min(max(attempt - 1 - Self.silentRetries, 0), backoff.count - 1)]
         if !isBackgrounded, let cap = foregroundRetryCap { seconds = min(seconds, cap) }
-        guard retryJitter > 0 else { return .seconds(seconds) }
+        var jitter = retryJitter
+        if quietRetry {
+            // A call holding the link awake keeps the usual steps in the background.
+            seconds = QuietRetry.seconds(seconds, retry: max(attempt - Self.silentRetries, 1), cost: pathCost,
+                                         backgrounded: isBackgrounded && awakeHolds == 0)
+            if pathCost != .free { jitter = max(jitter, Self.fastJitter) }
+        }
+        guard jitter > 0 else { return .seconds(seconds) }
         jitterSeed &+= 0x9E37_79B9_7F4A_7C15
         var z = jitterSeed
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         z ^= z >> 31
         let unit = Double(z >> 11) / Double(1 << 53) // [0, 1)
-        let factor = 1 + retryJitter * (2 * unit - 1)
+        let factor = 1 + jitter * (2 * unit - 1)
         return .milliseconds(Int64((Double(seconds) * 1000 * factor).rounded()))
     }
 
