@@ -788,3 +788,55 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
     assert_eq!(hub.mesh_book_beat("ssh-box"), Some(5));
     assert_eq!(hub.mesh_book_beat("teammate-box"), None, "a teammate's machine is not mine");
 }
+
+/// The first book read after a hub stall past the 30 s row TTL lists only the machines the hub
+/// heard from since: a live machine still in its heartbeat backoff is missing from it. Its gates
+/// wait for a read to list it again instead of refusing it (session-move-gcp 2026-12-01 04:48Z:
+/// fs-agent-lane-1 and fs-agent-lane-14 each "not listed" for the other), and admit only what a
+/// read lists: a machine never listed, or not back in time, is still refused.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_machine_a_read_after_a_hub_stall_drops_is_admitted_once_listed_again() {
+    let hub = hub();
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_machine("d-b").as_deref(), Some("machine-b"));
+
+    // The partial read: machine-b's row expired during the stall.
+    let mut partial = book();
+    partial.daemons.retain(|d| d.daemon_id != "d-b");
+    hub.apply_mesh_book(partial, "person-1", Some("d-a"));
+    assert_eq!(hub.mesh_book_machine("d-b"), None, "the bare lookup misses it");
+    assert!(hub.mesh_book_dropped_lately("d-b"));
+    assert!(hub.mesh_book_dropped_lately("machine-b"), "by host too");
+    assert!(!hub.mesh_book_dropped_lately("d-never"));
+
+    // Never listed: refused at once, with no wait.
+    let started = std::time::Instant::now();
+    assert_eq!(hub.mesh_book_machine_settled("d-never").await, None);
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+
+    // Dropped a moment ago: the gate waits, and the next read listing it admits it.
+    let waiter = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.mesh_book_machine_settled("d-b").await })
+    };
+    let resolve = {
+        let hub = hub.clone();
+        tokio::spawn(async move {
+            hub.mesh_book_listed_within("machine-b", true, std::time::Duration::from_secs(5)).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    assert_eq!(waiter.await.unwrap().as_deref(), Some("machine-b"));
+    assert_eq!(resolve.await.unwrap(), Some(("d-b".to_owned(), "machine-b".to_owned())));
+    assert!(!hub.mesh_book_dropped_lately("d-b"), "listed again, no longer dropped");
+
+    // Dropped and not back within the wait: refused.
+    let mut partial = book();
+    partial.daemons.retain(|d| d.daemon_id != "d-b");
+    hub.apply_mesh_book(partial, "person-1", Some("d-a"));
+    let gone =
+        hub.mesh_book_listed_within("d-b", false, std::time::Duration::from_millis(100)).await;
+    assert_eq!(gone, None);
+}

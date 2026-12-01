@@ -1041,10 +1041,23 @@ impl Hub {
             if let Some((key, host)) = found {
                 return Ok(json!({"daemonId": key, "host": host}));
             }
-            let Some(why) = self.mesh_hub_failure() else {
-                return Err(RpcError::not_found(format!(
-                    "{name} is not one of your machines the team hub lists"
-                )));
+            // A machine a read dropped a moment ago is not a verdict either: the first read
+            // after a hub stall past the row TTL lists only the machines heard from since
+            // (2026-12-01 04:48Z, `RELIST_GRACE`). Wait for the reads to list it again.
+            if self.mesh_hub_failure().is_none() && self.mesh_book_dropped_lately(name) {
+                let listed =
+                    self.mesh_book_listed_within(name, true, super::mesh_book::RELIST_WAIT).await;
+                if let Some((key, host)) = listed {
+                    return Ok(json!({"daemonId": key, "host": host}));
+                }
+            }
+            let why = match self.mesh_hub_failure() {
+                Some(why) => why,
+                None => {
+                    return Err(RpcError::not_found(format!(
+                        "{name} is not one of your machines the team hub lists"
+                    )));
+                }
             };
             let Some(pause) = tries.next() else {
                 return Err(RpcError::new(
