@@ -27,6 +27,15 @@ enum AgentBesidePlacement {
         case failed(ActionWorkFailure?)
     }
 
+    /// The tab an agent's new tab goes right after in a pane it lands in (`tabs`, in strip order): agent `session`'s
+    /// latest tab there (`sessions`, the session that last drove each tab, by tab id), else the pane's `selected` tab;
+    /// nil keeps the strip's end. The CLI sends the same slot to the daemon as `after` (cli/beside.rs `anchor_tab`;
+    /// Leo, ask-9a479b69cf: "it'd be nice if you could literally open the tab right after your existing tab").
+    static func anchor(in tabs: [TabModel], session: String?, sessions: [String: String], selected: TabModel?) -> TabModel? {
+        if let session, let own = tabs.last(where: { sessions[$0.id] == session }) { return own }
+        return selected.flatMap { selected in tabs.first { $0 === selected } }
+    }
+
     /// How long the move waits for the new tab: its open, then the store's echo.
     static let openLimit: Duration = .seconds(30)
 
@@ -129,18 +138,15 @@ enum AgentBesidePlacement {
                 return nil
             }
             if let chatID, let (chat, home) = services.locateTab(chatID, onMachine: machineID), home === anchor, let content = lone?.workspace {
-                // The new tab is in the chat's pane, unselected: the chat docks, the tab stays. The
-                // chat stays where it shows; only the tab's pane comes in, from the right.
-                if let lone { content.layoutModel.handOffContent(of: lone.layoutPaneID) }
+                // The new tab is in the chat's pane, unselected: the chat docks, the tab stays. The dock
+                // is one layout change: the frame that shows it shows the chat in its dock and the tab's
+                // pane right of it.
                 let docked = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
                     TabMoves.toNewDockColumn(chat, anchor: anchor, edge: .left, role: .agentChat, services: services) {
                         done.resume(returning: $0)
                     }
                 }
-                guard docked else {
-                    content.layoutModel.cancelContentHandoff()
-                    return "beside-caller: the chat did not dock (see the app log)"
-                }
+                guard docked else { return "beside-caller: the chat did not dock (see the app log)" }
                 moved = true
                 // Keyboard focus stays in the chat, now in its dock; a person's click focuses the tab.
                 // Not when the person acted since the run began: their focus stays where they put it.
@@ -256,6 +262,21 @@ enum AgentBesidePlacement {
 }
 
 extension AgentBesidePlacement {
+    /// `invocation` placed beside the chat `pane` shows, as the chat header's Changes is, when it is not already: a
+    /// viewer opened on a chat by the shortcut, the palette, the File menu or `cmux` never becomes a tab beside the
+    /// chat in its pane (Leo, 2026-11-04: "it should go along with the right side split logic").
+    @MainActor static func besideChat(_ invocation: ActionInvocation, in pane: PaneController) -> ActionInvocation {
+        guard !invocation.besideCaller, showsChat(pane) else { return invocation }
+        var beside = invocation
+        (beside.besideCaller, beside.newColumnBeside, beside.besideTakesFocus) = (true, true, invocation.allowsViewChange)
+        return beside
+    }
+
+    /// Whether `pane` shows an agent chat (its selected tab), or is the chat dock's own pane: what opens from it goes on its right.
+    @MainActor static func showsChat(_ pane: PaneController) -> Bool {
+        pane.selectedTab.map { ChatColumnPlacement.isChat($0, services: pane.services) } == true || ChatColumnPlacement.keepsNewTabPage(in: pane)
+    }
+
     /// A person's click (``ActionInvocation/besideTakesFocus``): the focus goes to `surface`'s tab once
     /// it lands (once it left pane `awayFrom`, a tab made there and moved), unless they acted after
     /// `generation`; the close that empties its pane gives the focus back to pane `chat` (``LinkOpener/returnPane(closing:in:emptiesPane:)``).
@@ -291,7 +312,7 @@ extension PaneController {
     /// Selects `surface`'s tab in this pane once the store reports it, and
     /// moves no keyboard focus: an agent's tab opened beside its chat.
     func selectWhenReportedKeepingFocus(surface: SurfaceID) {
-        pendingSelectSurface = surface
+        pendingSelect.surface = surface
         apply(snapshot())
     }
 }

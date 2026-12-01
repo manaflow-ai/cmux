@@ -132,7 +132,7 @@ struct ImportCardDeckTests {
         let deck = Self.deck([Self.classicAllHere], jobs: ledger)
         let settings = deck.cards().first
         #expect(settings?.state == .done && settings?.primary?.action == .start && settings?.primary?.title == "Import Again")
-        #expect(settings?.status == ImportSuggestionStrings.importedSessions(0))
+        #expect(settings?.status == ImportSuggestionStrings.done)
         job.importedClassic(2, now: Self.now)
         ledger.put(job)
         let again = try #require(Self.deck([Self.classicAllHere], jobs: ledger).cards().first)
@@ -143,6 +143,45 @@ struct ImportCardDeckTests {
     }
 
     /// Resume and Try Again start over from 0, not at the fraction the cut-off run had reached.
+    /// The Conductor card imports its workspaces with the Cloud deadline in its text, and once
+    /// done stays offered again while Conductor's data is here.
+    @Test func conductorCardImportsWorkspacesAndOffersItAgain() throws {
+        let finding = ImportFinding(id: "agents.conductor", kind: .conductor, name: "Conductor", count: 3)
+        let card = try #require(Self.deck([finding]).cards().first)
+        #expect(card.id == "agents.conductor" && card.state == .ready)
+        #expect(card.primary?.action == .start && card.primary?.title == ImportSuggestionStrings.importWorkspaces)
+        #expect(card.facts == ImportSuggestionStrings.workspaces(3))
+        #expect(card.benefit == ImportSuggestionStrings.conductor)
+        var job = ImportJob(finding: finding, now: Self.now)
+        job.importedClassic(3, now: Self.now)
+        var ledger = ImportJobLedger()
+        ledger.put(job)
+        let done = try #require(Self.deck([finding], jobs: ledger).cards().first)
+        #expect(done.state == .done && done.status == ImportSuggestionStrings.doneConductor)
+        #expect(done.primary?.action == .start && done.primary?.title == "Import Again")
+    }
+
+    /// The AutoCloud card counts projects, asks through its own preview (Review), and once done
+    /// says how many moved and offers nothing to run again.
+    @Test func autoCloudCardReviewsThenSaysHowManyMoved() throws {
+        let finding = ImportFinding(id: "cloud.moveThisMac", kind: .autoCloud, name: ImportSuggestionStrings.moveToAutoCloud, count: 4)
+        let card = try #require(Self.deck([finding]).cards().first)
+        #expect(card.kind == .autoCloud && card.state == .ready && card.title == "Move This Mac to AutoCloud")
+        #expect(card.primary?.action == .start && card.primary?.title == ImportSuggestionStrings.review)
+        #expect(card.facts == ImportSuggestionStrings.checkouts(4))
+        #expect(card.benefit == ImportSuggestionStrings.autoCloud)
+        #expect(card.secondary.map(\.action) == [.dismiss])
+        #expect(!ImportSourceKind.autoCloud.startReadsAnotherApp)
+
+        var job = ImportJob(finding: finding, now: Self.now)
+        job.importedClassic(4, now: Self.now)
+        var ledger = ImportJobLedger()
+        ledger.put(job)
+        let done = try #require(Self.deck([finding], jobs: ledger).cards().first)
+        #expect(done.state == .done && done.status == ImportSuggestionStrings.movedProjects(4) && done.primary == nil)
+        #expect(Self.deck([], jobs: ledger).cards().first?.title == "AutoCloud")
+    }
+
     @Test func aResumedClassicJobStartsAtZeroProgress() {
         var job = ImportJob(finding: Self.classicAllHere, now: Self.now)
         job.progressed(0.6, now: Self.now)

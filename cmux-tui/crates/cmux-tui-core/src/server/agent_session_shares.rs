@@ -8,8 +8,13 @@
 //! The verbs are the owner's own: a same-user unix connection that is neither bound (a teammate's
 //! proxy or a guest) nor a remote relay. Only the secret's SHA-256 is kept; create answers the
 //! secret once. A redeemed guest binds a connection with `agent-session-proxy-bind {link_guest}`
-//! and reaches the shared chat as `{id: "guest:<share_id>.<guest_id>", name, approval: "owner"}`,
-//! so acpmux holds each of its prompts for the owner. Every guest frame re-checks the share (its
+//! and reaches the shared chat as `{id: "guest:<share_id>.<guest_id>", name, role, avatar?}`.
+//! A guest who joined by the link alone, with no account, is always `view`,
+//! whatever its share says. A guest the room signed in (`account`, the room's attestation) who
+//! holds the link's secret but is not invited joins by the link as itself (`via: link`, a use
+//! spent): `talk` on any link unless the share was made with `signed_in_role: view`. An invitee
+//! takes its invite's role. Guest prompts carry `approval: "owner"` unless the guest holds its
+//! signed-in account's current Drive invite. Every guest frame re-checks the share (its
 //! state and expiry) and the guest (kicked), and a guest's live stream checks them on every
 //! record. Whatever path ends a share or a guest (a revoke, a kick, the expiry timer, or any verb
 //! that notices the expiry first) closes its bound connections in the same step (`settle`);
@@ -18,22 +23,26 @@
 //! An invite (`agent-session-share-invite {share_id, account, role}`) names a cmux account on a
 //! share. The room admits that account after its sign-in and forwards a redeem with `account`
 //! instead of the secret; the daemon admits it only while the account is invited and not removed.
-//! An invitee is a guest like any other (same `guest:` author, same hold on every prompt), whose
-//! author also names its `account` and `role`: `view` watches only, `talk` may also prompt and
-//! type. An invite spends no link use. `-uninvite` removes the account and kicks its guests.
+//! The invitee keeps its own guest identity. A viewer watches, a talker's prompts wait for
+//! approval, and a driver can send without a hold and stop the shared chat. An invite spends no link use.
+//! `-uninvite` removes the account and kicks its guests.
+//! An invite and `-list` answer `invite_url`, the link the owner hands out (`<room origin>/i/<share_id>`,
+//! no secret in it; null without a room). `-invite-chat {surface, account, role}` invites on the
+//! chat's invite share and makes that share in the same step when the chat has none (`open.rs`).
 //!
 //! With a hosted room configured (`agent_session_share_room.rs`), create provisions the share in
 //! the room first (`provisioning` until it answers) and answers the guest link; a revoke or kick
 //! also goes to the room (`pending_room_ops`, retried until acknowledged). Without one a share is
 //! `active` from its create and `url` is null.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
+use cmux_json::JsonSet as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
@@ -41,20 +50,40 @@ use sha2::{Digest as _, Sha256};
 use super::super::{MessageWriter, Refusal, Response, ok, send_response, tab_session};
 use super::Teammate;
 use crate::apps::timer::{TimerId, Timers};
-use crate::mux::Mux;
+use crate::mux::{Mux, MuxEvent};
 use crate::server::agent_transfer::state_file::{read_trusted, save};
 
+#[path = "agent_session_share_link.rs"]
+mod link;
+#[path = "agent_session_share_transfer.rs"]
+mod transfer;
+pub(crate) use transfer::{
+    abort_transferred_chat_shares, finish_transferred_chat_shares, freeze_transferred_chat_shares,
+    reconcile_transferred_chat_shares, stage_transferred_chat_shares,
+};
+#[path = "agent_session_share_open.rs"]
+mod open;
 #[path = "agent_session_share_room.rs"]
 pub(in crate::server) mod room;
 
 pub(super) const GUEST_PREFIX: &str = "guest:";
 const FILE: &str = "agent-session-shares.json";
+/// Extra transfer-manifest member carrying link shares with a moved chat.
+pub(crate) const TRANSFER_FIELD: &str = "cmuxShares";
 const DEFAULT_TTL_SECS: u64 = 24 * 60 * 60;
 const MAX_TTL_SECS: u64 = 7 * DEFAULT_TTL_SECS;
 const MIN_TTL_SECS: u64 = 60;
 const MAX_USES: u32 = 8;
+/// The uses of a link made with an explicit role (the Share dialog's "Anyone with the link",
+/// `view` or `talk`): its anonymous guests only watch and every prompt of a signed-in one is held
+/// for the owner, so it may admit many; the room bounds the guests connected at once, and the
+/// registry's size (`fits`) the guests recorded.
+const MAX_LINK_USES: u32 = 1000;
+/// A guest's avatar URL (`https://` only), in bytes.
+pub(super) const MAX_AVATAR_BYTES: usize = 1024;
 /// Records kept at once (an ended one goes when room is needed), so the file stays far below
 /// `state_file`'s 64 KiB read bound.
+/// Measured: the share file is read only up to 64 KiB (`state_file.rs` MAX_FILE_BYTES).
 const MAX_SHARES: usize = 16;
 /// A guest's `client_id` or a redeem's `attempt_id`, in bytes.
 const MAX_ID_BYTES: usize = 128;
@@ -85,11 +114,46 @@ struct Guest {
     state: GuestState,
     /// SHA-256 of the redeem's `attempt_id`: a retry of that redeem gets this guest again.
     attempt_id_sha256: String,
-    /// The invited account this guest joined as (`None`: a link guest).
+    /// The account the room signed this guest in as: an invitee's, or (`via: link`) a signed-in
+    /// guest's who joined by the link. `None`: an anonymous link guest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     account: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     role: Option<Role>,
+    /// `link`: a signed-in guest who joined by the link's secret, not by an invite. It spent a
+    /// use and is forgotten once gone ([`forget_gone`]), as an anonymous link guest is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    via: Option<Via>,
+    /// The signed-in account's profile picture (`https://`, at most [`MAX_AVATAR_BYTES`]), shown
+    /// beside the guest's messages. Dropped when the registry would not fit with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    avatar_url: Option<String>,
+}
+
+/// How a guest with an account joined: by the link's secret (none: by its invite).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Via {
+    Link,
+}
+
+impl Guest {
+    /// Joined as an invited account (its role, its own bound, no use spent).
+    fn invited(&self) -> bool {
+        self.account.is_some() && self.via.is_none()
+    }
+}
+
+/// A guest's avatar as the room gave it, kept only when it is an `https://` URL of at most
+/// [`MAX_AVATAR_BYTES`] of printable ASCII (as acpmux's `author.rs` takes an `avatar`); anything
+/// else is dropped (the guest still joins).
+fn avatar(url: Option<String>) -> Option<String> {
+    url.filter(|url| {
+        url.len() <= MAX_AVATAR_BYTES
+            && url.len() > "https://".len()
+            && url.starts_with("https://")
+            && url.bytes().all(|b| b.is_ascii_graphic())
+    })
 }
 
 /// What a create asks of its share: how long it lasts, how many guests it lets in, and the
@@ -99,6 +163,11 @@ pub(super) struct ShareTerms {
     pub(super) ttl_secs: u64,
     pub(super) uses: u32,
     pub(super) create_id: Option<String>,
+    /// The role the link is made for (any role lifts its uses cap). Anonymous guests only watch
+    /// whatever it says.
+    pub(super) role: Option<Role>,
+    /// What a signed-in guest who joins by the link (not invited) may do: `talk` when none.
+    pub(super) signed_in_role: Option<Role>,
 }
 
 /// The encoded registry at its largest: `state_file`'s 64 KiB read bound, less a margin.
@@ -133,13 +202,56 @@ fn fits(shares: &[LinkShare]) -> bool {
     serde_json::to_vec(&worst).is_ok_and(|bytes| bytes.len() <= MAX_SAVED_BYTES)
 }
 
-/// Whether `shares` [`fits`], once the ended shares that may go are gone if it did not.
-fn fits_or_prune(shares: &mut Vec<LinkShare>) -> bool {
+/// Whether `shares` [`fits`], once the ended shares that may go are gone if it did not, and then
+/// the link guests that left ([`forget_gone`]). `connected` answers the guests still around
+/// ([`LinkShares::present`]); it is asked only when guests may go, under the shares lock.
+fn fits_or_prune(shares: &mut Vec<LinkShare>, now: u64, connected: Connected<'_>) -> bool {
     if fits(shares) {
         return true;
     }
     prune(shares);
+    if fits(shares) {
+        return true;
+    }
+    forget_gone(shares, now, &connected());
     fits(shares)
+}
+
+/// Answers which link guests are still around ([`LinkShares::present`]).
+type Connected<'a> = &'a dyn Fn() -> Present;
+
+/// The link guests still around, as `<share_id>.<guest_id>`: bound to a connection now, or
+/// within [`KEEP_MS`] (`LinkShares::seen`); and when the registry was read, since a guest from
+/// before had no connection to this daemon until then.
+#[derive(Debug, Default)]
+pub(super) struct Present {
+    pub(super) guests: HashSet<String>,
+    pub(super) loaded_at: u64,
+}
+
+/// A link guest is kept at least this long after it joined, after its last connection to this
+/// daemon ended, and after the registry was read: a retry of its redeem gets it again, its first
+/// bind finds it (the room's relay may wait to start), and so does its relay after the room's
+/// host socket or the daemon restarts while its browser stays in the room.
+const KEEP_MS: u64 = 10 * 60 * 1000;
+
+/// Drops the link guests (anonymous or signed in, never an invitee's) that left: not kicked, not [`Present`], and joined
+/// [`KEEP_MS`] ago or more. A view link may admit 1000 guests, far more than the file holds, so
+/// the ones gone make room for the next (cmux#37803, F4). Such a guest only watched; to watch
+/// again it opens the link anew, a use like any join. The share's `uses_left` is its own count,
+/// so uses stay exact. A kicked guest stays, so its attempt and its guest id keep answering
+/// `share.kicked`; an invitee's guests have their own bound (`MAX_GUESTS_PER_ACCOUNT`, its ended
+/// ones dropped at its next join).
+fn forget_gone(shares: &mut [LinkShare], now: u64, present: &Present) {
+    for share in shares {
+        let share_id = &share.share_id;
+        share.guests.retain(|g| {
+            g.invited()
+                || g.state == GuestState::Kicked
+                || now.saturating_sub(g.joined_at.max(present.loaded_at)) < KEEP_MS
+                || present.guests.contains(&format!("{share_id}.{}", g.guest_id))
+        });
+    }
 }
 
 /// Drops the ended shares, but one whose room still has to hear of it (a kick of an ended share
@@ -160,12 +272,14 @@ const MAX_GUESTS_PER_ACCOUNT: usize = 4;
 /// An account (an email address or a cmux `@handle`), in bytes.
 const MAX_ACCOUNT_BYTES: usize = 320;
 
-/// What an invited account may do: `view` watches, `talk` also prompts (held) and types.
+/// What an invited account may do: `view` watches, `talk` prompts (held) and types, and `drive`
+/// prompts and cancels without owner approval. Drive is accepted only for named invites.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Role {
     View,
     Talk,
+    Drive,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -173,6 +287,33 @@ pub(super) enum Role {
 enum InviteState {
     Invited,
     Removed,
+}
+
+/// Pending requests per share at once.
+const MAX_REQUESTS: usize = 16;
+/// Requests of one share, declined ones included (a declined one stays so it cannot ask again).
+const MAX_REQUEST_RECORDS: usize = MAX_REQUESTS * 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum RequestState {
+    Pending,
+    Declined,
+}
+
+/// A signed-in account that opened the share's link without access and asked the owner to let it
+/// in (Google Docs' "Request access"). One per account per share. The owner approves it (the
+/// account becomes an invitee) or declines it (kept, so the account cannot ask again, and told
+/// nothing: a declined account's ask answers as a pending one's).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct AccessRequest {
+    /// Trimmed and lowercased (`normal_account`), as the room attested it.
+    account: String,
+    name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    avatar_url: Option<String>,
+    requested_at: u64,
+    state: RequestState,
 }
 
 /// An account the owner invited to a share.
@@ -233,6 +374,18 @@ struct LinkShare {
     guests: Vec<Guest>,
     #[serde(default)]
     invitees: Vec<Invitee>,
+    /// Accounts asking the owner for access (old files and old daemons have none).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    requests: Vec<AccessRequest>,
+    /// The role the link was made for (the Share dialog's "Anyone with the link"), which lifts
+    /// its uses cap. A guest who joins by the link alone (nobody signed in) watches only whatever
+    /// this says. An invitee keeps its own role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    role: Option<Role>,
+    /// What a signed-in guest who joins by the link (not invited) may do: `talk` when none, on
+    /// any link (a `view` link included); `view` when the owner made the link for viewers only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    signed_in_role: Option<Role>,
 }
 
 impl LinkShare {
@@ -252,6 +405,13 @@ impl LinkShare {
         self.room.as_ref()?.get(field)?.as_str()
     }
 
+    /// The link an invitee opens: the room's origin, then `/i/<share_id>` (no secret in it, the
+    /// room signs the account in). Null while the share has no room.
+    fn invite_url(&self) -> Value {
+        self.room_str("url")
+            .map_or(Value::Null, |origin| json!(format!("{origin}/i/{}", self.share_id)))
+    }
+
     /// The room's `DELETE` is already queued.
     fn delete_queued(&self) -> bool {
         self.pending_room_ops.iter().any(|op| op_of(op) == Some("delete"))
@@ -268,6 +428,12 @@ impl LinkShare {
                     shown["account"] = json!(account);
                     shown["role"] = json!(g.role);
                 }
+                if let Some(via) = g.via {
+                    shown.set("via", json!(via));
+                }
+                if let Some(avatar) = &g.avatar_url {
+                    shown.set("avatar_url", json!(avatar));
+                }
                 shown
             })
             .collect();
@@ -279,13 +445,29 @@ impl LinkShare {
                     "state": i.state})
             })
             .collect();
+        // Pending only: a declined account is never shown (nor told).
+        let requests: Vec<Value> = self
+            .requests
+            .iter()
+            .filter(|r| r.state == RequestState::Pending)
+            .map(|r| {
+                let mut shown = json!({"account": r.account, "name": r.name,
+                    "requested_at": r.requested_at, "state": r.state});
+                if let Some(avatar) = &r.avatar_url {
+                    shown.set("avatar_url", json!(avatar));
+                }
+                shown
+            })
+            .collect();
         json!({"share_id": self.share_id, "session": self.session, "surface": self.surface,
             "created_at": self.created_at, "expires_at": self.expires_at,
             "expires_in_secs": self.expires_at.saturating_sub(now) / 1000,
             "uses_left": self.uses_left, "state": self.state, "url": null,
             "create_id": self.create_id,
             "room": self.room.as_ref().map(|room| room.get("url").cloned().unwrap_or(Value::Null)),
-            "guests": guests, "invitees": invitees})
+            "invite_url": self.invite_url(), "role": self.role,
+            "signed_in_role": self.signed_in_role, "guests": guests,
+            "invitees": invitees, "requests": requests})
     }
 }
 
@@ -293,12 +475,22 @@ impl LinkShare {
 #[derive(Default)]
 pub(in crate::server) struct LinkShares {
     shares: Mutex<Option<Vec<LinkShare>>>,
+    pending_transfers: transfer::Pending,
+    outgoing_transfers: transfer::Pending,
     timers: Timers,
     /// The one timer armed, and the expiry it ends. Changed only under the shares lock (taken
     /// first), so the timer always matches the shares it was computed from.
     armed: Mutex<Option<(TimerId, u64)>>,
+    /// Link guests whose last connection ended, and when (`<share_id>.<guest_id>`; only those
+    /// within [`KEEP_MS`] are kept): they are still around ([`Self::present`]).
+    seen: Mutex<std::collections::HashMap<String, u64>>,
+    /// When the shares were read from the file (this daemon's start, for its guests).
+    loaded_at: AtomicU64,
     /// Shares (`None`) and guests that ended since the last `settle`, whose connections close.
     ended: Mutex<Vec<(String, Option<String>)>>,
+    /// Live guests whose role changed since the last `settle` (`<share_id>.<guest_id>`): their
+    /// connections close, and each binds again with its new role's author.
+    rebound: Mutex<Vec<String>>,
     /// Room DELETE workers currently dispatched, one per share. Expiry can race a worker that is
     /// still waiting for the room's response; do not start a second worker for the same record.
     room_deletes: Mutex<HashSet<String>>,
@@ -317,14 +509,56 @@ pub(in crate::server) struct LinkShares {
     /// Every write fails while set (tests).
     #[cfg(test)]
     pub(super) refuse_writes: std::sync::atomic::AtomicBool,
+    /// Told each write that `refuse_writes` failed (tests: a test waits for a refused save).
+    #[cfg(test)]
+    pub(super) refused_write: Mutex<Option<std::sync::mpsc::Sender<()>>>,
     /// Moving an unreadable file aside fails while set (tests).
     #[cfg(test)]
     pub(super) refuse_set_aside: std::sync::atomic::AtomicBool,
+    /// The millisecond a move aside names its copy with while set (tests; 0: the wall clock).
+    #[cfg(test)]
+    pub(super) set_aside_ms: AtomicU64,
 }
 
 impl Drop for LinkShares {
     fn drop(&mut self) {
         self.timers.stop();
+    }
+}
+
+/// Moves `directory`'s shares file to the first free name of `.unreadable`,
+/// `.unreadable-<ms>`, `.unreadable-<ms>-1`, … A hard link never replaces what is at its
+/// name (a `rename` would: two moves in one millisecond, or a clock that went back, pick the
+/// same name), so a taken name moves on to the next; the original is removed once linked. A
+/// filesystem without hard links falls back to `rename`, and only onto a name nothing is at.
+fn set_aside_unreplaced(directory: &Path, ms: u64) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    let path = directory.join(FILE);
+    let mut attempt = 0u64;
+    loop {
+        let aside = directory.join(match attempt {
+            0 => format!("{FILE}.unreadable"),
+            1 => format!("{FILE}.unreadable-{ms}"),
+            n => format!("{FILE}.unreadable-{ms}-{}", n - 1),
+        });
+        attempt += 1;
+        match std::fs::hard_link(&path, &aside) {
+            Ok(()) => {
+                return match std::fs::remove_file(&path) {
+                    Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
+                    _ => Ok(()),
+                };
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+            Err(_) if std::fs::symlink_metadata(&aside).is_ok() => {}
+            Err(_) => {
+                return match std::fs::rename(&path, &aside) {
+                    Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+                    moved => moved,
+                };
+            }
+        }
     }
 }
 
@@ -386,21 +620,40 @@ fn find<'a>(
     shares.iter_mut().find(|s| s.share_id == share_id).ok_or("share.unknown")
 }
 
-/// The author a guest binds as; an invitee's also names its role. The author is stamped on what
-/// the guest sends (`_meta.acpmux.author`), which every participant of the chat sees, so it never
-/// names the invitee's account (often an email): that stays in the owner's own `-list`.
+/// A signed-in guest's bound role. A Drive session requires the same account's live invite
+/// at every check. A previous link session or another account never gains Drive from an invite.
+fn role_of(guest: &Guest, invitees: &[Invitee]) -> Role {
+    let Some(account) = &guest.account else { return Role::View };
+    match guest.role.unwrap_or(Role::View) {
+        Role::Drive if guest.via.is_none() => invitees
+            .iter()
+            .find(|i| i.account == *account && i.state == InviteState::Invited)
+            .map_or(Role::View, |i| i.role),
+        Role::Drive => Role::View,
+        role => role,
+    }
+}
+
+/// The author a guest binds as, with its role ([`role_of`]). The author is stamped on what the
+/// guest sends (`_meta.acpmux.author`), which every participant of the chat sees, so it never
+/// names the guest's account (often an email): that stays in the owner's own `-list`. A
+/// signed-in guest's profile picture goes as `avatar` (acpmux's provenance `fromAvatar`).
 fn author_of(share: &LinkShare, guest: &Guest) -> Value {
+    let role = role_of(guest, &share.invitees);
     let mut author = json!({"id": format!("{GUEST_PREFIX}{}.{}", share.share_id, guest.guest_id),
-        "name": guest.name, "approval": "owner"});
-    if guest.account.is_some() {
-        author["role"] = json!(guest.role.unwrap_or(Role::View));
+        "name": guest.name, "role": role});
+    if role != Role::Drive {
+        author.set("approval", json!("owner"));
+    }
+    if let Some(avatar) = &guest.avatar_url {
+        author.set("avatar", json!(avatar));
     }
     author
 }
 
-/// Whether a bound guest's author may only watch (an invitee with the `view` role).
+/// Whether a bound guest's author may only watch. Unknown or missing roles may only watch.
 pub(super) fn view_only(author: &Value) -> bool {
-    author["role"].is_string() && author["role"] != json!(Role::Talk)
+    !matches!(author.get("role").and_then(Value::as_str), Some("talk" | "drive"))
 }
 
 #[derive(Deserialize)]
@@ -418,6 +671,14 @@ struct Create {
     ttl_secs: Option<u64>,
     #[serde(default)]
     uses: Option<u32>,
+    /// The role the link is made for: any role allows up to 1000 uses. A guest who joins by the
+    /// link alone (nobody signed in) watches only either way.
+    #[serde(default)]
+    role: Option<Role>,
+    /// What a signed-in guest who joins by the link (not invited) may do: `talk` (the default,
+    /// on any link) or `view` (the owner's viewers-only link).
+    #[serde(default)]
+    signed_in_role: Option<Role>,
     /// The owner's cmux cloud access token, for the room's `PUT` only (never stored).
     #[serde(default)]
     owner_token: Option<String>,
@@ -454,18 +715,43 @@ struct Uninvite {
     account: String,
 }
 
-/// A redeem: a link guest's (`secret`) or an invited account's (`account`, attested by the room
-/// after its sign-in, never with the secret).
+/// `agent-session-share-request-approve`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approve {
+    share_id: String,
+    account: String,
+    #[serde(default)]
+    role: Option<Role>,
+}
+
+/// An access request: the room's `request` frame. `account` is the room's attestation of its
+/// verified sign-in (none for an anonymous visitor, who cannot ask).
+#[derive(Debug)]
+pub(super) struct AccessAsk {
+    pub(super) share_id: String,
+    pub(super) account: Option<String>,
+    pub(super) name: String,
+    pub(super) avatar_url: Option<String>,
+}
+
+/// A redeem: a link guest's (`secret`), an invited account's (`account` alone), or a signed-in
+/// link guest's (`secret` and `account`). `account` and `avatar_url` are the room's attestation
+/// of its own verified sign-in: they come only from the room's host socket frame (`room.rs`) or
+/// the owner's own unix connection, never from a guest's page.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Redeem {
     pub(super) share_id: String,
     #[serde(default)]
-    pub(super) secret: String,
+    pub(super) secret: Option<String>,
     pub(super) name: String,
     pub(super) attempt_id: String,
     #[serde(default)]
     pub(super) account: Option<String>,
+    /// The signed-in account's profile picture (`https://`, at most 1024 bytes; else dropped).
+    #[serde(default)]
+    pub(super) avatar_url: Option<String>,
 }
 
 impl LinkShares {
@@ -497,9 +783,28 @@ impl LinkShares {
             if open && now >= share.expires_at {
                 share.state = ShareState::Expired;
             }
+            // A share that ended keeps no requests.
+            if !open {
+                share.requests.clear();
+            }
         }
         let before = shares.clone();
-        let answer = match change(shares, now) {
+        let changed = change(shares, now).and_then(|answer| {
+            self.outgoing_transfers.change(directory, transfer::OUTGOING_FILE, |outgoing| {
+                for session in outgoing.keys() {
+                    if !before
+                        .iter()
+                        .filter(|s| &s.session == session)
+                        .eq(shares.iter().filter(|s| &s.session == session))
+                    {
+                        return Err("share.moving");
+                    }
+                }
+                Ok(((), false))
+            })?;
+            Ok(answer)
+        });
+        let answer = match changed {
             Ok((value, true)) => match self.save(directory, shares) {
                 Some(Err(error)) => {
                     *shares = before;
@@ -516,7 +821,25 @@ impl LinkShares {
             }
         };
         self.note_ended(&start, shares);
+        let changed = changed_chats(&start, shares, now);
+        drop(slot);
+        self.publish(changed);
         answer
+    }
+
+    /// Tells the owner's watching connections (`agent-session-share-changed`) that the shares of
+    /// each chat in `chats` changed. Sent after the shares lock is released; nothing without a
+    /// daemon (set by the first verb or bind).
+    fn publish(&self, chats: BTreeSet<String>) {
+        if chats.is_empty() {
+            return;
+        }
+        let Some(mux) = self.mux.lock().unwrap_or_else(|e| e.into_inner()).upgrade() else {
+            return;
+        };
+        for session in chats {
+            mux.emit(MuxEvent::AgentSessionShareChanged { session });
+        }
     }
 
     /// The shares in `directory`'s file (none without one). A file that is there but does not
@@ -525,6 +848,7 @@ impl LinkShares {
     /// destroy it; until it is
     /// moved, every write is refused ([`Self::save`]).
     fn load(&self, directory: Option<&Path>) -> Vec<LinkShare> {
+        self.loaded_at.store(self.now(), Ordering::Relaxed);
         let Some(directory) = directory else { return Vec::new() };
         let path = directory.join(FILE);
         if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
@@ -546,26 +870,29 @@ impl LinkShares {
     }
 
     /// Moves an unreadable shares file to `agent-session-shares.json.unreadable` (or, when one
-    /// from before is there, `….unreadable-<unix ms>`), so no write replaces it and no earlier
-    /// copy is lost. Ok when there is nothing at the path any more.
+    /// from before is there, `….unreadable-<unix ms>`, then `….unreadable-<unix ms>-<n>`), so no
+    /// write replaces it and no earlier copy is lost. Ok when there is nothing at the path any
+    /// more.
     fn set_aside(&self, directory: &Path) -> std::io::Result<()> {
         #[cfg(test)]
         if self.refuse_set_aside.load(Ordering::Relaxed) {
             return Err(std::io::Error::other("set aside refused (test)"));
         }
-        let mut aside = directory.join(format!("{FILE}.unreadable"));
-        if std::fs::symlink_metadata(&aside).is_ok() {
-            aside = directory.join(format!("{FILE}.unreadable-{}", wall_ms()));
+        #[cfg(test)]
+        if let ms @ 1.. = self.set_aside_ms.load(Ordering::Relaxed) {
+            return set_aside_unreplaced(directory, ms);
         }
-        match std::fs::rename(directory.join(FILE), &aside) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            moved => moved,
-        }
+        set_aside_unreplaced(directory, wall_ms())
     }
 
     fn save(&self, directory: Option<&Path>, shares: &[LinkShare]) -> Option<std::io::Result<()>> {
         #[cfg(test)]
         if self.refuse_writes.load(Ordering::Relaxed) {
+            if let Some(told) =
+                self.refused_write.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+            {
+                let _ = told.send(());
+            }
             return Some(Err(std::io::Error::other("writes refused (test)")));
         }
         let directory = directory?;
@@ -583,26 +910,122 @@ impl LinkShares {
         self.room_deletes.lock().unwrap_or_else(|e| e.into_inner()).insert(share_id.to_owned())
     }
 
+    /// A move carries the complete live share record, including its room credentials and guest
+    /// roles. The room keeps the link and guest sockets alive while the target daemon takes over.
+    #[cfg(test)]
+    pub(crate) fn export_for_transfer(
+        &self,
+        directory: Option<&Path>,
+        session: &str,
+    ) -> Option<Value> {
+        let mut slot = self.shares.lock().unwrap_or_else(|e| e.into_inner());
+        let shares = slot.get_or_insert_with(|| self.load(directory));
+        let now = self.now();
+        let shares: Vec<_> = shares
+            .iter()
+            .filter(|share| {
+                share.session == session && share.expires_at > now && share.live().is_ok()
+            })
+            .cloned()
+            .collect();
+        (!shares.is_empty()).then(|| serde_json::to_value(shares).ok()).flatten()
+    }
+
+    /// Removes source records after the target has taken ownership. The room remains intact and
+    /// the target host replaces this daemon's socket using the same host token.
+    pub(crate) fn detach_for_transfer(
+        &self,
+        directory: Option<&Path>,
+        session: &str,
+    ) -> Result<(), &'static str> {
+        let mut slot = self.shares.lock().unwrap_or_else(|e| e.into_inner());
+        let all = slot.get_or_insert_with(|| self.load(directory));
+        let mut kept = all.clone();
+        kept.retain(|share| share.session != session);
+        if let Some(result) = self.save(directory, &kept) {
+            result.map_err(|_| "share.unsaved")?;
+        }
+        self.note_ended(all, &kept);
+        *all = kept;
+        // A crash before this removal leaves a frozen, empty source; replay safely clears it.
+        self.outgoing_transfers.change(directory, transfer::OUTGOING_FILE, |outgoing| {
+            Ok(((), outgoing.remove(session).is_some()))
+        })?;
+        drop(slot);
+        self.publish(BTreeSet::from([session.to_owned()]));
+        Ok(())
+    }
+
     pub(super) fn release_room_delete(&self, share_id: &str) {
         self.room_deletes.lock().unwrap_or_else(|e| e.into_inner()).remove(share_id);
     }
 
-    /// Queues what was live in `start` and is not in `now`.
+    /// The link guests still around ([`Present`]). Read under the shares lock (then the mux
+    /// slot, the proxy authors, then `seen`; nothing takes them the other way round): a bind
+    /// registers its author before its last check (`guest_live`), which waits for the shares
+    /// lock, and a connection's end is noted in `seen` before its author goes ([`Self::left`]),
+    /// so a guest is never forgotten while it stays bound or within [`KEEP_MS`] of its last
+    /// connection; a bind of a guest forgotten meanwhile is refused by that check.
+    pub(super) fn present(&self) -> Present {
+        let now = self.now();
+        let mut guests = HashSet::new();
+        let mux = self.mux.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
+        if let Some(mux) = mux {
+            let authors = mux
+                .control_clients()
+                .agent_sessions
+                .proxy_authors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            guests.extend(
+                authors.values().filter_map(|a| {
+                    a["id"].as_str()?.strip_prefix(GUEST_PREFIX).map(str::to_owned)
+                }),
+            );
+        }
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.retain(|_, at| now.saturating_sub(*at) < KEEP_MS);
+        guests.extend(seen.keys().cloned());
+        Present { guests, loaded_at: self.loaded_at.load(Ordering::Relaxed) }
+    }
+
+    /// A guest connection of `author` ends: the guest counts as around for [`KEEP_MS`] more
+    /// (its relay comes back after a room or daemon reconnect). Called before its author is
+    /// removed from the proxy authors.
+    pub(in crate::server) fn left(&self, author: &Value) {
+        let Some(key) = author["id"].as_str().and_then(|id| id.strip_prefix(GUEST_PREFIX)) else {
+            return;
+        };
+        let now = self.now();
+        let mut seen = self.seen.lock().unwrap_or_else(|e| e.into_inner());
+        seen.retain(|_, at| now.saturating_sub(*at) < KEEP_MS);
+        seen.insert(key.to_owned(), now);
+    }
+
+    /// Queues what was live in `start` and is not in `now`, and the live guests whose role
+    /// changed (their bound author no longer matches it).
     fn note_ended(&self, start: &[LinkShare], now: &[LinkShare]) {
         let mut ended = self.ended.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rebound = self.rebound.lock().unwrap_or_else(|e| e.into_inner());
         for was in start.iter().filter(|s| s.live().is_ok()) {
-            let is = now.iter().find(|s| s.share_id == was.share_id);
-            if is.is_none_or(|s| s.live().is_err()) {
+            let Some(is) = now.iter().find(|s| s.share_id == was.share_id && s.live().is_ok())
+            else {
                 ended.push((was.share_id.clone(), None));
                 continue;
-            }
+            };
             for guest in was.guests.iter().filter(|g| g.state == GuestState::Active) {
                 let still = is
-                    .into_iter()
-                    .flat_map(|s| &s.guests)
-                    .any(|g| g.guest_id == guest.guest_id && g.state == GuestState::Active);
-                if !still {
-                    ended.push((was.share_id.clone(), Some(guest.guest_id.clone())));
+                    .guests
+                    .iter()
+                    .find(|g| g.guest_id == guest.guest_id && g.state == GuestState::Active);
+                match still {
+                    None => ended.push((was.share_id.clone(), Some(guest.guest_id.clone()))),
+                    Some(still)
+                        if role_of(still, &is.invitees) != role_of(guest, &was.invitees) =>
+                    {
+                        rebound.push(format!("{}.{}", was.share_id, guest.guest_id));
+                    }
+                    Some(_) => {}
                 }
             }
         }
@@ -628,6 +1051,13 @@ impl LinkShares {
     /// Closes the connections of every share and guest that ended, then arms the next expiry.
     /// Called after every verb, bind and guest frame, and by the timer.
     pub(in crate::server) fn settle(&self, mux: &Mux) {
+        let rebound = std::mem::take(&mut *self.rebound.lock().unwrap_or_else(|e| e.into_inner()));
+        if !rebound.is_empty() {
+            // Still guests: the room is told nothing, and a relay binds again (`room.rs`).
+            close(mux, |id| {
+                id.strip_prefix(GUEST_PREFIX).is_some_and(|key| rebound.iter().any(|r| r == key))
+            });
+        }
         let ended = std::mem::take(&mut *self.ended.lock().unwrap_or_else(|e| e.into_inner()));
         if !ended.is_empty() {
             room::ended(self, &ended);
@@ -653,45 +1083,17 @@ impl LinkShares {
         terms: ShareTerms,
         provisioning: bool,
     ) -> Result<Value, &'static str> {
-        let ShareTerms { ttl_secs, uses, create_id } = terms;
-        let (share_id, secret, provision_key) = (token::<16>()?, token::<16>()?, token::<16>()?);
+        let ids = open::NewIds::draw()?;
+        let connected = || self.present();
         self.with(directory, |shares, now| {
-            if shares.len() >= MAX_SHARES {
-                prune(shares);
-            }
-            if shares.len() >= MAX_SHARES {
-                return Err("share.limit");
-            }
-            let expires_at = now.saturating_add(ttl_secs.saturating_mul(1000));
-            shares.push(LinkShare {
-                share_id: share_id.clone(),
-                session: session.clone(),
-                surface,
-                created_at: now,
-                expires_at,
-                uses_left: uses,
-                state: if provisioning { ShareState::Provisioning } else { ShareState::Active },
-                secret_sha256: hex(&digest(&[&secret])),
-                provision_key: Some(provision_key),
-                create_id,
-                room: None,
-                pending_room_ops: Vec::new(),
-                guests: Vec::new(),
-                invitees: Vec::new(),
-            });
-            let reply = json!({"share_id": share_id, "secret": secret, "url": null,
-                "expires_at": expires_at, "session": session, "surface": surface,
-                "uses_left": uses});
-            // The records there may fit while the new one does not: ended ones go first.
-            if !fits_or_prune(shares) {
-                return Err("share.limit");
-            }
-            Ok((reply, true))
+            open::push(shares, now, &connected, ids, session, surface, terms, provisioning)
+                .map(|v| (v, true))
         })
     }
 
     /// Spends a use and names a new guest; a retry of a recorded `attempt_id` gets that guest
-    /// again without a use, while the share is live.
+    /// again without a use, while the share is live. An invited account spends no use; a
+    /// signed-in account that is not invited but holds the secret joins by the link (a use).
     pub(super) fn redeem(
         &self,
         directory: Option<&Path>,
@@ -704,36 +1106,67 @@ impl LinkShares {
             return Err("share.bad_request");
         }
         let account = p.account.as_deref().map(normal_account).transpose()?;
+        // Only a signed-in account has a picture.
+        let avatar_url = avatar(p.avatar_url.clone()).filter(|_| account.is_some());
         let guest_id = token::<8>()?;
         let attempt = hex(&digest(&[&p.attempt_id]));
+        let connected = || self.present();
         self.with(directory, |shares, now| {
             let share = find(shares, &p.share_id)?;
-            let secret_matches =
-                || !p.secret.is_empty() && same(&hex(&digest(&[&p.secret])), &share.secret_sha256);
-            let (account, role) = match account {
+            let secret_matches = || {
+                p.secret.as_deref().is_some_and(|secret| {
+                    !secret.is_empty() && same(&hex(&digest(&[secret])), &share.secret_sha256)
+                })
+            };
+            // A signed-in guest who joins by the link may send on any link unless the owner
+            // limited signed-in guests to watching (`signed_in_role: view`); an anonymous one
+            // watches only.
+            let signed_in_role = share.signed_in_role.unwrap_or(Role::Talk);
+            let (account, role, via) = match account {
                 None if !secret_matches() => return Err("share.secret"),
-                None => (None, None),
+                None => (None, Some(Role::View), None),
                 Some(account) => {
                     // An ended share says how it ended, to any account.
                     share.live()?;
-                    // A retry of a removed account's earlier join says it was removed.
-                    let earlier = share.guests.iter().any(|g| {
+                    // The account's guest that made this attempt, if any.
+                    let earlier = share.guests.iter().find(|g| {
                         g.account.as_ref() == Some(&account) && same(&g.attempt_id_sha256, &attempt)
                     });
-                    let invitee = share
-                        .invitees
-                        .iter()
-                        .find(|i| i.account == account && i.state == InviteState::Invited);
-                    match (invitee, earlier) {
-                        (Some(invitee), _) => {
-                            let role = invitee.role;
-                            (Some(account), Some(role))
+                    let earlier_via = earlier.map(|g| g.via);
+                    let invitee = share.invitees.iter().find(|i| i.account == account);
+                    let invited = invitee.filter(|i| i.state == InviteState::Invited);
+                    match (invited, earlier_via) {
+                        // Only the account-only invite route can redeem Drive. Even the invited
+                        // account joins with the link's role and spends a use when it follows a link.
+                        (Some(i), _) if i.role == Role::Drive && p.secret.is_some() => {
+                            if !secret_matches() {
+                                return Err("share.secret");
+                            }
+                            (Some(account), Some(signed_in_role), Some(Via::Link))
                         }
-                        (None, true) => return Err("share.kicked"),
-                        // An account that is not invited but holds the link's secret joins by
-                        // the link, as a link guest (a use spent, no account kept).
-                        (None, false) if secret_matches() => (None, None),
-                        (None, false) => return Err("share.not_invited"),
+                        // A link attempt cannot be replayed as an invite acceptance.
+                        (Some(i), Some(Some(Via::Link))) if i.role == Role::Drive => {
+                            return Err("share.not_invited");
+                        }
+                        (Some(invitee), _) => (Some(account), Some(invitee.role), None),
+                        // A retry of the account's earlier join by the link: that guest again
+                        // (below), with the secret as it came.
+                        (None, Some(Some(Via::Link))) if secret_matches() => {
+                            (Some(account), Some(signed_in_role), Some(Via::Link))
+                        }
+                        (None, Some(Some(Via::Link))) => return Err("share.secret"),
+                        // A retry of a removed account's earlier join says it was removed.
+                        (None, Some(_)) => return Err("share.kicked"),
+                        // The owner removed this account: the link does not let it back in.
+                        (None, None) if invitee.is_some() && secret_matches() => {
+                            return Err("share.kicked");
+                        }
+                        // Not invited, holding the link's secret: a link guest that keeps its
+                        // account (a use spent).
+                        (None, None) if secret_matches() => {
+                            (Some(account), Some(signed_in_role), Some(Via::Link))
+                        }
+                        (None, None) => return Err("share.not_invited"),
                     }
                 }
             };
@@ -741,14 +1174,24 @@ impl LinkShares {
             let reply = |g: &Guest| {
                 let mut answer =
                     json!({"share_id": p.share_id, "guest_id": g.guest_id, "name": g.name});
-                // An invitee's role (a link guest has none): the room hands it to the page.
-                if let Some(role) = g.role {
-                    answer["role"] = json!(role);
-                }
+                // The guest's role: the room hands it to the page, which draws a view guest with
+                // no composer, and drops a view guest's prompts.
+                answer.set("role", json!(role_of(g, &share.invitees)));
                 answer
             };
-            if let Some(guest) = share.guests.iter().find(|g| same(&g.attempt_id_sha256, &attempt))
+            if let Some(guest) =
+                share.guests.iter_mut().find(|g| same(&g.attempt_id_sha256, &attempt))
             {
+                // A link guest an older daemon recorded without its account (it kept none for
+                // a join by the link) is the same join retried by the link: that guest again.
+                let unrecorded = guest.account.is_none() && guest.via.is_none();
+                if unrecorded && via == Some(Via::Link) {
+                    return match guest.state {
+                        GuestState::Active => Ok((reply(guest), false)),
+                        GuestState::Kicked => Err("share.kicked"),
+                        GuestState::Left => Err("share.left"),
+                    };
+                }
                 // An attempt is one account's: another account (or a link guest) never gets it.
                 if guest.account != account {
                     return Err(if account.is_some() {
@@ -757,32 +1200,46 @@ impl LinkShares {
                         "share.secret"
                     });
                 }
-                return match guest.state {
-                    GuestState::Active => Ok((reply(guest), false)),
-                    GuestState::Kicked => Err("share.kicked"),
-                    GuestState::Left => Err("share.left"),
-                };
+                // An attempt is one way of joining too. The account's earlier join by the link,
+                // now that the account is invited, is not its invite's guest (whose role the
+                // owner chose): it ends, its connections close, and the invite joins anew below.
+                if guest.via != via {
+                    if via.is_some() || guest.state != GuestState::Active {
+                        return Err("share.not_invited");
+                    }
+                    guest.state = GuestState::Left;
+                    // It answers no attempt any more: the invite's guest takes this one.
+                    guest.attempt_id_sha256 = String::new();
+                } else {
+                    return match guest.state {
+                        GuestState::Active => Ok((reply(guest), false)),
+                        GuestState::Kicked => Err("share.kicked"),
+                        GuestState::Left => Err("share.left"),
+                    };
+                }
             }
-            match &account {
+            match (&account, via) {
                 // An invite spends no link use; it bounds the account's live guests instead.
-                Some(account) => {
+                (Some(account), None) => {
                     let live = share
                         .guests
                         .iter()
-                        .filter(|g| g.account.as_ref() == Some(account))
+                        .filter(|g| g.invited() && g.account.as_ref() == Some(account))
                         .filter(|g| g.state == GuestState::Active)
                         .count();
                     if live >= MAX_GUESTS_PER_ACCOUNT {
                         return Err("share.used");
                     }
-                    // The account's ended guests go: an invited account may join again anyway,
-                    // so its history only grows the file.
+                    // The account's ended invited guests go: an invited account may join again
+                    // anyway, so its history only grows the file.
                     share.guests.retain(|g| {
-                        g.account.as_ref() != Some(account) || g.state == GuestState::Active
+                        !g.invited()
+                            || g.account.as_ref() != Some(account)
+                            || g.state == GuestState::Active
                     });
                 }
-                None if share.uses_left == 0 => return Err("share.used"),
-                None => share.uses_left -= 1,
+                _ if share.uses_left == 0 => return Err("share.used"),
+                _ => share.uses_left -= 1,
             }
             let guest = Guest {
                 guest_id,
@@ -792,19 +1249,33 @@ impl LinkShares {
                 attempt_id_sha256: attempt,
                 account,
                 role,
+                via,
+                avatar_url,
             };
             let answer = reply(&guest);
+            let pictured = guest.avatar_url.is_some();
             share.guests.push(guest);
-            if !fits_or_prune(shares) {
-                return Err("share.limit");
+            if !fits_or_prune(shares, now, &connected) {
+                // The picture is the one optional part: without it the guest may still fit.
+                let dropped = pictured && {
+                    let share = find(shares, &p.share_id)?;
+                    if let Some(last) = share.guests.last_mut() {
+                        last.avatar_url = None;
+                    }
+                    fits(shares)
+                };
+                if !dropped {
+                    return Err("share.limit");
+                }
             }
             Ok((answer, true))
         })
     }
 
-    /// Invites an account to a share (`talk` unless named `view`). Inviting it again with the
-    /// same role changes nothing; with another role it is refused (`share.invited`: uninvite
-    /// first, so no bound guest keeps an author its role no longer matches). A removed account
+    /// Invites an account to a share (defaults to `talk`; `drive` is named-account-only). Inviting it again with the
+    /// same role changes nothing; with another role it changes the invite's role in place (the
+    /// account keeps its access throughout), and its joined guests take that role: their
+    /// connections close, so each binds again with the new role's author. A removed account
     /// invited again joins anew; its earlier guests stay removed.
     pub(super) fn invite(
         &self,
@@ -813,41 +1284,124 @@ impl LinkShares {
     ) -> Result<Value, &'static str> {
         let account = normal_account(&p.account)?;
         let role = p.role.unwrap_or(Role::Talk);
+        let connected = || self.present();
+        self.with(directory, |shares, now| {
+            open::invite_in(shares, &p.share_id, account, role, now, &connected)
+        })
+    }
+
+    /// An account asks for access to a share (the room's frame `request`; `account` is the room's
+    /// attestation of a verified sign-in). Refused for an account already invited (`share.invited`:
+    /// it joins by redeem) or removed (`share.kicked`), and past the bounds (`share.limit`). A
+    /// declined account's ask answers as a pending one's and changes nothing.
+    #[cfg(test)]
+    pub(super) fn request_access(
+        &self,
+        directory: Option<&Path>,
+        p: AccessAsk,
+    ) -> Result<Value, &'static str> {
+        self.ask_access(directory, p).map(|(answer, _)| answer)
+    }
+
+    /// [`Self::request_access`], also naming the chat (its session and stored surface) when the
+    /// request is new and pending: the owner is told of it then, not on a repeat or a declined
+    /// account asking again.
+    #[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
+    pub(super) fn ask_access(
+        &self,
+        directory: Option<&Path>,
+        p: AccessAsk,
+    ) -> Result<(Value, Option<(String, u64)>), &'static str> {
+        let Some(account) = p.account.as_deref() else { return Err("share.needs_sign_in") };
+        let account = normal_account(account)?;
+        if !valid_name(&p.name) {
+            return Err("share.name");
+        }
+        let avatar_url = avatar(p.avatar_url.clone());
+        let connected = || self.present();
         self.with(directory, |shares, now| {
             let share = find(shares, &p.share_id)?;
-            if share.state != ShareState::Provisioning {
-                share.live()?;
+            share.live()?;
+            let answer = json!({"share_id": p.share_id, "account": account, "state": "requested"});
+            match share.invitees.iter().find(|i| i.account == account).map(|i| i.state) {
+                Some(InviteState::Invited) => return Err("share.invited"),
+                Some(InviteState::Removed) => return Err("share.kicked"),
+                None => {}
             }
-            let answer = json!({"share_id": share.share_id, "account": account, "role": role,
-                "state": InviteState::Invited});
-            if let Some(invitee) = share.invitees.iter_mut().find(|i| i.account == account) {
-                if invitee.state == InviteState::Invited {
-                    return if invitee.role == role {
-                        Ok((answer, false))
-                    } else {
-                        Err("share.invited")
-                    };
-                }
-                *invitee = Invitee { account, role, invited_at: now, state: InviteState::Invited };
-                return Ok((answer, true));
+            if share.requests.iter().any(|r| r.account == account) {
+                return Ok(((answer, None), false));
             }
-            if share.invitees.len() >= MAX_INVITEES {
-                // A removed account goes first, when room is needed.
-                share.invitees.retain(|i| i.state == InviteState::Invited);
-            }
-            if share.invitees.len() >= MAX_INVITEES {
+            let pending = share.requests.iter().filter(|r| r.state == RequestState::Pending);
+            if pending.count() >= MAX_REQUESTS || share.requests.len() >= MAX_REQUEST_RECORDS {
                 return Err("share.limit");
             }
-            share.invitees.push(Invitee {
+            let pictured = avatar_url.is_some();
+            share.requests.push(AccessRequest {
                 account,
-                role,
-                invited_at: now,
-                state: InviteState::Invited,
+                name: p.name.clone(),
+                avatar_url,
+                requested_at: now,
+                state: RequestState::Pending,
             });
-            if !fits_or_prune(shares) {
-                return Err("share.limit");
+            if !fits_or_prune(shares, now, &connected) {
+                // The picture is the one optional part: without it the request may still fit.
+                let dropped = pictured && {
+                    let share = find(shares, &p.share_id)?;
+                    if let Some(last) = share.requests.last_mut() {
+                        last.avatar_url = None;
+                    }
+                    fits(shares)
+                };
+                if !dropped {
+                    return Err("share.limit");
+                }
             }
+            let share = find(shares, &p.share_id)?;
+            let chat = (share.session.clone(), share.surface);
+            Ok(((answer, Some(chat)), true))
+        })
+    }
+
+    /// The owner approves a pending request: the account is invited as `role` (`view` unless the
+    /// owner names another: approving grants the least) the way `invite` does, and its request
+    /// goes. `share.unknown` when the account has no pending request.
+    fn approve_request(
+        &self,
+        directory: Option<&Path>,
+        p: &Approve,
+    ) -> Result<Value, &'static str> {
+        let account = normal_account(&p.account)?;
+        let role = p.role.unwrap_or(Role::View);
+        let connected = || self.present();
+        self.with(directory, |shares, now| {
+            let share = find(shares, &p.share_id)?;
+            let pending = |r: &AccessRequest| r.account == account;
+            if !share.requests.iter().any(|r| pending(r) && r.state == RequestState::Pending) {
+                return Err("share.unknown");
+            }
+            share.requests.retain(|r| !pending(r));
+            let (answer, _) = open::invite_in(shares, &p.share_id, account, role, now, &connected)?;
             Ok((answer, true))
+        })
+    }
+
+    /// The owner declines a pending request: it stays, declined, so the account cannot ask again
+    /// (it is not told); the share's end drops it. Declining a declined request changes nothing.
+    fn decline_request(
+        &self,
+        directory: Option<&Path>,
+        p: &Uninvite,
+    ) -> Result<Value, &'static str> {
+        let account = normal_account(&p.account)?;
+        self.with(directory, |shares, _| {
+            let share = find(shares, &p.share_id)?;
+            let request =
+                share.requests.iter_mut().find(|r| r.account == account).ok_or("share.unknown")?;
+            let changed = request.state != RequestState::Declined;
+            request.state = RequestState::Declined;
+            let answer = json!({"share_id": share.share_id, "account": account,
+                "state": RequestState::Declined});
+            Ok((answer, changed))
         })
     }
 
@@ -927,12 +1481,24 @@ impl LinkShares {
 
     /// Closes every open share whose chat `gone` names, as [`Self::close_chat`] does.
     fn close_where(&self, directory: Option<&Path>, gone: impl Fn(&LinkShare) -> bool) {
-        self.end_where(directory, gone, |share| {
-            share.state = ShareState::Closed;
-            if share.room.is_some() && !share.delete_queued() {
-                share.pending_room_ops.push(json!({"op": "delete"}));
-            }
-        });
+        self.end_where(
+            directory,
+            |share| {
+                gone(share)
+                    && self
+                        .outgoing_transfers
+                        .change(directory, transfer::OUTGOING_FILE, |outgoing| {
+                            Ok((!outgoing.contains_key(&share.session), false))
+                        })
+                        .unwrap_or(false)
+            },
+            |share| {
+                share.state = ShareState::Closed;
+                if share.room.is_some() && !share.delete_queued() {
+                    share.pending_room_ops.push(json!({"op": "delete"}));
+                }
+            },
+        );
     }
 
     /// The room ended `share_id` (it closed the host socket with 4001, or refused its upgrade as
@@ -993,11 +1559,15 @@ impl LinkShares {
             }
         }
         self.note_ended(&start, shares);
-        if changed && let Some(Err(error)) = self.save(directory, shares) {
+        let chats = changed_chats(&start, shares, self.now());
+        let unsaved =
+            if changed { self.save(directory, shares).and_then(Result::err) } else { None };
+        drop(slot);
+        if let Some(error) = unsaved {
             eprintln!("cmux-tui: ended link shares not written, retrying: {error}");
-            drop(slot);
             self.save_later(Duration::from_secs(1));
         }
+        self.publish(chats);
     }
 
     /// Writes the shares again after `wait`, doubling up to a minute until a write succeeds
@@ -1006,7 +1576,7 @@ impl LinkShares {
         let weak = self.mux.lock().unwrap_or_else(|e| e.into_inner()).clone();
         self.timers.schedule(wait, move || {
             let Some(mux) = weak.upgrade() else { return };
-            let shares = &mux.control_clients.agent_sessions.link_shares;
+            let shares = &mux.control_clients().agent_sessions.link_shares;
             let directory = mux.session_state_directory();
             let slot = shares.shares.lock().unwrap_or_else(|e| e.into_inner());
             let Some(all) = slot.as_ref() else { return };
@@ -1066,7 +1636,7 @@ impl LinkShares {
         let after = Duration::from_millis(at.saturating_sub(self.now()));
         let timer = self.timers.schedule(after, move || {
             if let Some(mux) = weak.upgrade() {
-                mux.control_clients.agent_sessions.link_shares.expired(&mux);
+                mux.control_clients().agent_sessions.link_shares.expired(&mux);
             }
         });
         *armed = Some((timer, at));
@@ -1091,20 +1661,51 @@ impl LinkShares {
     }
 }
 
+/// The chats whose shares read differently in `now` than in `start` (`-list`'s view at `at`: a
+/// share made, ended or dropped, an invite, an uninvite, a join, a kick; a room's own bookkeeping
+/// is not shown, so it changes nothing), each once.
+fn changed_chats(start: &[LinkShare], now: &[LinkShare], at: u64) -> BTreeSet<String> {
+    if start == now {
+        return BTreeSet::new();
+    }
+    let same = |a: &LinkShare, others: &[LinkShare]| {
+        others.iter().any(|b| b.share_id == a.share_id && b.shown(at) == a.shown(at))
+    };
+    let made_or_changed = now.iter().filter(|share| !same(share, start));
+    let dropped = start.iter().filter(|was| !now.iter().any(|s| s.share_id == was.share_id));
+    made_or_changed.chain(dropped).map(|share| share.session.clone()).collect()
+}
+
 /// The agent chat `session` was closed or removed: its link shares close (design 4.2, "Closing
 /// the chat ends its shares"), their guests' connections end, and each room hears `end
 /// {reason: closed}` and its `DELETE`.
 pub(crate) fn close_chat_shares(mux: &Mux, session: &str) {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    if mux.agent_transfers.moving_session(session) {
+        return;
+    }
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.close_chat(directory.as_deref(), session);
     shares.settle(mux);
 }
 
+/// Link shares are protected while their chat is in an outgoing transfer. The acpmux list closes
+/// its source copy as part of a successful move, which must not close the room share first.
+pub(crate) fn detach_transferred_chat_shares(mux: &Mux, session: &str) -> Result<(), &'static str> {
+    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let directory = mux.session_state_directory();
+    shares.detach_for_transfer(directory.as_deref(), session)?;
+    shares.settle(mux);
+    Ok(())
+}
+
 /// A page of acpmux's list named `session` closed: its link shares in `before`
 /// ([`open_chat_shares`]) close; one made since, for the chat reopened, stays.
 pub(crate) fn close_listed_chat_shares(mux: &Mux, session: &str, before: &HashSet<String>) {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    if mux.agent_transfers.moving_session(session) {
+        return;
+    }
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.close_where(directory.as_deref(), |s| {
         before.contains(&s.share_id) && s.session == session
@@ -1115,7 +1716,7 @@ pub(crate) fn close_listed_chat_shares(mux: &Mux, session: &str, before: &HashSe
 /// The ids of the open link shares now: taken before acpmux is asked for its chat list, so the
 /// list's sweep ([`close_unlisted_chat_shares`]) never reaches a share created after it.
 pub(crate) fn open_chat_shares(mux: &Mux) -> HashSet<String> {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let mut slot = shares.shares.lock().unwrap_or_else(|e| e.into_inner());
     let open = slot.get_or_insert_with(|| shares.load(directory.as_deref())).iter();
@@ -1133,10 +1734,14 @@ pub(crate) fn close_unlisted_chat_shares(
     listed: &HashSet<String>,
     before: &HashSet<String>,
 ) {
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
+    // A moved chat is closed in the source daemon as part of the commit. Its room share is
+    // detached only after the target has imported it, so this list sweep must leave it alone.
     let directory = mux.session_state_directory();
     shares.close_where(directory.as_deref(), |s| {
-        before.contains(&s.share_id) && !listed.contains(&s.session)
+        before.contains(&s.share_id)
+            && !listed.contains(&s.session)
+            && !mux.agent_transfers.moving_session(&s.session)
     });
     shares.settle(mux);
 }
@@ -1150,7 +1755,7 @@ pub(super) fn op_of(op: &Value) -> Option<&str> {
 fn close(mux: &Mux, ended: impl Fn(&str) -> bool) {
     let clients: Vec<u64> = {
         let authors = mux
-            .control_clients
+            .control_clients()
             .agent_sessions
             .proxy_authors
             .lock()
@@ -1162,7 +1767,7 @@ fn close(mux: &Mux, ended: impl Fn(&str) -> bool) {
             .collect()
     };
     for client in clients {
-        mux.control_clients.abort_connection(client);
+        mux.control_clients().abort_connection(client);
     }
 }
 
@@ -1177,46 +1782,26 @@ pub(super) fn handle(
 ) -> bool {
     let id = object.remove("id");
     object.remove("cmd");
-    if bound || !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    // The owner's own connection: a same-user local one, or the owner's signed Native dial to
+    // their own Cloud machine (a Cloud chat's share, cloud multiplayer lane C). Redeem stays the
+    // room bridge's own (local).
+    let local = mux.control_clients().is_unix(client) && !mux.is_remote_client(client);
+    let native_owner = mux.is_native_agent_owner(client) && cmd != "agent-session-share-redeem";
+    if bound || !(local || native_owner) {
         return fail(writer, id, "share.not_trusted");
     }
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     shares.serve(mux);
     let directory = mux.session_state_directory();
     let directory = directory.as_deref();
     let params = Value::Object(object);
+    if let Err(code) = transfer::reconcile_request(mux, &params) {
+        return fail(writer, id, code);
+    }
     let answer = match cmd {
-        "agent-session-share-create" => parse(params).and_then(|p: Create| {
-            let ttl = p.ttl_secs.unwrap_or(DEFAULT_TTL_SECS);
-            let uses = p.uses.unwrap_or(1);
-            if !(MIN_TTL_SECS..=MAX_TTL_SECS).contains(&ttl) || !(1..=MAX_USES).contains(&uses) {
-                return Err("share.bad_request");
-            }
-            if p.create_id
-                .as_ref()
-                .is_some_and(|id| id.is_empty() || id.len() > MAX_CREATE_ID_BYTES)
-            {
-                return Err("share.bad_request");
-            }
-            let terms = ShareTerms { ttl_secs: ttl, uses, create_id: p.create_id };
-            let session = tab_session(mux, p.surface).ok_or("share.not_a_chat")?;
-            if p.session.as_ref().is_some_and(|named| *named != session) {
-                return Err("share.chat_moved");
-            }
-            if shares.bridge.invalid() {
-                return Err("share.room_unreachable");
-            }
-            match shares.bridge.room() {
-                None => shares.insert(directory, session, p.surface, terms, false),
-                Some(room) => {
-                    let token = p.owner_token.map(zeroize::Zeroizing::new);
-                    let token = token.filter(|t| !t.is_empty() && t.len() <= 8192);
-                    let token = token.ok_or("share.needs_sign_in")?;
-                    let created = shares.insert(directory, session, p.surface, terms, true)?;
-                    room::provision(mux, created, room, token)
-                }
-            }
-        }),
+        "agent-session-share-create" => {
+            parse(params).and_then(|p: Create| open::create(mux, shares, directory, p))
+        }
         "agent-session-share-list" => parse(params).and_then(|p: List| {
             let session = match p.surface {
                 Some(surface) => Some(tab_session(mux, surface).ok_or("share.not_a_chat")?),
@@ -1246,14 +1831,30 @@ pub(super) fn handle(
         "agent-session-share-invite" => {
             parse(params).and_then(|p: Invite| shares.invite(directory, &p))
         }
+        "agent-session-share-invite-chat" => parse(params)
+            .and_then(|p: open::InviteChat| open::invite_chat(mux, shares, directory, p)),
         "agent-session-share-uninvite" => {
             parse(params).and_then(|p: Uninvite| shares.uninvite(directory, &p))
+        }
+        "agent-session-share-request-approve" => {
+            parse(params).and_then(|p: Approve| shares.approve_request(directory, &p))
+        }
+        "agent-session-share-request-decline" => {
+            parse(params).and_then(|p: Uninvite| shares.decline_request(directory, &p))
+        }
+        // A share link the app was handed: the page to open in its web view, signed in when it may be.
+        "agent-session-share-open-link" => {
+            parse(params).and_then(|p: link::OpenLink| link::open(shares, p))
         }
         "agent-session-share-redeem" => {
             parse(params).and_then(|p: Redeem| shares.redeem(directory, p))
         }
         _ => Err("share.bad_request"),
     };
+    let answer = answer.map(|mut data| {
+        room::name_app_in_invites(&mut data, &shares.bridge.app_query());
+        data
+    });
     // A revoke, a kick, or an expiry any verb noticed closes the guests' connections now.
     shares.settle(mux);
     match answer {
@@ -1283,10 +1884,14 @@ fn fail(writer: &MessageWriter, id: Option<Value>, code: &str) -> bool {
         "share.not_a_chat" => "not an agent chat with a session",
         "share.chat_moved" => "the surface shows another chat now; name the chat again",
         "share.not_trusted" => "only the owner's own local connection manages shares",
+        "share.moving" => {
+            "the chat is moving; sharing changes wait for the move to finish or be cancelled"
+        }
         "share.unsaved" => "the share could not be saved",
         "share.needs_sign_in" => "sharing a link needs the owner's cmux sign-in (owner_token)",
         "share.room_unreachable" => "the share room did not answer; the share was not opened",
         "share.room_refused" => "the share room refused this share (or sharing is off there)",
+        "share.not_a_link" => "not a chat share link of a known share room",
         _ => "bad request",
     };
     send_response(
@@ -1311,7 +1916,7 @@ pub(super) fn guest_author(mux: &Arc<Mux>, link: Value) -> Result<Value, Refusal
         guest_id: String,
     }
     let link: Link = serde_json::from_value(link).map_err(|_| Refusal::BadRequest)?;
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     shares.serve(mux);
     let found = shares.guest(directory.as_deref(), &link.share_id, &link.guest_id);
@@ -1348,7 +1953,7 @@ pub(super) fn check_guest(
         .strip_prefix(GUEST_PREFIX)
         .and_then(|rest| rest.split_once('.'))
         .ok_or(Refusal::NotTrusted)?;
-    let shares = &mux.control_clients.agent_sessions.link_shares;
+    let shares = &mux.control_clients().agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let found = shares.guest(directory.as_deref(), share_id, guest_id);
     shares.settle(mux);
@@ -1370,7 +1975,7 @@ pub(super) fn check_guest(
         // This connection's attachment to the shared chat, on whatever surface it resolved to
         // (after a restart that is not the share's stored one).
         let attached = mux
-            .control_clients
+            .control_clients()
             .agent_sessions
             .lock()
             .attachments
@@ -1380,17 +1985,30 @@ pub(super) fn check_guest(
         object.insert("surface".into(), json!(attached.unwrap_or(surface)));
         return Ok(Teammate { author, pinned: None });
     }
-    // The share's surface, or (after a restart renumbered the surfaces) the one showing its chat.
-    let shown = Some(surface).filter(|s| tab_session(mux, *s).as_deref() == Some(session.as_str()));
-    let shown = shown.or_else(|| {
-        let surfaces = mux.with_state(|state| state.surfaces.keys().copied().collect::<Vec<_>>());
-        surfaces.into_iter().find(|s| tab_session(mux, *s).as_deref() == Some(session.as_str()))
-    });
-    let surface = shown.ok_or(Refusal::NotShared)?;
+    let surface = chat_surface(mux, &session, surface).ok_or(Refusal::NotShared)?;
     object.insert("surface".into(), json!(surface));
     Ok(Teammate { author, pinned: Some(session) })
 }
 
+/// The share's surface, or (after a restart renumbered the surfaces) the one showing its chat.
+pub(super) fn chat_surface(mux: &Mux, session: &str, surface: u64) -> Option<u64> {
+    let shown = Some(surface).filter(|s| tab_session(mux, *s).as_deref() == Some(session));
+    shown.or_else(|| {
+        let surfaces = mux.with_state(|state| state.surfaces.keys().copied().collect::<Vec<_>>());
+        surfaces.into_iter().find(|s| tab_session(mux, *s).as_deref() == Some(session))
+    })
+}
+
+#[cfg(test)]
+#[path = "agent_session_share_invite_chat_tests.rs"]
+mod invite_chat_tests;
 #[cfg(test)]
 #[path = "agent_session_shares_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "agent_session_share_events_tests.rs"]
+mod event_tests;
+#[cfg(test)]
+#[path = "agent_session_share_request_tests.rs"]
+mod request_tests;

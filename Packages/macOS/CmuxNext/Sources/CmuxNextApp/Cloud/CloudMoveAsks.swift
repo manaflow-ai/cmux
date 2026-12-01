@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCloudUI
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextSettings
 import Foundation
 
 /// An agent's Move to Cloud (cmuxterm-hq#1874 slice 5): the agent runs the move's own action
@@ -13,6 +14,8 @@ import Foundation
 /// one Move to Cloud action (``CloudMove``) on that chat, as a person's run. "Always" records
 /// the folder for this Cloud account, team and API origin only: an agent's later ask in that
 /// scope starts the move at once, with "Ask first next time" to revoke it.
+///
+/// With `cloud.agentsStartWithoutAsking` on (the default, ``CloudAgentStartSetting``) no card asks: the move starts at once.
 ///
 /// An agent asks only for its own chat: the run's `caller.agent_session` names it, and a target of
 /// another tab is refused. Like every caller rule this trusts the caller's claim; a process that
@@ -72,8 +75,9 @@ final class CloudMoveAsks {
             // An ask already open or moving stays as it is, shown again (its chat's page may be a new one).
             if asks[tabID] != nil { return services.cloud.toolCards.reshow(tab: tabID) ? nil : ActionWorkFailure(CloudMoveAskStrings.noPage) }
             asks[tabID] = Ask(folder: folder.root, always: false, scope: requestedScope)
-            if grants.contains(folder.root, scope: requestedScope, defaults: defaults()) {
-                asks[tabID]?.always = true
+            let delegated = services.settings?.cloudAgentsSkipAsking ?? CloudAgentStartSetting.fallback
+            if delegated || grants.contains(folder.root, scope: requestedScope, defaults: defaults()) {
+                asks[tabID]?.always = !delegated
                 start(tabID, services: services)
             } else if !show(tabID, .ask, CloudMoveAskStrings.ask(Self.name(folder.root)),
                             requestedScope == nil ? [.move, .notNow] : [.move, .notNow, .always], services: services) {
@@ -104,7 +108,7 @@ final class CloudMoveAsks {
                     }
                     asks[tab] = Ask(folder: "", always: false, scope: nil)
                     offered.insert(tab)
-                    show(tab, .failed, text, [.retry, .dismiss], services: services)
+                    show(tab, .failed, text, [.retry, .dismiss], services: services)  // retry-prompt-ok: finishing an unfinished move moves the chat to Cloud (files, a paid machine); Dismiss keeps it here
                 }
                 return
             }
@@ -119,12 +123,16 @@ final class CloudMoveAsks {
         show(tab, .working, text, ask.always ? [.askFirst] : [], services: services)
     }
 
+    /// Whether chat tab `tab` has this move's card: the card then says the move's progress and its
+    /// failure, and the move shows no toast for them (one message, in one place).
+    func hasCard(_ tab: String) -> Bool { asks[tab] != nil }
+
     /// The move of chat tab `tab` ended: its card goes when it moved, and says why when it stopped.
     func moveEnded(_ tab: String, failure: String?, services: AppServices) {
         guard asks[tab] != nil else { return }
         guard let failure else { return close(tab, services: services) }
         let retry = services.cloud.moveRetries[tab] != nil
-        show(tab, .failed, failure, retry ? [.retry, .dismiss] : [.dismiss], services: services)
+        show(tab, .failed, failure, retry ? [.retry, .dismiss] : [.dismiss], services: services)  // retry-prompt-ok: a move retry copies the chat to a paid Cloud machine; Dismiss keeps it here
     }
 
     @discardableResult
@@ -187,13 +195,14 @@ final class CloudMoveAsks {
     /// The local chat tab of agent session `session`, with its pane.
     private static func chat(_ session: String, services: AppServices) -> (TabModel, PaneModel)? {
         let tabs = services.agentTabs
+        let machine = services.daemon.machineID
         for pane in services.daemon.store.workspaces.flatMap(\.screens).flatMap(\.panes) {
-            if let tab = pane.tabs.first(where: { (tabs.sessions[tabs.resolve($0.id)] ?? $0.agentSession?.session) == session }) { return (tab, pane) }
+            if let tab = pane.tabs.first(where: { (tabs.sessions[tabs.tabKey($0.id, machine: machine)] ?? $0.agentSession?.session) == session }) { return (tab, pane) }
         }
         return nil
     }
 
-    private static func name(_ folder: String) -> String { URL(fileURLWithPath: folder).lastPathComponent }
+    private static func name(_ folder: String) -> String { (folder as NSString).lastPathComponent }
 
     private static func title(_ answer: Answer) -> String {
         switch answer {
@@ -201,7 +210,7 @@ final class CloudMoveAsks {
         case .notNow: CloudMoveAskStrings.notNow
         case .always: CloudMoveAskStrings.always
         case .askFirst: CloudMoveAskStrings.askFirst
-        case .retry: CloudMoveStrings.retry
+        case .retry: CloudMoveStrings.retry  // retry-prompt-ok: the move card's Retry moves the chat (files, a paid Cloud machine)
         case .dismiss: CloudMoveAskStrings.dismiss
         }
     }

@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import Foundation
 public import WebKit
 public import CmuxNextDesign
@@ -35,6 +36,8 @@ public final class WebKitEngine: BrowserEngine {
     private var lowPowerModeObservation: LowPowerModeObservation?
     /// Open tabs, which follow a Low Power Mode change.
     private let openTabs = NSHashTable<WebKitTab>.weakObjects()
+    /// The default profile's next new tab, made at an idle moment (``WebKitSpareTab``).
+    public let spareTab: WebKitSpareTab
     /// The highest rate of a window's display (tests replace it).
     var displayFramesPerSecond: (NSWindow) -> Int = { $0.screen?.maximumFramesPerSecond ?? 60 }
     /// Re-showing a live page after a rate change: nil snapshot takes
@@ -71,6 +74,7 @@ public final class WebKitEngine: BrowserEngine {
     ///     since a test host cannot make an `NSOpenPanel`).
     ///   - stores: The stores both engines share; the App passes its one set, a test ``BrowserSharedStores/inMemory()``.
     ///   - profileStore: The profiles' website data stores; nil builds one over `stores.offTheRecord`.
+    ///   - spareTab: The next new tab made ahead (a test passes one on its own clock).
     public init(
         fileInput: any WebFileInputAnswering,
         stores: BrowserSharedStores,
@@ -78,8 +82,10 @@ public final class WebKitEngine: BrowserEngine {
         faviconLoader: any BrowserFaviconLoading = BrowserFaviconLoader.shared,
         downloadsDirectory: URL = DownloadDestination.defaultDirectory,
         applicationNameForUserAgent: String? = "Version/26.0 Safari/605.1.15",
-        lowPowerMode: LowPowerMode = .system
+        lowPowerMode: LowPowerMode = .system,
+        spareTab: WebKitSpareTab = WebKitSpareTab()
     ) {
+        self.spareTab = spareTab
         self.fileInput = fileInput
         self.stores = stores
         self.profileStore = profileStore ?? WebKitProfileStore(offTheRecord: stores.offTheRecord)
@@ -90,6 +96,7 @@ public final class WebKitEngine: BrowserEngine {
         lowPowerModeObservation = lowPowerMode.observe { [weak self] enabled in
             self?.applyRenderRate(lowPowerMode: enabled)
         }
+        spareTab.make = { [weak self] in self?.makeSpare() }
     }
 
     public func makeTab(_ configuration: BrowserTabConfiguration) async throws -> any BrowserTab {
@@ -108,22 +115,55 @@ public final class WebKitEngine: BrowserEngine {
     /// A tab that cannot carry a machine store. `webViewConfiguration` is set
     /// only for page-opened windows, where WebKit hands over the
     /// configuration that links the new page to its opener.
+    ///
+    /// - Parameter loadsAfter: Runs the first load of `initialURL` later. The app passes its after-frame commit for
+    ///   a tab a key just made: the first `load` of a new `WKWebView` holds the main thread 15-23 ms, and it came
+    ///   before the tab's chrome and its omnibar's focus (`webkit_new`, fleet). nil loads at once. A navigation that
+    ///   started first (the person's own address) wins: the later load is skipped.
     public func makeWebKitTab(id: BrowserTabID = .random(), profile: BrowserProfileID = .default, initialURL: URL? = nil,
-                              zoom: Double = 1, webViewConfiguration: WKWebViewConfiguration? = nil) -> WebKitTab {
+                              zoom: Double = 1, webViewConfiguration: WKWebViewConfiguration? = nil,
+                              loadsAfter: ((@escaping @MainActor () -> Void) -> Void)? = nil) -> WebKitTab {
         makeTab(unproxied: BrowserTabConfiguration(id: id, profile: profile, initialURL: initialURL, zoom: zoom),
-                webViewConfiguration: webViewConfiguration)
+                webViewConfiguration: webViewConfiguration, loadsAfter: loadsAfter)
     }
 
-    private func makeTab(unproxied configuration: BrowserTabConfiguration, webViewConfiguration: WKWebViewConfiguration?) -> WebKitTab {
-        let webConfiguration = webViewConfiguration ?? makeConfiguration(for: configuration.profile)
-        prepare(webConfiguration)
-        let tab = WebKitTab(configuration: configuration, webViewConfiguration: webConfiguration, engine: self,
+    private func makeTab(unproxied configuration: BrowserTabConfiguration, webViewConfiguration: WKWebViewConfiguration?,
+                         loadsAfter: ((@escaping @MainActor () -> Void) -> Void)? = nil) -> WebKitTab {
+        let tab: WebKitTab
+        // A page-opened window's view must be made from WebKit's configuration, which links it to its opener.
+        if webViewConfiguration == nil, configuration.profile == .default, let spare = spareTab.take() {
+            spare.adoptSpare(id: configuration.id, zoom: configuration.zoom)
+            // Low Power Mode may have changed while it waited (it was in no open-tab list).
+            applyRenderRate(fullRate: WebKitRenderRate.prefersFullRate(lowPowerMode: lowPowerMode.isEnabled), to: spare)
+            tab = spare
+        } else {
+            if webViewConfiguration == nil { spareTab.noteLikely() }
+            let webConfiguration = webViewConfiguration ?? makeConfiguration(for: configuration.profile)
+            prepare(webConfiguration)
+            tab = WebKitTab(configuration: configuration, webViewConfiguration: webConfiguration, engine: self,
                             openedByPage: webViewConfiguration != nil)
+        }
         openTabs.add(tab)
         if let url = configuration.initialURL {
-            tab.load(url)
+            if let loadsAfter {
+                loadsAfter { [weak tab] in
+                    guard let tab, tab.webView.url == nil, !tab.webView.isLoading else { return } // the person's navigation started first
+                    tab.load(url)
+                }
+            } else {
+                tab.load(url)
+            }
         }
         return tab
+    }
+
+    /// The spare: the default profile's ordinary new tab with an id no tab has, no page, in no
+    /// open-tab list until a new tab takes it (it follows a Low Power Mode change from then on).
+    private func makeSpare() -> WebKitTab {
+        let configuration = makeConfiguration(for: .default)
+        prepare(configuration)
+        return WebKitTab(configuration: BrowserTabConfiguration(id: .random(), profile: .default),
+                         webViewConfiguration: configuration, engine: self)
     }
 
     /// Every open tab takes the rate for the new Low Power Mode state.
@@ -173,14 +213,11 @@ public final class WebKitEngine: BrowserEngine {
         // replaces it (PaneFullscreenScript).
         configuration.preferences.isElementFullscreenEnabled = false
         // Private preference: enables "Inspect Element" in the context menu.
-        configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        CheckedKVC.set("developerExtrasEnabled", to: true, on: configuration.preferences)
         // Private preference: a page's video may enter picture-in-picture
         // (`requestPictureInPicture`, the controls' button); off, WebKit
-        // refuses it with NotSupportedError.
-        // crash-allow: guarded by responds(to:) on the private setter the KVC key resolves to; absent on older WebKit, skipped.
-        if configuration.preferences.responds(to: NSSelectorFromString("_setAllowsPictureInPictureMediaPlayback:")) { // crash-allow: same guard
-            configuration.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
-        }
+        // refuses it with NotSupportedError. Absent on older WebKit: skipped.
+        CheckedKVC.set("allowsPictureInPictureMediaPlayback", to: true, on: configuration.preferences)
         // Every tab gets its own controller. A page-opened configuration is a
         // copy of the opener's and would otherwise share its message handlers.
         configuration.userContentController = WKUserContentController()

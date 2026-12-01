@@ -1,7 +1,7 @@
 public import CmuxHomeCore
 import CmuxNextCloud
 import CmuxNextCompat
-public import CmuxNextHome
+public import CmuxNextHomeModel
 public import CmuxNextActions
 import Foundation
 public import Observation
@@ -67,12 +67,19 @@ public final class HomeDirectory {
         sessionWatch?.cancel()
         // task-owner: lives as long as the directory (HomeService's); event-driven (Observation)
         sessionWatch = Task { [weak self] in
-            var scope: [Substring]?
+            var previous: String?
             for await key in ObservationStream(session) {
                 guard let self else { return }
-                let next = key.map { Array($0.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).prefix(2)) }
-                if next != scope { teamMembers = [] }
-                scope = next
+                // `compose.directory.sessionScope`: a new account or team clears the list (no key is its own scope).
+                let changed = switch (previous, key) {
+                case (nil, nil): false
+                case (nil, _), (_, nil): true
+                case (let previous?, let key?):
+                    HomeComposeRules().call("directory.sessionScope", DirectoryScopeRequest(key: key, previous: previous),
+                                            fallback: DirectoryScopeAnswer(changed: true)).changed
+                }
+                if changed { teamMembers = [] }
+                previous = key
                 if key != nil { await refresh() }
             }
         }
@@ -105,8 +112,7 @@ public final class HomeDirectory {
             guard let read = try? Self.value(try await call("v1/read", body)) else { return nil }
             value = read
         }
-        var seen = Set<ParticipantID>()
-        return Self.members(from: value, excluding: me()).filter { seen.insert($0.id).inserted }
+        return Self.members(from: value, excluding: me())
     }
 
     /// Reads the Chiefs; then each Chief archived here while offline gets its cloud archive.
@@ -139,15 +145,16 @@ public final class HomeDirectory {
         do {
             _ = try Self.value(try await call("v1/ops", body))
             return .archived
-        } catch FeedServiceError.owner(let code, let message) {
-            switch code {
-            case "revision.conflict": return .conflict
-            case "chief_is_default": return .isDefault
-            case "selector.not_found": return .notFound
-            default: return .refused(message)
-            }
         } catch {
-            return .unreachable
+            let outcome: DirectoryFailure.Answer = HomeComposeRules().call("directory.archiveOutcome", DirectoryFailure.Request(error),
+                                                                 fallback: DirectoryFailure.Answer(kind: "unreachable"))
+            return switch outcome.kind {
+            case "conflict": .conflict
+            case "isDefault": .isDefault
+            case "notFound": .notFound
+            case "refused": .refused(outcome.reason ?? "")
+            default: .unreachable
+            }
         }
     }
 
@@ -186,6 +193,46 @@ public final class HomeDirectory {
         chiefs.removeAll { $0.id == record.id }
         chiefs.append(record)
         return record
+    }
+
+    /// Chief channels (plans/cmux-next/chief-channels-DESIGN.md): `channel.create` makes a group the user
+    /// owns with its own Chief scoped to it, then each person is invited on the channel (an email gets
+    /// `invite.create`, an account `participants.add`). One person's refusal is that person's result; the
+    /// channel stays. An empty title throws `validation.invalid` before any call.
+    /// - Parameters:
+    ///   - title: The channel's name (trimmed, 1 to 200 characters).
+    ///   - chiefName: The channel Chief's name; nil: "<title> Chief".
+    ///   - people: Who to invite, in order.
+    /// - Returns: The channel Chief, the channel and one result per person.
+    public func createChannel(title: String, chiefName: String?, people: [HomeChannelPerson]) async throws -> HomeChannelCreation {
+        let key = "channel-create-" + UUID().uuidString.lowercased()
+        // `compose.directory.channelPlan`: the title check, the create params, then each person's op.
+        let plan = { (conversation: String) in
+            Self.rule("directory.channelPlan", ["title": title, "chiefName": chiefName.map { $0 as Any } ?? NSNull(), "key": key, "conversation": conversation,
+                                                "people": people.map(\.planEntry)]) as? [String: Any]
+        }
+        guard let params = plan("")?["params"] as? [String: Any] else {
+            throw FeedServiceError.owner(code: "validation.invalid", message: "title")
+        }
+        let value = try await ensuringUser {
+            try Self.value(try await self.call("v1/ops", ["op": "channel.create", "params": params, "idempotency_key": key, "origin": "user"]))
+        }
+        guard let record = HomeChiefRecord.parse(value), let conversation = record.mainConversation else { throw FeedServiceError.badReply }
+        chiefs.removeAll { $0.id == record.id }
+        chiefs.append(record)
+        var invited: [HomeChannelCreation.Invited] = []
+        let bodies = plan(conversation)?["ops"] as? [[String: Any]] ?? []
+        for (person, body) in zip(people, bodies) {
+            do {
+                _ = try Self.value(try await call("v1/ops", body))
+                invited.append(.init(who: person.label, ok: true))
+            } catch FeedServiceError.owner(let code, _) {
+                invited.append(.init(who: person.label, ok: false, code: code))
+            } catch {
+                invited.append(.init(who: person.label, ok: false, code: "unreachable"))
+            }
+        }
+        return HomeChannelCreation(chief: record, conversation: conversation, invited: invited)
     }
 
     /// `chief.delete` at the record's revision: the Chief goes for good (only its tombstone stays),
@@ -306,21 +353,21 @@ public final class HomeDirectory {
     /// The cloud Chief with id `idOrName`, else the one whose name matches it (case and spacing
     /// do not matter); nil when none or several do.
     public func chiefNamed(_ idOrName: String) -> HomeChiefRecord? {
-        let wanted = idOrName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let byID = chiefs.first(where: { $0.id == wanted }) { return byID }
-        let key = { (s: String) in s.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        let named = chiefs.filter { key($0.name) == key(wanted) }
-        return named.count == 1 ? named[0] : nil
+        let request = DirectoryChiefRequest(chiefs: chiefs.map { .init(id: $0.id, name: $0.name) }, text: idOrName)
+        let id: String? = HomeComposeRules().call("directory.chiefNamed", request, fallback: nil)
+        return id.flatMap { id in chiefs.first { $0.id == id } }
     }
 
     /// The card's reason for an error of `call` or of the owner.
     public static func renameFailure(_ error: any Error) -> HomeChiefRenameFailure {
-        switch error {
-        case FeedServiceError.signedOut: .signedOut
-        case FeedServiceError.owner(code: "revision.conflict", _): .changedElsewhere
-        case FeedServiceError.owner(code: "validation.invalid", _): .invalidName
-        case FeedServiceError.owner(code: "selector.not_found", _), FeedServiceError.owner(code: "chief_archived", _): .notFound
-        case FeedServiceError.owner(let code, let message): .refused(message.isEmpty ? code : message)
+        let failure: DirectoryFailure.Answer = HomeComposeRules().call("directory.renameFailure", DirectoryFailure.Request(error),
+                                                             fallback: DirectoryFailure.Answer(kind: "noConnection"))
+        return switch failure.kind {
+        case "signedOut": .signedOut
+        case "changedElsewhere": .changedElsewhere
+        case "invalidName": .invalidName
+        case "notFound": .notFound
+        case "refused": .refused(failure.reason ?? "")
         // No answer, or one that could not be read: the card's "try again in a moment".
         default: .noConnection
         }
@@ -332,7 +379,8 @@ public final class HomeDirectory {
     private func ensuringUser<T>(_ op: @MainActor () async throws -> T) async throws -> T {
         do {
             return try await op()
-        } catch FeedServiceError.owner(let code, let message) where code == "validation.invalid" && message.contains("user.ensure") {
+        } catch FeedServiceError.owner(let code, let message)
+            where HomeComposeRules().call("directory.needsEnsure", ["code": code, "message": message], fallback: false) {
             let ensure: [String: Any] = ["op": "user.ensure", "params": [String: Any](),
                                          "idempotency_key": "home-user-ensure-" + UUID().uuidString.lowercased(), "origin": "user"]
             _ = try Self.value(try await call("v1/ops", ensure))
@@ -353,17 +401,5 @@ public final class HomeDirectory {
             throw FeedServiceError.owner(code: code, message: reply["message"] as? String ?? code)
         }
         return reply["value"]
-    }
-
-    static func members(from value: Any?, excluding me: String?) -> [HomeContact] {
-        let list = (value as? [String: Any])?["members"] as? [[String: Any]] ?? []
-        return list.compactMap { member -> HomeContact? in
-            guard let user = member["user"] as? String, !user.isEmpty else { return nil }
-            let id = CloudIdentity.cloudID(stackUserID: user)
-            guard id != me.map({ CloudIdentity.cloudID(stackUserID: $0) }) else { return nil }
-            let name = (member["display_name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? user
-            return HomeContact(id: ParticipantID(id), name: name, source: .team)
-        }
-        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }

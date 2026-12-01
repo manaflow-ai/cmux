@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { measureOnce, type LatencyAction } from "./latency/measure";
-import { installLatencyProbe } from "./latency/probe";
+import type { LatencyAction } from "./latency/measure";
+import { importWithDom } from "./support/importWithDom";
+
+const { measureOnce } = await importWithDom(() => import("./latency/measure"));
+const { installLatencyProbe } = await importWithDom(() => import("./latency/probe"));
 
 function harness() {
   const dom = new JSDOM("<!doctype html><output></output>", { runScripts: "outside-only" });
@@ -109,7 +112,7 @@ test("post-response frame work and queued Long Tasks entries survive until final
     h.frame();
     expect(h.probe.state).toBe("input");
     h.advance(80);
-    h.records.push({ entryType: "longtask", startTime: 116.7, duration: 80 } as PerformanceEntry);
+    h.records.push({ entryType: "longtask", startTime: 116.7, duration: 80 } as PerformanceEntry); // motion-allow: a long-task entry's length, not motion
     h.flushTasks();
     expect(h.probe.result()?.paint).toBeCloseTo(96.7);
     expect(h.probe.result()?.maxFrameGap).toBeCloseTo(96.7);

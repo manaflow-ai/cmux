@@ -5,9 +5,9 @@
 //! steps the spring each display frame.
 
 use super::geometry::{adjacent_snap, rubber_band, snap_target};
-use super::strip::{Axis, ColumnStrip};
-use super::swift_min_by;
+use super::strip::ColumnStrip;
 use super::view_offset::{self, Snap};
+use super::{swift_max, swift_min, swift_min_by};
 use crate::{ColumnId, PaneId};
 
 /// Column centering mode, cmux.json `layout.centerFocusedColumn`.
@@ -100,6 +100,11 @@ pub enum ColumnScrollEvent {
         animated: bool,
         reveals: bool,
         anchor: Option<ColumnId>,
+        /// A keyboard resize press that trades width between two columns (Swift
+        /// `keptColumn`): the camera keeps `anchor` where it shows and reveals
+        /// nothing, so only the divider the press moves moves. The caller clears
+        /// it by not setting it on the next sync.
+        keeps_view: bool,
     },
     /// Center the column holding the pane once.
     Center {
@@ -196,9 +201,17 @@ impl ColumnScrollState {
     pub fn reduce(&mut self, event: ColumnScrollEvent) -> ColumnScrollEffects {
         let mut effects = ColumnScrollEffects::default();
         match event {
-            ColumnScrollEvent::Sync { strip, focused, source, animated, reveals, anchor } => {
+            ColumnScrollEvent::Sync {
+                strip,
+                focused,
+                source,
+                animated,
+                reveals,
+                anchor,
+                keeps_view,
+            } => {
                 let before = self.spring.target;
-                let shift = self.sync(strip, focused, source, reveals, anchor);
+                let shift = self.sync(strip, focused, source, reveals, anchor, keeps_view);
                 // A sync that leaves the target where the camera shift put it never snaps: a
                 // fling or wheel spring in flight keeps moving while pane layout motion is off
                 // (motion.md rule 9).
@@ -265,7 +278,7 @@ impl ColumnScrollState {
                     && recent().nth(1).is_some()
                 {
                     let sum = recent().fold(0., |sum, sample| sum + sample.delta);
-                    velocity = sum / super::swift_max(time - first.time, 1. / 120.);
+                    velocity = sum / swift_max(time - first.time, 1. / 120.);
                 }
                 self.samples.clear();
                 let Some(strip) = self.strip.as_ref() else { return effects };
@@ -334,14 +347,17 @@ impl ColumnScrollState {
         source: ColumnFocusSource,
         reveals: bool,
         anchor: Option<ColumnId>,
+        keeps_view: bool,
     ) -> f64 {
         let old = self.strip.take();
-        let delta = self.sync_against(&new, old.as_ref(), focused, source, reveals, anchor);
+        let delta =
+            self.sync_against(&new, old.as_ref(), focused, source, reveals, anchor, keeps_view);
         self.strip = Some(new);
         self.spare = old;
         delta
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sync_against(
         &mut self,
         new: &ColumnStrip,
@@ -350,6 +366,7 @@ impl ColumnScrollState {
         source: ColumnFocusSource,
         reveals: bool,
         anchor_override: Option<ColumnId>,
+        keeps_view: bool,
     ) -> f64 {
         let old_pane = self.focused_pane;
         let old_column = self.focused_column;
@@ -378,12 +395,20 @@ impl ColumnScrollState {
         //    a resize drag) where it is on screen across insertions, removals,
         //    width and window changes. A reorder (move column) keeps the camera
         //    itself.
+        //    Only as far as the new strip lets the camera rest there (a strip
+        //    that fits, its ends): a shift given to the value alone, its target
+        //    clamped back, would spring the camera back and slide the anchored
+        //    column on after the change. A live gesture owns its target (no
+        //    clamp) and takes the whole shift.
         let mut delta = 0.;
         if (new.keeps_order(old) || old.viewport_width != new.viewport_width)
             && let Some(anchor) = anchor_override.or(old_column)
             && let (Some(before), Some(after)) = (old.frame_of(anchor), new.frame_of(anchor))
         {
             delta = after.min_x() - before.min_x();
+        }
+        if self.gesture.is_none() {
+            delta = anchor_shift(delta, self.spring.target, new.max_offset());
         }
         self.spring.value += delta;
         self.spring.target += delta;
@@ -434,13 +459,15 @@ impl ColumnScrollState {
             });
         }
 
-        // A removed column cannot leave the camera past the new strip. The view carries the
-        // panes horizontally from where they showed; row cameras keep their vertical spring.
+        // A removed column, or a removed row of a row column, cannot leave the camera past the new
+        // strip. The removal is one commit: the frame that shows it shows the strip that stays up
+        // to its end, never that end with the window's ground beside it where the removed one was,
+        // on a camera that springs back.
         // Only a velocity out of the strip from where the camera now rests stops: one back into
         // it (a center or fling that was already coming back) goes on, so the close takes the
         // camera at the speed it shows. A strip that now fits has no inside to go back to: it
         // stops at 0.
-        if new.axis == Axis::Horizontal && any_removed {
+        if any_removed {
             let clamped = new.clamp(self.spring.value);
             if clamped != self.spring.value
                 && ((clamped >= new.max_offset() && self.spring.velocity > 0.)
@@ -456,8 +483,9 @@ impl ColumnScrollState {
         }
 
         // 3. Reveal. A live gesture owns the target; its end keeps the
-        //    focused column visible.
-        if self.gesture.is_some() {
+        //    focused column visible. A key press's trade (`keeps_view`) moves only its divider,
+        //    inside the window.
+        if self.gesture.is_some() || keeps_view {
             return delta;
         }
         if !reveals {
@@ -520,6 +548,19 @@ impl ColumnScrollState {
         self.focused_column = Some(column);
         self.restore = None;
         effects.focus = Some(pane);
+    }
+}
+
+/// The part of an anchor's shift `delta` a camera whose target is `target` can
+/// take in a strip with `max_offset` of room (Swift
+/// `ColumnScrollState.anchorShift`): all of it while the shifted target stays
+/// in the strip, up to the strip's end otherwise, and none that would take a
+/// target already outside it further out (never a shift the other way).
+fn anchor_shift(delta: f64, target: f64, max_offset: f64) -> f64 {
+    if delta > 0. {
+        swift_min(delta, swift_max(0., max_offset - target))
+    } else {
+        swift_max(delta, swift_min(0., -target))
     }
 }
 

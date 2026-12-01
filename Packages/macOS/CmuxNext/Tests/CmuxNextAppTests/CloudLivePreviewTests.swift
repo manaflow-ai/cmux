@@ -1,100 +1,59 @@
 import CmuxNextActions
 @testable import CmuxNextApp
 @testable import CmuxNextCloud
+import CmuxNextCloudUI
 import CmuxNextDesign
 import Foundation
 import Testing
 
 @MainActor @Suite(.serialized)
 struct CloudLivePreviewTests {
-    private static let response = #"{"machine":"vm-one","listening":[22,3000,8080],"previews":[{"port":3000,"url":"https://preview.standin.invalid/__cmux/open?token=temporary","origin":"https://preview.standin.invalid","expiresAt":1999999999999}],"unavailable":[{"port":22,"code":"machine.preview_internal_port"}]}"#
-
-    nonisolated final class PreviewAPI: URLProtocol {
-        nonisolated(unsafe) static var seen: [URLRequest] = []
-        nonisolated(unsafe) static var response = Data()
-
-        override class func canInit(with _: URLRequest) -> Bool { true }
-        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-        override func startLoading() {
-            guard let url = request.url,
-                  let reply = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil,
-                                              headerFields: ["Content-Type": "application/json"]) else { return }
-            Self.seen.append(request)
-            client?.urlProtocol(self, didReceive: reply, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Self.response)
-            client?.urlProtocolDidFinishLoading(self)
-        }
-
-        override func stopLoading() {}
-    }
+    nonisolated private static let response = #"{"machine":"vm-one","listening":[22,3000,8080],"previews":[{"port":3000,"url":"https://preview.standin.invalid/__cmux/open?token=temporary","origin":"https://preview.standin.invalid","expiresAt":1999999999999}],"unavailable":[{"port":22,"code":"machine.preview_internal_port"}]}"#
 
     private func inventory() throws -> CloudMachinePreviews {
         try JSONDecoder().decode(CloudMachinePreviews.self, from: Data(Self.response.utf8))
     }
 
-    private func session() -> URLSession {
-        PreviewAPI.seen = []
-        PreviewAPI.response = Data(Self.response.utf8)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [PreviewAPI.self]
-        return URLSession(configuration: configuration)
-    }
-
+    /// The refresh is the daemon's `cloud.previews.refresh` (cmux-cloud-api `previews.rs`) at the platform
+    /// preview origin, as the person's access in their team; the platform's catalog comes back as its body.
     @Test func refreshUsesNewCloudWithThePersonsAccessAndTeam() async throws {
-        let api = CloudAPIClient.workerMachines(baseURL: try #require(URL(string: "https://worker.standin.invalid")),
-                                                accessToken: { "person-access" }, teamID: { "team-one" }, session: session())
-            .previewClient(baseURL: try #require(URL(string: "https://machines.standin.invalid")))
+        let daemon = CloudDaemonRunTests.FakeDaemon { _, _, _ in #"{"ok":true,"body":\#(Self.response)}"# }
+        var worker = CloudDaemon.workerMachines(baseURL: try #require(URL(string: "https://worker.standin.invalid")),
+                                                   accessToken: { "person-access" }, teamID: { "team-one" })
+        worker.daemonCall = { input, _ in try daemon.run(input) }
+        let api = worker.previewClient(baseURL: try #require(URL(string: "https://machines.standin.invalid")))
         let result = try await api.refreshPreviews("vm-one")
         #expect(result.listening == [22, 3000, 8080])
         #expect(result.previews.first?.expiresAt == 1_999_999_999_999)
-        let request = try #require(PreviewAPI.seen.first)
-        #expect(PreviewAPI.seen.count == 1)
-        #expect(request.httpMethod == "POST")
-        #expect(request.url?.absoluteString == "https://machines.standin.invalid/v1/cloud/machines/vm-one/previews/refresh")
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer person-access")
-        #expect(request.value(forHTTPHeaderField: "x-cmux-team") == "team-one")
-        #expect(request.value(forHTTPHeaderField: "X-Stack-Refresh-Token") == nil)
-        #expect(request.value(forHTTPHeaderField: "X-Cmux-Team-Id") == nil)
+        #expect(daemon.requests.count == 1)
+        let request = try #require(daemon.requests.first)
+        #expect(request["call"] as? String == "previews.refresh")
+        #expect(request["api"] as? String == "https://machines.standin.invalid")
+        #expect(request["credential"] as? String == "person-access")
+        #expect(request["team"] as? String == "team-one")
+        #expect(request["refresh"] == nil)
+        #expect((request["args"] as? [String: Any])?["machine"] as? String == "vm-one")
     }
 
-    @Test func stagingAndDevelopmentPreviewsUseTheirPlatformWhileOtherOwnersKeepTheirExistingBrowserRoute() {
-        var configuration = CloudConfiguration.resolve(bundleID: nil, bundled: ["CMUX_NEXT_CLOUD_LINK": "app"], process: [:], isDebugBuild: true)
-        #expect(configuration.platformPreviewAPIBaseURL(environment: [:])?.absoluteString == "https://cmux-platform-development.debussy.workers.dev")
-        #expect(configuration.platformPreviewAPIBaseURL(environment: ["CMUX_NEXT_FEED_API_URL": "https://cloud-api-staging.cmux.dev"])?.absoluteString == "https://cmux-platform-staging.debussy.workers.dev")
-        #expect(configuration.platformPreviewAPIBaseURL(environment: ["CMUX_NEXT_FEED_API_URL": "https://other-owner.standin.invalid"]) == nil)
-        #expect(configuration.platformPreviewAPIBaseURL(environment: ["CMUX_NEXT_PLATFORM_PREVIEW_API_URL": "https://platform.standin.invalid"])?.host == "platform.standin.invalid")
-        for invalid in ["http://platform.standin.invalid", "https://user:secret@platform.standin.invalid", "https://platform.standin.invalid/path"] {
-            #expect(configuration.platformPreviewAPIBaseURL(environment: ["CMUX_NEXT_PLATFORM_PREVIEW_API_URL": invalid]) == nil)
-        }
-        configuration.isProductionAuth = true
-        #expect(configuration.platformPreviewAPIBaseURL(environment: [:]) == nil)
-        #expect(configuration.platformPreviewAPIBaseURL(environment: ["CMUX_NEXT_PLATFORM_PREVIEW_API_URL": "https://platform.standin.invalid"]) == nil)
-        configuration.isProductionAuth = false
-        configuration.isDebugBuild = false
-        #expect(configuration.platformPreviewAPIBaseURL(environment: [:]) == nil)
-        configuration.isDebugBuild = true
-        configuration.linkSource = .legacy
-        #expect(configuration.platformPreviewAPIBaseURL(environment: [:]) == nil)
+    @Test func selectedBackendSuppliesPreviewAndArtifactOrigins() {
+        let configuration = CloudConfiguration.resolve(bundleID: nil,
+            bundled: ["CMUX_NEXT_PLATFORM_PREVIEW_API_URL": "https://platform.fixture.invalid"], process: [:], isDebugBuild: true)
+        #expect(configuration.platformPreviewAPIBaseURL() == URL(string: "https://platform.fixture.invalid"))
+        #expect(configuration.artifactsAPIBaseURL() == URL(string: "https://platform.fixture.invalid"))
     }
 
     @Test func artifactsOriginFollowsCloudEnvironmentAndDebugOverrides() {
-        let production = CloudConfiguration.resolve(bundleID: nil, bundled: [:], process: [:], isDebugBuild: false)
-        #expect(production.artifactsAPIBaseURL(environment: [:])?.absoluteString == "https://cmux-platform.debussy.workers.dev")
-        #expect(production.artifactsAPIBaseURL(environment: ["CMUX_NEXT_ARTIFACTS_API_URL": "https://evil.invalid"])?.absoluteString == "https://cmux-platform.debussy.workers.dev")
-
-        let development = CloudConfiguration.resolve(bundleID: nil, bundled: [:], process: [:], isDebugBuild: true)
-        #expect(development.artifactsAPIBaseURL(environment: [:])?.absoluteString == "https://cmux-platform-development.debussy.workers.dev")
-        #expect(development.artifactsAPIBaseURL(environment: ["CMUX_NEXT_ARTIFACTS_API_URL": "https://cmux-platform-staging.debussy.workers.dev"])?.absoluteString == "https://cmux-platform-staging.debussy.workers.dev")
+        let selected = CloudConfiguration.resolve(bundleID: nil,
+            bundled: ["CMUX_NEXT_PLATFORM_PREVIEW_API_URL": "https://platform.fixture.invalid"], process: [:], isDebugBuild: false)
+        #expect(selected.artifactsAPIBaseURL() == URL(string: "https://platform.fixture.invalid"))
     }
 
-    @Test func refreshNeverAddsAPreviewToTheClassicAPI() async {
-        let configuration = CloudConfiguration.resolve(bundleID: nil, bundled: ["CMUX_VM_API_BASE_URL": "https://classic.standin.invalid"],
-                                                       process: [:], isDebugBuild: true)
-        let api = CloudAPIClient(configuration: configuration, tokens: { ("access", "refresh") }, teamID: { "team-one" }, session: session())
-        await #expect(throws: CloudAPIError.http(status: 501, code: "machine.previews_unsupported", message: nil)) {
-            try await api.refreshPreviews("vm-one")
-        }
-        #expect(PreviewAPI.seen.isEmpty)
+    @Test func selectedBackendOwnsPreviewRouting() {
+        let configuration = CloudConfiguration.resolve(bundleID: nil,
+            bundled: ["CMUX_VM_API_BASE_URL": "https://backend.fixture.invalid",
+                      "CMUX_NEXT_PLATFORM_PREVIEW_API_URL": "https://platform.fixture.invalid"],
+            process: [:], isDebugBuild: true)
+        #expect(configuration.platformPreviewAPIBaseURL() == URL(string: "https://platform.fixture.invalid"))
     }
 
     @Test func browserPathKeepsTheAuthenticationBootstrapAndItsToken() throws {
@@ -116,11 +75,13 @@ struct CloudLivePreviewTests {
     }
 
     @Test func pickerShowsDetectedOriginsAndOpensTheSelectedPort() throws {
-        let spec = CloudHandlers.previewPicker(try inventory(), machineName: "My machine")
-        let view = CmuxDialogView(spec: spec)
-        #expect(view.setValue(.text("3000"), for: "port"))
-        #expect(view.values["port"] == .text("3000"))
-        #expect(!view.setValue(.text("22"), for: "port"), "an unavailable listener cannot be opened")
+        let spec = CloudPreviewPresentation(try inventory()).picker(machineName: "My machine", cancelTitle: "Cancel")
+        let center = CmuxDialogCenter(host: CmuxDialogHeadlessHost())
+        let id = center.present(spec, in: .app) { _ in }
+        defer { center.dismissAll() }
+        #expect(center.setValue(.text("3000"), for: "port", in: id))
+        #expect(center.record(id)?.values["port"] == .text("3000"))
+        #expect(!center.setValue(.text("22"), for: "port", in: id), "an unavailable listener cannot be opened")
         #expect(spec.defaultButton?.id == "open")
         #expect(spec.lines == ["My machine"])
         guard case .choice(_, _, let options, _) = try #require(spec.fields.first) else {

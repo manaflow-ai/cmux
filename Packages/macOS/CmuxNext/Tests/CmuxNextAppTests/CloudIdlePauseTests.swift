@@ -1,10 +1,13 @@
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextDaemon
+@testable import CmuxNextDaemon
 @testable import CmuxNextApp
 import CmuxNextCloud
 import CmuxNextCompat
+import CmuxNextCloudUI
 import CmuxNextDesign
+import CmuxNextPages
+import CmuxNextSettings
 @testable import CmuxNextSidebar
 import Foundation
 import Testing
@@ -21,6 +24,8 @@ struct CloudIdlePauseTests {
         let session = MachineIconTests.cloudMachine(services, id: "vm-idle-\(UUID().uuidString.prefix(8))")
         session.machine.status = .paused
         session.machine.pauseReason = reason
+        // A list omission removes a machine only once its own record says it is gone (not_found).
+        services.cloud.confirm.recordReader = { _ in throw CloudAppOpFailure(code: "cmux.cloud.not_found", message: "no such machine in this team") }
         return (services, AppActionContext(services: services), session)
     }
 
@@ -28,17 +33,17 @@ struct CloudIdlePauseTests {
 
     @Test func theRecordCarriesWhyItIsPausedAndItsIdleTimeout() throws {
         let data = Data(#"{"id":"vm-1","status":"paused","pauseReason":"idle","idlePauseMinutes":30}"#.utf8)
-        let machine = try JSONDecoder().decode(CloudMachine.self, from: data)
+        let machine = try CloudMachine.classic(data)
         #expect(machine.pauseReason == .idle)
         #expect(machine.idlePauseMinutes == 30)
-        let user = try JSONDecoder().decode(CloudMachine.self, from: Data(#"{"id":"vm-2","status":"paused","pauseReason":"user","idlePauseMinutes":0}"#.utf8))
+        let user = try CloudMachine.classic(Data(#"{"id":"vm-2","status":"paused","pauseReason":"user","idlePauseMinutes":0}"#.utf8))
         #expect(user.pauseReason == .user)
         #expect(user.idlePauseMinutes == 0)
     }
 
     @Test func theRecordCarriesIdlePauseDiagnosticsForMachineStatus() throws {
         let data = Data(#"{"id":"vm-diag","status":"running","idlePause":{"minutes":30,"lastCheckedAt":1700000000000,"idleSince":1699998000000,"lastApiActivityAt":1699999000000,"privateAddressKnown":true,"lastDecision":{"at":1700000000000,"outcome":"idle","reason":"idle","run":{"checked":8,"elapsedMs":120}}}}"#.utf8)
-        let machine = try JSONDecoder().decode(CloudMachine.self, from: data)
+        let machine = try CloudMachine.classic(data)
         let idle = try #require(machine.idlePause)
         #expect(idle.minutes == 30)
         #expect(idle.lastCheckedAt == 1_700_000_000_000)
@@ -51,30 +56,52 @@ struct CloudIdlePauseTests {
         #expect(idle.lastDecision?.run.checked == 8)
         #expect(idle.lastDecision?.run.elapsedMs == 120)
 
-        let fields = CloudHandlers.idlePauseFields(idle)
-        #expect(fields["minutes"] == .int(30))
-        #expect(fields["private_address_known"] == .bool(true))
-        #expect(fields["last_checked_at"] == .int(1_700_000_000_000))
-        #expect(fields["last_decision"] != .null)
-
         let services = MachineIconTests.services()
         let session = MachineIconTests.cloudMachine(services, id: "vm-diag")
         session.machine = machine
         let stats = try JSONDecoder().decode(CloudMachineStats.self, from: Data(#"{"state":"running"}"#.utf8))
-        let text = CloudHandlers.describe(session, stats, now: Date(timeIntervalSince1970: 0))
+        let status = CloudHandlers.status(session, stats, now: Date(timeIntervalSince1970: 0))
+        guard case .object(let idleFields)? = status.fields["idle_pause"] else { Issue.record("no idle_pause"); return }
+        #expect(idleFields["minutes"] == .int(30))
+        #expect(idleFields["private_address_known"] == .bool(true))
+        #expect(idleFields["last_checked_at"] == .int(1_700_000_000_000))
+        #expect(idleFields["last_decision"] != .null)
+        let text = status.text
         #expect(text.contains("idle pause: 30 minutes"))
         #expect(text.contains("idle pause decision: idle (idle)"))
 
-        let appServer = try JSONDecoder().decode(JSONValue.self, from: Data(#"{"id":"vm-next","status":"running","idlePauseMinutes":30,"idlePause":{"minutes":30,"lastCheckedAt":1700000000000,"idleSince":1699998000000,"lastApiActivityAt":1699999000000,"privateAddressKnown":true,"lastDecision":{"at":1700000000000,"outcome":"idle","reason":"idle","run":{"checked":8,"elapsedMs":120}}}}"#.utf8))
+        let appServer = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: Data(#"{"id":"vm-next","status":"running","idlePauseMinutes":30,"idlePause":{"minutes":30,"lastCheckedAt":1700000000000,"idleSince":1699998000000,"lastApiActivityAt":1699999000000,"privateAddressKnown":true,"lastDecision":{"at":1700000000000,"outcome":"idle","reason":"idle","run":{"checked":8,"elapsedMs":120}}}}"#.utf8))
         let next = try #require(CloudMachine(next: appServer))
         #expect(next.idlePause?.lastDecision?.run.elapsedMs == 120)
+
+        let nextPolicy = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: Data(#"{"id":"vm-next-policy","status":"running","idle_policy":{"idle_seconds":1800}}"#.utf8))
+        let policyMachine = try #require(CloudMachine(next: nextPolicy))
+        #expect(policyMachine.idlePauseMinutes == 30)
+    }
+
+    /// A failed create keeps its reason only on the record (`error`): machine-status prints it, so "state failed"
+    /// says why (Leo's six failed machines read only "state failed", 2026-11-06).
+    @Test func machineStatusPrintsWhyTheMachineFailed() throws {
+        let record = try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: Data(#"{"id":"vm-failed","status":"failed","error":{"code":"cloud.provider.unavailable","message":"VM API: HTTP 503","at":1700000000000}}"#.utf8))
+        let machine = try #require(CloudMachine(next: record))
+        let services = MachineIconTests.services()
+        let session = MachineIconTests.cloudMachine(services, id: "vm-failed")
+        session.machine = machine
+        let stats = try JSONDecoder().decode(CloudMachineStats.self, from: Data(#"{"state":"failed"}"#.utf8))
+        let fields = CloudHandlers.status(session, stats, now: Date(timeIntervalSince1970: 0)).fields
+        #expect(fields["error"] == .object(["code": .string("cloud.provider.unavailable"), "message": .string("VM API: HTTP 503")]))
+        let text = CloudHandlers.status(session, stats, now: Date(timeIntervalSince1970: 0)).text
+        #expect(text.contains("error: cloud.provider.unavailable: VM API: HTTP 503"))
+
+        let healthy = MachineIconTests.cloudMachine(services, id: "vm-ok")
+        #expect(CloudHandlers.status(healthy, stats).fields["error"] == nil)
     }
 
     @Test func anOlderServerOrAnUnknownReasonDecodesAsNone() throws {
-        let old = try JSONDecoder().decode(CloudMachine.self, from: Data(#"{"id":"vm-old","status":"paused"}"#.utf8))
+        let old = try CloudMachine.classic(Data(#"{"id":"vm-old","status":"paused"}"#.utf8))
         #expect(old.pauseReason == nil)
         #expect(old.idlePauseMinutes == nil)
-        let odd = try JSONDecoder().decode(CloudMachine.self, from: Data(#"{"id":"vm-odd","status":"paused","pauseReason":"billing","idlePauseMinutes":"x"}"#.utf8))
+        let odd = try CloudMachine.classic(Data(#"{"id":"vm-odd","status":"paused","pauseReason":"billing","idlePauseMinutes":"x"}"#.utf8))
         #expect(odd.pauseReason == nil)
         #expect(odd.idlePauseMinutes == nil)
     }
@@ -136,6 +163,22 @@ struct CloudIdlePauseTests {
         #expect(SectionHeaderRowView.statusWords(.paused) == "Paused")
     }
 
+    /// The provider froze the machine while the app's link to it still reads up (the idle pause, or `cmux vm pause`:
+    /// closing a link to a frozen machine waits on it): the header and the chat's link word say Paused, not
+    /// connected, so the chat rests instead of asking the frozen machine again and again (cmux#57136).
+    @Test func aPausedMachineWhoseLinkStillReadsUpReadsPaused() throws {
+        let f = Self.pausedMachine(reason: .idle)
+        let json = #"{"app":"cmux-tui","protocol":1,"session":"s-vm","generation":"g1","capabilities":[]}"#
+        let identity = try JSONDecoder().decode(DaemonIdentity.self, from: Data(json.utf8))
+        f.session.daemon.store.connectionState = .connected(identity)
+        #expect(CloudCreationRows.machine(f.session, compatibility: nil, updates: DaemonUpdateBoard()).status == .pausedIdle)
+        #expect(SidebarBridge.paneLink(f.session.machineID, in: f.services.machines)?.link == "paused")
+        #expect(AppControl.cloudMachineRow(f.session, f.services.machines)["daemon"] == .string("paused"), "machine list says paused, not connected")
+        f.session.machine.status = .running
+        #expect(CloudCreationRows.machine(f.session, compatibility: nil, updates: DaemonUpdateBoard()).status == .connected)
+        #expect(AppControl.cloudMachineRow(f.session, f.services.machines)["daemon"] == .string("connected"))
+    }
+
     @Test func aPausedMachinesCreationRowHasNoSpinner() throws {
         let f = Self.pausedMachine(reason: .idle)
         let creation = CloudMachineCreation(windowID: nil, session: f.session)
@@ -149,117 +192,25 @@ struct CloudIdlePauseTests {
         #expect(WorkspaceHoverCardContent.connectionTone(.paused) == .secondary)
     }
 
-    @Test func theProgressViewOffersOneClickResume() {
+    /// The progress page reads a paused machine as paused (idle), not failed: its Resume is one click.
+    @Test func theProgressPageOffersOneClickResume() async throws {
         let f = Self.pausedMachine(reason: .idle)
         let creation = CloudMachineCreation(windowID: nil, session: f.session)
-        let view = CloudMachineProgressView(creation: creation, actions: .init(retry: { _ in }, dismiss: { _ in }))
-        #expect(view.showsButtons)
-        #expect(view.primaryButtonTitle == CloudStrings.resume)
-        #expect(!view.detailText.contains(CloudStrings.progressFailed("")), "paused must not read as a failed start")
-    }
-
-    // MARK: Attach resumes
-
-    @Test(.timeLimit(.minutes(1)))
-    func attachingToAPausedMachineResumesItThroughResumeMachine() async {
-        let f = Self.pausedMachine(reason: .idle)
-        var resumed: [String] = []
-        f.session.resumer = { [session = f.session] id in
-            resumed.append(id)
-            session.machine.status = .running
+        var retried = 0
+        let provider = CloudProgressPageProvider(source: creation, actions: .init(
+            retry: { retried += 1 }, dismiss: {}, copy: { _ in }, personOnlyMessage: "person only"))
+        let state = provider.state()
+        #expect(state["stage"]?.stringValue == "paused")
+        #expect(state["idle"]?.boolValue == true)
+        #expect(state["failure"] == .null, "paused must not read as a failed start")
+        #expect(state["finished"]?.boolValue == true)
+        // Resume runs only from the person's own click.
+        await #expect(throws: PageError.self) {
+            _ = try await provider.call(CloudProgressPageProvider.retryOp, params: .object([:]), context: PageCallContext(page: "cmux.cloud-progress"))
         }
-        f.session.attach(origin: .user)
-        #expect(f.session.resuming)
-        #expect(f.session.stage == .booting)
-        f.session.attach(origin: .user) // a second attach while it resumes starts no second resume
-        let session = f.session
-        for await busy in ObservationStream({ session.resuming }) where !busy { break }
-        #expect(resumed == [f.session.machineID])
-        #expect(f.session.machine.status == .running)
-        f.session.disconnect()
-    }
-
-    @Test func attachingToALiveMachineResumesNothing() {
-        let f = Self.pausedMachine(reason: nil)
-        f.session.machine.status = .running
-        var resumed = 0
-        f.session.resumer = { _ in resumed += 1 }
-        f.session.attach(origin: .user)
-        #expect(!f.session.resuming)
-        #expect(resumed == 0)
-        f.session.disconnect()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aFailedResumeShowsItsReason() async {
-        let f = Self.pausedMachine(reason: .idle)
-        f.session.resumer = { _ in throw ActionFailure(message: "no capacity") }
-        f.session.attach(origin: .user)
-        let session = f.session
-        for await busy in ObservationStream({ session.resuming }) where !busy { break }
-        #expect(f.session.stage.failure?.contains("no capacity") == true)
-        f.session.disconnect()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func aFailedResumeDoesNotOutliveTheNextPause() async {
-        let f = Self.pausedMachine(reason: .idle)
-        f.session.resumer = { _ in throw ActionFailure(message: "no capacity") }
-        f.session.attach(origin: .user)
-        let session = f.session
-        for await busy in ObservationStream({ session.resuming }) where !busy { break }
-        #expect(f.session.resumeFailure != nil)
-        // The machine is paused again (another pause, a reconcile): the old failure no longer applies.
-        f.session.suspend()
-        #expect(f.session.resumeFailure == nil)
-        #expect(f.session.stage == .paused(idle: true))
-        f.session.disconnect()
-    }
-
-    /// The app reads the machine list on launch and activation only, so a machine the idle
-    /// auto-pause parked while cmux stayed in front still reads running here. An attach reads the
-    /// record again first, finds it paused and resumes it.
-    @Test(.timeLimit(.minutes(1)))
-    func anAttachToAStaleRunningRecordReadsItAgainAndResumes() async {
-        let f = Self.pausedMachine(reason: nil)
-        f.session.machine.status = .running
-        var reads: [Bool] = []
-        var resumed = 0
-        f.session.refresher = { [session = f.session] force in
-            reads.append(force)
-            session.machine.status = .paused
-            session.machine.pauseReason = .idle
-        }
-        f.session.resumer = { _ in
-            resumed += 1
-            throw ActionFailure(message: "no capacity")
-        }
-        let invocation = ActionInvocation(target: ActionTargetRef(kind: .machine, id: f.session.machineID), arguments: [:], origin: .cli)
-        #expect(CloudHandlers.attachable(f.session))
-        await #expect(throws: ActionFailure.self) { try await CloudHandlers.attached(f.session, invocation, within: .seconds(20)) }
-        #expect(reads == [true])
-        #expect(resumed == 1)
-        #expect(f.session.stage.failure?.contains("no capacity") == true)
-        f.session.disconnect()
-    }
-
-    @Test(.timeLimit(.minutes(1)))
-    func anAttachToAPausedMachineWaitsForItsResume() async {
-        let f = Self.pausedMachine(reason: .idle)
-        var reads = 0
-        f.session.refresher = { _ in reads += 1 }
-        f.session.resumer = { _ in throw ActionFailure(message: "quota reached") }
-        let invocation = ActionInvocation(target: ActionTargetRef(kind: .machine, id: f.session.machineID), arguments: [:], origin: .cli)
-        do {
-            try await CloudHandlers.attached(f.session, invocation, within: .seconds(20))
-            Issue.record("a failed resume must fail the attach")
-        } catch let failure as ActionFailure {
-            #expect(failure.message.contains("quota reached"))
-        } catch {
-            Issue.record("unexpected \(error)")
-        }
-        #expect(reads == 0, "a record that already reads paused is not read again")
-        f.session.disconnect()
+        _ = try await provider.call(CloudProgressPageProvider.retryOp, params: .object([:]),
+                                    context: PageCallContext(page: "cmux.cloud-progress", userGesture: true))
+        #expect(retried == 1)
     }
 
     // MARK: One record (Machine Status)
@@ -346,7 +297,7 @@ struct CloudIdlePauseTests {
     /// that machine (the list was read before the machine showed in it). It does not remove or
     /// disconnect the machine: the newer read saw it. A list asked later still removes it.
     @Test(.timeLimit(.minutes(1)))
-    func anOlderListWithoutTheMachineDoesNotRemoveANewerRecord() throws {
+    func anOlderListWithoutTheMachineDoesNotRemoveANewerRecord() async throws {
         let f = Self.pausedMachine(reason: nil)
         let session = f.session, cloud = f.services.cloud
         let olderList = cloud.beginRecordRead(), status = cloud.beginRecordRead(machineID: f.session.machineID)
@@ -358,7 +309,7 @@ struct CloudIdlePauseTests {
         #expect(f.services.machines.session(session.machineID) === session, "the newer read's machine stays")
 
         cloud.reconcile([], read: cloud.beginRecordRead())
-        #expect(f.services.machines.session(session.machineID) == nil, "a newer list removes it")
+        try await Self.waitUntil { f.services.machines.session(session.machineID) == nil } // a newer list removes it once its record is not_found
     }
 
     /// A list must not remove a session while a newer Machine Status read is still outstanding:
@@ -434,19 +385,19 @@ struct CloudIdlePauseTests {
 
     /// A failed or cancelled Machine Status read has no future record to preserve.
     @Test(.timeLimit(.minutes(1)))
-    func aFailedRecordReadDoesNotKeepAnOmittedMachine() throws {
+    func aFailedRecordReadDoesNotKeepAnOmittedMachine() async throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let list = cloud.beginRecordRead()
         let status = cloud.beginRecordRead(machineID: f.session.machineID)
         cloud.finishRecordRead(status)
         cloud.reconcile([], read: list)
-        #expect(f.services.machines.session(f.session.machineID) == nil)
+        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
     }
 
     /// A failed read must release a removal already deferred by an earlier list.
     @Test(.timeLimit(.minutes(1)))
-    func aFailedRecordReadFinishesAnAlreadyDeferredRemoval() throws {
+    func aFailedRecordReadFinishesAnAlreadyDeferredRemoval() async throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let list = cloud.beginRecordRead()
@@ -454,13 +405,13 @@ struct CloudIdlePauseTests {
         cloud.reconcile([], read: list)
         #expect(f.services.machines.session(f.session.machineID) === f.session)
         cloud.finishRecordRead(status)
-        #expect(f.services.machines.session(f.session.machineID) == nil,
-                "failure retries the removal without waiting for another refresh")
+        // Failure retries the removal without waiting for another refresh.
+        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
         #expect(f.session.linkPhase == .idle)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func aStatusReadForAnotherMachineDoesNotDelayRemoval() throws {
+    func aStatusReadForAnotherMachineDoesNotDelayRemoval() async throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let other = MachineIconTests.cloudMachine(f.services, id: "vm-other")
@@ -470,14 +421,14 @@ struct CloudIdlePauseTests {
         let status = cloud.beginRecordRead(machineID: other.machineID)
 
         cloud.reconcile([other.machine], read: list)
-        #expect(f.services.machines.session(f.session.machineID) == nil,
-                "B's pending status must not keep omitted A registered")
+        // B's pending status must not keep omitted A registered.
+        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
         #expect(f.services.machines.session(other.machineID) === other)
         cloud.finishRecordRead(status)
     }
 
     @Test(.timeLimit(.minutes(1)))
-    func removalWaitsUntilEveryNewerReadForThatMachineFinishes() throws {
+    func removalWaitsUntilEveryNewerReadForThatMachineFinishes() async throws {
         let f = Self.pausedMachine(reason: nil)
         let cloud = f.services.cloud
         let list = cloud.beginRecordRead()
@@ -487,7 +438,7 @@ struct CloudIdlePauseTests {
         cloud.finishRecordRead(first)
         #expect(f.services.machines.session(f.session.machineID) === f.session)
         cloud.finishRecordRead(second)
-        #expect(f.services.machines.session(f.session.machineID) == nil)
+        try await Self.waitUntil { f.services.machines.session(f.session.machineID) == nil }
     }
 
     @Test(.timeLimit(.minutes(1)))
