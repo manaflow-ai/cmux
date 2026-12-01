@@ -15,6 +15,7 @@ fn real_error_texts_get_their_class() {
         ("Invalid API key · Please run /login", AuthExpired),
         ("401 Unauthorized", AuthExpired),
         ("OAuth token has expired. Please obtain a new token", AuthExpired),
+        ("Failed to authenticate: OAuth session expired and could not be refreshed", AuthExpired),
         ("Your access token could not be refreshed: refresh token was already used", AuthExpired),
         ("Prompt is too long", ContextFull),
         ("API Error: 400 prompt is too long: 250000 tokens > 200000 maximum", ContextFull),

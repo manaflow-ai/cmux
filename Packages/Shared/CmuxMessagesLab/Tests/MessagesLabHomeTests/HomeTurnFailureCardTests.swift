@@ -173,4 +173,29 @@ import Testing
         let old = try JSONDecoder().decode(HomeTurnFailureRowProvider.Payload.self, from: Data(stored.utf8))
         #expect(old.signedOut == false, "a card stored before the flag still decodes")
     }
+
+    /// Claude Code's expired OAuth session ("Failed to authenticate: OAuth session expired and
+    /// could not be refreshed") must show an expired sign-in card with a Sign in action, never
+    /// the generic "The Chief's reply failed." card without one.
+    @Test func anExpiredOAuthSessionShowsASignInPromptNotAGenericFailure() async throws {
+        let rig = try await HomeChatRig(history: 1)
+        defer { rig.stop() }
+        var signedIn: [String] = []
+        rig.view.onChiefSignIn = { signedIn.append($0) }
+        let key = IdempotencyKey("turn-failure-\(UUID().uuidString)")
+        #expect(await rig.post(
+            "(turn failed on claude: Failed to authenticate: OAuth session expired and could not be refreshed)",
+            key: key
+        ))
+        rig.view.projection.refresh()
+        rig.frame()
+        let (card, ref) = try #require(payload(try shown(key, in: rig)))
+        #expect(card.signedOut)
+        #expect(card.local.signIn)
+        #expect(card.title != "The Chief's reply failed.")
+        #expect(HomeTurnFailureRowProvider.titles(card).first?.0 == .signIn)
+        rig.view.projection.turnFailureAction(ref, .signIn)
+        #expect(signedIn == ["claude"])
+        #expect(HomeTurnFailure.agent("turn failed on claude-sr: Failed to authenticate: OAuth session expired") == "claude")
+    }
 }

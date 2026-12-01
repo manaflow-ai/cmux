@@ -226,3 +226,41 @@ fn a_missing_compactor_agent_the_turns_do_not_use_keeps_the_notice() {
         "a stuck line for it posts its notice"
     );
 }
+
+/// When the Chief's turns run on Claude and Claude's OAuth session expired (or is signed out),
+/// Chief cannot answer either — posting "Chief memory summaries are paused. The Chief still
+/// answers." is false and noisy. A Chief running on Codex still keeps the notice because its
+/// turns still answer while the Claude compactor is paused.
+#[test]
+fn a_signed_out_turn_agent_posts_no_compactor_memory_notice() {
+    let expired = "The memory compactor cannot build summaries (acpmux route: the compactor model: Failed to authenticate: OAuth session expired and could not be refreshed). Replies go on and read the lines it cannot summarize unsummarized (a turn waits at most 10 s on compaction) until it can.";
+
+    let claude_dir = tempfile::tempdir().unwrap();
+    let claude_fault = claude_dir.path().join("state/compactor.json");
+    let mut claude_chief = turns_on("claude", claude_dir.path());
+    claude_chief
+        .brain
+        .step(Input::CompactorStatus(Err(expired.to_owned())));
+    claude_chief.settle_posts();
+    assert!(!claude_fault.exists(), "no misleading memory notice when Chief's own agent is signed out");
+    assert!(sends(&claude_chief).is_empty(), "{:?}", sends(&claude_chief));
+    assert_eq!(
+        stuck_notice(
+            &status(
+                LINE,
+                "setup error: Failed to authenticate: OAuth session expired and could not be refreshed"
+            ),
+            "claude"
+        ),
+        None
+    );
+
+    let codex_dir = tempfile::tempdir().unwrap();
+    let codex_fault = codex_dir.path().join("state/compactor.json");
+    let mut codex_chief = turns_on("codex", codex_dir.path());
+    codex_chief
+        .brain
+        .step(Input::CompactorStatus(Err(expired.to_owned())));
+    codex_chief.settle_posts();
+    assert!(codex_fault.exists(), "a Codex Chief still answers while its Claude compactor is paused");
+}
