@@ -336,7 +336,18 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
         if movingOffset { return false }
         if newBounds.width != collectionView?.bounds.width || newBounds.height != collectionView?.bounds.height { return true }
+        if movedOffKeptOffset(newBounds) { return true }
         return hasUnmeasuredRows(around: newBounds)
+    }
+
+    /// Whether UIKit is moving the offset away from the one a width change
+    /// just kept the row in view at. Within the same frame change UIKit sets
+    /// its own offset (from the rows' old frames) directly, without asking
+    /// `targetContentOffset(forProposedContentOffset:)`; the rotation trace
+    /// showed it land ~1000 pt above the kept row.
+    private func movedOffKeptOffset(_ newBounds: CGRect) -> Bool {
+        guard let keptOffset, newBounds.size == collectionView?.bounds.size else { return false }
+        return abs(newBounds.minY - keptOffset) > 0.25
     }
 
     /// Whether a row in `bounds` or its overscan was not measured yet.
@@ -358,6 +369,12 @@ final class ConversationTranscriptLayout: UICollectionViewLayout {
     /// changed, so it stays on the bottom).
     override func invalidationContext(forBoundsChange newBounds: CGRect) -> UICollectionViewLayoutInvalidationContext {
         let context = super.invalidationContext(forBoundsChange: newBounds)
+        if movedOffKeptOffset(newBounds), let keptOffset {
+            // Back to the kept offset: the rows there were measured by the
+            // width change's pass, so nothing else moves.
+            context.contentOffsetAdjustment = CGPoint(x: 0, y: keptOffset - newBounds.minY)
+            return context
+        }
         guard let collectionView, newBounds.size == collectionView.bounds.size, offsets.staleCount > 0, offsets.count > 0 else { return context }
         let anchor = firstRow(at: newBounds.minY)
         guard anchor < offsets.count else { return context }
