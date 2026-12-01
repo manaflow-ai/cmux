@@ -78,6 +78,8 @@ test("a chat on the store: switch first, the hold, its rows, and its kept window
   const { mockSessions } = await import("./mockFixture");
   const { setNativeHost } = await import("./native");
   const [a, b] = mockSessions.map((session) => session.sessionId);
+  // A page a host already opened a chat on: its open guesses the switch and asks it before any attach.
+  (await import("./rows/chatSource")).resetChatRowsState("on");
   // Daemon requests and host posts, in the order the page made them.
   const asked: { to: string; method: string; params: any }[] = [];
   const sids = new Map<string, string>();
@@ -116,8 +118,14 @@ test("a chat on the store: switch first, the hold, its rows, and its kept window
   );
   const direct = client as any;
   // As the host calls it: the document's receiver, which the client installed before its first open.
+  // Each batch under its own number, as AcpmuxChatRowsHost numbers them: since #47334 a batch under the
+  // number of the one last applied is the host's repeat of it, taken again and not applied.
+  let batch = 0;
   const feed = (changes: string[]) =>
-    (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({ batch: 1, changes });
+    (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({
+      batch: (batch += 1),
+      changes,
+    });
   try {
     await settle(() => asked.some((ask) => ask.method === "_acpmux/attach" && ask.params.sessionId === a));
     // The switch is asked, then the v1 attach is the hold: no page, no log read.
@@ -131,6 +139,7 @@ test("a chat on the store: switch first, the hold, its rows, and its kept window
       eventStream: true,
       kinds: [...HOLD_KINDS],
       visible: expect.any(Boolean),
+      attending: expect.any(Boolean),
     });
 
     // The store's window is the snapshot's rows.
@@ -189,13 +198,13 @@ test("a chat on the store: switch first, the hold, its rows, and its kept window
 /// A daemon with the hold whose chat list never answers, and a host that answers `chat.rows.open`
 /// with `open`: the open's chat comes from its early attach alone (decision 289). With `list`, the
 /// list answers once it settles.
-async function listOut(open: (params: any) => Promise<unknown>, list?: Promise<void>) {
+async function listOut(open: (params: any) => Promise<unknown>, list?: Promise<void>, said?: "on") {
   const { AcpmuxDirectClient } = await import("./direct");
   const { MockAcpmuxSocket, mockHost } = await import("./mock");
   const { mockSessions } = await import("./mockFixture");
   const { setNativeHost } = await import("./native");
   const { resetChatRowsState } = await import("./rows/chatSource");
-  resetChatRowsState();
+  resetChatRowsState(said);
   const a = mockSessions[0]!.sessionId;
   const asked: { to: string; method: string; params: any }[] = [];
   setNativeHost(async (method, params) => {
@@ -238,9 +247,9 @@ test("an early attach the open dropped while its switch was out, for a chat no l
   const askEarly = proto.askEarly;
   let opening: any;
   const caught = (client: unknown) => (opening = client);
-  proto.askEarly = function (this: unknown) {
+  proto.askEarly = function (this: unknown, ...args: unknown[]) {
     caught(this);
-    return askEarly.call(this);
+    return askEarly.apply(this, args);
   };
   let listed = () => {};
   const list = new Promise<void>((resolve) => (listed = resolve));
@@ -248,13 +257,17 @@ test("an early attach the open dropped while its switch was out, for a chat no l
   const gateA = new Promise<void>((resolve) => (answerA = resolve));
   // The first open (the early attach's switch, for the tab's chat) waits on `answerA`.
   let first = true;
-  const run = await listOut(async (params) => {
-    if (first) {
-      first = false;
-      await gateA;
-    }
-    return { sid: params.sid };
-  }, list);
+  const run = await listOut(
+    async (params) => {
+      if (first) {
+        first = false;
+        await gateA;
+      }
+      return { sid: params.sid };
+    },
+    list,
+    "on",
+  );
   try {
     await settle(() => run.hostPosts().some((post) => post.method === "chat.rows.open" && post.params.chat === run.a));
     proto.askEarly = askEarly;
@@ -287,13 +300,16 @@ test("with the list still out, a host without chat.rows: the chat draws from its
   const client = await run.connecting;
   try {
     await settle(() => run.rows().length > 0);
-    // One open asked of the host, refused; then one plain attach, not the hold.
+    // A page no host has opened a chat on guesses no switch (0-RTT, #55175): its plain attach goes out
+    // with initialize, then one open is asked of the host and refused, and the chat attaches plain
+    // again, not the hold. Once per page: the refusal leaves the switch off for every later open.
     expect(run.hostPosts().map((post) => post.method)).toEqual(["chat.rows.open"]);
-    expect(run.attaches()).toHaveLength(1);
-    expect(run.attaches()[0]!.params.hold).toBeUndefined();
+    expect(run.attaches()).toHaveLength(2);
+    expect(run.attaches().map((ask) => ask.params.hold)).toEqual([undefined, undefined]);
     const open = run.asked.findIndex((ask) => ask.method === "chat.rows.open");
-    const attach = run.asked.findIndex((ask) => ask.method === "_acpmux/attach");
-    expect(open).toBeLessThan(attach);
+    const attaches = run.asked.flatMap((ask, at) => (ask.method === "_acpmux/attach" ? [at] : []));
+    expect(attaches[0]).toBeLessThan(open);
+    expect(open).toBeLessThan(attaches[1]!);
     expect(client.selectedSessionId).toBe(run.a);
   } finally {
     client.close?.();
@@ -303,10 +319,14 @@ test("with the list still out, a host without chat.rows: the chat draws from its
 
 test("with the list still out, a host that opens: the hold's reply gives the row and the first window draws", async () => {
   let sid = "";
-  const run = await listOut(async (params) => {
-    sid = String(params.sid);
-    return { sid };
-  });
+  const run = await listOut(
+    async (params) => {
+      sid = String(params.sid);
+      return { sid };
+    },
+    undefined,
+    "on",
+  );
   const client = await run.connecting;
   try {
     await settle(() => run.attaches().length > 0);
@@ -316,6 +336,7 @@ test("with the list still out, a host that opens: the hold's reply gives the row
       eventStream: true,
       kinds: [...HOLD_KINDS],
       visible: expect.any(Boolean),
+      attending: expect.any(Boolean),
     });
     (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({
       batch: 1,
@@ -329,6 +350,64 @@ test("with the list still out, a host that opens: the hold's reply gives the row
   } finally {
     client.close?.();
     resetChatRowsReceiver();
+  }
+});
+
+/// The chat's saved copy as the host serves it to a restarted page (`__snapshot/chat.js`), here only
+/// its word on the switch (chatSnapshot/shared.ts `ChatSnapshot.rows`).
+const SNAPSHOT_GLOBAL = "__cmuxChatSnapshot";
+
+test("a restarted page whose saved copy says the store was on: its first attach is the hold, no v1 page", async () => {
+  scope[SNAPSHOT_GLOBAL] = { rows: "on" };
+  let sid = "";
+  // A fresh page: page memory says nothing of the switch, only the copy does.
+  const run = await listOut(async (params) => {
+    sid = String(params.sid);
+    return { sid };
+  });
+  const client = await run.connecting;
+  try {
+    await settle(() => run.attaches().length > 0);
+    // The switch is asked with the handshake, before any attach, and the one attach is the hold.
+    const open = run.asked.findIndex((ask) => ask.method === "chat.rows.open" && ask.params.chat === run.a);
+    const attach = run.asked.findIndex((ask) => ask.method === "_acpmux/attach" && ask.params.sessionId === run.a);
+    expect(open).toBeGreaterThanOrEqual(0);
+    expect(open).toBeLessThan(attach);
+    expect(run.attaches()[0]!.params.hold).toBe(true);
+    (globalThis as { cmuxChatRows?: { receive(event: unknown): void } }).cmuxChatRows!.receive({
+      batch: 1,
+      changes: recorded("window", sid),
+    });
+    await settle(() => run.rows().length === 11);
+    expect(run.attaches().map((ask) => ask.params.hold)).toEqual([true]);
+    expect(run.hostPosts().filter((post) => post.method === "chat.rows.open")).toHaveLength(1);
+  } finally {
+    client.close?.();
+    resetChatRowsReceiver();
+    delete scope[SNAPSHOT_GLOBAL];
+  }
+});
+
+test("a saved copy that says on, to a daemon without the hold this time: the chat opens on v1", async () => {
+  scope[SNAPSHOT_GLOBAL] = { rows: "on" };
+  // The daemon no longer names the hold (an older one, or a remote host's): the guess misses.
+  scope.cmuxAcpmuxMockCapabilities = [];
+  // The list answers: a missed guess opens the chat again as the handshake says, after the list.
+  const run = await listOut(async (params) => ({ sid: params.sid }), Promise.resolve());
+  const client = await run.connecting;
+  try {
+    await settle(() => run.rows().length > 0);
+    // Whatever went out on the guess, the chat's attach is v1's plain one and its store sub is let go.
+    expect(run.attaches().at(-1)!.params.hold).toBeUndefined();
+    const opened = run.hostPosts().filter((post) => post.method === "chat.rows.open");
+    const closed = run.hostPosts().filter((post) => post.method === "chat.rows.close");
+    expect(closed).toHaveLength(opened.length);
+    expect(client.selectedSessionId).toBe(run.a);
+  } finally {
+    client.close?.();
+    resetChatRowsReceiver();
+    delete scope[SNAPSHOT_GLOBAL];
+    scope.cmuxAcpmuxMockCapabilities = ["attach-hold-v1"];
   }
 });
 
