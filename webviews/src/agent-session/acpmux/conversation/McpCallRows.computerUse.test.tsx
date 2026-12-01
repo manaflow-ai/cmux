@@ -103,3 +103,10 @@ test("non-Computer-Use cmux_exec script does not render the Computer Use tile ic
   );
   expect(container.querySelector(".cv-tool__icon img")).toBeNull();
 });
+
+test("cu.* inside comments or string literals is ignored", async () => {
+  const script = `// cu.click({ window_id: "Chrome" })\nconst note = "cu.screenshot()";\nreturn await cmux.workspace_list();`;
+  const container = await render(<McpCallRow item={mcpItem("ws-2", "mcp__cmux__cmux_exec", { script })} />);
+  expect(container.querySelector(".cv-tool__icon img")).toBeNull();
+  expect(container.textContent).not.toContain("cu click");
+});
