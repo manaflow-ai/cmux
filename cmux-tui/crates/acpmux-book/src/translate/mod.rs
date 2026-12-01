@@ -329,6 +329,17 @@ fn fields_bytes(row: &OwnedRow) -> usize {
 fn json_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
 }
+/// A turn that ended on an error, as the page's `isFailed` reads a turn-end notice.
+fn failed(status: &str) -> bool {
+    matches!(status, "failed" | "error")
+}
+/// Whether a group row's `promptId` (a JSON string) names acpmux's own next attempt of a failed
+/// prompt: `P~resume-n` (acpmux `hub/auto_resume.rs` SUFFIX).
+fn resumed(prompt_id: &str) -> bool {
+    let id = prompt_id.strip_suffix('"').unwrap_or(prompt_id);
+    let digits = id.trim_end_matches(|c: char| c.is_ascii_digit());
+    digits.len() < id.len() && digits.ends_with("~resume-")
+}
 /// At most `cap` bytes of `value`, cut on a character. The actor cuts a card's raw fields with
 /// it too, so a field reads the same at every write.
 pub fn cut(value: &str, cap: usize) -> &str {
@@ -1195,6 +1206,12 @@ impl State {
             self.continued = Some(Continued { prompt, notice: end.clone() });
         }
         self.stopping = false;
+        // acpmux's own next attempt of a failed prompt failed too: the notice says so, and the
+        // page draws it without reading the prompt's id (FIELDS.md `failedAgain`).
+        let prompt_id = self.group.as_ref().and_then(|group| group.fields.get("promptId"));
+        if failed(status) && prompt_id.is_some_and(|id| resumed(id)) {
+            end.fields.insert("failedAgain".into(), "true".into());
+        }
         out.row(&end);
         if !status.is_empty()
             && let Some(group) = &mut self.group

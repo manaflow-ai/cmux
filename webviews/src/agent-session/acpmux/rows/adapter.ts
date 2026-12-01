@@ -183,6 +183,8 @@ function turnSummary(
     ...(body.tokens ? { tokens: body.tokens } : {}),
     status: typeof body.status === "string" ? body.status : "completed",
     ...(body.continued ? { continued: true } : {}),
+    // The daemon's translator decides it (acpmux-book `end_turn`); the page only draws it.
+    ...(body.failedAgain ? { failedAgain: true as const } : {}),
     error: typeof body.error === "string" ? body.error : undefined,
     ...(typeof body.errorCode === "string" && body.errorCode ? { errorCode: body.errorCode } : {}),
     ...(body.checkpoint ? { checkpoint: body.checkpoint } : {}),
