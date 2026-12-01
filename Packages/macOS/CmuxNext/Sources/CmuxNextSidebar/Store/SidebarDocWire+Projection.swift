@@ -92,7 +92,7 @@ extension SidebarDocWire {
     }
 }
 
-extension SidebarDocWire.Projection {
+nonisolated extension SidebarDocWire.Projection {
     /// Leaves out the items `draws` refuses, with a left-out group's members. The mirror's shown document holds every
     /// pending add, but the sidebar draws only a workspace, the Chief (with the groups its pending add puts back) and an
     /// item whose record the pending writes hold (`SidebarDocStore.shownRecords`); another added item (Settings, a
@@ -113,7 +113,7 @@ extension SidebarDocWire.Projection {
     }
 }
 
-extension SidebarDocWire.Group {
+nonisolated extension SidebarDocWire.Group {
     func keeping(_ keeps: (SidebarDocWire.Item) -> Bool) -> Self {
         var group = self
         group.listed.removeAll { !keeps($0.item) }
