@@ -338,6 +338,7 @@ impl Default for ServiceAuthority {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub struct AuthGrant {
     pub device_id: String,
     pub daemon_name: String,
@@ -587,6 +588,10 @@ impl FrameLink for SecureLink {
     async fn close(&self) -> Result<(), LinkError> {
         self.inner.close().await
     }
+
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
+    }
 }
 
 impl SecureLink {
@@ -757,14 +762,14 @@ async fn complete_handshake(
             builder = builder.remote_public_key(&expected).map_err(CryptoError::Noise)?;
             let mut handshake = builder.build_initiator().map_err(CryptoError::Noise)?;
             write_handshake(&*link, &mut handshake, &hello).await?;
-            read_handshake(&*link, &mut handshake).await?;
+            read_first_handshake(&*link, &mut handshake).await?;
             let transport =
                 handshake.into_stateless_transport_mode().map_err(CryptoError::Noise)?;
             return Ok((transport, expected));
         }
         let mut handshake = builder.build_initiator().map_err(CryptoError::Noise)?;
         write_handshake(&*link, &mut handshake, &[]).await?;
-        read_handshake(&*link, &mut handshake).await?;
+        read_first_handshake(&*link, &mut handshake).await?;
 
         let remote_static = handshake_remote_static(&handshake)?;
         if config.expected_daemon.is_some_and(|expected| expected != remote_static) {
@@ -813,60 +818,23 @@ pub(crate) async fn verify_secure_link(
     authenticator: &dyn ServerAuthenticator,
     inbound: InboundAuthEvidence,
 ) -> Result<VerifiedSecureLink, CryptoError> {
-    let prelude_bytes = receive_bytes(&*link).await?;
-    let prelude: ClientPrelude =
-        serde_json::from_slice(&prelude_bytes).map_err(CryptoError::Json)?;
-    if prelude.name != HANDSHAKE_NAME {
-        return Err(CryptoError::BadPrelude("unexpected handshake name".into()));
-    }
-    if prelude.protocol != REMOTE_PROTOCOL_VERSION {
-        return Err(CryptoError::BadPrelude(format!("unsupported protocol {}", prelude.protocol)));
-    }
-    validate_lanes(prelude.lane, &prelude.lanes)?;
-
-    let invitation_secret =
-        match prelude.auth {
-            AuthKind::Invitation => {
-                let id = prelude
-                    .invitation_id
-                    .as_deref()
-                    .ok_or_else(|| CryptoError::BadPrelude("invitation id is required".into()))?;
-                Some(authenticator.invitation_secret(id).await?.ok_or_else(|| {
-                    CryptoError::Unauthorized("unknown or expired invitation".into())
-                })?)
+    // Every failure before this side's first Noise write is answered with a refusal frame naming
+    // it (crypto_refusal.rs), so the client fails with the reason, not a bare closed link.
+    let Opened { prelude, pattern, mut handshake, first_payload } =
+        match open_responder(&*link, identity, authenticator).await {
+            Ok(opened) => opened,
+            Err(PreNoiseFailure { error, refusal }) => {
+                if let Some(refusal) = refusal.or_else(|| refusal::refusal_for(&error)) {
+                    refusal::refuse_handshake(link, &refusal, &error.to_string(), true).await;
+                }
+                return Err(error);
             }
-            AuthKind::Enrolled | AuthKind::Carrier | AuthKind::Grant => None,
         };
-
-    let pattern = match (prelude.pattern, invitation_secret.is_some()) {
-        (None, true) => Pattern::XxPsk3,
-        (None, false) => Pattern::Xx,
-        (Some(Pattern::Ik), false) => Pattern::Ik,
-        (Some(other), _) => {
-            return Err(CryptoError::BadPrelude(format!(
-                "pattern {other:?} is not offered for {:?}",
-                prelude.auth
-            )));
-        }
-    };
-    let params: NoiseParams = pattern.noise_name().parse().map_err(CryptoError::Noise)?;
-    let mut builder = snow::Builder::new(params)
-        .prologue(&prelude_bytes)
-        .map_err(CryptoError::Noise)?
-        .local_private_key(identity.private_key())
-        .map_err(CryptoError::Noise)?;
-    if let Some(secret) = &invitation_secret {
-        builder = builder.psk(3, secret).map_err(CryptoError::Noise)?;
-    }
-    let mut handshake = builder.build_responder().map_err(CryptoError::Noise)?;
+    write_handshake(&*link, &mut handshake, &[]).await?;
+    // IK's `-> e es s ss` carried the hello and `<- e ee se` finished it; XX's hello is message 3.
     let hello_payload = if pattern == Pattern::Ik {
-        // `-> e es s ss` carries the hello; `<- e ee se` finishes it.
-        let hello = read_handshake(&*link, &mut handshake).await?;
-        write_handshake(&*link, &mut handshake, &[]).await?;
-        hello
+        first_payload
     } else {
-        read_handshake(&*link, &mut handshake).await?;
-        write_handshake(&*link, &mut handshake, &[]).await?;
         read_handshake(&*link, &mut handshake).await?
     };
     let remote_static = handshake_remote_static(&handshake)?;
@@ -1054,17 +1022,8 @@ async fn read_handshake(
     handshake: &mut snow::HandshakeState,
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
-    if message.len() > NOISE_MAX_MESSAGE {
-        return Err(CryptoError::PayloadTooLarge(message.len()));
-    }
-    let mut payload = vec![0_u8; NOISE_MAX_MESSAGE];
-    let size = handshake.read_message(&message, &mut payload).map_err(CryptoError::Noise)?;
-    if size > HANDSHAKE_PAYLOAD_MAX {
-        return Err(CryptoError::PayloadTooLarge(size));
-    }
-    payload.truncate(size);
-    Ok(payload)
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
+    read_handshake_message(handshake, &message)
 }
 
 fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32], CryptoError> {
@@ -1072,6 +1031,12 @@ fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32],
         .get_remote_static()
         .and_then(|key| key.try_into().ok())
         .ok_or(CryptoError::MissingRemoteStatic)
+}
+
+/// The link ended mid-handshake: [`CryptoError::UnexpectedEof`], naming who ended it when the
+/// transport says ([`FrameLink::closed_by`]: a relay's close code and reason).
+fn handshake_eof<L: FrameLink + ?Sized>(link: &L) -> CryptoError {
+    CryptoError::UnexpectedEof { closed_by: link.closed_by() }
 }
 
 async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoError> {
@@ -1083,7 +1048,7 @@ async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoEr
 
 async fn receive_bytes(link: &dyn FrameLink) -> Result<Bytes, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
     }
@@ -1099,7 +1064,7 @@ async fn receive_secure_json<T: for<'de> Deserialize<'de>>(
     link: &SecureLink,
 ) -> Result<T, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
     serde_json::from_slice(&encoded).map_err(CryptoError::Json)
 }
 
@@ -1113,7 +1078,11 @@ pub enum CryptoError {
     BadPrelude(String),
     PayloadTooLarge(usize),
     MissingRemoteStatic,
-    UnexpectedEof,
+    /// The link ended before the handshake did; `closed_by` names who ended it when the
+    /// transport says (a relay circuit's close code and reason).
+    UnexpectedEof {
+        closed_by: Option<String>,
+    },
     DaemonKeyMismatch {
         expected: String,
         actual: String,
@@ -1128,6 +1097,11 @@ pub enum CryptoError {
     HandshakeTimeout {
         timeout: Duration,
     },
+    /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
+    VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
+    /// The target refused the handshake before Noise finished and said why
+    /// (crypto_refusal.rs); retryable or not as it marked it.
+    Refused(HandshakeRefusal),
 }
 
 impl fmt::Display for CryptoError {
@@ -1145,7 +1119,12 @@ impl fmt::Display for CryptoError {
             Self::MissingRemoteStatic => {
                 formatter.write_str("Noise handshake omitted remote static key")
             }
-            Self::UnexpectedEof => formatter.write_str("link closed during handshake"),
+            Self::UnexpectedEof { closed_by: None } => {
+                formatter.write_str("link closed during handshake")
+            }
+            Self::UnexpectedEof { closed_by: Some(who) } => {
+                write!(formatter, "link closed during handshake: {who}")
+            }
             Self::DaemonKeyMismatch { expected, actual } => {
                 write!(formatter, "daemon key mismatch: expected {expected}, got {actual}")
             }
@@ -1162,26 +1141,36 @@ impl fmt::Display for CryptoError {
                  connection but never completed the cmux remote handshake",
                 timeout.as_millis()
             ),
+            Self::VersionIncompatible(refusal) => write!(
+                formatter,
+                "{}: {}",
+                refusal.code(),
+                refusal.message("the client", "the daemon")
+            ),
+            Self::Refused(refusal) => {
+                write!(formatter, "the target refused the handshake: {}", refusal.reason)
+            }
         }
     }
 }
 
-/// What a person does next after the host refused this device, from the host's words.
-fn unauthorized_next_step(message: &str) -> Option<&'static str> {
-    if message.contains("revoked") {
-        Some(
-            "the host's owner removed this device; ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
-        )
-    } else if message.contains("expired") || message.contains("already claimed") {
-        Some(
-            "ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
-        )
-    } else {
-        None
-    }
-}
-
 impl std::error::Error for CryptoError {}
+
+#[path = "crypto_open.rs"]
+mod open;
+use open::{Opened, PreNoiseFailure, open_responder, read_first_handshake, read_handshake_message};
+
+#[path = "crypto_refusal.rs"]
+pub(crate) mod refusal;
+pub use refusal::HandshakeRefusal;
+
+#[cfg(test)]
+#[path = "crypto_refusal_tests.rs"]
+mod refusal_tests;
+
+#[path = "crypto_next_step.rs"]
+mod next_step;
+use next_step::unauthorized_next_step;
 
 #[cfg(test)]
 #[path = "crypto_next_step_tests.rs"]

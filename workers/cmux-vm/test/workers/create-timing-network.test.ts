@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ALL_SCOPES, bearer } from "../support/endpoints.ts";
 import { makeHarness, type HarnessOptions } from "../support/harness.ts";
 import { enrollBody, makeInstallKey } from "../support/mesh-signing.ts";
+import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS } from "../../src/limits/create-admission.ts";
+import { createAnswerBy } from "../../src/upstream/live-create.ts";
 
 type Harness = Awaited<ReturnType<typeof makeHarness>>;
 const TEAM = "team_alpha";
@@ -311,6 +313,77 @@ describe("the vm_create and vm_start lines", () => {
     expect(lines[0]).toMatchObject({ ok: true, recovered: false, send: { sendStatus: 202, polls: 3, lastPollStatus: 201 } });
     expect(record(lines[0]!["send"])).not.toHaveProperty("pollFails");
     for (const field of ["failStatus", "failKind", "createCut"]) expect(lines[0], field).not.toHaveProperty(field);
+  });
+
+  /**
+   * Production 2026-11-29 06:25-06:39Z (cmuxterm-hq#40301): 37 of 81 vm_create rows were failedStep createVm, sendStatus
+   * 202, lastPollStatus 202, 7-12 polls, createMs 43-45 s: creates the provider accepted, cut at the 45 s slot budget
+   * and answered 503. Each background poll here moves the clock `ms`.
+   */
+  const pollsTake = (ms: number) => {
+    let skew = 0;
+    const realNow = Date.now.bind(Date);
+    vi.spyOn(Date, "now").mockImplementation(() => realNow() + skew);
+    const fetch = h.upstream.fetch;
+    h.upstream.fetch = async (request: Request) => {
+      if (request.method === "GET" && new URL(request.url).pathname.startsWith("/v5/background-requests/")) skew += ms;
+      return fetch(request);
+    };
+  };
+
+  it("answers a create the provider accepted (202) and answers past the 45 s slot budget, with its own VM, not a cut", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    // 6 s a poll: 9 polls are 54 s, past the 45 s budget. The skewed Date.now does not run the idempotency heartbeat
+    // (Effect's clock), so 90 s of skew would lapse the 90 s IDEMPOTENCY_LEASE_MS here, never live.
+    pollsTake(6_000);
+    h.upstream.faults.slowCreates = 1;
+    h.upstream.faults.slowCreatePolls = 8;
+    try {
+      const lines = await linesOf("vm_create", async () => { expect((await create(key, {})).status).toBe(201); });
+      expect(lines[0]).toMatchObject({ ok: true, recovered: false, send: { sendStatus: 202, polls: 9, lastPollStatus: 201 } });
+      expect(Number(lines[0]!["createMs"])).toBeGreaterThan(PROVIDER_CREATE_BUDGET_MS);
+      for (const field of ["failStatus", "failKind", "createCut"]) expect(lines[0], field).not.toHaveProperty(field);
+      expect(providerCreates()).toHaveLength(1);
+      expect(h.upstream.vms.size).toBe(1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("still cuts an accepted create the provider has not answered by the answer wait, or by the caller's deadline less its margin", async () => {
+    const key = await h.addKey(TEAM, ["vm:write"]);
+    pollsTake(10_000);
+    h.upstream.faults.slowCreates = 2;
+    h.upstream.faults.slowCreatePolls = 100;
+    try {
+      const lines = await linesOf("vm_create", async () => {
+        await create(key, {}, "unanswered");
+        await create(key, {}, "deadline", { "x-cmux-create-deadline": String(Date.now() + 180_000) });
+      });
+      // The VM exists upstream (the fake makes it at once), so each cut create's exact-slug read adopts it.
+      const polls = lines.map((line) => Number(record(line["send"])["polls"]));
+      expect(lines.map((line) => line["createCut"])).toEqual([true, true]);
+      expect(lines.map((line) => record(line["send"])["lastPollStatus"])).toEqual([202, 202]);
+      // 150 s of 10 s polls, and 180 s less the margin (75 s) = 105 s of them: never the slot's 45 s (4 or 5 polls).
+      // The deadline is 180 s so that the margin leaves more than that 45 s floor; at 120 s the two are equal.
+      const deadlinePolls = (180_000 - CREATE_DEADLINE_MARGIN_MS) / 10_000;
+      expect(deadlinePolls).toBeGreaterThan(PROVIDER_CREATE_BUDGET_MS / 10_000 + 2);
+      expect(polls[0]).toBeGreaterThanOrEqual(13);
+      expect(polls[0]).toBeLessThanOrEqual(15);
+      expect(polls[1]).toBeGreaterThanOrEqual(Math.floor(deadlinePolls) - 1);
+      expect(polls[1]).toBeLessThanOrEqual(Math.ceil(deadlinePolls));
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("holds the answer wait inside the caller's deadline, and never below the slot's 45 s", () => {
+    const at = 1_000_000;
+    expect(createAnswerBy(at, undefined)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
+    expect(createAnswerBy(at, at + 300_000)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
+    expect(createAnswerBy(at, at + 120_000)).toBe(at + 120_000 - CREATE_DEADLINE_MARGIN_MS);
+    expect(createAnswerBy(at, at + 10_000)).toBe(at + PROVIDER_CREATE_BUDGET_MS);
+    expect(createAnswerBy(at, Number.NaN)).toBe(at + PROVIDER_CREATE_ANSWER_WAIT_MS);
   });
 
   it("logs nothing for a create refused before it reached the provider", async () => {

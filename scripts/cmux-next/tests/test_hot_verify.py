@@ -14,6 +14,7 @@ import io
 import json
 import re
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -545,9 +546,50 @@ class PlanTest(unittest.TestCase):
         # A commit moves HEAD and the real index: the copy is made again, and a clean tree is HEAD itself.
         app.write_text("export const title = 'one'\n")
         self.fx.git("add", "webviews/src/app.tsx")
-        self.fx.git("commit", "-q", "-m", "one")
+        self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
         self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
         self.assertEqual(self.fx.git("status", "--porcelain", "--untracked-files=no"), "")  # nothing staged
+
+    def test_the_lean_plan_plans_as_the_one_call_per_question_plan(self):
+        # team-dev-build-swap's probe: a repeat `app try` of a clean checkout at the app's commit ran 17 git
+        # processes in its plan. The lean plan must give every field the before arm gives, with fewer spawns.
+        repo = self.fx.repo
+        app = Path(self.tmp.name) / "Fake.app"
+        (app / "Contents").mkdir(parents=True)
+        plist = {"CMUXCommit": self.fx.base[:9]}
+        with open(app / "Contents/Info.plist", "wb") as fh:
+            plistlib.dump(plist, fh)
+        self.fx.git("checkout", "-q", "--detach", self.fx.base)
+        real = subprocess.run
+        # A dirty tree's snapshot is a new commit each time: one date makes the two arms' the same commit.
+        same_date = {"GIT_AUTHOR_DATE": "2026-11-29T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-29T00:00:00Z"}
+
+        def planned(arm: str) -> tuple[dict, int]:
+            spawned = []
+
+            def counted(cmd, *args, **kwargs):
+                spawned.append(cmd)
+                return real(cmd, *args, **kwargs)
+            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": arm, **same_date}), \
+                    unittest.mock.patch.object(subprocess, "run", counted):
+                return hv.plan(repo, f"dir:{repo}", str(app), None), len(spawned)
+        for case in ("clean at the app's commit", "a dirty tree", "a commit on the app's"):
+            if case == "a dirty tree":
+                (repo / "webviews/src/app.tsx").write_text("export const title = 'dirty'\n")
+            elif case == "a commit on the app's":
+                self.fx.git("add", "-A")
+                self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "on the app")
+            (before, spawned_before), (after, spawned_after) = planned("0"), planned("1")
+            self.assertEqual(after, before, case)
+            self.assertLess(spawned_after, spawned_before, case)
+            if case == "clean at the app's commit":
+                self.assertEqual(after["head"], self.fx.base)
+                self.assertEqual(after["layers"], [])
+                self.assertFalse(after["needs_build"])
+                self.assertIn("the app already contains SHA", after["notes"])
+            else:
+                self.assertNotEqual(after["head"], self.fx.base, case)
+                self.assertTrue(after["needs_build"], (case, after))  # the web change planned in full: a web ABI check
 
     def test_the_status_led_add_stages_what_a_bare_add_all_stages(self):
         # team-dev-build-swap's 01:20Z 2026-11-29 row: a repeat try's plan was 2.6 s, add -A's untracked walk,
@@ -958,7 +1000,16 @@ class PlanTest(unittest.TestCase):
     def test_a_second_run_from_another_app_clones_afresh(self):
         self.assert_run_app_case(swift=False, kept=True, kept_from="/Applications/cmux OLD.app")
 
-    def assert_run_app_case(self, swift, kept=False, kept_from=None):
+    def test_a_second_run_into_a_running_copy_of_web_only_keeps_it_running(self):
+        # goal team-dev-build-is-swap: a web-only re-try reloads the running copy's pages, no stop or relaunch.
+        stops = self.assert_run_app_case(swift=False, kept=True, running=True)
+        self.assertEqual(stops, [])
+
+    def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
+        stops = self.assert_run_app_case(swift=False, kept=True, running=False)
+        self.assertEqual(len(stops), 1)
+
+    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -970,6 +1021,7 @@ class PlanTest(unittest.TestCase):
         built = Path(self.tmp.name) / "cmux DEV.app"
         (built / "Contents").mkdir(parents=True)
         calls = []
+        stops = []
 
         tmp = self.tmp.name
         class FakeSide:
@@ -996,12 +1048,16 @@ class PlanTest(unittest.TestCase):
             def app(self):
                 return Path(tmp) / "try-test.app"
 
-            def stop(self):
+            def stop(self, keep_dev_server_of=None):
+                stops.append(keep_dev_server_of)
                 return []
+
+            def running_pid(self):
+                return 123 if running else None
 
         scratch_paths = []
 
-        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True):
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
@@ -1026,6 +1082,8 @@ class PlanTest(unittest.TestCase):
             apply_web.assert_not_called()
         elif kept and not kept_from:
             self.assertTrue(result["copy_reused"])
+            self.assertEqual(result.get("copy_kept_running", False), running)
+            self.assertIn("launch", [c[0] for c in calls])
             self.assertNotIn("make", [c[0] for c in calls])
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
@@ -1041,6 +1099,7 @@ class PlanTest(unittest.TestCase):
             app_build.assert_not_called()
             apply_web.assert_called_once()
             self.assertFalse(scratch_paths[0].exists())
+        return stops
 
     def test_run_needs_an_app(self):
         code, _ = self.cli("run", "--source", f"dir:{self.fx.repo}", "--app", hv.NO_APP, "--repo", str(self.fx.repo),
@@ -1445,6 +1504,44 @@ class KeptWebTest(unittest.TestCase):
                 hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), kept=kept)
 
 
+class KeptDevServerTest(unittest.TestCase):
+    # goal team-dev-build-is-swap, probe run 46229652160 (2026-11-29, first run after a Nightly update): no published
+    # bundles for the head, so both tries applied a dev server; the repeat try started it again (apply 9.3 s).
+    TREE = Path("/tree")
+
+    def test_kept_only_for_the_same_checkout_while_it_answers(self):
+        state = {"dev_server_tree": str(self.TREE), "dev_server_port": 5173}
+        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
+            self.assertEqual(hv.kept_dev_server(state, self.TREE), 5173)
+            self.assertIsNone(hv.kept_dev_server(state, Path("/other")))
+            self.assertIsNone(hv.kept_dev_server(state, None))
+            self.assertIsNone(hv.kept_dev_server({}, self.TREE))
+        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
+            self.assertIsNone(hv.kept_dev_server(state, self.TREE))
+
+    def test_a_run_reuses_the_kept_server_port_and_records_a_new_one(self):
+        remembered, ran = [], []
+        side = unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: remembered.append(kw),
+                                  state=lambda: {"dev_server_tree": str(self.TREE), "dev_server_port": 5173})
+
+        def run(argv, **_kw):
+            ran.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        with unittest.mock.patch.object(hv, "tree_web_key", return_value=None), \
+                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
+                unittest.mock.patch.object(hv, "widen_sparse"), \
+                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True), \
+                unittest.mock.patch.object(hv, "free_port", side_effect=AssertionError("a new port")), \
+                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
+            done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
+        self.assertEqual(done["port"], 5173)
+        self.assertIn("reused", done)
+        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
+        self.assertEqual(len(served), 1)
+        self.assertEqual(served[0][-1], "5173")
+        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173}, remembered)
+
+
 class GoldenCopyTest(unittest.TestCase):
     """`cmux app try .` copied only the installed NIGHTLY: a checkout at the feat-cmux-next tip exited 3 against a
     nightly 354 commits behind it whose app FFI pin the commits since had moved (2026-11-18). `run --pick` takes the
@@ -1579,7 +1676,9 @@ class GoldenCopyTest(unittest.TestCase):
             popen.return_value.pid = 4242
             done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
         self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
-        self.assertEqual(ran, ["web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
+        # The leading git is kept_web's `rev-parse HEAD^{tree}` (on the base since the kept-bundles apply fix): the
+        # tree id the apply records for a repeat try. Not added by the kept dev server change.
+        self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
         self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
@@ -2370,6 +2469,21 @@ class LaunchFailureTest(unittest.TestCase):
         self.assertIn('--stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log"', script)
         self.assertIn("\n  logs)\n", script)
 
+
+
+class FinishLogsErrors(unittest.TestCase):
+    """A failed look prints each receipt error, not only its phases: a fleet step keeps no receipt.json when it fails
+    (cmux#64610's look, 2026-11-29, said only "look plan 4.5, side 30.1 ... (exit 1)")."""
+
+    def test_errors_reach_stderr(self):
+        phases = hv.hot().Phases()
+        with tempfile.TemporaryDirectory() as tmp:
+            receipt = {"errors": ["LookError: side-instance.sh launch said no pid: boom"], "phases": {}}
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
+        self.assertEqual(code, hv.EXIT_FAILED)
+        self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

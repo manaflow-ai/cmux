@@ -85,8 +85,10 @@ await requireBrowserLane("agent-pane-since-jump-tab-row.test.ts", async () => {
         return { protocolVersion: 1, _meta: { acpmux: { origin: "local", extensions: [], operations: [] } } };
       case "_acpmux/watch":
         return { sessions: [session] };
+      // The New line comes from the person's persisted seen cursor the attach answers with
+      // (`readThrough`, hub/seen.rs), not the list's unread turns (#52780).
       case "_acpmux/attach":
-        return { session, lastSeq: events.length, events };
+        return { session, lastSeq: events.length, events, readThrough: session.seenSeq };
       case "_acpmux/events":
         return { events: [], hasMore: false, lastSeq: events.length };
       default:
@@ -241,7 +243,9 @@ await requireBrowserLane("agent-pane-since-jump-tab-row.test.ts", async () => {
     await installPaintedFrames(page);
     await page.goto(url());
     const line = page.locator(".cv-since");
-    await line.waitFor();
+    // The "worked" look's mark row has no box of its own: its line is the absolutely placed menu
+    // over the row's gap (unread.css `.cv-since__menu`), so the line is what shows, not the row.
+    await line.locator(".cv-since__line").waitFor();
     await page.waitForFunction(() => {
       const box = document.querySelector(".cv-since")?.getBoundingClientRect();
       const view = document.querySelector(".acpmux-scroll")?.getBoundingClientRect();
