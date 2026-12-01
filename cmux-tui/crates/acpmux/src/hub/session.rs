@@ -1476,6 +1476,14 @@ impl Hub {
     }
 }
 
+/// A new session's cloud generation: `CMUX_CLOUD_GENERATION`, else 0.
+pub(super) fn cloud_generation_env() -> u64 {
+    std::env::var("CMUX_CLOUD_GENERATION")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0)
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_preview_tests.rs"]
 mod preview_tests;
