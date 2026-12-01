@@ -308,6 +308,12 @@ impl Hub {
         let mut wanted = Vec::new();
         for r in recent(&list, now_ms()).into_iter().filter(|r| r.cwd == folder) {
             let Remembered { harness, preset, cwd, model, .. } = r;
+            // A harness whose model probe failed here (not signed in on this machine) would
+            // only start, take a core and fail "Authentication required".
+            if self.probe_errors.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&harness) {
+                tracing::debug!(%harness, "no personal spare: its model probe failed here");
+                continue;
+            }
             match self
                 .pool_spec_in(
                     Some(harness.clone()),
@@ -480,6 +486,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "spare_tests.rs"]
 mod tests;

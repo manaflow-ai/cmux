@@ -50,6 +50,50 @@ class DaemonHome(unittest.TestCase):
         self.assertEqual(env, {"HOME": "/step/home", "ACPMUX_SOCKET": SOCK, "ACPMUX_HOME": HOME})
 
 
+class DaemonSocketForHome(unittest.TestCase):
+    ROWS = [(10, 1, "/tmp/A.app/Contents/Resources/bin/optchat-chief host"),
+            (11, 10, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run"),
+            (12, 1, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3")]
+    ENVS = {11: "acpmux daemon run HOME=/h ACPMUX_HOME=/chief/acpmux ACPMUX_SOCKET=/chief/acpmux/acpmux.sock",
+            12: DAEMON}
+
+    def test_the_socket_of_the_daemon_in_that_home(self):
+        self.assertEqual(bm.daemon_socket_for_home(HOME, rows=self.ROWS, read_env=self.ENVS.get), SOCK)
+
+    def test_another_daemon_in_the_bundle_is_not_it(self):
+        self.assertEqual(bm.daemon_socket_for_home("/chief/acpmux", rows=self.ROWS, read_env=self.ENVS.get),
+                         "/chief/acpmux/acpmux.sock")
+
+    def test_none_without_a_home_or_a_daemon_in_it(self):
+        self.assertIsNone(bm.daemon_socket_for_home(None, rows=self.ROWS, read_env=self.ENVS.get))
+        self.assertIsNone(bm.daemon_socket_for_home("/elsewhere", rows=self.ROWS, read_env=self.ENVS.get))
+
+
+class BundleDaemonSockets(unittest.TestCase):
+    # Step 842906877aee (graceful-swap-fleet, 2026-11-30): the app's daemon (ppid the app) and an orphan of an earlier
+    # run (ppid 1), both in the bundle; the app ran with a scratch HOME, so ~/.acpmux/builds/<id> held only a stale log.
+    ROWS = [(67431, 1, "/tmp/A.app/Contents/MacOS/cmux"),
+            (67540, 1, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run"),
+            (67447, 67431, "/tmp/A.app/Contents/Resources/bin/acpmux daemon run --ready-fd 3 --listen 127.0.0.1:0"),
+            (70000, 1, "/tmp/Other.app/Contents/Resources/bin/acpmux daemon run")]
+    ENVS = {67540: "acpmux daemon run HOME=/old ACPMUX_HOME=/old/.acpmux ACPMUX_SOCKET=/old/.acpmux/acpmux.sock",
+            67447: DAEMON,
+            70000: "acpmux daemon run HOME=/o ACPMUX_HOME=/o/.acpmux ACPMUX_SOCKET=/o/.acpmux/acpmux.sock"}
+
+    def test_the_apps_daemon_first_then_the_orphan_never_another_bundle(self):
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=self.ENVS.get),
+                         [SOCK, "/old/.acpmux/acpmux.sock"])
+
+    def test_a_daemon_without_the_variable_or_with_the_mcp_socket_names_nothing(self):
+        envs = {67540: "acpmux daemon run HOME=/h", 67447: "x ACPMUX_SOCKET=/h/acpmux.mcp.sock"}
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=envs.get), [])
+
+    def test_unreadable_env_is_skipped(self):
+        def read_env(pid):
+            raise OSError("gone")
+        self.assertEqual(bm.bundle_daemon_sockets("/tmp/A.app", rows=self.ROWS, read_env=read_env), [])
+
+
 class DaemonSocketPaths(unittest.TestCase):
     def test_the_mcp_socket_is_never_the_daemon_socket(self):
         # lsof listed the MCP endpoint first on a fleet Mac (step 3943dfe72a9f): the CLI got daemon_unreachable there.
@@ -58,6 +102,19 @@ class DaemonSocketPaths(unittest.TestCase):
         self.assertEqual(bm.daemon_socket_paths("n/tmp/acpmux-501/2ff48f95b45c8872.sock\n"),
                          ["/tmp/acpmux-501/2ff48f95b45c8872.sock"])
         self.assertEqual(bm.daemon_socket_paths("n/tmp/r/acpmux/acpmux.mcp.sock\n"), [])
+
+    def test_a_staged_bind_name_stands_for_the_socket_beside_it(self):
+        # macOS lsof names the socket by its bind path `<dir>/.b<pid><n>/s`, renamed to acpmux.sock after (steps
+        # 2502a61a, 79903677): the bench saw only that and gave up after 90 s.
+        home = "/tmp/cbw-1/t/h/.acpmux"
+        listed = f"p5563\nn{home}/.b15bb0/s\nn{home}/acpmux.mcp.sock\nn{home}/.b15bb0/s\nn->0x1\n"
+        files = {home: ["acpmux.mcp.sock", "daemon.log", "acpmux.sock"]}
+        self.assertEqual(bm.daemon_socket_paths(listed, listdir=lambda d: files.get(d, [])), [f"{home}/acpmux.sock"])
+        short = "/tmp/acpmux-501"
+        self.assertEqual(bm.daemon_socket_paths(f"n{short}/.b1a0/s\n", listdir=lambda d: ["2ff48f95b45c8872.sock"]),
+                         [f"{short}/2ff48f95b45c8872.sock"])
+        self.assertEqual(bm.daemon_socket_paths(f"n{home}/.b15bb0/s\n", listdir=lambda d: []), [])
+        self.assertEqual(bm.daemon_socket_paths("n/tmp/x/.b15bb0/s\n", listdir=lambda d: ["a.sock"]), [])
 
 
 if __name__ == "__main__":
