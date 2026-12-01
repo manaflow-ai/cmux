@@ -1640,8 +1640,10 @@ function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
   let before = at - 1;
+  // ends: `before` falls by one each pass, stopping at a Worked line or below 0.
   while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
   let after = at + 1;
+  // ends: `after` rises by one each pass, stopping at a Worked line or the body's end.
   while (after < body.length && body[after]!.kind !== WORKED) after += 1;
   const worked =
     before >= 0 && (after >= body.length || at - before <= after - at) ? before : after < body.length ? after : -1;
@@ -1828,7 +1830,7 @@ export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
   // instead of landing after my steer prompt"; carriedSteerOrder.test.ts,
   // transcript-completed-fold.test.ts).
   let from = late;
-  // from walks back to the first row or the preceding change of author
+  // ends: `from` walks back to the first row or the preceding change of author.
   if (answerIndex < late || rows[late]!.steerOverReply) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
   const region = rows.slice(from, end);
   const steers = region.filter(isLateSteer);
@@ -3685,8 +3687,8 @@ function notedLiveShape(
 /// (settled-page bench, chat_switch stream: ~0.8 ms cold). Returns those rows for the caller to
 /// measure ahead (App.tsx `shapeAheadFrom`); none without a prompt.
 export function warmLiveTurn(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[] {
-  // `at` falls by one each pass, stopping at the last prompt or below 0
   let at = rows.length - 1;
+  // ends: `at` falls by one each pass, stopping at the last prompt or below 0.
   while (at >= 0 && rows[at]!.kind !== "user") at -= 1;
   if (at < 0) return [];
   return liveTurn(rows[at]!, rows.slice(at + 1), 0);
@@ -4068,6 +4070,7 @@ function steeredLiveTurn(
   const steer = rows[at]!;
   // A compaction that ended under the message stays over its "Working for" (`compactedSteer`).
   let resumes = at + 1;
+  // ends: `resumes` rises by one each pass, to rows.length at most.
   while (resumes < rows.length && rows[resumes]!.kind === "compaction") resumes += 1;
   const sentAt = sentTime(steer, clockOffset);
   const before = rows.slice(0, at);

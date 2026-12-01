@@ -4216,7 +4216,13 @@ def run_platform_gate(needs: dict) -> subprocess.CompletedProcess:
     body = script.split("python3 - <<'PY'\n", 1)[1].rsplit("\nPY", 1)[0]
     return subprocess.run(
         [sys.executable, "-c", textwrap.dedent(body)],
-        env={**os.environ, "PLATFORM_NEEDS": json.dumps(needs)},
+        # The gate exits 0 early for a pull request into feat-cmux-next. Inside
+        # that pull request's own CI the runner sets both variables, so they are
+        # dropped here: the verdict under test must not depend on where it runs.
+        env={
+            **{k: v for k, v in os.environ.items() if k not in ("GITHUB_EVENT_NAME", "GITHUB_BASE_REF")},
+            "PLATFORM_NEEDS": json.dumps(needs),
+        },
         capture_output=True,
         text=True,
         check=False,

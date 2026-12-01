@@ -34,6 +34,8 @@ struct TabTitleResolver {
     var incognitoTitle: @MainActor (TabModel, Bool?) -> String?? = { _, _ in nil }
     /// The Cloud tab a Mac tab shows in place (``CloudFrontedChats``): the Mac tab reads as that chat.
     var fronted: @MainActor (TabModel) -> TabModel? = { _ in nil }
+    /// Fallback title for a Mac tab fronting a Cloud chat whose machine is not connected yet (never "New Tab").
+    var frontedFallbackTitle: @MainActor (TabModel) -> String? = { _ in nil }
 
     /// The app's live sources. `workspace`: the one workspace every asked tab is in, when the
     /// caller knows it (a pane snapshot: `RestoredNewTabPages.shows` then looks nothing up).
@@ -49,6 +51,7 @@ struct TabTitleResolver {
             return tab.page != nil ? services.pages.storeTabItem(tab) : nil
         }
         fronted = { [weak services] tab in services.flatMap { CloudFrontedChats.shown(by: tab, services: $0) } }
+        frontedFallbackTitle = { [weak services] tab in services.flatMap { CloudFrontedChats.fallbackTitle(for: tab, services: $0) } }
         incognitoTitle = { [weak services] tab, known in
             guard let services, tab.kind == .browser, known ?? services.cache.browserTabs.isIncognitoTab(tab.id) else { return nil }
             return .some(services.cache.incognitoDisplay(tab).title)
@@ -69,7 +72,7 @@ struct TabTitleResolver {
 
     /// Whether `tab` is a New Tab page (an agent tab still on that page).
     func isNewTabPage(_ tab: TabModel) -> Bool {
-        tab.agentSession != nil && fronted(tab) == nil && showsNewTabPage(tab)
+        tab.agentSession != nil && fronted(tab) == nil && frontedFallbackTitle(tab) == nil && showsNewTabPage(tab)
     }
 
     /// The name `tab` shows when its program or page gave none (`fallback`
@@ -97,6 +100,7 @@ struct TabTitleResolver {
     /// `incognito`: the tab's answer when the caller knows (a sidebar row's workspace: no tab list read, F6).
     func title(_ tab: TabModel, incognito: Bool?) -> String {
         if let shown = fronted(tab) { return cloudStarts?.title(of: tab, showing: shown, untitled: AgentPaneModel.tabTitle) ?? title(shown, incognito: false) }
+        if let fallback = frontedFallbackTitle(tab) { return cloudStarts?.title(of: tab) ?? fallback }
         if let page = page(tab) { return page.title }
         if let incognito = incognitoTitle(tab, incognito) { return incognito ?? Strings.untitledBrowser }
         return TabItemMapping.shared.title(tab, fallbackTitle: untitled(tab))
