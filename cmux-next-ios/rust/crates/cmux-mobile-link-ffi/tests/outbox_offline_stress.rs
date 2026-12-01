@@ -11,7 +11,12 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use cmux_mobile_link_ffi::{ChatPromptOutbox, chat_prompt_default_hold_ms};
+use cmux_mobile_link_ffi::ChatPromptOutbox;
+
+/// `chat_prompt_default_hold_ms()` (`cmux_composer_send::chat::DEFAULT_HOLD`, 30 s); not re-exported.
+fn chat_prompt_default_hold_ms() -> u64 {
+    30_000
+}
 
 const RATE_BPS: u64 = 150_000;
 const RTT_MS: u64 = 300;
