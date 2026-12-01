@@ -348,6 +348,22 @@ struct DemoDriver {
             model.reconnect = { [weak model] in model?.demoConnection(.attached) }
             await pause(16)
             await model.reconnect?()
+        case "ws-terminal-saved-copy":
+            // Leo, 2026-11-30 (TestFlight, Kumquat "Connecting…"): "this is still the fucked up version of
+            // the terminal though". The zsh tab draws live (about 4 s), then waits on its Mac as a
+            // relaunched page does: its own last frame kept and the Mac's screen text pushed. The page
+            // shows its own frame (the Mac's theme, font and grid), not the plain text.
+            shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
+            shell.tab = .workspaces
+            await pause(1.0)
+            if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+            await pause(4.0)
+            guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
+            model.captureSnapshot()
+            let text = model.demoScreenText()
+            model.demoConnection(.connecting(mac: "Demo Mac"))
+            model.restoreLastFrame(model.snapshot)
+            model.cardScreenText = text
         case "ws-terminal-outage":
             // Leo, 2026-11-23: the "Keys typed while your Mac was unreachable were not
             // sent." banner "shows up even when you didnt type into the terminal... it
