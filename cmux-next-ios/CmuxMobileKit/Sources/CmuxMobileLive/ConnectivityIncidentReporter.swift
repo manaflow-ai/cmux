@@ -1,8 +1,5 @@
 import CmuxEgress
 import CmuxConnectivityTelemetry
-#if canImport(CmuxMobileLinkFFI)
-import CmuxMobileLinkFFI
-#endif
 import Foundation
 import Network
 import OSLog
@@ -229,10 +226,6 @@ public final class ConnectivityIncidentReporter {
         // The phone's network from the start (the coordinator's monitor reports changes only).
         let monitor = NWPathMonitor()
         monitor.pathUpdateHandler = { [weak self] path in
-            #if canImport(CmuxMobileLinkFFI)
-            // The data counter splits bytes by path cost (cellular or a hotspot).
-            byteMeterSetExpensive(expensive: path.isExpensive)
-            #endif
             let kind = Self.networkKind(path)
             Task { @MainActor in self?.currentNetwork(kind) }
         }

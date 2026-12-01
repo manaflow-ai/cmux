@@ -1,9 +1,6 @@
 #if os(iOS)
 import CmuxConnectivityTelemetry
 import CmuxMobileDesign
-#if canImport(CmuxMobileLinkFFI)
-import CmuxMobileLinkFFI
-#endif
 import CmuxSpinner
 import OSLog
 import SwiftUI
@@ -91,10 +88,6 @@ enum PhoneLogs {
         } catch {
             lines.append(String(localized: "The log could not be read: \(error.localizedDescription)"))
         }
-        #if canImport(CmuxMobileLinkFFI)
-        // The link's bytes per stream since launch, cellular apart (byte_meter.rs).
-        lines += ["", "Data: \(byteMeterSummary())"]
-        #endif
         lines += ["", "Connectivity journal (\(ConnectivityTelemetry.shared.audience.rawValue)):"]
         let journal = ConnectivityJournal.applicationSupport().contents().split(separator: "\n").suffix(limit)
         lines += journal.isEmpty ? ["(empty)"] : journal.map(String.init)
