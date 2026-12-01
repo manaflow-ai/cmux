@@ -129,6 +129,15 @@ pub(super) fn read(global: &super::GlobalArgs) -> Option<Vec<Value>> {
     super::cloud_machines::read_by_deadline(socket).ok()
 }
 
+/// The app's whole `cloud.machines` answer, or why it could not be read; `None` with no
+/// app or an explicit daemon route the app does not own (as [`read`]).
+pub(super) fn read_reply(global: &super::GlobalArgs) -> Option<Result<Value, String>> {
+    if global.app_socket.is_none() && !super::cloud_machines::app_found() {
+        return None;
+    }
+    Some(super::app::socket_path(global).and_then(super::cloud_machines::reply_by_deadline))
+}
+
 /// Whether a `workspace list` result takes the Cloud rows: the session the
 /// app owns (no `--machine`, no `--socket`, and no `--session` but the app's
 /// own: the bundled `cmux --session cmux-app-nightly` is still its app's).
