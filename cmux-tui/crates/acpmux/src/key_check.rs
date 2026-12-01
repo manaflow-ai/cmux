@@ -173,10 +173,6 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
     if !shape_ok(provider, key) {
         return Verdict::BadShape;
     }
-    #[cfg(test)]
-    let overridden = test_base::get();
-    #[cfg(test)]
-    let base = base.or(overridden.as_deref());
     let Some(base) = base.or_else(|| default_base(provider)) else {
         return Verdict::Unreachable("no check for this provider".into());
     };
@@ -206,37 +202,6 @@ pub async fn check(provider: &str, key: &str, base: Option<&str>, timeout: Durat
         // Google and xAI answer a key they do not know with 400.
         400 if matches!(provider, "google" | "xai") => Verdict::BadKey(status),
         _ => Verdict::Unreachable(format!("HTTP {status}")),
-    }
-}
-
-/// Tests: where [`check`] asks when its caller names no base, on this thread, so a handler test
-/// never asks a real provider about a fixture key (a networked host answered 401 and the save
-/// was refused; an offline one saved it).
-#[cfg(test)]
-pub(crate) mod test_base {
-    use std::cell::RefCell;
-
-    thread_local! {
-        static BASE: RefCell<Option<String>> = const { RefCell::new(None) };
-    }
-
-    /// Clears the base when dropped.
-    pub(crate) struct Guard;
-
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            BASE.with(|b| *b.borrow_mut() = None);
-        }
-    }
-
-    /// Points [`super::check`] at BASE on this thread until the guard drops.
-    pub(crate) fn set(base: &str) -> Guard {
-        BASE.with(|b| *b.borrow_mut() = Some(base.to_owned()));
-        Guard
-    }
-
-    pub(super) fn get() -> Option<String> {
-        BASE.with(|b| b.borrow().clone())
     }
 }
 

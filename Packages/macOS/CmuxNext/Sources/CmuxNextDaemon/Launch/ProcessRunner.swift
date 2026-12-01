@@ -37,9 +37,7 @@ public struct ProcessRunner {
         // Each stderr line as the child writes it (a CLI's progress lines), on a queue of its own;
         // the last one once the child exits. Nil reads stderr only after exit, as before.
         stderrLine: (@Sendable (String) -> Void)? = nil,
-        // Each stdout write while `progressIdle` watches it (a restore progress event), on the watch's queue.
-        // Stderr writes still hold the idle bound but are not reported here: a refused replace's JSON
-        // error on stderr read as the new owner's restore (ReplaceHealthTests, after #55157).
+        // Each stdout or stderr write while `progressIdle` watches them (a progress event), on the watch's queue.
         progressed: (@Sendable () -> Void)? = nil,
         // Each stdout line the same way (`server ensure --restore-progress`'s progress lines). The
         // reply is still in the result's `stdout`; the progress count above is unchanged.
@@ -228,16 +226,14 @@ final class StdoutProgress: Sendable {
     private let queue = DispatchQueue(label: "com.cmuxterm.next.process-progress")
 
     init(watching fds: [Int32], onWrite: (@Sendable () -> Void)? = nil) {
-        for (index, fd) in fds.enumerated() {
-            // `onWrite` hears the first descriptor (stdout) only; every one counts toward the idle bound.
-            let reports = index == 0 ? onWrite : nil
+        for fd in fds {
             let watched = fcntl(fd, F_DUPFD_CLOEXEC, 0)
             guard watched >= 0 else { continue }
             let watch = DispatchSource.makeFileSystemObjectSource(fileDescriptor: watched, eventMask: [.write, .extend],
                                                                   queue: queue)
             watch.setEventHandler { [weak self] in
                 self?.writes.withLock { $0 += 1 }
-                reports?()
+                onWrite?()
             }
             watch.setCancelHandler { close(watched) }
             watch.activate()

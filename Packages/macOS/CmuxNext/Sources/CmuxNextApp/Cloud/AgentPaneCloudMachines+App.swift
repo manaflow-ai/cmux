@@ -8,7 +8,7 @@ extension AgentPaneCloudMachines {
     func wire(_ services: AppServices) {
         let inventory: @MainActor (Duration, Bool) async -> Inventory = { [weak self, weak services] age, fresh in
             guard let services, services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
-            services.cloud.auth.activeTeam.refreshIfOld(age: AgentPaneCloudMachines.teamsAge)
+            self?.readTeamsIfOld { [weak services] in await services?.cloud.auth.activeTeam.refresh() }
             // A cold start shows the list last answered, marked last seen, with the read behind it (a fresh read waits for it; never the recovery list).
             if age != .zero, !services.cloud.hasLoadedCurrentMachines, let kept = await services.cloud.lastSeen.inventory(for: services.cloud.account, team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth), fresh: fresh, refresh: { [weak services] in await services?.cloud.refresh() ?? false }) { return self?.planReads.carrying(kept, account: services.cloud.account) ?? kept }
             // Complete only when this read's own refresh landed (the recovery list), or the store holds a server answer

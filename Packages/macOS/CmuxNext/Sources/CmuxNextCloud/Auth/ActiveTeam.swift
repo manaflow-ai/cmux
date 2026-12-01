@@ -145,18 +145,4 @@ public final class ActiveTeam {
         guard source.isAuthenticated else { return }
         await source.refreshTeams()
     }
-
-    /// When the last ``refreshIfOld(age:now:)`` read started; any caller's read counts for all.
-    @ObservationIgnored private var refreshedAt: ContinuousClock.Instant?
-
-    /// Starts ``refresh()`` unless signed out or a read started within `age` (a clock that went back never
-    /// holds one off): the one throttle for the pickers' read and coming back to the app. The read, or nil.
-    @discardableResult
-    public func refreshIfOld(age: Duration, now: ContinuousClock.Instant = .now) -> Task<Void, Never>? {
-        guard source.isAuthenticated else { return nil }
-        if let at = refreshedAt, now >= at, at.duration(to: now) < age { return nil }
-        refreshedAt = now
-        // task-owner: one bounded team-list read (AuthCoordinator's network timeout), at most one per `age`.
-        return Task { await refresh() }
-    }
 }

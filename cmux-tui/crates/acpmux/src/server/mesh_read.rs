@@ -916,6 +916,6 @@ fn through_hub_only(host: &str, why: &str) -> String {
 #[path = "mesh_read_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mesh_read_reach_tests.rs"]
 mod reach_tests;
