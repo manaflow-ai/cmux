@@ -5,7 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxActivity } from "../model";
 import { COMPUTER_USE_TILE } from "../toolMentions";
-import { McpCallRow } from "./McpCallRows";
+import { toolLabel } from "../toolPaths";
+import { McpCallRow, McpCallRows } from "./McpCallRows";
 import { resetTranscriptDisclosure } from "./transcriptDisclosureModel";
 import { settleReact } from "../../../../test/support/domTeardown";
 
@@ -66,16 +67,16 @@ const mcpItem = (id: string, title: string, input: Record<string, unknown>, outp
   },
 });
 
-test("cmux_exec calling cu.click renders the Computer Use tile icon and step name", async () => {
-  const container = await render(
-    <McpCallRow item={mcpItem("cu-1", "mcp__cmux__cmux_exec", { script: 'await cu.click({ window_id: "Chrome" });' })} />,
-  );
+test("cmux_exec calling cu.click renders the Computer Use tile icon and label", async () => {
+  const item = mcpItem("cu-1", "mcp__cmux__cmux_exec", { script: 'await cu.click({ window_id: "Chrome" });' });
+  const container = await render(<McpCallRow item={item} />);
   const img = container.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
   expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);
-  expect(container.textContent).toContain("cu click");
+  expect(container.textContent).toBe("Using Computer Use: click Chrome");
+  expect(toolLabel(item.tool!, item.text, (cmd) => cmd)).toBe("Using Computer Use: click Chrome");
 });
 
-test("cmux_exec with finished cu_get_ui_tree call_log renders the Computer Use tile icon", async () => {
+test("cmux_exec with finished cu_get_ui_tree call_log renders Used Computer Use label", async () => {
   const output = JSON.stringify({
     calls: 1,
     call_log: [{ name: "cu_get_ui_tree", ok: true }],
@@ -87,26 +88,67 @@ test("cmux_exec with finished cu_get_ui_tree call_log renders the Computer Use t
   );
   const img = container.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
   expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);
+  expect(container.textContent).toBe("Used Computer Use: get UI tree");
 });
 
-test("direct cmux-computer-use MCP tool call renders the Computer Use tile icon", async () => {
+test("multi-step Computer Use script highlights acting step and counts other steps", async () => {
+  const output = JSON.stringify({
+    calls: 3,
+    call_log: [
+      { name: "cu_get_ui_tree", ok: true },
+      { name: "cu_click", ok: true },
+      { name: "cu_type_text", ok: true },
+    ],
+    logs: [],
+    result: { ok: true },
+  });
   const container = await render(
+    <McpCallRow
+      item={mcpItem(
+        "cu-multi",
+        "mcp__cmux__cmux_exec",
+        { script: 'await cu.get_ui_tree({ window_id: "Notes" }); await cu.click({}); await cu.type_text({});' },
+        output,
+      )}
+    />,
+  );
+  expect(container.textContent).toBe("Used Computer Use: click Notes and 2 more steps");
+});
+
+test("direct cmux-computer-use MCP tool calls render Using/Used Computer Use labels and omit numeric window_id", async () => {
+  const running = await render(
     <McpCallRow item={mcpItem("cu-3", "mcp__cmux-computer-use__screenshot", { window_id: "Chrome" })} />,
   );
-  const img = container.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
+  const img = running.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
   expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);
+  expect(running.textContent).toBe("Using Computer Use: screenshot Chrome");
+
+  const finishedNumeric = await render(
+    <McpCallRow item={mcpItem("cu-4", "mcp__cmux-computer-use__get_ui_tree", { window_id: "12345" }, '{"ok":true}')} />,
+  );
+  expect(finishedNumeric.textContent).toBe("Used Computer Use: get UI tree");
 });
 
-test("non-Computer-Use cmux_exec script does not render the Computer Use tile icon", async () => {
+test("direct cmux cu_* tools and grouped Computer Use calls render Computer Use labels", async () => {
+  const c1 = mcpItem("cu-5", "mcp__cmux__cu_click", { window_id: "Calculator" }, '{"ok":true}');
+  const c2 = mcpItem("cu-6", "mcp__cmux__cu_click", { window_id: "Calculator" }, '{"ok":true}');
+  const container = await render(<McpCallRows items={[c1, c2]} disclosureKey="cu-group" />);
+  const img = container.querySelector(".cv-tool__icon img") as HTMLImageElement | null;
+  expect(img?.getAttribute("src")).toBe(COMPUTER_USE_TILE);
+  expect(container.textContent).toBe("Used Computer Use: click Calculator ×2");
+});
+
+test("non-Computer-Use cmux_exec script does not render the Computer Use tile icon or label", async () => {
   const container = await render(
     <McpCallRow item={mcpItem("ws-1", "mcp__cmux__cmux_exec", { script: "return await cmux.workspace_list();" })} />,
   );
   expect(container.querySelector(".cv-tool__icon img")).toBeNull();
+  expect(container.textContent).not.toContain("Computer Use");
 });
 
 test("cu.* inside comments or string literals is ignored", async () => {
   const script = `// cu.click({ window_id: "Chrome" })\nconst note = "cu.screenshot()";\nreturn await cmux.workspace_list();`;
   const container = await render(<McpCallRow item={mcpItem("ws-2", "mcp__cmux__cmux_exec", { script })} />);
   expect(container.querySelector(".cv-tool__icon img")).toBeNull();
-  expect(container.textContent).not.toContain("cu click");
+  expect(container.textContent).not.toContain("Computer Use");
 });
