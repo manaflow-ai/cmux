@@ -92,6 +92,11 @@ async function main(): Promise<number> {
   const prefix = argValue("--acpmux") ? [] : ["acp"];
   const out = path.resolve(argValue("--out") ?? "autocloud-sync-out");
   const resultFile = path.resolve(argValue("--result") ?? path.join(out, "result.json"));
+  // A runner may start jobs with umask 000 (assumed of the runners the probe moved to on 2026-12-01,
+  // where only the built-in harness loads): every file here would then be group- and world-writable,
+  // and the daemon refuses such a harness profile ("unknown harness"; it runs a program with the
+  // user's rights).
+  process.umask(0o022);
   mkdirSync(out, { recursive: true });
 
   const results: StepResult[] = [];
@@ -259,6 +264,7 @@ async function main(): Promise<number> {
       writeFileSync(script, agentScript);
       chmodSync(script, 0o755);
       writeFileSync(path.join(harnesses, `${HARNESS}.toml`), `schema = 1\nid = "${HARNESS}"\nprotocol = "acp"\ncommand = ${JSON.stringify(bin)}\nargs = ${JSON.stringify([...prefix, "cli-agent", "--", script])}\n`);
+      chmodSync(path.join(harnesses, `${HARNESS}.toml`), 0o600);
       const state = path.join(out, "install-state.json");
       writeFileSync(state, JSON.stringify(installState), { mode: 0o600 });
       const stub = path.join(home, "bin", "cmux");
