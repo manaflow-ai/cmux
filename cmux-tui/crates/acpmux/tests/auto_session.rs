@@ -407,8 +407,7 @@ async fn an_auto_chat_renews_and_keeps_a_whole_copy_in_the_cloud() {
 }
 
 /// A move asked elsewhere (the phone, the web) reaches the laptop that holds the chat at once,
-/// not at its next renewal: the AutoCloud probe measured 2–14 s from the move to the machine,
-/// most of it the wait for that renewal.
+/// not at its next renewal, up to `RENEW_MS` later.
 #[tokio::test]
 async fn a_move_asked_elsewhere_is_given_without_waiting_for_a_renewal() {
     let _hermetic = &HERMETIC;

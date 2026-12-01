@@ -3,11 +3,11 @@
 //! reliable sync SO MAKE IT RELIABLE AND FAST").
 //!
 //! A move asked here starts the give from the store's answer (`moves.rs`). A move asked
-//! elsewhere reached this laptop only in its next renewal's answer, up to [`RENEW_MS`] later:
-//! the AutoCloud probe measured the chat reaching the machine 2–14 s after the move, about 5 s
-//! on a typical run. So while the laptop holds a chat it waits on the store's version of it, and
-//! a wish it has not told the loop yet is told at once, as `moves.rs` tells one. The renewal still
-//! tells it too; the holder takes a wish told twice with one time as one ask (`give::told`).
+//! elsewhere reached this laptop only in its next renewal's answer, up to [`RENEW_MS`] later, so
+//! the chat reached the machine half a renewal late on average. So while the laptop holds a chat
+//! it waits on the store's version of it, and a wish it has not told the loop yet is told at
+//! once, as `moves.rs` tells one. The renewal still tells it too; the holder takes a wish told
+//! twice with one time as one ask (`give::told`).
 //!
 //! Only a laptop watches: a Cloud machine's transport has no `wait` (it reads only what it
 //! holds, through its assignment), and its renewal is what a laptop's move answer reaches.
