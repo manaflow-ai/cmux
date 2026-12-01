@@ -143,6 +143,9 @@ extension CEFTab {
     private func traceGrant(_ outcome: String) {
         let key = keyWindows.keyWindow()
         host.lifecycleTrace.record(id, "trace grant-outcome \(outcome) browser=\(browserID ?? -1) key=\((key.map { $0 === container.window ? "owner" : $0 === pageWindow ? "page" : $0.parent === container.window ? "child" : "other" } ?? "none"))")
+        // Diag (side ref, never merged): why no page window was found, and when one comes in afterwards.
+        if outcome.hasPrefix("granted") { diagMissedPageWindow = pageWindow == nil }
+        if pageWindow == nil, outcome.hasPrefix("granted") { host.lifecycleTrace.record(id, "trace pw-miss \(pageWindowMissDiag())") }
         guard let window = pageWindow?.parent ?? container.window else { return }
         WindowOverlayHost.existingHost(for: window)?.clickTrace.pageGrant(tab: "\(id)", outcome: outcome)
     }
@@ -204,4 +207,32 @@ extension CEFRuntime {
 fileprivate extension NSWindow {
     /// Ordered in and not fully covered: a window that can hold the keys.
     var showsOnScreen: Bool { isVisible && occlusionState.contains(.visible) }
+}
+
+extension CEFTab {
+    /// Diag (side ref, never merged): the state a grant read when it found no page window over this page's view.
+    func pageWindowMissDiag() -> String {
+        guard let owner = container.window else { return "no-owner" }
+        let target = owner.convertToScreen(host.hostView.convert(host.hostView.bounds, to: nil))
+        let kids = (owner.childWindows ?? []).map { window -> String in
+            let f = window.frame
+            let name = String(NSStringFromClass(type(of: window)).suffix(16))
+            return "\(name)[pg=\(WindowOverlayHost.isPageWindow(window) ? 1 : 0) vis=\(window.isVisible ? 1 : 0) d=\(Int(f.minX - target.minX)),\(Int(f.minY - target.minY)),\(Int(f.width - target.width)),\(Int(f.height - target.height))]"
+        }
+        let hosting = host.hostView.layerHosting
+        return "shown=\(host.visibleTab === self ? 1 : 0) inC=\(host.hostView.superview === container ? 1 : 0) hidden=\(host.hostView.isHidden ? 1 : 0) det=\(hosting.isDetached ? 1 : 0) park=\(hosting.isParkedAway ? 1 : 0) hold=\(hosting.holdsFirstFrame() ? 1 : 0) rect=\(Int(target.width))x\(Int(target.height)) kids=\(kids.count) \(kids.joined(separator: " "))"
+    }
+}
+
+extension CEFRuntime {
+    /// Diag (side ref, never merged): a page window of a cmux window changed (occlusion or key): each page of that window
+    /// whose last grant found no page window says whether its window is there now (once, when it is).
+    func diagPageWindowEvent(_ window: NSWindow, _ event: String) {
+        guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
+        for tab in tabsByBrowser.values where tab.diagMissedPageWindow && tab.container.window === parent {
+            let found = tab.pageWindow != nil
+            tab.host.lifecycleTrace.record(tab.id, "trace pw-event \(event) found=\(found ? 1 : 0) pending=\(tab.pendingFocus ? 1 : 0) \(found ? "" : tab.pageWindowMissDiag())")
+            if found { tab.diagMissedPageWindow = false }
+        }
+    }
 }

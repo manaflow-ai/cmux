@@ -141,6 +141,8 @@ public final class CEFTab: BrowserTab, BrowserOcclusionHosting, BrowserExtension
     @ObservationIgnored var loadSinceCreation: URL?
     /// Focus cmux asked for while the page could not take it (no browser yet, or not shown):
     /// granted once the page shows (``grantPendingFocusIfShown()``).
+    /// Diag (side ref, never merged): this page's last grant found no page window over its view.
+    @ObservationIgnored var diagMissedPageWindow = false
     @ObservationIgnored var pendingFocus = false {
         didSet {
             guard pendingFocus != oldValue else { return }
