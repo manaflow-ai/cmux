@@ -13,12 +13,19 @@ extension DaemonService {
     /// `MachineRegistry.compatibility(of:)` to also drop the ones personal
     /// state moved to the local daemon.
     public var compatibility: DaemonCompatibility? {
-        compatibility(notNeeded: isLocal ? [] : Set(DaemonCapability.homeOnly))
+        compatibility(notNeeded: isLocal ? [] : Self.homeOnlyCapabilities)
     }
+
+    /// `DaemonCapability.homeOnly` as a set, built once.
+    static let homeOnlyCapabilities = Set(DaemonCapability.homeOnly)
 
     public func compatibility(notNeeded: Set<String>) -> DaemonCompatibility? {
         if case .unavailable(let error) = startup, let refused = DaemonCompatibility(refusal: error) { return refused }
-        return identity.map { DaemonCompatibility(identity: $0, notNeeded: notNeeded) }
+        guard let identity else { return nil }
+        if let memo = compatibilityMemo, memo.notNeeded == notNeeded, memo.identity == identity { return memo.value }
+        let value = DaemonCompatibility(identity: identity, notNeeded: notNeeded)
+        compatibilityMemo = (identity, notNeeded, value)
+        return value
     }
 
     /// The one capability gate's reason for an action that needs

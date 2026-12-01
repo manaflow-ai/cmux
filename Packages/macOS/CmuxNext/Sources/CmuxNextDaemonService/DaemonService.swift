@@ -60,18 +60,18 @@ public final class DaemonService {
     /// carries only the person's own actions proves itself with it (`AgentPaneGitLink.userMutate`).
     public private(set) var clientHello: ClientHelloIdentity?
     public private(set) var windowState: WindowStateStore?
-    /// The colors this app paints the daemon's terminals with, sent at every
-    /// connect and on every change so the daemon answers OSC 10/11/12 queries
-    /// with them (DaemonService+TerminalColors). Nil until the app knows them.
+    /// The colors this app paints the daemon's terminals with, sent at every connect and on every change so
+    /// the daemon answers OSC 10/11/12 queries with them (DaemonService+TerminalColors). Nil until known.
     public var terminalDefaultColors: TerminalDefaultColors? {
         didSet { if terminalDefaultColors != oldValue { pushTerminalDefaultColors() } }
     }
     /// The running push of `terminalDefaultColors`, and whether a newer value waits for it.
     @ObservationIgnored var terminalColorsPush: Task<Void, Never>?
     @ObservationIgnored var terminalColorsPending = false
-    /// The current (or last) daemon's identity. The store owns it and
-    /// replaces it on every handshake, so capabilities follow a daemon that
-    /// restarted or was handed off to a newer build after the first connect.
+    /// The last `compatibility(notNeeded:)` answer and its inputs: the sidebar asks per machine per pass (hang e12cbaa3ce).
+    @ObservationIgnored var compatibilityMemo: (identity: DaemonIdentity, notNeeded: Set<String>, value: DaemonCompatibility)?
+    /// The current (or last) daemon's identity. The store owns it and replaces it on every handshake, so
+    /// capabilities follow a daemon that restarted or was handed off to a newer build after the first connect.
     public var identity: DaemonIdentity? { store.identity }
     /// The generation of the local daemon the launch check is replacing with the bundled build (an
     /// older build's, after an update): the app attaches to it while the bundled build premigrates,

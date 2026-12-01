@@ -62,6 +62,12 @@ extension DaemonCapability {
     /// Written to the local daemon's personal rows instead of each machine's
     /// daemon once the local daemon serves `profiles-v1`.
     public static let personalOnHome: [String] = names([.workspaceGroups, .savedTabGroups])
+    /// What a remote daemon never needs (`MachineRegistry.compatibility(of:)`): the home-only capabilities and
+    /// `terminal-reaper-active-v1`, plus `personalOnHome` once the local daemon keeps personal state. Built once:
+    /// the sidebar asks per machine on every pass (field hang e12cbaa3ce).
+    public static func remoteNotNeeded(personalOnHome: Bool) -> Set<String> { personalOnHome ? remoteNotNeededPersonal : remoteNotNeededBase }
+    private static let remoteNotNeededBase = Set(homeOnly).union([terminalReaperActive.rawValue])
+    private static let remoteNotNeededPersonal = remoteNotNeededBase.union(personalOnHome)
 
     /// Whether the bundled daemon (this tree's cmux-tui) serves `capability`:
     /// a daemon without it is an older build, and restarting cmux updates it.
