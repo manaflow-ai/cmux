@@ -81,6 +81,6 @@ pub fn read_fresh() -> Option<u64> {
     fresh(&std::fs::read(path()).ok()?, crate::store::now_ms())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "turns_file_tests.rs"]
 mod tests;

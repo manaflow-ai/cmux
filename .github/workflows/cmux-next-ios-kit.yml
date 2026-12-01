@@ -874,21 +874,10 @@ jobs:
           # A red macOS test step skips the simulator test step above, and with it the
           # simulator choice: the bench then picks its own, so its numbers never go missing.
           if [[ -z "$UDID" ]]; then
-            UDID="$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          found = sorted(
-              (runtime, device["udid"])
-              for runtime, items in devices.items()
-              if ".SimRuntime.iOS-26" in runtime
-              for device in items
-              if device["name"].startswith("iPhone")
-          )
-          print(found[-1][1] if found else "")
-          ')"
+            UDID="$(python3 -I ../../scripts/ci/ios_sim_udid.py)"
           fi
           if [[ -z "$UDID" ]]; then
-            echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
+            echo "::error::no available iPhone simulator on this runner" >&2
             exit 1
           fi
           # The build/test split (scripts/ci/ios-kit-sim-mac-test.sh): with the pool build's products in this

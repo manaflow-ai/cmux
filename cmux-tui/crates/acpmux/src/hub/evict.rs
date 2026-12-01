@@ -725,6 +725,6 @@ pub(super) fn with_usage_field(text: &str, stats: Option<&str>) -> Option<String
     Some(out)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "evict_tests.rs"]
 mod tests;

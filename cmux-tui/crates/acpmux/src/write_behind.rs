@@ -104,6 +104,6 @@ fn drain<T>(shared: &Shared<T>) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "write_behind_tests.rs"]
 mod tests;
