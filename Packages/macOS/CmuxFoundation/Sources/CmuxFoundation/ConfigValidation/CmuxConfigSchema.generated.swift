@@ -1899,7 +1899,7 @@ enum CmuxEmbeddedConfigSchema {
         "showRailWithSolidFill": {
           "type": "boolean",
           "default": false,
-          "description": "Also draw the leftRail workspace-color rail on solidFill rows, including the selected row, so the selected workspace still shows its color. Ignored with leftRail, which always draws the rail."
+          "description": "Also draw the leftRail workspace-color rail on solidFill rows that have a workspace color, including the selected row, so the selected workspace still shows its color. Ignored with leftRail, which already draws the rail on those rows."
         },
         "notificationBadgeColor": {
           "$ref": "#/$defs/colorHexOrNull",

@@ -220,9 +220,10 @@ has ready-to-copy ones.
   lets the sidebar show through; `1` shows the full color. Multi-selected rows
   use half of this value.
 - `workspaceColors.showRailWithSolidFill`: `true` also draws the `leftRail`
-  color rail on `solidFill` rows, including the selected one, which `solidFill`
-  otherwise paints with the selection color. Off by default; `leftRail` always
-  draws the rail.
+  color rail on `solidFill` rows that have a workspace color, including the
+  selected one, which `solidFill` otherwise paints with the selection color.
+  Off by default; ignored with `leftRail`, which already draws the rail on
+  those rows.
 - `workspaceColors.colors` is the named palette shown in the workspace color
   picker. It replaces the built-in palette, so copy the default entries from the
   schema that you want to keep.

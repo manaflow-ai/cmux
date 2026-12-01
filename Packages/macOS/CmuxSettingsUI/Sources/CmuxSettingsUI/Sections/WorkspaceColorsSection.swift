@@ -187,7 +187,7 @@ public struct WorkspaceColorsSection: View {
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .controlSize(.small)
-                    // Left Rail always draws the rail.
+                    // Left Rail already draws the rail on colored rows.
                     .disabled(indicator.current == .leftRail)
             }
             SettingsCardDivider()
