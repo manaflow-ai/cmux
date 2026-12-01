@@ -46,5 +46,15 @@ extension ChatController {
         item.setDraggingFrame(frame, contents: image)
         let session = host.beginDraggingSession(with: [item], event: event, source: drag)
         session.animatesToStartingPositionsOnCancelOrFail = true
+        guard let file = request.file else { return }
+        // task-owner: the drag image's off-main decode; it ends with the decode, and a drag that ended meanwhile ignores it
+        Task { @MainActor [weak host] in
+            guard let picture = await HomeAttachmentDrag.picture(file: file, size: request.frame.size), let host else { return }
+            session.enumerateDraggingItems(options: [], for: host, classes: [NSPasteboardItem.self], searchOptions: [:]) { item, _, _ in
+                let at = item.draggingFrame
+                item.setDraggingFrame(CGRect(x: at.midX - picture.size.width / 2, y: at.midY - picture.size.height / 2,
+                                             width: picture.size.width, height: picture.size.height), contents: picture)
+            }
+        }
     }
 }
