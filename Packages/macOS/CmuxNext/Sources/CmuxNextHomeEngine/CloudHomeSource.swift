@@ -1,5 +1,6 @@
 public import CmuxHomeCore
 public import CmuxNextDaemon
+import CmuxNextHomeModel
 import CmuxNextWakeups
 public import Foundation
 import CmuxNextCompat
