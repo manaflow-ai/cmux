@@ -630,6 +630,28 @@ async fn a_resolve_before_the_first_book_read_waits_for_it() {
     assert!(began.elapsed() < std::time::Duration::from_secs(1), "no wait once read");
 }
 
+/// A daemon whose relay runs but has not read the list yet (its first read slow, or a read in
+/// flight after a restart) asks for a heartbeat and waits for the read, however long ago it
+/// started, rather than refusing: a drain 2026-11-30 10:52Z had 33 moves after a restart
+/// refused "has not read the team hub's machine list".
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_resolve_with_a_relay_asks_for_a_heartbeat_and_waits_for_the_read() {
+    let hub = hub();
+    let beat = Arc::new(crate::server::mesh_relay::Beat::new());
+    *hub.mesh_beat.lock().unwrap() = Arc::downgrade(&beat);
+    let asked = {
+        let hub = hub.clone();
+        tokio::spawn(async move { hub.transfer_hub(&json!({"resolve": "machine-b"})).await })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!asked.is_finished(), "a running relay's unread list is not an answer yet");
+    assert!(beat.covers() >= 1, "it asked for a heartbeat, which a book read follows");
+    hub.apply_mesh_book(book(), "person-1", Some("d-a"));
+    let found = asked.await.expect("join").expect("listed once read");
+    assert_eq!(found["host"], "machine-b");
+}
+
 /// A hub that is failing (503 `mesh.unavailable`) is not a hub that lacks the machine: `resolve`
 /// looks again within 2 s, answers a machine the next read lists, and when none comes says the hub
 /// is unavailable (never "not one of your machines"). A healthy hub's miss stays immediate.

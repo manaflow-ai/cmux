@@ -67,6 +67,7 @@
     "control:ws-close#4000",
     "control:ws-close#4001",
     "control:ws-close#4002",
+    "control:ws-close#4005",
     "event:ack",
     "event:bye",
     "event:endpoints",
@@ -240,6 +241,7 @@
     "field:wg-init#relayedTls",
     "field:wg-init#ticketEarly",
     "field:wg-init#version",
+    "field:wg-relay#peerRelay",
     "field:wg-resp#endpoints",
     "field:wg-resp#lanes",
     "field:wg-resp#overlayIP",
@@ -379,6 +381,15 @@
       "param:pair-requests#deviceId",
       "param:pair-requests#fingerprint",
       "service:pair-requests"
+    ],
+    "peer-relay-v1": [
+      "event:peer_relay",
+      "field:mac#peerRelay",
+      "field:mac.peerRelay#atMs",
+      "field:mac.peerRelay#deviceId",
+      "field:mac.peerRelay#url",
+      "field:mac.peerRelay#userId",
+      "field:peer_relay#url"
     ],
     "phone-frames-v1": [
       "control:phone-frames/scrollback",
