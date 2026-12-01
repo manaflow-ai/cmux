@@ -3,14 +3,16 @@
 //! in a chat), with the request on stdin (the tokens never go in argv), and reads one line:
 //!
 //! - `{"kind": "plain", "reason": …}`: open the page as it is (signed out, another site, the profile
-//!   already holds the web's session);
+//!   already holds the web's session, no platform for this build);
 //! - `{"kind": "cookies", "after": …, "cookies": [{name, value, domain, path, secure, httpOnly, sameSite,
 //!   expiresAt}]}`: write these into the tab's browser profile, then open the page;
-//! - `{"kind": "failed", "step": "mint"|"exchange"|"invalid", "status"?: …}`: open the page as it is.
+//! - `{"kind": "failed", "step": "session"|"invalid", "status"?: …}`: open the page as it is.
 //!
-//! A handoff mints a NEW 7-day session for the browser (`POST /api/auth/session-handoff` with the app's
-//! own tokens), so signing out on the web never ends the app's session, and trades it at
-//! `POST /handler/app-session-handoff` for the web's cookies (cmux-cloud-config `web_session`).
+//! A handoff asks cmux's platform (`POST /v1/web-session`, the app's access token as the bearer, its
+//! refresh token in a header, the page in the body) for the web's session cookies of a NEW 7-day
+//! session of the same person, so signing out on the web never ends the app's session
+//! (cmux-cloud-config `web_session`). The platform's origin is the request's `platformOrigin`, else
+//! `CMUX_PLATFORM_ORIGIN`, else the platform of the deployment whose sign-in web origin this is.
 //!
 //! ```json
 //! {"authWebOrigin": "https://cmux.com", "url": "https://cmux.com/dashboard/billing", "signedIn": true,
@@ -21,8 +23,8 @@
 use std::io::{Read as _, Write as _};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cmux_cloud_config::handoff::{self, MintAnswer};
 use cmux_cloud_config::web_session::{self, Facts, Plan};
+use cmux_cloud_environment::{LOCAL_DEPLOYMENT, PRODUCTION_DEPLOYMENT, STAGING_DEPLOYMENT};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -76,99 +78,64 @@ struct Input {
     refresh_token: String,
 }
 
+/// The platform that serves `auth_web_origin`'s deployment: the one the environment names, else the
+/// deployment row whose sign-in web origin it is. Development's backend shares staging's web and
+/// sign-in project, so its pages get staging's platform.
+fn platform_of(auth_web_origin: &str) -> Option<String> {
+    if let Some(named) = cmux_cloud_client::backend::platform_origin_env() {
+        return Some(named);
+    }
+    let web = auth_web_origin.trim().trim_end_matches('/');
+    [PRODUCTION_DEPLOYMENT, STAGING_DEPLOYMENT, LOCAL_DEPLOYMENT]
+        .iter()
+        .find(|deployment| deployment.auth_web_origin == web)
+        .map(|deployment| deployment.platform_origin.to_owned())
+}
+
 /// One stdin request's answer.
 pub(super) async fn run(input: &[u8]) -> Value {
     let Ok(input) = serde_json::from_slice::<Input>(input) else { return failed("invalid", None) };
     let mut facts = input.facts;
     facts.signed_in =
         facts.signed_in && !input.access_token.is_empty() && !input.refresh_token.is_empty();
-    let Plan::Handoff { mint, exchange_url, exchange_headers, after } = web_session::plan(&facts)
-    else {
+    if facts.platform_origin.as_deref().is_none_or(|origin| origin.trim().is_empty()) {
+        facts.platform_origin = platform_of(&facts.auth_web_origin);
+    }
+    let Plan::Handoff { session_url, page, after } = web_session::plan(&facts) else {
         return json!(web_session::plan(&facts));
     };
-    // The browser's own session, minted with the app's tokens.
-    let Ok(body) = serde_json::to_string(&mint.body) else { return failed("invalid", None) };
-    let minted = match post(
-        &mint.url,
-        Some(&input.access_token),
-        &[("x-stack-refresh-token", &input.refresh_token), ("content-type", "application/json")],
-        body,
-    )
-    .await
-    {
-        Ok((status, _, body)) => match handoff::mint_answer(status, body.as_bytes()) {
-            MintAnswer::Result(result) => result,
-            MintAnswer::Refusal(_) => return failed("mint", Some(status)),
-        },
-        Err(()) => return failed("mint", None),
-    };
-    let (Some(access), Some(refresh)) =
-        (minted["access_token"].as_str(), minted["refresh_token"].as_str())
-    else {
-        return failed("mint", None);
-    };
-    // Traded for the web's cookies: no bearer, the native markers, the form body.
-    let headers: Vec<(&str, &str)> =
-        exchange_headers.iter().map(|(name, value)| (name.as_str(), value.as_str())).collect();
-    let form = web_session::exchange_form(&after, access, refresh);
-    let (status, response_headers, _) = match post(&exchange_url, None, &headers, form).await {
-        Ok(answer) => answer,
-        Err(()) => return failed("exchange", None),
-    };
-    let ready = response_headers.ready.as_deref();
-    if !web_session::exchange_answer(status, ready) {
-        return failed("exchange", Some(status));
-    }
+    // The web's session cookies of a new session of this person, for the app's whole session.
+    let (status, body) =
+        match post(&session_url, &input.access_token, &input.refresh_token, json!({"url": page}))
+            .await
+        {
+            Ok(answer) => answer,
+            Err(()) => return failed("session", None),
+        };
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
-    let cookies = web_session::cookies(&response_headers.set_cookies, now);
-    if !web_session::has_web_session(
-        &cookies.iter().map(|cookie| cookie.name.clone()).collect::<Vec<_>>(),
-        &facts.stack_project_id,
-    ) {
-        return failed("exchange", Some(status));
+    match web_session::session_answer(status, body.as_bytes(), &facts.stack_project_id, now) {
+        Some(cookies) => json!({"kind": "cookies", "after": after, "cookies": cookies}),
+        None => failed("session", Some(status)),
     }
-    json!({"kind": "cookies", "after": after, "cookies": cookies})
 }
 
-/// The answer headers the handoff reads.
-struct Headers {
-    ready: Option<String>,
-    set_cookies: Vec<String>,
-}
-
-/// One POST; the status, the headers the handoff reads, and the body. Redirects are never followed.
-async fn post(
-    url: &str,
-    bearer: Option<&str>,
-    headers: &[(&str, &str)],
-    body: String,
-) -> Result<(u16, Headers, String), ()> {
+/// The platform call; its status and body. Redirects are never followed.
+async fn post(url: &str, access: &str, refresh: &str, body: Value) -> Result<(u16, String), ()> {
     let user_agent = concat!("cmux/", env!("CARGO_PKG_VERSION"));
-    let (_base, http) =
-        cmux_cloud_client::http(url, bearer, None, user_agent, CALL_TIMEOUT).map_err(|_| ())?;
-    let mut builder = http.post(url).body(body);
-    for (name, value) in headers {
-        let name = reqwest::header::HeaderName::try_from(*name).map_err(|_| ())?;
-        let mut value = reqwest::header::HeaderValue::try_from(*value).map_err(|_| ())?;
-        value.set_sensitive(true);
-        builder = builder.header(name, value);
-    }
-    let response = builder.send().await.map_err(|_| ())?;
+    let (_base, http) = cmux_cloud_client::http(url, Some(access), None, user_agent, CALL_TIMEOUT)
+        .map_err(|_| ())?;
+    let mut refresh = reqwest::header::HeaderValue::try_from(refresh).map_err(|_| ())?;
+    refresh.set_sensitive(true);
+    let response = http
+        .post(url)
+        .header(web_session::REFRESH_HEADER, refresh)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .map_err(|_| ())?;
     let status = response.status().as_u16();
-    let read = |name: &str| {
-        response
-            .headers()
-            .get_all(name)
-            .iter()
-            .filter_map(|v| v.to_str().ok().map(str::to_owned))
-            .collect::<Vec<_>>()
-    };
-    let headers = Headers {
-        ready: read(web_session::HANDOFF_HEADER).into_iter().next(),
-        set_cookies: read("set-cookie"),
-    };
-    let body = response.text().await.unwrap_or_default();
-    Ok((status, headers, body))
+    Ok((status, response.text().await.unwrap_or_default()))
 }
 
 #[cfg(test)]
