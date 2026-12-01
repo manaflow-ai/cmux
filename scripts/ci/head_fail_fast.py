@@ -86,7 +86,10 @@ def _request(method: str, path: str, token: str, deadline: deadline_http.Deadlin
         "Authorization": f"Bearer {token}",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    status, body, _ = deadline_http.request(req, deadline=deadline)
+    status, body, headers = deadline_http.request(req, deadline=deadline)
+    if status in (403, 429):
+        from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
+        print(f"head fail-fast: {method} {path}: HTTP {status} ({refusal(body, headers)})", file=sys.stderr)
     return status, body
 
 

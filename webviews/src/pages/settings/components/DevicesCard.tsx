@@ -6,7 +6,10 @@
 // is sent, never in the store, is cleared after Save, and is never drawn back.
 import { useCallback, useId, useState, type ReactNode } from "react";
 import { RemoteHostsExperiment } from "./RemoteHostsExperiment";
+import { EmptyCallout } from "./EmptyCallout";
 import { Button } from "../../../ui/Button";
+import { DeviceGlyph } from "../../../ui/DeviceGlyph";
+import { deviceKindOf } from "../../../ui/deviceKinds";
 import { Icon } from "../icons";
 import { Input } from "../../../ui/Input";
 import { useSettingsState, useStore } from "../context";
@@ -189,8 +192,7 @@ function RunError({ error }: { error: string | null }) {
 
 function Status({ tone, children }: { tone: DevicesTone; children: ReactNode }) {
   return (
-    <span className="accounts-status devices-status" data-tone={tone}>
-      <span className="accounts-dot" aria-hidden="true" />
+    <span className="devices-status" data-tone={tone}>
       {children}
     </span>
   );
@@ -206,6 +208,7 @@ function DevicesBody({
   focus: string | null;
 }) {
   const [error, run] = useRun();
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const { labels } = state;
   const header = (
     <section className="group" data-devices-header="">
@@ -213,26 +216,31 @@ function DevicesBody({
         <Status tone={state.status.tone}>
           <span data-devices-status="">{state.status.text}</span>
         </Status>
-        {state.available && state.signIn && (
-          <Button
-            type="button"
-            className="button"
-            data-devices-action="signIn"
-            onClick={() => void run({ action: "signIn" })}
-          >
-            {state.signIn}
-          </Button>
-        )}
-        {state.available && (
-          <Button
-            type="button"
-            className="button"
-            data-devices-action="refresh"
-            onClick={() => void run({ action: "refresh" })}
-          >
-            {labels.refresh}
-          </Button>
-        )}
+        <div className="accounts-buttons">
+          {state.available && state.signIn && (
+            <Button
+              type="button"
+              variant="subtle"
+              className="button"
+              data-devices-action="signIn"
+              onClick={() => void run({ action: "signIn" })}
+            >
+              {state.signIn}
+            </Button>
+          )}
+          {state.available && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="accounts-sec-action"
+              data-devices-action="refresh"
+              onClick={() => void run({ action: "refresh" })}
+            >
+              {labels.refresh}
+            </Button>
+          )}
+        </div>
       </div>
       {state.available && state.error && (
         <div className="row-error" data-devices-state-error="">
@@ -266,8 +274,10 @@ function DevicesBody({
       <section className="group" data-devices-group="others">
         <h3 className="group-title">{labels.othersSection}</h3>
         {state.others.length === 0 ? (
-          <div className="row-help" data-devices-empty="others">
-            {labels.noOthers}
+          <div className="rows">
+            <div className="row row-callout">
+              <EmptyCallout icon="devices" body={labels.noOthers} bodyAttr={{ "data-devices-empty": "others" }} />
+            </div>
           </div>
         ) : (
           <div className="rows">
@@ -277,8 +287,38 @@ function DevicesBody({
           </div>
         )}
       </section>
-      <RelaysGroup relays={state.relays} labels={labels} />
-      <HistoryGroup state={state} />
+      <div className="devices-advanced-bar">
+        <Button
+          bare
+          type="button"
+          className="devices-advanced-toggle"
+          aria-expanded={showAdvanced}
+          data-devices-advanced-toggle=""
+          onClick={() => setShowAdvanced((was) => !was)}
+        >
+          <span>{showAdvanced ? "Hide relays and history" : "Relays and history"}</span>
+          <svg
+            className="bg-shelf-chevron"
+            width="12"
+            height="12"
+            viewBox="0 0 16 16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.65"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m4.2 6.2 3.8 3.8 3.8-3.8" />
+          </svg>
+        </Button>
+      </div>
+      {showAdvanced && (
+        <>
+          <RelaysGroup relays={state.relays} labels={labels} />
+          <HistoryGroup state={state} />
+        </>
+      )}
     </>
   );
 }
@@ -345,6 +385,13 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
       <div className="row-main">
         <div className="row-label">
           <div className="row-title devices-title" id={titleId}>
+            <DeviceGlyph
+              kind={deviceKindOf(device.kind) ?? "generic"}
+              className="devices-glyph"
+              width={16}
+              height={16}
+              offline={!device.online}
+            />
             <span data-device-name="">{device.name}</span>
             {device.thisDevice && (
               <span className="badge devices-badge" data-device-badge="">
@@ -453,8 +500,9 @@ function DeviceRow({ device, labels }: { device: DevicesDevice; labels: DevicesL
           </Button>
           <Button
             danger
+            variant="ghost"
             type="button"
-            className="button danger"
+            className="button accounts-ghost-danger"
             data-device-action="remove"
             aria-describedby={titleId}
             onClick={() => {
