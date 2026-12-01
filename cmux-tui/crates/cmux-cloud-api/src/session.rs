@@ -147,16 +147,19 @@ pub async fn mint_session(
         .map_err(|_| {
         refused(0, "", "the cmux API's answer is not a client session".to_owned())
     })?;
-    checked_session(session, machine.id(), credential).map_err(|message| refused(0, "", message))
+    checked_session(session, machine.id(), credential, scope.origin())
+        .map_err(|message| refused(0, "", message))
 }
 
 /// The session when it is for `machine`, every field this command prints is plain (no secret can
-/// hide in it), and the token goes only to the provider's API: https on freestyle.sh, or this
-/// machine (a fake in development), with no user, query or fragment.
+/// hide in it), and the token goes only to the provider's API: https on freestyle.sh, the cmux
+/// API that minted it (`api_origin`, which already holds the credential), or this machine (a fake
+/// in development), with no user, query or fragment.
 pub fn checked_session(
     session: Session,
     machine: &str,
     credential: &str,
+    api_origin: &str,
 ) -> Result<Session, String> {
     let bad = |what: &str| Err(format!("the cmux API's answer has an unusable {what}"));
     if session.machine != machine {
@@ -210,12 +213,14 @@ pub fn checked_session(
     let local = matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "[::1]"));
     let freestyle = url.scheme() == "https"
         && url.host_str().is_some_and(|h| h == "freestyle.sh" || h.ends_with(".freestyle.sh"));
+    // The cmux API's own origin: https only (a plain-http origin is the local case below).
+    let minting_api = url.scheme() == "https" && url.origin().ascii_serialization() == api_origin;
     let bare = url.username().is_empty()
         && url.password().is_none()
         && url.query().is_none()
         && url.fragment().is_none()
         && matches!(url.path(), "" | "/");
-    if !bare || !(freestyle || (local && matches!(url.scheme(), "http" | "https"))) {
+    if !bare || !(freestyle || minting_api || (local && matches!(url.scheme(), "http" | "https"))) {
         return bad("provider API");
     }
     Ok(session)
