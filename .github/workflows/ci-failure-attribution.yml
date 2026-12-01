@@ -47,14 +47,14 @@ concurrency:
 jobs:
   gate:
     name: Could a report change
-    # attribute holds the cmux-bot App key, so it runs on a one-job secret JIT VM: about 5,700 a day (24 h to
-    # 2026-12-01 03Z), and 35 of 40 sampled wrote nothing ("skipped: nothing reported on this pull request": a green
+    # attribute holds the cmux-bot App key, so it runs on a one-job secret JIT VM for every completion, and most
+    # sampled runs wrote nothing ("skipped: nothing reported on this pull request": a green
     # run into feat-cmux-next whose pull request has no attribution comment). This asks the same question on the
     # warm pool with the job's own read token, no App key (classify_failures.py gate, one comments read): attribute
     # runs only when it could write, or when this could not tell (any output but `false`). A red or cancelled run
     # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
     # completion. (tests/test_ci_classify_failures.py AttributionGate)
-    if: ${{ vars.CI_QUOTA_HOLD != '1' && vars.CI_ATTRIBUTION_LINUX_GATE != '0' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ vars.CI_QUOTA_HOLD != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 4
     permissions:

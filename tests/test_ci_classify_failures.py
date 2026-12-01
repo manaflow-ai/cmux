@@ -1299,7 +1299,7 @@ class AttributionGate(unittest.TestCase):
         self.assertNotIn("secrets.", yaml.safe_dump(gate))
         self.assertEqual({k for k, v in gate["permissions"].items() if v == "write"}, set())
         self.assertIn("conclusion == 'success'", gate["if"])
-        self.assertIn("vars.CI_ATTRIBUTION_LINUX_GATE != '0'", gate["if"])
+        self.assertIn("(vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0'", gate["if"])
         self.assertEqual(attribute["needs"], "gate")
         # A skipped or failed gate leaves need empty: only an explicit `false` skips attribute.
         self.assertTrue(attribute["if"].startswith("${{ !cancelled() && "), attribute["if"])

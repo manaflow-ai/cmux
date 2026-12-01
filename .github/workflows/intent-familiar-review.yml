@@ -29,16 +29,15 @@ env:
 jobs:
   gate:
     name: Could a familiar hunk change
-    # warn holds a pull-requests write token, so it runs on a one-job secret JIT VM: about 3,500 a day (24 h to
-    # 2026-12-01 03Z), and a warning needs a hunk holding an `@intent` marker line (intent_familiar_warning.py's
-    # INTENT pattern), which almost no pull request touches. This asks git alone, on the warm pool, whether the
-    # patch the warn job reads has `@intent` anywhere; warn runs only then, or when this could not tell (any output
-    # but `false`). Only a same-repository pull request is asked: its author can already run code on this pool
-    # through CI, and the head is read as git objects, never checked out or run. A fork's pull request skips this
-    # and warn runs as before. vars.INTENT_FAMILIAR_LINUX_GATE=0 turns it off: warn runs for every push.
+    # warn holds a pull-requests write token, so it runs on a one-job secret JIT VM for every push, and a warning
+    # needs a hunk holding an `@intent` marker line (intent_familiar_warning.py's INTENT pattern), which almost no
+    # pull request touches. This asks git alone whether the patch the warn job reads has `@intent` anywhere; warn
+    # runs only then, or when this could not tell (any output but `false`). It runs on a GitHub-hosted runner with
+    # no token or secret (pull_request_target: test_ci_fork_runner_routing), and reads the head as git objects,
+    # never checked out or run. vars.INTENT_FAMILIAR_LINUX_GATE=0 turns it off: warn runs for every push.
     # (tests/test_ci_intent_familiar_review_git.py GitGate)
-    if: ${{ github.repository_owner == 'manaflow-ai' && vars.INTENT_FAMILIAR_LINUX_GATE != '0' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    if: ${{ github.repository_owner == 'manaflow-ai' && (vars.INTENT_FAMILIAR_LINUX_GATE || '1') != '0' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 4
     permissions:
       contents: read

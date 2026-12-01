@@ -193,16 +193,15 @@ class GitGate(GitPatch):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(out, "")
 
-    def test_the_gate_holds_no_secret_and_reads_only_same_repo_heads(self) -> None:
+    def test_the_gate_holds_no_secret_and_runs_hosted(self) -> None:
         jobs = workflow()["jobs"]
         gate, warn = jobs["gate"], jobs["warn"]
-        self.assertIn("'cmux-linux'", gate["runs-on"])
+        self.assertEqual(gate["runs-on"], "ubuntu-24.04")
         self.assertEqual(gate["permissions"], {"contents": "read"})
         self.assertNotIn("secrets.", yaml.safe_dump(gate))
         self.assertNotIn("github.token", yaml.safe_dump(gate))
         self.assertNotIn("uses", {k for s in gate["steps"] for k in s})
-        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", gate["if"])
-        self.assertIn("vars.INTENT_FAMILIAR_LINUX_GATE != '0'", gate["if"])
+        self.assertIn("(vars.INTENT_FAMILIAR_LINUX_GATE || '1') != '0'", gate["if"])
         script = gate["steps"][0]["run"]
         self.assertIn("init -q --bare", script)
         self.assertIn("--no-ext-diff", script)
