@@ -88,6 +88,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/ios-launch-floor.sh
             scripts/ci/ios-launch-premain.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
 
       # The simctl arm's script from this workflow's own commit (a leg's ref may predate it).

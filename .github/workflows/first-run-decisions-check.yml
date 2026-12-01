@@ -218,6 +218,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/pr_status.py
             scripts/ci/job_deadline.py
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: Put the count in the PR's status comment
         env:
