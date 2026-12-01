@@ -56,12 +56,13 @@ extension CEFTab {
             if let title = titleBeforeCommit { machine.apply(.titleChanged(title)) }
             clearTitleBeforeCommit()
             committedURL = URL(string: url)
+            adoptedCommitCheck?.cancel()
+            adoptedCommitCheck = nil
             if firstCommittedURL == nil { firstCommittedURL = committedURL } // the tab's first page: was it opened for a sign-in (BrowserExternalApps.openOwn)
             // A new document: the one before is gone. Its own first paint may have come first, if this is the load's first commit.
             (documentLoaded, documentPainted, committedIsErrorPage) = (false, paintBeforeCommit && !committedThisLoad, false)
             (paintBeforeCommit, committedThisLoad) = (false, true)
             refusesDownloadsUntilGesture = false // a document committed: its own downloads ask its gate
-            if documentPainted { removeStandIn() } // its first paint came before the commit
             paintAsk?.cancel() // an answer about the document before is not this one's
             paintAsk = nil
             if !hasDocument { host.lifecycleTrace.record(id, "cef-commit real=\(PageBackground.isRealPage(committedURL)) painted=\(documentPainted)") }
@@ -89,7 +90,7 @@ extension CEFTab {
         case .loadError(_, let code, let text, let url, let chromiumInterstitial):
             clearTitleBeforeCommit()
             let error = Self.loadError(code: code, text: text, url: url, chromiumInterstitial: chromiumInterstitial)
-            if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true); removeStandIn() } // an error page; an aborted load (replaced) is none
+            if !error.isBenignInterruption { (documentLoaded, committedIsErrorPage) = (true, true) } // an error page; an aborted load (replaced) is none
             if !hasDocument { host.lifecycleTrace.record(id, "cef-load-error code=\(code) page=\(!error.isBenignInterruption)") }
             documentMayTakeKeys()
             guard let navigation else { return }
@@ -136,7 +137,7 @@ extension CEFTab {
             emit(.close)
         case .navigationReroute(_, let url, _): if let url = URL(string: url) { emit(.rerouteStore(url)) }
         case .localFileHandoff(_, let url): if let url = URL(string: url) { emit(.openLocalFile(url)) }
-        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, close: { [weak self] in self?.emit(.close) }, ask: enqueuePrompt) }
+        case .externalURL(_, let url, let userGesture): if let url = URL(string: url) { BrowserExternalApps.shared.open(url, from: committedURL, engine: engineKind, userGesture: userGesture, firstPage: firstCommittedURL ?? committedURL, requestedPage: firstRequestedURL, tab: ObjectIdentifier(self), close: { [weak self] in self?.closeAfterHandoff() }, ask: enqueuePrompt) }
         case .keyUnhandled(_, let keyCode, let shift):
             if keyCode == 0x1B {
                 emit(.unhandledEscape)

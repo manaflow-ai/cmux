@@ -29,6 +29,8 @@ mod agents;
 #[cfg(unix)]
 mod agents_doctor;
 #[cfg(unix)]
+mod api_tokens;
+#[cfg(unix)]
 mod app;
 pub(crate) mod app_action_help;
 #[cfg(unix)]
@@ -57,9 +59,18 @@ mod beside;
 #[cfg(unix)]
 mod billing;
 #[cfg(unix)]
+mod breakglass;
+#[cfg(unix)]
 mod caller_browser;
 mod caller_scope;
 mod capability_cache;
+mod cloud_host_call;
+#[cfg(unix)]
+mod device_login;
+mod engine_verbs;
+#[cfg(unix)]
+mod fs_stranded;
+#[cfg(unix)]
 mod share_requests;
 // `cmux settings change-background [VALUE]`: a YouTube address, file or id as the picker sets it.
 #[cfg(unix)]
@@ -69,9 +80,11 @@ mod chat_cd;
 #[cfg(unix)]
 mod chat_move;
 #[cfg(unix)]
+mod chat_pause;
+#[cfg(unix)]
 mod chat_send;
 #[cfg(unix)]
-mod chat_start;
+pub(crate) mod chat_start;
 #[cfg(unix)]
 mod chief;
 mod chief_target;
@@ -79,6 +92,8 @@ mod chief_target;
 mod cloud_agent;
 #[cfg(unix)]
 mod cloud_api;
+#[cfg(unix)]
+mod cloud_apps_relay;
 #[cfg(unix)]
 mod cloud_auth_handoff_relay;
 #[cfg(unix)]
@@ -93,6 +108,8 @@ mod cloud_environment;
 mod cloud_hands;
 mod cloud_help;
 #[cfg(unix)]
+mod cloud_install_post;
+#[cfg(unix)]
 mod cloud_journey;
 #[cfg(unix)]
 mod cloud_machine_auth;
@@ -101,6 +118,8 @@ mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
 #[cfg(unix)]
+mod cloud_pair_invite_watch;
+#[cfg(unix)]
 mod cloud_pause_all;
 #[cfg(unix)]
 mod cloud_preflight;
@@ -108,6 +127,7 @@ mod cloud_preflight;
 mod cloud_provider;
 #[cfg(unix)]
 mod cloud_repo;
+#[cfg(unix)]
 mod cloud_retention;
 #[cfg(unix)]
 mod cloud_route;
@@ -120,6 +140,8 @@ mod cloud_start_chat;
 #[cfg(unix)]
 mod cloud_team_keys;
 #[cfg(unix)]
+mod cloud_wire_watch;
+#[cfg(unix)]
 mod cloud_workspaces;
 mod code_mode;
 #[cfg(unix)]
@@ -127,9 +149,18 @@ mod codex_app_server;
 mod command;
 mod completion;
 #[cfg(unix)]
+mod env_command;
+mod intent;
+#[cfg(unix)]
 mod key_broker;
 #[cfg(unix)]
+mod mac_screen_view;
+#[cfg(unix)]
 mod notification_banners;
+#[cfg(unix)]
+mod vault;
+#[cfg(unix)]
+mod vm_usage;
 pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
 mod autocloud;
@@ -142,6 +173,7 @@ mod debug_perf;
 #[cfg(unix)]
 mod dev;
 mod docs;
+mod egress_status;
 mod event_match;
 #[cfg(unix)]
 mod ext;
@@ -150,6 +182,7 @@ mod federation;
 mod fix_command;
 #[cfg(unix)]
 mod frontend_browser;
+mod hook_emit_deadline;
 #[cfg(unix)]
 mod host_mount;
 mod hosts;
@@ -175,13 +208,18 @@ mod lifecycle;
 mod live_code;
 #[cfg(unix)]
 mod mcp_loopback;
+#[cfg(unix)]
 mod mcp_servers;
 #[cfg(unix)]
 mod ps_gc;
 #[cfg(unix)]
+mod repo_archive;
+#[cfg(unix)]
 mod repo_hold;
 #[cfg(unix)]
 mod repo_mcp_lazy;
+#[cfg(unix)]
+mod repo_remote;
 #[cfg(unix)]
 pub(crate) mod runnable_link;
 #[cfg(unix)]
@@ -202,7 +240,12 @@ mod vm;
 mod vm_bootstrap;
 #[cfg(unix)]
 mod vm_cleanup;
+#[cfg(unix)]
+mod vm_exec_input;
+#[cfg(unix)]
 mod vm_gcp;
+#[cfg(unix)]
+mod vm_logout;
 #[cfg(unix)]
 mod vm_ready;
 #[cfg(unix)]
@@ -219,12 +262,14 @@ pub(crate) use auth_token::{app_token, app_token_in};
 
 /// The app's Cloud machines (`cloud.machines` rows), best effort: `None` with no app or a failed
 /// read (`cmux spill`'s Cloud place).
+#[cfg(unix)]
 pub(crate) fn app_cloud_machines() -> Option<Vec<serde_json::Value>> {
     cloud_workspaces::read(&GlobalArgs::default())
 }
 
 /// The Cloud machine `selector` names among `machines` (its id, `machine:` target or exact
 /// title); `Err` when a title is ambiguous (`cmux spill --to cloud:NAME`).
+#[cfg(unix)]
 pub(crate) fn find_cloud_machine<'a>(
     machines: &'a [serde_json::Value],
     selector: &str,
@@ -272,8 +317,13 @@ mod machine_doctor;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
+mod machine_keep_warm;
+#[cfg(unix)]
 mod machine_link;
+#[cfg(unix)]
+mod machine_list_reads;
 mod machine_request;
+#[cfg(unix)]
 mod mobile_pair_requests;
 #[cfg(unix)]
 pub(crate) use machine_join::{
@@ -319,6 +369,8 @@ mod setup;
 mod share_cli;
 mod shorthand;
 #[cfg(unix)]
+mod sign_clones;
+#[cfg(unix)]
 mod skew;
 #[cfg(unix)]
 mod stale_app;
@@ -344,6 +396,8 @@ mod theme_scheme;
 mod tmux_attach;
 // `cmux wallpaper`: the window picture and how it switches by itself.
 mod topology_help;
+#[cfg(unix)]
+mod usage_insights;
 #[cfg(unix)]
 mod video;
 #[cfg(unix)]
@@ -640,6 +694,7 @@ pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
     "agents",
     "chats",
     "board",
+    "care",
     "harness",
     "remote",
     "script",
@@ -654,12 +709,14 @@ pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
     "computer-use",
     "chat",
     "vm",
+    "env",
     "customize",
     "agent-config",
     "move",
     "teleport",
     "evacuate",
     "video",
+    "usage",
 ];
 
 /// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope>
@@ -745,13 +802,9 @@ pub(crate) fn early_usage_error(args: &[String], message: &str) -> i32 {
 /// acpmux's (`--json` is a global clap option there).
 /// `agent` is not one of them: its verbs acpmux runs (agent_engine_requested, agent_acp_scope_args) take
 /// `--json` after the scope, and its app verbs (`agent list`, `agent open`) read the cmux global one where it is.
-const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "send", "inbox"];
+const JSON_AFTER_SCOPE: &[&str] = &["acp", "harness", "chats", "board", "care"];
 
-/// Session-engine verbs that also answer as a plain top-level `cmux` word: `cmux send` is
-/// `cmux agent send` and `cmux inbox` is the engine's team inbox, one command grammar under
-/// both names (Leo, 2026-11-25: "start renaming more things out of acpmu and into just plain
-/// cmux"). A word here must not be a cmux scope or app verb; `cli_tests` checks it.
-pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &["send", "inbox"];
+pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 
 /// `cmux --json <scope> …` for a scope `main` routes by its first word: the
 /// leading `--json` moves to just after the scope word (to the end for `host`
@@ -762,6 +815,17 @@ pub(crate) const TOP_LEVEL_ENGINE_VERBS: &[&str] = &["send", "inbox"];
 /// one `--json` after the word, which only shapes a refusal. Any other leading option stays where it is, and the parser's
 /// refusal names the right form. `device` keeps its own handling
 /// (devices::device_args).
+/// The typed words as dispatch reads them: `help X` as `X --help`, acpmux's list spellings
+/// (`chat ls`, `agents ls`, `sessions`: chat_start.rs `list_spellings`), then a leading
+/// `--json` after its scope. The list spellings go before the hoist, which moves `--json` past
+/// the scope word they read.
+pub(crate) fn normalize_args(args: &mut Vec<String>) {
+    rewrite_help_word(args);
+    #[cfg(unix)]
+    chat_start::list_spellings(args);
+    hoist_leading_json(args);
+}
+
 pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
     let lead = args.iter().take_while(|word| matches!(word.as_str(), "--json" | "--jsonl")).count();
     let (Some(scope), Some(rest)) = (args.get(lead).cloned(), args.get(lead..)) else {
@@ -784,7 +848,9 @@ pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
         let end = args.iter().position(|w| w == "--").unwrap_or(args.len());
         args.insert(end, "--json".to_owned());
     } else if only_json
-        && (JSON_AFTER_SCOPE.contains(&scope.as_str()) || agent_runs_in_acpmux(rest))
+        && (JSON_AFTER_SCOPE.contains(&scope.as_str())
+            || TOP_LEVEL_ENGINE_VERBS.contains(&scope.as_str())
+            || agent_runs_in_acpmux(rest))
     {
         // acpmux's global `--json`, right after the scope word: never after a verb whose
         // trailing words are another program's (`acp gh pr list`).
@@ -911,13 +977,45 @@ fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
     None
 }
 
+fn agent_card_if_requested(args: &[String]) -> Option<i32> {
+    let (global, command) = parse_globals(args).ok()?;
+    let json_flag = command.iter().any(|w| w == "--json");
+    let words: Vec<&str> = command.iter().map(String::as_str).filter(|w| *w != "--json").collect();
+    let what = match words.as_slice() {
+        ["capabilities"] => "capabilities",
+        ["machine", "info"] => "machine",
+        _ => return None,
+    };
+    let json = json_flag || matches!(global.output, OutputMode::Json | OutputMode::JsonLines);
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    println!("{}", acpmux::agent_card::cli(what, json, &cwd));
+    Some(0)
+}
+
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
-    let surface = Surface::current();
     if let Ok((_, command)) = parse_globals(args) {
         vm_words::activate_for(&command);
+        match command::hook_emit_budget(&command) {
+            Ok(Some(deadline)) => {
+                let (args, usage) = (args.to_vec(), startup_usage.to_owned());
+                return hook_emit_deadline::within(deadline, move || run_unbounded(&args, &usage));
+            }
+            Err(error) => return early_usage_error(args, &error.0),
+            Ok(None) => {}
+        }
     }
+    run_unbounded(args, startup_usage)
+}
+
+fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
+    let surface = Surface::current();
     // `cmux completion zsh|bash|fish` and the scripts' `cmux __complete -- WORDS`.
     if let Some(code) = completion::run_if_requested(args) {
+        return code;
+    }
+    // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
+    // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
+    if let Some(code) = agent_card_if_requested(args) {
         return code;
     }
     #[cfg(unix)]
@@ -933,6 +1031,11 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
+    // `vm pin`, `vm keep-warm`, `vm stop --all`: a person's break-glass verbs (breakglass.rs).
+    #[cfg(unix)]
+    if let Some(code) = breakglass::run_if_requested(args) {
+        return code;
+    }
     // `vm rm NAME --confirm --wait --with-snapshots`, `vm snapshots [--orphaned]` and
     // `vm snapshot rm ID --confirm`: cleanup in one command (vm_cleanup.rs).
     #[cfg(unix)]
@@ -990,6 +1093,11 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         }
         None => args,
     };
+    // `login` with no cmux app to answer (or `--device`): sign in by link, print a CMUX_TOKEN.
+    #[cfg(unix)]
+    if let Some(code) = device_login::run_if_requested(args) {
+        return code;
+    }
     // `login` and `logout` are `vm sign-in` and `vm sign-out`, which the Cloud alias below runs.
     #[cfg(unix)]
     let account_args;
@@ -1053,6 +1161,11 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
     if let Some(code) = chat_move::run_if_requested(args) {
         return code;
     }
+    // `chat pause|resume SESSION`: the Cloud machine that runs the chat (chat_pause.rs).
+    #[cfg(unix)]
+    if let Some(code) = chat_pause::run_if_requested(args) {
+        return code;
+    }
     // `chat send` from a coding agent is the agent's message, not the owner's
     // (chief/chat_scope.rs): a Chief's chat is sent here, any other chat runs
     // the app action with its text labelled.
@@ -1092,6 +1205,7 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| chief::run_if_requested(args))
         .or_else(|| chief::run_avatar_if_requested(args))
         .or_else(|| hosts::run_if_requested(args))
+        .or_else(|| egress_status::run_if_requested(args))
         .or_else(|| inference_gateway::run_if_requested(args))
         .or_else(|| inference_setup::run_if_requested(args))
         .or_else(|| inference_gateway_admin::run_route_if_requested(args))
@@ -1101,6 +1215,7 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| mcp_servers::run_if_requested(args))
         .or_else(|| automation::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
+        .or_else(|| api_tokens::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
         .or_else(|| auth_token::whoami_if_requested(args))
         .or_else(|| live_code::run_if_requested(args))
@@ -1109,10 +1224,13 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| repro::run_if_requested(args))
         .or_else(|| search::run_if_requested(args))
         .or_else(|| migrate::run_if_requested(args))
+        .or_else(|| vm_logout::run_if_requested(args))
         .or_else(|| vm::run_if_requested(args))
         .or_else(|| vnc::run_if_requested(args))
         .or_else(|| cloud_environment::run_if_requested(args))
         .or_else(|| cloud_secret::run_if_requested(args))
+        .or_else(|| vault::run_if_requested(args))
+        .or_else(|| env_command::run_if_requested(args))
         .or_else(|| cloud_connect::run_if_requested(args))
         .or_else(|| cloud_team_keys::run_if_requested(args))
         .or_else(|| cloud_provider::run_if_requested(args))
@@ -1123,20 +1241,27 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_run_account::run_if_requested(args))
         .or_else(|| cloud_retention::run_if_requested(args))
         .or_else(|| cloud_pause_all::run_if_requested(args))
+        .or_else(|| vm_usage::run_if_requested(args))
         .or_else(|| cloud_repo::run_if_requested(args))
         .or_else(|| cloud_client_session::run_if_requested(args))
         .or_else(|| cloud_machine_auth::run_if_requested(args))
         .or_else(|| cloud_machine_io::run_if_requested(args))
         .or_else(|| cloud_api::run_if_requested(args))
         .or_else(|| cloud_hands::run_if_requested(args))
+        .or_else(|| cloud_apps_relay::run_if_requested(args))
         .or_else(|| cloud_automation_relay::run_if_requested(args))
+        .or_else(|| cloud_pair_invite_watch::run_if_requested(args))
+        .or_else(|| cloud_wire_watch::run_if_requested(args))
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
+        .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
+        .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))
         .or_else(|| machine_doctor::run_if_requested(args))
         .or_else(|| safe_mode::run_if_requested(args))
+        .or_else(|| sign_clones::run_if_requested(args))
         .or_else(|| ps_gc::run_if_requested(args))
         .or_else(|| apps_list::run_if_requested(args))
         .or_else(|| apps_place::run_if_requested(args))
@@ -1147,6 +1272,7 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| theme_scheme::run_if_requested(args))
         .or_else(|| pack::run_if_requested(args))
         .or_else(|| video::run_if_requested(args))
+        .or_else(|| usage_insights::run_if_requested(args))
         .or_else(|| wallpaper::run_if_requested(args))
         .or_else(|| change_background::run_if_requested(args))
         .or_else(|| customize::run_if_requested(args))
@@ -1156,16 +1282,14 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| remote_host::run_if_requested(args))
         .or_else(|| computer_use::run_if_requested(args))
         .or_else(|| attention::run_if_requested(args))
+        .or_else(|| fs_stranded::run_if_requested(args))
         .or_else(|| share_requests::run_if_requested(args))
         .or_else(|| tmux_attach::run_if_requested(args))
         .or_else(|| notification_banners::run_if_requested(args))
         .or_else(|| status::run_args(args))
+        // `cmux identify` in a cmux-tui pane answers for the pane's own session.
+        .or_else(|| pane_identify::run_if_requested(args))
     {
-        return code;
-    }
-    // `cmux identify` in a cmux-tui pane answers for the pane's own session.
-    #[cfg(unix)]
-    if let Some(code) = pane_identify::run_if_requested(args) {
         return code;
     }
     if let Some(code) = skill::run_if_requested(args) {
@@ -1231,6 +1355,16 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
                 .and_then(|(global, _)| skew::reexec_at_dead_end(&global).err().flatten());
             #[cfg(not(unix))]
             let skew: Option<String> = None;
+            // A mistyped or synonym scope or verb (`cmux sessions ls`) runs the one word it
+            // meant, said on stderr; once, so a still-refused command ends here (cli/intent.rs).
+            static INTENT_TRIED: std::sync::atomic::AtomicBool =
+                std::sync::atomic::AtomicBool::new(false);
+            if skew.is_none()
+                && !INTENT_TRIED.swap(true, std::sync::atomic::Ordering::Relaxed)
+                && let Some(fixed) = intent::retry(args, startup_usage)
+            {
+                return run(&fixed, startup_usage);
+            }
             let message = if matches!(failure.output, OutputMode::Quiet | OutputMode::Human) {
                 format!("cmux: {}", failure.error)
             } else {
@@ -1316,7 +1450,9 @@ fn daemon_settings_scope(command_args: &[String]) -> bool {
         {
             false
         }
-        Some("get" | "set" | "reset" | "unset" | "edit" | "history" | "undo" | "restore") => true,
+        Some(
+            "get" | "explain" | "set" | "reset" | "unset" | "edit" | "history" | "undo" | "restore",
+        ) => true,
         _ => false,
     }
 }
@@ -1679,8 +1815,8 @@ fn scan_globals(
     Ok((global, command))
 }
 
-/// `machine add|vault`'s value-less switches (`machine_join::own_switch`) and the chat
-/// commands' (`chat_start::own_switch`); none on Windows, where those verbs do not exist.
+/// `machine add|revoke|rotate|vault`'s value-less switches (`machine_join::own_switch`) and
+/// the chat commands' (`chat_start::own_switch`); none on Windows, where those verbs do not exist.
 fn own_switch(command: &[String], flag: &str) -> bool {
     #[cfg(unix)]
     {
@@ -1886,6 +2022,7 @@ fn scope_help_with_keys(
         "pairing" => Cow::Borrowed(PAIRING_HELP),
         "projection" => Cow::Borrowed(PROJECTION_HELP),
         "provider" => Cow::Borrowed(PROVIDER_HELP),
+        #[cfg(unix)]
         "share" => Cow::Borrowed(share_requests::HELP),
         "raw" => Cow::Borrowed(RAW_HELP),
         #[cfg(unix)]
@@ -1987,6 +2124,7 @@ USAGE
   cmux machine <selector> show
   cmux machine <selector> session list
   cmux machine <selector> session <selector> open
+  cmux machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for \"why\" [--until DONE|2h] [--json]
 ";
 
 const SESSION_HELP_PREFIX: &str = "\
@@ -2086,7 +2224,7 @@ USAGE
   cmux agent <agent> focus
   cmux agent report --terminal <selector> --state working|blocked|idle|ended|unknown --source <value>
   cmux agent hook install|uninstall|status [provider...]
-  cmux agent hook emit --source <agent> --event <native-event> [--terminal <id>]
+  cmux agent hook emit --source <agent> --event <native-event> [--terminal <id>] [--deadline-ms <n>]
   cmux agent plugin list
   cmux agent plugin install <git-url> [--name <value>] [--force]
   cmux agent plugin use|update|remove <name-or-id>

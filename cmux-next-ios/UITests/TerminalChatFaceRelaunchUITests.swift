@@ -3,7 +3,7 @@ import XCTest
 /// Each terminal tab's Chat or Terminal face is kept across a real relaunch (Leo, 2026-11-17: "A tab
 /// reopens on Chat or Terminal, whichever you left it on."). Mock data with
 /// `CMUX_MOBILE_MOCK_TERMINAL_AGENTS=1` lists two workspaces whose terminal runs Claude Code
-/// (tab link 16) or Codex (tab link 32); Settings → Terminal → Terminal and Chat Toggle is on. The
+/// (tab link 16) or Codex (tab link 32); the Terminal and Chat toggle is on. The
 /// person shows Claude Code's chat and Codex's terminal (through its chat and back), the app is
 /// terminated and launched again, and each tab opens on the face it was left on. The faces go
 /// through the file a signed-in account keeps (`KeptTerminalChats`, under the mock account).
@@ -90,6 +90,15 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         XCTAssertEqual(seen, wanted, "\(step): the tab shows \(seen ?? "no face row")\n\(app.debugDescription)")
     }
 
+    /// Starts the open tab on its terminal. A fresh install opens there; a face an earlier test
+    /// in this class left is kept across launches (the simulator's app data outlives a test), so
+    /// a tab left on chat is put back first.
+    @MainActor
+    func startOnTerminal(_ app: XCUIApplication, _ step: String) {
+        if face(app) == "chat" { show(app, "terminal") }
+        expectFace(app, "terminal", step)
+    }
+
     /// A tap on the page menu's row that shows `face`.
     @MainActor
     func show(_ app: XCUIApplication, _ face: String) {
@@ -105,7 +114,7 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
 
         // Claude Code: opens on its terminal; the person shows its chat.
         open(app, Self.claude)
-        expectFace(app, "terminal", "01-claude-opens-on-terminal")
+        startOnTerminal(app, "01-claude-opens-on-terminal")
         show(app, "chat")
         expectFace(app, "chat", "02-before-relaunch-claude-on-chat")
 

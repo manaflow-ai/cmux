@@ -26,6 +26,22 @@ pub(super) fn parse(
     if let Some(argv) = argv {
         operands.extend_from_slice(argv);
     }
+    // `--project DIR`: the project layer of DIR (`<project>/.cmux/cmux-next.json`,
+    // cmux_config::project) instead of the user's file.
+    let project = match flags.take("project") {
+        Some(_) if !matches!(verb.as_str(), "get" | "explain" | "set" | "reset" | "unset") => {
+            return Err(UsageError::new("--project goes with get, explain, set, reset and unset"));
+        }
+        Some(folder) => Some(project_folder(&folder)?),
+        None => None,
+    };
+    let key_params = |key: &str| {
+        let mut params = key_params(key);
+        if let Some(folder) = &project {
+            params.insert("project".into(), Value::String(folder.clone()));
+        }
+        params
+    };
     // `reset --group G`: every setting of a section or group (`settings.reset_group`).
     if let Some(group) = flags.take("group") {
         if verb != "reset" || !operands.is_empty() || group.is_empty() {
@@ -53,9 +69,16 @@ pub(super) fn parse(
         ("get", [key]) => {
             request(ResourceOperation::SettingsGet, &selectors, flags, key_params(key))
         }
+        // `explain KEY`: each layer's value, which won, and the last write that touched it.
+        ("explain", [key]) => {
+            let mut params = key_params(key);
+            params.insert("explain".into(), Value::Bool(true));
+            request(ResourceOperation::SettingsGet, &selectors, flags, params)
+        }
         ("set", [key, value]) => {
             let value =
                 serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.clone()));
+            let value = clamp_value(resolve_alias(key), value)?;
             let mut params = key_params(key);
             params.insert("value".into(), value);
             request(ResourceOperation::SettingsSet, &selectors, flags, params)
@@ -83,6 +106,13 @@ pub(super) fn parse(
     }
 }
 
+/// `--project DIR` as the absolute folder the daemon reads (relative to this shell's folder).
+fn project_folder(folder: &str) -> Result<String, UsageError> {
+    let absolute = std::path::absolute(folder)
+        .map_err(|error| UsageError::new(format!("--project {folder}: {error}")))?;
+    Ok(absolute.to_string_lossy().into_owned())
+}
+
 /// `fields` and `--if-revision N` (the settings revision the caller saw;
 /// the owner refuses with revision.conflict when it moved on). The CLI
 /// declares no origin: it is `cli`, so a change to a user-only row is
@@ -108,6 +138,21 @@ pub(in crate::cli) const KEY_ALIASES: &[(&str, &str)] = &[("on", "chat.on")];
 /// The key `path` names: its key when it is an alias, else `path` itself.
 pub(in crate::cli) fn resolve_alias(path: &str) -> &str {
     KEY_ALIASES.iter().find(|(alias, _)| *alias == path).map_or(path, |(_, key)| *key)
+}
+
+/// A value the CLI fits into its key's range before sending, saying so on stderr: only
+/// `autocloud.localShare` (1 to 99 percent, `acpmux::placement::local_share::clamp`), which the
+/// settings owner would refuse out of range. Not a number is a usage error naming the range.
+pub(in crate::cli) fn clamp_value(key: &str, value: Value) -> Result<Value, UsageError> {
+    use acpmux::placement::local_share;
+    if key != local_share::KEY {
+        return Ok(value);
+    }
+    let clamped = local_share::clamp(&value).map_err(UsageError::new)?;
+    if let Some(note) = &clamped.note {
+        eprintln!("{note}");
+    }
+    Ok(Value::from(clamped.percent))
 }
 
 /// The request's `key`: a CLI alias (`on`) is its schema key, as the app's parser reads it.
