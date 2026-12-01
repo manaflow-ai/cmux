@@ -1527,7 +1527,7 @@ test("Leo's menu: Cloud picks a new machine for the new chat, never one of the l
   expect(connects).toEqual([]);
 });
 
-test("three pickers: Other devices counts and opens the person's machines and Cloud machines in place; a pick is Where's", async () => {
+test("three pickers: Other devices counts and opens the person's machines in place, Cloud machines behind Agent machines; a pick is Where's", async () => {
   const calls = await mount(true, shipped);
   expect(machineButton()).toBeUndefined();
   await openPicker();
@@ -1544,7 +1544,16 @@ test("three pickers: Other devices counts and opens the person's machines and Cl
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices .acpmux-env-heading")?.textContent).toBe(
     t("composer.otherDevices"),
   );
-  expect(popoverLabels("where")).toContain("build-cloud");
+  // Cloud machines are agent machines: they sit behind one Agent machines row whose list opens to the
+  // side (cmux#56975; Leo 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or
+  // whatever it was before").
+  expect(popoverLabels("where")).not.toContain("build-cloud");
+  const agents = popoverRows("where").find((row) => row.querySelector('[data-action="agentMachines"]'))!;
+  expect(agents, "no Agent machines row").toBeTruthy();
+  await act(async () => agents.click());
+  const side = doc().querySelector(".acpmux-env-agents");
+  expect(side, "Agent machines did not open").not.toBeNull();
+  expect([...side!.querySelectorAll(".acpmux-menu-label")].map((label) => label.textContent)).toContain("build-cloud");
   expect(popoverLabels("where").at(-1)).toBe(t("composer.addMachine"));
   expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
   await act(async () =>
@@ -2030,6 +2039,9 @@ test("the machine list groups machines acpmux has not reached for a while under 
     sessions: [],
     peers,
     peerKinds: Object.fromEntries(peers.map((peer) => [peer, "ssh"])),
+    // The person's own machines (acpmux `group: own`): five numbered names would otherwise read as an
+    // agent pool and sit behind Agent machines (environmentSections, cmux#56975).
+    peerGroups: Object.fromEntries(peers.map((peer) => [peer, "own"])),
     peerConnected: {
       "gpu-box": true,
       "lane-1": false,
@@ -2072,10 +2084,12 @@ test("the machine list groups machines acpmux has not reached for a while under 
   // Each says how it connects (SSH) under its name; the one a chat can start on keeps its ⌥⌘ key
   // (Where owns the strip's digits).
   const ssh = t("composer.envSSH");
+  // A machine still dialing is a pick, and Other devices marks every pick with the online dot and
+  // Connected (cmux#56975; environmentPickable, Leo 2026-11-24: "let's just keep optimistically connecting").
   expect(labels()).toEqual([
     `gpu-box${ssh}${t("composer.envConnected")}⌥⌘2`,
-    `lane-4${ssh}${t("header.reconnecting")}`,
-    `lane-5${ssh}${t("rail.connectorPending")}`,
+    `lane-4${ssh}${t("composer.envConnected")}`,
+    `lane-5${ssh}${t("composer.envConnected")}`,
     t("composer.envUnavailableGroup", { n: 3 }),
     t("composer.addMachine"),
   ]);

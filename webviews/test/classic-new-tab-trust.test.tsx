@@ -321,7 +321,7 @@ test("a start refused for another reason comes back to the page with the prompt,
   expect(started).toEqual([folder, folder]);
 }, 60_000);
 
-test("App failed-row Retry cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
+test("a refused prompt has no failed-row Retry: it cannot bypass a pending folder choice or duplicate the Trust retry", async () => {
   const folder = "/Users/sample/retry-pending-folder";
   const { prompts } = await mountClassic(folder, async () => undefined, { trusted: true });
   await askIn(folder, "Start this chat");
@@ -374,7 +374,7 @@ test("App failed-row Retry cannot bypass a pending folder choice or duplicate th
     });
   };
   // This check keeps the existing chat selected when the host accepts its current folder;
-  // the App owns the real pending question, Trust button, failed-row Retry, and release effect.
+  // the App owns the real pending question, Trust button, and release effect.
   actions["chat.new"] = async () => undefined;
   await act(async () => {
     dom.window.cmuxAcpmuxDebug!.pickFolder(folder);
@@ -390,9 +390,10 @@ test("App failed-row Retry cannot bypass a pending folder choice or duplicate th
   const retry = [...host.querySelectorAll<HTMLButtonElement>(".cv-user__status--failed button")].find(
     (button) => button.textContent === "Retry",
   );
-  expect(retry).toBeDefined();
-  await act(async () => retry!.click());
-  await quiet("actual App Retry settles behind the folder question");
+  // No Retry button on the failed row (cmux#53458, Leo: "these 4 buttons are really bad tho. i dont ever
+  // want to see these, it should just fix itself automtically"): the Trust answer and the folder
+  // choice are the only ways it goes again, and the prompt still goes once.
+  expect(retry).toBeUndefined();
   expect(retries).toBe(1);
   await act(async () => useFolder()!.click());
   await until(() => finishFolder !== undefined, "host received folder confirmation");
