@@ -92,7 +92,8 @@ def resolve(value):
         # scripts/ci/cmux-machine-channel-pr-plan.sh, which prints machine_channel), so
         # `inputs.K || needs.plan.outputs.K` reads that profile value too.
         plan = re.fullmatch(r"\$\{\{\s*(?:inputs\.([a-z0-9_]+)\s*\|\|\s*)?needs\.plan\.outputs\.([a-z0-9_]+)\s*\}\}", value)
-        if plan and plan.group(1) in (None, plan.group(2)):
+        # Plan outputs that are not profile keys (x86_64_matrix: the push's prebuilt targets_matrix) stay as is.
+        if plan and plan.group(1) in (None, plan.group(2)) and plan.group(2) in profiles()["machine_channel"]:
             return profiles()["machine_channel"][plan.group(2)]
     return value
 
@@ -173,12 +174,12 @@ class ChannelOnlyThinTest(unittest.TestCase):
                                    ("cmux-machine-channel.yml", "point-linux")])
         jobs = workflow(ROOT / ".github/workflows/cmux-machine-channel.yml")["jobs"]
         early = jobs["point-x86_64"]
-        # LINUX_X86_64_FIRST: the x86_64 point waits for no build job, only the x86_64 artifact's waiters:
-        # this run's upload (self-x86_64, POINT_AT_UPLOAD) or the earlier push's (twin-x86_64, TWIN_BUILD).
-        self.assertEqual(early["needs"], ["plan", "twin-x86_64", "self-x86_64"])
-        self.assertIn("needs.self-x86_64.outputs.from_run != ''", early["if"])
+        # LINUX_X86_64_FIRST: the x86_64 point waits for the x86_64 leg only: this run's build
+        # (NO_SELF_WAITER) or the earlier push's (twin-x86_64, TWIN_BUILD).
+        self.assertEqual(early["needs"], ["plan", "build-x86_64", "twin-x86_64"])
+        self.assertIn("needs.build-x86_64.result == 'success'", early["if"])
         # PR_HEAD_FAST_LANE: or the merged PR head's run, which the plan found; a pull request run points nothing.
-        for job, twin, own in ((early, "twin-x86_64", "needs.self-x86_64.outputs.from_run || "),
+        for job, twin, own in ((early, "twin-x86_64", ""),
                                (jobs["point-linux"], "twin-linux", "")):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
             self.assertIn(f"needs.{twin}.outputs.from_run != ''", job["if"])
@@ -207,7 +208,9 @@ class ChannelOnlyThinTest(unittest.TestCase):
     def test_the_build_workflow_refuses_thin_outside_the_channel_shape(self):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")["jobs"]
         plan = next(step["run"] for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
-        self.assertIn('lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix', plan)
+        self.assertIn("scripts/ci/cmux_tui_select_targets.py", plan)
+        script = (ROOT / "scripts/ci/cmux_tui_select_targets.py").read_text()
+        self.assertIn('lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix', script)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["lto"]["default"], "fat")
         self.assertEqual(inputs["artifact_prefix"]["default"], "")

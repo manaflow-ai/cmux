@@ -18,7 +18,7 @@ import CmuxMobileAgentChat
         let clock: GridTestClock
     }
 
-    static func rig() -> Rig {
+    static func rig(showsBrowsers: Bool = true) -> Rig {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.macConnection[mac] = .connected
         let clock = GridTestClock()
@@ -43,8 +43,8 @@ import CmuxMobileAgentChat
         for _ in 0..<20 { await Task.yield() }
     }
 
-    @Test func disconnectResyncReconnectKeepsTheTabOnScreen() async {
-        let rig = Self.rig()
+    @Test(arguments: [false, true]) func disconnectResyncReconnectKeepsTheTabOnScreen(showsBrowsers: Bool) async {
+        let rig = Self.rig(showsBrowsers: showsBrowsers)
         #expect(rig.source.activeTabID == "t-zsh")
         // The link drops; a resync publishes the workspace without the terminal tab.
         rig.store.macConnection[Self.mac] = .connecting

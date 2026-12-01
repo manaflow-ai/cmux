@@ -1371,7 +1371,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let held = tuiGridHold.heldRows
         let shown = appliedHostRows ?? model.session.remoteRows
         let pending = resizeSettle.pending?.rows == tuiRows || (claimedTUIRows == tuiRows && shown != tuiRows)
-        tuiGridHold.replayed(rows: shown, page: tuiRows, claimPending: model.isTUI && !model.session.preservesHostGrid && pending)
+        tuiGridHold.replayed(rows: shown, page: tuiRows, claimPending: model.isTUI && pending)
         if tuiGridHold.heldRows == nil {
             tuiGridHoldExpiry?.cancel()
             tuiGridHoldExpiry = nil
@@ -1467,12 +1467,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     private func sendResize(_ size: TerminalResizeSettle.Size, why: String) {
-        if model.session.preservesHostGrid {
-            // Remember the viewport without expecting a Mac resize or its replay.
-            // An equal grid is still the Mac's, including after rotation.
-            model.session.resize(columns: size.columns, rows: size.rows)
-            return
-        }
         #if DEBUG
         // Counted so a typing test can show a keystroke sends the Mac no resize (ComposerTypingLagUITests).
         InputLatencyTrace.shared?.sample("terminal_resize_sent", ms: 0)
@@ -3060,7 +3054,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // insets; never the soft keyboard) is held: a new width (a rotation)
         // shows the page's grid, letterboxed or shifted to the cursor as it
         // is, until the Mac redraws.
-        if newTUIRows != tuiRows, model.isTUI, !model.session.preservesHostGrid, tuiRows > 0, columns == gridColumns {
+        if newTUIRows != tuiRows, model.isTUI, tuiRows > 0, columns == gridColumns {
             tuiGridHold.rowsChanged(from: tuiRows, to: newTUIRows, shownRows: appliedHostRows ?? model.session.remoteRows)
             armGridHoldExpiry()
         }
@@ -5136,7 +5130,11 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         guard rows > 0, !tuiClip.isHidden, cell.height > 0, surface.superview === tuiHost,
               let frameLayer = surface.layer.sublayers?.first, let contents = frameLayer.contents,
               frameLayer.bounds.width > 0, frameLayer.bounds.height > 0 else {
-            if !tuiHeader.isHidden { tuiHeader.isHidden = true }
+            if !tuiHeader.isHidden {
+                tuiHeader.isHidden = true
+                // The corner chip sits under a shown header: it moves back up.
+                positionHostGridNote()
+            }
             if !headerGround.isHidden { headerGround.isHidden = true }
             tuiHeader.layer.contents = nil
             return
@@ -5165,12 +5163,16 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
         tuiHeaderRule.frame = CGRect(x: 0, y: height - hairline, width: width, height: hairline)
         CATransaction.commit()
-        if tuiHeader.isHidden { tuiHeader.isHidden = false }
+        if tuiHeader.isHidden {
+            tuiHeader.isHidden = false
+            // First shown on a present after the placement ran: the corner
+            // chip moves under it now, not on the next scroll frame.
+            positionHostGridNote()
+        }
     }
 
     /// The Mac's grid is the phone's own, as sent or still on its way.
     var hostGridIsPhonesOwn: Bool {
-        guard !model.session.preservesHostGrid else { return false }
         guard let columns = appliedHostColumns ?? model.session.remoteColumns, let rows = feedHostRows else { return true }
         let grid = TerminalResizeSettle.Size(columns: columns, rows: rows)
         // The grid before the last send is the phone's only while no other
@@ -5241,7 +5243,13 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         case .none:
             break
         case .corner(let size):
-            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + 4, width: size.width, height: size.height)
+            // Under the pinned header (the top exception), not over it: a Mac
+            // grid taller than the phone pins its first rows at the area's top
+            // (#53958), and the chip drawn at that top covered the header's own
+            // rows, the clash Leo saw (2026-11-29: "there's an extra row above
+            // and the thing clashes").
+            let header = model.isTUI && !tuiHeader.isHidden ? CGFloat(tuiHeaderRows) * cell.height : 0
+            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + header + 4, width: size.width, height: size.height)
         case .letterbox(let gridHeight, let offset):
             let gridBottom: CGFloat?
             if model.isTUI {

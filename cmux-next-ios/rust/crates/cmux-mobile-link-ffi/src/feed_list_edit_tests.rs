@@ -80,9 +80,9 @@ fn a_row_that_needs_you_is_never_folded_and_leads_no_stack() {
     ask.keeps_own_row = true;
     let items = [a("a4"), a("a3"), ask.clone(), a("a2"), a("a1")];
     assert_eq!(stack(&items, &[], &[]).0, ["a4", "fold:a4", "ask", "a2", "fold:a2"]);
-    // An ask first (the Feed pins them): the chat's later events are not folded under it.
-    let pinned = [ask, a("a2"), a("a1")];
-    assert_eq!(stack(&pinned, &[], &[]).0, ["ask", "a2", "fold:a2"]);
+    // An ask just above its chat's older events: they are not folded under it.
+    let above = [ask, a("a2"), a("a1")];
+    assert_eq!(stack(&above, &[], &[]).0, ["ask", "a2", "fold:a2"]);
     // An answer on its way or a refused answer stays in sight too.
     let mut refused = a("a2");
     refused.keeps_own_row = true;
