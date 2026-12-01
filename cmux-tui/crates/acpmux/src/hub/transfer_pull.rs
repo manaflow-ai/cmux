@@ -1069,6 +1069,18 @@ impl Hub {
                 return Ok(json!({"daemonId": key, "host": host}));
             }
             let Some(why) = self.mesh_hub_failure() else {
+                // A healthy hub's last read is still a past one: a target that restarted or
+                // joined since is listed by the next. Ask for it before the verdict
+                // (`mesh_book_find_fresh`; no relay, no wait).
+                let named = |machines: &std::collections::BTreeMap<String, String>| {
+                    machines
+                        .iter()
+                        .find(|(key, host)| *key == name || host.eq_ignore_ascii_case(name))
+                        .map(|(key, host)| (key.clone(), host.clone()))
+                };
+                if let Some((key, host)) = self.mesh_book_find_fresh(RELIST_WAIT, named).await {
+                    return Ok(json!({"daemonId": key, "host": host}));
+                }
                 return Err(RpcError::not_found(format!(
                     "{name} is not one of your machines the team hub lists"
                 )));
@@ -1099,6 +1111,12 @@ impl Hub {
 /// heartbeat, then a read of at most 20 s (`server/mesh_relay.rs` `BOOK_READ_BUDGET`), with room.
 #[cfg(feature = "hub-carrier")]
 pub(crate) const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How long `resolve` waits, on a miss in a healthy hub's last read, for a fresh read that may
+/// list the target: one heartbeat asked for, then a read of at most 20 s (`BOOK_READ_BUDGET`).
+#[cfg(feature = "hub-carrier")]
+// timeout: one re-read of the hub book before "not listed"; not a retry loop.
+const RELIST_WAIT: std::time::Duration = std::time::Duration::from_secs(25);
 
 /// What `resolve` says when the hub is failing and the machine is not in the last list read.
 /// `session move` words its error from it, not as "the hub does not list it".
