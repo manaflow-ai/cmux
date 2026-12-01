@@ -84,7 +84,7 @@ const ACKNOWLEDGED: u8 = 2;
 /// sent to it stays within `ultra_auto::METERED_OVERHEAD` times the data.
 /// Builds before it ignore the bit.
 const METERED: u8 = 4;
-/// The `lossy` flag: the sender loses more than 1 % of what arrives (before
+/// The `lossy` flag: the sender loses more than media's line of what arrives (before
 /// repair), so the receiver's media is repaired under the class rule
 /// (`ultra::MEDIA_REPAIR_ENV`), whose own loss window only sees the other
 /// direction. Sent only by a side with that rule on; builds before it ignore
@@ -112,7 +112,8 @@ pub(crate) struct Hello {
     pub(crate) acknowledged: bool,
     /// The sender's network is metered: keep repair sent to it capped.
     pub(crate) metered: bool,
-    /// The sender sees more than 1 % loss on the way in ([`LOSSY`]).
+    /// The sender sees loss on the way in above media's line ([`LOSSY`],
+    /// `ultra_loss::LossyLine`).
     pub(crate) lossy: bool,
     /// Version 1 on the wire: no instance numbers or challenges, and `echo`
     /// (any value) stands for the version-1 `heard` flag.
@@ -237,7 +238,7 @@ pub(crate) struct Negotiation {
     configured: UltraMode,
     /// This side's network is metered (Auto on cellular).
     metered: bool,
-    /// This side sees more than 1 % loss on the way in
+    /// This side sees loss above media's line on the way in
     /// ([`Negotiation::report_lossy`]).
     lossy: bool,
     /// This side's instance number.
