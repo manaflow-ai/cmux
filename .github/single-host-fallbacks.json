@@ -381,10 +381,6 @@
       "fallback": "an off switch, not a host: unset (or anything but `1`) sends feat-cmux-next's and main's PR and issue bot jobs (risk evidence, merge freeze, labels, triage, PR status...) to cmux-gcp-pr-control-jit-x64, one-job JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the CI_TRUSTED_RUNNER selector after it in the same runs-on, Blacksmith 4 vCPU by default. That is the Blacksmith overflow (Leo, 2026-11-19: \"stop ... relying on it\")",
       "after_minutes": 10
     },
-    "CI_GATE_SKIP_FLEET": {
-      "fallback": "an off switch, not a host: unset (or anything but `1`) sends backend-migrations.yml's plan, apply-staging, apply-production and gate jobs to cmux-gcp-gate-jit-x64, the reserved required-gate label: one-job GCP JIT VMs the cmuxterm-hq runner_pool reconciler makes on demand under a warm floor (never one host); `1` restores the frozen blacksmith-4vcpu-ubuntu-2404 literal after it in the same runs-on",
-      "after_minutes": 10
-    },
     "CI_REPAIR_SKIP_FLEET": {
       "fallback": "an off switch, not a host: unset (or anything but `1`) sends the repair workflows (compile attribution, owned-pool rescue, stale-run janitor) to cmux-gcp-repair-jit-x64, one-job JIT VMs made on demand (never one host); `1` restores the CI_TRUSTED_RUNNER selector after it in the same runs-on, Blacksmith 4 vCPU by default",
       "after_minutes": 10
