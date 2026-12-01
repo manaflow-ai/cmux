@@ -5,6 +5,9 @@ use super::*;
 #[path = "meta_cell.rs"]
 mod meta_cell;
 pub(super) use meta_cell::MetaCell;
+#[path = "on_first_use.rs"]
+mod on_first_use;
+pub(super) use on_first_use::OnFirstUse;
 
 /// The steers of a session's running turn that Send now can hurry (`Session::steer_now`).
 #[derive(Default)]
@@ -262,12 +265,8 @@ pub struct Session {
     /// How many open sub-sessions below it wait on the person, and since when in ms; (0, 0)
     /// while none does (`asks_below.rs`).
     pub(super) asks_below: StdMutex<(u32, u64)>,
-    /// How many things it waits on that wake it by themselves, as last counted: the summary's
-    /// `backgroundWaits` (`background_waits.rs`).
-    pub(super) background_waits: StdMutex<u32>,
-    /// Its running background tasks that bring their end to it, as last read from its task
-    /// folder (`background_waits.rs`): a summary never reads the folder.
-    pub(super) bg_notifying: std::sync::atomic::AtomicU32,
+    /// What it waits on that wakes it by itself: the working shelf's count (`background_waits.rs`).
+    pub(super) waits: super::background_waits::Waits,
     /// A turn ended unseen while that work still ran: the chat turns unread when the work ends
     /// (manaflow-ai/cmux#25563, `work_below.rs`).
     pub(super) unread_after_work: AtomicBool,
@@ -692,25 +691,6 @@ pub(super) struct InboundChannel {
 
 /// How many items a chat's inbound channel holds before its producers wait.
 const INBOUND_CAPACITY: usize = 1024;
-
-/// A chat's state that only a running turn writes, made at its first use. A chat that is only
-/// loaded from the store and listed holds one pointer for it instead of the whole value: at
-/// 1,000 idle chats the `Session` inline size is most of `make_session`'s heap
-/// (goals/infinite-items-flat). Reads and writes go through `Deref`, so call sites are unchanged.
-pub(super) struct OnFirstUse<T>(std::sync::OnceLock<Box<T>>);
-
-impl<T> Default for OnFirstUse<T> {
-    fn default() -> Self {
-        Self(std::sync::OnceLock::new())
-    }
-}
-
-impl<T: Default> std::ops::Deref for OnFirstUse<T> {
-    type Target = T;
-    fn deref(&self) -> &T {
-        self.0.get_or_init(|| Box::new(T::default()))
-    }
-}
 
 thread_local! {
     /// The chats whose inbox this thread restores now ([`Session::inbox`]), by address.
