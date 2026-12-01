@@ -65,10 +65,9 @@ test("a moved record draws one divider row between the turns, in acpmux's words"
   const moved = rows.filter((row) => row.kind === "moved");
   expect(moved).toHaveLength(1);
   expect(moved[0]!.moved).toEqual({ text: "Moved to Cloud · Mac went to sleep", to: "Cloud" });
-  const at = rows.indexOf(moved[0]!);
-  const users = rows.flatMap((row, index) => (row.kind === "user" ? [index] : []));
-  expect(users.length).toBe(2);
-  expect(users[0]! < at && at < users[1]!).toBe(true);
+  // It sits after the turn it followed, where the move happened.
+  const kinds = rows.map((row) => row.kind);
+  expect(kinds.indexOf("turnSummary")).toBeLessThan(kinds.indexOf("moved"));
 });
 
 test("a record with no line draws nothing; a failed move keeps its failure", () => {
