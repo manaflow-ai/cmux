@@ -1,0 +1,6 @@
+long-2000: 47760 steps, 7716 rows drawn (11320 before folding), 160869 s simulated in 67674 ms; violations none; mid-turn sibling folds none
+trace: /tmp/ptb6prof/t2000.jsonl
+
+real	1m8.526s
+user	1m23.019s
+sys	0m20.547s

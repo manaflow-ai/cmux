@@ -1,0 +1,19 @@
+== round 1 before
+turns=850 steps=20298 rows=3280 mean=0.098ms last1000=0.117ms worst=9.6ms
+turns=4000 steps=95520 rows=15430 mean=0.179ms last1000=0.290ms worst=23.5ms
+== round 1 after
+turns=850 steps=20298 rows=3280 mean=0.110ms last1000=0.121ms worst=13.6ms
+turns=4000 steps=95520 rows=15430 mean=0.189ms last1000=0.266ms worst=38.5ms
+== round 2 before
+turns=850 steps=20298 rows=3280 mean=0.132ms last1000=0.118ms worst=15.1ms
+turns=4000 steps=95520 rows=15430 mean=0.212ms last1000=0.335ms worst=26.0ms
+== round 2 after
+turns=850 steps=20298 rows=3280 mean=0.105ms last1000=0.125ms worst=12.1ms
+turns=4000 steps=95520 rows=15430 mean=0.162ms last1000=0.237ms worst=21.3ms
+== round 3 before
+turns=850 steps=20298 rows=3280 mean=0.102ms last1000=0.107ms worst=12.6ms
+turns=4000 steps=95520 rows=15430 mean=0.178ms last1000=0.290ms worst=18.7ms
+== round 3 after
+turns=850 steps=20298 rows=3280 mean=0.101ms last1000=0.109ms worst=11.1ms
+turns=4000 steps=95520 rows=15430 mean=0.175ms last1000=0.301ms worst=22.8ms
+AB-DONE

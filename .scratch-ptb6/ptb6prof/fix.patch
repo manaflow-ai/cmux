@@ -1,0 +1,21 @@
+diff --git a/webviews/src/agent-session/acpmux/direct.ts b/webviews/src/agent-session/acpmux/direct.ts
+index 0640838d072..f6c6e141a53 100644
+--- a/webviews/src/agent-session/acpmux/direct.ts
++++ b/webviews/src/agent-session/acpmux/direct.ts
+@@ -11176,6 +11176,16 @@ export class AcpmuxDirectClient {
+ 
+   /// The call a background shell's update is about: the newest call with its tool call id (an adapter that numbers per process reuses ids, cx-jzhka). Without an id, the newest shell call running the same command that has not ended in the background.
+   private backgroundCall(task: BackgroundUpdate): [AcpmuxRow, number] | undefined {
++    // By id, the call's row from `toolRows` (this prompt's calls) or `openCalls` (still running past a
++    // prompt): no walk over every row, which grew with the chat (a long session's every shell update
++    // scanned all of its calls). The walk stays for an id neither map holds.
++    if (task.toolCallId) {
++      const rowId = this.toolRows.get(task.toolCallId) ?? this.openCalls.get(task.toolCallId);
++      const row = rowId === undefined ? undefined : this.rows.get(rowId);
++      const items = row?.kind === "activity" ? (row.items ?? []) : [];
++      for (let index = items.length - 1; index >= 0; index -= 1)
++        if (items[index]!.tool?.id === task.toolCallId) return [row!, index];
++    }
+     let found: [AcpmuxRow, number] | undefined;
+     for (const row of this.rows.values()) {
+       if (row.kind !== "activity") continue;
