@@ -769,6 +769,7 @@ fn device_help_names_every_device_verb_and_points_vms_at_vm() {
         "SELECTOR show",
         "device revoke|rotate",
         "device doctor",
+        "cmux phone doctor",
         "cmux vm --help",
         "`cmux machine` is the old name",
     ] {
