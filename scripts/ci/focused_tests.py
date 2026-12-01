@@ -58,6 +58,7 @@ broader tiers (fast tier, swift test) still cover it at the candidate build.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -334,6 +335,91 @@ def python_tests(root: Path) -> dict[str, str]:
             for directory in PYTHON_TEST_DIRS for p in sorted((root / directory).glob("test_*.py"))}
 
 
+# A folder a test enumerates counts only when it is small: one that lists cmux-tui/crates to find the crates reads
+# no single file of it, and would route every Rust change to every such test.
+MAX_READ_DIR_FILES = 500
+CODE_DIRS = ("scripts/", "tests/")  # imports already map these; a read of one is not a data dependency
+
+
+def _chain(node: ast.AST) -> str | None:
+    """`ROOT / "docs" / "privacy.md"` (any Path chain of string parts) as "docs/privacy.md"; a bare string constant too."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        left, right = _chain(node.left), _chain(node.right)
+        if right is not None and isinstance(node.right, ast.Constant):
+            return right if left is None else f"{left}/{right}"
+    return None
+
+
+def declared_reads(text: str) -> set[str]:
+    """The repo-relative paths a Python source spells out: string constants and Path-division chains
+    (`ROOT / "docs" / "privacy.md"`, `ROOT / ".github" / "workflows"`). Whether one is a file or a directory is
+    decided against the tree by test_reads()."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return set()
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        value = _chain(node) if isinstance(node, (ast.Constant, ast.BinOp)) else None
+        if value and len(value) < 200 and "\n" not in value and " " not in value:
+            found.add(value.strip("/").removeprefix("./"))
+    return found
+
+
+ENUMERATES = re.compile(r"\.(?:glob|rglob|iterdir)\(|os\.(?:walk|listdir|scandir)\(|\bglob\.glob\(")
+
+
+def test_reads(root: Path, corpus: dict[str, str], modules: dict[str, list[str]]) -> dict[str, set[str]]:
+    """Per test: the tracked files, and the directories it enumerates (a glob, rglob, iterdir, walk or listdir in
+    its source), that it spells with two or more segments outside scripts/ and tests/ (the import graph covers
+    those), itself and through the tests/ helper modules it imports. A directory a source only names to open one
+    file under it counts for that file, which the exact read already gives. This is the detector for "a PR edits a
+    file a test reads and the test does not run": test_ci_step_table.py reaches every .github/workflows file
+    through test_ci_post_merge_checks.load_workflows (a glob); test_egress_gate.py spells ROOT / "docs" / "privacy.md"."""
+    exists: dict[str, bool] = {}
+    cache: dict[str, set[str]] = {}
+    # Only what git tracks: a path on disk alone (a `.build/` folder, `.git/HEAD` where `.git` is a folder, a file a
+    # local tool wrote) differs between a CI checkout, a lane's worktree and a laptop, so ci/test-reads.txt derived from
+    # it drifted by the machine (cmux-next checks, Companion workflows, 2026-12-01). No git: what is on disk.
+    listing = subprocess.run(["git", "-C", str(root), "ls-files", "-z"], capture_output=True, text=True)
+    files = {p for p in listing.stdout.split("\0") if p} if listing.returncode == 0 else None
+    folders = {str(parent) for f in files or () for parent in Path(f).parents if str(parent) != "."}
+
+    def on_disk(r: str) -> bool:
+        return (root / r).exists() if files is None else r in files or r in folders
+
+    def is_file(r: str) -> bool:
+        return (root / r).is_file() if files is None else r in files
+
+    def reads_of(text: str) -> set[str]:
+        if text in cache:
+            return cache[text]
+        enumerates = bool(ENUMERATES.search(text))
+        out = set()
+        for r in declared_reads(text):
+            if "/" not in r or r.startswith(CODE_DIRS) or "*" in r or r.startswith(("/", "..")):
+                continue
+            if r not in exists:
+                exists[r] = on_disk(r)
+            if exists[r] and (is_file(r) or (enumerates and len(tracked(root, r)) <= MAX_READ_DIR_FILES)):
+                out.add(r)
+        cache[text] = out
+        return out
+
+    helper: dict[str, set[str]] = {}
+
+    def helper_reads(stem: str) -> set[str]:
+        if stem not in helper:
+            helper[stem] = set().union(*(reads_of((root / p).read_text(encoding="utf-8", errors="replace"))
+                                         for p in modules.get(stem, ()) if p.startswith("tests/") and (root / p).is_file()))
+        return helper[stem]
+
+    return {test: reads_of(text).union(*(helper_reads(name) for name in python_imports(text) if name in modules))
+            for test, text in corpus.items()}
+
+
 def distinctive(path: str) -> str | None:
     name = Path(path).name
     if not path.startswith(BASENAME_DIRS) or name in COMMON or "." not in name or len(name) < 8:
@@ -354,6 +440,7 @@ def plan(root: Path, files: list[str]) -> dict:
     native: dict[str, str] = {}
     docs: list[str] = []
     unmapped = []
+    reads = None  # test_reads(), read on the first path
     corpus_web = None  # WebTests, read on the first webviews change
     py_imports = PythonImports(root) if any(f.startswith(PY_MODULE_DIRS) and f.endswith(".py") for f in files) else None
     test_imports = {test: python_imports(text) for test, text in corpus.items()} if py_imports else {}
@@ -369,9 +456,6 @@ def plan(root: Path, files: list[str]) -> dict:
             swift.setdefault((next_package, target), "cmux_next_route.py")
     for path in files:
         hit = path in next_files and bool(next_tests is None or next_tests)
-        if path.endswith(".md"):
-            docs.append(path)
-            continue
         if path.startswith(WEB):
             if corpus_web is None:
                 corpus_web = WebTests(root)
@@ -417,6 +501,13 @@ def plan(root: Path, files: list[str]) -> dict:
                 outside = cargo_outside_reads(root)
             if any(path == ref or path.startswith(ref + "/") for ref in outside):
                 cargo.append(path)
+                hit = True
+        if reads is None:
+            reads = test_reads(root, corpus, (py_imports or PythonImports(root)).modules)
+        for test, found in reads.items():
+            via = next((r for r in sorted(found) if path == r or path.startswith(r + "/")), None)
+            if test != path and via:
+                python.setdefault(test, f"reads {via} (reaches {path})")
                 hit = True
         name = distinctive(path)
         for test, text in corpus.items():

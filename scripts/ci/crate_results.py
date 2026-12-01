@@ -289,7 +289,7 @@ def parse_args(args: list[str]) -> tuple[list[str], list[str], list[str]] | None
 def step_doc(env: dict[str, str]) -> dict:
     step = ci_steps.load().steps.get(STEP)
     fields = {} if step is None else {f: getattr(step, f) for f in ci_steps.Step.__dataclass_fields__
-                                      if f not in ("title", "about")}
+                                      if f not in ("title", "about", "inputs_from")}
     return {"step": fields, "machine": {v: env.get(v, "") for v in ci_steps.MACHINE_VARS}}
 
 
