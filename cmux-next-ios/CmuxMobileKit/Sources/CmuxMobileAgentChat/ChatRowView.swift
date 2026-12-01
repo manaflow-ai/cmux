@@ -179,6 +179,8 @@ struct ChatRowView: View {
             EditedFilesCard(changeSet: changes)
         case .stopped:
             Text("Stopped").font(.footnote).foregroundStyle(.tertiary)
+        case .handoff(let handoff):
+            HandoffDivider(text: handoff.text)
         case .subagentOf(let parent):
             SubagentOfPill(parent: parent)
         case .subagentFooter(let footer):

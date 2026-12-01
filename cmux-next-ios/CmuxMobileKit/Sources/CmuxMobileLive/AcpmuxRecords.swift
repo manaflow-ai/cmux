@@ -161,6 +161,8 @@ struct AcpmuxRecords {
         case "elevation_decision":
             guard let id = msg["secretId"]?.stringValue else { return [] }
             return [.elevationDecision(id: id)]
+        case "transferred_in":
+            return [.handedOff(AgentHandoff(record: msg))]
         default:
             return []
         }

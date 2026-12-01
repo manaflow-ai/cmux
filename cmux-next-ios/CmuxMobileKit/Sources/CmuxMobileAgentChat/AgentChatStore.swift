@@ -32,6 +32,8 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
     public var hiddenToolCalls: Set<String> = []
+    /// The chat moved after this turn: its "Handed off to …" divider (``AgentHandoff``).
+    public var handoff: AgentHandoff?
 
     /// The key the turn's rows were drawn under before the Mac named the turn: the bubble this phone
     /// drew as it sent (`localSend`) keeps its rows when the Mac's turn takes its place, so the
@@ -1226,6 +1228,9 @@ public final class AgentChatStore {
             promptSeqs[turnId] = seq
         case .bookmarks(let seqs):
             bookmarkedSeqs = Set(seqs)
+        case .handedOff(let handoff):
+            // Where the move happened: after the turn the chat left from.
+            if let index = turns.indices.last { turns[index].handoff = handoff }
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil

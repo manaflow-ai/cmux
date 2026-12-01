@@ -40,6 +40,15 @@ fn agent_process_changes_are_transcript_records() {
     }
 }
 
+/// A moved chat's arrival (`transferred_in`) reaches a `transcript` reader, live and paged: the Mac
+/// pane and the phone draw its "Handed off to ..." divider where the move happened.
+#[test]
+fn a_moved_chats_arrival_is_a_transcript_record() {
+    assert!(is_transcript(&mux("transferred_in")));
+    let transcript = EventFilter::parse(Some(&json!(["transcript"]))).unwrap();
+    assert!(!transcript.surely_skips(b"mux", b"transferred_in"));
+}
+
 /// A chat client notes a policy its harness cannot keep where it was
 /// logged, as it notes a failover.
 #[test]

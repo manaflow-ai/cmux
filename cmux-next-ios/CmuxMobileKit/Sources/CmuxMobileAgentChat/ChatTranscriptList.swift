@@ -1795,6 +1795,7 @@ extension ChatRow {
         case .working: "working"
         case .editedFiles: "editedFiles"
         case .stopped: "stopped"
+        case .handoff: "handoff"
         case .failed: "failed"
         case .actions: "actions"
         case .nextStep: "nextStep"
@@ -1873,6 +1874,7 @@ extension ChatRow {
         case .subagents(let ids): return 45 + CGFloat(ids.count) * 52
         case .editedFiles(let changes): return 49 + CGFloat(changes.files.count) * 44
         case .stopped: return 18
+        case .handoff: return 28
         case .subagentOf: return 28
         case .subagentFooter: return 24
         case .failed: return 170

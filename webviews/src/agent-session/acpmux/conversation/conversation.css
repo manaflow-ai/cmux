@@ -4380,6 +4380,27 @@ button.cv-tool:not(.cv-sent, :disabled):is(:hover, :focus-visible):not(:has(.cv-
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* A moved chat's "Handed off to Cloud" divider (rows/NoticeRow.tsx `handoff`): the quiet words
+   centered between two hairlines, on the row's one 20px line. */
+.cv-notice.cv-handoff {
+  display: flex;
+  align-items: center;
+  gap: var(--cv-live-gap);
+}
+.cv-notice.cv-handoff::before,
+.cv-notice.cv-handoff::after {
+  content: "";
+  flex: 1 1 0;
+  min-width: 16px;
+  border-top: 1px solid var(--ds-surface-card-line);
+}
+.cv-notice.cv-handoff > .cv-tool__text {
+  flex: 0 1 auto;
+  color: var(--cv-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Tool row type, set by a transcript look (transcriptLook.ts toolTypeVariables; Leo, 2026-11-18:
    "you guys need to be tuning font sizes for tool calls and such too"). Each rule applies only while
    its token is set (`data-transcript-tool-*` on the root, transcriptLookAttributes), so the cmux look

@@ -455,6 +455,7 @@ export {
   appendThought,
 } from "./direct/toolItems";
 import { unknownParamRefused, withoutParam } from "./relaySkew";
+import { handoffText } from "./conversation/handoff";
 export { permissionFromMessage, permissionDiffs, permissionPlan } from "./direct/permissions";
 export {
   queuedMessage,
@@ -10088,6 +10089,13 @@ export class AcpmuxDirectClient {
       } else if (event.kind === BOOKMARKS_KIND) {
         // Another pane (or the TUI) marked a prompt: the minimap shows acpmux's marks.
         bookmarksHeard(event.sessionId ?? this.selectedSessionId, event.msg?.bookmarks);
+      } else if (event.kind === "transferred_in") {
+        // The chat moved here (Move to Cloud, Bring Back Local, any machine move): one quiet divider
+        // where it happened, "Handed off to Cloud" or "Handed off to <device>" (conversation/handoff.ts;
+        // Leo, 2026-12-01: "thsi is the handoff state we need"). Durable: it is the log's own record,
+        // so a reopened chat, another window and the phone draw it in the same place.
+        const id = `handed-off-${event.seq}`;
+        this.rows.set(id, { id, version: 1, at: event.at, kind: "notice", text: handoffText(msg), handoff: true });
       } else if (event.kind === "forked") {
         this.forkedAtSeq = event.seq;
         // Where the chat's history ends and the fork's begins, and from which chat (Leo, 2026-11-06:

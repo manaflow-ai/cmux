@@ -75,6 +75,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case turnRetried(previousTurnID: String, turnID: String)
     case turnStarted(turnId: String, at: Date)
     case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date)
+    /// The chat moved to the machine whose log this is (`transferred_in`): its "Handed off to …"
+    /// divider goes after the turn shown last (``AgentHandoff``).
+    case handedOff(AgentHandoff)
     /// The record seq of a turn's `turn_result`: the turn a fork through it keeps
     /// (`acp.session.fork {throughSeq}`, the Mac's Edit and Resend of an earlier prompt).
     case turnSeq(turnId: String, seq: Int)

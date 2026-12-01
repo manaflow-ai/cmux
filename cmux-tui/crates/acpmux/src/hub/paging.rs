@@ -100,6 +100,9 @@ pub const TRANSCRIPT_MUX_KINDS: &[&str] = &[
     "capacity_failover",
     "capacity_restored",
     "forked",
+    // The chat moved here (Move to Cloud, Bring Back Local, any machine move; `transfer_in.rs`):
+    // the Mac pane and the phone draw its "Handed off to ..." divider where it happened.
+    "transferred_in",
     "imported",
     "session_offer",
     "session_offer_decision",

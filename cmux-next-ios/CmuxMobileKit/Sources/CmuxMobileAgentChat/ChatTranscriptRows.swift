@@ -62,6 +62,8 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         case subagentOf(String)
         /// A subagent transcript's last row: its state, or the Mac being offline.
         case subagentFooter(SubagentFooter)
+        /// The chat moved after this turn: "Handed off to Cloud" or "… to <device>" (``AgentHandoff``).
+        case handoff(AgentHandoff)
     }
 
     /// The session line's text: "Session started …", or "Showing messages since …" when
@@ -465,6 +467,9 @@ final class ChatTranscriptBuilder {
             add("a-\(rowKey)", .actions(turn, isLast: context.isLast), gap: nextGap - 4)
         case .running:
             break
+        }
+        if let handoff = turn.handoff {
+            add("h-\(rowKey)", .handoff(handoff))
         }
         rowsMade += rows.count - reused
         return (rows, waits)

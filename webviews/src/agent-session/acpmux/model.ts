@@ -532,6 +532,8 @@ export type AcpmuxRow = {
   text?: string;
   /// A fork's "Forked from" notice: the chat its name links to (conversation/ForkedFromLine.tsx).
   forkedFrom?: ForkedFrom;
+  /// A moved chat's "Handed off to …" divider (direct.ts `transferred_in`, rows/NoticeRow.tsx).
+  handoff?: true;
   /// Codex's explicit message phase; absent without phase metadata.
   assistantPhase?: "commentary" | "final_answer";
   /// The text is whole: no more deltas, though the row can stay `streaming` until its turn ends. Codex
