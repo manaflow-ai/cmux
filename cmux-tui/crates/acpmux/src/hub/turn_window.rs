@@ -20,14 +20,14 @@ pub struct TurnWindow {
 impl Hub {
     /// The newest `turns` turns of chat `id` before seq `before`, as one page of `filter`'s
     /// records, oldest first: what a chat shows when it opens, and each older window as the
-    /// person scrolls up. It finds where the window starts by reading the log's copies of its
-    /// prompts back from `before` (`store/kind_index.rs`, as [`Hub::prompt_index`] does) and
-    /// stops at the `turns`-th prompt that opens a turn, then reads the records from there to
-    /// `before` back from `before`, so one read costs the window's turns, never the chat's:
+    /// person scrolls up. It reads the newest records before `before` that `limit` and
+    /// `max_bytes` allow, then the log's copies of the prompts in that span
+    /// (`store/kind_index.rs`, as [`Hub::prompt_index`] does), and starts the window at the
+    /// `turns`-th prompt that opens a turn, so one read costs the window, never the chat:
     /// opening a chat of 7.5M records read and sent the same newest page as one of a thousand
     /// only after the app had walked back turn by turn, page by page (Leo, 2026-11-30: "the
-    /// mango gui chat is just insanely slow"). `limit` and `max_bytes` still bound the page; a
-    /// window cut short by them ends at its oldest record, and the next read goes on from there.
+    /// mango gui chat is just insanely slow"). A turn bigger than the page bounds allow splits;
+    /// such a window ends at its oldest record, and the next read goes on from there.
     pub fn turn_window(
         &self,
         id: &str,
@@ -39,11 +39,25 @@ impl Hub {
     ) -> Result<TurnWindow> {
         let turns = turns.clamp(1, MAX_WINDOW_TURNS);
         let before_seq = before.unwrap_or(u64::MAX);
+        // The newest records before `before` that `limit` and `max_bytes` allow, read first, so
+        // the read never reaches past what the reply can carry: a chat whose turns run to
+        // megabytes each cost a turn scan of tens of megabytes per window when the prompts were
+        // found first.
+        let page = self.events_page(id, 0, before, limit, max_bytes, true, filter)?;
+        let Some(oldest) = page.events.first().map(|rec| rec.seq) else {
+            return Ok(TurnWindow::default());
+        };
+        // The prompts that open a turn in the page's span, newest first, read from the log's
+        // copies of them: the `turns`-th is where the window starts.
         let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"user_message";
         let mut opened = 0usize;
         let mut start: Option<u64> = None;
-        self.store.scan_back_indexed(id, 0, before_seq, &skip, &mut |rec| {
-            if rec.seq >= before_seq || rec.dir != "mux" || rec.kind != "user_message" {
+        let after = oldest.saturating_sub(1);
+        self.store.scan_back_indexed(id, after, before_seq, &skip, &mut |rec| {
+            if rec.seq >= before_seq || rec.seq < oldest {
+                return rec.seq >= oldest;
+            }
+            if rec.dir != "mux" || rec.kind != "user_message" {
                 return true;
             }
             if rec.msg.get("steer") == Some(&Value::Bool(true)) {
@@ -53,24 +67,19 @@ impl Hub {
             start = Some(rec.seq);
             opened < turns
         })?;
-        // Fewer turns than asked: the window reads to the log's start.
-        let after = match start {
-            Some(seq) if opened >= turns => seq.saturating_sub(1),
-            _ => 0,
-        };
-        let page = self.events_page(id, after, before, limit, max_bytes, true, filter)?;
-        let oldest = page.events.first().map(|rec| rec.seq);
-        let next = if page.has_more {
-            oldest
-        } else if after > 0 {
-            Some(after + 1)
-        } else {
-            None
-        };
-        let has_more = next.is_some_and(|seq| seq > 1);
+        let mut events = page.events;
+        let mut has_more = page.has_more;
+        if let Some(seq) = start.filter(|_| opened >= turns) {
+            // The window holds its turns whole: older records go to the next window.
+            let cut = events.partition_point(|rec| rec.seq < seq);
+            has_more |= cut > 0;
+            events.drain(..cut);
+        }
+        let next = events.first().map(|rec| rec.seq).filter(|seq| has_more && *seq > 1);
+        let has_more = next.is_some();
         Ok(TurnWindow {
-            page: EventPage { events: page.events, has_more },
-            before: next.filter(|_| has_more),
+            page: EventPage { events, has_more },
+            before: next,
             turns: opened.min(turns),
         })
     }
