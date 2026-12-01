@@ -600,7 +600,7 @@ try {
   const byP99 = [...pool].sort((a, b) => roundP99(a) - roundP99(b));
   const picked = byP99[Math.floor((byP99.length - 1) / 2)]!;
   const { idle, busy, streamed } = picked;
-  console.log("QD", JSON.stringify(await page.evaluate(() => (globalThis as any).__qd)));
+  console.log("QD", JSON.stringify(await page.evaluate(() => (globalThis as any).__qd)), JSON.stringify(await page.evaluate(() => (globalThis as any).__rf)));
   const trayChildren = await page.evaluate(
     (names) => names.filter((name) => document.body.innerText.includes(name)).length,
     Array.from({ length: CHILDREN }, (_, i) => childName(i)),
