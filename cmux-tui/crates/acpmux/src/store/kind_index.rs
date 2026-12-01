@@ -168,21 +168,21 @@ pub const ADOPTION_KINDS: &[&str] = &[
     "subagent_progress.replay",
 ];
 
-/// A tool call line that names a subagent (`hub/work_below.rs` `names_subagents`, by the same
-/// bytes): a copy holds it, though the copy holds no other tool call.
+/// Tool call naming a subagent (`hub/work_below.rs` `names_subagents`): kept in kind copies.
 pub(crate) fn names_subagent(line: &[u8]) -> bool {
     record_kind(line).is_some_and(|kind| {
         matches!(
             kind,
             b"tool_call" | b"tool_call_update" | b"tool_call.replay" | b"tool_call_update.replay"
         )
-    }) && (memchr::memmem::find(line, b"\"spawnAgent\"").is_some()
-        || memchr::memmem::find(line, b"\"subagent\":{").is_some())
+    }) && [b"\"spawnAgent\"".as_slice(), b"\"subagent\":{", b"\"invoke_subagent\""]
+        .into_iter()
+        .any(|needle| memchr::memmem::find(line, needle).is_some())
 }
 
 /// The folder of a chat's copies, beside its `events`.
 pub const DIR: &str = "events-index";
-const SCHEMA: &str = "acpmux.kind-index.v6";
+const SCHEMA: &str = "acpmux.kind-index.v7";
 
 /// A copy's first line, its header, padded with spaces to this many bytes and a newline, so an
 /// addition writes it again in place ([`LocalStore::append_kind_index`]).
