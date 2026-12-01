@@ -79,12 +79,16 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: main
+          # Its own folder: a gateway Mac reuses its workspace, and a sparse checkout over another job's full tree
+          # fails ("not uptodate; will not remove from working tree", job 142289726788).
+          path: .snapshot-dispatcher
           persist-credentials: false
           sparse-checkout: |
             scripts/ci/ios_snapshot_dispatch.py
           sparse-checkout-cone-mode: false
       - name: Dispatch and await this request's snapshot
         id: snapshot
+        working-directory: .snapshot-dispatcher
         env:
           GH_TOKEN: ${{ github.token }}
           SNAPSHOT_TRUSTED: 'true'
