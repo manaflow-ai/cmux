@@ -5,6 +5,7 @@ import path from "node:path";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
+import { PLUS_PICKER } from "../src/agent-session/acpmux/composerSelectors";
 
 await requireBrowserLane("composer-action-glyph-parity.browser.test.ts", async () => {
   setDefaultTimeout(300_000);
@@ -49,7 +50,7 @@ await requireBrowserLane("composer-action-glyph-parity.browser.test.ts", async (
         await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
         if (seeThrough) await page.evaluate(() => document.documentElement.setAttribute("data-cmux-see-through", ""));
         await page.addStyleTag({ content: "* { transition: none !important; }" });
-        const PLUS = ".acpmux-composer-plus .acpmux-picker-button";
+        const PLUS = PLUS_PICKER;
         const MIC = ".acpmux-composer-actions .acpmux-mic";
         await page.locator(MIC).first().waitFor();
         await page.mouse.move(1, 1);

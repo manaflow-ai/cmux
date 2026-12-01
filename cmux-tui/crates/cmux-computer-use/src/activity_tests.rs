@@ -166,3 +166,16 @@ fn it_keeps_at_most_max_sessions() {
     assert!(rig.reporter.point_of("s0").is_none(), "the oldest went first");
     assert!(rig.reporter.point_of(&format!("s{}", super::MAX_SESSIONS + 4)).is_some());
 }
+
+#[test]
+fn clear_ends_every_tracked_session_including_stopped_ones() {
+    let rig = rig();
+    rig.reporter.note_target("s1", "Claude Code", "77", safari());
+    rig.reporter.note_stopped("s1", true);
+    rig.take();
+    rig.reporter.clear();
+    assert_eq!(rig.take(), vec![json!({"type": "activity", "session": "s1", "ended": true})]);
+    assert!(rig.reporter.window_of("s1").is_none());
+    rig.reporter.clear();
+    assert!(rig.take().is_empty(), "a second clear emits nothing");
+}

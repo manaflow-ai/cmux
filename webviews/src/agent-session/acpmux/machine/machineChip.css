@@ -1,0 +1,105 @@
+/* The composer's machine chip (MachineChip.tsx): the place chip's look (place/place.css) with the
+   machine's state dot on its icon, and the menu's head row and its last-failed line. */
+/* Centered in the composer's bottom row, out of its flow (ComposerBox `footCenter`), as the Customize
+   button is; at most a third of the row, the name ellipsized. */
+.acpmux-machine-chip-slot[data-place="center"] {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  max-width: 33%;
+}
+.acpmux-machine-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-height: 24px;
+  max-width: 100%;
+  padding: 0 var(--ds-space-2, 8px);
+  border: 0;
+  border-radius: var(--ds-radius-control, 8px);
+  background: transparent;
+  color: var(--agent-muted);
+  font: inherit;
+  cursor: default;
+}
+.acpmux-machine-chip:hover,
+.acpmux-machine-chip[data-popup-open] {
+  background: color-mix(in srgb, var(--agent-text) 8%, transparent);
+  color: var(--agent-text);
+}
+.acpmux-machine-chip:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--agent-text) 40%, transparent);
+  outline-offset: 1px;
+}
+.acpmux-machine-chip-icon {
+  position: relative;
+  display: inline-flex;
+}
+.acpmux-machine-chip-icon > .acpmux-machine-chip-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  box-shadow: 0 0 0 1.5px var(--agent-bg, transparent);
+}
+.acpmux-machine-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.acpmux-machine-chip-state,
+.acpmux-machine-menu-state {
+  color: var(--agent-muted);
+  white-space: nowrap;
+}
+.acpmux-machine-chip-state::before {
+  content: "·";
+  margin-right: var(--ds-space-1);
+}
+.acpmux-machine-chip-dot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--agent-muted);
+}
+.acpmux-machine-chip-dot[data-dot="live"] {
+  background: var(--agent-success, var(--acpmux-add, currentColor));
+}
+.acpmux-machine-chip-dot[data-dot="busy"] {
+  background: var(--agent-warning, currentColor);
+  animation: acpmux-machine-chip-pulse 1.4s ease-in-out infinite;
+}
+.acpmux-machine-chip-dot[data-dot="error"] {
+  background: var(--agent-danger, currentColor);
+}
+@keyframes acpmux-machine-chip-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .acpmux-machine-chip-dot[data-dot="busy"] {
+    animation: none;
+  }
+}
+.acpmux-machine-menu-head {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+  padding: var(--ds-space-1) var(--ds-space-2, 8px);
+}
+.acpmux-machine-menu-name {
+  font-weight: 600;
+  color: var(--agent-text);
+}
+.acpmux-machine-menu-failed {
+  margin: 0;
+  padding: var(--ds-space-1) var(--ds-space-2, 8px) 0;
+  max-width: 280px;
+  color: var(--agent-muted);
+  font-size: 0.92em;
+}
