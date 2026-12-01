@@ -115,6 +115,7 @@ public final class PerfCounters: Sendable {
         var stalls: (count: UInt64, totalNanos: UInt64)
         var passes: [SignpostName: SignpostTally.Entry]
         var processByPID: [Int32: Process]
+        var named: [String: PerfSlots.Reading] = [:]
     }
 
     /// One window's deltas.
@@ -148,6 +149,8 @@ public final class PerfCounters: Sendable {
         public var stallNanos: UInt64
         public var passes: [String: Pass]
         public var processes: [ProcessDelta]
+        /// ``PerfSlots``' named slots, by id: a count or a sum is this window's delta, a max the window's largest.
+        public var named: [String: PerfSlots.Value] = [:]
     }
 
     struct State: Sendable {
@@ -168,6 +171,8 @@ public final class PerfCounters: Sendable {
     private struct ProcessSource: Sendable { var read: @Sendable () -> [Process] }
     private let processes = Mutex(ProcessSource(read: { [] }))
     private let window: Duration
+    /// The named slots each window drains; code that bumps one is handed this (inject it, no global).
+    public let slots: PerfSlots
     private let capacity: Int
     private let state = Mutex(State())
     /// Every read: off the main thread, at utility.
@@ -187,9 +192,11 @@ public final class PerfCounters: Sendable {
     /// - Parameters:
     ///   - sources: Where windows read; nil until ``attach(_:)`` (the watchdog attaches itself once made).
     ///   - window: The longest window (tests pass a short one).
+    ///   - slots: The named slots each window drains (``PerfSlots``).
     public init(sources: Sources? = nil, window: Duration = PerfCounters.defaultWindow, capacity: Int = PerfCounters.capacity,
-                ledger: WakeupLedger = .shared) {
+                ledger: WakeupLedger = .shared, slots: PerfSlots = PerfSlots()) {
         self.sources = Mutex(sources)
+        self.slots = slots
         self.window = window
         self.capacity = max(1, capacity)
         // A window may end up to half its length early on a wake that already happened (WakeCoalescer).
@@ -263,7 +270,8 @@ public final class PerfCounters: Sendable {
         let processes = processes.withLock { $0 }.read()
         return Reading(at: sources.now(), gapMax: sources.takeGapMaxNanos(), mainCPUNanos: sources.mainCPUNanos(),
                        gaps: sources.gapCounts(), mainWakes: sources.mainWakes(), stalls: sources.stalls(), passes: sources.passes(),
-                       processByPID: Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first }))
+                       processByPID: Dictionary(processes.map { ($0.pid, $0) }, uniquingKeysWith: { first, _ in first }),
+                       named: slots.read())
     }
 
     /// The window between two readings. A counter that went down (a process's pid reused) counts from zero.
@@ -290,7 +298,8 @@ public final class PerfCounters: Sendable {
                       gapsOver60Hz: minus(now.gaps.over60Hz, last.gaps.over60Hz),
                       gapsOver120Hz: minus(now.gaps.over120Hz, last.gaps.over120Hz),
                       mainWakes: minus(now.mainWakes, last.mainWakes), stalls: minus(now.stalls.count, last.stalls.count),
-                      stallNanos: minus(now.stalls.totalNanos, last.stalls.totalNanos), passes: passes, processes: processes)
+                      stallNanos: minus(now.stalls.totalNanos, last.stalls.totalNanos), passes: passes, processes: processes,
+                      named: PerfSlots.delta(from: last.named, to: now.named))
     }
 
     private static func minus(_ a: UInt64, _ b: UInt64) -> UInt64 { a >= b ? a - b : a }
@@ -352,6 +361,7 @@ extension PerfCounters.Sample {
             "stalls": JSONValue(Int(clamping: stalls)),
             "stall_ms": Self.ms(stallNanos),
             "passes": .object(passes),
+            "named": .object(named.mapValues(\.json)),
             "processes": .array(processes.map { process in
                 [
                     "pid": JSONValue(Int(truncatingIfNeeded: process.pid)), "kind": .string(process.kind), "name": .string(process.name),
