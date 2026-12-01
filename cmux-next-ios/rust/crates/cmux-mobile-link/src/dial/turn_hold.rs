@@ -51,15 +51,10 @@ enum Slot {
     #[default]
     Empty,
     /// An allocation under way; `waiter` is a dial waiting for it.
-    Making {
-        task: JoinHandle<()>,
-        waiter: Waiter,
-    },
-    Ready {
-        carrier: TurnCarrier,
-        made: Instant,
-        route: Option<IpAddr>,
-    },
+    Making { task: JoinHandle<()>, waiter: Waiter },
+    /// Boxed: a `TurnCarrier` is far larger than the other variants (clippy
+    /// large_enum_variant, base red in rust-workspaces / cmux-next-ios/rust).
+    Ready { carrier: Box<TurnCarrier>, made: Instant, route: Option<IpAddr> },
 }
 
 struct State {
@@ -167,12 +162,13 @@ impl TurnHold {
                     return None;
                 }
                 options.timeline.mark("turn_held");
-                Some(EarlyTurn::held(carrier))
+                Some(EarlyTurn::held(*carrier))
             }
             Slot::Making { task, waiter } => {
                 let mut cell = waiter.lock().unwrap_or_else(PoisonError::into_inner);
-                if cell.is_some() {
-                    // Another dial waits for this one already.
+                if cell.as_ref().is_some_and(|sender| !sender.is_closed()) {
+                    // Another dial waits for this one already (a cancelled
+                    // dial's wait is gone, and the next dial takes its place).
                     drop(cell);
                     state.slot = Slot::Making { task, waiter };
                     return None;
@@ -265,7 +261,7 @@ fn deliver(
         }
         return;
     };
-    state.slot = Slot::Ready { carrier, made: Instant::now(), route };
+    state.slot = Slot::Ready { carrier: Box::new(carrier), made: Instant::now(), route };
     let weak = weak.clone();
     let max_age = state.max_age;
     state.timer = Some(tokio::spawn(async move {
