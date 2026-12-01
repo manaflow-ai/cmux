@@ -40,7 +40,7 @@ pub struct WireResult {
 }
 
 /// A typed wire error (`cmux.wire/1` `OpError`).
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct WireError {
     pub code: String,
     pub message: String,
