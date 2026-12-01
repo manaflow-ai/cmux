@@ -40,8 +40,7 @@ import WebKit
 /// `decision`), `toast` (`text`: a pane toast), `open_changes` (the latest turn's changes view), `set_files` (`paths`, `selector` default
 /// `.acpmux-attach-input`: the composer's file input gets those files as a pick in Chromium's open panel),
 /// `models` (the harness's models), `set_model` (`model`, `effort`), `layout_watch` (`ms`, `tolerance`; layoutWatch.ts),
-/// `readiness` (page body, transcript and composer metrics), `cloud_auth` (the native
-/// `cloudMachine.list` reply consumed by the picker), `engine` (`cef` or `webkit:<reason>`), `focus_composer`, `composer_focused`, `click` (`selector`
+/// `readiness` (page body, transcript and composer metrics), `engine` (`cef` or `webkit:<reason>`), `focus_composer`, `composer_focused`, `click` (`selector`
 /// or `text`: a native click on that element, DebugAgentPaneClick), `open_subagent` (`index`, from 1, and `focus`, default
 /// false: the `subagents` fixture's subagent at `index` opens in its own pane as a tray click's `chat.subagentPane` opens
 /// it, DebugAgentPaneSubagent), `pid` (the WebContent process, for profiling), or
@@ -149,10 +148,6 @@ enum DebugAgentPane {
         if action == "readiness" {
             return await view.debugReadiness(pane: pane, waitForAnimations: params["wait_animations"]?.boolValue == true)
         }
-        if action == "cloud_auth" {
-            let reply = await view.model.respond(to: .cloudMachine(.list))
-            return .object(["pane": .string(pane), "reply": JSONValue(foundation: reply) ?? .null])
-        }
         if action == "close_menus" {
             let script = """
             const target = document.activeElement || document.body;
@@ -191,7 +186,7 @@ enum DebugAgentPane {
             }
         }
         guard let function = functions[action] else {
-            return .object(["error": .string("unknown action; use seed_rows, fling, fling_stats, perf_stats, tick_watch, typing_stats, reset_typing, close_menus, open_menu, acp_log, acp_log_export, chat_state, send_prompt, new_chat, select_session, pick_folder, compose_send, run_mode, toast, answer_permission, open_changes, set_model, models, stream, layout_watch, idle_probe, readiness, cloud_auth, engine, focus_composer, composer_focused, click, query, open_subagent, resize_probe, pid, full_rate, gesture_state, session_info_action or inspector")])
+            return .object(["error": .string("unknown action; use seed_rows, fling, fling_stats, perf_stats, tick_watch, typing_stats, reset_typing, close_menus, open_menu, acp_log, acp_log_export, chat_state, send_prompt, new_chat, select_session, pick_folder, compose_send, run_mode, toast, answer_permission, open_changes, set_model, models, stream, layout_watch, idle_probe, readiness, engine, focus_composer, composer_focused, click, query, open_subagent, resize_probe, pid, full_rate, gesture_state, session_info_action or inspector")])
         }
         do {
             let result = try await AgentPaneView.callDebugVerb(function, args: AgentPaneDebugAutomationArguments(action: action, parameters: params).values) {

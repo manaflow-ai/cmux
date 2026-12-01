@@ -119,10 +119,7 @@ final class SidebarBridge {
             focus.send(.focusTarget(.content, source: .keyboard))
         }
         seedFromSnapshot(state)
-        machineSections.bind(host: services.hostsSidebar, visible: { [weak state] in state?.sidebarHidden == false },
-            socketPath: services.agentLanes.socketPath,
-            displayName: { [weak services] peer in services?.machines.machineName(peer: peer) },
-            open: { [weak services] lane in guard let services else { return }; SidebarPriorityFeed.open(lane, services: services) })
+        machineSections.bind(host: services.hostsSidebar, visible: { [weak state] in state?.sidebarHidden == false })
         // Clear until real content (`markReadyForReveal`, or the deadline); a no-op once it is ready.
         services.launchReveal.hold(container, until: .sidebar)
         observe()

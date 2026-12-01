@@ -26,9 +26,15 @@ enum AccountHandlers {
         // every other surface (Settings > Accounts has its own team menu).
         registry.bind("openTeamPicker", unavailable: { account.isSignedIn ? nil : CloudStrings.signInFirst }) { invocation in
             let active = account.auth.activeTeam
-            let facts: [String: Any] = ["teams": active.teams.map { ["id": $0.id, "name": $0.displayName] }, "active": active.id as Any,
-                                        "team": invocation["team"]?.stringValue as Any]
-            guard let id = try CloudHandlerRules().checked("cloud_handler_team", facts.compacted, valueKey: "select") as? String else { return } // the active team
+            // The team the `team` argument names, by id or name; nil when it is already the active one
+            // (the rule the Cloud handlers crate had, `decide::team`).
+            guard !active.teams.isEmpty else { throw ActionFailure(message: CloudStrings.noTeams) }
+            let asked = invocation["team"]?.stringValue
+            guard let team = active.teams.first(where: { $0.id == asked || $0.displayName == asked }) else {
+                throw ActionFailure(message: CloudStrings.noSuchTeam(asked ?? ""), isNotFound: true)
+            }
+            guard team.id != active.id else { return } // the active team
+            let id = team.id
             run("switch team") { try await active.select(id) }
         }
         let otherSuggestions = registry.argumentSuggestions

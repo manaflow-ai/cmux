@@ -223,7 +223,7 @@ final class QuitCoordinator {
                         await services.incognitoChats.drain(); await services.daemon.connection?.flushLaunchSnapshot()
                     },
                     stopSavingWindows: { services.windows.stopSavingForTermination() },
-                    sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: services.harnessIcons.icons, on: services.work) },
+                    sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: .none, on: services.work) },
                     homeCache: { await services.home.flushCacheForQuit() },
                     cloud: {} // no Cloud machine work remains at quit
                 ).run(steps)

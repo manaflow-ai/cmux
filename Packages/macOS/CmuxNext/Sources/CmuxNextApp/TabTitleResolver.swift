@@ -50,8 +50,6 @@ struct TabTitleResolver {
                let page = services.pages.storeTabItem(tab, page: provider.page) { return page }
             return tab.page != nil ? services.pages.storeTabItem(tab) : nil
         }
-        fronted = { [weak services] tab in services.flatMap { CloudFrontedChats.shown(by: tab, services: $0) } }
-        frontedFallbackTitle = { [weak services] tab in services.flatMap { CloudFrontedChats.fallbackTitle(for: tab, services: $0) } }
         incognitoTitle = { [weak services] tab, known in
             guard let services, tab.kind == .browser, known ?? services.cache.browserTabs.isIncognitoTab(tab.id) else { return nil }
             return .some(services.cache.incognitoDisplay(tab).title)

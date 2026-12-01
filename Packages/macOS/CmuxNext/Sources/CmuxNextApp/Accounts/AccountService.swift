@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextAccount
 import CmuxNextCompat
+import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextWakeups
 import Foundation
