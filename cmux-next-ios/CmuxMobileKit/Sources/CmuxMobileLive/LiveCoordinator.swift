@@ -238,8 +238,10 @@ public final class LiveCoordinator {
     @ObservationIgnored var feedActions: MultiMacFeedActions?
     /// How long a connected Mac may take to send its workspace list before
     /// the list says it could not load them (with Retry), instead of a
-    /// skeleton that never ends.
+    /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
+    static let workspacesLate = "the Mac didn't send its workspaces"
 
     /// The personal space id for a user (PROTOCOL.md "Personal space").
     public static func personalTeamID(userID: String) -> String { "personal-\(userID)" }
@@ -311,6 +313,9 @@ public final class LiveCoordinator {
         feedStore.onKnownData = nil
         feedStore.resetKnownData()
         feedStore.replaceAll([])
+        // Every Feed write of a display frame (ledger reads, tree changes, Needs You sets from
+        // each Mac, answers) shares one derived pass: a busy Mac sends many a frame.
+        feedStore.derivedScheduler = NextDisplayFrame.schedule
         feedStore.onItemsChange = { [weak self] items in
             self?.scheduleFeedSave()
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
@@ -810,6 +815,9 @@ public final class LiveCoordinator {
     private func activateFeed(for teamID: String) {
         guard feedTeamID != teamID || feedArchive == nil else { return }
         let archive = FeedArchive.forAccount(userID, teamID: teamID)
+        // A frame's Feed writes still waiting on their derived pass save into the team they
+        // were written for, before the archive changes.
+        feedStore.flushDerived()
         flushFeedSave()
         let itemsChange = feedStore.onItemsChange
         let knownData = feedStore.onKnownData
@@ -823,6 +831,8 @@ public final class LiveCoordinator {
         let snapshot = archive.loadIfPresent()
         feedStore.replaceAll(snapshot ?? [])
         if snapshot != nil { feedStore.markKnown() }
+        // The replacement's derived pass runs while the callbacks are still muted.
+        feedStore.flushDerived()
         feedStore.onItemsChange = itemsChange
         feedStore.onKnownData = knownData
     }
@@ -1197,6 +1207,9 @@ public final class LiveCoordinator {
         session.offlineTask?.cancel()
         session.stallTask?.cancel()
         session.workspacesTimeout?.cancel()
+        // Here, not only through the link's close (`linkChanged`): a Mac removed while its link
+        // proves itself (a missed probe) holds that link as standby, and no close is said for it.
+        endWorkspacesRebind(session)
         session.acpmux.cancelWaiters()
         // Signed out: the unbind below ends each chat's link, which saves its kept copy; nothing
         // of the account may be written back after sign-out deleted it.

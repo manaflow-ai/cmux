@@ -91,6 +91,8 @@ pub mod mesh_control;
 pub(crate) mod new_relay;
 pub use crate::mesh_node_key;
 pub mod fork_run;
+pub mod gh_content;
+pub mod gh_merged;
 pub mod gh_read;
 pub mod gh_write;
 pub mod notices;
@@ -110,7 +112,9 @@ pub mod process_owner;
 pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
     argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
 }
+pub mod fork_merge;
 pub mod race;
+pub(crate) mod register;
 pub(crate) mod reply_address;
 pub mod resolve;
 pub mod resume_here;
@@ -151,6 +155,7 @@ pub mod uniichat_agent;
 pub mod uniichat_login;
 pub(crate) mod unknown_command;
 pub(crate) mod unknown_flag;
+pub mod warm_home;
 pub mod watch;
 pub mod who_else;
 pub mod worktree;
