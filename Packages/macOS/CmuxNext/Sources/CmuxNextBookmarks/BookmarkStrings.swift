@@ -3,7 +3,7 @@ import Foundation
 /// Strings of the bookmark surfaces (Resources/Localizable.xcstrings).
 public nonisolated enum BookmarkStrings {
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .module)
+        String(localized: key, defaultValue: value, bundle: .localizedModule)
     }
 
     public static var barTitle: String { t("root.bar", "Bookmarks Bar") }
@@ -11,10 +11,7 @@ public nonisolated enum BookmarkStrings {
     public static var pageTitle: String { t("page.title", "Bookmarks") }
     public static var searchPlaceholder: String { t("page.search", "Search bookmarks") }
     public static var noMatches: String { t("page.noMatches", "No matches") }
-    public static var emptyPageTitle: String { t("page.emptyTitle", "No bookmarks here") }
-    public static var emptyPageHint: String { t("page.emptyHint", "Use the More menu to add a bookmark.") }
     public static var emptySearchTitle: String { t("page.emptySearchTitle", "No bookmarks found") }
-    public static var emptySearchHint: String { t("page.emptySearchHint", "Try a different search or clear the search field.") }
     public static var emptyFolder: String { t("folder.empty", "(empty)") }
     public static var moreBookmarks: String { t("bar.more", "More Bookmarks") }
     public static var hideBar: String { t("bar.hide", "Hide Bookmarks Bar") }

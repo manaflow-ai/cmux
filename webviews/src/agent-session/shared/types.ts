@@ -11,6 +11,9 @@ export type AgentSessionTheme = {
   softText: string;
   accent: string;
   accentSoft: string;
+  /// The least share of `text` (a percentage) at which a tool row's ink reads at 4.5:1 on the window
+  /// (`ThemeTokens.toolRowInkFloor`); the rows draw at their instrument level or this, the higher.
+  toolRowInkFloor?: string;
   /// A lit (pressed, on) control's glyph or label: the accent lifted to at least the muted text's
   /// contrast (`ThemeTokens.litGlyph`); without it, `accent`.
   litGlyph?: string;
@@ -37,6 +40,13 @@ export type AgentSessionTheme = {
   borders?: "default" | "none";
   /// Whether keyboard focus outlines, including transcript response rows, are shown.
   focusRingEnabled?: boolean;
+  /// appearance.agentSignature (off by default): each agent's dot glyph from its session id before
+  /// the running line's words (acpmux conversation/agentSignatureModel.ts). Absent or false draws nothing
+  /// and asks acpmux for nothing.
+  agentSignature?: boolean;
+  /// Whether a slow command offers "Run on a bigger machine" (acpmux conversation/runElsewhereModel.ts).
+  /// Off by default: absent or false shows no chip and asks acpmux for no plan.
+  runElsewhere?: boolean;
   /// A collapsed tool run's look (acpmux toolRunLook.ts): `kind` (absent), `pencil`, `quiet` or
   /// `quiet-pencil`. Only the gallery sends it, for the versions it keeps beside the default.
   toolRunLook?: string;
@@ -54,10 +64,14 @@ export type AgentSessionTheme = {
   /// How agent work shows (Debug Settings `status.working`, CmuxNextDesign StatusWorkingLook): sets
   /// `data-working-look` on the root. Absent means the stylesheet default, the spinner.
   workingLook?: "breathe" | "shimmer" | "spinner";
-  /// Running subagents in one tray above the composer, a line where each ended (Debug Settings
-  /// `agentPane.debug.subagentTray`, acpmux subagents/runningTray.ts). Absent or true is the tray;
-  /// false keeps the transcript's group cards and the agents pill.
-  subagentTray?: boolean;
+  /// appearance.homeCardStyle (CmuxNextDesign HomeCardStyle): how Home's and the New Tab page's cards draw. Sets
+  /// `data-home-cards` on the root for `flat`, `raised` and `glass` (newtab/screen.css HOME-CARDS); absent or
+  /// `standard` leaves today's cards.
+  homeCardStyle?: "standard" | "flat" | "raised" | "glass";
+  /// The theme's choice per theme slot (schemas/theme/slots.json): `{ "<slot id>": "<variant id>" }`,
+  /// e.g. `{ "chat.thinkingIndicator": "counting-dots" }` (slots/registry.ts). Absent, or an id no
+  /// variant has, draws each slot's default.
+  slots?: Record<string, string>;
   /// Running tray placement; absent keeps the tray above the composer. The alternate is
   /// fixture/Labs-driven until a native setting owns it.
   subagentTrayPlacement?: "tray" | "after-latest-message";

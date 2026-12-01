@@ -18,8 +18,9 @@
 //!   pane selector goes.
 //! - The tab is placed as placement.rs says, focused unless `--no-focus`,
 //!   and waited on as readiness.rs says, unless `--no-wait`.
-//! - `resume` reads the exited agent's argv (`terminal <t> process show`)
-//!   and harness session id (`agent list --terminal <t>`), runs the same
+//! - `resume` reads the exited agent's launcher (`terminal <t> process
+//!   show`; not its extra arguments, which may hold the first prompt) and
+//!   harness session id (`agent list --terminal <t>`), runs the same
 //!   launcher with the harness's resume arguments (`claude --resume <id>`,
 //!   `codex resume <id>`), in the old tab's pane unless `--pane`/`--split`
 //!   say otherwise, and closes the exited tab, which gives its name to the
@@ -232,7 +233,9 @@ pub(in crate::cli) fn parse_options(words: &[&str], command: &str) -> Result<Opt
                 };
                 match name {
                     "--cmd" if value.trim().is_empty() => {
-                        return Err(UsageError("--cmd needs a launcher, like 'sr2 claude'".into()));
+                        return Err(UsageError(
+                            "--cmd needs a launcher, like 'claude --model opus'".into(),
+                        ));
                     }
                     "--cmd" => options.cmd = Some(value),
                     "--harness" => options.harness = Some(harness_name(&value)),
@@ -650,8 +653,10 @@ fn exited_target(snapshot: &Value, target: &ResumeTarget) -> Result<Exited, Fail
 }
 
 /// The launch that resumes harness session `session_id`: `--cmd` or the
-/// recorded launcher (its old resume arguments dropped), then the harness's
-/// resume arguments.
+/// recorded launcher, the `-- ARGS` of this resume, then the harness's resume
+/// arguments. The recorded extra arguments are not run again: they may hold
+/// the first prompt (`agent start alpha -- 'Fix the test'`), which a resume
+/// must not send twice. Launcher flags belong in `--cmd`.
 pub(in crate::cli) fn resume_launch(
     recorded: Option<Launch>,
     env: &Env,
@@ -671,17 +676,13 @@ pub(in crate::cli) fn resume_launch(
         (Some(cmd), _) => {
             Launch { shell: env.shell.clone(), launcher: cmd.clone(), args: options.args.clone() }
         }
-        (None, Some(recorded)) => {
-            let mut args = launch::strip_resume(harness, &recorded.args);
-            args.extend(options.args.iter().cloned());
-            Launch { args, ..recorded }
-        }
+        (None, Some(recorded)) => Launch { args: options.args.clone(), ..recorded },
         (None, None) => {
             let launcher = env
                 .default_launcher
                 .clone()
                 .filter(|launcher| launch::harness_of(launcher).as_deref() == Some(harness))
-                .unwrap_or_else(|| harness.to_owned());
+                .unwrap_or_else(|| launch::default_program(harness).to_owned());
             Launch { shell: env.shell.clone(), launcher, args: options.args.clone() }
         }
     };

@@ -25,10 +25,13 @@ nonisolated final class SurfaceBridge: @unchecked Sendable {
 
     /// The cached answers to Ghostty's link filter (cx-do47.1).
     let linkFilter = TerminalLinkFilter()
+    /// Each frame Ghostty shows on the surface's layer (Ghostty's present callback).
+    let presents: TerminalPresents
 
     init(input: TerminalInputSink, prediction: TerminalEchoPrediction? = nil) {
         self.input = input
         self.prediction = prediction
+        presents = TerminalPresents(prediction: prediction)
         // An answer that changed shows at once: the pointer goes to Ghostty again.
         linkFilter.onChange { [weak self] in
             MainDelivery().run { self?.sendPointerAgain() }
@@ -61,16 +64,21 @@ nonisolated enum TerminalOutgoing: Sendable {
 /// in, so input order survives a surface swap.
 nonisolated struct TerminalInputSink: Sendable {
     private let continuation: AsyncStream<TerminalOutgoing>.Continuation
+    /// Every byte sent, the newest kept: Toggle Terminal and Chat's draft carry reads it.
+    let typed: TerminalTypedTail
 
-    init(continuation: AsyncStream<TerminalOutgoing>.Continuation) {
+    init(continuation: AsyncStream<TerminalOutgoing>.Continuation, typed: TerminalTypedTail = TerminalTypedTail()) {
         self.continuation = continuation
+        self.typed = typed
     }
 
     func send(_ data: Data) {
+        typed.record(data)
         continuation.yield(.bytes(data))
     }
 
     func pasteFiles(_ pasteboard: TerminalFilePaste) {
+        typed.forget() // the daemon types the paths: the bytes no longer show the input
         continuation.yield(.filePaste(pasteboard))
     }
 

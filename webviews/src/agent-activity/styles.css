@@ -49,7 +49,7 @@ nav {
   align-items: center;
   gap: 10px;
   min-height: 40px;
-  padding: 0 12px;
+  padding: 0 var(--ds-space-fixed-3);
   border-bottom: 1px solid var(--activity-line);
 }
 
@@ -68,14 +68,14 @@ nav input {
   height: 24px;
   border: 1px solid var(--activity-line);
   border-radius: 6px;
-  padding: 0 8px;
+  padding: 0 var(--ds-space-fixed-2);
   background: var(--activity-well);
   font-size: var(--text-control);
   outline: none;
   letter-spacing: var(--text-control--letter-spacing);
 }
 
-nav input:focus {
+nav input:focus-visible {
   border-color: var(--activity-control-line);
 }
 
@@ -87,13 +87,14 @@ nav input:focus {
   padding: 1px;
   min-width: 0;
   border: 1px solid var(--activity-line);
-  border-radius: 7px;
+  /* Concentric: the segment's corner plus the 1px padding and 1px border. */
+  border-radius: calc(var(--ds-radius-control) + var(--grid-half-step));
 }
 
 .segment {
   position: relative;
   padding: 1px 10px;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-control);
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
   cursor: default;
@@ -116,7 +117,7 @@ nav input:focus {
   font-weight: 500;
 }
 
-.segment:focus-within {
+.segment:is(:focus-visible, :has(:focus-visible)) {
   outline: 2px solid var(--activity-control-line);
   outline-offset: -1px;
 }
@@ -171,9 +172,9 @@ section h3 {
   background: transparent;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   text-align: left;
-  padding: 4px 12px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
   cursor: default;
 }
 
@@ -235,7 +236,7 @@ section h3 {
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
-  padding: 12px 16px;
+  padding: var(--ds-space-fixed-3) var(--ds-space-fixed-4);
   border-bottom: 1px solid var(--activity-line);
 }
 
@@ -258,8 +259,8 @@ section h3 {
 .actions button {
   height: 22px;
   border: 1px solid var(--activity-control-line);
-  border-radius: 5px;
-  padding: 0 8px;
+  border-radius: var(--ds-radius-control);
+  padding: 0 var(--ds-space-fixed-2);
   background: transparent;
   font-size: var(--text-control);
   cursor: default;
@@ -280,7 +281,7 @@ section h3 {
   place-items: center;
   flex: 1;
   min-height: var(--activity-stage-min-height);
-  padding: 16px;
+  padding: var(--ds-space-fixed-4);
   overflow: hidden;
   background: var(--activity-well);
   /* The frame box (.viewer-frame) fits itself to the stage's size. */
@@ -350,9 +351,9 @@ section h3 {
 .viewer-bar {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   min-height: 32px;
-  padding: 4px 8px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
   border-top: 1px solid var(--activity-line);
   font-size: var(--text-control);
   line-height: var(--text-control--line-height);
@@ -366,7 +367,7 @@ section h3 {
   height: 24px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--ds-radius-control);
   background: transparent;
   color: var(--activity-text-2);
   cursor: default;
@@ -397,10 +398,10 @@ section h3 {
 .viewer-step {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   min-width: 0;
   flex: 1;
-  padding: 0 4px;
+  padding: 0 var(--ds-space-fixed-1);
   overflow: hidden;
   white-space: nowrap;
 }
@@ -428,15 +429,15 @@ section h3 {
 
 .viewer-position {
   flex: none;
-  padding: 0 4px;
+  padding: 0 var(--ds-space-fixed-1);
 }
 
 /* Every frame of the session; the shown one carries the accent ring. */
 .filmstrip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--ds-space-fixed-2);
+  padding: var(--ds-space-fixed-2) var(--ds-space-fixed-3);
   overflow-x: auto;
   overflow-y: hidden;
   border-top: 1px solid var(--activity-line);
@@ -499,9 +500,9 @@ section h3 {
 .event {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   width: 100%;
-  padding: 4px 12px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
   border: 0;
   background: transparent;
   text-align: left;
@@ -517,7 +518,7 @@ section h3 {
 
 .event-text {
   display: flex;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -544,7 +545,7 @@ section h3 {
 .lane {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--ds-space-fixed-3);
   border-bottom: 1px solid var(--activity-line);
   min-height: 60px;
 }
@@ -562,14 +563,14 @@ section h3 {
 }
 
 .ticks .film {
-  margin: 8px 0;
+  margin: var(--ds-space-fixed-2) 0;
 }
 
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
-  padding: 16px;
+  gap: var(--ds-space-fixed-3);
+  padding: var(--ds-space-fixed-4);
   overflow: auto;
 }
 
@@ -580,7 +581,7 @@ section h3 {
   border: 1px solid var(--activity-line);
   border-radius: 8px;
   background: transparent;
-  padding: 8px;
+  padding: var(--ds-space-fixed-2);
   cursor: default;
 }
 
@@ -612,9 +613,9 @@ section h3 {
   display: grid;
   place-items: center;
   align-content: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   flex: 1;
-  padding: 24px;
+  padding: var(--ds-space-fixed-5);
   text-align: center;
   color: var(--activity-text-2);
 }
@@ -656,9 +657,9 @@ section h3 {
 .activity-viewer-title {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--ds-space-fixed-2);
   min-height: 32px;
-  padding: 4px 12px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
   border-bottom: 1px solid var(--activity-line);
   white-space: nowrap;
 }
