@@ -6,11 +6,15 @@
 import { expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { foreignFileIds } from "../src/agent-session/acpmux/chips/paths";
-import { AgentMessageBody } from "../src/agent-session/acpmux/conversation/AgentMessageBody";
-import { PromptText } from "../src/agent-session/acpmux/conversation/PromptText";
-import { translate } from "../src/agent-session/acpmux/i18n";
-import { useDom } from "./support/unknownWrite";
+import { importWithDom } from "./support/importWithDom";
+
+const { foreignFileIds } = await importWithDom(() => import("../src/agent-session/acpmux/chips/paths"));
+const { AgentMessageBody } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/AgentMessageBody"),
+);
+const { PromptText } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/PromptText"));
+const { translate } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
+const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
 
 useDom();
 
@@ -69,3 +73,12 @@ for (const [name, node] of [
     expect(refs[0]!.querySelector(".cv-foreign-file__note")?.textContent).toBe(translate("message.foreignFile"));
     expect(host.querySelector("img, code")).toBeNull();
   });
+
+// Review of #37560: a prompt of ids alone stops the scan past the cap, so it never collects every
+// id, and stays one text node.
+test("a huge prompt of ids stops collecting past the cap and stays plain text", async () => {
+  const ids = Array.from({ length: 5000 }, (_, i) => `libfile_${String(i).padStart(12, "0")}`).join(" ");
+  expect(foreignFileIds(ids, 64).length).toBe(65);
+  const host = await render(<PromptText rowId="r3" text={`${ids} ${"x".repeat(210_000)}`} show={(text) => text} />);
+  expect(host.querySelectorAll(".cv-foreign-file").length).toBe(0);
+});

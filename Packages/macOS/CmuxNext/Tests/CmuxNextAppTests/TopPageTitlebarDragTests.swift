@@ -3,19 +3,22 @@ import AppKit
 import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextPages
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// A web top page (Import history's "Bring your history", Stats) fills the main pane with no tab
+/// A web top page (Stats) fills the main pane with no tab
 /// strip above it, so its top row is the window's title bar, like the sidebar header beside it.
 /// The window moved only from the sidebar's top strip (https://github.com/manaflow-ai/cmux/issues/36897).
 /// The page's controls there must keep their clicks, and AppKit cannot see them, so the page
 /// reports a drag or double-click on its row's background and the window takes it in the top row
 /// of a top page only (``PageTitleRowPress``).
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
+@MainActor @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"),
+        .closesItsWindows)
 struct TopPageTitlebarDragTests {
-    @Test(arguments: [InternalPageID.importHistory, .stats])
-    func aTopPagesTitleRowMovesTheWindowAndItsControlsKeepTheirPress(_ id: InternalPageID) async throws {
+    // CmuxNextPages' type by its module: the app's typealias of the same name made @Test's expansion ambiguous.
+    @Test(arguments: [CmuxNextPages.InternalPageID.stats])
+    func aTopPagesTitleRowMovesTheWindowAndItsControlsKeepTheirPress(_ id: CmuxNextPages.InternalPageID) async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in
             let controller = try #require(services.windows.active)
             let window = try #require(controller.window)
@@ -45,7 +48,7 @@ struct TopPageTitlebarDragTests {
 }
 
 /// The title row rule without an app: a pane above a page answers for its own top row.
-@MainActor @Suite struct TitleRowHostPaneTests {
+@MainActor @Suite(.closesItsWindows) struct TitleRowHostPaneTests {
     /// A page in a pane tab sits under the pane's tab strip: its top is no title row.
     @Test func aPageInAPaneDoesNotMoveTheWindow() throws {
         do {

@@ -15,7 +15,12 @@
 //! run = ["bun install"]              # in order, bash -l, in the checkout; reruns only on change
 //! timeout_minutes = 30               # per command
 //! check = ["bun run typecheck"]      # reported, never a gate
+//! [idle]
+//! minutes = 5                        # 1 to 1439: paused this long after the last activity ([`idle`])
 //! ```
+//!
+//! A top-level `role = "lane"` (before the first table) gives an agent lane its 5-minute window
+//! without `[idle]`.
 //!
 //! The file is parsed on the machine, by the applier ([`applier`], Python's `tomllib`), never on
 //! the Mac: the applier also takes the checkout's own file, which the Mac never reads. Secret
@@ -33,6 +38,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::machine_bootstrap::{HOME_OF_USER, Plan, ROOT_HELPER, Step, USER, USER_HELPER};
+
+pub mod idle;
 
 pub const DIRECTORY: &str = "/home/cmux/.cmux/machine-config";
 /// The transient unit the applier runs in (`systemctl status cmux-machine-config`).
@@ -109,7 +116,7 @@ pub fn start_command(request: &str) -> String {
         r#"py=$(command -v python3) && "$py" -I -c 'import tomllib' 2>/dev/null || { echo "the machine has no python3 with tomllib (3.11 or later)" >&2; exit 1; }"#.to_owned(),
         // Owned now: this request becomes complete (and visible to a running applier) only here.
         r#"as_u mv -f "$d/requests/$r.pending" "$d/requests/$r.json""#.to_owned(),
-        r#"if ! as_u flock -n "$d/lock" true; then echo running; exit 0; fi"#.to_owned(),
+        r#"if ! as_u flock -w 5 "$d/lock" true; then echo running; exit 0; fi"#.to_owned(),
         format!(
             r#"if command -v systemd-run >/dev/null 2>&1 && {{ root systemctl reset-failed {UNIT} 2>/dev/null || true; root systemd-run --quiet --collect --unit={UNIT} --property=KillMode=control-group --uid="$u" --gid="$u" --setenv=HOME="$h" --working-directory="$h" "$py" -I "$d/apply"; }}; then :; else command -v setsid >/dev/null 2>&1 || {{ echo "the machine has neither a working systemd-run nor setsid to start the applier" >&2; exit 1; }}; as_u env HOME="$h" setsid nohup "$py" -I "$d/apply" >/dev/null 2>&1 </dev/null & fi"#
         ),

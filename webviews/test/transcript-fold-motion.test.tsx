@@ -1,8 +1,9 @@
 // l10n-allow-file: test fixture tool titles and output, not shipped UI.
-// Every collapsible in the transcript opens and closes in one motion (Leo 2026-10-20): its body's
-// height and opacity over the shared fold token (`--cv-fold-duration`, the host's move duration),
-// easing out, the chevron turning on the same token, and at once under Reduce Motion or with the
-// pane's animation off. A body that closes stays drawn until it has slid away.
+// Every collapsible in the transcript opens and closes in one motion (Leo 2026-10-20). Its body takes
+// its height in one frame, never animated (cmuxterm-hq docs/design/transcript-motion-model.md rule 7,
+// invariant I5); an open fades its ink in over at most the micro step, a close fades it out over the
+// exit lead and then shuts, the chevron turning on the fold token, and all of it at once under Reduce
+// Motion or with the pane's animation off. A body that closes stays drawn until its ink has gone.
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -10,13 +11,25 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxActivity } from "../src/agent-session/acpmux/model";
-import { cssTimeMs, FOLD_DROP_MS, FOLD_DURATION_VAR, foldMotion } from "../src/agent-session/acpmux/conversation/fold";
-import { CommandRow } from "../src/agent-session/acpmux/conversation/CommandRow";
-import { McpCallRows } from "../src/agent-session/acpmux/conversation/McpCallRows";
-import { ToolGroupRow } from "../src/agent-session/acpmux/conversation/ToolGroupRow";
-import { ToolRow } from "../src/agent-session/acpmux/conversation/ToolRow";
-import { ToolRun } from "../src/agent-session/acpmux/conversation/ToolRun";
-import { resetTranscriptDisclosure } from "../src/agent-session/acpmux/conversation/transcriptDisclosure";
+import { EXIT_EASING, exitLeadMs } from "../src/agent-session/acpmux/conversation/exitLead";
+import { settleReact } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { MOTION_EASE_OUT, MOTION_MS } = await importWithDom(() => import("../src/motion/scale.generated"));
+const { cssTimeMs, FOLD_DURATION_VAR, foldMotion } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/fold"),
+);
+const { CommandRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/CommandRow"));
+const { McpCallRows } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/McpCallRows"));
+const { ToolGroupRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolGroupRow"));
+const { ToolRow } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolRow"));
+const { ToolRun } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/ToolRun"));
+const { resetTranscriptDisclosure } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/transcriptDisclosureModel"),
+);
+const { useAnchoredCollapse } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/useAnchoredCollapse"),
+);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -35,6 +48,8 @@ type Animated = {
   finish: () => void;
   ends: () => void;
   cancel: () => void;
+  /// The animation's clock, as the fold sets it (`currentTime`): null until a test gives it a time.
+  clock: { currentTime: number | null };
 };
 let animations: Animated[] = [];
 
@@ -67,6 +82,7 @@ beforeEach(() => {
     options: KeyframeAnimationOptions,
   ) {
     const animation = {
+      currentTime: null as number | null,
       onfinish: null as null | (() => void),
       oncancel: null as null | (() => void),
       cancel() {
@@ -79,6 +95,7 @@ beforeEach(() => {
       finish: () => act(() => animation.onfinish?.()),
       ends: () => animation.onfinish?.(),
       cancel: () => act(() => animation.cancel()),
+      clock: animation,
     });
     return animation;
   };
@@ -86,7 +103,7 @@ beforeEach(() => {
   reduce = false;
   animations = [];
   foldMotion.duration = () => token;
-  foldMotion.easing = () => "cubic-bezier(0, 0, 0.58, 1)";
+  foldMotion.easing = () => MOTION_EASE_OUT;
   foldMotion.reducedMotion = () => reduce;
   resetTranscriptDisclosure();
   container = dom.window.document.getElementById("root")!;
@@ -97,6 +114,7 @@ afterEach(async () => {
   root = undefined;
   Object.assign(foldMotion, motion);
   resetTranscriptDisclosure();
+  await settleReact();
   dom?.window.close();
   dom = undefined;
   for (const [key, value] of saved) {
@@ -106,15 +124,16 @@ afterEach(async () => {
   saved.clear();
 });
 
+// A fetch, not a read: since the 2026-11-14 change a read row is static and does not open.
 const tool = (id: string, extra: Record<string, unknown> = {}): AcpmuxActivity => ({
   kind: "tool",
   text: "",
-  tool: { id, title: `Read src/${id}.ts`, kind: "read", status: "completed", output: `contents of ${id}`, ...extra },
+  tool: { id, title: `Fetch ${id}`, kind: "fetch", status: "completed", output: `contents of ${id}`, ...extra },
 });
 
 /// Each collapsible, closed, and the body its toggle opens.
 const collapsibles: Array<{ name: string; node: () => ReactNode; body: string }> = [
-  { name: "a tool row", node: () => <ToolRow item={tool("read")} />, body: ".cv-tool-output-card" },
+  { name: "a tool row", node: () => <ToolRow item={tool("fetch")} />, body: ".cv-tool-output-card" },
   {
     name: "a command row",
     node: () => <CommandRow item={tool("cmd", { kind: "execute", command: "bun test", title: "bun test" })} />,
@@ -162,8 +181,96 @@ function render(node: ReactNode) {
 const toggle = () => container.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
 const click = () => act(() => toggle().click());
 
+/// A pointer's press on the toggle, then its click released `moved` px to the right.
+function dragClick(moved: number) {
+  const line = toggle();
+  const view = line.ownerDocument.defaultView!;
+  const at = { clientX: 10, clientY: 10, button: 0, bubbles: true, cancelable: true };
+  const Pointer = (view as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? view.MouseEvent;
+  act(() => {
+    line.dispatchEvent(new Pointer("pointerdown", at));
+    line.dispatchEvent(new view.MouseEvent("click", { ...at, clientX: 10 + moved, detail: 1 }));
+  });
+}
+
+// Leo, 2026-11-06: "way too jittery/sensitive". Every line's own click handler, the wrappers that note
+// the click (a group's, a received message's) included, hands the click to the toggle.
 for (const { name, node, body } of collapsibles) {
-  test(`${name} opens and closes with the fold's height and opacity, over the shared token`, () => {
+  test(`${name}: a 12 px drag across its line opens nothing; a click in place does`, () => {
+    render(node());
+    dragClick(12);
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(container.querySelector(body)).toBeNull();
+    expect(animations.length).toBe(0);
+    dragClick(2);
+    expect(toggle().getAttribute("aria-expanded")).toBe("true");
+  });
+}
+
+// Review of #39658: a running command row's ref is an inline callback that reattaches at every render,
+// so a streamed output update between the press and the release must keep the press, and a drag
+// across the line still opens nothing.
+test("a command row keeps the press across an output update: a 12 px drag across it opens nothing", () => {
+  const running = (output: string) => (
+    <CommandRow
+      item={tool("cmd", { kind: "execute", command: "bun test", title: "bun test", status: "in_progress", output })}
+    />
+  );
+  render(running("line 1"));
+  const line = toggle();
+  const view = line.ownerDocument.defaultView!;
+  const at = { clientX: 10, clientY: 10, button: 0, bubbles: true, cancelable: true };
+  const Pointer = (view as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? view.MouseEvent;
+  act(() => {
+    line.dispatchEvent(new Pointer("pointerdown", at));
+  });
+  render(running("line 1\nline 2"));
+  expect(toggle()).toBe(line);
+  act(() => {
+    toggle().dispatchEvent(new view.MouseEvent("click", { ...at, clientX: 22, detail: 1 }));
+  });
+  expect(toggle().getAttribute("aria-expanded")).toBe("false");
+  expect(container.querySelector(".cv-shell")).toBeNull();
+  dragClick(2);
+  expect(toggle().getAttribute("aria-expanded")).toBe("true");
+});
+
+/// A disclosure whose header is drawn only while `header` holds, with a second toggle below it that
+/// stays: a press on the header that went must not decide a later click on the one below.
+function TwoTargets({ header }: { header: boolean }) {
+  const fold = useAnchoredCollapse();
+  return (
+    <div>
+      {header && (
+        <button type="button" data-testid="head" ref={fold.headerRef} onClick={fold.toggle}>
+          head
+        </button>
+      )}
+      <button type="button" data-testid="below" aria-pressed={fold.open} onClick={fold.toggle}>
+        below
+      </button>
+    </div>
+  );
+}
+
+test("a press on a header that went does not turn a later click elsewhere into a drag", () => {
+  render(<TwoTargets header />);
+  const head = container.querySelector<HTMLButtonElement>("[data-testid=head]")!;
+  const view = head.ownerDocument.defaultView!;
+  const Pointer = (view as unknown as { PointerEvent?: typeof MouseEvent }).PointerEvent ?? view.MouseEvent;
+  act(() => {
+    head.dispatchEvent(new Pointer("pointerdown", { clientX: 10, clientY: 10, button: 0, bubbles: true }));
+  });
+  render(<TwoTargets header={false} />);
+  const below = container.querySelector<HTMLButtonElement>("[data-testid=below]")!;
+  act(() => {
+    below.dispatchEvent(new view.MouseEvent("click", { clientX: 200, clientY: 40, detail: 1, bubbles: true }));
+  });
+  expect(below.getAttribute("aria-pressed")).toBe("true");
+});
+
+for (const { name, node, body } of collapsibles) {
+  test(`${name} opens and closes by its ink, its height in one frame`, () => {
     render(node());
     expect(container.querySelector(body)).toBeNull();
     click();
@@ -171,19 +278,29 @@ for (const { name, node, body } of collapsibles) {
     expect(container.querySelector(`.cv-fold ${body}`)).not.toBeNull();
     expect(animations.length).toBe(1);
     const [opening] = animations;
-    expect(opening!.options.duration).toBe(token);
-    expect(opening!.options.easing).toBe("cubic-bezier(0, 0, 0.58, 1)");
-    expect(opening!.keyframes[0]).toEqual({ height: "0px", opacity: 0 });
-    expect(opening!.keyframes.at(-1)!.opacity).toBe(1);
+    // The ink comes in over at most the micro step; the box is at its full height from the first frame.
+    expect(opening!.options.duration).toBe(Math.min(token, MOTION_MS.micro));
+    expect(opening!.options.easing).toBe(MOTION_EASE_OUT);
+    expect(opening!.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
     // The chevron turns as it opens.
     expect(toggle().querySelector(".cv-rotor")!.classList.contains("is-open")).toBe(true);
 
     click();
     expect(toggle().getAttribute("aria-expanded")).toBe("false");
     expect(animations.length).toBe(2);
-    expect(animations[1]!.options.duration).toBe(token);
-    expect(animations[1]!.keyframes.at(-1)).toEqual({ height: "0px", opacity: 0 });
-    // Drawn while it slides away, then gone.
+    // Exit before move (exitLead.ts): the text is gone over the lead while the height holds, then the
+    // body shuts in one frame. Leo, 2026-11-21: "we must hide text faster and sooner".
+    const closing = animations[1]!;
+    const lead = exitLeadMs(token);
+    expect(lead).toBeGreaterThan(0);
+    expect(closing.options.duration).toBe(lead);
+    expect(closing.options.easing).toBe(EXIT_EASING);
+    expect(closing.keyframes).toEqual([{ opacity: 1 }, { opacity: 0 }]);
+    // No keyframe of either sizes the box.
+    for (const { keyframes } of animations)
+      for (const frame of keyframes)
+        expect(Object.keys(frame).filter((key) => key !== "opacity" && key !== "offset")).toEqual([]);
+    // Drawn while its ink leaves, then gone.
     expect(container.querySelector(body)).not.toBeNull();
     animations[1]!.finish();
     expect(container.querySelector(body)).toBeNull();
@@ -216,16 +333,15 @@ test("with the pane's animation off, or a 0 ms token, a fold applies at once", (
   expect(animations).toEqual([]);
 });
 
-test("a fold turned back midway starts from where it is drawn", () => {
+test("a fold turned back midway starts from the ink it is drawn at", () => {
   render(<ToolRow item={tool("turn")} />);
   click();
   // Midway through opening, the reader closes it again.
   const card = container.querySelector<HTMLElement>(".cv-fold")!;
-  card.getBoundingClientRect = () => ({ height: 42 }) as DOMRect;
+  card.style.opacity = "0.4";
   click();
   expect(animations.length).toBe(2);
-  expect(animations[1]!.keyframes[0]!.height).toBe("42px");
-  expect(animations[1]!.keyframes.at(-1)).toEqual({ height: "0px", opacity: 0 });
+  expect(animations[1]!.keyframes).toEqual([{ opacity: 0.4 }, { opacity: 0 }]);
 });
 
 test("a close holds its box shut until React removes the body, so it never flashes open", () => {
@@ -249,35 +365,6 @@ test("a close holds its box shut until React removes the body, so it never flash
   expect(container.querySelector(".cv-fold")).toBeNull();
 });
 
-/// Leo, 2026-11-06, on a recording under heavy load: "way too discontinuous". A fold whose frames
-/// come steadily plays; the first frame that comes FOLD_DROP_MS after the one before it lands the
-/// fold at its end, and its frame loop stops there.
-test("under load a fold lands at its end on the first dropped frame instead of jumping in steps", () => {
-  const frames: FrameRequestCallback[] = [];
-  (dom!.window as unknown as { requestAnimationFrame: unknown }).requestAnimationFrame = (
-    callback: FrameRequestCallback,
-  ) => frames.push(callback);
-  const frame = (at: number) => act(() => frames.splice(0).forEach((callback) => callback(at)));
-  render(<ToolRow item={tool("load")} />);
-  click();
-  animations[0]!.finish();
-  // The open ended on its own: its loop stopped with it.
-  frame(0);
-  expect(frames).toEqual([]);
-  click();
-  expect(container.querySelector(".cv-tool-output-card")).not.toBeNull();
-  // Steady frames: the close plays on.
-  frame(1000);
-  frame(1000 + 16.7);
-  frame(1000 + 33.4);
-  expect(container.querySelector(".cv-tool-output-card")).not.toBeNull();
-  expect(frames.length).toBe(1);
-  // A frame FOLD_DROP_MS late: the body is shut and gone at once, and nothing asks for another frame.
-  frame(1000 + 33.4 + FOLD_DROP_MS);
-  expect(container.querySelector(".cv-tool-output-card")).toBeNull();
-  expect(frames).toEqual([]);
-});
-
 test("a motion policy cancellation finishes a closing tool call instead of leaving its body mounted", () => {
   render(<ToolRow item={tool("cancelled")} />);
   click();
@@ -295,7 +382,7 @@ test("a move token that becomes zero settles the active fold even when fade moti
   click();
   expect(container.querySelector(".cv-tool-output-card")).not.toBeNull();
   const box = container.querySelector<HTMLElement>(".cv-fold")!;
-  document.documentElement.style.setProperty("--agent-motion-in", "80ms");
+  document.documentElement.style.setProperty("--agent-motion-in", "80ms"); // motion-allow: a fixture token, not the scale
   token = 0;
   document.documentElement.style.setProperty("--agent-motion-move", "0ms");
   await act(async () => {
@@ -319,30 +406,32 @@ test("a fold reopened as its close ends opens from its own size, not the pinned 
   });
   expect(container.querySelector(".cv-fold")).toBe(box);
   expect(animations.length).toBe(3);
-  expect(animations[2]!.keyframes[0]).toEqual({ height: "0px", opacity: 0 });
+  expect(animations[2]!.keyframes[0]).toEqual({ opacity: 0 });
+  // The box lets go of the close's pin at once: it opens at its own height in this frame.
   expect(box.style.height).toBe("");
-  expect(box.style.opacity).toBe("");
   animations[2]!.finish();
   expect(box.style.height).toBe("");
   expect(box.style.opacity).toBe("");
   expect(box.style.overflow).toBe("");
 });
 
-test("the fold token is the host's move duration, and the chevron turns on it", () => {
+// Leo, 2026-11-07: "they dont overshoot but they decelerate at the end. i think that might be the key".
+test("the fold token is the settle (one curve for every web fold), and the chevron turns on it", () => {
   const css = readFileSync(
     path.resolve(import.meta.dir, "../src/agent-session/acpmux/conversation/conversation.css"),
     "utf8",
   );
   expect(FOLD_DURATION_VAR).toBe("--cv-fold-duration");
-  expect(css).toMatch(/--cv-fold-duration:\s*var\(--agent-motion-move,\s*180ms\)/);
-  expect(css).toMatch(/\.cv-rotor\s*\{\s*transition:\s*transform var\(--cv-fold-duration\) var\(--agent-ease-out/);
+  expect(css).toMatch(/--cv-fold-duration:\s*var\(--cmux-motion-settle,\s*180ms\)/);
+  expect(css).toMatch(/--cv-fold-ease:\s*var\(--cmux-ease-settle,\s*cubic-bezier\(0\.16, 1, 0\.3, 1\)\)/);
+  expect(css).toMatch(/\.cv-rotor\s*\{\s*transition:\s*transform var\(--cv-fold-duration\) var\(--cv-fold-ease/);
   // The chevron snaps under Reduce Motion: its transition is only under no-preference.
   expect(css).toMatch(
     /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.cv-rotor\s*\{\s*transition: transform var\(--cv-fold-duration\)/,
   );
   // The fold reads the token as the page resolves it.
   expect(cssTimeMs("190ms")).toBe(190);
-  expect(cssTimeMs(" 0.18s")).toBe(180);
+  expect(cssTimeMs(" 0.18s")).toBe(180); // motion-allow: parser input
   expect(cssTimeMs("0ms")).toBe(0);
   expect(cssTimeMs("")).toBeUndefined();
 });

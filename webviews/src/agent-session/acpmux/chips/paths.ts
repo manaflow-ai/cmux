@@ -39,6 +39,15 @@ export function codePath(text: string): string | undefined {
   return isPathShape(path) ? path : undefined;
 }
 
+/// An inline code span that is a path from the session's folder with no `./` (`outputs/lab/a.html`,
+/// `.github/workflows/ci.yml`): folders, a name and an extension, no line. `owner/name.js` reads the
+/// same, so it draws as a chip only when the host finds the file (SiblingFileChip), else as code.
+/// Its first folder has no dot inside, so `example.com/a.js` is not one.
+export function relativeCodePath(text: string): string | undefined {
+  const value = text.trim();
+  return /^\.?[\w@+-]+\/(?:[\w.@+-]+\/)*[\w@+-][\w.@+-]*\.[A-Za-z0-9]{1,12}$/.test(value) ? value : undefined;
+}
+
 /// The one shape every written path has, in prose, code and links alike (D4): `/`, `~/`, `./` or
 /// `../` first; a folder and a name (one name after `./`); and a file extension or a trailing
 /// slash (a folder). `/usr`, `and/or` and `~/notes` stay text.
@@ -100,21 +109,29 @@ export function textLinks(text: string): TextLink[] {
 /// anyone here can open, so the chat names it as that, never as a file or an image.
 const FOREIGN_FILE = /(?<![\w/])(?:libfile_[A-Za-z0-9]{8,}|(?:sediment|file-service):\/\/[\w.-]*[\w-])/g;
 
-export function foreignFileIds(text: string): { start: number; end: number; value: string }[] {
+/// Its ids in order, at most `max + 1` of them: a caller with a cap learns it is passed without
+/// collecting every id of a text made of ids.
+export function foreignFileIds(text: string, max = Infinity): { start: number; end: number; value: string }[] {
   if (!text.includes("libfile_") && !text.includes("://")) return [];
-  return [...text.matchAll(FOREIGN_FILE)].map((m) => ({ start: m.index!, end: m.index! + m[0].length, value: m[0] }));
+  const out: { start: number; end: number; value: string }[] = [];
+  for (const m of text.matchAll(FOREIGN_FILE)) {
+    out.push({ start: m.index!, end: m.index! + m[0].length, value: m[0] });
+    if (out.length > max) break;
+  }
+  return out;
 }
 
 /// `text` when it is one foreign file id and nothing else (a code span's text, an image's source).
 export function foreignFileId(text: string): string | undefined {
-  const [id, more] = foreignFileIds(text.trim());
+  const [id, more] = foreignFileIds(text.trim(), 1);
   return id && !more && id.value === text.trim() ? id.value : undefined;
 }
 
 /// The line of a `:12` or `:12:4` suffix.
-function lineOf(value: string): number | undefined {
+export function lineOf(value: string): number | undefined {
   const match = /:(\d+)(?::\d+)?$/.exec(value);
-  return match ? Number(match[1]) : undefined;
+  const line = match && Number(match[1]);
+  return line && line > 0 && line <= 10_000_000 ? line : undefined;
 }
 
 /// A raster image the pane draws as a thumbnail: PNG, JPEG, GIF or WebP, by file extension.

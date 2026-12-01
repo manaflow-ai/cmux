@@ -105,7 +105,7 @@ pub fn pid_alive(pid: u32) -> bool {
 
 /// The acpmux to run prompt bodies with: `$CMUX_AUTOMATION_ACPMUX`, else the
 /// one next to this executable, else `acpmux` on `PATH`.
-fn acpmux() -> PathBuf {
+pub fn acpmux() -> PathBuf {
     if let Some(p) = std::env::var_os("CMUX_AUTOMATION_ACPMUX").filter(|p| !p.is_empty()) {
         return PathBuf::from(p);
     }
@@ -304,7 +304,12 @@ pub fn run_job(store: &Store, automation: &str, run: &str) -> Result<ExecOutcome
             let mut c = Command::new(acpmux());
             c.arg("run")
                 .arg("-n")
-                .arg(format!("auto-{}-{}", id_head(&a.id, "auto_"), id_head(&r.id, "run_")))
+                .arg(session_name(&a.id, &r.id))
+                // The run is this machine's: never placed on another machine, and never a
+                // child of the chat whose `cmux automation run` started it.
+                .arg("--machine")
+                .arg("local")
+                .arg("--no-parent")
                 .arg("--timeout")
                 .arg(a.timeout_seconds.to_string())
                 .arg("--on-permission")
@@ -328,7 +333,10 @@ pub fn run_job(store: &Store, automation: &str, run: &str) -> Result<ExecOutcome
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log.try_clone()?);
-    let outcome = spawn_and_wait(command, Duration::from_secs(a.timeout_seconds));
+    let mut outcome = spawn_and_wait(command, Duration::from_secs(a.timeout_seconds));
+    if matches!(a.body, Body::Prompt { .. }) {
+        outcome = prompt_outcome(outcome);
+    }
     let _ = writeln!(log, "[cmux automation: {outcome:?}]");
     finish(store, automation, run, outcome.clone(), now())?;
     Ok(outcome)
@@ -344,35 +352,43 @@ fn spawn_capture(mut command: Command, input: &[u8], timeout: Duration) -> (Exec
         Ok(child) => child,
         Err(e) => return (ExecOutcome::Error(e.to_string()), String::new()),
     };
+    let pgid = child.id() as libc::pid_t;
     let stdin = child.stdin.take();
     let input = input.to_vec();
-    // A writer thread: a script that never reads stdin must not block us.
-    let writer = std::thread::spawn(move || {
+    // A writer thread: a script that never reads stdin must not block us. It
+    // is never joined: a process that escaped the group could hold the pipe.
+    std::thread::spawn(move || {
         if let Some(mut stdin) = stdin {
             let _ = stdin.write_all(&input);
         }
     });
     let stdout = child.stdout.take();
-    let reader = std::thread::spawn(move || {
-        let mut kept = Vec::new();
+    let kept = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (done_tx, done_rx) = mpsc::channel();
+    let sink = kept.clone();
+    std::thread::spawn(move || {
         if let Some(mut out) = stdout {
             let mut buf = [0u8; 8192];
             loop {
                 match out.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        let Ok(mut kept) = sink.lock() else { break };
                         let room = MAX_EVENT_BYTES.saturating_add(1).saturating_sub(kept.len());
                         kept.extend(buf.iter().take(n.min(room)));
                     }
                 }
             }
         }
-        String::from_utf8_lossy(&kept).into_owned()
+        let _ = done_tx.send(());
     });
     let outcome = wait_with_timeout(child, timeout);
-    let _ = writer.join();
-    // The group was killed on a timeout, so the pipe closes and this ends.
-    let output = reader.join().unwrap_or_default();
+    // A condition only reads: what it left running in its group is stopped,
+    // so its output closes. SAFETY: the group this function started; a group
+    // id is never reused while any member lives.
+    unsafe { libc::kill(-pgid, libc::SIGKILL) };
+    let _ = done_rx.recv_timeout(KILL_GRACE);
+    let output = kept.lock().map(|k| String::from_utf8_lossy(&k).into_owned()).unwrap_or_default();
     (outcome, output)
 }
 
@@ -431,6 +447,25 @@ fn wait_with_timeout(mut child: Child, timeout: Duration) -> ExecOutcome {
     }
 }
 
+/// The agent chat a prompt run is: `auto-<8 of the automation id>-<8 of the
+/// run id>`. The Automations page opens a run's chat by this name.
+pub fn session_name(automation: &str, run: &str) -> String {
+    format!("auto-{}-{}", id_head(automation, "auto_"), id_head(run, "run_"))
+}
+
+/// A prompt run's outcome in its own words: the agent launcher exits 5 when
+/// the turn asked for a permission (`--on-permission fail`: unattended, the run
+/// needs the person) and 3 when its `--timeout` cancelled the turn.
+pub fn prompt_outcome(outcome: ExecOutcome) -> ExecOutcome {
+    match outcome {
+        ExecOutcome::Exited { code: 5 } => {
+            ExecOutcome::Refused { reason: "needs_permission".into() }
+        }
+        ExecOutcome::Exited { code: 3 } => ExecOutcome::TimedOut,
+        other => other,
+    }
+}
+
 /// The first 8 characters of `id` after `prefix` (`auto_` or `run_` and base32), for a short
 /// session name; the whole id when it does not have that form.
 fn id_head<'a>(id: &'a str, prefix: &str) -> &'a str {
@@ -438,15 +473,5 @@ fn id_head<'a>(id: &'a str, prefix: &str) -> &'a str {
 }
 
 #[cfg(test)]
-mod id_head_tests {
-    use super::id_head;
-
-    #[test]
-    fn a_session_name_takes_8_characters_after_each_prefix() {
-        assert_eq!(id_head("auto_abcdefgh234567abcdef", "auto_"), "abcdefgh");
-        assert_eq!(id_head("run_234567abcdefghijklmn", "run_"), "234567ab");
-        // An id of another form is used whole, never a panic.
-        assert_eq!(id_head("auto_é", "auto_"), "auto_é");
-        assert_eq!(id_head("other", "run_"), "other");
-    }
-}
+#[path = "exec_id_head_tests.rs"]
+mod id_head_tests;

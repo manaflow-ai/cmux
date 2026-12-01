@@ -15,61 +15,19 @@ import type { QueuedPromptImage } from "./model";
 import type { Translate } from "./i18n";
 import { imageLabel } from "./imageLabel";
 import { ImageViewerContext } from "./conversation/imageViewerContext";
-import { isVideoFrameName } from "./composer/videoPrompt";
-import { formatDuration } from "./chips/ReplyMedia";
+import { formatDuration } from "./chips/replyMediaModel";
 import { PlayTriangle } from "./conversation/icons";
+import { QUEUED_TILES_SHOWN, type QueuedTile, type QueuedVideo, queuedTiles } from "./queuedImagesModel";
 import { RemoveGlyph } from "./composer/RemoveGlyph";
+import { useVideoLengthFit } from "./composer/videoLengthFit";
+import { signed } from "../../ui/Typography";
+import { ContextMenu } from "../../ui/ContextMenu";
+import { dataUrl } from "./conversation/imageViewerModel";
+import { postNative } from "./native";
 
-/// The most tiles a row draws when not edited: past it, the last place is "+N".
-export const QUEUED_TILES_SHOWN = 6;
-
-/// One tile of a queued prompt: an image, or a video with every frame of it the prompt carries.
-export type QueuedTile =
-  | { kind: "image"; image: QueuedPromptImage }
-  | { kind: "video"; name: string; poster: QueuedPromptImage; ids: string[]; durationMs?: number };
-
-/// One video the prompt carries, as its file part says (`video`): its name, length and how many
-/// frames it sent, for its tile.
-export type QueuedVideo = { name: string; durationMs?: number; frames?: number };
-
-/// `images` as tiles, in order: a video's frames go in one tile, at its first frame. A video's frames
-/// come together and in time order (composer/videoPrompt.ts `videoFrameBlocks`), so a frame joins
-/// the tile just before it when that tile is its video's and has frames left. `videos`, the prompt's
-/// videos in order, gives each tile its own video's length and frame count, so two videos of one
-/// name stay two tiles even when the times go on across them; a video the parts don't describe (a
-/// record from before a reload) ends where the time stops going on or passes its length (a frame's name rounds it to a tenth).
-export function queuedTiles(images: readonly QueuedPromptImage[], videos?: readonly QueuedVideo[]): QueuedTile[] {
-  const tiles: QueuedTile[] = [];
-  const unused = [...(videos ?? [])];
-  let lastAt = -1;
-  let left: number | undefined;
-  let lengthMs: number | undefined;
-  for (const image of images) {
-    const frame = isVideoFrameName(image.name) ? image.name!.match(/^(.+) frame at ([\d:.]+)$/) : null;
-    if (!frame) {
-      tiles.push({ kind: "image", image });
-      continue;
-    }
-    const name = frame[1]!;
-    const at = frame[2]!.split(":").reduce((total, part) => total * 60 + Number(part), 0);
-    const last = tiles.at(-1);
-    const goesOn =
-      left === undefined ? at > lastAt && (lengthMs === undefined || at * 1000 <= lengthMs + 50) : left > 0;
-    if (last?.kind === "video" && last.name === name && goesOn) {
-      last.ids.push(image.id);
-      if (left !== undefined) left--;
-    } else {
-      const index = unused.findIndex((video) => video.name === name);
-      const video = index < 0 ? undefined : unused.splice(index, 1)[0];
-      const durationMs = video?.durationMs;
-      tiles.push({ kind: "video", name, poster: image, ids: [image.id], ...(durationMs ? { durationMs } : {}) });
-      left = video?.frames ? video.frames - 1 : undefined;
-      lengthMs = durationMs;
-    }
-    lastAt = at;
-  }
-  return tiles;
-}
+/// How many times a failed read is tried again, and the first wait (it doubles each time).
+export const READ_RETRIES = 4;
+export const READ_RETRY_MS = 1000;
 
 export function QueuedImages({
   images,
@@ -157,7 +115,7 @@ export function QueuedImages({
           );
         })}
       </span>
-      {more > 0 && <span className="acpmux-queued-images-more">{t("multiplayer.more", { count: more })}</span>}
+      {more > 0 && <span className="acpmux-queued-images-more">{signed(t("multiplayer.more", { count: more }))}</span>}
     </span>
   );
 }
@@ -202,20 +160,50 @@ function QueuedImage({
       : drawn?.ok
         ? "loaded"
         : "failed";
+  // A read that fails (acpmux slow or paused, the link down for a moment) is tried again a few
+  // times: a tile must not stay blank for good because one read missed (Leo, 2026-11-27: blank
+  // gray tiles under a queued message). Its slot reads "missing" meanwhile, as before.
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (image.src || !read) return;
     let live = true;
-    read(image.id).then(
-      (url) => live && setLoaded({ id: image.id, src: url }),
-      () => live && setLoaded({ id: image.id }),
-    );
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const failed = () => {
+      if (!live) return;
+      setLoaded({ id: image.id });
+      if (attempt < READ_RETRIES) retry = setTimeout(() => setAttempt(attempt + 1), READ_RETRY_MS * 2 ** attempt);
+    };
+    read(image.id).then((url) => (url ? live && setLoaded({ id: image.id, src: url }) : failed()), failed);
     return () => {
       live = false;
+      clearTimeout(retry);
     };
-  }, [image.id, image.src, read]);
+  }, [image.id, image.src, read, attempt]);
   const length = video?.durationMs ? formatDuration(video.durationMs / 1000) : undefined;
+  const tile = useRef<HTMLButtonElement>(null);
+  useVideoLengthFit(tile, length);
   const label = video ? [video.name, length].filter(Boolean).join(", ") : imageLabel(t, { name: image.name });
-  return (
+  // Its right-click menu: Copy for a picture (the host puts its file and bytes on the pasteboard,
+  // conversation/imageMenuActions.ts; Leo, 2026-11-27: "i need to be able to copy images that i
+  // pasted"), then Open.
+  const items = src
+    ? [
+        ...(video
+          ? []
+          : [
+              {
+                id: "copy",
+                label: t("composer.menu.copy"),
+                onSelect: () =>
+                  void dataUrl(src)
+                    .then((url) => postNative("image.copy", { src: url, name: label }))
+                    .catch(() => {}),
+              },
+            ]),
+        { id: "open", label: video ? t("media.play") : t("image.open"), onSelect: () => openImage?.(src, label) },
+      ]
+    : [];
+  const slot = (
     <span
       className="acpmux-queued-image-slot"
       data-image-id={image.id}
@@ -223,6 +211,7 @@ function QueuedImage({
       data-video={video ? "" : undefined}
     >
       <button
+        ref={tile}
         type="button"
         className="acpmux-queued-image"
         /* tooltip-allow: an image thumbnail shows no name */ title={label}
@@ -245,11 +234,12 @@ function QueuedImage({
           <span className="acpmux-queued-image-empty" />
         )}
         {/* One corner chip, the play glyph and the length, on the composer's video scrim
-            (composerAttachments.css): a 36px tile has no room for a centred glyph as well. */}
+            (composerAttachments.css): a 36px tile has no room for a centred glyph as well. A tile too
+            narrow for the length keeps the glyph alone (composer/videoLengthFit.ts). */}
         {video && (
-          <span className="acpmux-attachment-video-length acpmux-queued-video" aria-hidden="true">
+          <span className="acpmux-attachment-video-length acpmux-queued-video" data-video-length="" aria-hidden="true">
             <PlayTriangle size={12} />
-            {length}
+            {length && <span className="acpmux-queued-video-time">{length}</span>}
           </span>
         )}
       </button>
@@ -275,5 +265,12 @@ function QueuedImage({
         </button>
       )}
     </span>
+  );
+  return items.length ? (
+    <ContextMenu asChild items={items}>
+      {slot}
+    </ContextMenu>
+  ) : (
+    slot
   );
 }

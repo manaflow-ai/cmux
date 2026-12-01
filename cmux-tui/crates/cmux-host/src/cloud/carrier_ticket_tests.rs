@@ -85,3 +85,75 @@ fn a_refusal_prints_its_code_and_message() {
         Err("vm.unbound: this machine is not bound to cmux Cloud yet".to_owned())
     );
 }
+
+#[test]
+fn every_refusal_leads_with_a_dotted_code() {
+    let mut replies: Vec<Value> = [
+        Answer::Transport,
+        Answer::Http { status: 401, body: json!({}) },
+        Answer::Http { status: 404, body: json!({}) },
+        Answer::Http { status: 429, body: json!({}) },
+        Answer::Http { status: 503, body: json!({}) },
+        platform(json!({})),
+    ]
+    .iter()
+    .map(reply_for)
+    .collect();
+    replies.push(refusal("busy", "too many asks are waiting on this machine's Cloud agent"));
+    replies.push(refusal("vm.agent_stopping", "the Cloud agent is stopping"));
+    replies.push(json!({"ok": false}));
+    replies.push(refusal("Not A Code!", "odd"));
+    let mut printed = Vec::new();
+    for reply in &replies {
+        let why = ticket_of(reply).unwrap_err();
+        let (code, _) = why.split_once(": ").unwrap();
+        assert!(
+            code.contains('.')
+                && code.split('.').all(|part| {
+                    !part.is_empty()
+                        && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+                }),
+            "{why}"
+        );
+        printed.push(code.to_owned());
+    }
+    assert_eq!(
+        printed,
+        [
+            "carrier.unreachable",
+            "auth.refused",
+            "carrier.unavailable",
+            "carrier.rate_limited",
+            "carrier.unavailable",
+            "carrier.bad_answer",
+            "carrier.busy",
+            "vm.agent_stopping",
+            "carrier.bad_answer",
+            "carrier.bad_answer",
+        ]
+    );
+}
+
+/// The bind answer's ticket is kept only when it is a well-formed ticket for
+/// the bind file's own slot; anything else (an older platform's answer with
+/// none, another slot, a malformed one) is no ticket, and the bind asks as
+/// before.
+#[test]
+fn a_bind_answers_ticket_is_kept_only_for_its_own_slot() {
+    let ticket = json!({"relay": "relay+do://relay.example", "slot": SLOT, "ticket": "t-1", "expires_at": 1_790_000_300});
+    let kept = bind_ticket(&json!({"host": "h", "carrier_ticket": ticket}), SLOT).unwrap();
+    assert_eq!(
+        kept,
+        json!({"ok": true, "relay": "relay+do://relay.example", "slot": SLOT, "ticket": "t-1", "expires_at": 1_790_000_300})
+    );
+    assert_eq!(bind_ticket(&json!({"host": "h"}), SLOT), None);
+    assert_eq!(bind_ticket(&json!({"carrier_ticket": ticket}), "BBBBBBBBBBBBBBBBBBBBBB"), None);
+    for broken in [
+        json!({"relay": "wss://relay.example", "slot": SLOT, "ticket": "t-1", "expires_at": 1}),
+        json!({"relay": "relay+do://relay.example", "slot": SLOT, "ticket": "", "expires_at": 1}),
+        json!({"relay": "relay+do://relay.example", "slot": SLOT, "ticket": "t-1"}),
+        json!("t-1"),
+    ] {
+        assert_eq!(bind_ticket(&json!({"carrier_ticket": broken}), SLOT), None, "{broken}");
+    }
+}

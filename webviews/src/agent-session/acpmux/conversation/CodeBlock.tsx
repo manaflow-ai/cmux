@@ -2,35 +2,11 @@
 // the pane's syntax theme) comes in its own chunk, so the page's first script parses without
 // Pierre and Shiki (bd cx-z9kz0); until it has loaded, the card draws as plain text.
 import { lazy, Suspense, useMemo, type ReactNode } from "react";
-import { translate, type Translate } from "../i18n";
 import { isDiagram } from "./codeShape";
 import { highlightsCode } from "./highlightLimits";
 import { PlainCode, PlainCodeLines } from "./StreamingCode";
-
-/// Header label shown for a fence language: its name, which no language translates.
-// l10n-allow: programming language names
-const LANG_LABELS: Record<string, string> = {
-  python: "Python",
-  py: "Python",
-  json: "JSON",
-  diff: "Diff",
-  ts: "TypeScript",
-  typescript: "TypeScript",
-  js: "JavaScript",
-  javascript: "JavaScript",
-  swift: "Swift",
-  sh: "Shell",
-  bash: "Shell",
-  html: "HTML",
-  htm: "HTML",
-  svg: "SVG",
-  markdown: "Markdown",
-  md: "Markdown",
-};
-
-export function languageLabel(lang: string, t: Translate = translate) {
-  return lang === "text" || lang === "txt" ? t("code.plainText") : (LANG_LABELS[lang] ?? lang);
-}
+import { loadHighlightedCode } from "./codeBlockModel";
+import type { LineWindow } from "./lineWindow";
 
 export type CodeBlockProps = {
   code: string;
@@ -42,24 +18,26 @@ export type CodeBlockProps = {
   /** Stable identity and source revision for an artifact in a streaming assistant row. */
   artifactIdentity?: string;
   artifactRevision?: number;
+  /** The fence has no closing line yet (a streaming reply): its highlight is not kept (codeCacheKey.ts). */
+  open?: boolean;
 };
 
-/// Loads the highlighted card; the page starts it once it has painted (App.tsx).
-export const loadHighlightedCode = () => import("./HighlightedCode");
 const HighlightedCode = lazy(() => loadHighlightedCode().then((module) => ({ default: module.HighlightedCode })));
 const HighlightedLines = lazy(() =>
   import("./HighlightedLines").then((module) => ({ default: module.HighlightedLines })),
 );
 
 /// A file's bare lines (a read's peek, FileResultCard.tsx), highlighted by `path`'s language in the
-/// same chunk as the fenced card; plain while it loads and past the highlight limits.
-export function CodeLines({ code, path }: { code: string; path: string }) {
+/// same chunk as the fenced card; plain while it loads and past the highlight limits, where `lineWindow`
+/// names the lines its box shows (lineWindow.ts).
+export function CodeLines({ code, path, lineWindow }: { code: string; path: string; lineWindow?: LineWindow }) {
+  const highlighted = highlightsCode(code);
   const plain = (
     <div className="cv-filepeek__lines">
-      <PlainCodeLines code={code} />
+      <PlainCodeLines code={code} lineWindow={highlighted ? undefined : lineWindow} />
     </div>
   );
-  return highlightsCode(code) ? (
+  return highlighted ? (
     <Suspense fallback={plain}>
       <HighlightedLines code={code} path={path} />
     </Suspense>

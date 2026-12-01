@@ -1,3 +1,4 @@
+import CmuxEgress
 import CryptoKit
 public import Foundation
 
@@ -26,8 +27,43 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
     /// keeps them equal). The agent pane has its own override (`CMUX_NEXT_AGENT_PANE_DEV_URL`); an
     /// app page is never served from it.
     static let pageIDs: Set<String> = [
-        "cmux.apps", "cmux.artifacts", "cmux.changelog", "cmux.chief-inspector", "cmux.chief-usage", "cmux.chief-views", "cmux.cloud", "cmux.cloud-progress", "cmux.coderouter", "cmux.debug-settings", "cmux.diff", "cmux.editor", "cmux.files", "cmux.github", "cmux.history", "cmux.home-channels", "cmux.home-messages",
-        "cmux.icon-picker", "cmux.import-history", "cmux.keybindings", "cmux.machines", "cmux.markdown", "cmux.mobile-pairing", "cmux.passwords", "cmux.settings", "cmux.stats",
+        "cmux.apps",
+        "cmux.artifacts",
+        "cmux.bookmarks",
+        "cmux.changelog",
+        "cmux.chief-inspector",
+        "cmux.chief-usage",
+        "cmux.chief-views",
+        "cmux.cloud",
+        "cmux.cloud-progress",
+        "cmux.cookie-import",
+        "cmux.debug-settings",
+        "cmux.diff",
+        "cmux.editor",
+        "cmux.feed",
+        "cmux.forum",
+        "cmux.files",
+        "cmux.github",
+        "cmux.glass-parity",
+        "cmux.group-editor",
+        "cmux.history",
+        "cmux.home-channels",
+        "cmux.icon-picker",
+        "cmux.keybindings",
+        "cmux.markdown",
+        "cmux.onboarding",
+        "cmux.passwords",
+        "cmux.server-cards",
+        "cmux.settings",
+        "cmux.sidebar-chats",
+        "cmux.setup-card",
+        "cmux.stash",
+        "cmux.stats",
+        "cmux.task-manager",
+        "cmux.tasks",
+        "cmux.site-settings",
+        "cmux.site-data",
+        "cmux.certificate",
     ]
 
     /// The agent chat's page host (`cmux.agent`), which the server serves at `/agent-pane/` (the
@@ -164,7 +200,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
 
     /// Sends `request` (``request(for:)``).
     @concurrent public static func fetch(_ request: URLRequest) async -> (Data, HTTPURLResponse)? {
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await CmuxEgress.shared(site: "CmuxNextPages.PageDevServer").data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         return (data, http)
     }

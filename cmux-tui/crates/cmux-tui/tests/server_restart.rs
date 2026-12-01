@@ -25,8 +25,12 @@ struct Fixture {
 
 impl Fixture {
     fn new(session: &str) -> Self {
+        // Tests run in parallel threads of one process and can read the same
+        // clock value: the counter keeps each fixture's directory its own.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let dir = PathBuf::from("/tmp").join(format!("cmux-rs-{}-{stamp}", std::process::id()));
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = PathBuf::from("/tmp").join(format!("cmux-rs-{}-{stamp}-{n}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
         fs::create_dir(dir.join("home")).unwrap();
@@ -94,6 +98,34 @@ impl Fixture {
                 return reply["data"].clone();
             }
         }
+    }
+
+    /// Starts an owner directly with `launch` (as the VM daemon of
+    /// 2026-10-25 was started), not through `server ensure`, and reaps it
+    /// when it exits so its pid never lingers as this test's zombie.
+    fn start_owner(&self, launch: &[&str], env: &[(&str, &str)]) -> i32 {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cmux-tui"));
+        command
+            .args(["--headless", "--session", self.session.as_str(), "--socket"])
+            .arg(&self.socket)
+            .args(launch)
+            .env("HOME", self.dir.join("home"))
+            .env("CFFIXED_USER_HOME", self.dir.join("home"))
+            .env("CMUX_TUI_STATE_DIR", self.dir.join("state"))
+            .env("CMUX_TUI_CONFIG", self.dir.join("config.json"))
+            .env("CMUX_TUI_SHELL_INTEGRATION", "none")
+            .env("SHELL", "/bin/sh")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let mut child = command.spawn().unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        std::thread::spawn(move || child.wait());
+        wait_for("the directly started owner", || UnixStream::connect(&self.socket).is_ok());
+        pid
     }
 
     fn screen_has(&self, surface: &Value, text: &str) -> bool {
@@ -199,4 +231,166 @@ fn restart_refuses_end_terminals() {
     let fixture = Fixture::new("restart-end");
     let (success, value) = fixture.run("restart", &["--end-terminals"]);
     assert!(!success, "restart --end-terminals succeeded: {value}");
+}
+
+/// The argv `pid` runs with, program first.
+fn argv_of(pid: i32) -> Vec<String> {
+    let output = Command::new("ps").args(["-ww", "-o", "args=", "-p", &pid.to_string()]).output();
+    let line = String::from_utf8_lossy(&output.unwrap().stdout).trim().to_owned();
+    line.split_whitespace().map(str::to_owned).collect()
+}
+
+/// The value after `flag` in `argv`.
+fn flag_value<'a>(argv: &'a [String], flag: &str) -> Option<&'a str> {
+    argv.iter().position(|arg| arg == flag).and_then(|at| argv.get(at + 1)).map(String::as_str)
+}
+
+/// cmux-ad i3: a restart of the VM daemon (started with `--term xterm-ghostty
+/// --owner-host-fg #fdfff1 --owner-host-bg #272822`) started the new owner
+/// without them, so new terminals got another TERM and default colors. The
+/// new owner must start with the old one's launch flags and the launch
+/// environment the spawn contract passes (here the app's apps directories).
+#[test]
+fn daemon_upgrade_restart_keeps_the_old_owners_launch_flags_and_environment() {
+    let fixture = Fixture::new("restart-launch");
+    let apps = fixture.dir.join("apps");
+    let apps = apps.to_str().unwrap();
+    let old = fixture.start_owner(
+        &["--term", "xterm-ghostty", "--owner-host-fg", "#fdfff1", "--owner-host-bg", "#272822"],
+        &[("CMUX_APPS_DIRS", apps)],
+    );
+    let created =
+        fixture.request(json!({"cmd": "run", "argv": ["/bin/sh"], "new_workspace": true}));
+    // A live lead terminal: its shell runs and answered before the restart.
+    fixture.request(
+        json!({"cmd": "send", "surface": created["surface"], "text": "echo before-$((20+1))\n"}),
+    );
+    wait_for("the shell before the restart", || {
+        fixture.screen_has(&created["surface"], "before-21")
+    });
+
+    let restarted = fixture.server("restart", &[]);
+    let new = pid_of(&restarted);
+    assert_ne!(new, old, "restart kept the old owner: {restarted}");
+    let argv = argv_of(new);
+    assert_eq!(flag_value(&argv, "--term"), Some("xterm-ghostty"), "new owner argv {argv:?}");
+    assert_eq!(flag_value(&argv, "--owner-host-fg"), Some("#fdfff1"), "new owner argv {argv:?}");
+    assert_eq!(flag_value(&argv, "--owner-host-bg"), Some("#272822"), "new owner argv {argv:?}");
+    #[cfg(target_os = "linux")]
+    {
+        let environ = fs::read(format!("/proc/{new}/environ")).unwrap();
+        let wanted = format!("CMUX_APPS_DIRS={apps}");
+        assert!(
+            environ.split(|byte| *byte == 0).any(|entry| entry == wanted.as_bytes()),
+            "new owner lost CMUX_APPS_DIRS"
+        );
+    }
+    // The terminal is adopted as before: restart returns once it runs.
+    let resolved =
+        fixture.request(json!({"cmd": "resolve-terminal", "terminal_id": created["terminal_id"]}));
+    assert_eq!(resolved["lifecycle"], "running", "{resolved}");
+    assert_eq!(resolved["terminal_incarnation"], created["terminal_incarnation"], "{resolved}");
+}
+
+/// cmux-ad i3: `server restart` said "every terminal was kept" while the new
+/// owner still adopted their hosts: right after it returned, a terminal read
+/// lifecycle `adopting` (Linux fleet, steps c73722be and 1c1addbb). A
+/// seamless upgrade returns only when every kept terminal runs again, and
+/// its report counts them.
+#[test]
+fn daemon_upgrade_restart_returns_when_every_kept_terminal_runs() {
+    let fixture = Fixture::new("restart-adopted");
+    pid_of(&fixture.server("ensure", &[]));
+    let mut kept = Vec::new();
+    for at in 0..6 {
+        let created =
+            fixture.request(json!({"cmd": "run", "argv": ["/bin/sh"], "new_workspace": true}));
+        let text = format!("echo kept-$((100+{at}))\n");
+        fixture.request(json!({"cmd": "send", "surface": created["surface"], "text": text}));
+        let shown = format!("kept-{}", 100 + at);
+        wait_for("the shell before the restart", || {
+            fixture.screen_has(&created["surface"], &shown)
+        });
+        kept.push(created["terminal_id"].clone());
+    }
+
+    let restarted = fixture.server("restart", &[]);
+    let listed = fixture.request(json!({"cmd": "list-terminals"}));
+    for terminal in &kept {
+        let row = listed["terminals"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["terminal_id"] == *terminal))
+            .unwrap_or_else(|| panic!("terminal {terminal} gone after restart: {listed}"));
+        assert_eq!(row["lifecycle"], "running", "restart returned before adoption: {row}");
+    }
+    assert_eq!(restarted["terminals"]["running"], 6, "{restarted}");
+}
+
+/// Leo, 2026-11-24: "i thought this already happened [relaunch keeps agents
+/// running in terminal tabs alive]". A relaunch keeps a terminal's agent: the
+/// same process, its scrollback, and no tool call's bound in its environment.
+/// A relaunch run by a bounded command (a timer, an agent's tool call) put
+/// its `CMUX_DEADLINE` in the app's and the daemon's environment, the app
+/// forwards its `CMUX_*` keys into every terminal it opens, and the fleet's
+/// orphan reaper ends a process past its deadline (exit 143): the agents in
+/// the terminal tabs were gone minutes after the relaunch.
+#[test]
+fn a_relaunch_keeps_a_terminal_agent_with_no_tool_call_bound() {
+    let fixture = Fixture::new("restart-agent");
+    let past = (SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs() - 3600).to_string();
+    let bounded = |action: &str| {
+        let output = fixture
+            .command(action, &[])
+            .env("CMUX_DEADLINE", &past)
+            .env("CMUX_DEADLINE_OWNER", "timer_run")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "a bounded server {action} failed: {output:?}");
+    };
+    // The daemon is started by a bounded command, and the terminal is opened
+    // the way the app opens one, its own CMUX_* keys in the launch env.
+    bounded("ensure");
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x200);
+    let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let terminal_id = format!("{:08x}00004000800{:013x}", std::process::id(), serial);
+    let created = fixture.request(json!({
+        "cmd": "new-tab", "terminal_id": terminal_id, "cols": 100, "rows": 24,
+        "env": {"SHELL": "/bin/sh", "CMUX_DEADLINE": past, "CMUX_DEADLINE_OWNER": "glaeda-gh"},
+        "shell_args": ["-c", "echo agent-pid=$$ bound=[${CMUX_DEADLINE-}${CMUX_DEADLINE_OWNER-}]; exec sleep 600"],
+    }));
+    let surface = created["surface"].clone();
+    wait_for("the agent's first line", || fixture.screen_has(&surface, "agent-pid="));
+    let screen = fixture.request(json!({"cmd": "read-screen", "surface": surface}));
+    let text = screen["text"].as_str().unwrap_or_default().to_string();
+    let line = text.lines().find(|line| line.contains("agent-pid=")).unwrap().to_string();
+    assert!(line.contains("bound=[]"), "the agent inherited a tool call's bound: {line}");
+    let agent: i32 = line
+        .split("agent-pid=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|pid| pid.parse().ok())
+        .unwrap_or_else(|| panic!("no pid in {line}"));
+    // The reaper reads a process's initial environment.
+    #[cfg(target_os = "linux")]
+    {
+        let environ = fs::read(format!("/proc/{agent}/environ")).unwrap();
+        let environ = String::from_utf8_lossy(&environ);
+        assert!(!environ.contains("CMUX_DEADLINE"), "the agent's environment holds a bound");
+    }
+
+    // The relaunch (an update's daemon swap), again by a bounded command.
+    let resolved_before =
+        fixture.request(json!({"cmd": "resolve-terminal", "terminal_id": terminal_id}));
+    bounded("restart");
+    assert!(running(agent), "the agent {agent} did not survive the relaunch");
+    let resolved = fixture.request(json!({"cmd": "resolve-terminal", "terminal_id": terminal_id}));
+    assert_eq!(resolved["lifecycle"], "running", "{resolved}");
+    assert_eq!(
+        resolved["terminal_incarnation"], resolved_before["terminal_incarnation"],
+        "{resolved}"
+    );
+    assert!(
+        fixture.screen_has(&resolved["surface"], &format!("agent-pid={agent}")),
+        "scrollback lost"
+    );
 }

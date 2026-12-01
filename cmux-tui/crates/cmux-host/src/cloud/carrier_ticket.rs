@@ -27,6 +27,20 @@ pub fn path(machine: &str) -> String {
     format!("/v1/cloud/machines/{machine}/carrier")
 }
 
+/// The bind answer's `carrier_ticket` (a platform that mints the machine's
+/// first Register ticket with its bind) as the reply line the session host
+/// gets, when it is a well-formed ticket for `slot`, the slot the bind file
+/// named; `None` otherwise (an older platform sends none, and the ticket is
+/// then asked for as before).
+pub fn bind_ticket(value: &Value, slot: &str) -> Option<Value> {
+    let ticket = value.get("carrier_ticket")?;
+    let body = json!({ "ok": true, "value": ticket });
+    let reply = reply_for(&Answer::Http { status: 200, body });
+    (reply.get("ok") == Some(&json!(true))
+        && reply.get("slot").and_then(Value::as_str) == Some(slot))
+    .then_some(reply)
+}
+
 /// The `carrier_ticket` object of a socket line: it takes no fields.
 pub fn check_ask(value: &Value) -> Result<(), String> {
     match value {
@@ -69,22 +83,25 @@ pub fn reply_for(answer: &Answer) -> Value {
         Answer::Http { status: 404, .. } => {
             refusal("carrier.unavailable", "cmux has no carrier route here yet.")
         }
-        Answer::Http { status: 429, .. } => {
-            refusal("rate_limited", "cmux is rate limited. Wait a moment, then retry.")
+        Answer::Http { status: 429, body } => {
+            super::github::rate_limited("cmux", super::github::retry_after_of(body))
         }
-        Answer::Http { .. } => {
-            refusal("carrier.unavailable", "cmux did not answer the carrier ticket request.")
-        }
-        Answer::Transport => refusal(
+        Answer::Http { .. } => super::github::transient_refusal(
+            "carrier.unavailable",
+            "cmux did not answer the carrier ticket request.",
+        ),
+        Answer::Transport => super::github::transient_refusal(
             "carrier.unreachable",
-            "Check this machine's connection and retry the carrier ticket request.",
+            "This Cloud machine could not reach cmux Cloud for a carrier ticket.",
         ),
     }
 }
 
 /// What `host cloud carrier-ticket` prints for an agent reply: the ticket
-/// alone on stdout (`Ok`), or the refusal's message (`Err`). The ticket
-/// never goes to stderr or a log.
+/// alone on stdout (`Ok`), or the refusal (`Err`), which leads with its
+/// dotted error code ([`printed_code`]). The ticket never goes to stderr or
+/// a log. The session host logs only the codes from this stderr (cmux-remote
+/// `relay.rs`, `stderr_summary`), so the code is the reason it keeps.
 pub fn ticket_of(reply: &Value) -> Result<String, String> {
     if reply.get("ok") == Some(&json!(true))
         && let Some(ticket) =
@@ -96,9 +113,30 @@ pub fn ticket_of(reply: &Value) -> Result<String, String> {
     let field = |name: &str| error.and_then(|e| e.get(name)).and_then(Value::as_str);
     Err(format!(
         "{}: {}",
-        field("code").unwrap_or("carrier.bad_answer"),
+        printed_code(field("code")),
         field("message").unwrap_or("the Cloud agent gave no carrier ticket")
     ))
+}
+
+/// A refusal's code as printed: dotted lowercase segments of letters and
+/// `_` (`carrier.unavailable`). A shared agent code with no dot (`busy`,
+/// `rate_limited`) is printed under `carrier.`; a missing or other code is
+/// `carrier.bad_answer`.
+fn printed_code(code: Option<&str>) -> String {
+    let segment = |part: &str| {
+        part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+    };
+    match code {
+        Some(code) if code.len() <= 64 && code.split('.').all(segment) => {
+            if code.contains('.') {
+                code.to_owned()
+            } else {
+                format!("carrier.{code}")
+            }
+        }
+        _ => "carrier.bad_answer".to_owned(),
+    }
 }
 
 #[cfg(test)]
