@@ -5,7 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::{Backoff, Worker, bind_retry_wait};
+use super::{Backoff, Worker, bind_retry_after_resume, bind_retry_wait};
 use crate::cloud::wire::{AGENT_SOCKET, DAEMON_INFO_FILE, DESKTOP_CAPABILITY, DESKTOP_SOCKET_UNIT};
 use crate::config::Paths;
 
@@ -303,4 +303,122 @@ fn a_bind_the_network_change_failed_retries_at_once_and_keeps_its_backoff() {
     // The backoff did not grow: the first ordinary failure still waits about its 2 s base.
     let ordinary = bind_retry_wait(&mut backoff, false);
     assert!((1_000..=4_000).contains(&ordinary), "first ordinary wait {ordinary} ms");
+}
+
+/// A machine restored from a snapshot whose bind had failed (its clock was the snapshot's, or
+/// its network was not up) slept the bind's backoff, up to ten minutes on the monotonic clock
+/// the stop froze, until a person stepped its clock by hand. The resume retries it at once.
+#[test]
+fn a_resume_retries_a_waiting_bind_at_once() {
+    assert_eq!(bind_retry_after_resume(false, Some(600_000), 1_000), Some(1_000));
+    // Nothing waiting, a retry already due, or a bound machine: unchanged.
+    assert_eq!(bind_retry_after_resume(false, None, 1_000), None);
+    assert_eq!(bind_retry_after_resume(false, Some(1_000), 1_000), None);
+    assert_eq!(bind_retry_after_resume(true, Some(600_000), 1_000), None);
+}
+
+/// A session host that answers `identify` with `vm-activity-v1` once `supports` is set, and
+/// holds every `subscribe-activity` stream open. It counts both kinds of ask.
+fn switchable_daemon(
+    supports: Arc<std::sync::atomic::AtomicBool>,
+    identifies: Arc<std::sync::atomic::AtomicUsize>,
+    subscribes: Arc<std::sync::atomic::AtomicUsize>,
+) -> (tempfile::TempDir, std::path::PathBuf) {
+    use std::io::{BufRead, BufReader};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                continue;
+            }
+            if line.contains("\"identify\"") {
+                identifies.fetch_add(1, Ordering::SeqCst);
+                let caps = if supports.load(Ordering::SeqCst) {
+                    r#"["fs-v1","vm-activity-v1"]"#
+                } else {
+                    r#"["fs-v1"]"#
+                };
+                let reply = format!(
+                    "{{\"id\":1,\"ok\":true,\"data\":{{\"version\":\"1.0.0\",\"capabilities\":{caps}}}}}\n"
+                );
+                let _ = stream.write_all(reply.as_bytes());
+            } else if line.contains("\"subscribe-activity\"") {
+                subscribes.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(b"{\"id\":1,\"ok\":true,\"data\":{\"activity\":{}}}\n");
+                held.push(stream);
+            }
+        }
+    });
+    (dir, socket)
+}
+
+/// d788eb8c on 133 production machines (census 2026-11-28 23:2xZ, `no_stream`): one `identify`
+/// without `vm-activity-v1` latched the activity stream off until the next session bind, so a
+/// session host that came to serve it later left the machine `blind_report`, never paused. The
+/// worker asks again on its retry deadline, within `ACTIVITY_UNSUPPORTED_RETRY_MS`, in the same
+/// session, and subscribes once the host serves it.
+#[test]
+fn an_identify_without_subscribe_activity_is_asked_again_and_subscribes_once_served() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let supports = Arc::new(AtomicBool::new(false));
+    let identifies = Arc::new(AtomicUsize::new(0));
+    let subscribes = Arc::new(AtomicUsize::new(0));
+    let (_daemon_dir, socket) =
+        switchable_daemon(supports.clone(), identifies.clone(), subscribes.clone());
+    let root = tempfile::tempdir().unwrap();
+    let paths = Paths::new(root.path());
+    let socket_file = paths.at(crate::cloud::wire::DAEMON_SOCKET_FILE);
+    std::fs::create_dir_all(socket_file.parent().unwrap()).unwrap();
+    std::fs::write(&socket_file, socket.to_str().unwrap()).unwrap();
+    let (_control, theirs) = UnixStream::pair().unwrap();
+    let mut worker =
+        Worker::new(paths, "vm-1".into(), None, theirs, Arc::default(), Arc::default()).unwrap();
+    // One bound session whose daemon block matches what the host answers, so `identify` sends no
+    // report (nothing here reaches the network).
+    let daemon = crate::cloud::wire::daemon_info_from_identify(
+        &serde_json::json!({"version": "1.0.0", "capabilities": ["fs-v1"]}),
+        false,
+    );
+    let session = super::Session::new("vm_m0000000000000000004", daemon, 3_600_000);
+    let http = super::PosterHttp(cmux_server::cloud_http::JsonPoster::new().unwrap());
+    worker.live =
+        Some(super::Live { client: crate::cloud::auto_session_tests::client(http), session });
+    let session_ptr = |w: &Worker| std::ptr::from_ref(&w.live.as_ref().unwrap().session);
+    let bound_session = session_ptr(&worker);
+
+    worker.connect_activity();
+    assert_eq!(identifies.load(Ordering::SeqCst), 1);
+    assert!(worker.activity.stream.is_none());
+    assert!(worker.activity.unsupported);
+    let now = worker.now();
+    let retry_at = worker.activity.retry_at.expect("no retry after an unsupported identify");
+    assert!(
+        retry_at > now && retry_at <= now + super::ACTIVITY_UNSUPPORTED_RETRY_MS,
+        "retry at {retry_at} for now {now}"
+    );
+
+    // The host now serves it. Step the worker's clock past the deadline; `fire_deadlines` runs
+    // exactly this when `activity.retry_at` is due.
+    supports.store(true, Ordering::SeqCst);
+    worker.epoch -= Duration::from_millis(super::ACTIVITY_UNSUPPORTED_RETRY_MS + 1);
+    assert!(worker.activity.retry_at.is_some_and(|at| at <= worker.now()));
+    worker.connect_activity();
+    assert_eq!(identifies.load(Ordering::SeqCst), 2);
+    assert!(worker.activity.stream.is_some(), "no stream once the host serves subscribe-activity");
+    assert!(!worker.activity.unsupported);
+    assert_eq!(worker.activity.retry_at, None);
+    // Same session: no bind ran in between.
+    assert_eq!(session_ptr(&worker), bound_session);
+    assert_eq!(worker.bind_retry_at, None);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while subscribes.load(Ordering::SeqCst) == 0 {
+        assert!(Instant::now() < deadline, "the host never saw subscribe-activity");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }

@@ -2,16 +2,33 @@ import { describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import os from "node:os";
+import net from "node:net";
 import path from "node:path";
 import { aptUpdateCommand } from "../scripts/cmux-vm-image/apt-update";
 import * as bake from "../scripts/cmux-vm-image/bake";
 import { cmuxTuiSourceFromLock, GUEST_DIR } from "../scripts/cmux-vm-image/bake";
-import { aptDebFetchCommand, aptLocalInstallCommand, aptPins, CURRENT_BIN, PINNED_MIRROR, pinnedFetchCommand, profileCommand, programInstallCommand, readInputsLock, sq, storeEntry, UBUNTU_ARCHIVE } from "../scripts/cmux-vm-image/lock";
+import {
+  aptDebFetchCommand,
+  aptLocalInstallCommand,
+  aptPins,
+  CURRENT_BIN,
+  profileCommand,
+  programInstallCommand,
+  readInputsLock,
+  storeEntry,
+  UBUNTU_ARCHIVE,
+  PINNED_MIRROR,
+  pinnedFetchCommand,
+  sq,
+} from "../scripts/cmux-vm-image/lock";
 import { imageLeftoversCommand, programChecksCommand, programProblems, rolesOffFontsOnCommand, secretScanCommand, storeCommandPathSnippet } from "../scripts/cmux-vm-image/smoke";
 import { daemonHoldCommand, daemonUptimeProblems, forcedRebindCommand, legacyErrorFilter } from "../scripts/cmux-vm-image/daemon-uptime";
 import { GH_SHIM } from "../scripts/cmux-vm-image/github-auth";
 import { runChild } from "./helpers/run-child";
 import { CMUX_CLOUD_HOME, CMUX_TUI_LEGACY_HOME } from "../services/vms/drivers/cmuxTuiDaemon";
+
+/** Apt fetch runs with our edge bucket off (CMUX_PINNED_MIRROR=""), so a test never reaches the network. */
+const NO_EDGE = { PATH: "/usr/bin:/bin", CMUX_PINNED_MIRROR: "" };
 
 const lock = readInputsLock();
 
@@ -30,13 +47,13 @@ describe("cmux VM image guest commands", () => {
       expect(command).toContain(`mv ${storeEntry(program.sha256)}.partial ${storeEntry(program.sha256)}`);
       await bashSyntax(command);
     }
-    expect(programInstallCommand(lock.programs.find((p) => p.name === "coderouter")!)).toContain("grep -qx");
+    expect(programInstallCommand(lock.programs.find((p) => p.name === "agent-desktop")!)).toContain("grep -qx");
   });
 
   test("the profile links every command into generation 1 and flips current with one rename", async () => {
     const command = profileCommand(lock);
     expect(command).toContain("mv -T /opt/cmux/.current-new /opt/cmux/current");
-    expect(command).toContain(`ln -s ${storeEntry(lock.programs.find((p) => p.name === "coderouter")!.sha256)}/coderouter /opt/cmux/profiles/1/bin/cr`);
+    expect(command).toContain(`ln -s ${storeEntry(lock.programs.find((p) => p.name === "cmux-tui")!.sha256)}/cmux-tui /opt/cmux/profiles/1/bin/acpmux`);
     await bashSyntax(command);
   });
 
@@ -167,7 +184,9 @@ describe("cmux VM image apt index", () => {
     expect(bake.APT_UPDATE_COMMAND).not.toContain("then exit 0");
     expect(bake.APT_UPDATE_COMMAND).not.toContain("for attempt");
     expect(bake.APT_UPDATE_COMMAND).not.toContain("sleep 5");
-    expect(bake.APT_UPDATE_COMMAND).toContain("timeout 60s apt-get update -q --error-on=any");
+    // The fallback is bounded by a stall (30 s with no bytes), not by a total a slow link overruns (roll 45961450781).
+    expect(bake.APT_UPDATE_COMMAND).toContain("timeout 300s apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 update -q --error-on=any");
+    expect(bake.APT_UPDATE_COMMAND).not.toContain("timeout 60s");
     expect(bake.APT_UPDATE_COMMAND).toContain("falling back to archive.ubuntu.com/security.ubuntu.com");
     const payload = bake.APT_UPDATE_COMMAND.match(/printf %s ([A-Za-z0-9+/=]+) \| base64 -d/)?.[1];
     expect(payload).toBeDefined();
@@ -217,6 +236,39 @@ describe("cmux VM image apt index", () => {
     await expect(bake.fetchAptBatch(never, vm, "apt-ubuntu-download-3-of-5", "fetch")).rejects.toThrow("step apt-ubuntu-download-3-of-5-try-3 failed");
     expect(never.calls).toHaveLength(bake.APT_FETCH_ATTEMPTS);
     expect(bake.APT_FETCH_ATTEMPTS).toBe(3);
+  });
+
+  // Image roll 46099659860 (2026-11-28): the npm prefill (13-16 s on a usual bake) hit status 124 at 293 s on a slow
+  // builder and failed the roll. It now runs again, and a run again keeps the tarballs the cache already verified.
+  test("the npm prefill that fails is run again, keeping its cache, up to NPM_PREFILL_ATTEMPTS times", async () => {
+    const vm = {} as Parameters<typeof bake.prefillNpmCache>[1];
+    const fakeLog = (failures: number) => {
+      const calls: Array<{ label: string; command: string; timeoutMs?: number }> = [];
+      const lines: string[] = [];
+      return {
+        calls,
+        lines,
+        log: (line: string) => void lines.push(line),
+        step: async (_vm: unknown, label: string, command: string, timeoutMs?: number) => {
+          calls.push({ label, command, timeoutMs });
+          if (calls.length <= failures) throw new Error(`step ${label} failed`);
+          return "npm-cache-mb 171";
+        },
+      };
+    };
+    const once = fakeLog(1);
+    await bake.prefillNpmCache(once, vm);
+    expect(once.calls.map((c) => c.label)).toEqual(["npm-cache-prefill", "npm-cache-prefill-try-2"]);
+    expect(once.calls[0].command).toContain("rm -rf /tmp/cmux-npm-prefill /home/cmux/.npm/_cacache");
+    expect(once.calls[1].command).toContain("rm -rf /tmp/cmux-npm-prefill && ");
+    expect(once.calls[1].command).not.toContain("rm -rf /tmp/cmux-npm-prefill /home/cmux/.npm/_cacache");
+    expect(once.calls[1].command).toContain("-gt 300");
+    expect(once.calls.every((c) => c.timeoutMs === 290_000)).toBe(true);
+    expect(once.lines.join("\n")).toContain("npm-cache-prefill failed (try 1 of 3)");
+
+    const never = fakeLog(99);
+    await expect(bake.prefillNpmCache(never, vm)).rejects.toThrow("step npm-cache-prefill-try-3 failed");
+    expect(never.calls).toHaveLength(3);
   });
 
   // Image rolls 45109809346 and 45113664312 (2026-11-23): GitHub release downloads ran at about 100 KB/s, and
@@ -351,14 +403,14 @@ printf abcd > "$out"
       writeFileSync(path.join(dir, "mirror/pool/main/x/x/x_1_all.deb"), body);
       const run = async (snapshot: string, debs = { "x=1": deb }) => {
         const command = aptDebFetchCommand(debs, ["x=1"], snapshot, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, `file://${dir}/no-archive/`);
-        return runChild("sh", ["-c", command], { timeout: 20_000, env: { PATH: "/usr/bin:/bin" } });
+        return runChild("sh", ["-c", command], { timeout: 20_000, env: NO_EDGE });
       };
       const fetched = await run(`file://${dir}/mirror/`);
       expect(fetched.status).toBe(0);
-      expect(fetched.stdout).toContain("debs 1: kept 0, archive 0, snapshot 1");
+      expect(fetched.stdout).toContain("debs 1: kept 0, edge 0, archive 0, snapshot 1");
       expect(readFileSync(path.join(dir, "out/x_1_all.deb"), "utf8")).toBe(body);
       const kept = await run(`file://${dir}/nowhere/`);
-      expect(kept.stdout).toContain("debs 1: kept 1, archive 0, snapshot 0");
+      expect(kept.stdout).toContain("debs 1: kept 1, edge 0, archive 0, snapshot 0");
       rmSync(path.join(dir, "out"), { recursive: true });
       const wrong = await run(`file://${dir}/mirror/`, { "x=1": { ...deb, sha256: "f".repeat(64) } });
       expect(wrong.status).not.toBe(0);
@@ -366,7 +418,137 @@ printf abcd > "$out"
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-    // curl retries each dead mirror (--retry 2), so three runs take several seconds.
+  }, 60_000);
+
+  /** Locked debs under `dir/mirror`, served as the file:// snapshot. */
+  function lockedDebs(dir: string, names: string[]) {
+    const debs: Record<string, { path: string; sha256: string; size: number }> = {};
+    for (const name of names) {
+      const body = `deb ${name}`;
+      const rel = `pool/main/${name}/${name}_1_all.deb`;
+      mkdirSync(path.join(dir, "mirror", path.dirname(rel)), { recursive: true });
+      writeFileSync(path.join(dir, "mirror", rel), body);
+      debs[`${name}=1`] = { path: rel, sha256: createHash("sha256").update(body).digest("hex"), size: body.length };
+    }
+    return debs;
+  }
+
+  /** A mirror that accepts the TCP connection and never answers, the way a stalled archive looks to curl. */
+  async function stalledMirror(): Promise<{ url: string; close: () => void }> {
+    const sockets = new Set<net.Socket>();
+    const server = net.createServer((socket) => {
+      sockets.add(socket);
+      socket.on("error", () => {});
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as net.AddressInfo;
+    return { url: `http://127.0.0.1:${port}/`, close: () => { for (const s of sockets) s.destroy(); server.close(); } };
+  }
+
+  const fastBounds = { connectSec: 2, stallSec: 2, budgetSec: 240 };
+
+  // Roll 46240902473 (2026-11-29): archive.ubuntu.com did not answer, each .deb spent about 60 s on it before the
+  // snapshot, and the first batch ran past the 300 s exec cap three times.
+  test("an archive that refuses the connection is asked last for the rest of the build", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-dead-archive-"));
+    try {
+      const debs = lockedDebs(dir, ["a", "b", "c"]);
+      // Port 9 on loopback refuses the connection: curl exit 7, the way an unreachable archive fails.
+      const command = aptDebFetchCommand(debs, ["a=1", "b=1", "c=1"], `file://${dir}/mirror/`, path.join(dir, "out")).replaceAll(UBUNTU_ARCHIVE, "http://127.0.0.1:9/");
+      await bashSyntax(command);
+      const started = Date.now();
+      const fetched = await runChild("sh", ["-c", command], { timeout: 20_000, env: NO_EDGE });
+      expect(fetched.status).toBe(0);
+      expect(fetched.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: archive");
+      expect(Date.now() - started).toBeLessThan(15_000);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  // Rolls 46240902473 and 46242423982 (2026-11-29): apt-ubuntu-download-1-of-5 (13 debs, 2.2 MB) hit the 300 s exec
+  // cap three times with no output; curl's --retry 2 --speed-time 60 spent about 180 s on each stalled URL.
+  test("a mirror that connects and stalls costs one stall cap, once, across batches and runs again", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-stalled-archive-"));
+    const archive = await stalledMirror();
+    try {
+      const debs = lockedDebs(dir, ["a", "b", "c", "d"]);
+      const out = path.join(dir, "out");
+      const run = (pins: string[]) => {
+        const command = aptDebFetchCommand(debs, pins, `file://${dir}/mirror/`, out, fastBounds).replaceAll(UBUNTU_ARCHIVE, archive.url);
+        return runChild("sh", ["-c", command], { timeout: 30_000, env: NO_EDGE });
+      };
+      let started = Date.now();
+      const first = await run(["a=1", "b=1", "c=1"]);
+      expect(first.status).toBe(0);
+      expect(first.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: archive");
+      // One 2 s stall for the first .deb; b and c go to the snapshot first.
+      expect(Date.now() - started).toBeLessThan(6_000);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(1_900);
+      // The next batch (its own step) starts on the snapshot: no stall at all.
+      started = Date.now();
+      const next = await run(["a=1", "d=1"]);
+      expect(next.status).toBe(0);
+      expect(next.stdout).toContain("debs 2: kept 1, edge 0, archive 0, snapshot 1, stalled mirror: archive");
+      expect(Date.now() - started).toBeLessThan(1_500);
+    } finally {
+      archive.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("with every mirror stalled the step stops itself at its budget and prints the per-URL log", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-stalled-both-"));
+    const archive = await stalledMirror();
+    const snapshot = await stalledMirror();
+    try {
+      const debs = lockedDebs(dir, ["a", "b"]);
+      const command = aptDebFetchCommand(debs, ["a=1", "b=1"], snapshot.url, path.join(dir, "out"), { connectSec: 2, stallSec: 2, budgetSec: 7 }).replaceAll(UBUNTU_ARCHIVE, archive.url);
+      await bashSyntax(command);
+      const started = Date.now();
+      const stopped = await runChild("sh", ["-c", command], { timeout: 30_000, env: NO_EDGE });
+      expect(stopped.status).toBe(1);
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(stopped.stdout).toContain("stopped at the 7 s budget before a=1; a run again keeps the verified .debs");
+      expect(stopped.stdout).toMatch(/apt-deb: 000 127\.0\.0\.1 connect [0-9.]+s total [0-9.]+s/);
+      expect(stopped.stdout).toContain("apt-deb: the archive stalled or did not answer (curl 28)");
+    } finally {
+      archive.close();
+      snapshot.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+    // 2026-11-29: Ubuntu's archive stopped answering the bake host (rolls 46240902473, 46242423982), so every .deb is
+  // asked of our own edge bucket by sha256 first, and Ubuntu's mirrors only for a copy the edge lacks.
+  test("each .deb comes from our edge copy by sha256 first, and a missing or stalled edge falls back to the mirrors", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "apt-deb-edge-"));
+    const stalled = await stalledMirror();
+    try {
+      const debs = lockedDebs(dir, ["a", "b", "c"]);
+      // The edge holds a and b under their sha256; c is not mirrored yet (a 404 there, per file).
+      mkdirSync(path.join(dir, "edge"));
+      for (const name of ["a", "b"]) writeFileSync(path.join(dir, "edge", debs[`${name}=1`]!.sha256), `deb ${name}`);
+      const command = (out: string) => aptDebFetchCommand(debs, ["a=1", "b=1", "c=1"], `file://${dir}/mirror/`, path.join(dir, out), fastBounds).replaceAll(UBUNTU_ARCHIVE, "http://127.0.0.1:9/");
+      expect(command("out")).toContain(`\${CMUX_PINNED_MIRROR:-${PINNED_MIRROR}}/$sha`);
+      await bashSyntax(command("out"));
+      const fromEdge = await runChild("sh", ["-c", command("out")], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", CMUX_PINNED_MIRROR: `file://${dir}/edge` } });
+      expect(fromEdge.status).toBe(0);
+      expect(fromEdge.stdout).toContain("debs 3: kept 0, edge 2, archive 0, snapshot 1, stalled mirror: archive");
+      // An edge that connects and stalls is marked once and asked last: the snapshot serves all three.
+      const started = Date.now();
+      const stalledEdge = await runChild("sh", ["-c", command("out2")], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", CMUX_PINNED_MIRROR: stalled.url.replace(/\/$/, "") } });
+      expect(stalledEdge.status).toBe(0);
+      expect(stalledEdge.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: edge archive");
+      expect(Date.now() - started).toBeLessThan(8_000);
+      // CMUX_PINNED_MIRROR="" turns the edge off: no edge URL is tried.
+      const off = await runChild("sh", ["-c", command("out3")], { timeout: 20_000, env: NO_EDGE });
+      expect(off.stdout).toContain("debs 3: kept 0, edge 0, archive 0, snapshot 3, stalled mirror: archive");
+      expect(off.stdout).not.toContain("/edge/");
+    } finally {
+      stalled.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 60_000);
 
   test("the image carries the agent sign-in files the Mac app's Cloud sign-in sources", async () => {
@@ -510,7 +692,7 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
     };
     const loginEnv = at('L.step(vm, "acpmux-login-env"');
     const checks = at('L.step(vm, "acpmux-harness-checks", acpmuxHarnessChecksDoneCommand())');
-    const probes = at('L.step(vm, "acpmux-probes-quiet", acpmuxProbesQuietCommand())');
+    const probes = at('L.step(vm, "acpmux-probes-quiet", acpmuxProbesQuietCommand(), acpmuxProbesQuietStepMs())');
     const clean = at('L.step(vm, "clean"');
     const tmpEmpty = at('L.step(vm, "tmp-empty"');
     const warm = at('"drop-cache-warm-bind-path"');
@@ -542,6 +724,48 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
     expect(wait).toContain("acpmux's harness check did not finish");
   });
 
+  test("acpmux-login-env warms the login shell, retries the restart, and names the daemon's log on failure (roll 46173290720)", async () => {
+    const cmd = bake.acpmuxLoginEnvRefreshCommand();
+    const restart = cmd.indexOf("systemctl --user restart acpmux.service");
+    // The first login shell's one-time work runs before acpmux's own 3 s read, as acpmux runs it.
+    expect(cmd.indexOf('"$login_shell" -l -i -c true')).toBeGreaterThanOrEqual(0);
+    expect(cmd.indexOf('"$login_shell" -l -i -c true')).toBeLessThan(restart);
+    // Each try removes the cache, restarts, and waits by wall time; a later try is a fresh read.
+    expect(cmd).toContain(`while [ "$try" -lt ${bake.ACPMUX_LOGIN_READ_TRIES} ]`);
+    expect(bake.ACPMUX_LOGIN_READ_TRIES).toBeGreaterThan(1);
+    expect(cmd).toContain("t0=$(date +%s)");
+    expect(cmd).toContain('journalctl _SYSTEMD_USER_UNIT=acpmux.service');
+    // The exec outlasts the warm shell and every try's restart and wait.
+    expect(bake.acpmuxLoginEnvRefreshStepMs()).toBeGreaterThan((60 + bake.ACPMUX_LOGIN_READ_TRIES * (90 + 30)) * 1000);
+    expect(source()).toContain('L.step(vm, "acpmux-login-env", acpmuxLoginEnvRefreshCommand(), acpmuxLoginEnvRefreshStepMs())');
+    const result = await runChild("bash", ["-n"], { input: cmd, timeout: 20_000 });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
+  test("acpmux-probes-quiet is bounded by wall time and its exec outlasts the bound (roll 46067232978)", () => {
+    const cmd = bake.acpmuxProbesQuietCommand();
+    expect(cmd).toContain("t0=$(date +%s)");
+    expect(cmd).toContain("timeout 10 find /proc");
+    expect(cmd).not.toMatch(/i=\$\(\(i \+ 1\)\)/);
+    expect(bake.acpmuxProbesQuietStepMs()).toBeGreaterThan(120_000 + 2 * 5 * 11_000 + 30_000);
+    expect(source()).toContain('L.step(vm, "acpmux-probes-quiet", acpmuxProbesQuietCommand(), acpmuxProbesQuietStepMs())');
+  });
+
+  test("acpmux-probes-quiet reads the model lists first, so a restart's deferred probes of kept lists start before it looks", async () => {
+    const cmd = bake.acpmuxProbesQuietCommand();
+    const read = cmd.indexOf('timeout 30 "$CMUX_TUI_HOME/.local/bin/acpmux" daemon models');
+    expect(read).toBeGreaterThan(cmd.indexOf("acpmux-probes-no-service"));
+    expect(read).toBeLessThan(cmd.indexOf("t0=$(date +%s)"));
+    expect(cmd).toContain(`sleep ${bake.ACPMUX_KEPT_PROBES_SETTLE_S}`);
+    expect(cmd).toContain("|| echo"); // a read that fails does not fail the step: the 60 s bound still starts them
+    expect(bake.acpmuxProbesQuietCommand(3, "/tmp/x")).not.toContain("daemon models"); // the tests' form has no daemon
+    expect(bake.acpmuxProbesQuietStepMs()).toBeGreaterThan((120 + 300 + 30) * 1000);
+    const result = await runChild("bash", ["-n"], { input: cmd, timeout: 20_000 });
+    expect(result.stderr).toBe("");
+    expect(result.status).toBe(0);
+  });
+
   test("waits for acpmux's model probes (cwd in the unattended folder) to exit before clean", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "acpmux-unattended-"));
     const { spawn } = await import("node:child_process");
@@ -570,6 +794,22 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
         expect(await gone).toBe("SIGTERM");
       } finally {
         stuck.kill("SIGKILL");
+      }
+      // Probes that start one after another (the daemon's sequence): each one started after a signal is stopped too
+      // (roll 46309095889: the next codex probe started after TERM and outlived the single KILL).
+      const chain = spawn(
+        "bash",
+        ["-c", `for k in 1 2 3; do (cd ${JSON.stringify(dir)} && exec sleep 300); done`],
+        { cwd: os.tmpdir(), stdio: "ignore", detached: true },
+      );
+      try {
+        await new Promise((r) => setTimeout(r, 300));
+        const seq = await run(1);
+        expect(seq.stderr).toBe("");
+        expect(seq.status).toBe(0);
+        expect(seq.stdout).toContain("(stopped the rest)");
+      } finally {
+        try { process.kill(-chain.pid!, "SIGKILL"); } catch {}
       }
       // A probe that ignores TERM is killed too.
       const deaf = spawn("bash", ["-c", "trap '' TERM; sleep 300 & wait"], { cwd: dir, stdio: "ignore" });
@@ -628,5 +868,6 @@ describe("cmux VM image /tmp writer after clean (image roll 42888042827: /tmp/op
       namer.kill("SIGKILL");
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+    // The bound is writers()'s own child bound: the scan reads every process on the host.
+  }, 30_000);
 });
