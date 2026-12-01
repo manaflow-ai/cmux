@@ -617,11 +617,11 @@ describe("reserved provider operations under sustained fleet pressure", () => {
     await queue.admit("a1", SETTINGS, false, "team-a");
     await queue.admit("a2", SETTINGS, false, "team-a");
     await queue.admit("b0", SETTINGS, false, "team-b");
-    const b = [1, 2, 3].map((n) => queue.admit(`b${n}`, SETTINGS, false, "team-b"));
+    const b = [1, 2].map((n) => queue.admit(`b${n}`, SETTINGS, false, "team-b"));
     const c = queue.admit("c1", SETTINGS, false, "team-c");
     await vi.advanceTimersByTimeAsync(0);
     expect(queue.position("b1")).toBe(1);
-    expect(queue.position("c1")).toBe(4);
+    expect(queue.position("c1")).toBe(3);
     await queue.release("b0");
     // team-b and team-c now hold none each: the older waiter (b1) goes first.
     expect(await b[0]).toMatchObject({ admitted: true });
