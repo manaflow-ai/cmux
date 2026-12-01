@@ -6,6 +6,10 @@ path = "tests/test_ci_acpmux_job_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_acpmux_test_shards.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -19,6 +23,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_advisory_idle_step.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_advisory_off_head.py"
 lane = "linux-guard"
 
 [[test]]
@@ -68,6 +76,10 @@ path = "tests/test_ci_apt_skips_baked_packages.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_backend_push_scope.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_base_linux_failed_twice.py"
 lane = "linux-guard"
 
@@ -108,11 +120,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_canonical_build_root.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_acpmux_test_shards.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_acpmux_test_shards.py"
 
 [[test]]
 path = "tests/test_ci_cargo_affected.py"
@@ -247,10 +254,6 @@ lane = "linux-guard"
 path = "tests/test_ci_db_expand_contract.py"
 lane = "manual"
 reason = "Fast gates run db_expand_contract.py on every PR; this is its own unit test. Run it yourself: python3 -m unittest tests/test_ci_db_expand_contract.py (seconds)"
-
-[[test]]
-path = "tests/test_ci_dead_label_reaper.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_degenerate_lab_once_a_day.py"
@@ -550,10 +553,6 @@ path = "tests/test_ci_ios_fast_dispatch.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ci_ios_sim_udid.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_ios_fast_verdict.py"
 lane = "linux-guard"
 
@@ -579,6 +578,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_sim_public_user_agent.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_sim_udid.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1008,6 +1011,10 @@ path = "tests/test_ci_pr_pipeline_linux_batch.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_plan_shadow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_ran_line.py"
 lane = "linux-guard"
 
@@ -1030,6 +1037,11 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_pr_runner_pool.py"
 lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_pr_context_shadow.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_pr_context_shadow.py"
 
 [[test]]
 path = "tests/test_ci_pr_runs_cancel_superseded.py"
@@ -1320,6 +1332,10 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_same_head_compile_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_job.py"
 lane = "linux-guard"
 
@@ -1508,6 +1524,10 @@ path = "tests/test_ci_timing_readout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tip_compile_watch.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tip_test_compile.py"
 lane = "linux-guard"
 
@@ -1579,6 +1599,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_routes_avoid_nightly_label.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_spec_clippy_kill_rerun.py"
 lane = "linux-guard"
 
 [[test]]

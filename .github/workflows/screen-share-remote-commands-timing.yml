@@ -199,6 +199,39 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
 
+      # Run 46586359839 on a Blacksmith macOS VM: the app's hub socket never connected ("socket connect timed out
+      # after 15.0 seconds", 50 times) while the daemon reached the hub. Where it stops, plainly: the hub host's
+      # addresses, the hub's WebSocket upgrade over IPv4 and IPv6 separately (connect and TLS times; an
+      # unauthenticated upgrade answers 401, which still proves the path), and the system proxy. No secret.
+      - name: Probe the device hub's WebSocket from this runner
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          set -uo pipefail
+          hub=cmux-device-hub-dev.debussy.workers.dev
+          {
+            echo "### Device hub reachability from $(hostname -s)"
+            echo '```'
+            echo "== DNS ($hub)"
+            dscacheutil -q host -a name "$hub" 2>&1 | grep -E 'address' || echo "(no answer)"
+            for fam in 4 6; do
+              echo "== curl -$fam wss upgrade"
+              curl -$fam -sS -o /dev/null --http1.1 --max-time 10 \
+                -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+                -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' \
+                -w "http=%{http_code} ip=%{remote_ip} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s total=%{time_total}s\n" \
+                "https://$hub/v1/user/ws" 2>&1 || echo "curl -$fam exit $?"
+            done
+            echo "== curl (default family) https://$hub/"
+            curl -sS -o /dev/null --max-time 10 -w "http=%{http_code} ip=%{remote_ip} connect=%{time_connect}s tls=%{time_appconnect}s\n" "https://$hub/" 2>&1 || echo "curl exit $?"
+            echo "== scutil --proxy"
+            scutil --proxy 2>&1 | grep -vE '^\s*$' | head -20
+            echo "== scutil --dns (resolvers)"
+            scutil --dns 2>&1 | grep -E 'nameserver|resolver #' | head -10
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY" | tee "$RUNNER_TEMP/rct-out-probe.txt"
+          mkdir -p "$RUNNER_TEMP/rct-out" && cp "$RUNNER_TEMP/rct-out-probe.txt" "$RUNNER_TEMP/rct-out/hub-probe.txt"
+
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
@@ -353,10 +386,14 @@ jobs:
           # poll on github.token (tests/test_ci_no_github_token_polling.py).
           # Shown, not swallowed: run 46287142762's dispatch failed with set -e eating gh's message. One attempt:
           # a retried dispatch can start a second run, and a sleep loop here is github.token polling.
+          # build_space: the tagged app is in the device hub's dev:<tag> space (its tag is its own slug), and
+          # sees only devices there; run 46546421017's target registered in the default space and the viewer
+          # got "device hub 404 not_found: device not found".
           if ! run_id="$(gh api -X POST "repos/$GH_REPO/actions/workflows/machine-vault-e2e.yml/dispatches" \
             -f ref=feat-cmux-next \
             -f 'inputs[suite]=machine-join' -f 'inputs[share]=true' -f 'inputs[bench]=remote-commands-hold' \
             -f "inputs[name]=$RCT_TARGET" \
+            -f "inputs[build_space]=dev:$RCT_TAG" \
             -F return_run_details=true \
             --jq '.workflow_run_id // ""' 2>&1)"; then
             echo "::error::could not dispatch the target's machine-join run: $run_id"
