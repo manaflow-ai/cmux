@@ -28,14 +28,14 @@ const NO_MACHINE: &str = "This chat was not moved to the Cloud: there is no Clou
                           it on. It stays where it is.";
 
 /// Sets the chat's mode on `daemon`; the row's `autoSession` the request answers.
-async fn set_mode(daemon: &Daemon, id: &str, mode: &str) -> Value {
+pub(super) async fn set_mode(daemon: &Daemon, id: &str, mode: &str) -> Value {
     let set = daemon.request(SET, json!({"sessionId": id, "mode": mode})).await;
     set.unwrap_or_else(|error| panic!("mode {mode}: {error}"))["autoSession"].clone()
 }
 
 /// The chat is set to Cloud on the laptop and the machine has it, at rest, with the laptop
 /// standing by.
-async fn in_the_cloud(world: &World, laptop: &Daemon, id: &str) {
+pub(super) async fn in_the_cloud(world: &World, laptop: &Daemon, id: &str) {
     let row = set_mode(laptop, id, "cloud").await;
     assert_eq!(row["mode"], "cloud", "{row}");
     assert_eq!(row["moving"], "cloud", "answered with the chat on its way: {row}");
