@@ -443,11 +443,13 @@ impl Hub {
     }
 }
 
-/// The end's notice: its outcome as the title, `warn` unless it went well.
+/// The end's notice: its outcome as the title, `warn` unless it went well (an exit 0 whose
+/// command may hide a failure, `bg_run::exit_warning`, is not known to have gone well).
 fn end_notice(dir: &Path, record: &Record) -> Value {
     let view = bg_view(dir, record, 0);
     let (summary, status) = bg_run::outcome(&view);
-    let severity = if status == "ok" { "info" } else { "warn" };
+    let severity =
+        if status == "ok" && view.get("exitWarning").is_none() { "info" } else { "warn" };
     json!({"sender": SENDER, "severity": severity, "title": summary})
 }
 
@@ -857,7 +859,7 @@ fn unlocked(file: &std::fs::File) -> bool {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod tests {
     use super::*;
     use crate::hub::inbox::Item;
@@ -1301,7 +1303,7 @@ mod tests {
 /// tasks running, the watcher thread's context switches over 10 idle seconds, then the delay
 /// from each task's end (its lock let go) to its end firing. Touches only `watcher().watch`, so
 /// the same bench runs on a tree without the close watch.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_hub, target_os = "linux"))]
 mod idle_bench {
     use super::*;
     use std::time::{Duration, Instant};

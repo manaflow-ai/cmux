@@ -84,13 +84,13 @@ import { AllChatsList } from "./AllChatsList";
 import { type LoadChatsPage } from "./allChatsListModel";
 import { ChatCards } from "./ChatCards";
 import { ClosedList } from "./ClosedList";
-import { OpenTabsList } from "./OpenTabsList";
 import { NowPlayingPlayer } from "./NowPlayingPlayer";
 import { NewTabWidgets } from "./NewTabWidgets";
 import { type NowPlayingCommand } from "./nowPlayingPlayerModel";
 import { ArrowUpIcon } from "../ComposerPickers";
 import { Spinner } from "../conversation/icons";
 import { useNewTabChipPick, useNewTabStart } from "./chipDefaults";
+import { useCloudLastPick } from "../cloudLastPick";
 import { useChipPick } from "../lastPick";
 import { useDeviceChats } from "./deviceChats";
 import { listingWanted, omnibarFolders, omnibarFolder } from "./launchRows";
@@ -228,8 +228,7 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// A chat's last command list from acpmux (direct.ts `sessionCommands`): the `/` menu lists the
   /// newest chat's in its folder until its own deferred chat answers.
   readChatCommands?(sessionId: string): Promise<SlashCommand[]>;
-  /// `here`: an Open Tabs pick, moved into this pane (cx-jfo7).
-  onJump(target: "tab" | "workspace" | "here" | "closed", id: string): void;
+  onJump(target: "tab" | "workspace" | "closed", id: string): void;
   /// A Commands palette action row (`omnibar.actions`): the host runs it as the palette would (`app.action`).
   onAction?(id: string): void;
   onOpenSession(sessionId: string): void;
@@ -328,8 +327,6 @@ type Props = NewTabScreenActions & {
   /// The host's project folders (`project.list` and the page's list), so a removed folder never becomes
   /// the start project. Absent or empty (not loaded): every local chat folder counts; `null`: none does.
   knownProjects?: readonly string[] | null;
-  /// Workspace tabs to move here (a split's page, cx-jfo7).
-  openTabs?: NewTabHost["openTabs"];
   inputToken?: string;
   now?: number;
   /// The tab's inherited folder: where the project picker starts.
@@ -1155,7 +1152,19 @@ export function NewTabScreen(props: Props) {
   // Chip picks start no chat in a folder New project has not made yet.
   const chipFolder = newProject ? undefined : chatFolder;
   // The folder's own last pick until the person picks here: a folder pick never swaps the chips (cmux#47677).
-  const remembered = useChipPick(chatFolder);
+  // A New Tab opened inside a Cloud workspace (ownerCloud) reads Cloud's remembered pick, not This Mac's.
+  const localRemembered = useChipPick(chatFolder);
+  const cloudWorkspaceRemembered = useCloudLastPick();
+  const onOwnerCloud = snapshot.origin === "remote" && snapshot.ownerCloud === true;
+  const remembered = onOwnerCloud
+    ? cloudWorkspaceRemembered
+      ? {
+          harness: cloudWorkspaceRemembered.harness,
+          model: cloudWorkspaceRemembered.model ?? "default",
+          ...(cloudWorkspaceRemembered.effort ? { effort: cloudWorkspaceRemembered.effort } : {}),
+        }
+      : undefined
+    : localRemembered;
   const harnessesListed = useHarnessesListed();
   const { harness: localHarness, snapshot: chipSnapshot } = useNewTabStart(
     snapshot,
@@ -2750,11 +2759,10 @@ export function NewTabScreen(props: Props) {
       </div>
     </ChromeArea>
   );
-  // The page's lists: open tabs to move here, Recently Closed, recent chats. In the stage layout
+  // The page's lists: Recently Closed, recent chats. In the stage layout
   // they sit under the cards, over the composer.
   const lists = (
     <>
-      {props.openTabs && <OpenTabsList tabs={props.openTabs} onMoveHere={(id) => props.onJump("here", id)} />}
       {sections.closed && !minimal && <ClosedList items={closed} onReopen={(id) => props.onJump("closed", id)} />}
       {sections.chats !== "none" && !allChats && !minimal && (
         <ChatCards
