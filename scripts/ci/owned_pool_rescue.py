@@ -503,7 +503,10 @@ NIGHTLY_NEXT_EVENTS = frozenset({"push", "workflow_dispatch"})
 # The trusted owned pool's labels: minis with no pull request runners, whose
 # job-started hook admits only main's push and schedule jobs. Only nightly.yml's
 # app build asks for one through this watch.
-TRUSTED_LABEL = re.compile(r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
+# glaeda's version-free trusted labels (mac-trusted-<class>, mac-trusted-gui: pr_runner_pool.VERSION_FREE_LABEL) are
+# trusted pool labels too; only trusted runners carry one.
+TRUSTED_LABEL = re.compile(r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*"
+                           r"|mac-trusted-(?:xl|std|light|gui)")
 # feat-cmux-next's session and fast roles (glaeda#1530, pr_runner_pool.OWNED_LABEL there), which main's
 # picker never hands out: cmux-next-base-autofix.yml's Mac exports take glaeda-session-std-xcode-26.6.
 # The freshness slot's dev role (glaeda#1628, vars.CI_DEV_COMPILE_RUNNER, glaeda-dev-std-xcode-26.6) too:
@@ -514,7 +517,8 @@ TRUSTED_LABEL = re.compile(r"glaeda-(?:root-)?trusted-(?:xl|std|light)-xcode-[0-
 LANE_LABEL = pr_runner_pool.LANE_LABEL
 # The freshness slot's own labels, a subset of LANE_LABEL: a job that started there is a DEV feed compile,
 # which nothing automatic cancels (started_dev_compile()).
-DEV_LABEL = re.compile(r"glaeda-(?:aws-)?dev-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*")
+# The slot's version-free label (mac-dev, mac-dev-xl, mac-dev-light) is the same runners.
+DEV_LABEL = re.compile(r"glaeda-(?:aws-)?dev-(?:xl|std|light)-xcode-[0-9]+(?:\.[0-9]+)*|mac-dev(?:-(?:xl|light))?")
 # Every other workflow that can put a job on an owned pool, on main or on
 # feat-cmux-next (whose files are not in main's tree): owned_pool_sources.py
 # finds them from their jobs' runs-on, and tests/test_ci_owned_pool_sources.py
@@ -972,7 +976,9 @@ def nightly_control_label(label: object) -> bool:
 
 
 def job_pool(job: Mapping[str, Any]) -> str | None:
-    """The owned pool a job asked for, if any: a pull request pool, the trusted one or the sim-first label.
+    """The owned pool a job asked for, if any: a pull request pool, the trusted one, the sim-first label or one of
+    glaeda's version-free labels (mac-std, mac-light, mac-gui, ...: pr_runner_pool.version_free()), which is its own
+    queue of owned runners as a lane label is.
 
     glaeda's sim-first label (pr_runner_pool.SIM_FIRST_LABEL) is requested alone by a simulator job
     ios_runner_pool.py placed there, so a job queued on it past the budget, held in its setup or
@@ -981,6 +987,7 @@ def job_pool(job: Mapping[str, Any]) -> str | None:
     for label in job.get("labels") or []:
         if (persistent(str(label)) or pr_runner_pool.sim_first(str(label))
                 or TRUSTED_LABEL.fullmatch(str(label)) or LANE_LABEL.fullmatch(str(label))
+                or pr_runner_pool.version_free(str(label))
                 or job.get("name") == "decide" and nightly_control_label(label)
                 or nightly_dedicated(str(label))):
             return str(label)
@@ -4603,11 +4610,12 @@ def owned_replace_seconds(target: "Target") -> int:
 
 def long_owned_wait(target: "Target", job: Mapping[str, Any], label: str, now: dt.datetime,
                     first_seen: dt.datetime | None = None) -> bool:
-    """Whether a cmux-next pull request run's Mac job has waited OWNED_REPLACE_SECONDS on an owned (glaeda-) label,
+    """Whether a cmux-next pull request run's Mac job has waited OWNED_REPLACE_SECONDS on an owned label (glaeda-,
+    or a version-free mac-* one),
     on an attempt the bot's placement may place again (places_again()). The label need not be
     dark: a saturated one whose queue the job is not getting through is as stuck for the job."""
     return (target.path == CMUX_NEXT_WORKFLOW_PATH and bool(target.pr_number)
-            and places_again(target) and label.startswith("glaeda-")
+            and places_again(target) and owned_mac_label(label)
             and queued_seconds(job, now, first_seen) >= owned_replace_seconds(target))
 
 
@@ -6573,10 +6581,16 @@ def step_stall_seconds(step: str) -> int:
     return STALL_STEP_SECONDS
 
 
+def owned_mac_label(label: Any) -> bool:
+    """A label of the owned Macs: a glaeda- one, or one of glaeda's version-free labels (mac-std, mac-light,
+    mac-gui, ...: pr_runner_pool.version_free())."""
+    return isinstance(label, str) and (label.startswith("glaeda-") or pr_runner_pool.version_free(label))
+
+
 def owned_mac(job: Mapping[str, Any]) -> str | None:
-    """The glaeda- (owned Mac) label a job asked for, if any."""
+    """The owned Mac label (owned_mac_label()) a job asked for, if any."""
     label = job_pool(job)
-    return label if label and label.startswith("glaeda-") else None
+    return label if label and owned_mac_label(label) else None
 
 
 def owned_stalls(jobs: Sequence[Mapping[str, Any]], now: dt.datetime) -> list[Stall]:
@@ -6895,7 +6909,7 @@ def runner_roster(raw: str | None) -> dict[str, dict[str, int]] | None:
         host = runner_host(row.get("name"))
         for label in row.get("labels") or ():
             name = label.get("name") if isinstance(label, Mapping) else label
-            if isinstance(name, str) and name.startswith("glaeda-"):
+            if owned_mac_label(name):
                 found.setdefault(name, {})[host] = found.get(name, {}).get(host, 0) + 1
     return found or None
 
@@ -6912,7 +6926,13 @@ def owned_route_from_env(env: Mapping[str, str]) -> OwnedRoute | None:
 
 
 def owned_compatible(source: str, destination: str) -> str:
-    """Why `destination` cannot take a job from `source`, or "": both owned labels of one runner class and Xcode."""
+    """Why `destination` cannot take a job from `source`, or "": both owned labels of one runner class and Xcode.
+
+    A version-free label (mac-std, ...) names no Xcode, so neither side of a move may be one: its job runs the
+    Xcode its lane pins, which no label says the other label's runners have."""
+    for label in (source, destination):
+        if pr_runner_pool.version_free(label):
+            return f"{label} names no Xcode, so {destination} is not known to carry what {source}'s job selects"
     here, there = OWNED_LABEL.fullmatch(source), OWNED_LABEL.fullmatch(destination)
     if here is None or there is None:
         return f"{destination} and {source} are not both owned labels of a known class and Xcode"

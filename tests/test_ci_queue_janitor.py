@@ -7214,5 +7214,36 @@ class JobListingIsCompleteTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "90 of 140"):
             github.jobs(7)
 
+
+class VersionFreeLabelTests(unittest.TestCase):
+    """glaeda's version-free owned labels (mac-std, mac-light, mac-gui, ...) are counted as a lane label is."""
+
+    def test_a_version_free_label_is_a_jobs_lane_label(self):
+        for label in ("glaeda-session-std-xcode-26.6", "mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim",
+                      "mac-trusted-std", "mac-nightly"):
+            self.assertEqual(janitor.lane_label({"labels": ["self-hosted", label]}), label)
+        for label in ("glaeda-std-xcode-26.6", "mac-xl", "mac-std-xcode-26.6", "macos-26", "blacksmith-6vcpu-macos-26"):
+            self.assertIsNone(janitor.lane_label({"labels": [label]}), label)
+
+    def test_the_fleet_gates_reading_keeps_version_free_labels(self):
+        for label in ("glaeda-std-xcode-26.6", "glaeda-ios-sim", "mac-std", "mac-light", "mac-gui", "mac-gateway"):
+            self.assertTrue(janitor.fleet_gates_label(label), label)
+        for label in ("mac-xl", "macos-26", "blacksmith-6vcpu-macos-26", "", None, 3):
+            self.assertFalse(janitor.fleet_gates_label(label), label)
+        reading = gates_reading()
+        reading["labels"]["mac-std"] = dict(reading["labels"]["glaeda-side-std-xcode-26.6"], listening=7)
+        gates, why = janitor.fleet_gates(json.dumps(reading))
+        self.assertIsNone(why)
+        self.assertEqual(gates["labels"]["mac-std"]["listening"], 7)
+        self.assertIn("glaeda-std-xcode-26.6", gates["labels"])
+
+    def test_a_start_on_a_version_free_label_is_read(self):
+        def started(label):
+            return {"labels": [label], "status": "in_progress", "runner_name": "r", "runner_id": 1,
+                    "started_at": "2026-11-30T10:00:00Z"}
+        found = janitor.label_started([{"id": 1}], {1: [started("mac-std"), started("glaeda-std-xcode-26.6"),
+                                                         started("mac-xl"), started("ubuntu-24.04")]})
+        self.assertEqual(found, {"glaeda-std-xcode-26.6": "2026-11-30T10:00:00Z", "mac-std": "2026-11-30T10:00:00Z"})
+
 if __name__ == "__main__":
     unittest.main()
