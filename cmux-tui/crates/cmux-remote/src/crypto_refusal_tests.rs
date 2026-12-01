@@ -320,6 +320,9 @@ async fn a_new_initiator_facing_an_old_responder_sees_the_closed_link() {
         Err(error) => error,
         Ok(_) => panic!("the handshake completed against a closed link"),
     };
-    assert!(matches!(error, CryptoError::UnexpectedEof { .. } | CryptoError::LinkError(_)), "{error:?}");
+    assert!(
+        matches!(error, CryptoError::UnexpectedEof { .. } | CryptoError::LinkError(_)),
+        "{error:?}"
+    );
     assert!(ConnectionError::Crypto(error).is_retryable_carrier_failure());
 }
