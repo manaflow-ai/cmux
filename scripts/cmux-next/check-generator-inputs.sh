@@ -4,6 +4,7 @@
 # moving base branch is deliberately not consulted.
 #
 # Usage: check-generator-inputs.sh --base-ref REF --merge-ref REF
+# bash32-parse: linux-only (cmux-next PR autofix runs on Linux runners)
 set -euo pipefail
 
 base_ref=""

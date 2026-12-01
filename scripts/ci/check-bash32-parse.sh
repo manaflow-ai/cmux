@@ -51,6 +51,12 @@ for workflow in "$@"; do
   grep -oE 'scripts/[A-Za-z0-9_./-]+\.sh' "$workflow" >>"$list" || true
 done
 
+# Lines (number:text) that use a bash 4 feature, comment lines left out.
+bash4_features() {
+  grep -nE '(^|[^[:alnum:]_-])(mapfile|readarray)[[:space:]]|(^|[;&|[:space:]])(declare|local|typeset)[[:space:]]+-[[:alpha:]]*A|\$\{[[:alpha:]_][[:alnum:]_]*(\[[^]]*\])?(,|\^)|&>[>]' "$1" \
+    | grep -vE '^[0-9]+:[[:space:]]*#' || true
+}
+
 failed=0
 checked=0
 while IFS= read -r script; do
@@ -69,16 +75,19 @@ while IFS= read -r script; do
     echo "::error file=$script::does not parse under $PARSE_BASH" >&2
     failed=1
   fi
-  # bash 4 builtins parse under 3.2 but fail when run (exit 127): the kit's simulator step died on mapfile from
-  # #60888 on. A script named for the Mac runs on its /bin/bash.
-  case "$script" in
-    *mac*|*Mac*)
-      if grep -nE '^[[:space:]]*(mapfile|readarray)[[:space:]]' "$script" >&2; then
-        echo "::error file=$script::uses mapfile/readarray, which macOS /bin/bash 3.2 does not have" >&2
-        failed=1
-      fi
-      ;;
-  esac
+  # bash 4 features parse under 3.2 but fail when run: the kit's simulator step died on mapfile from #60888 on,
+  # and the iOS fast verdict on mapfile from a script not named for the Mac (cmux#70817 run 46566464554: "mapfile:
+  # command not found", then "failed_ids: unbound variable", hiding which tests failed). So every script parsed
+  # here is held to bash 3.2 unless it says it only runs on Linux, on a line of its own:
+  #   # bash32-parse: linux-only (WHY)
+  if grep -qE '^# bash32-parse: linux-only \(.+\)' "$script"; then
+    continue
+  fi
+  if bash4_lines="$(bash4_features "$script")" && [ -n "$bash4_lines" ]; then
+    printf '%s\n' "$bash4_lines" >&2
+    echo "::error file=$script::uses a bash 4 feature (mapfile/readarray, an associative array, a case change inside a parameter expansion, or an appending both-streams redirect), which macOS /bin/bash 3.2 does not have; use a bash 3.2 form, or mark a Linux-only script '# bash32-parse: linux-only (WHY)'" >&2
+    failed=1
+  fi
 done < <(LC_ALL=C sort -u "$list")
 
 echo "Parsed $checked script(s)"
