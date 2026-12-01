@@ -41,6 +41,16 @@ pub const AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY: &str =
 pub const AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY: &str =
     "agent-session-prewarm-claude-auth-v1";
 
+/// A prewarm may carry `trust_copied` for a folder the app copied from a folder its Mac trusts: the
+/// daemon records that trust in acpmux (`acp.trust.set {cwd, level: "trusted"}`, what
+/// `agent-session-trust` sends for it) and warms behind it, answering `{accepted, trusted: true}`.
+/// The app's Cloud start then makes one owned call where it made two (the trust, awaited before the
+/// chat's page shows, then the prewarm on a connection of its own), so the agent starts warming
+/// one connection and owner answer sooner. An older daemon would ignore the field and refuse the
+/// untrusted folder, so the app sends it only where this is served, and records the trust itself
+/// whenever an answer lacks `trusted`.
+pub const AGENT_SESSION_PREWARM_TRUST_CAPABILITY: &str = "agent-session-prewarm-trust-v1";
+
 /// The kill switch of the no-folder prewarm: on by default (Leo, 2026-11-25: "it doesnt work if
 /// it's not \"on by default\""), off with `CMUX_PREWARM_CHAT_FOLDER=0` (or `false`, `off`) in the
 /// daemon's environment. Off, `identify` leaves out its capability, so the app sends no prewarm
@@ -133,7 +143,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     // Cloud opt-out and Disconnect withdraw by connection binding, and acpmux ends the pooled
     // agents warmed with one (`pool_withdraw_bindings`): a key or token with no binding has
     // nothing a withdrawal reaches, and an endpoint credential is checked at launch.
-    if params.credentials.as_ref().is_some_and(|credential| {
+    let skip_warm = params.credentials.as_ref().is_some_and(|credential| {
         credential.endpoint.is_some()
             || (credential.connection.is_none()
                 && credential.env.keys().any(|name| {
@@ -148,10 +158,15 @@ pub(in crate::server::agent_session_attach) fn prewarm(
                             | "XAI_API_KEY"
                     )
                 }))
-    }) {
+    });
+    if skip_warm && !params.trust_copied {
         return ok(writer, id, json!({"accepted": false}));
     }
     let chat_folder = params.cwd.is_none();
+    // Trust is recorded for the folder the app copied, never for a chat's own folder.
+    if chat_folder && params.trust_copied {
+        return super::super::bad_field::refuse_field(writer, id, Some("trust_copied"));
+    }
     if chat_folder && !chat_folder_prewarm_on() {
         return super::super::bad_field::refuse_field(writer, id, Some("cwd"));
     }
@@ -171,6 +186,11 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     {
         return refuse(writer, id, refusal);
     }
+    // A copied folder's trust is recorded for that very folder, never one the prewarm resolved
+    // in its place (the chat's own folder for a home folder sent without a confirmation).
+    if params.trust_copied && params.cwd.as_deref() != Some(cwd.as_str()) {
+        return super::super::bad_field::refuse_field(writer, id, Some("trust_copied"));
+    }
     if chat_folder {
         // The live probe: one line per no-folder prewarm, no path, agent or credential.
         eprintln!(
@@ -189,7 +209,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
             // the start then refuses (`keyed_gate`); with nothing listening, nothing is warmed.
             let answer = match AcpmuxLink::connect(&socket, |_| {}) {
                 Ok(link) => {
-                    let answer = hint(&worker_mux, &link, &params, &cwd, workspace);
+                    let answer = hint(&worker_mux, &link, &params, &cwd, workspace, skip_warm);
                     link.close();
                     answer
                 }
@@ -214,7 +234,18 @@ fn hint(
     params: &StartParams,
     cwd: &str,
     workspace: Option<String>,
+    skip_warm: bool,
 ) -> Result<Value, Refusal> {
+    // The copied folder's trust first, as `agent-session-trust` records it (its home rule held in
+    // `prewarm`, on this same folder): the check below then reads it, and endpoint/unbound starts
+    // still save the trust RPC even though they do not warm.
+    if params.trust_copied {
+        link.call("acp.trust.set", json!({"cwd": cwd, "level": "trusted"}), PREWARM_PATIENCE)
+            .map_err(Refusal::of)?;
+        if skip_warm {
+            return Ok(json!({"accepted": false, "trusted": true}));
+        }
+    }
     let trust =
         link.call("acp.trust.get", json!({"cwd": cwd}), PREWARM_PATIENCE).map_err(Refusal::of)?;
     let trust = super::super::agent_session_trust::owner_cloud_trust(
@@ -229,7 +260,12 @@ fn hint(
     let answer = link
         .call("_acpmux/prewarm", prewarm_body(params, cwd, workspace), PREWARM_PATIENCE)
         .map_err(Refusal::of)?;
-    Ok(json!({"accepted": answer.get("accepted").and_then(Value::as_bool) == Some(true)}))
+    let mut answer =
+        json!({"accepted": answer.get("accepted").and_then(Value::as_bool) == Some(true)});
+    if params.trust_copied {
+        answer["trusted"] = json!(true);
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]
