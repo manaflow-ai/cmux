@@ -441,15 +441,18 @@ export function nearTrailingEdge(rect: Box, x: number, y: number, lane: number):
   return lane > 0 && x < rect.right && x >= rect.right - lane && y >= rect.top && y < rect.bottom;
 }
 
+// The computed overflow first: it needs only style, while scrollHeight and clientHeight lay the page
+// out. Under a streaming transcript that layout was a forced one every frame for each element on the
+// pointer's path (Leo: "we should be abel to get a buttry 120hz even when shit's going terribly");
+// most elements are not scrollers and now cost no layout at all.
 function overflows(element: Element, axis: "x" | "y"): boolean {
-  const past =
-    axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
-  if (!past) return false;
   const style = element.ownerDocument.defaultView?.getComputedStyle(element);
   if (!style) return false;
   const value = axis === "y" ? style.overflowY : style.overflowX;
   const root = element === element.ownerDocument.documentElement;
-  return root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
+  const scrolls = root ? value !== "hidden" && value !== "clip" : ["auto", "scroll", "overlay"].includes(value);
+  if (!scrolls) return false;
+  return axis === "y" ? element.scrollHeight > element.clientHeight : element.scrollWidth > element.clientWidth + 0.5;
 }
 
 /**
@@ -543,16 +546,33 @@ export function installScrollerProximity(document: Document): void {
     marked = next;
     marked?.setAttribute(NEAR_ATTRIBUTE, "");
   };
+  // Read after the frame renders, from a task that frame posts, not in the frame callback: a frame
+  // callback runs before the frame's own style and layout, so under a streaming transcript (a scroll
+  // and new rows every frame) each read recalculated the page's style from script, 177 times in a
+  // 4 s hover sweep at 120 records a second. After rendering the reads find it clean. The mark
+  // lands one frame later, which a widening thumb does not show. Without MessageChannel, in the frame.
+  const afterFrame = (run: () => void) => {
+    const Channel = (view as Window & { MessageChannel?: typeof MessageChannel }).MessageChannel;
+    if (typeof Channel !== "function") return run();
+    const channel = new Channel();
+    channel.port1.onmessage = () => {
+      channel.port1.close();
+      run();
+    };
+    channel.port2.postMessage(null);
+  };
+  const near = () => {
+    frame = 0;
+    if (held || !pointer) return;
+    // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
+    // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
+    // near, are read: with neither on the path the answer is none, from attributes alone.
+    mark(nearMarkable(pointer.path, pointer.x, pointer.y, (element) => element === marked || thumbShown(element)));
+  };
   const read = () => {
     if (frame || held || !pointer) return;
-    frame = view.requestAnimationFrame(() => {
-      frame = 0;
-      if (held || !pointer) return;
-      // Only a marked scroller or one whose thumb shows can be marked (hover alone never shows a
-      // hidden thumb; a marked one holds), so only those, and what lies inside one the pointer is
-      // near, are read: with neither on the path the answer is none, from attributes alone.
-      mark(nearMarkable(pointer.path, pointer.x, pointer.y, (element) => element === marked || thumbShown(element)));
-    });
+    // Nonzero from the request until the read: one read per frame however many events.
+    frame = view.requestAnimationFrame(() => afterFrame(near));
   };
   document.addEventListener(
     "pointermove",
