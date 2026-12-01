@@ -569,7 +569,6 @@ export function SessionInfo({
     () => sessionInfoLists(processes, transcriptTasks, listed),
     [processes, transcriptTasks, listed],
   );
-  const { servers, tasks: commands } = sessionInfoLists(processes, transcriptTasks, listed);
   // A local chat opens a task's terminal; elsewhere a row shows the call that started it, if the
   // loaded transcript holds it. Wakeups and cron jobs show their creating call on any chat
   // (TasksSection `scheduledRow`). Read only then, so nothing scheduled costs no row pass.
@@ -858,8 +857,13 @@ export function SessionInfo({
     () => attributeCommands(commands, workflows),
     [commands, workflows],
   );
-  const tasks =
-    servers.length + commands.length + scheduled.length + workflows.length + agentSide.length + olderProcesses > 0 && (
+  const tasks = servers.length +
+    commands.length +
+    scheduled.length +
+    workflows.length +
+    agentSide.length +
+    olderProcesses >
+    0 && (
     <SessionInfoSection
       id="tasks"
       title={t("summary.backgroundTasks")}
