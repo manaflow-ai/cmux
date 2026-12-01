@@ -143,16 +143,14 @@ await requireBrowserLane("composer-hat-done-check.test.ts", async () => {
     await server?.close();
   });
 
-  const open = async (variant: string, width: number, density: string, theme: string, arm?: string): Promise<Page> => {
+  const open = async (variant: string, width: number, density: string, theme: string): Promise<Page> => {
     const port = (server.httpServer!.address() as { port: number }).port;
     const page = await browser.newPage({
       viewport: { width, height: 420 },
       deviceScaleFactor: 2,
       reducedMotion: "reduce",
     });
-    await page.goto(
-      `http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, density, colorScheme: theme, exp: arm && "composer-hat-done-check", arm })}`,
-    );
+    await page.goto(`http://127.0.0.1:${port}${galleryFrame(ENTRY, { variant, density, colorScheme: theme })}`);
     await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
     return page;
   };
@@ -206,9 +204,12 @@ await requireBrowserLane("composer-hat-done-check.test.ts", async () => {
             // One tray gap from the time's column to the check's column, the same as on a running line,
             // so the digits keep the same room before the check as before the Stop square.
             within(done.stopTrack.left - done.time!.right, m.tokens.gap, "time to check column gap");
+            // Measured to each glyph's ink centre: the check and the square share a centre, but #53245
+            // (Leo, 2026-11-26: "one line weight, a minimum size and centred ink across our drawings")
+            // redrew the check up to 1.5px wider than the square (the width bound above), so their left edges differ.
             within(
-              done.check.ink.left - done.digits!.right,
-              running.stop.ink.left - running.digits!.right,
+              cx(done.check.ink) - done.digits!.right,
+              cx(running.stop.ink) - running.digits!.right,
               "time-to-glyph ink gap vs running",
             );
           } finally {
@@ -235,8 +236,8 @@ await requireBrowserLane("composer-hat-done-check.test.ts", async () => {
             within(head.track.left - head.time.right, m.tokens.gap, "header time to check column gap");
             within(cx(head.check.box), cx(head.track), "header check centred in its column");
             within(
-              head.check.ink.left - head.digits.right,
-              running.stop.ink.left - running.digits.right,
+              cx(head.check.ink) - head.digits.right,
+              cx(running.stop.ink) - running.digits.right,
               "header time-to-check ink gap vs a line's time-to-Stop",
             );
             within(cy(head.check.box), cy(head.time), "header check centre vs time centre");
