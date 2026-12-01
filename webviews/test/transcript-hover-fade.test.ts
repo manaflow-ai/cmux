@@ -144,7 +144,9 @@ function hoverControls(sheets: { file: string; source: string }[]): Control[] {
     const fadeOut = transitions.some(
       (value) => (value.includes(OUT) && value.includes(OUT_EASE)) || value.includes(SHARED_OUT),
     );
-    const fadeIn = transitions.some((value) => (value.includes(IN) && value.includes(IN_EASE)) || value.includes(SHARED_IN));
+    const fadeIn = transitions.some(
+      (value) => (value.includes(IN) && value.includes(IN_EASE)) || value.includes(SHARED_IN),
+    );
     const rowOut = values("transition").some((value) => value.includes(ROW_OUT));
     for (const selector of splitTop(rule.selector, /,/)) {
       const revealing = REVEAL.test(selector);
