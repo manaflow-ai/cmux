@@ -2,20 +2,13 @@
 // A clock time anywhere in an agent's prose is hoverable, not only right after "at" (Leo,
 // 2026-11-07, on "...at 03:22..." with no hover: "we should probably be able to just detect this
 // as like, oh yeah, this is a timestamp"). Numbers that only look like clock times stay plain.
-import { beforeAll, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Markdown } from "./Markdown";
 import { timestampHoverLabel } from "./timeHoverModel";
-import { resetIntlCacheForTests } from "../../../ui/intl";
 
 // Local-zone rows read in the person's zone; this one is on standard time (UTC-8) on 2026-11-07.
 process.env.TZ = "America/Los_Angeles";
-// `intl` keeps its formatters up to a minute (ui/intl.ts), so one an earlier file of the run made in
-// another zone would still format here: start this file from an empty cache.
-beforeAll(() => {
-  process.env.TZ = "America/Los_Angeles";
-  resetIntlCacheForTests();
-});
 
 // 23:00Z is 3:00 PM PST.
 const sent = Date.parse("2026-11-07T23:00:00Z");

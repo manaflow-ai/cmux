@@ -7,7 +7,7 @@
 # VM with stress-ng at 4x cores, and get frame_p95_ms and renderer_main_busy_pct publishing from there on every sensor
 # pass, with the [his Mac's] reading as a second series."
 #
-#   scripts/measure/replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--renders] [--trace FILE]
+#   scripts/measure/replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE]
 #     [--painter react|dom-floor|worker|native] [--history-rows N]   (bench-only viewport painter A/B: webviews/bench/support/viewportPainter.ts; native = Experiments nativeTranscript)
 #     [--load-qos default|utility|background]
 #     [--hidden-page off|rebuild|hold]   (a hidden chat page under the replay, with or without hiddenRebuild.ts's reload)
@@ -46,10 +46,7 @@ while [ $# -gt 0 ]; do
     --seconds|--rate|--warm|--painter|--history-rows|--hidden-page) bench_args+=("$1" "$2"); shift 2 ;;
     --trace) trace="$(realpath -m "$2")"; bench_args+=("$1" "$trace"); shift 2 ;;
     --profile) bench_args+=("$1"); profile=1; shift ;;
-    # The bench's RENDERS=1 counts (which renders took a new snapshot, which memo missed) as a flag: a fleet step's
-    # env allowlist refuses RENDERS, so a Mac run could not ask for them (2026-11-30).
-    --renders) export RENDERS=1; shift ;;
-    *) echo "usage: replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--renders] [--trace FILE] [--painter ARM] [--history-rows N] [--hidden-page ARM] [--load-qos CLASS]" >&2; exit 2 ;;
+    *) echo "usage: replay-under-load.sh [--out FILE] [--cores N] [--seconds 60] [--rate 40] [--log FILE] [--profile] [--trace FILE] [--painter ARM] [--history-rows N] [--hidden-page ARM] [--load-qos CLASS]" >&2; exit 2 ;;
   esac
 done
 case "$load_qos" in

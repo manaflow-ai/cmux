@@ -445,7 +445,6 @@ impl SpawnSpec {
 /// The host's answer on the bootstrap pipe.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
-#[allow(clippy::large_enum_variant, reason = "one reply per host start, read once off its pipe")]
 pub enum BootstrapReply {
     Ready { record: HostRecord },
     SpawnFailed { message: String },

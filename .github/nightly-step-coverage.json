@@ -69,7 +69,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Every routing label has an online runner": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly runner preflight fails a run whose routing label has no online runner", "note": "tests/test_nightly_runner_preflight.py runs scripts/ci/nightly_runner_preflight.py on the 2026-11-10 census and variables"}},
       "decide": {
-        "Record the job's deadline for rate-limit waits": {"plumbing": true},
         "Read the Node pins": {"plumbing": true},
         "Shadow the app-input digest": {"nightly_only": "shadow-computes the app-input digest of the nightly's head and published commits for the nightly build manifest; continue-on-error, gates nothing, and pull requests publish no nightly"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
@@ -432,8 +431,6 @@
         "Record the published build in the release body": {"nightly_only": "edits published GitHub release body"},
         "Move the nightly-next tag to the published build": {"nightly_only": "moves channel release tag (update-release-tag.py tested by tests/test_update_release_tag.py)"}},
       "sentry-dsyms-nightly": {
-        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
-        "Checkout publication tooling at the workflow commit (host git mirror)": {"plumbing": true},
         "Wait for API budget before the dSYM download": {"plumbing": true},
         "Wait through GitHub API rate limits in this job's gh calls": {"plumbing": true},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
@@ -495,8 +492,6 @@
         "Upload revised appcasts to R2": {"nightly_only": "uploads revised appcasts to R2"},
         "Upload revised nightly-next appcasts to R2": {"nightly_only": "uploads nightly-next deltas and appcasts to R2, then fails if the live feed offers no delta (tests/test_nightly_next_delta_check.py)"}},
       "dispatch-published-in": {
-        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
-        "Checkout the CI scripts (host git mirror)": {"plumbing": true},
         "Mint the CI pool's tokens": {"nightly_only": "mints the CI pool App tokens (scripts/ci/ci_pool_tokens.py) for the published-in dispatch"},
         "Mint the dispatch's spare token": {"nightly_only": "mints a spare App token for the published-in dispatch"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
@@ -861,7 +856,6 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"plumbing": true, "note": "sets checkout authentication before reused-workspace git operations; tests/test_nightly_git_token_env.py"},
         "Open or update the nightly failure issue": {"nightly_only": "writes the nightly failure issue"}},
       "close-nightly-failure-issue": {
-        "Record the job's deadline for rate-limit waits": {"plumbing": true},
         "Close the nightly failure issue": {"nightly_only": "closes the nightly failure issue"}},
       "route-visual-gate-nightly": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
@@ -936,9 +930,6 @@
         "Save DerivedData seed": {"plumbing": true, "note": "local action: restores or saves a cache with actions/cache, WarpBuilds/cache or R2 and reports a receipt; no product check. Re-review this entry if the action gains a check"}}},
     "nightly-tag-permission-probe.yml": {
       "probe": {
-        "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
-        "Check out the probe target (host git mirror)": {"plumbing": true},
-        "Drop the mirror-borrowing git store": {"plumbing": true},
         "Validate workflow-changing target and choose scratch tag": {"nightly_only": "validates the probe's target commit before it pushes a scratch tag; part of a probe that needs contents: write and the ci-routing-agent environment"},
         "Expect github.token to reject the workflow-changing ref": {"nightly_only": "pushes a tag with the run's contents: write token to prove GitHub refuses it; a pull request token has no write access"},
         "Mint probe tag app token": {"nightly_only": "mints a GitHub App token from the ci-routing-agent environment's secrets"},

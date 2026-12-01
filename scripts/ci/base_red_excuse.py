@@ -6689,7 +6689,7 @@ GUARD_WORKFLOWS = {
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
                          "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
-                         "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
+                         "release-compile-fast", "release-compile", "swift-exports-cache", "cmux-scheme-compile",
                          "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
                          "compile-status",
                          "generated-files-linux"), _PRODUCT),

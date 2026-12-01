@@ -297,7 +297,7 @@ fn only_the_last_window_of_writes_counts_and_a_deletion_ages_out() {
         }
     }
     // After the first window only about 6 h of it counts, not 37 h.
-    assert!((6 * GB..=7 * GB).contains(&last), "{last}");
+    assert!(last >= 6 * GB && last <= 7 * GB, "{last}");
     assert!(k.marks.len() <= (WINDOW.as_secs() / MARK_EVERY.as_secs()) as usize + 2);
     // A writer that exits lowers the total: the window never reads below 0, and growth counts.
     assert_eq!(k.recent(at(37 * 60 + 40), 100), 0);

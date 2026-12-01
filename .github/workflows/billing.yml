@@ -95,15 +95,6 @@ on:
       - "cmux-next-ios/**/*.storekit"
       - "cmux-next-ios/project.yml"
       - "cmux-next-ios/*/Package.swift"
-      # Scripts and actions its steps run (as on push).
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "cmux-next-ios/rust/scripts/build-xcframework.sh"
-      - "scripts/ci/hung_test_watchdog.py"
-      - "scripts/ci/ios_runner_pool.py"
-      - "scripts/ci/require_selected_test_execution.sh"
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/select-ci-xcode.sh"
-      - "web/scripts/db-migrate.mjs"
   # A direct push to feat-cmux-next is checked too, routed from its `before`.
   push:
     branches: [feat-cmux-next]
@@ -173,15 +164,6 @@ on:
       - "cmux-next-ios/**/*.storekit"
       - "cmux-next-ios/project.yml"
       - "cmux-next-ios/*/Package.swift"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "cmux-next-ios/rust/scripts/build-xcframework.sh"
-      - "scripts/ci/hung_test_watchdog.py"
-      - "scripts/ci/ios_runner_pool.py"
-      - "scripts/ci/require_selected_test_execution.sh"
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/select-ci-xcode.sh"
-      - "web/scripts/db-migrate.mjs"
   # A flake hunt dispatches the lane with a runner and a StoreKit iteration
   # count (`gh workflow run billing.yml --ref BRANCH -f runner=owned -f
   # storekit_iterations=10`): every iteration runs the whole StoreKit suite,

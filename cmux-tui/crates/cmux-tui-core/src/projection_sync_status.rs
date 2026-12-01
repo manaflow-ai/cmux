@@ -11,9 +11,9 @@ use std::sync::PoisonError;
 
 use serde_json::Value;
 
-use super::{Refusal, WayBackLine, projections};
+use super::{Refusal, SYNC_STATUS, WayBackLine, projections};
 
-/// [`SYNC_STATUS`](super::SYNC_STATUS) of projection `line.name`, mounted here.
+/// [`SYNC_STATUS`] of projection `line.name`, mounted here.
 pub(super) fn answer(line: &WayBackLine) -> Result<Value, Refusal> {
     use cmux_projection::sync_status::SyncStatus;
     let projected =

@@ -154,7 +154,6 @@ jobs:
             ci/steps.d/
             .github/workflows/
             .gitmodules
-            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
@@ -258,8 +257,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Spares for a spent job-token hour (head_tier.read_with_spares): the App read token, then the pool tokens.
           CI_ROUTER_READ_TOKENS: ${{ steps.route-read-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
-          CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
       # "does the machine channel need this commit", answered here: two tree keys from this checkout's git trees
       # (cmux_tui_tree_key.py reads no blob but the inputs list). It was a runner of its own with a fetch-depth 200
@@ -614,16 +611,6 @@ jobs:
     needs: [route, fast-gates]
     if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'screen-share-drop-gate.yml') }}
     uses: ./.github/workflows/screen-share-drop-gate.yml
-    permissions:
-      contents: read
-
-  cmux-chat-index-bench:
-    name: chat index bench
-    # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
-    # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
-    needs: [route, fast-gates]
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-chat-index-bench.yml') }}
-    uses: ./.github/workflows/cmux-chat-index-bench.yml
     permissions:
       contents: read
 

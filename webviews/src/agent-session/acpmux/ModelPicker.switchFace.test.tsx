@@ -18,13 +18,7 @@ const catalog: ModelPickerProps["catalog"] = [
     pickable: true,
     models: [model("claude-opus-5-5", "Opus 5.5"), model("claude-sonnet-5-5", "Sonnet 5.5")],
   },
-  {
-    id: "gemini",
-    name: "Gemini CLI",
-    pickable: true,
-    notInstalled: true,
-    models: [model("gemini-3.8-flash", "Gemini 3.8 Flash")],
-  },
+  { id: "gemini", name: "Gemini CLI", pickable: true, notInstalled: true, models: [model("gemini-3.8-flash", "Gemini 3.8 Flash")] },
 ];
 
 const base: ModelPickerProps = {

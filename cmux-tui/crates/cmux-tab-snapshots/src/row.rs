@@ -268,19 +268,16 @@ pub fn reorder<S: AsRef<str>>(rows: &mut Vec<Row>, order: &[S]) -> bool {
     let mut first: HashMap<&str, usize> = HashMap::with_capacity(before.len());
     let mut next_same: Vec<Option<usize>> = vec![None; before.len()];
     for (i, id) in before.iter().enumerate().rev() {
-        let later = first.insert(id.as_str(), i);
-        if let Some(slot) = next_same.get_mut(i) {
-            *slot = later;
-        }
+        next_same[i] = first.insert(id.as_str(), i);
     }
     let mut out = Vec::with_capacity(pending.len());
     for id in order {
         let Some(i) = first.get(id.as_ref()).copied() else { continue };
-        match (next_same.get(i).copied().flatten(), before.get(i)) {
-            (Some(next), Some(key)) => first.insert(key.as_str(), next),
-            _ => first.remove(id.as_ref()),
+        match next_same[i] {
+            Some(next) => first.insert(before[i].as_str(), next),
+            None => first.remove(id.as_ref()),
         };
-        if let Some(row) = pending.get_mut(i).and_then(Option::take) {
+        if let Some(row) = pending[i].take() {
             out.push(row);
         }
     }

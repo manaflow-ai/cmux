@@ -220,7 +220,7 @@ impl VideoToolbox {
         let (width, height) =
             self.picture.ok_or("encode_i420_scaled needs set_picture_size first")?;
         let resized = self.ensure_session(width, height)?;
-        self.apply_color(ColorTag::Srgb);
+        self.apply_color(super::ColorTag::Srgb);
         self.fill(pic)?;
         let start = std::time::Instant::now();
         let scaled = self.scale(self.pixel_buffer, width, height)?;

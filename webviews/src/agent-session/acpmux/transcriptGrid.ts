@@ -223,18 +223,10 @@ type MarkedRow = {
   turnPhase?: string;
   /// A footer's Connect GitHub card (conversation/githubConnect.ts): content, like a failure card.
   githubConnect?: unknown;
-  /// What the live line says the turn does (model.ts `liveState`).
-  liveState?: string;
 };
 export function rowMark(row: MarkedRow): number {
   if (row.kind === "user" && !row.incoming && !row.received) return MARK_PROMPT;
   if (row.kind === "assistant" && (row.text?.length ?? 0) > 0) return MARK_MESSAGE;
-  // A compaction's live line drawn as its turn's last row stands where its note lands when the
-  // compaction ends (a status row), so the note takes its place and nothing under it moves: as the
-  // footer's slot it stood the block gap under the prompt, 8 over the note's turn gap, and the prompt
-  // sent behind it moved down 8 when the compaction ended (Leo, 2026-11-29: "when you press enter, the
-  // stuff should just start playing").
-  if (row.kind === "thinking" && row.below === true && row.liveState === "compacting") return MARK_STATUS;
   // The live line in the footer's slot (turns.ts WORKING, THINKING, by value).
   if ((row.kind === "working" || row.kind === "thinking") && row.below === true) return MARK_FOOTER_SLOT;
   // The live line (turns.ts WORKING, THINKING, by value: module stays import-free).

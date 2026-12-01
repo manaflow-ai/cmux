@@ -85,7 +85,7 @@ fn a_single_chat_lends_its_name() {
         ..mixed(Mode::Workspace)
     };
     assert_eq!(title::row_title(&single), "Draft the row");
-    let terminal = TitleRequest { tabs: vec![tab("a", "zsh", false)], ..single };
+    let terminal = TitleRequest { tabs: vec![tab("a", "zsh", false)], ..single.clone() };
     assert_eq!(title::row_title(&terminal), "Sidebar breadcrumb");
 }
 

@@ -1294,7 +1294,6 @@ impl LinkShares {
     /// attestation of a verified sign-in). Refused for an account already invited (`share.invited`:
     /// it joins by redeem) or removed (`share.kicked`), and past the bounds (`share.limit`). A
     /// declined account's ask answers as a pending one's and changes nothing.
-    #[cfg(test)]
     pub(super) fn request_access(
         &self,
         directory: Option<&Path>,
@@ -1306,7 +1305,6 @@ impl LinkShares {
     /// [`Self::request_access`], also naming the chat (its session and stored surface) when the
     /// request is new and pending: the owner is told of it then, not on a repeat or a declined
     /// account asking again.
-    #[allow(clippy::type_complexity, reason = "a one-off tuple read where it is built")]
     pub(super) fn ask_access(
         &self,
         directory: Option<&Path>,

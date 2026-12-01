@@ -4,7 +4,7 @@
   "id": "local/customize",
   "name": "Session launcher",
   "version": "1.0.0",
-  "description": "New terminal or workspace on any host.",
+  "description": "Create a terminal tab or a workspace on a connected host.",
   "engines": {
     "cmux": "^2.0"
   },

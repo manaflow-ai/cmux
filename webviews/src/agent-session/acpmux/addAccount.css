@@ -15,8 +15,7 @@
 .acpmux-add-account.ui-dialog {
   --ui-dialog-padding: 16px;
 }
-.acpmux-add-account-form,
-.acpmux-add-account-signin {
+.acpmux-add-account form {
   display: grid;
   gap: var(--ds-space-fixed-3);
 }

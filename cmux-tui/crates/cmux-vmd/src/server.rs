@@ -27,8 +27,6 @@
 //! POST   /v1/host/undrain             take work again (the drain outlives a reboot)
 //! GET    /healthz                     (no token)
 //! /v1/vms..., /v1/templates...        cmux-platform's own-host contract (ownhost.rs)
-//! GET    /v1/features                 {features: [...]} (FEATURES)
-//! /v1/ingress/{hostname}              the front door's rules (ingress.rs)
 //! ```
 
 use std::sync::Arc;
@@ -37,7 +35,7 @@ use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, Query, Request, State};
-use axum::http::{HeaderMap, Method, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -60,13 +58,9 @@ struct AppState {
     token: Arc<str>,
 }
 
-/// What this daemon offers beyond the base verbs, answered by `GET /v1/features`.
-/// One entry per line, so parallel additions merge.
-pub const FEATURES: &[&str] = &["ingress"];
-
 /// The API with port forwards listening on loopback only.
 pub fn router(host: Arc<Host>, own: Arc<OwnHost>, token: String) -> Router {
-    router_with(host, own, None, token, std::net::Ipv4Addr::LOCALHOST.into())
+    router_with_forward_bind(host, own, token, std::net::Ipv4Addr::LOCALHOST.into())
 }
 
 /// The API with port forwards listening on `forward_bind` (`--forward-bind`).
@@ -76,21 +70,9 @@ pub fn router_with_forward_bind(
     token: String,
     forward_bind: std::net::IpAddr,
 ) -> Router {
-    router_with(host, own, None, token, forward_bind)
-}
-
-/// [`router_with_forward_bind`] plus the front door's rule API when `ingress` is given.
-pub fn router_with(
-    host: Arc<Host>,
-    own: Arc<OwnHost>,
-    ingress: Option<Arc<crate::ingress::Ingress>>,
-    token: String,
-    forward_bind: std::net::IpAddr,
-) -> Router {
     let forwards = Forwards::new(host.clone(), forward_bind);
     let state = AppState { host, forwards, token: token.into() };
-    let mut api = Router::new()
-        .route("/v1/features", get(|| async { Json(json!({"features": FEATURES})) }))
+    let api = Router::new()
         .route("/v1/machines", post(create).get(list))
         .route("/v1/machines/{id}", get(get_one).delete(remove))
         .route("/v1/host", get(host_capacity))
@@ -112,25 +94,8 @@ pub fn router_with(
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
-        .merge(crate::ownhost::routes(own));
-    if let Some(ing) = ingress {
-        // A deleted VM's ingress rules go with it.
-        let sweep = Arc::clone(&ing);
-        api = api.merge(crate::ingress::routes(ing)).layer(middleware::from_fn(
-            move |req: Request, next: Next| {
-                let sweep = Arc::clone(&sweep);
-                async move {
-                    let delete = req.method() == Method::DELETE;
-                    let resp = next.run(req).await;
-                    if delete && resp.status().is_success() {
-                        sweep.sweep();
-                    }
-                    resp
-                }
-            },
-        ));
-    }
-    let api = api.layer(middleware::from_fn_with_state(state.clone(), auth));
+        .merge(crate::ownhost::routes(own))
+        .layer(middleware::from_fn_with_state(state.clone(), auth));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .merge(api)

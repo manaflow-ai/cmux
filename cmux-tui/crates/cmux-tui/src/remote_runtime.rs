@@ -1432,8 +1432,8 @@ async fn close_failed_initial_group(group: &Arc<dyn LinkGroup>) {
 #[derive(Debug)]
 pub(crate) struct SshBootstrapInterrupted;
 
-impl fmt::Display for SshBootstrapInterrupted {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl std::fmt::Display for SshBootstrapInterrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("SSH bootstrap interrupted")
     }
 }

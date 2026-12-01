@@ -113,7 +113,7 @@ Shift-Command-F (find) are cmux's defaults already.
 
 ## Motion checklist
 
-23 motions: 16 matched, 1 partial, 6 gap.
+23 motions: 15 matched, 2 partial, 6 gap.
 
 | Motion | The app | Status | How, or the gap |
 | --- | --- | --- | --- |
@@ -137,6 +137,6 @@ Shift-Command-F (find) are cmux's defaults already.
 | Composer resting / draft-hero to docked transition | 0 ms | matched | `agentPane.emptyChatComposerPosition` `center`; instant, as the app's default. |
 | Send message | unmeasured | gap | cmux: 0 ms; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |
 | Collapsible height fold (tool groups, details) | 200 ms | matched | The look's `--cmux-motion-settle: 200ms` (cmux's default is 180 ms). |
-| Working status pulse / spinner | 2000 ms | matched | `appearance.statusIndicator.style` `dot` and `pulse` `stepped`: the dot holds, dims to 0.5 in 6 steps, holds and brightens in 6 steps every 2 s, in phase with every other pulse, as the app's (`status-pulse 2s`, `steps(6)`). |
+| Working status pulse / spinner | 2000 ms | partial | `appearance.statusIndicator.style` `dot`: a pulsing dot, as the app's. Gap: cmux's dot dims to 0.35 smoothly; the app's to 0.5 in 6 steps. |
 | Running tool label shimmer | 2200 ms | matched | `agentPane.display.thinking.shimmerPeriod` 2200, `shimmerBand` 72, `shimmerSteps` 30 (`steps(30)`). |
 | Sidebar update pill | 180 ms | gap | cmux: unmeasured; no motion token times it yet (docs/cmux-next/look-addons.md, Motion). |

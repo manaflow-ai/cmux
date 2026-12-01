@@ -68,17 +68,6 @@ class DarwinOnLinuxFatRunner(unittest.TestCase):
         self.assertTrue(legs["x86_64-apple-darwin"]["darwin_on_linux"])
         self.assertFalse(legs["x86_64-unknown-linux-musl"]["darwin_on_linux"])
 
-    def test_fat_runner_legs_are_marked_own_vm_and_others_are_not(self) -> None:
-        # own_vm keeps a leg on its build VM on a retry (cmux-tui-build-package.yml runs-on): the retry label
-        # one-shots, where the darwin cross leg built cold for 90-103 min (jobs 141527503601, 141527532506).
-        legs = {t["target"]: t["own_vm"] for t in run("cmux-gcp-build-jit-x64")}
-        self.assertTrue(legs["aarch64-apple-darwin"])
-        self.assertTrue(legs["x86_64-unknown-linux-musl"])
-        self.assertTrue(legs["aarch64-unknown-linux-musl"])
-        self.assertFalse(any(t["own_vm"] for t in run("")))
-        mac = {t["target"]: t["own_vm"] for t in run("cmux-gcp-build-jit-x64", darwin_builder="mac")}
-        self.assertFalse(mac["aarch64-apple-darwin"])
-
     def test_linux_builder_still_refuses_packages(self) -> None:
         with self.assertRaises(subprocess.CalledProcessError):
             run("", darwin_builder="linux", packages="true")

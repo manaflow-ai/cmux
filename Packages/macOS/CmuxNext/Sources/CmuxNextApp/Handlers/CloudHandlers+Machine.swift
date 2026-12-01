@@ -16,7 +16,7 @@ import CmuxNextWakeups
 extension CloudHandlers {
     static func bindMachineActions(into registry: ActionRegistry, context: AppActionContext, reason: @escaping @MainActor () -> String?) {
         let cloud = context.services.cloud, rules = CloudHandlerRules(), palette = context.services.palette; palette.sources.extraProviders.append(MachinePaletteRows(actions: MachinePaletteRows.standard(targets: { [weak palette] in palette?.sources.targets }, sshDestinations: { [weak services = context.services] in services?.machines.ssh.map(\.host).oneByDestination.map { PaletteTargetOption(id: $0.destination.description, title: $0.label, symbol: "server.rack") } ?? [] })).provider(registry: registry)) // "Connect to Machine: devbox" rows
-        bind("cloudOpenMachine", registry, context, reason: reason) { invocation in
+        bind("cloudOpenMachine", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             // An app link waits for the user after it ended: opening the
             // machine connects it (a live link stays as it is), as `user`
@@ -26,33 +26,43 @@ extension CloudHandlers {
                 show(try await firstWorkspace(on: session, context), context)
             }
         }
-        CloudMachineConfirm.bindEffect("cloudOpenDesktop", registry, context, reason: reason) { invocation, session in
-            registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
-                runTracked("open Cloud desktop", context) {
-                    // A paused machine resumes through the same user-owned attach
-                    // path as Open Machine. Opening the carrier desktop then dials
-                    // its socket-activated service.
-                    try await attached(session, invocation, waitsForLink: true)
-                    try Task.checkCancellation()
-                    try openDesktop(session, context, viewer: invocation["viewer"]?.stringValue)
+        registry.bindEffect("cloudOpenDesktop", unavailable: reason) { invocation in
+            do {
+                let session = try machine(invocation, context)
+                return registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
+                    runTracked("open Cloud desktop", context) {
+                        // A paused machine resumes through the same user-owned attach
+                        // path as Open Machine. Opening the carrier desktop then dials
+                        // its socket-activated service.
+                        try await attached(session, invocation, waitsForLink: true)
+                        try Task.checkCancellation()
+                        try openDesktop(session, context, viewer: invocation["viewer"]?.stringValue)
+                    }
+                    return nil
                 }
-                return nil
+            } catch {
+                return .refused(RefusalStrings.describe(error))
             }
         }
-        CloudMachineConfirm.bindEffect("cloudSetupDesktop", registry, context, reason: reason) { invocation, session in
-            registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
-                runTracked("set up Cloud desktop", context) {
-                    try await attached(session, invocation, waitsForLink: true)
-                    try Task.checkCancellation()
-                    try await cloud.machineAPI.setupDesktop(session.machineID)
-                    await cloud.refresh()
-                    let repaired = try machine(invocation, context)
-                    try openDesktop(repaired, context, viewer: invocation["viewer"]?.stringValue)
+        registry.bindEffect("cloudSetupDesktop", unavailable: reason) { invocation in
+            do {
+                let session = try machine(invocation, context)
+                return registry.trackedWorkEffect(cancellationFailure: ActionWorkFailure(refusal: .unavailable, reason: CloudStrings.notConnected)) {
+                    runTracked("set up Cloud desktop", context) {
+                        try await attached(session, invocation, waitsForLink: true)
+                        try Task.checkCancellation()
+                        try await cloud.machineAPI.setupDesktop(session.machineID)
+                        await cloud.refresh()
+                        let repaired = try machine(invocation, context)
+                        try openDesktop(repaired, context, viewer: invocation["viewer"]?.stringValue)
+                    }
+                    return nil
                 }
-                return nil
+            } catch {
+                return .refused(RefusalStrings.describe(error))
             }
         }
-        bind("cloudSSH", registry, context, reason: reason) { invocation in
+        bind("cloudSSH", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             guard attachable(session) else { throw ActionFailure(message: CloudStrings.notConnected) }
             // A CLI or agent run gets the new tab's ids (machine, workspace, surface), so it can
@@ -68,7 +78,7 @@ extension CloudHandlers {
                 _ = try await newTerminalTab(on: session, at: try await terminalAnchor(on: session, context), invocation, context)
             }
         }
-        bind("cloudExec", registry, context, reason: reason) { invocation in
+        bind("cloudExec", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             let command = try rules.text("command", invocation)
             if let held = cloud.computerControl.heldRefusal(invocation, machine: session.machineID) { throw ActionFailure(message: held) }
@@ -93,7 +103,7 @@ extension CloudHandlers {
                 if invocation.allowsViewChange { reveal(created.surface, in: anchor.pane, workspaceID: anchor.id, context) }
             }
         }
-        bind("cloudFilesList", registry, context, reason: reason) { invocation in
+        bind("cloudFilesList", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), path = try filePath(invocation)
             answer("list Cloud files", invocation, context) {
                 let entries = try await cloud.machineAPI.listFiles(session.machineID, path: path)
@@ -101,7 +111,7 @@ extension CloudHandlers {
                 return cloudAnswer(CloudStrings.filesTitle, rules.answer(["kind": "filesList", "path": path, "entries": facts]))
             }
         }
-        bind("cloudFileRead", registry, context, reason: reason) { invocation in
+        bind("cloudFileRead", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), path = try filePath(invocation)
             answer("read Cloud file", invocation, context) {
                 let contents = try await cloud.machineAPI.readFile(session.machineID, path: path)
@@ -110,7 +120,7 @@ extension CloudHandlers {
                 return cloudAnswer(CloudStrings.fileContentsTitle, rules.answer(facts.compacted))
             }
         }
-        bind("cloudFileWrite", registry, context, reason: reason) { invocation in
+        bind("cloudFileWrite", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), path = try filePath(invocation)
             let contents = try rules.text("contents", invocation)
             if let held = cloud.computerControl.heldRefusal(invocation, machine: session.machineID) { throw ActionFailure(message: held) }
@@ -118,17 +128,17 @@ extension CloudHandlers {
                 try await cloud.machineAPI.writeFile(session.machineID, path: path, data: Data(contents.utf8))
             }
         }
-        bind("cloudFileMkdir", registry, context, reason: reason) { invocation in
+        bind("cloudFileMkdir", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), path = try filePath(invocation)
             if let held = cloud.computerControl.heldRefusal(invocation, machine: session.machineID) { throw ActionFailure(message: held) }
             runTracked("create Cloud directory", context) { try await cloud.machineAPI.makeDirectory(session.machineID, path: path) }
         }
-        bind("cloudFileRemove", registry, context, reason: reason) { invocation in
+        bind("cloudFileRemove", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), path = try filePath(invocation)
             if let held = cloud.computerControl.heldRefusal(invocation, machine: session.machineID) { throw ActionFailure(message: held) }
             runTracked("remove Cloud file", context) { try await cloud.machineAPI.removeFile(session.machineID, path: path) }
         }
-        bind("cloudFileStat", registry, context, reason: reason) { invocation in
+        bind("cloudFileStat", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), path = try filePath(invocation)
             answer("stat Cloud file", invocation, context) {
                 let stat = try await cloud.machineAPI.statFile(session.machineID, path: path)
@@ -137,7 +147,7 @@ extension CloudHandlers {
                 return cloudAnswer(CloudStrings.fileStatTitle, rules.answer(facts.compacted))
             }
         }
-        bind("cloudPrepareSCP", registry, context, reason: reason) { invocation in
+        bind("cloudPrepareSCP", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             let publicKey = try rules.text("publicKey", invocation)
             answer("prepare Cloud file transfer", invocation, context) {
@@ -148,7 +158,7 @@ extension CloudHandlers {
                 ]))
             }
         }
-        bind("cloudNewTerminal", registry, context, reason: reason) { invocation in
+        bind("cloudNewTerminal", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             let workspace = try rules.arg("machineWorkspace", invocation, extra: ["machine": session.machineID]) as? String
             guard attachable(session) else { throw ActionFailure(message: CloudStrings.notConnected) }
@@ -166,7 +176,7 @@ extension CloudHandlers {
                 _ = try await newTerminal(on: session, in: workspace, invocation, context)
             }
         }
-        bind("cloudRenameMachine", registry, context, reason: reason) { invocation in
+        bind("cloudRenameMachine", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             let rename = { (name: String) in
                 result("rename machine", context) {
@@ -179,7 +189,7 @@ extension CloudHandlers {
                                           ActionArgumentAsk(argument: "name", initialText: session.machine.displayName ?? ""))
         }
         // Destructive: the registry confirmed it (sheet, or `confirm: true`).
-        bind("cloudKillMachine", registry, context, reason: reason) { invocation in
+        bind("cloudKillMachine", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             result("kill machine", context, pendingAfter: machineAnswerWait, pending: machineFields(session.machineID)) {
                 try await cloud.deleteMachine(session.machineID)
@@ -188,14 +198,14 @@ extension CloudHandlers {
         }
         // The run waits for the server (the catalog's `waits_for_result`), and one that outlasts
         // ``machineAnswerWait`` answers `pending` while the pause or resume goes on.
-        bind("cloudPauseMachine", registry, context, reason: reason) { invocation in
+        bind("cloudPauseMachine", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             result("pause machine", context, pendingAfter: machineAnswerWait, pending: machineFields(session.machineID, ["status": .string("pausing")])) {
                 try await cloud.pauseMachine(session.machineID)
                 return machineFields(session.machineID, ["status": .string("paused")])
             }
         }
-        bind("cloudResumeMachine", registry, context, reason: reason) { invocation in
+        bind("cloudResumeMachine", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             result("resume machine", context, pendingAfter: machineAnswerWait, pending: machineFields(session.machineID, ["status": .string("starting")])) {
                 try await cloud.resumeMachine(session.machineID)
@@ -210,18 +220,18 @@ extension CloudHandlers {
             if case .connected = session.daemon.store.connectionState { return true }
             return false
         }
-        bind("cloudCopyMachineID", registry, context, reason: reason) { invocation in CloudPresenter.copy(try machine(invocation, context).machineID) }
-        bind("cloudCopyPort", registry, context, reason: reason) { invocation in
+        bind("cloudCopyMachineID", registry, reason: reason) { invocation in CloudPresenter.copy(try machine(invocation, context).machineID) }
+        bind("cloudCopyPort", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), port = try rules.port(invocation)
             guard let address = session.machine.address?.ipv4 else { throw ActionFailure(message: CloudStrings.noAddress) }
             CloudPresenter.copy("http://\(address):\(port)")
         }
-        bind("cloudCopyLink", registry, context, reason: reason) { invocation in
+        bind("cloudCopyLink", registry, reason: reason) { invocation in
             let session = try machine(invocation, context), port = try rules.port(invocation); guard session.allows(.ports) else { throw operationUnavailable }
             let names = CloudPortNames(session, port: port)
             run("copy machine link", context) { CloudPresenter.copy(try await previewShareLink(cloud.previewAPI, machine: session.machineID, port: port, names: names).url) }
         }
-        bind("cloudResizeMachine", registry, context, reason: reason) { invocation in
+        bind("cloudResizeMachine", registry, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.allows(.sizing) else { throw operationUnavailable }
             // A menu or palette run with neither still asks for the size, as when --size was required.
             if invocation["size"] == nil, invocation["disk"] == nil, origin(of: invocation) == .user,
@@ -234,12 +244,12 @@ extension CloudHandlers {
         }
         // The idle auto-pause (web/services/vms/idlePause.ts): cmux Cloud pauses the machine
         // after this many minutes with nothing attached, running or forwarded; `off` never.
-        bind("cloudSetIdlePause", registry, context, reason: reason) { invocation in
+        bind("cloudSetIdlePause", registry, reason: reason) { invocation in
             try setIdlePause(invocation, context) { try await cloud.setIdlePause($0, minutes: $1) }
         }
         // `cloud apply-machine-config --target machine:<id> [--machine-config FILE]` (CloudMachineConfig):
         // uploads FILE, or reapplies the --repo checkout's `.cmux/machine.toml` or the last upload.
-        bind("cloudApplyMachineConfig", registry, context, reason: reason) { invocation in
+        bind("cloudApplyMachineConfig", registry, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.allows(.exec) else { throw operationUnavailable }
             // A bare `--machine-config` (no value) arrives as `true`: refused, never the automatic source instead.
             let path = try rules.arg("applyMachineConfig", invocation, extra: ["home": NSHomeDirectory()]) as? String
@@ -257,11 +267,10 @@ extension CloudHandlers {
             }
         }
         // Not only for Cloud: an own machine needs no sign-in (deliverSecrets checks it for a Cloud machine).
-        // An id no Cloud machine has is an own machine (an acpmux peer) named without `--names`: say that, as before.
-        bind("cloudDeliverSecrets", registry, context, reason: { nil }, gone: { _ in CloudStrings.secretNamesRequired }) { invocation in try deliverSecrets(invocation, context) }
+        bind("cloudDeliverSecrets", registry, reason: { nil }) { invocation in try deliverSecrets(invocation, context) }
         // One chat only, in acpmux's memory (CloudHandlers+ChatSecrets); no sign-in, this Mac's own daemon.
         bind("agentPane.deliverSecrets", registry, reason: { nil }) { invocation in try deliverSecretsToChat(invocation, context) }
-        bind("palette.cloud.status", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.status", registry, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.allows(.stats) else { throw operationUnavailable }
             answer("machine status", invocation, context) {
                 // Stats are a separate provider read, while idle-pause diagnostics
@@ -277,7 +286,7 @@ extension CloudHandlers {
                 return CloudAnswer(title: CloudStrings.statusTitle, text: status.text, fields: status.fields)
             }
         }
-        bind("palette.cloud.ports", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.ports", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             let connection = session.daemon.connection // a CLI run whose preview read fails ("not configured") still lists the listening ports
             if cloud.previewAPI != nil, origin(of: invocation) == .user || connection == nil {
@@ -295,7 +304,7 @@ extension CloudHandlers {
                 listed.fields["source"] = .string("listening"); listed.fields["previews_unavailable"] = previewFailure.map { .string($0) }; return listed
             }
         }
-        bind("palette.cloud.tools", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.tools", registry, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.allows(.exec) else { throw operationUnavailable }
             answer("machine tools", invocation, context) {
                 let probe = rules.ask("cloud_handler_constants", [:])?["toolsProbe"] as? String ?? ""
@@ -305,7 +314,7 @@ extension CloudHandlers {
             }
         }
         // `cmux vm handoff`: the live status plus the commands that attach to and inspect the machine, to paste to someone.
-        bind("palette.cloud.handoff", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.handoff", registry, reason: reason) { invocation in
             let session = try machine(invocation, context)
             answer("hand off machine", invocation, context) {
                 let live = try await cloud.machineRecord(session.machineID)
@@ -313,7 +322,7 @@ extension CloudHandlers {
                                    fields: ["machine_id": .string(live.id), "status": .string(live.status.rawValue)])
             }
         }
-        bind("palette.cloud.snapshot", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.snapshot", registry, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.allows(.snapshot) else { throw operationUnavailable }
             change("snapshot machine", "palette.cloud.snapshot", invocation, registry, context, sheet: true, pending: ["machine_id": .string(session.machineID)]) { allow in
                 let snapshot = try await cloud.machineChange("cloud.snapshot.create", ["machine": .string(session.machineID)], answers: "snapshot", allow: allow) ?? ""
@@ -321,7 +330,7 @@ extension CloudHandlers {
                                    fields: ["machine_id": .string(session.machineID), "snapshot_id": .string(snapshot)])
             }
         }
-        bind("palette.cloud.deleteSnapshot", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.deleteSnapshot", registry, reason: reason) { invocation in
             // The machine must still be one of this account's; the snapshot id alone names what goes.
             _ = try machine(invocation, context)
             let snapshot = try rules.text("snapshot", invocation)
@@ -331,7 +340,7 @@ extension CloudHandlers {
             }
         }
         // `cmux vm promote-template`: a snapshot named `template-<first 12 of the id>-<unix seconds>` that Restore starts machines from.
-        bind("palette.cloud.promoteTemplate", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.promoteTemplate", registry, reason: reason) { invocation in
             let session = try machine(invocation, context); guard session.allows(.snapshot) else { throw operationUnavailable }
             change("promote machine to template", "palette.cloud.promoteTemplate", invocation, registry, context, sheet: true, pending: ["machine_id": .string(session.machineID)]) { allow in
                 let name = rules.ask("cloud_handler_template_name", ["machineId": session.machineID, "unix": Int(Date().timeIntervalSince1970)])?["name"] as? String
@@ -342,7 +351,7 @@ extension CloudHandlers {
                                    fields: ["machine_id": .string(session.machineID), "snapshot_id": .string(snapshot)])
             }
         }
-        bind("palette.cloud.restore", registry, context, reason: reason) { invocation in
+        bind("palette.cloud.restore", registry, reason: reason) { invocation in
             let snapshot = try rules.text("snapshot", invocation)
             change("restore machine", "palette.cloud.restore", invocation, registry, context, pending: ["snapshot_id": .string(snapshot)]) { allow in
                 let restored = try await cloud.machineChange("cloud.snapshot.restore", ["snapshot": .string(snapshot)], answers: "machine", allow: allow) ?? ""
@@ -350,7 +359,7 @@ extension CloudHandlers {
                 return CloudAnswer(title: "", text: "", fields: machineFields(restored, ["snapshot_id": .string(snapshot)]))
             }
         }
-        bind("palette.cloud.fork", registry, context, reason: reason) { invocation in // A snapshot, then a machine from it (restored once it is ready), so it needs both ops, not `.fork`.
+        bind("palette.cloud.fork", registry, reason: reason) { invocation in // A snapshot, then a machine from it (restored once it is ready), so it needs both ops, not `.fork`.
             let session = try machine(invocation, context); guard session.allows(.snapshot), session.allows(.restore) else { throw operationUnavailable }; change("fork machine", "palette.cloud.fork", invocation, registry, context, pending: ["source_machine_id": .string(session.machineID)]) { allow in
                 let snapshot = try await cloud.machineChange("cloud.snapshot.create", ["machine": .string(session.machineID)], answers: "snapshot", allow: allow) ?? ""; let forked = try await cloud.machineChange("cloud.snapshot.restore", ["snapshot": .string(snapshot)], answers: "machine", allow: { true }) ?? ""
                 await cloud.refresh(); return CloudAnswer(title: "", text: "", fields: machineFields(forked, ["source_machine_id": .string(session.machineID), "snapshot_id": .string(snapshot)])) }
@@ -446,10 +455,7 @@ extension CloudHandlers {
         // An own machine (an SSH machine or an acpmux peer) over ssh, with the names the person gives
         // (CloudHandlers+OwnMachineSecrets).
         if let target = invocation.target, target.kind == .machine, !isCloudMachine(target.id, context) {
-            if names != nil || sshMachine(target.id, context) != nil { return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context) }
-            // No names and no SSH machine by that id is a Cloud machine the app does not hold yet: the bind confirms it by its own
-            // record and runs again (``CloudMachineConfirm/run(_:_:_:gone:body:_:)``), never the own-machine route's "unknown machine".
-            throw context.services.cloud.confirm.missed(target.id, .notFound(CloudStrings.unknownMachine(target.id)))
+            return try deliverSecretsToOwnMachine(target.id, names: names, repo: repo, context)
         }
         // A Cloud machine's names are the ones its machine config declares.
         guard names == nil else { throw ActionFailure(message: CloudStrings.secretNamesOnCloudMachine) }

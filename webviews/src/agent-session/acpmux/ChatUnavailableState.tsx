@@ -4,7 +4,6 @@ import type { ChatUnavailable, OfflineWhy } from "./chatUnavailable";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { relativeTime } from "./conversation/relativeTime";
 import { currentLanguage, useT } from "./i18n";
-import { offlineWhyWordsKey } from "./composerStatusModel";
 import { shortSession } from "./chatUnavailableStateModel";
 import { useAutoRetry } from "./autoRetry";
 
@@ -277,7 +276,22 @@ function offlineTitle(t: ReturnType<typeof useT>, why: OfflineWhy | undefined, m
   if (why === "localNetwork") return t("machineLink.localNetwork");
   if (why === undefined || !machine) return t("machineLink.offline");
   const subject = { subject: machine };
-  return t(offlineWhyWordsKey(why), subject);
+  switch (why) {
+    case "authFailed":
+      return t("status.machineLink.authFailed", subject);
+    case "updateRequired":
+      return t("status.machineLink.updateRequired", subject);
+    case "credentialUnavailable":
+      return t("status.machineLink.offline.credentialUnavailable", subject);
+    case "machineStopped":
+      return t("status.machineLink.offline.machineStopped", subject);
+    case "loginNeeded":
+      return t("status.machineLink.offline.loginNeeded", subject);
+    case "restartBudgetExceeded":
+      return t("status.machineLink.offline.restartBudgetExceeded", subject);
+    case "diskFull":
+      return t("status.machineLink.offline.diskFull", subject);
+  }
 }
 
 /// The loading layout's empty area. While it is up it marks the pane (`.acpmux-main[data-connecting]`),

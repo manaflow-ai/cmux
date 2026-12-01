@@ -21,7 +21,6 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 @Observable
 public final class LinkController {
     public private(set) var phase: LinkMachine.Phase = .idle
-    public private(set) var target: LinkMachine.Target?
     public private(set) var link: (any MacLink)?
     /// This Mac's data is on screen (a terminal, the Feed, a chat). With the
     /// app in front, the Rust link then runs its foreground probe
@@ -179,6 +178,8 @@ public final class LinkController {
         self.accessToken = accessToken
     }
 
+    public var target: LinkMachine.Target? { machine.target }
+
     /// Warms the next dial in `teamID` (signaling socket, ICE servers); logs the steps.
     public func prewarm(baseURL: URL, teamID: String, deviceID: String) {
         let dialer = dialer
@@ -315,9 +316,6 @@ public final class LinkController {
             break
         }
         quickProbe = (event == .foreground || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
-        if target != machine.target {
-            target = machine.target
-        }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
             phase = machine.phase

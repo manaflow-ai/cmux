@@ -114,7 +114,7 @@ fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
     let e = b.admit_write("lane/land", Class::MergeCritical, NOW).unwrap_err();
     assert_eq!(e.data.as_ref().unwrap()["reason"], "github.budget.write_pace");
     let retry = e.data.as_ref().unwrap()["retryAfterMs"].as_u64().unwrap();
-    assert!((MINUTE_MS..MINUTE_MS + RETRY_SPREAD_MS).contains(&retry));
+    assert!(retry >= MINUTE_MS && retry < MINUTE_MS + RETRY_SPREAD_MS);
     // A minute on, the minute's slots are back.
     b.admit_write("lane/b", Class::Reader, NOW + MINUTE_MS).unwrap();
 
@@ -132,7 +132,7 @@ fn writes_are_held_to_githubs_secondary_limits_with_a_merge_reserve() {
     b.admit_write("lane/land", Class::MergeCritical, t).unwrap();
     // Writes never count toward a caller's reads.
     b.set_pool_reading(Pool::Core, reading(4000));
-    assert!(!b.callers.contains_key("lane/loop"));
+    assert!(b.callers.get("lane/loop").is_none());
     let rows = b.ledger(t);
     let write = rows.iter().find(|r| r.pool == Pool::Write).unwrap();
     assert_eq!(write.spent, plain_hour + 1);

@@ -93,20 +93,14 @@ kinds = collections.Counter()
 giveup_kept, giveup_shown = collections.Counter(), collections.Counter()
 unreach, putsess = collections.Counter(), collections.Counter()
 other = collections.Counter()
-# His opens: a chat (session=...) on screen (seen=true). Spares and New Tab pages log session=none;
-# lines from before seen= existed count by session alone.
-mine_painted, mine_notloaded, mine_late = [], 0, 0
-his = lambda l: "session=none" not in l and "seen=false" not in l
 for l in lines:
     if "chat-open painted ms=" in l:
         m = re.search(r"ms=(\d+) kind=(\w+)", l)
         if m:
             painted.append(int(m.group(1))); kinds[m.group(2)] += 1
-            if his(l): mine_painted.append(int(m.group(1))); mine_late += "late=true" in l
         late += "late=true" in l
     elif "chat-open not loaded in 10s" in l:
         notloaded += 1
-        mine_notloaded += his(l)
         m = re.search(r"last_step=(\w+)", l)
         steps[m.group(1) if m else "?"] += 1
     elif "did not report its first paint in sight" in l:
@@ -120,7 +114,6 @@ for l in lines:
 def pct(xs, p):
     xs = sorted(xs); return xs[min(len(xs) - 1, int(len(xs) * p))] if xs else None
 opens = len(painted) + notloaded - late  # a late paint already counted its open as not loaded
-mine_opens = len(mine_painted) + mine_notloaded - mine_late
 daemon = []
 for l in open(f"{out}/daemon.txt"):
     m = re.match(r"history session=(\S+) rc=(\d+) ms=(\d+)", l)
@@ -132,11 +125,7 @@ res = {
                   "not_loaded_share": round(notloaded / opens, 3) if opens else None,
                   "p50_ms": pct(painted, .5), "p90_ms": pct(painted, .9), "max_ms": max(painted) if painted else None,
                   "kinds": kinds, "not_loaded_last_step": steps,
-                  "present": bool(painted or notloaded),
-                  "his": {"opens": mine_opens, "not_loaded_10s": mine_notloaded,
-                          "not_loaded_share": round(mine_notloaded / mine_opens, 3) if mine_opens else None,
-                          "p50_ms": pct(mine_painted, .5), "p90_ms": pct(mine_painted, .9),
-                          "max_ms": max(mine_painted) if mine_painted else None}},
+                  "present": bool(painted or notloaded)},
     "giveup": {"kept_loading": sum(giveup_kept.values()), "shown": sum(giveup_shown.values()),
                "kept_by_hour": dict(sorted(giveup_kept.items())), "shown_by_hour": dict(sorted(giveup_shown.items()))},
     "cannot_reach_acpmux": {"total": sum(unreach.values()), "by_hour": dict(sorted(unreach.items()))},

@@ -87,7 +87,7 @@
 .feed-dot {
   width: var(--feed-dot);
   height: var(--feed-dot);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: transparent;
 }
 
@@ -601,7 +601,7 @@
   min-width: var(--feed-badge);
   height: var(--feed-badge);
   padding: 0 var(--ds-space-fixed-1);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-hover);
   color: var(--ds-color-muted);
   font-size: var(--text-caption);

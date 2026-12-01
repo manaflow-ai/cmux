@@ -753,7 +753,7 @@ impl LayoutState {
 
     fn ensure_fresh(&self, ids: &[u64]) -> Result<(), Reject> {
         for (index, id) in ids.iter().enumerate() {
-            if self.id_in_use(*id) || ids.get(..index).is_some_and(|before| before.contains(id)) {
+            if self.id_in_use(*id) || ids[..index].contains(id) {
                 return Err(Reject::IdInUse(*id));
             }
         }
@@ -786,8 +786,7 @@ fn apply_kind(
         LayoutOpKind::MoveTabToSplit { tab, pane, edge, new_pane, respawn } => {
             let source = state.pane_of(*tab).ok_or(Reject::UnknownTab(*tab))?;
             let slot = state.require_pane(*pane)?;
-            let only =
-                source == *pane && state.panes.get(&source).is_some_and(|tabs| tabs.len() == 1);
+            let only = source == *pane && state.panes[&source].len() == 1;
             match respawn {
                 None if only => return Err(Reject::OnlyTabSplitOutOfOwnPane),
                 None => state.ensure_fresh(&[*new_pane])?,
@@ -827,7 +826,7 @@ fn apply_kind(
             }
             let source = state.pane_of(*tab).ok_or(Reject::UnknownTab(*tab))?;
             let slot = state.require_pane(*anchor)?;
-            if source == *anchor && state.panes.get(&source).is_some_and(|tabs| tabs.len() == 1) {
+            if source == *anchor && state.panes[&source].len() == 1 {
                 return Err(Reject::OnlyTabSplitOutOfOwnPane);
             }
             let screen = &state.workspaces[slot.workspace].screens[slot.screen];
@@ -901,7 +900,7 @@ fn apply_kind(
                             && state.slot(*pane).is_some_and(|slot| slot.workspace == target)
                     })
                     .ok_or(Reject::PaneNotInWorkspace { pane: *pane, workspace: *workspace })?;
-                let end = state.panes.get(&destination).map_or(0, Vec::len);
+                let end = state.panes[&destination].len();
                 state.move_tab(*tab, source, destination, end, events)?;
             } else {
                 state.ensure_fresh(&[*new_screen, *new_pane])?;

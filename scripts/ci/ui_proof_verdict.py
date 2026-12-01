@@ -109,11 +109,8 @@ SWIFT_IMPORT = re.compile(r"^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*import[ \t]+(?:\
 NEW_UI_EXT = (".tsx", ".css", ".swift")
 SWIFT_VIEW = re.compile(r":\s*(?:some\s+)?(?:View|NSView|NSViewController|NSWindowController|NSPanel)\b|"
                         r"\bvar body:\s*some View\b")
-# A markdown list marker or bold/italic wrap around the label ("**Visual:** none", "- *Visual: none*") is the same
-# declaration: cmux#68796's "**Visual:** none (...)" read as undeclared and stopped its land twice (2026-11-30).
-_MD = r"^\s*(?:[-*+]\s+)?[*_]{0,2}"
-DECLARED_NONE = re.compile(_MD + r"Visual:[*_]{0,2}\s*none(?![A-Za-z0-9])[*_]{0,2}[\s:(—-]*(?P<why>.*)$", re.M | re.I)
-DECLARED_COMPLETE = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*complete(?![A-Za-z0-9])", re.M | re.I)
+DECLARED_NONE = re.compile(r"^\s*Visual:\s*none\b[\s:(—-]*(?P<why>.*)$", re.M | re.I)
+DECLARED_COMPLETE = re.compile(r"^\s*Visible-UI:\s*complete\b", re.M | re.I)
 # Leo, 2026-11-28 (ask c-601949839a): don't wait for screenshots when a fix logically does what you expect, and
 # don't hold a fix as "UI". A PR titled as a fix that adds no new view lands without a look; a failed look still fails.
 # An area before the fix counts too ("Update cards: fix ...", "Gallery health fix: ..."): cmux#60966 and #65178 are
@@ -121,7 +118,7 @@ DECLARED_COMPLETE = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*complete(?![A-Za-z
 FIX_TITLE = re.compile(r"^\s*(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|^\s*fix(?:es|ed)?\b"
                        r"|^[^:\n]{1,60}:\s*(?:fix|hotfix|bugfix)(?:es|ed)?\b|^[^:\n]{1,60}\b(?:fix|hotfix|bugfix):", re.I)
 FIX_NO_LOOK = "Fix to an existing surface, no new UI: lands without a look (Leo 2026-11-28)"
-DECLARED_NOT_NEW = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*none(?![A-Za-z0-9])", re.M | re.I)
+DECLARED_NOT_NEW = re.compile(r"^\s*Visible-UI:\s*none\b", re.M | re.I)
 LOOK_CMD = "cmux-ci hot-verify {pr} --look --record"  # works from any host; exit 3 = a look is already queued
 PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {pr}"
 # A look that could not run is a failure with its reason, never a pending that waits for ever.

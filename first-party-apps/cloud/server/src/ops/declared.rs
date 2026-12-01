@@ -222,12 +222,6 @@ const OPS: &[(&str, &[&str], &[&str])] = &[
         VM_SELF,
         &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
     ),
-    // `cmux machine keep-warm` from the agent on the machine (RFD 0214 sections 9, 13).
-    (
-        "cloud.vm.machine.keep_warm",
-        VM_SELF,
-        &["cloud.machine.not_found", "cloud.rate_limited", "validation.invalid"],
-    ),
     // The Native guest receiver (#28947): its network policy read and its
     // lifecycle report, which carries a revision.
     ("cloud.vm.network_policy", VM_SELF, &["cloud.machine.not_found", "cloud.rate_limited"]),

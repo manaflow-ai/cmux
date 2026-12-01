@@ -231,24 +231,6 @@ describe("cloud journey", () => {
     expect(sleeps).toEqual([15_000, 15_000]);
   });
 
-  test("a wait names the warms that missed, each reason once with its count, on a hit and on a bound that ran out", async () => {
-    // Prod stub runs 46332232913, 46334606420: a spare came after 8-10 warms (146-178 s) and the row named no miss.
-    let t = 0;
-    const answers = [
-      { spare: null, warmMiss: "reason spare.none; spares 0" },
-      { spare: null, warmMiss: "reason spare.owner; spares 1" },
-      { spare: null, warmMiss: "reason spare.none; spares 0" },
-      { spare: null },
-      { spare: "vm_spare" },
-    ];
-    const hit = await waitForReadySpare(async () => answers.shift() ?? { spare: null }, 120_000, { pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; } });
-    expect(hit.wait).toEqual({ waited_ms: 60_000, attempts: 5, cold_after_wait: false, ready_by: "warm", misses: "2x reason spare.none; spares 0, 1x reason spare.owner; spares 1" });
-    t = 0;
-    const cold = await waitForReadySpare(async () => ({ spare: null, warmMiss: "reason spare.none; spares 0" }), 20_000, { pollMs: 15_000, now: () => t, sleep: async (ms) => { t += ms; } });
-    expect(cold.wait?.misses).toBe("2x reason spare.none; spares 0");
-    expect(journey.spareMissesText([])).toBeUndefined();
-  });
-
   test("a wait that runs out claims anyway and marks the claim cold after the wait; no wait asks once", async () => {
     let t = 0;
     let calls = 0;

@@ -29,10 +29,6 @@ loopback WebSocket port blocked).
 
 The time from the fault's end to a connected chat with its turn live or done:
 
-The suite reads "connected" from the debug `chat_state` verb's `connection`, which is the label of the page's
-last update: an update the daemon delivered (an agent chunk, history, a turn start, or the socket opening) is the
-link up; "disconnected", "connecting" and "waiting: ..." are the link down (`link_up` in `suite.py`).
-
 | fault | bound |
 |---|---|
 | app update, app killed and opened again | 60 s from the relaunch |

@@ -67,21 +67,6 @@ impl Peer {
     }
 }
 
-/// Parse the phone API contract (`phone-api.json`, ~580 KB) on its own thread.
-/// The daemon policy checks every request's fields against it, so the first
-/// request after a start would otherwise parse it inline: a phone's first
-/// keystroke waited 69 ms (debug, idle) to 169 ms (a loaded CI runner) on it.
-/// hostd calls this at start; a request that arrives first waits only for the
-/// parse already under way.
-pub fn warm_contract() -> Option<std::thread::JoinHandle<()>> {
-    std::thread::Builder::new()
-        .name("contract-warm".into())
-        .spawn(|| {
-            cmux_mobile_api::contract();
-        })
-        .ok()
-}
-
 /// Serve one incoming channel to completion. With pairing on, only `auth`
 /// is served until the link's phone proved keys the Mac approved; a channel
 /// opened after `auth` waits for it.
@@ -1459,8 +1444,7 @@ impl<'a> AcpmuxRelay<'a> {
         text: &str,
     ) -> Upstream {
         let Some((text, dependencies)) = canonicalize_requests(self.target, text, known).await else {
-            tracing::warn!("acpmux request refused: its session could not be resolved");
-            return Upstream::Unresolved(unresolved_reply(text));
+            return Upstream::Unresolved(serde_json::json!({"jsonrpc":"2.0","id":null,"error":{"code":-32602,"message":"Session exposure could not be resolved"}}).to_string());
         };
         let state = self.state();
         if !state.available || dependencies.iter().any(|session| state.blocked.contains(session)) {
@@ -1780,26 +1764,6 @@ async fn current_mode(
         *side = None;
     }
     mode
-}
-
-/// The error a phone gets for a message whose session could not be resolved (a slow or
-/// failed `_acpmux/info`, a mismatched name): one error per request in it, each carrying that
-/// request's own id, so the phone's waiter for it ends at once. An `id: null` error matched no
-/// waiter: a photo's `_acpmux/file_put_begin` sat at "Uploading 0%" and a chat's history load
-/// spun until the phone's own 30 s timeout, then again on every retry.
-fn unresolved_reply(text: &str) -> String {
-    fn error(id: Value) -> Value {
-        serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":"Session exposure could not be resolved"}})
-    }
-    let ids = |value: &Value| value.get("method").is_some().then(|| value.get("id").cloned()).flatten();
-    match serde_json::from_str::<Value>(text) {
-        Ok(Value::Array(items)) => {
-            let errors = items.iter().filter_map(ids).map(error).collect::<Vec<_>>();
-            if errors.is_empty() { error(Value::Null).to_string() } else { Value::Array(errors).to_string() }
-        }
-        Ok(request) => error(ids(&request).unwrap_or(Value::Null)).to_string(),
-        Err(_) => error(Value::Null).to_string(),
-    }
 }
 
 /// Resolve aliases over a fresh trusted side socket. A fresh request id and
@@ -3890,35 +3854,6 @@ mod tests {
 #[cfg(test)]
 mod session_exposure_queue_tests {
     use super::*;
-
-    #[test]
-    fn an_unresolved_request_gets_its_own_id_back() {
-        let reply: Value = serde_json::from_str(&unresolved_reply(
-            r#"{"jsonrpc":"2.0","id":"put-1","method":"_acpmux/file_put_begin","params":{"sessionId":"s"}}"#,
-        ))
-        .unwrap();
-        assert_eq!(reply["id"], "put-1");
-        assert_eq!(reply["error"]["code"], -32602);
-    }
-
-    #[test]
-    fn an_unresolved_batch_gets_one_error_per_request() {
-        let reply: Value = serde_json::from_str(&unresolved_reply(
-            r#"[{"jsonrpc":"2.0","id":7,"method":"session/load","params":{"sessionId":"s"}},
-               {"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s"}},
-               {"jsonrpc":"2.0","id":"r","result":{}}]"#,
-        ))
-        .unwrap();
-        let ids: Vec<Value> = reply.as_array().unwrap().iter().map(|e| e["id"].clone()).collect();
-        assert_eq!(ids, vec![serde_json::json!(7)]);
-    }
-
-    #[test]
-    fn an_unreadable_message_still_gets_an_error() {
-        let reply: Value = serde_json::from_str(&unresolved_reply("not json")).unwrap();
-        assert!(reply["id"].is_null());
-        assert_eq!(reply["error"]["code"], -32602);
-    }
 
     const CHAT: &str = "00000000-0000-7000-8000-000000000001";
 

@@ -811,12 +811,7 @@ class ResultsServiceDown(unittest.TestCase):
 
     def test_the_handoff_job_waits_on_the_fallback_and_checks_nothing_out(self):
         j = handoff_job()
-        self.assertEqual(j["needs"], ["compile-status", "release-compile-fast", "release-compile", "release-compile-fleet"])
-        # The PR fleet step's verdict stands in for the Mac result when that step gave one.
-        mac = next(step["env"]["MAC"] for step in j["steps"] if "MAC" in step.get("env", {}))
-        self.assertIn("needs.release-compile-fleet.outputs.verdict == 'pass' && 'success'", mac)
-        self.assertIn("needs.release-compile-fleet.outputs.verdict == 'fail' && 'failure'", mac)
-        self.assertTrue(mac.endswith("|| needs.release-compile.result }}"))
+        self.assertEqual(j["needs"], ["compile-status", "release-compile-fast", "release-compile"])
         self.assertIn("needs.compile-status.outputs.handoff != ''", j["if"])
         self.assertIn("always()", j["if"])
         self.assertEqual(j["permissions"], {})

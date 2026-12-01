@@ -714,18 +714,8 @@ impl Hub {
         if limit == 0 || !newest {
             let mut found = 0usize;
             let needle = filter.line_needle();
-            // A line of a kind the filter never wants passes unparsed, as a page read back does
-            // (`skip` below): a kinds page read forward from the start parsed the chat's every
-            // line, and the app asks for one on each open (about 30% of the daemon's busy CPU
-            // on Leo's Mac, 2026-11-29). A line at or past `before` is parsed, so the read stops.
             let may_match = |line: &[u8]| {
-                let wanted = crate::store::line_head(line).is_none_or(|(seq, dir, kind)| {
-                    seq >= before || !filter.surely_skips(dir, kind)
-                });
-                wanted
-                    && needle
-                        .as_deref()
-                        .is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
+                needle.as_deref().is_none_or(|needle| memchr::memmem::find(line, needle).is_some())
             };
             self.store.scan_matching(id, after, &may_match, &mut |rec| {
                 if rec.seq >= before {
@@ -1100,7 +1090,3 @@ mod paging_tests;
 #[cfg(test)]
 #[path = "paging_transcript_kind_tests.rs"]
 mod transcript_kind_tests;
-
-#[cfg(test)]
-#[path = "paging_forward_skip_tests.rs"]
-mod forward_skip_tests;

@@ -71,7 +71,7 @@ pub(super) fn isolate(
     cmd.env("GROK_HOME", home.path());
     if session.is_some() {
         // A durable host can outlive this process. The session folder owns its cleanup.
-        let _ = home.keep();
+        home.keep();
         Ok(None)
     } else {
         Ok(Some(home))

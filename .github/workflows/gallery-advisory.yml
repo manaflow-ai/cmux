@@ -61,16 +61,6 @@ on:
       - ".github/workflows/gallery-advisory.yml"
       # No render reads Markdown (as on pull requests below).
       - "!**/*.md"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/playwright-apt-cache/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/ci/ci_pool_tokens.py"
-      - "scripts/ci/ensure-system-chrome.sh"
-      - "scripts/ci/gh_budget_wait.sh"
-      - "scripts/ci/pin-browser-test-font.sh"
-      - "scripts/ci/pr_status.py"
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/ci/visual_baseline.py"
   pull_request:
     branches: [feat-cmux-next]
     types: [opened, synchronize, reopened, edited, ready_for_review]
@@ -244,9 +234,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
+          sparse-checkout: /.node-version*
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket
@@ -539,7 +527,6 @@ jobs:
           # cargo loads every package of the cmux-tui workspace, and cmux-tui links workers/cmux-vm/cli by path
           # (tests/test_ci_sparse_cargo_path_deps.py).
           sparse-checkout: |
-            /.gitmodules
             /scripts/ci/
             /cmux-tui/
             /workers/cmux-vm/cli/

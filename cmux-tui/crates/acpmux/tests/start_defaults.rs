@@ -299,9 +299,7 @@ async fn a_refused_start_model_is_skipped_and_a_saved_effort_the_model_lacks_giv
     assert_eq!(
         harnesses["harnesses"]["codex"]["start"],
         json!({"model": "gpt-5.5", "modelSource": "saved", "effort": "medium", "effortSource": "catalog",
-               "effortUnfit": {"effort": "max", "model": "gpt-5.5"},
-               // #63966: a saved chat pick is not New Tab's; New Tab starts on the catalog model.
-               "newTab": {"model": "gpt-6.2-sol", "modelSource": "catalog"}})
+               "effortUnfit": {"effort": "max", "model": "gpt-5.5"}})
     );
     assert_eq!(harnesses["harnesses"]["claude"]["start"].get("effortUnfit"), None);
     let events = app

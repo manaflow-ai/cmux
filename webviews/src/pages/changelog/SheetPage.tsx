@@ -49,8 +49,7 @@ import {
   type ReleaseView,
 } from "./model";
 import { withoutWorkCodes } from "./readableChange";
-import { dayGap } from "./JournalPage";
-import { dayKey, dayRef, journalKeys, loadNear, sameDay, useDayWindow } from "./journalDays";
+import { dayGap, dayKey, dayRef, journalKeys, loadNear, sameDay, useDayWindow } from "./JournalPage";
 import { Maintenance, Media } from "./ReleaseParts";
 import { publicPullNumber, pullURL } from "./ChangePullRequest";
 import type { ChangelogFocus, ChangelogSnapshot, ChangelogStore } from "./store";

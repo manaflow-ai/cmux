@@ -206,18 +206,9 @@ class WorkflowTests(unittest.TestCase):
                 # One scripts-only checkout at the workflow commit (test_nightly_cmux_tui_resolve.py
                 # exempts exactly that shape from the build-commit pin).
                 tooling = [s for s in steps if (s.get("with") or {}).get("path") == ".publish-tooling"]
-                # Mirror-first: at most one host-mirror step, then the one actions/checkout, gated on
-                # the mirror step not serving it. Either way the files come from the workflow commit.
-                checkouts = [s for s in tooling if "actions/checkout@" in str(s.get("uses", ""))]
-                mirrors = [s for s in tooling if s.get("uses") == "./.github/actions/mirror-checkout"]
-                self.assertEqual((len(checkouts), len(tooling)), (1, 1 + len(mirrors)), name)
-                self.assertLessEqual(len(mirrors), 1, name)
-                for step in tooling:
-                    self.assertEqual(step["with"]["ref"], "${{ github.sha }}", name)
-                self.assertFalse(checkouts[0]["with"]["persist-credentials"], name)
-                if mirrors:
-                    self.assertLess(tooling.index(mirrors[0]), tooling.index(checkouts[0]), name)
-                    self.assertEqual(checkouts[0].get("if"), f"steps.{mirrors[0]['id']}.outputs.served != 'true'", name)
+                self.assertEqual(len(tooling), 1, name)
+                self.assertEqual(tooling[0]["with"]["ref"], "${{ github.sha }}", name)
+                self.assertFalse(tooling[0]["with"]["persist-credentials"], name)
             else:  # the job's own checkout is the workflow commit
                 checkout = next(s for s in steps if "actions/checkout" in str(s.get("uses", "")))
                 self.assertIn(checkout.get("with", {}).get("ref", "${{ github.sha }}"), ("${{ github.sha }}",), name)

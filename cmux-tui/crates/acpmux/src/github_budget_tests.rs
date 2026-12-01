@@ -11,7 +11,7 @@ fn one_caller_never_holds_every_slot_and_others_still_run() {
     let held: Vec<_> = (0..CALLER_RUNNING).map(|_| b.take("loop", 0).unwrap()).collect();
     let e = b.take("loop", 0).err().unwrap();
     assert_eq!(reason(&e), ("github.budget".into(), "running".into()));
-    const { assert!(CALLER_RUNNING < crate::github_broker::OWNER_SLOTS) };
+    assert!(CALLER_RUNNING < crate::github_broker::OWNER_SLOTS);
     let _other = b.take("pusher", 0).unwrap();
     drop(held);
     b.take("loop", 1).unwrap();

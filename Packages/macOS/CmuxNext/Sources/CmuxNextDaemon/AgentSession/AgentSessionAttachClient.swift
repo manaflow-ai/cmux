@@ -246,9 +246,8 @@ public actor AgentSessionAttachClient {
     /// `surface`: the tab's surface id in the daemon's store.
     /// `reconnect`: asked when a connection fails (``Reconnect``); nil, never tried again.
     /// `requestTimeout`: how long a call may go with no byte moving on its connection (``TransportProgress``),
-    /// not how long it may take: a prompt with a large image keeps going while it uploads. Default 30 s so
-    /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
-    public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
+    /// not how long it may take: a prompt with a large image keeps going while it uploads.
+    public init(surface: UInt64, requestTimeout: Duration = .seconds(10), mode: Mode = .attach,
                 reconnect: Reconnect? = nil, personName: String? = nil, endpoint: @escaping EndpointProvider) {
         self.surface = surface
         self.personName = personName
@@ -960,12 +959,8 @@ public actor AgentSessionAttachClient {
     }
 
     public static func isClaudeSignedIn(endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
-        await isAgentSignedIn("claude", endpoint: endpoint, ownerLink: ownerLink)
-    }
-
-    public static func isAgentSignedIn(_ agent: String, endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
         let client = AgentSessionAttachClient(surface: 0, endpoint: endpoint)
-        let data = try? await client.settingsClaudeLogin("status", ["agent": agent], ownerLink: ownerLink)
+        let data = try? await client.settingsClaudeLogin("status", ["agent": "claude"], ownerLink: ownerLink)
         await client.close()
         guard let data, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
         return reply["signedIn"]?.boolValue == true

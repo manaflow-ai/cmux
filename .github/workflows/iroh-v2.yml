@@ -6,15 +6,11 @@ on:
     paths:
       - workers/iroh-v2/**
       - .github/workflows/iroh-v2.yml
-      # Scripts and actions its steps run (as on push).
-      - scripts/ci/toolchain-r2.sh
   push:
     branches: [main]
     paths:
       - workers/iroh-v2/**
       - .github/workflows/iroh-v2.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/toolchain-r2.sh
   workflow_dispatch:
     inputs:
       deploy_development:

@@ -114,7 +114,7 @@ class WaitHandoff(unittest.TestCase):
         text = WORKFLOW.read_text()
         for name in w.names("${{ github.run_id }}").values():
             self.assertIn(f"name: {name}\n", text)
-        self.assertEqual(text.count("        if: failure() || cancelled()\n        uses: actions/upload-artifact@"), 2)
+        self.assertEqual(text.count("        if: failure()\n        uses: actions/upload-artifact@"), 2)
 
     def test_the_script_reads_no_rest_endpoint(self):
         src = (ROOT / "scripts" / "ci" / "ios_internal_wait_handoff.py").read_text()

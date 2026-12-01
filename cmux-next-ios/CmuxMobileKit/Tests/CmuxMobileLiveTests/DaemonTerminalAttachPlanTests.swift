@@ -15,7 +15,7 @@ import Testing
 @MainActor @Suite struct DaemonTerminalAttachPlanTests {
     private func session(_ daemon: FakeTerminalDaemon, channels: ChannelLog? = nil) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        return DaemonTerminalSession.patient(surface: 7) {
+        return DaemonTerminalSession(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels?.append(channel)
             return DaemonClient(channel: channel)

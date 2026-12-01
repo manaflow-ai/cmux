@@ -46,8 +46,6 @@ FALLBACK = {
         "fetches the controller's client first; the installed one is the fallback when the fetched one cannot start",
     (".github/workflows/first-run-setup-check.yml", "Submit the walk to a display worker"):
         "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#64451)",
-    (".github/workflows/cmux-next-cef-shim-compile.yml", "Compile the shim on a fleet Mac"):
-        "a client that cannot --detach (or none) is replaced by the controller's, sha256-checked (#68742)",
 }
 
 

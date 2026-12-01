@@ -16,7 +16,7 @@
   display: block;
   width: 8px;
   aspect-ratio: 1;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-attention, var(--warning, currentColor));
 }
 

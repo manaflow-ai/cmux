@@ -36,10 +36,7 @@ meaningful"):
   rapid-close-3      three of them closed as fast
   open-while-close   a close, then a new tab while the close still animates
   browser-split      splitBrowserRight from the terminal (ask-08552f8ea0, #56574): blank frames in the new pane's half of the
-                     content (the right 40%) fail, and so does a tab drawn in the measured pane's own strip on its
-                     way to the new pane (main_strip_changed_frames, oddity ghost-tab; Leo, 2026-11-30: "it shouldn't
-                     play the top new tab thing appearing there then appearing where it should be"); the layout's own
-                     motion, the first page time and the shift are reported
+                     content (the right 40%) fail; the layout's own motion, the first page time and the shift are reported
 Loads (--loads; parse_load, LOAD_PRESETS): idle and cpu and agents as before, and the instant-at-any-load modes:
   L0 idle; L1 the focused chat streams 60 chunks/s and a 2,000 lines/s tool output; L2 10 other chats streaming at
   30 chunks/s (3 as tabs of a pane split beside the measured one, the rest in background workspaces); L3 the focused
@@ -776,14 +773,14 @@ class Harness:
             return None
         for window in chrome.get("windows") or []:
             for pane in window.get("panes") or []:
-                if self.pane_id and pane.get("pane") != self.pane_id:
+                if self.pane_id and pane.get("id") not in (None, self.pane_id):
                     continue
                 border = pane.get("border")
-                try:
-                    x0, y0, x1, y1 = matrix.cold.pixel_rect(border, self.rec.scale)
-                    return (x0, y0, min(self.rec.w, x1), min(self.rec.h, y1))
-                except ValueError:
-                    continue
+                if isinstance(border, dict) and border.get("width"):
+                    s = self.rec.scale
+                    x0, y0 = int(border["x"] * s), int(border["y"] * s)
+                    return (x0, y0, min(self.rec.w, int((border["x"] + border["width"]) * s)),
+                            min(self.rec.h, int((border["y"] + border["height"]) * s)))
         return None
 
     # -- loads -------------------------------------------------------------------------------------------------
@@ -974,8 +971,8 @@ class Harness:
             handle.write(png)
         return os.path.relpath(path, self.args.out)
 
-    def keep_sheet(self, switch, frames, mark, label, reference=None, force=False):
-        if not force and not judge.budget_fails(switch, label):
+    def keep_sheet(self, switch, frames, mark, label, reference=None):
+        if not judge.budget_fails(switch, label):
             return
         png, tiles = judge.contact_sheet(frames, mark, self.rec.w, self.rec.h, reference=reference)
         if png:
@@ -1219,25 +1216,11 @@ class Harness:
                 reference = self.at(frames, flips[item["ref_flip"]]) if item.get("ref_flip") in flips else None
             else:
                 reference = self.refs.get(item.get("neighbor"))
-            if item.get("cold_evidence"):
-                try:
-                    reference = matrix.cold.recorded_reference(frames, flips, item, self.rec.w, self.args.tolerance)
-                    switch = judge.judge_switch(window, mark, self.rec.w, item["source_content"],
-                                                self.rec.frame_ms, reference=reference, tolerance=self.args.tolerance)
-                    switch["cold_evidence"] = matrix.cold.analyze(window, mark, self.rec.w, item, self.args.tolerance, reference)
-                except ValueError as error:
-                    switch = {"error": f"cold capture unmeasurable: {error}"}
-                switch["cold_setup"] = item["cold_setup"]
-                switch["cold_tab"] = item["cold_tab"]
-            elif item.get("region") == "right":
+            if item.get("region") == "right":
                 x0, y0, x1, y1 = self.content
                 switch = judge.judge_switch(window, mark, self.rec.w, (x0 + int((x1 - x0) * 0.6), y0, x1, y1), self.rec.frame_ms,
                                             reference=reference, strip=None, px_per_point=self.rec.scale, tolerance=self.args.tolerance)
                 switch["gate"] = "blank-only"
-                # The measured pane's own strip, as wide as before the split: the new tab must not show there first.
-                if self.strip:
-                    switch.update(judge.ghost_strip(window, mark, self.rec.w, self.strip, self.args.tolerance,
-                                                    min_px=max(4, int(4 * self.rec.scale))))
             else:
                 switch = self.judge(window, mark, reference=reference, strip=strip)
             if kind == "close":
@@ -1247,7 +1230,7 @@ class Harness:
                                          self.args.tolerance, tab_points=40, axis="y")
                 switch.update({"sidebar_" + k: v for k, v in side.items()})
             self.add_settle(switch, frames, window, leave, mark, end, reference, label)
-            self.keep_sheet(switch, window, mark, label, reference, force=bool(item.get("cold_evidence")))
+            self.keep_sheet(switch, window, mark, label, reference)
             judged.append((item, switch))
         return judged
 
@@ -1305,7 +1288,7 @@ class Harness:
             blocks = []  # (that block's pending, frames, flips)
             # The matrix records a block per round: CuaDriver ends a session with no tool call for a while, and one
             # block of five rounds at Leo's scale (about 20 minutes) lost every row on a CI mini (2026-11-18).
-            per_round = any(s in scenarios for s in matrix.AVAILABLE_SCENARIOS)
+            per_round = any(s in scenarios for s in matrix.MATRIX_SCENARIOS)
             setup = []
             try:
                 setup = self.enter_load(spec, agents, cpu)
@@ -1335,7 +1318,7 @@ class Harness:
                         pending += self.workspace_round(load, r)
                     if any(s in scenarios for s in ("rapid-open-5", "rapid-close-3", "open-while-close")):
                         pending += self.rapid_round(load, r)
-                    if any(s in scenarios for s in matrix.AVAILABLE_SCENARIOS if s not in ("new-workspace", "launch-restore")):
+                    if any(s in scenarios for s in matrix.MATRIX_SCENARIOS if s not in ("new-workspace", "launch-restore")):
                         pending += matrix.matrix_round(self, load, r, scenarios, agents)
                     say(f"  round {r} driven")
                     if per_round:
@@ -1436,7 +1419,6 @@ def main(argv=None):
                         help="seconds recorded after each action: the settled time's cap is this less 300 ms")
     parser.add_argument("--load-settle", type=float, default=5.0)
     parser.add_argument("--out", default=os.path.join(os.getcwd(), ".build/tab-switch"))
-    parser.add_argument("--retain-captures", action="store_true", help="keep every raw MP4, decoded frame stream and marker receipt")
     parser.add_argument("--no-gate", action="store_true", help="exit 0 when the report is written, budgets or not")
     parser.add_argument("--scale", default="none",
                         help="the settle matrix's scale (tab_switch_matrix.py): leo (10,789 sessions, 206 workspaces), "
@@ -1450,7 +1432,7 @@ def main(argv=None):
     # Decoded h264 frames of one picture differ in the low bits: 16 gray levels, not 32, so noise is not a change.
     judge.QUANT = bytes(v >> 4 for v in range(256))
     loads = [x for x in args.loads.split(",") if x]
-    known = judge.ALL_SCENARIOS + tuple(s for s in matrix.AVAILABLE_SCENARIOS if s not in judge.ALL_SCENARIOS)
+    known = judge.ALL_SCENARIOS + tuple(s for s in matrix.MATRIX_SCENARIOS if s not in judge.ALL_SCENARIOS)
     scenarios = (list(judge.ALL_SCENARIOS) if args.scenarios == "all" else list(matrix.MATRIX_SCENARIOS)
                  if args.scenarios == "matrix" else [x for x in args.scenarios.split(",") if x])
     bad = [x for x in scenarios if x not in known]
@@ -1516,9 +1498,7 @@ def main(argv=None):
             if agents is None and (spec.get("bg_chats") or spec.get("chat100k") or spec.get("live")):
                 load_notes[load] = "agents setup: no agent harness" + (f" ({setup['chat']})" if setup.get("chat") else "")
         extra["setup_errors"] = {**setup, **load_notes}
-        retain = args.retain_captures or any(s in matrix.cold.SCENARIOS for s in scenarios)
-        capture_root = os.path.join(args.out if retain else root, "capture")
-        recorder = capture.Capture(args.tools, app.process.pid, args.width, capture_root, retain=retain)
+        recorder = capture.Capture(args.tools, app.process.pid, args.width, os.path.join(root, "capture"))
         hz = recorder.hz
         extra["capture"] = {"window": recorder.window, "display": recorder.display, "display_hz": recorder.hz,
                             "permissions": recorder.permissions, "recorder": "CuaDriver"}
@@ -1559,7 +1539,6 @@ def main(argv=None):
             watch.close()
         if recorder is not None:
             recorder.close()
-            extra.setdefault("capture", {})["retained"] = recorder.retained
         if app is not None:
             app.end()
         dialog.__exit__(None, None, None)
@@ -1600,9 +1579,9 @@ def main(argv=None):
     for line in lines:
         print("TSW-TABLE", json.dumps(line), flush=True)
     print(settle.table_markdown(lines), flush=True)
-    if any(s in matrix.AVAILABLE_SCENARIOS for s in scenarios):
+    if any(s in matrix.MATRIX_SCENARIOS for s in scenarios):
         # The settle matrix: trigger to truly settled over the window, the page side and the sidebar (SETTLE lines).
-        settled = matrix.table([r for r in rows if r["name"] in matrix.AVAILABLE_SCENARIOS])
+        settled = matrix.table([r for r in rows if r["name"] in matrix.MATRIX_SCENARIOS])
         out["matrix"] = settled
         with open(os.path.join(args.out, "report.json"), "w") as handle:
             json.dump(out, handle, indent=1)

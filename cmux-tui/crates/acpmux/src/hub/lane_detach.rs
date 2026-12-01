@@ -23,7 +23,6 @@ impl Hub {
         let had = self.lane_links(|links| links.remove(lane).is_some());
         if had {
             self.lane_report_unlinked(lane);
-            self.lane_links_save();
         }
         had
     }

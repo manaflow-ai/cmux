@@ -13,26 +13,21 @@ import type { AccountSignInTransport } from "../../pages/shared/signIn/useAccoun
 /// with its sign-in page only (Leo 2026-11-10: "if somebody has a ChatGPT subscription or a Cursor
 /// subscription"); OpenCode (Zen and Go) with the key from opencode.ai/auth only (Leo: "or an
 /// OpenCode subscription and they're using one of OpenCode's models").
-export type LoginAgent = "claude" | "codex" | "gemini" | "antigravity" | "grok" | "cursor" | "opencode";
+export type LoginAgent = "claude" | "codex" | "gemini" | "grok" | "cursor" | "opencode";
 
 /// The agents ``cloudAgentLogin`` offers a sign-in for.
-export const LOGIN_AGENTS: readonly LoginAgent[] = [
-  "claude",
-  "codex",
-  "gemini",
-  "antigravity",
-  "grok",
-  "cursor",
-  "opencode",
-];
+export const LOGIN_AGENTS: readonly LoginAgent[] = ["claude", "codex", "gemini", "grok", "cursor", "opencode"];
 
 /// `value` as a ``LoginAgent``; else undefined.
 export function loginAgent(value: string | undefined): LoginAgent | undefined {
   return LOGIN_AGENTS.find((agent) => agent === value);
 }
 
-/// Harnesses that sign in with another agent's login on a Cloud machine.
-const SIGNS_IN_AS: Readonly<Record<string, LoginAgent>> = {};
+/// Harnesses that sign in with another agent's login on a Cloud machine. Antigravity (`agy acp`) runs
+/// on Gemini's API key and Cloud's Gemini gateway (Leo 2026-11-25: "we'll want to set up
+/// antigravity/antigravity cli and opencode capable if we didn't already and stuff"), so its card
+/// saves Gemini's key; `agy acp --login` stays the terminal's.
+const SIGNS_IN_AS: Readonly<Record<string, LoginAgent>> = { antigravity: "gemini" };
 
 /// The ``LoginAgent`` whose login a harness id's chat uses (its own or ``SIGNS_IN_AS``), else undefined.
 export function harnessLoginAgent(id: string | undefined): LoginAgent | undefined {
@@ -40,10 +35,10 @@ export function harnessLoginAgent(id: string | undefined): LoginAgent | undefine
   return loginAgent(key) ?? (key !== undefined && Object.hasOwn(SIGNS_IN_AS, key) ? SIGNS_IN_AS[key] : undefined);
 }
 
-/// Whether the agent's own sign-in page runs on the machine (`_acpmux/agent_login/start`): every
-/// agent but OpenCode, which takes a key only.
+/// Whether the agent's own sign-in page runs on the machine (`_acpmux/agent_login/start`): all but
+/// Gemini and OpenCode, which take a key only.
 export function signsInByPage(agent: LoginAgent): boolean {
-  return agent !== "opencode";
+  return agent !== "gemini" && agent !== "opencode";
 }
 
 /// The page that makes `agent`'s API key, linked beside its key field. A fixed page this app names,
@@ -112,7 +107,6 @@ export const SIGN_IN_HOSTS: ReadonlySet<string> = new Set([
   "console.anthropic.com",
   "auth.anthropic.com",
   "auth.openai.com",
-  "accounts.google.com",
   "accounts.x.ai",
   "auth.x.ai",
   "cursor.com",
@@ -143,7 +137,7 @@ export function autoSignIn(raw: unknown): { url: string; port: number } | undefi
   if (!url) return undefined;
   const redirects = new URL(url).searchParams.getAll("redirect_uri");
   if (redirects.length !== 1) return undefined;
-  const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/(?:callback|oauth2callback)$/.exec(redirects[0]!);
+  const match = /^http:\/\/localhost:([1-9][0-9]{0,4})\/callback$/.exec(redirects[0]!);
   const port = match ? Number(match[1]) : NaN;
   return port >= 1 && port <= 65535 ? { url, port } : undefined;
 }

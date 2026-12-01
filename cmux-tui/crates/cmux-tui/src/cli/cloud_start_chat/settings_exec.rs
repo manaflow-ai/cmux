@@ -10,8 +10,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{
-    Deadline, GUEST_PRELUDE, Machine, Outcome, Request, Runner, at, command_too_long, exec, failed,
-    link_wait, name_refused, name_script, out_of_time, sections, send_over_link, shell_quote,
+    Deadline, GUEST_PRELUDE, Machine, Outcome, Request, Runner, at, command_too_long, exec, failed, link_wait,
+    name_refused, name_script, out_of_time, send_over_link, sections, shell_quote,
 };
 
 /// How many times [`exec_settings`] runs its exec when the exec itself fails (not when the script refuses).

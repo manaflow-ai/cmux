@@ -68,8 +68,7 @@ class ArchiveCheckoutFromMirrorTest(unittest.TestCase):
         self.git(self.origin, "commit", "-qm", message)
         return self.git(self.origin, "rev-parse", "HEAD")
 
-    def run_step(self, sha: str | None = None, archive_paths: str = "/*\n",
-                 repo_url: str = "https://127.0.0.1:9/manaflow-ai/cmux") -> tuple[subprocess.CompletedProcess, dict[str, str]]:
+    def run_step(self, sha: str | None = None) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
         script = self.temp / "runner-temp/mirror-checkout.sh"
         script.write_text(step(MIRROR_STEP)["run"])
         output = self.temp / "runner-temp/output"
@@ -78,8 +77,8 @@ class ArchiveCheckoutFromMirrorTest(unittest.TestCase):
         env.update({
             "SHA": sha or self.sha, "GITHUB_WORKSPACE": str(self.temp / "workspace"),
             "RUNNER_TEMP": str(self.temp / "runner-temp"), "GITHUB_OUTPUT": str(output),
-            "GLAEDA_GIT_MIRROR_DIR": str(self.fleet_git), "ARCHIVE_PATHS": archive_paths,
-            "REPO_URL": repo_url, "GH_TOKEN": "t0ken",
+            "GLAEDA_GIT_MIRROR_DIR": str(self.fleet_git), "ARCHIVE_PATHS": "/*\n",
+            "REPO_URL": "https://127.0.0.1:9/manaflow-ai/cmux",
         })
         result = subprocess.run(["bash", str(script)], cwd=self.temp, env=env, capture_output=True, text=True, timeout=120)
         outputs: dict[str, str] = {}
@@ -124,68 +123,6 @@ class ArchiveCheckoutFromMirrorTest(unittest.TestCase):
         self.assertIn("--depth=1 --filter=blob:none", github["run"])
         self.assertIn("http.lowSpeedLimit=1", github["run"])
         self.assertIn("http.lowSpeedTime=60", github["run"])
-
-
-class MirrorLacksTheCommitTest(ArchiveCheckoutFromMirrorTest):
-    """Run 46341555105 (2026-11-30): the commit was pushed 25 s before dispatch, the mirror lacked it, and the
-    GitHub checkout spent 126 s lazily fetching every blob. Now GitHub sends the commit, trees and new blobs only."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        self.git(self.origin, "config", "uploadpack.allowFilter", "true")
-        self.git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
-        self.kept = {f"app/kept{i}.swift": f"kept {i}\n" for i in range(20)}
-        self.commit({**self.kept, "app/verify/skipped.txt": "skipped\n", "other/out.txt": "out\n"}, "kept files")
-        self.git(self.mirror, "fetch", "-q", str(self.origin), "+refs/heads/*:refs/heads/*")
-        self.new = self.commit({"app/new.swift": "brand new\n", "app/kept3.swift": "changed\n",
-                                "other/out.txt": "out two\n"}, "just pushed")
-
-    def run_new(self) -> tuple[subprocess.CompletedProcess, dict[str, str]]:
-        self.paths = "/app/\n!/app/verify/**\n/README\n"
-        return self.run_step(self.new, archive_paths=self.paths, repo_url=f"file://{self.origin}")
-
-    def github_blobs(self, directory: Path) -> set[str]:
-        blobs: set[str] = set()
-        for promisor in (directory / ".git/objects/pack").glob("*.promisor"):
-            listing = self.git(directory, "verify-pack", "-v", str(promisor.with_suffix(".idx")))
-            blobs |= {line.split()[0] for line in listing.splitlines() if " blob " in line}
-        return blobs
-
-    def test_new_commit_takes_only_its_new_blobs_from_github(self) -> None:
-        result, outputs = self.run_new()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("The mirror lacks", result.stdout)
-        directory = Path(outputs["directory"])
-        self.assertEqual(self.git(directory, "rev-parse", "HEAD"), self.new)
-        self.assertEqual((directory / "app/new.swift").read_text(), "brand new\n")
-        self.assertEqual((directory / "app/kept3.swift").read_text(), "changed\n")
-        self.assertEqual((directory / "app/kept7.swift").read_text(), "kept 7\n")
-        self.assertEqual((directory / "README").read_text(), "two\n")
-        self.assertFalse((directory / "app/verify/skipped.txt").exists())
-        self.assertFalse((directory / "other").exists())
-        expected = {self.git(self.origin, "rev-parse", f"{self.new}:{p}") for p in ("app/new.swift", "app/kept3.swift")}
-        self.assertEqual(self.github_blobs(directory), expected)
-        self.assertFalse((directory / ".git/objects/info/alternates").exists())
-        self.assertEqual(self.git(directory, "remote", "get-url", "origin"), f"file://{self.origin}")
-        # The job owns every checked-out blob: none resolve through the mirror once it is gone.
-        moved = self.temp / "moved"
-        self.mirror.rename(moved)
-        env = {**self.env, "GIT_NO_LAZY_FETCH": "1"}
-        status = subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=directory, env=env, capture_output=True, text=True)
-        self.assertEqual(status.returncode, 0, status.stderr)
-
-    def test_unreachable_github_falls_back(self) -> None:
-        result, outputs = self.run_step(self.new, archive_paths="/*\n", repo_url="file:///nonexistent/cmux")
-        self.assertNotEqual(result.returncode, 0)
-        self.assertNotIn("directory", outputs)
-        stray = list((self.temp / "runner-temp").glob("ios-archive.*/.git/objects/info/alternates"))
-        self.assertEqual(stray, [])
-
-    def test_kept_step_uses_the_github_bounds(self) -> None:
-        run = step(MIRROR_STEP)["run"]
-        self.assertIn("http.lowSpeedLimit=1", run)
-        self.assertIn("http.https://github.com/.extraheader=$auth", run)
-        self.assertEqual(step(MIRROR_STEP)["env"]["GH_TOKEN"], "${{ github.token }}")
 
 
 class ArchiveKeepsSwiftPackagesTest(unittest.TestCase):

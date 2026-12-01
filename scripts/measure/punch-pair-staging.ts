@@ -53,11 +53,11 @@ export function why(body: unknown, secrets: string[]): string {
 
 /** A cmux access token for a throwaway install of the signed-in user (revoked in cleanup via `owned.install`). */
 async function installAccess(api: Api, origin: string, tag: string, owned: Owned): Promise<string> {
-  const user = String((await api.op("user.ensure", {}, `${tag}-user`))?.id ?? "");
+  const user = String((await api.op("user.ensure", {}))?.id ?? "");
   if (!user) throw new Error("user.ensure: no id");
   const keys = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign", "verify"])) as CryptoKeyPair;
   const jwk = (await crypto.subtle.exportKey("jwk", keys.publicKey)) as JsonWebKey;
-  const reg = await api.op("install.register", { public_jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, kind: "cli", name: `punch pair ${tag}`, device_name: "punch-pair runner", platform: "macos" }, `${tag}-install`);
+  const reg = await api.op("install.register", { public_jwk: { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, kind: "cli", name: `punch pair ${tag}`, device_name: "punch-pair runner", platform: "darwin" }, `${tag}-install`);
   owned.install = String(reg?.id ?? "");
   if (!owned.install) throw new Error("install.register: no id");
   const ch = await http("POST", `${origin}/v1/auth/challenge`, { user, install: owned.install }, {}, 30_000);
@@ -83,7 +83,7 @@ async function main(): Promise<number> {
   if (cleanup) {
     const owned = JSON.parse(readFileSync(path.join(cleanup, "owned.json"), "utf8"));
     if (owned.machine) await api.deleteMachine(owned.machine, `pp-cleanup-${owned.machine}`).catch((e: unknown) => console.log(`cleanup: ${e}`));
-    if (owned.install) await api.op("install.revoke", { install: owned.install }, `pp-revoke-${owned.install}`).catch((e: unknown) => console.log(`cleanup: ${e}`));
+    if (owned.install) await api.op("install.revoke", { install: owned.install }).catch((e: unknown) => console.log(`cleanup: ${e}`));
     return 0;
   }
   const acpmux = arg("--acpmux") ?? "acpmux";
@@ -146,7 +146,7 @@ async function main(): Promise<number> {
     return 0;
   } finally {
     if (owned.machine) await api.deleteMachine(owned.machine, `${tag}-delete`).catch((e: unknown) => console.log(`delete: ${e}`));
-    if (owned.install) await api.op("install.revoke", { install: owned.install }, `pp-revoke-${owned.install}`).catch((e: unknown) => console.log(`install revoke: ${e}`));
+    if (owned.install) await api.op("install.revoke", { install: owned.install }).catch((e: unknown) => console.log(`install revoke: ${e}`));
   }
 }
 

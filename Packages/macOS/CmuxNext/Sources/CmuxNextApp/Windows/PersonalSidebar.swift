@@ -68,13 +68,14 @@ enum PersonalSidebar {
     /// writes one in every create): newest first, where the row will put them (sidebar-ordering-DESIGN.md).
     static func mixedSections(_ workspaces: [WorkspaceModel], groups: [WorkspaceGroupModel], session: String,
                               personal: PersonalStore, keepsEmptyGroups: Bool, newRows: NewRows = { _, _ in (.last, true) }) -> [SidebarSection] {
-        let rowCount = personal.workspacesInOrder.count // sorted once per change of the list, not on every pass
+        let all = personal.workspacesInOrder // sorted once per change of the list, not on every pass
         let rows = rows(of: session, personal)
         let ordered = personal.ordered(workspaces, session: session)
         let known = Set(groups.map(\.id))
         let byKey = Dictionary(ordered.map { (rowKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         // One pass each (O(n + groups)), not a scan of every workspace per group or of every group per row.
         let membersByGroup = Dictionary(grouping: ordered.filter { rows[rowKey($0)]?.group != nil }) { rows[rowKey($0)]?.group }
+        let groupsAt = Dictionary(grouping: groups.filter { $0.topIndex != nil }) { $0.topIndex }
         var sections: [SidebarSection] = []
         var loose: [WorkspaceModel] = []
         func emit(_ group: WorkspaceGroupModel) {
@@ -85,15 +86,16 @@ enum PersonalSidebar {
             loose = []
             sections.append(SidebarSection(group: group, workspaces: members))
         }
-        // This session's rows only, groups placed among them: not every machine's rows once per machine.
-        personal.walkRows(session: session, anchors: groups.map(\.topIndex), group: { index in groups.dropFirst(index).first.map(emit) }) { row in
-            if let workspace = byKey[row.workspaceKey.rawValue], rows[rowKey(workspace)]?.group.map({ !known.contains($0) }) ?? true {
+        for (index, row) in all.enumerated() {
+            for group in groupsAt[index] ?? [] { emit(group) }
+            if row.sessionID == session, let workspace = byKey[row.workspaceKey.rawValue],
+               rows[rowKey(workspace)]?.group.map({ !known.contains($0) }) ?? true {
                 loose.append(workspace)
             }
         }
         let fresh = ordered.filter { rows[rowKey($0)] == nil }, (place, newestFirst) = newRows(ordered, fresh)
         if place == .last { loose += fresh }
-        for group in groups where group.topIndex.map({ $0 >= rowCount }) ?? true { emit(group) }
+        for group in groups where group.topIndex.map({ $0 >= all.count }) ?? true { emit(group) }
         if !loose.isEmpty || sections.isEmpty { sections.append(SidebarSection(group: nil, workspaces: loose)) }
         if place != .last, !fresh.isEmpty {
             if sections.count == 1, sections[0].group == nil, sections[0].workspaces.isEmpty { sections = [] }

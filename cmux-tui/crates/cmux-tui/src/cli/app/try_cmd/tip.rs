@@ -270,28 +270,8 @@ pub(super) trait Host {
     fn answers(&self, socket: &str) -> bool;
     /// Whether the slot's app is running.
     fn running(&self, name: &str) -> bool;
-    /// Wipes what a holder left in the running app (its workspaces, so their tabs, chats and terminals) and keeps
-    /// the process; the Home workspace stays, as a close never takes it.
-    fn reset(&self, name: &str) -> Result<(), String>;
     /// The newest signed publication: `(committed_at, commit, published_at)`.
     fn newest(&self) -> Result<(u64, String, u64), String>;
-}
-
-/// Every workspace id (`ws_...`) in a `workspace list` reply.
-pub(super) fn workspace_ids(value: &Value, ids: &mut Vec<String>) {
-    match value {
-        Value::Array(items) => items.iter().for_each(|item| workspace_ids(item, ids)),
-        Value::Object(map) => {
-            if let Some(Value::String(id)) = map.get("id")
-                && id.starts_with("ws_")
-                && !ids.contains(id)
-            {
-                ids.push(id.clone());
-            }
-            map.values().for_each(|item| workspace_ids(item, ids));
-        }
-        _ => {}
-    }
 }
 
 /// The real host: side-instance.sh from a cmux checkout, the NIGHTLY as the golden copy.
@@ -352,19 +332,6 @@ impl Host for SideHost {
 
     fn running(&self, name: &str) -> bool {
         self.pid(name).is_some()
-    }
-
-    fn reset(&self, name: &str) -> Result<(), String> {
-        let list = self.side(&["cli", name, "--", "--json", "workspace", "list"])?;
-        let list: Value =
-            serde_json::from_str(&list).map_err(|error| format!("workspace list: {error}"))?;
-        let mut ids = Vec::new();
-        workspace_ids(&list, &mut ids);
-        for id in ids {
-            // The Home workspace refuses a close; every other one goes.
-            let _ = self.side(&["cli", name, "--", "workspace", "close", &id]);
-        }
-        Ok(())
     }
 
     fn newest(&self) -> Result<(u64, String, u64), String> {
@@ -523,7 +490,7 @@ pub(super) fn lease(
     }
 }
 
-/// Gives a slot back: dirty until the keeper resets it in place.
+/// Gives a slot back: dirty until the keeper resets it.
 pub(super) fn drop_slot(store: &Store, named: Option<&str>) -> Result<Value, String> {
     let _lock = store.lock()?;
     let mut pool = store.read()?;
@@ -574,18 +541,10 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let name = slot_name(index);
         let newest = store.read()?.newest;
         let result = match was {
-            // A dropped copy that still runs is reset in place: its workspaces closed, then the newest
-            // publication swapped in, the process kept. Only when that fails is it remade and relaunched.
-            State::Dirty if host.running(&name) => {
-                match host.reset(&name).and_then(|()| host.swap(&name)) {
-                    Ok(true) => Ok((None, false, "reset")),
-                    _ => host.launch(&name).map(|socket| (Some(socket), true, "launch")),
-                }
-            }
-            State::Missing | State::Dirty => {
-                host.launch(&name).map(|socket| (Some(socket), true, "launch"))
-            }
-            State::Idle | State::Leased => host.swap(&name).map(|kept| (None, !kept, "swap")),
+            // A dirty slot is remade from the golden copy: its state wiped, then relaunched.
+            // TODO(tip-pool slice 2): wipe in place and keep the process (no relaunch on drop).
+            State::Missing | State::Dirty => host.launch(&name).map(|socket| (Some(socket), true)),
+            State::Idle | State::Leased => host.swap(&name).map(|kept| (None, !kept)),
         };
         let commit = host.commit(&name);
         let _lock = store.lock()?;
@@ -593,7 +552,7 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
         let Some(slot) = pool.slots.get_mut(index) else { continue };
         // A slot leased while we worked on it (an idle one being swapped) keeps its lease.
         let record = match result {
-            Ok((socket, relaunched, kind)) => {
+            Ok((socket, relaunched)) => {
                 if let Some(socket) = socket {
                     slot.socket = Some(socket);
                 }
@@ -608,11 +567,11 @@ pub(super) fn keep_once(store: &Store, host: &dyn Host, size: usize) -> Result<V
                 slot.commit = commit.clone();
                 // A fresh launch from the golden copy carries whatever the golden copy is; only a swap is known
                 // to carry the publication, so a launched slot is swapped on the next pass when behind.
-                if kind != "launch" {
+                if matches!(was, State::Idle) {
                     slot.publication = newest.as_ref().map(|(at, _, _)| *at);
                 }
                 json!({
-                    "at": now(), "copy": name, "kind": kind,
+                    "at": now(), "copy": name, "kind": if matches!(was, State::Idle) { "swap" } else { "launch" },
                     "from": format!("{was:?}").to_lowercase(), "relaunched": relaunched, "commit": commit,
                     "publication": newest.as_ref().map(|(at, _, _)| at),
                     "published_at": newest.as_ref().map(|(_, _, published)| published),

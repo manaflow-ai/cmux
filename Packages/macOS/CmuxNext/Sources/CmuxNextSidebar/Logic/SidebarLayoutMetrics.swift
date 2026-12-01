@@ -157,8 +157,6 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     var ages = AgeTextCache()
     /// Each row's base content, kept by the model across passes (``RowContentCache``); a fresh one when none is handed in.
     var rowContents = RowContentCache()
-    /// The replies of the `sidebar_list_rules` folds, kept by the model across passes (``RustReplyCache``).
-    var listRules = RustReplyCache<ListRule, ListReply>()
     /// The workspace list is hidden (`sidebar.showProjects` off): no rows.
     public var hidesWorkspaces = false
     /// `sidebar.groupBy`. Group by Folder: the only machine's loose rows sit under a header per

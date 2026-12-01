@@ -76,9 +76,7 @@ def run(tries: int, quiet: bool, what: str, attempt, sleep: float = 5) -> int:
                 time.sleep(i * sleep)
     kind = type(last).__name__
     if no_route == tries:
-        _error(f"{what}: runner {os.environ.get('RUNNER_NAME') or '?'} has no route to the controller ({tries} tries, {kind}): "
-               "this runner is not on the tailnet, cmuxterm-hq docs/handbook/fleet-waiter-job-holds-its-mini.md"
-               "#the-cmux-linux-pool-is-off-the-tailnet-2026-11-28", quiet)
+        _error(f"{what}: no route to the controller ({tries} tries, {kind}): this runner is not on the tailnet", quiet)
         return NO_ROUTE
     _error(f"{what} failed after {tries} tries: {kind}: {str(last)[:200]}", quiet)
     return 1

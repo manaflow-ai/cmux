@@ -12,9 +12,7 @@ const setupNames = {
   claude: "Claude",
   codex: "Codex",
   gemini: "Gemini",
-  antigravity: "Antigravity",
   grok: "Grok",
-  cursor: "Cursor",
   "github-copilot": "GitHub Copilot",
   openrouter: "OpenRouter",
 } as const;

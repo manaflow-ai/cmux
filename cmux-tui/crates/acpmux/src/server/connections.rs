@@ -181,7 +181,7 @@ const PROVIDERS: &[Provider] = &[
     Provider {
         id: "google",
         label: "Google AI API key",
-        families: &["gemini", "antigravity"],
+        families: &["gemini"],
         anthropic: None,
         openai: Some("https://generativelanguage.googleapis.com/v1beta/openai"),
         bearer: false,
@@ -343,11 +343,10 @@ struct Facts {
 /// machine's agent). CLI logins and added local accounts serve local chats only.
 pub(super) fn serves_cloud(kind: &str, provider: &str) -> bool {
     match kind {
-        "chatgpt-plan" | "claude-token" | "grok-plan" | "copilot-plan" | "kimi-plan" => true,
-        "api-key" => matches!(
-            provider,
-            "anthropic" | "openai" | "openrouter" | "google" | "vertex-express" | "xai"
-        ),
+        "chatgpt-plan" | "claude-token" => true,
+        "api-key" => {
+            matches!(provider, "anthropic" | "openai" | "google" | "vertex-express" | "xai")
+        }
         _ => false,
     }
 }
@@ -386,7 +385,6 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
     // Only these API keys served Cloud before per-key consent was added.
     let legacy_cloud_default =
         facts.kind != "api-key" || matches!(facts.provider.as_str(), "anthropic" | "openai");
-    let is_google = facts.provider == "google";
     Connection {
         id: route.id.clone(),
         credential_instance: route.file.credential_instance.clone(),
@@ -409,13 +407,7 @@ fn connection(route: &Route, facts: Facts, b: &Bindings) -> Connection {
         endpoint: None,
         expires_at: route.file.claude_token_expires_at,
         endpoint_credentials: native.is_some().then_some(true),
-        cloud_families: native.map(|provider| {
-            if is_google {
-                vec!["gemini".into(), "antigravity".into()]
-            } else {
-                vec![provider.name().into()]
-            }
-        }),
+        cloud_families: native.map(|provider| vec![provider.name().into()]),
         launch_harness: native.map(|provider| provider.name()).or_else(|| {
             crate::subscriptions::Provider::for_kind(route.file.kind).map(|provider| {
                 if provider.family() == "github-copilot" { "opencode" } else { provider.family() }
@@ -474,11 +466,6 @@ fn endpoint_connection(
         .env
         .get(kind.secret_key())
         .is_some_and(|value| value.starts_with("${keychain:") && value.ends_with('}'));
-    let fields = endpoint_fields(profile);
-    let can_serve_cloud = has_key
-        && fields
-            .as_ref()
-            .is_some_and(|f| byo_endpoint::check_cloud_base_url(&f.base_url).is_ok());
     Some(Connection {
         id: id.to_owned(),
         credential_instance,
@@ -493,12 +480,12 @@ fn endpoint_connection(
         sign_in_reason: None,
         enabled: true,
         default_for: vec![],
-        serves_cloud: can_serve_cloud,
-        can_serve_cloud,
+        serves_cloud: false,
+        can_serve_cloud: false,
         can_check_access: false,
         can_replace_key: None,
         endpoint: revision.and_then(|revision| {
-            let mut fields = fields?;
+            let mut fields = endpoint_fields(profile)?;
             if !byo_endpoint::check_models(&fields.models)
                 .is_ok_and(|models| models == fields.models)
             {
@@ -509,9 +496,9 @@ fn endpoint_connection(
             Some(fields)
         }),
         expires_at: None,
-        endpoint_credentials: can_serve_cloud.then_some(true),
+        endpoint_credentials: None,
         cloud_families: None,
-        launch_harness: can_serve_cloud.then(|| kind.harness()),
+        launch_harness: None,
     })
 }
 
@@ -922,25 +909,6 @@ fn claude_token_refusal(verdict: &key_check::Verdict) -> Result<(), RpcError> {
     })))
 }
 
-fn endpoint_profile_credential(
-    id: &str,
-    sources: &ProfileSources,
-) -> Option<(Kind, String, crate::agent_credentials::LaunchEndpoint, Option<String>)> {
-    let loaded = config::profiles::load(sources);
-    let key = id.strip_prefix("endpoint:").unwrap_or(id);
-    let (profile, meta) = loaded.profiles.get(key)?;
-    if meta.cloud_enabled == Some(false) {
-        return None;
-    }
-    let kind = Kind::of_env(&profile.env)?;
-    let raw_secret = profile.env.get(kind.secret_key())?;
-    let reference = raw_secret.strip_prefix("${")?.strip_suffix('}')?.to_owned();
-    let fields = endpoint_fields(profile)?;
-    let launch =
-        crate::agent_credentials::LaunchEndpoint::checked(kind, &fields.base_url, &fields.models)?;
-    Some((kind, reference, launch, meta.credential_instance.clone()))
-}
-
 /// What a Cloud machine's agent needs from a secret-reference connection: its family, kind,
 /// the variable it is delivered in and the reference. A ChatGPT plan is not one (its token is
 /// the daemon's own, `chatgpt::Service::token_lasting`).
@@ -961,23 +929,6 @@ fn credential_plan(
         .ok_or_else(|| RpcError::not_found(format!("no connection {id:?}")))?;
     if !found.serves_cloud {
         return Err(not_cloud(id));
-    }
-    if found.kind == "endpoint" {
-        if !found.enabled {
-            return Err(RpcError::invalid_params(format!("{id} is turned off"))
-                .with_data(json!({"reason": "connections.disabled", "id": id})));
-        }
-        let Some((kind, reference, launch, instance)) = endpoint_profile_credential(id, sources)
-        else {
-            return Err(not_cloud(id));
-        };
-        return Ok((
-            launch.harness().to_owned(),
-            "endpoint",
-            kind.secret_key(),
-            Some(reference),
-            instance,
-        ));
     }
     let route = route.ok_or_else(|| RpcError::not_found(format!("no connection {id:?}")))?;
     if found.credential_instance != route.file.credential_instance {
@@ -1014,34 +965,6 @@ fn credential_plan(
         }
         ("api-key", "anthropic") => "ANTHROPIC_API_KEY",
         ("api-key", "openai") => "OPENAI_API_KEY",
-        ("api-key", "openrouter") => "OPENROUTER_API_KEY",
-        ("grok-plan", _) => {
-            return Ok((
-                family,
-                "grok-plan",
-                "CMUX_GROK_PLAN_ACCESS_TOKEN",
-                None,
-                route.file.credential_instance,
-            ));
-        }
-        ("copilot-plan", _) => {
-            return Ok((
-                family,
-                "copilot-plan",
-                "CMUX_COPILOT_GITHUB_TOKEN",
-                None,
-                route.file.credential_instance,
-            ));
-        }
-        ("kimi-plan", _) => {
-            return Ok((
-                family,
-                "kimi-plan",
-                byo_endpoint::OPENAI_KEY_ENV,
-                None,
-                route.file.credential_instance,
-            ));
-        }
         _ => return Err(not_cloud(id)),
     };
     let secret = route.file.secret.ok_or_else(|| {
@@ -1706,38 +1629,11 @@ pub(super) async fn handle(
         }
         method::MUX_CONNECTIONS_CREDENTIAL => {
             let id = need("id")?;
-            let requested_model = text("model").map(str::to_owned);
-            let endpoint_sources = sources.clone();
-            let endpoint_id = id.clone();
-            let endpoint_check =
-                blocking(move || endpoint_profile_credential(&endpoint_id, &endpoint_sources))
-                    .await?;
-            if let Some((kind, reference, launch, instance)) = endpoint_check {
-                let id_for_key = id.clone();
-                let value = blocking(move || resolve(&id_for_key, &reference)).await??;
-                let model = requested_model
-                    .filter(|m| launch.models.iter().any(|allowed| allowed == m))
-                    .or_else(|| launch.models.first().cloned())
-                    .ok_or_else(|| not_cloud(&id))?;
-                let var = kind.secret_key();
-                let wire = json!({"env": {var: value}, "endpoint": launch});
-                AgentCredential::parse(&wire)?;
-                return Ok(json!({
-                    "family": id,
-                    "kind": "endpoint",
-                    "env": wire["env"],
-                    "harness": launch.harness(),
-                    "model": model,
-                    "endpoint": wire["endpoint"],
-                    "expires_at": null,
-                    "credential_instance": instance,
-                }));
-            }
             let (d, h, i) = (dir.clone(), home.clone(), id.clone());
             let (family, kind, var, reference, instance) =
                 blocking(move || credential_plan(d.as_deref(), &h, &i, &sources)).await??;
-            let (value, expires_at, endpoint_meta) = match (kind, reference) {
-                ("chatgpt-plan", None) => {
+            let (value, expires_at) = match reference {
+                None => {
                     let (token, expires_at) = hub
                         .chatgpt
                         .token_lasting(&home, &id, chatgpt::CREDENTIAL_MARGIN_SECS)
@@ -1757,79 +1653,18 @@ pub(super) async fn handle(
                             "the connection changed during credential delivery",
                         ));
                     }
-                    (token, Some(expires_at), None)
-                }
-                ("grok-plan", None) => {
-                    let (token, expires_at) = hub
-                        .subscriptions
-                        .token(
-                            crate::subscriptions::Provider::Grok,
-                            &home,
-                            &id,
-                            chatgpt::CREDENTIAL_MARGIN_SECS,
-                        )
-                        .await
-                        .map_err(subscription_failure)?;
-                    (token, Some(expires_at), None)
-                }
-                ("copilot-plan", None) => {
-                    let (token, expires_at) = hub
-                        .subscriptions
-                        .token(
-                            crate::subscriptions::Provider::Copilot,
-                            &home,
-                            &id,
-                            chatgpt::CREDENTIAL_MARGIN_SECS,
-                        )
-                        .await
-                        .map_err(subscription_failure)?;
-                    (token, Some(expires_at), None)
-                }
-                ("kimi-plan", None) => {
-                    let (token, expires_at, region) = hub
-                        .subscriptions
-                        .grant(
-                            crate::subscriptions::Provider::Kimi,
-                            &home,
-                            &id,
-                            chatgpt::CREDENTIAL_MARGIN_SECS,
-                        )
-                        .await
-                        .map_err(subscription_failure)?;
-                    let base_url =
-                        region.unwrap_or(crate::subscriptions::KimiRegion::Global).base_url();
-                    let launch = crate::agent_credentials::LaunchEndpoint::checked(
-                        Kind::OpenAi,
-                        base_url,
-                        &[crate::subscriptions::KIMI_MODEL.to_owned()],
-                    )
-                    .ok_or_else(|| not_cloud(&id))?;
-                    (token, Some(expires_at), Some(launch))
+                    (token, Some(expires_at))
                 }
                 // The keychain may ask: off the runtime's threads.
-                (_, Some(reference)) => {
-                    (blocking(move || resolve_delivered(kind, &id, &reference)).await??, None, None)
+                Some(reference) => {
+                    (blocking(move || resolve_delivered(kind, &id, &reference)).await??, None)
                 }
-                _ => return Err(not_cloud(&id)),
             };
-            let mut wire = json!({"env": {var: value}});
-            if let Some(ref launch) = endpoint_meta {
-                wire["endpoint"] = json!(launch);
-            }
+            let wire = json!({"env": {var: value}});
             AgentCredential::parse(&wire)?;
-            let mut reply = json!({
-                "family": family,
-                "kind": if endpoint_meta.is_some() { "endpoint" } else { kind },
-                "env": wire["env"],
-                "expires_at": expires_at,
-                "credential_instance": instance,
-            });
-            if let Some(launch) = endpoint_meta {
-                reply["harness"] = json!(launch.harness());
-                reply["model"] = json!(crate::subscriptions::KIMI_MODEL);
-                reply["endpoint"] = wire["endpoint"].clone();
-            }
-            Ok(reply)
+            Ok(
+                json!({"family": family, "kind": kind, "env": wire["env"], "expires_at": expires_at, "credential_instance": instance}),
+            )
         }
         method::MUX_CONNECTIONS_CHATGPT_IMPORT => {
             let secret_file = need("secret_file")?;

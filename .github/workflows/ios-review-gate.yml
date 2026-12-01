@@ -64,11 +64,6 @@ on:
       - "!**/*.md"
       - "!cmux-next-ios/verify/**"
       - "cmux-next-ios/AppStoreReview/**"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/cache-restore/action.yml"
-      - ".github/actions/cache-save/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/select-ci-xcode.sh"
   # Every app pull request walks the reviewer path (one macOS job per device,
   # side by side, about 30 minutes), so a change that breaks it is red before
   # it merges.
@@ -109,11 +104,6 @@ on:
       - "!**/*.md"
       - "!cmux-next-ios/verify/**"
       - "cmux-next-ios/AppStoreReview/**"
-      # Scripts and actions its steps run (as on push).
-      - ".github/actions/cache-restore/action.yml"
-      - ".github/actions/cache-save/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
-      - "scripts/select-ci-xcode.sh"
   workflow_dispatch:
     inputs:
       ref:

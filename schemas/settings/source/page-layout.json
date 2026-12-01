@@ -432,16 +432,6 @@
           "lead": ["models"]
         },
         {
-          "id": "cloud",
-          "title": {"key": "settings.category.cloud", "text": "Cloud"},
-          "symbol": "cloud",
-          "note": "Manage Cloud models, environments and workspaces.",
-          "groups": [
-            {"group": "settings.group.cloudWorkspaces"}
-          ],
-          "lead": ["cloudModels", "cloudEnvironments", "environmentVault", "cloudCompute"]
-        },
-        {
           "id": "automations",
           "title": {"key": "settings.category.automations", "text": "Automations"},
           "symbol": "bolt",
@@ -585,6 +575,16 @@
           "lead": ["extensions"]
         },
         {
+          "id": "cloud",
+          "title": {"key": "settings.category.cloud", "text": "Cloud"},
+          "symbol": "cloud",
+          "note": "Manage Cloud models, environments and workspaces.",
+          "groups": [
+            {"group": "settings.group.cloudWorkspaces"}
+          ],
+          "lead": ["cloudModels", "cloudEnvironments", "environmentVault", "cloudCompute"]
+        },
+        {
           "id": "keys",
           "title": {"key": "settings.category.keys", "text": "Keys"},
           "symbol": "key",
@@ -659,7 +659,7 @@
             ]},
             {"group": "settings.group.experiments", "note": "Taste prototypes, each behind its own switch, all off by default. New experiments land here; the look and chat cards below claim theirs by key so each card stays under max_rows_per_card."},
             {"title": {"key": "settings.pageGroup.experimentsLook", "text": "Experiments: Look"}, "keys": [
-              "experiments.appFontChrome", "experiments.glassToolbarGroups", "experiments.paletteV2", "experiments.palettePreview", "experiments.hoverLook", "experiments.seeThroughDock", "experiments.agentBadges", "experiments.agentBadgesBeam", "experiments.terminalAgentMark", "experiments.menuStyleV2", "experiments.menuRowStates", "experiments.toastsV2", "experiments.quietToasts", "experiments.themedPrompts", "experiments.toastGlass", "experiments.attachmentTypeIcons"
+              "experiments.appFontChrome", "experiments.glassToolbarGroups", "experiments.paletteV2", "experiments.palettePreview", "experiments.hoverLook", "experiments.seeThroughDock", "experiments.agentBadges", "experiments.agentBadgesBeam", "experiments.terminalAgentMark", "experiments.menuStyleV2", "experiments.menuRowStates", "experiments.toastsV2", "experiments.themedPrompts", "experiments.toastGlass", "experiments.attachmentTypeIcons"
             ]},
             {"title": {"key": "settings.pageGroup.experimentsChat", "text": "Experiments: Chat"}, "keys": [
               "experiments.composerButtonsVisible", "experiments.startedTaskTitleChip", "experiments.composerV2", "experiments.composerCustomizer", "experiments.writtenHTMLOpenBeside", "experiments.transcriptWorkLog", "experiments.composerHatGroups", "experiments.chatWidgets", "experiments.expandedEditsEstimate", "experiments.chatInstantUnderLoad", "experiments.eventsAsToolCalls", "experiments.threadMinimapRestReveal", "experiments.foldSummaryCounts", "experiments.compactionThresholdInsight"

@@ -229,7 +229,6 @@ fn hardcoded_choice_orders_match_the_schema() {
         ("notifications.attention.mark", strs(&["badge", "glow"])),
         ("appearance.statusIndicator.style", strs(&["arc", "native", "dot", "braille", "none"])),
         ("appearance.statusIndicator.animation", strs(&["animated", "static"])),
-        ("appearance.statusIndicator.pulse", strs(&["smooth", "stepped"])),
         ("layout.splitSizing", strs(&["even", "halve"])),
         ("layout.dockColumnEdge", strs(&["nearest", "left", "right", "top", "bottom"])),
         ("layout.dockColumnMode", strs(&["docked", "overlay"])),

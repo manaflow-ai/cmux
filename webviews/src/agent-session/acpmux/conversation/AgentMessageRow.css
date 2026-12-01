@@ -42,10 +42,12 @@
   flex: none;
 }
 /* A delivery word the call gives in lower case ("queued") reads as the status column's word does
-   ("Queued"): SentMessageLine.tsx upper-cases it (tagWord.ts), not `::first-letter`, which splits
-   the word's text in two and paints a selection sliver over its first letter. */
+   ("Queued"). */
 .cv-row-status {
   display: inline-block;
+}
+.cv-row-status::first-letter {
+  text-transform: uppercase;
 }
 .cv-agentmsg.is-failed .cv-agentmsg__icon {
   color: var(--agent-status-failure);

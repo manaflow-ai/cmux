@@ -70,9 +70,6 @@ SCRIPTS: dict[str, tuple[int, str]] = {
         "never a pass; the other three are its docstrings and the NOT RUN note (#64112)"),
     "scripts/ci/nightly-steps/ensure-gh.sh": (8, "safe: apt-get, reached only on Linux when gh is missing"),
     "scripts/ci/nightly-steps/prepare-verify-binary-architectures.sh": (1, "safe: apt-get only when RUNNER_OS is Linux"),
-    "scripts/ci/cmux_next_pair_e2e.py": (
-        4, "safe: one `sudo -n pfctl` call (pf(), the rest name it in text) for the flaps rig; when it fails the rig "
-        "is NOT RUN, never a prompt, a hang or a pass (#64112)"),
 }
 
 

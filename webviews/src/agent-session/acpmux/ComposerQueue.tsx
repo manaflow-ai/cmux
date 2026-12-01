@@ -54,7 +54,7 @@ import { framesNoteVideo } from "./composer/videoPrompt";
 import type { AcpmuxSnapshot, QueueEdit } from "./model";
 import { resumePausedQueue } from "./queuePause";
 import type { ComposerAttachment } from "./attachments";
-import { usePaneLanguage, type Translate } from "./i18n";
+import type { Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
 
@@ -71,7 +71,6 @@ import { rovingTabStopProps } from "../../ui/listRowKeyboard";
 import { watchPress } from "../../ui/pressRelease";
 import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
-import { intl } from "../../ui/intl";
 import { noteUnpopOrigin } from "./conversation/unpopMorph";
 /** A queue longer than this folds; folded, it shows `FOLD_SHOWS` prompts. */
 const FOLD_AT = 3;
@@ -211,7 +210,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   paused,
   pauseReason,
   pauseSaid = false,
-  heldUntil,
   t,
   onRemove,
   onCancelEdit,
@@ -235,9 +233,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   pauseReason?: string;
   /// The composer status dot says the pause with reason and Resume (ComposerStatusDot.tsx `dotSaysQueuePaused`; RFD 0128): the paused note stays out, prompts stay listed.
   pauseSaid?: boolean;
-  /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
-  /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
-  heldUntil?: number;
   t: Translate;
   /// Withdraws a waiting prompt; false when it already started.
   onRemove?(id: string): Promise<boolean>;
@@ -388,7 +383,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     paused,
     pauseReason,
     pauseSaid,
-    heldUntil,
     wakeNoteShown,
     skills,
     t,
@@ -692,9 +686,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   // "don't show these kinds of things"). A Stop's hold waits for Resume (`cancel.rs`): `paused`, so
   // the note and Resume stay (#36821, F1). acpmux's own prompts (surge digest, subagent resume) are
   // never rows: they list in Session Info's Background tasks (session-info/agentSide.ts; Leo, 2026-11-24).
-  const lang = usePaneLanguage();
   const note = paused && !pauseSaid;
-  const holdsUntil = heldUntil !== undefined && heldUntil > Date.now() && shown.length > 0;
   if (shown.length === 0 && !(note && queue.length > 0)) return null;
   // Prompts sent now come first; queued prompts count after them.
   const steering = shown.filter((entry) => entry.next).length;
@@ -1169,11 +1161,6 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         }}
         aria-label={`${t("composer.queue")} (${shown.length})`}
       >
-        {holdsUntil && !note && (
-          <li className="acpmux-queue-paused acpmux-queue-held" data-held-for="rate-limit">
-            <span>{t("composer.queueHeldUntil", { time: heldClock(heldUntil, lang) })}</span>
-          </li>
-        )}
         {note && (
           <li className="acpmux-queue-paused">
             <span
@@ -1309,8 +1296,3 @@ function QueuedEdit({
     />
   );
 }
-
-/// The reset's clock time in the person's own time zone and language ("3:40 PM"): the note says
-/// when the held messages go in, not a countdown that drifts.
-const heldClock = (at: number, lang: string) =>
-  intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(at));

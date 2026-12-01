@@ -197,7 +197,7 @@ fn handle(
             let read_token = new_id().ok_or(Refusal::Limit)?;
             let reply = json!({ "request_id": request_id, "read_token": read_token });
             kept.insert(
-                request_id,
+                request_id.clone(),
                 Request {
                     kind,
                     path,

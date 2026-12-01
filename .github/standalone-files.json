@@ -68,7 +68,6 @@
         "scripts/measure/agent-loop.py",
         "scripts/cmux-next/live-apply.py",
         "scripts/cmux-next/live_apply.py",
-        "scripts/cmux-next/live-apply-rules.json",
         "scripts/ci/fresh_home_launch_smoke.py",
         "scripts/ci/frame-pacing/console-session.sh",
         "scripts/ci/lib/signing-runtime-guard.sh",

@@ -64,13 +64,6 @@ on:
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cloudflare-relay.yml
-      # Scripts and actions its steps run (as on push).
-      - .github/actions/cache-restore/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/check-edge-hashes.sh
-      - scripts/ci/fetch_branch_history.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/warnings_policy.py
   push:
     branches:
       - main
@@ -87,13 +80,6 @@ on:
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cloudflare-relay.yml
       - scripts/cmux-next/cloud-journey*
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/cache-restore/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/check-edge-hashes.sh
-      - scripts/ci/fetch_branch_history.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/warnings_policy.py
   workflow_dispatch:
     inputs:
       action:
@@ -386,9 +372,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
+          sparse-checkout: /.node-version*
           sparse-checkout-cone-mode: false
 
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
@@ -814,9 +798,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
+          sparse-checkout: /.node-version*
           sparse-checkout-cone-mode: false
 
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
@@ -1028,9 +1010,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
+          sparse-checkout: /.node-version*
           sparse-checkout-cone-mode: false
 
       - name: Restore pinned Node from the CI cache bucket

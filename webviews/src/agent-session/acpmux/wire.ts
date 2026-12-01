@@ -87,12 +87,8 @@ const AGENT_LOGIN_SECRETS: Record<string, readonly string[]> = {
   "_acpmux/device_challenge": ["credential"],
   "_acpmux/agent_login/finish": ["code"],
   "_acpmux/agent_login/api_key": ["key"],
-  // Claude's pasted code on an account sign-in (the picker's Add account, cmux#68911).
-  "_acpmux/account/sign_in.finish": ["code"],
 };
 const AGENT_LOGIN_START = "_acpmux/agent_login/start";
-/// An account sign-in's start answers its device code too (`userCode`).
-const ACCOUNT_SIGN_IN_START = "_acpmux/account/sign_in";
 
 /// A copy of `text` that holds its own characters. An engine's slice of a long string can point into the
 /// string it came from (a V8 sliced string), so a log entry of a message's first MAX_PAYLOAD_CHARS kept the whole
@@ -199,7 +195,7 @@ export class AcpWireLog {
         ...this.body(
           request?.method === "_acpmux/device_enroll"
             ? withoutFields(text, "result", ["credential"])
-            : request?.method === AGENT_LOGIN_START || request?.method === ACCOUNT_SIGN_IN_START
+            : request?.method === AGENT_LOGIN_START
               ? withoutFields(text, "result", ["userCode"])
               : text,
         ),

@@ -133,12 +133,6 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Gemini | Agent::Grok => p.argv.first().is_some_and(|program| {
             Path::new(program).file_name().and_then(|f| f.to_str()) == Some(agent.name())
         }),
-        Agent::Antigravity => p.argv.first().is_some_and(|program| {
-            matches!(
-                Path::new(program).file_name().and_then(|f| f.to_str()),
-                Some("agy" | "agy_acp_server.par")
-            )
-        }),
         // `cursor-agent acp` (or the `agent` link to it): the same program signs in.
         Agent::Cursor => p.kind == HarnessKind::Acp && cursor_launch(&p.argv),
         // `opencode acp`: its env (XDG_DATA_HOME) says where its `auth.json` is.
@@ -166,7 +160,6 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Codex => env.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned(),
         Agent::Claude
         | Agent::Gemini
-        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -177,7 +170,6 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
         Agent::Codex => crate::cli::harness_login::codex_globals(args).to_vec(),
         Agent::Claude
         | Agent::Gemini
-        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -304,8 +296,8 @@ async fn recovery_session(
     })?;
     let (profile, route) = hub.login_profile(&session, "claude").await?;
     hub.check_claude_recovery(&session, route.as_deref()).await?;
-    if cli_for(&*hub.config.read().await, Agent::Claude, Some(profile))
-        .is_none_or(|cli| cli.store(Agent::Claude) != store)
+    if !cli_for(&*hub.config.read().await, Agent::Claude, Some(profile))
+        .is_some_and(|cli| cli.store(Agent::Claude) == store)
     {
         return Err(RpcError::invalid_params("this chat uses a different Claude account store"));
     }
@@ -413,37 +405,25 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
     match m {
         method::MUX_AGENT_LOGIN_STATUS => {
             let agent = agent_of(params)?;
-            if !matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity)
-                || params.get("sessionId").is_some()
-            {
+            if agent != Agent::Claude || params.get("sessionId").is_some() {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected Claude, Gemini, or Antigravity machine login",
+                    "expected Claude's machine login",
                 )));
             }
             let (cli, _) = cli(hub, agent, params).await?;
-            match agent {
-                Agent::Claude => login::claude_status(&machine(hub), &cli).await.map_err(error),
-                Agent::Gemini | Agent::Antigravity => {
-                    login::google_oauth_status(&machine(hub), &cli, agent).map_err(error)
-                }
-                _ => Err(error(LoginError::new(
-                    reason::UNSUPPORTED,
-                    "expected Claude, Gemini, or Antigravity machine login",
-                ))),
-            }
+            login::claude_status(&machine(hub), &cli).await.map_err(error)
         }
         // This machine's own login of one provider off, read back (`machine_sign_out.rs`):
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
         method::MUX_AGENT_LOGIN_LOGOUT => {
             let agent = agent_of(params)?;
-            if (!login::machine_sign_out::PROVIDERS.contains(&agent)
-                && agent != Agent::Antigravity)
+            if !login::machine_sign_out::PROVIDERS.contains(&agent)
                 || params.get("sessionId").is_some()
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected this machine's Claude, Codex, Gemini, or Antigravity login",
+                    "expected this machine's Claude, Codex or Gemini login",
                 )));
             }
             // A missing CLI does not stop a sign-out: its files are where it would keep them.
@@ -451,11 +431,6 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 Ok((cli, _)) => cli,
                 Err(_) => Cli { program: agent.program().to_owned(), ..Cli::default() },
             };
-            if agent == Agent::Antigravity {
-                login::google_oauth_logout(&machine(hub), &cli, agent).map_err(error)?;
-                hub.login_changed(agent.name(), &cli.store(agent), None).await?;
-                return Ok(json!({"signedIn": false}));
-            }
             let done = login::machine_sign_out::sign_out(&cli, agent).await.map_err(error)?;
             let store = cli.store(agent);
             // Each chat on this login reads its sign-in again: its card says signed out.

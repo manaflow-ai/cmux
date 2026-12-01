@@ -19,8 +19,6 @@ on:
       - scripts/cmux-next/check-chromium-currency.py
       - scripts/cmux-next/tests/chromium-currency.test.sh
       - .github/workflows/cmux-next-chromium-currency.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/cmux-next/test-shim-switches-cpp.sh
   workflow_dispatch:
 
 permissions:

@@ -16,13 +16,11 @@
 //! unless `ACPMUX_HOST_CGROUP_KILL=1`.
 
 /// The opt-in switch.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const ENV: &str = "ACPMUX_HOST_CGROUP_KILL";
 
 /// The cgroup directory under `/sys/fs/cgroup` of the scope named for `pid`,
 /// read from `cgroup` (the text of `/proc/self/cgroup`). Returns None when the
 /// leaf is any other unit: the daemon's own, or another host's scope.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn own_scope_dir(cgroup: &str, pid: u32) -> Option<String> {
     let path = super::scope::unified(cgroup)?;
     let leaf = path.rsplit('/').next()?;
@@ -32,7 +30,6 @@ pub(crate) fn own_scope_dir(cgroup: &str, pid: u32) -> Option<String> {
 }
 
 /// Whether the switch is on in `value`, the variable's value.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn switched_on(value: Option<&str>) -> bool {
     value == Some("1")
 }

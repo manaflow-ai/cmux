@@ -11,9 +11,7 @@
 //! With the whole-bus mailbox it overflows (the page then resubscribes and
 //! re-reads everything).
 
-use std::time::Duration;
-#[cfg(target_os = "linux")]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 

@@ -17,8 +17,6 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
     var runner: Runner?
     /// Counts every call to GitHub this reader makes (``Calls``); nil counts nothing.
     var calls: Calls?
-    /// Runs `git` in place of the process, for tests (``GitRunner``); nil runs the real git.
-    var gitRunner: GitRunner?
 
     public init(gh: String? = nil, timeout: Duration = .seconds(30), environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.gh = gh
@@ -32,7 +30,7 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
                                   "GH_CONFIG_DIR", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"]
     /// gh runs here, two at a time, never on the cooperative pool: each may wait up to `timeout`,
     /// and restoring many chats offline must not fill the pool (cx-mb1e0).
-    static let queue: OperationQueue = {
+    private static let queue: OperationQueue = {
         let queue = OperationQueue()
         queue.name = "header-pull-request"
         queue.maxConcurrentOperationCount = 2
@@ -299,7 +297,7 @@ public nonisolated struct AgentChatPullRequestReader: Sendable {
         let process = Process()
     }
 
-    static func run(_ gh: String, arguments: [String], in folder: String?, environment: [String: String],
+    private static func run(_ gh: String, arguments: [String], in folder: String?, environment: [String: String],
                             timeout: Duration, anyExit: Bool) -> Data? {
         let held = Held(), process = held.process
         process.executableURL = URL(fileURLWithPath: gh)

@@ -1775,8 +1775,6 @@ def goal_harness_fixed(state, cur, newest, changed=None):
     hot-swap-fast had no value for 4 days."""
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
         return []
-    if last_tip_product_superseded(state):
-        return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     out = []
     for name, rec in (cur.get("parts") or {}).items():
@@ -1791,22 +1789,14 @@ def goal_harness_fixed(state, cur, newest, changed=None):
 
 
 PRODUCT_FIX_MARK = "has a product change to its goal's code"
-HARNESS_FIX_MARK = "stored no goal row with a harness"
-UNREAD_MARK = "never produced a reading;"
-GOAL_GIVE_WAY_MARKS = (PRODUCT_FIX_MARK, HARNESS_FIX_MARK, UNREAD_MARK)
 
 
 def last_tip_product_superseded(state):
-    """The newest finished tip measurement gave its Mac parts up for a goal (goal_product_fixed, goal_harness_fixed or
-    an unread part, GOAL_GIVE_WAY_MARKS) (pure): the tip after it then runs its Mac parts whatever lands after it, or
-    a busy path would hand every tip's Mac over before any goal part ran.
-
-    2026-11-29: tip e21b12629599 gave its 27 Mac parts up at 18:17Z for web-ui-ladder-500 (unread), and the next tip,
-    ea55962b89f8, gave its own up at 22:31Z for chat-anim (a product change at 8c7a42b95081) before any Mac part ran;
-    this guard covered only the product kind, so NOW's hot_swap_mac_unfocused_pane_p95_ms (goal hot-swap-fast) had no
-    reading since 2026-11-28 13:43Z, two Mac passes thrown away in a row."""
+    """The newest finished tip measurement gave its Mac parts up for goal_product_fixed (pure): the tip after it, the
+    one with the fix, then runs its goal parts whatever lands after it, or a busy product path would hand every tip's
+    Mac over before the goal part ran."""
     entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
-    return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
+    return bool(entry) and any(PRODUCT_FIX_MARK in str(v) for v in (entry.get("failed_why") or {}).values())
 
 
 def goal_product_fixed(state, cur, newest, changed=None):
@@ -1950,7 +1940,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     if fixed:
         # No hold: the goal's row is what the measurement is for, and it reads nothing until a tip with the fix runs
         # the part. Once per harness fix: the next tip has it (goal_harness_fixed).
-        why = f"{', '.join(fixed)} {HARNESS_FIX_MARK} {newest[:12]} fixes"
+        why = f"{', '.join(fixed)} stored no goal row with a harness {newest[:12]} fixes"
         for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
             cur["parts"][name] = {"state": "superseded", "reason": why}
             cur["parts_todo"].remove(name)
@@ -1971,7 +1961,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
         return why
     missing = unread_missing(state, cur)
-    if not missing or not newest or last_tip_product_superseded(state):
+    if not missing or not newest:
         return None
     # Only a measurement a day old gives way: parts land most days, so giving way at once restarted every Mac pass
     # before it finished (tip 12aa19c2, 2026-11-22: 4 Mac parts done, 17 superseded for tabs and typing 12 h in,
@@ -2000,7 +1990,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         have = [p for p in have if not side_servable(p)]
     if not have:
         return None
-    why = f"{', '.join(have)} {UNREAD_MARK} {newest[:12]} has it"
+    why = f"{', '.join(have)} never produced a reading; {newest[:12]} has it"
     for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
         cur["parts"][name] = {"state": "superseded", "reason": why}
         cur["parts_todo"].remove(name)
@@ -3878,25 +3868,10 @@ def _history_time(entry):
         return None
 
 
-def row_measured_at(state, name, sha, t):
-    """When row NAME was measured at commit SHA: its part's store time (state['part_rows'], written as the part
-    finished) when that store is of SHA and not later than T, else T, the time the measurement is judged.
-    A measurement is judged when its last part ends, which can be 15 h after a part ran: dated at the judging, a row
-    read fresh while its value was half a day old. 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262 and the
-    tip was judged at 18:17Z, so NOW's competitive.orchestrator kept that pre-fix 10 ms for 48 h from 18:17Z while
-    every newer probe read 5.3-6.2 ms."""
-    stored = (state.get("part_rows") or {}).get(name) if isinstance(state.get("part_rows"), dict) else None
-    if isinstance(stored, dict) and stored.get("sha") == sha:
-        at = _history_time(stored)
-        if at and at <= t:
-            return iso(at)
-    return iso(t)
-
-
 def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
     """Append each accepted row's good p95 (and the commit, sha) to state['row_history'] (kept HISTORY_DAYS, at most
-    HISTORY_MAX values a row), dated when the row was measured (row_measured_at), not when it was judged. A row with
-    no history yet starts from its value in prev_good (a state from before the history existed)."""
+    HISTORY_MAX values a row). A row with no history yet starts from its value in prev_good (a state from before the
+    history existed)."""
     hist = state.setdefault("row_history", {})
     since = t - datetime.timedelta(days=HISTORY_DAYS)
     for name, r in rows.items():
@@ -3906,7 +3881,7 @@ def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
         prev = ((prev_good or {}).get("rows") or {}).get(name) or {}
         if not h and isinstance(prev.get("p95"), (int, float)) and prev_good.get("measured_at"):
             h.append({"at": prev_good["measured_at"], "p95": prev["p95"]})
-        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
+        h.append({"at": iso(t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
         hist[name] = [e for e in h if (_history_time(e) or since) >= since][-HISTORY_MAX:]
 
 
@@ -4232,7 +4207,7 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
         name = r["name"]
         window, aged_ref = baseline_window(state, r, t, regression)
         samples = [e["p95"] for e in window]
-        value = {"sha": cur["sha"], "p95": r["p95"], "at": row_measured_at(state, name, cur["sha"], t), "run_url": run_url}
+        value = {"sha": cur["sha"], "p95": r["p95"], "at": iso(t), "run_url": run_url}
         prior = pending.get(name) if isinstance(pending.get(name), dict) else {}
         streak = [v for v in prior.get("values") or [] if isinstance(v, dict)][-(REF_RUNS - 1):] + [value]
         entry = {"name": name, "p95": r["p95"], "unit": r.get("unit"), "base": r.get("base"),

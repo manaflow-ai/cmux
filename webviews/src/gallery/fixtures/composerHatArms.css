@@ -62,7 +62,7 @@
   height: var(--ds-space-4);
   padding: 0 var(--ds-space-1);
   overflow: visible;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--agent-accent);
   color: var(--agent-accent-text, var(--agent-page-bg));
   font-size: var(--text-caption);

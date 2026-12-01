@@ -1,7 +1,7 @@
 use super::*;
 
 fn vm(fork: bool) -> Parent {
-    Parent { machine: "vm_0123456789abcdefghij".into(), fork, forks: 0 }
+    Parent { machine: "vm_0123456789abcdefghij".into(), fork }
 }
 
 #[test]
@@ -30,7 +30,7 @@ fn on_without_a_way_to_fork_keeps_the_warm_path_and_says_why() {
     assert!(warm(decide(true, None, "s1")).contains("not run on a Cloud machine"));
     assert!(warm(decide(true, Some(&vm(false)), "s1")).contains("cannot be forked"));
     assert!(warm(decide(true, Some(&vm(true)), "  ")).contains("no key"));
-    let bad = Parent { machine: "../v1/teams".into(), fork: true, forks: 0 };
+    let bad = Parent { machine: "../v1/teams".into(), fork: true };
     assert!(warm(decide(true, Some(&bad), "s1")).contains("not a machine id"));
 }
 
@@ -57,37 +57,11 @@ fn the_setting_is_on_only_for_a_json_true() {
 #[test]
 fn the_parent_and_the_reply_round_trip() {
     let p = parent_of(&json!({"parent": {"machine": "vm_a", "fork": true}})).unwrap();
-    assert_eq!(p, Parent { machine: "vm_a".into(), fork: true, forks: 0 });
-    assert_eq!(
-        parent_of(&json!({"parent": {"machine": "vm_a", "fork": true, "forks": 3}})).unwrap().forks,
-        3
-    );
+    assert_eq!(p, Parent { machine: "vm_a".into(), fork: true });
     assert!(!parent_of(&json!({"parent": {"machine": "vm_a"}})).unwrap().fork);
     assert_eq!(parent_of(&json!({})), None);
     assert_eq!(
         to_json(&ForkPlace::Fork { machine: "vm_a".into(), client_key: "autocloud-k".into() }),
         json!({"at": "fork", "machine": "vm_a", "clientKey": "autocloud-k"})
     );
-}
-
-#[test]
-fn a_parent_takes_eight_forks_then_the_rest_stay_warm() {
-    let mut ledger = Ledger::default();
-    let t0 = Instant::now();
-    for i in 0..MAX_FORKS_PER_PARENT {
-        assert!(ledger.admit("vm_a", &format!("k{i}"), 0, t0), "fork {i}");
-    }
-    assert!(!ledger.admit("vm_a", "k8", 0, t0), "the ninth waits");
-    assert!(ledger.admit("vm_a", "k3", 0, t0), "a retry of a handed-out key answers the same copy");
-    assert!(ledger.admit("vm_b", "k0", 0, t0), "another parent has its own cap");
-    let later = t0 + HANDED_OUT_HOLD;
-    assert!(ledger.admit("vm_a", "k8", 0, later), "handed-out forks age out");
-}
-
-#[test]
-fn the_callers_live_count_caps_too() {
-    let mut ledger = Ledger::default();
-    let t0 = Instant::now();
-    assert!(!ledger.admit("vm_a", "k0", MAX_FORKS_PER_PARENT, t0));
-    assert!(ledger.admit("vm_a", "k0", MAX_FORKS_PER_PARENT - 1, t0));
 }

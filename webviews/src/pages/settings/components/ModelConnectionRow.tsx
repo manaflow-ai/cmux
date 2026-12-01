@@ -349,22 +349,6 @@ export function ModelConnectionRow({
                   {t("settingsWindow.models.claude.signOut")}
                 </MenuItem>
               )}
-              {cloud &&
-                (connection.id === "antigravity-cloud-login" || connection.id === "gemini-cloud-login") &&
-                connection.signedIn && (
-                  <MenuItem
-                    data-value="signOutGoogleLogin"
-                    onSelect={() =>
-                      void run({
-                        action: "signOutGoogleLogin",
-                        agent: connection.id === "antigravity-cloud-login" ? "antigravity" : "gemini",
-                      })
-                    }
-                  >
-                    <Icon name="link.slash" />
-                    {t("settingsWindow.models.claude.signOut")}
-                  </MenuItem>
-                )}
               {disconnect && (
                 <>
                   <MenuSeparator />

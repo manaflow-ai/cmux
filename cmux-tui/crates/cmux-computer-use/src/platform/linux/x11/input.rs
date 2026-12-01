@@ -528,8 +528,8 @@ impl X11Desktop {
             .find(|w| self.stacks(*w) && self.rect_of(*w).is_some_and(|r| contains(&r, p.x, p.y)))
     }
 
-    /// Raises and focuses the window (Foreground or Show Window), waiting for the WM.
-    pub(super) fn activate(&self, c: &Client) -> DResult<()> {
+    /// Raises and focuses the window (Foreground only), waiting for the WM.
+    fn activate(&self, c: &Client) -> DResult<()> {
         if self.active_window() == Some(c.win) {
             return Ok(());
         }

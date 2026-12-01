@@ -14,9 +14,7 @@
 //! - `--send-env`'s value is set for the chat's agent there, and it is in none of the hub's
 //!   messages, no bytes the relay carried, no file of either machine, not the CLI's output and
 //!   not either hub's log;
-//! - the source keeps a closed row naming where the chat went;
-//! - the port its dev server showed travels too (step 18): the target's `manifestPorts` counts it
-//!   recorded, and its start there found it held (`takenAtStart`), counts only, never the port.
+//! - the source keeps a closed row naming where the chat went.
 //!
 //! Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I
 //! put in fleet wide pauses, esp when this is stuff that materially improves the app"
@@ -209,24 +207,6 @@ async fn manifest_with_env(c: &mut C, id: &str) -> Value {
         }
         assert!(std::time::Instant::now() < deadline, "the manifest never recorded {NAME}: {info}");
         tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-}
-
-/// Chat `id`'s `manifestPorts` once it records `n` ports (a preview watch finds the server
-/// listening within a few seconds), waited for up to 30 s.
-async fn ports_recorded(c: &mut C, id: &str, n: u64) -> Value {
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    loop {
-        let ports =
-            c.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestPorts"].clone();
-        if ports["recorded"].as_u64() == Some(n) {
-            return ports;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "chat {id} never recorded {n} ports: {ports}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
     }
 }
 
@@ -550,16 +530,6 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
         ca.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestDerives"].clone();
     assert!(first["toolListing"].as_u64() >= Some(1), "the first start derived: {first}");
     assert!(first["folderRecorded"].as_u64() >= Some(1), "the first start recorded: {first}");
-    // Its dev server (step 18): a loopback listener this test holds through the move, as a server
-    // the chat started would go on running; the preview records its port in the manifest. Both
-    // hubs share this process's count of starts that found a port held, read here as the before.
-    let dev = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let dev_port = dev.local_addr().unwrap().port();
-    let said = format!("dev-server: {} {dev_port}", scratch.join("dev-server.output").display());
-    ca.call(method::SESSION_PROMPT, prompt(&id, "p-dev", &said)).await;
-    let shown = ports_recorded(&mut ca, &id, 1).await;
-    assert!(!shown.to_string().contains(&dev_port.to_string()), "no port number shown: {shown}");
-    let held_before = shown["takenAtStart"].as_u64().expect("a count");
 
     // The person's own shell: no session env, the value in it, this process's HOME, a git config
     // that pushes to the origin's bare repository, and no `wt` on PATH.
@@ -647,17 +617,6 @@ async fn a_manifest_chat_moves_over_the_hub_with_its_checkout_env_ask_and_offere
     let after =
         cb.call(method::MUX_INFO, json!({"sessionId": id})).await["manifestDerives"].clone();
     assert_eq!(after, first, "the move or the turn there re-derived setup");
-
-    // The port travelled (step 18): the target counts it recorded, and its start there found it
-    // held by the server this test still runs.
-    let ports = ports_recorded(&mut cb, &id, 1).await;
-    assert_eq!(
-        ports["takenAtStart"].as_u64(),
-        Some(held_before + 1),
-        "the target's start found the port held (before: {held_before}): {ports}"
-    );
-    assert!(!ports.to_string().contains(&dev_port.to_string()), "no port number shown: {ports}");
-    drop(dev);
 
     // The source keeps a closed row naming where it went.
     let kept = ca.call(method::MUX_INFO, json!({"sessionIds": [id], "row": true})).await;

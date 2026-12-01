@@ -5,7 +5,7 @@ name: cmux-platform production logs
 # gets HTTP 403 on every production query (its deploy credential has no observability read; run 43721494003), and
 # no agent could read those lines without a person's dashboard login. The platform Workers share cmux-api's account
 # (cmux-platform-production binds cmux-api's Durable Objects), so this is cmux-api-prod-logs.yml with the same
-# credentials and guards: the public log and summary contain only row_count and a private HQ comment pointer, never row
+# credentials and guards: the public log and summary contain only row_count and a private HQ issue pointer, never row
 # bodies or a public Actions artifact, and the reader verifies that HQ is private before querying.
 # Dispatch only, from feat-cmux-next. Existing credentials only: Cloudflare read and the HQ-only issues-write App
 # token used by cmux-api-prod-logs.yml. A mint, privacy-check or upload failure has no public fallback.

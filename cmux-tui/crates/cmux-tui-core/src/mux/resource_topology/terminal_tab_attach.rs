@@ -38,7 +38,6 @@ impl Mux {
         Ok(spot)
     }
 
-    #[allow(clippy::too_many_arguments, reason = "one effect's fields, read once")]
     pub(super) fn effect_add_terminal_tab(
         self: &Arc<Self>,
         intent: &Value,

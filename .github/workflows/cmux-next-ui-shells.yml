@@ -31,8 +31,6 @@ on:
       - .github/workflows/cmux-next-ui-shells.yml
       - Prototypes/UiLayerHost/**
       - scripts/ci/ui-shell-shoot.sh
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/fleet-client/action.yml
 
 permissions: {}
 
@@ -68,7 +66,6 @@ jobs:
           submodules: false
           fetch-depth: 1
           sparse-checkout: |
-            /.gitmodules
             Prototypes/UiLayerHost
             scripts/cmux-next/check-ui-shell-scenes.py
             scripts/cmux-next/ui-preview-worker.py
@@ -104,7 +101,6 @@ jobs:
           fetch-depth: 1
           # The action runs scripts/ci/fleet_client_fetch.py (tests/test_ci_fleet_client_fetch.py).
           sparse-checkout: |
-            /.gitmodules
             .github/actions/fleet-client
             /scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false

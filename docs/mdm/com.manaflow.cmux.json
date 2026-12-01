@@ -3208,16 +3208,6 @@
       "title" : "Status Icons",
       "type" : "string"
     },
-    "appearance.statusIndicator.pulse" : {
-      "default" : "smooth",
-      "description" : "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
-      "enum" : [
-        "smooth",
-        "stepped"
-      ],
-      "title" : "Pulse",
-      "type" : "string"
-    },
     "appearance.statusIndicator.showAgentWorkingOnTabs" : {
       "default" : true,
       "description" : "Three dots take the tab's icon place while an agent works.",
@@ -5111,12 +5101,6 @@
       "default" : false,
       "description" : "Hide Resuming… and connection waits that end within 10 seconds.",
       "title" : "Quiet Connections",
-      "type" : "boolean"
-    },
-    "experiments.quietToasts" : {
-      "default" : false,
-      "description" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
-      "title" : "Quiet Toasts",
       "type" : "boolean"
     },
     "experiments.seeThroughDock" : {

@@ -127,8 +127,8 @@ struct CloudWorkerMachineFilesTests {
     @Test func gitHubSetupExecsOnTheWorkerRoute() async throws {
         let seen = Seen()
         let machine = "vm_aaaaaaaaaaaaaaaaaaaa", identity = CloudGitHubSetup.GitIdentity(name: "Ann", email: "ann@example.test")
-        let reading = try await CloudGitHubSetup.run(identity, app: .ready, machine: machine, on: daemonWorker(seen))
-        #expect(reading == CloudGitHubSetup.read(exitCode: 0, stdout: "ok", app: .ready, identity: identity))
+        let outcome = try await CloudGitHubSetup.run(identity, app: true, machine: machine, on: daemonWorker(seen))
+        #expect(outcome == CloudGitHubSetup.parse(exitCode: 0, stdout: "ok"))
         let args = try #require(seen.requests.first?["args"] as? [String: Any])
         #expect(args["op"] as? String == "exec")
         #expect(args["machine"] as? String == machine)

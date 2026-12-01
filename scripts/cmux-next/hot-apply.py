@@ -656,21 +656,6 @@ def under(path: str, roots: list[str]) -> bool:
     return any(path == r or path.startswith(r + "/") for r in roots)
 
 
-# A helper crate's scripts, tests and benches are not compiled into the helper binary the app bundles (a
-# measurement script under cmux-rd-host/scripts, an integration test): they never reach a running copy either way.
-HELPER_UNBUILT = re.compile(r"^cmux-tui/crates/[^/]+/(?:scripts|tests|benches)/")
-
-
-def web_build_scripts() -> list[str]:
-    """The scripts/ builders the web source key hashes (web-bundle-key.py INPUTS): a change to one publishes new
-    web bundles on the web update channel (plans/cmux-next/web-ota.md)."""
-    try:
-        inputs = load("web_bundle_key", "web-bundle-key.py").INPUTS
-    except (OSError, AttributeError, SyntaxError):
-        return []
-    return [p for p in inputs if p.startswith("scripts/")]
-
-
 def bundled_inputs(repo: Path) -> list[str]:
     """The source paths the app bundle builds or copies that `cmux app try`'s bin swap does not replace: every
     $(SRCROOT) input of the app's Xcode project (scripts it copies, Native/DiffSidecar, resources) but the
@@ -988,8 +973,7 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
         # Cargo.lock can classify as no-app even though a helper build consumes it. Include the
         # complete diff for matching explicit helper inputs, while leaving unrelated no-app files
         # out of the floor.
-        uncarried.extend(path for path in helper_rust(repo, daemon + files.get("no-app", []))
-                         if not HELPER_UNBUILT.match(path))
+        uncarried.extend(helper_rust(repo, daemon + files.get("no-app", [])))
         # The separately bundled helpers share the workspace dependency graph.
         uncarried.extend(path for path in daemon if path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock"))
         # A lockfile edit only reaches a helper when it moves a package those helpers build from; one that
@@ -1000,11 +984,8 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
         # sidecar's sources, cmux-mobile-host and the crates it links) classifies as no-app, ios-only or daemon,
         # yet an older app keeps its own copy of it.
         bundled = bundled_inputs(repo)
-        # The web bundle builders are web source key inputs: the web channel rebuilds and ships the bundles when
-        # one changes, so they ride it like webviews/ does, unless the native interface moved.
-        web_built = set() if web_abi_moved else set(web_build_scripts())
         uncarried.extend(path for kind in ("no-app", "ios-only", "daemon") for path in files.get(kind, [])
-                         if under(path, bundled) and path not in web_built)
+                         if under(path, bundled))
     before, after = pinned_ffi_source(repo, parent), pinned_ffi_source(repo, commit)
     if before is None and after is None:
         return sorted(set(uncarried + linked_rust(repo, daemon)))

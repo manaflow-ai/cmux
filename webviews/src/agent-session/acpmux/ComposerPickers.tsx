@@ -33,10 +33,10 @@ import {
   resolvedModel,
 } from "./defaultChoice";
 import {
-  type ChipPlace,
-  lastChipsKey,
   loadLastChips,
   rememberLastChips,
+  type ChipPlace,
+  lastChipsKey,
   levelPicked,
   noteLevelPicked,
 } from "./chipMemory";
@@ -70,11 +70,11 @@ import { postNative } from "./native";
 import { rememberPick } from "./lastPick";
 import {
   cloudPickerEntries,
-  cloudServedEntries,
   cloudSignedOut,
   openCloudSettings,
   pickerOnCloud,
   useCloudFamilies,
+  cloudServedEntries,
 } from "./cloudPickerEntries";
 import { dropHandedCloudStart, handCloudStart, handoffStore } from "./commandPlace";
 import { defaultModel } from "./harnessSwitch";
@@ -718,9 +718,6 @@ export function ComposerPickers({
         : undefined;
     if (!target) return;
     clearHarnessSetup();
-    // An Install with no model picked (the picker's Install row): the harness is ready and its
-    // models list; nothing starts.
-    if (!pick.model) return;
     combo({
       harness: target,
       model: pick.model,
@@ -924,9 +921,6 @@ export function ComposerPickers({
   const effortValue = effort && (effortDefaulted ? defaultEffort : effort.currentValue);
   const effortChoice = efforts.find((choice) => choice.id === effortValue);
   const ultracodeOn = ultracode !== undefined && ultracode.current === ultracode.on;
-  // The owning daemon carries the resolved start effort across the attach gap; it clears once
-  // options arrive.
-  const effortAwaited = awaiting || summary?.pendingEffort !== undefined;
   // Another chat's chips are no guess for an opened chat that ran before (opensListed). This Mac's
   // chats and Cloud's keep their own (chipMemory.ts): a new chat on a Cloud machine draws what Cloud
   // chats last showed, never this Mac's. A chat on another Mac keeps none.
@@ -944,13 +938,11 @@ export function ComposerPickers({
       : undefined;
   // A harness no chat has shown here yet names the level acpmux starts it on (`_acpmux/harnesses`
   // start). An opened chat that ran before names its listed row's level, never a start level.
-  const startEffort =
-    summary?.pendingEffort ??
-    (!effortAwaited
-      ? undefined
-      : opensListed
-        ? openingEntry?.effort
-        : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort);
+  const startEffort = !awaiting
+    ? undefined
+    : opensListed
+      ? openingEntry?.effort
+      : snapshot.catalog.find((entry) => entry.id === chipHarness)?.start?.effort;
   const startEffortKey = startEffort ? LEVEL_KEYS[startEffort] : undefined;
   const pendingEffort = lastChips?.effort ?? (startEffortKey ? t(startEffortKey) : undefined);
   // The button names a level, never the word Reasoning (Leo 2026-10-20): the listed level, else the
@@ -971,13 +963,13 @@ export function ComposerPickers({
   // (harnessSwitch.ts pickConfig).
   const [heldPick, setHeldPick] = useState<{ harness: string; value: string }>();
   useEffect(() => {
-    if (!effortAwaited) setHeldPick(undefined);
-  }, [effortAwaited]);
+    if (!awaiting) setHeldPick(undefined);
+  }, [awaiting]);
   const reported = effort !== undefined && efforts.length > 1;
   const heldOption =
-    !reported && effortAwaited ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
+    !reported && awaiting ? harnessProfiles.get(chipHarness)?.configOptions?.find(isEffortOption) : undefined;
   const heldModel =
-    !reported && effortAwaited
+    !reported && awaiting
       ? (catalogModel ??
         catalogRow(
           pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.models,
@@ -985,7 +977,7 @@ export function ComposerPickers({
         ))
       : undefined;
   const heldLevels =
-    !reported && effortAwaited
+    !reported && awaiting
       ? reasoningChoices(heldOption?.options ?? (heldModel?.efforts ?? []).map((value) => ({ value })), heldModel, t)
       : [];
   // With nothing kept or answered yet (the launch's first page), the chip names the model's own
@@ -1383,7 +1375,7 @@ export function ComposerPickers({
       : undefined;
   const quickDetail = studioEffort
     ? undefined
-    : (unfitName ?? effortLabel ?? (effortAwaited ? (heldChoice?.name ?? pendingEffort) : undefined));
+    : (unfitName ?? effortLabel ?? (awaiting ? (heldChoice?.name ?? pendingEffort) : undefined));
   const quickShort = studioEffort
     ? undefined
     : unfitName
@@ -1392,7 +1384,7 @@ export function ComposerPickers({
         : undefined
       : effortLabel
         ? effortShort
-        : effortAwaited
+        : awaiting
           ? heldShort
           : undefined;
   const usageNote =

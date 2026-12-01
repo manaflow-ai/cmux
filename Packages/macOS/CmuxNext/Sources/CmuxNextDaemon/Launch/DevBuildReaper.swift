@@ -13,7 +13,6 @@ public import Foundation
 /// starts it. `CMUX_DEV_KEEP_HELPERS=1` in the app's environment keeps the helpers, for testing
 /// that terminals survive a quit.
 public struct DevBuildReaper: Sendable, Equatable {
-    /// Kept through `main`'s launch strip by `LaunchIdentity.devKeepHelpersKey` (CmuxNextControl), the same string.
     public static let keepHelpersKey = "CMUX_DEV_KEEP_HELPERS"
     static let developmentBundlePrefix = "com.cmuxterm.app.debug."
     /// The NEXT DEV daily, a Release build people run as their app.

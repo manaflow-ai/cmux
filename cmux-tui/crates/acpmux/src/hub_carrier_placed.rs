@@ -133,7 +133,7 @@ impl Nearest {
     pub(crate) fn ranked(&self, placed: &[PlacedTicket]) -> Vec<String> {
         let measured = self.measured.lock().unwrap_or_else(|e| e.into_inner());
         let mut seen: Vec<String> = Vec::new();
-        rank(
+        let ranked = rank(
             placed
                 .iter()
                 .filter(|p| {
@@ -143,7 +143,8 @@ impl Nearest {
                 })
                 .map(|p| (p.relay.clone(), measured.get(&p.relay).and_then(|(_, rtt)| *rtt)))
                 .collect(),
-        )
+        );
+        ranked
     }
 
     /// Keeps `rtt` as `relay`'s round trip now (a probe's, or a test's).

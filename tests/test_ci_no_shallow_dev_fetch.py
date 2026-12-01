@@ -110,9 +110,6 @@ OWN_REPOSITORY = {
         "runs no git: it names a shown command line in words, and lists `git clone`'s --depth as a flag to skip",
     "scripts/cmux-next/media/whats-new-clips.py":
         "pr_media_git_files fetches only into a `git init --bare` TemporaryDirectory it just made (#67261)",
-    "scripts/ios-live/host.sh":
-        "measure-start fetches only into $base_root/hostsh.git, the `git init --bare` scratch repository "
-        "scripts/ios-live/ios-live's host_boot made for host.sh itself, never a person's clone",
 }
 
 

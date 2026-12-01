@@ -34,7 +34,7 @@ import type { CloudStartPick } from "../newtab/draftFolder";
 import { configurationSessionMatches, pickEffort } from "../configurationActions";
 import { rememberRecentFolders } from "../newtab/recentProject";
 import { publishWarmNewTab } from "../newtab/warmSnapshot";
-import { drawPaneSnapshot, type PendingPaneDraw, drawsAtOnce, keepDrawnMembers } from "../paneSnapshotLane";
+import { drawPaneSnapshot, drawsAtOnce, type PendingPaneDraw, keepDrawnMembers } from "../paneSnapshotLane";
 import { setBookmarkTransport } from "../threadMinimap/bookmarks";
 import { setSavedPromptsTransport } from "../savedPrompts";
 import { setStashTab, setStashTransport } from "../composer/draftStash";
@@ -69,10 +69,10 @@ import { perfReporter } from "../perfReporter";
 import { frameTally } from "../conversation/frameTally";
 import { reconciledProject } from "../newtab/startHint";
 import { streamingRow, streamingRowBlocked } from "../streamingRow";
-import { liveToolOutput, toolOutputOnly, sameButRows } from "../liveToolOutput";
-import { liveThought, thoughtOnly, thoughtMiss } from "../liveThought";
+import { liveToolOutput, sameButRows, toolOutputOnly } from "../liveToolOutput";
+import { liveThought, thoughtMiss, thoughtOnly } from "../liveThought";
 import { changeHidden } from "../drawnRows";
-import { callOnly, liveCallLine, setLiveLine, callMiss, callOnlyMiss, setOpenRows } from "../liveCallLine";
+import { callMiss, callOnly, callOnlyMiss, liveCallLine, setLiveLine, setOpenRows } from "../liveCallLine";
 import { liveSummary, usageOnly } from "../liveSummary";
 import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
@@ -215,7 +215,7 @@ import { dismissFocusRing } from "../../../ui/focusModality";
 import { focusRoute } from "../../../ui/focusRoute";
 import { NEW_TAB_CLOSE_EVENT } from "../App";
 import { currentRegistry } from "../currentRegistry";
-import { streamedOnly, streamedWithToolOutput } from "../streamedOnly";
+import { streamedOnly } from "../streamedOnly";
 import {
   failedRowIds,
   heldGoesAfterTrust,
@@ -992,16 +992,6 @@ export function paneSnapshotEffect({
         : undefined;
     if (call) {
       liveToolOutput.set(call.id, call.output, call.before);
-      liveCallLine.follow(received, next);
-      return;
-    }
-    // The reply's text and a running command's output moved on together (streamedOnly.ts
-    // `streamedWithToolOutput`): each row draws its own store; the pane keeps what it drew.
-    const both =
-      drawn && received && !pendingPaneDraw.pending ? streamedWithToolOutput(drawn, received, next) : undefined;
-    if (drawn && both) {
-      streamingRow.set(next.rows[both.at]!, drawn.rows[both.at]!);
-      if (both.call) liveToolOutput.set(both.call.id, both.call.output, both.call.before);
       liveCallLine.follow(received, next);
       return;
     }
@@ -2778,18 +2768,13 @@ export function paneSnapshotEffect({
             harness: String(harness),
             ...(typeof model === "string" && model ? { model } : {}),
           });
+          await persistSession(forked);
           // l10n-allow: the composer's promise only; it keeps the text and never shows this.
           if (client.selectedSession !== forked) throw new Error("the fork is not shown");
-          // Persist the tab's new session and apply held effort/Fast in parallel before the first message.
-          await Promise.all([
-            persistSession(forked),
-            ...(typeof effort === "string" && effort
-              ? [client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined)]
-              : []),
-            ...(fast === true ? [client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined)] : []),
-          ]);
-          // l10n-allow: the composer's promise only; it keeps the text and never shows this.
-          if (client.selectedSession !== forked) throw new Error("the fork is not shown");
+          // The held effort and Fast, best effort, before the first message.
+          if (typeof effort === "string" && effort)
+            await client.setConfig(HELD_EFFORT_ID, effort).catch(() => undefined);
+          if (fast === true) await client.setConfig(HELD_FAST_ID, HELD_FAST_ON).catch(() => undefined);
           const message = typeof text === "string" ? text : "";
           const files = Array.isArray(attachments) ? (attachments as ComposerAttachment[]) : [];
           if (!message.trim() && files.length === 0) return forked;

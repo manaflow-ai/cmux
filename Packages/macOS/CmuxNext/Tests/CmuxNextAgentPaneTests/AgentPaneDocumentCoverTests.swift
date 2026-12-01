@@ -301,9 +301,6 @@ struct AgentPaneDocumentCoverTests {
         #expect(AgentPaneView.giveUpKeepsCover(documentDrew: false))
         #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: true))
         #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: nil))
-        // A page that answered its handshake shows: its paint probe was lost, not its document.
-        #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: false, pageAnswered: true))
-        #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: true, pageAnswered: true))
         // A document that never loads (no file there) never draws.
         let (view, window) = try await Self.pane(source: URL(filePath: "/dev/null/none.html"))
         let page = try #require(view.page)

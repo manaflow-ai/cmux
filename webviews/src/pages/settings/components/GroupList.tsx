@@ -4,7 +4,7 @@ import type { CategoryGroup } from "../categories";
 import { text } from "../strings";
 import { APP_LANGUAGE_KEY, LanguageRelaunchRow } from "./LanguageRelaunchRow";
 import { SettingRow } from "./SettingRow";
-import { markingQuery } from "./markingQuery";
+import { markingQuery } from "./Highlight";
 import { MoreOptions } from "./MoreOptions";
 import type { ArrangedGroup } from "../rowLevels";
 import { GroupHeader } from "./GroupHeader";

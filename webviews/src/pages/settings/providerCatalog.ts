@@ -128,7 +128,7 @@ export type OpenAIEndpoint = ProviderDetails & {
   defaultModels?: readonly string[];
 };
 
-export type LocalSignIn = "claude" | "codex" | "gemini" | "antigravity";
+export type LocalSignIn = "claude" | "codex" | "gemini";
 
 export type CatalogProvider =
   | (ProviderDetails & { kind: "subscription"; signIn: ModelDeviceProvider | LocalSignIn })
@@ -163,7 +163,7 @@ function endpoint(
     group,
     kind: "openai-endpoint",
     families: ["opencode"],
-    cloud: group !== "local",
+    cloud: false,
     keyRequired: group !== "local",
   };
 }
@@ -202,35 +202,8 @@ export const providerCatalog: readonly CatalogProvider[] = [
     cloud: true,
   },
   {
-    id: "antigravity",
-    dialog: dialog("gemini-login", "Antigravity", "local"),
-    name: "Antigravity",
-    group: "subscriptions",
-    kind: "subscription",
-    signIn: "antigravity",
-    baseUrl: "https://accounts.google.com",
-    keyUrl: null,
-    docsUrl: "https://antigravity.google/docs/ide/extensions/acp",
-    mark: { agent: "antigravity" },
-    families: ["antigravity"],
-    cloud: true,
-  },
-  {
-    id: "gemini",
-    dialog: dialog("gemini-login", "Gemini", "local"),
-    name: "Gemini",
-    group: "subscriptions",
-    kind: "subscription",
-    signIn: "gemini",
-    baseUrl: "https://accounts.google.com",
-    keyUrl: null,
-    docsUrl: "https://geminicli.com/docs/get-started/authentication/",
-    mark: { agent: "gemini" },
-    families: ["gemini"],
-    cloud: true,
-  },
-  {
     id: "grok",
+    disabledReason: "settingsWindow.models.catalog.disabled",
     dialog: dialog("grok", "SuperGrok", "device"),
     name: "SuperGrok",
     group: "subscriptions",
@@ -241,10 +214,11 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://grok.com/plans",
     mark: { agent: "grok" },
     families: ["grok"],
-    cloud: true,
+    cloud: false,
   },
   {
     id: "copilot",
+    disabledReason: "settingsWindow.models.catalog.disabled",
     dialog: dialog("copilot", "GitHub Copilot", "device"),
     name: "GitHub Copilot",
     group: "subscriptions",
@@ -255,7 +229,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://github.com/settings/copilot",
     mark: { agent: "copilot" },
     families: ["opencode"],
-    cloud: true,
+    cloud: false,
   },
   {
     id: "claude-login",
@@ -409,8 +383,8 @@ export const providerCatalog: readonly CatalogProvider[] = [
     keyUrl: "https://aistudio.google.com/app/apikey",
     docsUrl: "https://ai.google.dev/gemini-api/docs/openai",
     mark: { agent: "gemini" },
-    families: ["gemini", "antigravity"],
-    aliases: ["gemini", "antigravity"],
+    families: ["gemini"],
+    aliases: ["gemini"],
     cloud: true,
   },
   {
@@ -607,7 +581,7 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://openrouter.ai/docs/quickstart",
     mark: { agent: "openrouter" },
     families: ["claude", "codex"],
-    cloud: true,
+    cloud: false,
   },
   endpoint({
     id: "vercel",
@@ -771,8 +745,6 @@ export function providerForFamily(family: string): CatalogProvider | undefined {
 
 export function cloudProviderForFamily(family: string): string | undefined {
   if (family === "codex") return "chatgpt";
-  if (family === "antigravity") return "antigravity";
-  if (family === "gemini") return "gemini";
   if (["grok", "grok-cli", "grok-build"].includes(family)) return "xai";
   const provider = providerForFamily(family);
   return provider?.cloud ? provider.id : undefined;
@@ -787,9 +759,7 @@ const LAB_SEARCH_TERMS: Readonly<Record<string, readonly string[]>> = {
   claude: ["anthropic"],
   "claude-login": ["anthropic"],
   anthropic: ["claude"],
-  google: ["gemini", "antigravity"],
-  antigravity: ["google", "gemini", "agy"],
-  gemini: ["google", "antigravity"],
+  google: ["gemini"],
   "vertex-express": ["google", "gemini"],
   "gemini-login": ["google"],
   grok: ["xai"],

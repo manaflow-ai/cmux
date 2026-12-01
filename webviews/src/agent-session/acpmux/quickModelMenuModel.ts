@@ -189,9 +189,6 @@ export type QuickFamily = {
   logInLabel?: string;
   /// Sets up a harness this machine does not have (its Install… row).
   setUp?(): void;
-  /// True when the harness is not installed on this machine (hidden from "Other accounts" when
-  /// another installed route already serves the tab).
-  notInstalled?: boolean;
   /// The Claude Connect row that leads the tab (ClaudeConnectRow.tsx), while no Claude connection
   /// serves Cloud.
   connect?: ClaudeConnectRowProps;

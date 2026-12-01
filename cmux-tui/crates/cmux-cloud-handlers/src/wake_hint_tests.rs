@@ -34,7 +34,7 @@ fn a_hint_wakes_only_a_paused_machine_and_only_when_enabled() {
 
 #[test]
 fn every_raw_signal_counts_and_an_unknown_one_is_skipped() {
-    for signal in ["focus", "composerFocus", "terminal", "unlock"] {
+    for signal in ["focus", "terminal", "unlock"] {
         let mut hints = WakeHints::default();
         let h = hint(json!({"v": 1, "machine": "m", "signal": signal, "enabled": true,
             "allowed": true, "loaded": true, "status": "paused"}));
@@ -182,7 +182,6 @@ fn a_chat_read_without_the_machine_is_no_wake() {
     for (signal, want) in [
         ("focus", HintDecision::Skip("readsWithoutWake")),
         ("unlock", HintDecision::Skip("readsWithoutWake")),
-        ("composerFocus", HintDecision::Resume),
         ("terminal", HintDecision::Resume),
     ] {
         let h = hint(json!({"v": 1, "machine": signal, "signal": signal, "enabled": true,

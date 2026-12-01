@@ -59,12 +59,6 @@ on:
       - "schemas/ownership-mirror/**"
       - "backend/packages/ownership/src/**"
       - "backend/packages/ownership/scripts/export-mirror-vectors.ts"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/ci/warnings_policy.py"
-      - "scripts/cmux-next/check-mobile-ffi-pin.sh"
-      - "scripts/cmux-next/publish-mobile-ffi-repin.sh"
-      - "scripts/select-ci-xcode.sh"
   workflow_dispatch:
     inputs:
       ref:

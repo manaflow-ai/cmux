@@ -5,7 +5,6 @@
 //! - [`forward`]: a plain UDP forwarder, today's TURN data plane (the BEFORE).
 //! - [`bench`]: hop-bench's phone and Mac ends.
 //! - [`leg`]: one hop/1 leg, sans-IO.
-//! - `handoff`: a zero-downtime upgrade's socket and state handoff (RFD 0142 M3; Unix).
 //! - [`stun_check`]: ask a deployed PoP for this socket's public address (RFD 0223).
 
 // The crash ratchet keeps this crate at zero production panics
@@ -26,8 +25,6 @@
 
 pub mod bench;
 pub mod forward;
-#[cfg(unix)]
-pub mod handoff;
 pub mod leg;
 pub mod server;
 pub mod stun_check;

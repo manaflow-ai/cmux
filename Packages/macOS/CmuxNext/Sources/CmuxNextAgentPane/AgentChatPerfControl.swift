@@ -19,8 +19,6 @@ public struct AgentChatPerfControl: Sendable {
         case missing
         case notAgentChat
         case notLoaded
-        /// No page yet, but the app has stamped when it was asked for one (``AgentPageStamps``): `stage@ms` entries.
-        case notLoadedStamped([String])
         case page(AgentPaneView)
     }
 
@@ -120,7 +118,6 @@ public struct AgentChatPerfControl: Sendable {
         case .missing: throw ControlError(code: "not_found", message: Text.noTab)
         case .notAgentChat: throw ControlError.invalidParams(Text.notAgentChat)
         case .notLoaded: throw ControlError(code: "unavailable", message: Text.pageNotLoaded)
-        case .notLoadedStamped(let log): throw ControlError(code: "unavailable", message: Text.pageNotLoaded, data: .object(["page_stamps": .array(log.map(JSONValue.string))]))
         case .page(let page): view = page
         }
         // A hidden page the app froze runs no script, and any call would thaw it first: measuring
@@ -128,7 +125,6 @@ public struct AgentChatPerfControl: Sendable {
         guard !view.pageIsFrozen else { throw ControlError(code: "unavailable", message: Text.pageAsleep) }
         // The capture awaits for `seconds` on purpose: Chromium's DevTools call would give up after
         // its 5 s default, so it gets the capture's length and a margin (the control's own limit is +15 s).
-        let stamps = view.model.pageStamps.json
         let result = try await view.callPageScript(script, arguments: ["seconds": seconds], timeout: .seconds(seconds + 10))
         guard let text = result as? String, case .object(var report)? = try? JSONValue.parse(Data(text.utf8)) else {
             throw ControlError(code: "unavailable", message: Text.noCapture)
@@ -139,7 +135,6 @@ public struct AgentChatPerfControl: Sendable {
         case nil: break
         }
         report["tab"] = .string(tabID)
-        report["page_stamps"] = stamps // when its page was asked for, made, loaded, ready and first drawn
         return .object(report)
     }
 

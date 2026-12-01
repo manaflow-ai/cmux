@@ -136,7 +136,7 @@ async fn a_killed_app_reads_disconnected_and_a_stopped_one_does_not() {
     assert_eq!(row["residency"]["resident"], false);
     assert_eq!(row["residency"]["busy"], false);
     assert!(!crate::hub::residency::costs_for_cap(&chat, chat.status(), false));
-    let totals = hub.residency_status(std::slice::from_ref(&chat));
+    let totals = hub.residency_status(&[chat.clone()]);
     assert_eq!(totals["resident"], 0);
     assert_eq!(totals["busy"], 0);
     assert_eq!(totals["countsForCap"], 0);

@@ -7,7 +7,6 @@
 pub mod app_bridge;
 pub mod app_open;
 pub(crate) mod archive;
-pub(crate) mod audit_export;
 pub mod beads;
 pub mod bg;
 pub(crate) use crate::bounded_child;
@@ -43,7 +42,6 @@ pub mod handoff;
 pub mod harness;
 pub mod harness_folder;
 pub mod harness_login;
-pub mod harness_login_cloud;
 pub mod harness_registry;
 pub mod harness_run;
 pub mod harness_secret;

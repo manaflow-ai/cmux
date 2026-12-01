@@ -511,7 +511,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             scripts/ci/r2-ephemeral-token.py
             scripts/ci/r2-presign.py
             scripts/ci/deadline_http.py
@@ -554,7 +553,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             scripts/ci/r2-ephemeral-token.py
             scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false

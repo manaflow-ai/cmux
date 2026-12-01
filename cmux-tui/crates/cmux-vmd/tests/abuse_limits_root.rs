@@ -6,7 +6,6 @@
 //! namespace (as a guest's does after the namespace's SNAT) through the host's forward chain to a
 //! "sink" namespace on 198.51.100.0/24 standing in for the internet. Each limit is measured off and
 //! then on, so the test shows the limit, not the topology, is what stops the traffic.
-#![cfg(target_os = "linux")]
 
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};

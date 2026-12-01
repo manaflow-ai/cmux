@@ -375,12 +375,7 @@ on:
       - scripts/install-axe-ci.sh  # tests/test_base_red_excuse.py
       - .github/post-merge-batch.json  # scripts/ci/base_red_excuse.py
       - skills/cmux-extension-author/**
-      - scripts/blacksmith-testbox-source-mtimes.py
-      - scripts/lib/bun-options.sh
       - .cargo/config.toml
-      # Scripts and actions its steps run (as on push).
-      - scripts/install-rust-ci.sh
-      - scripts/install-zig-ci.sh
   push:
     branches: [main, feat-cmux-next]
     paths:
@@ -764,12 +759,7 @@ on:
       - scripts/install-axe-ci.sh  # tests/test_base_red_excuse.py
       - .github/post-merge-batch.json  # scripts/ci/base_red_excuse.py
       - skills/cmux-extension-author/**
-      - scripts/blacksmith-testbox-source-mtimes.py
-      - scripts/lib/bun-options.sh
       - .cargo/config.toml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/install-rust-ci.sh
-      - scripts/install-zig-ci.sh
   # Why: note-366
   workflow_dispatch:
     inputs:
@@ -884,7 +874,13 @@ jobs:
       # Why: 2026-11-29-hand-push-own-commit.md
       run_direct_pushes: true
 
-  # Why: 2026-11-29-postmerge-batch.md
+  # CI_POSTMERGE_BATCH (cmuxterm-hq RFD 0200's post-merge row, hq#40428; on here unless the repo variable is 'off', Leo
+  # 2026-11-22: "running fuller suites in batches every now and then"; the machine channel's gate stays opt-in, 'on'):
+  # the feat-cmux-next push's heavy jobs run on the first push of each CI_POSTMERGE_BATCH_MINUTES window (default
+  # 30, tools/postmerge_batch_shadow.py's EVERY_MIN), covering every merge since the last tip that ran; base-red-watch
+  # bisects a red over that range (base-coalesce.yml). A coalesced push reads as superseded (push-head-preflight
+  # current=false), the state every push already takes when a newer one lands. 'off': this job is skipped, its
+  # output is empty and push-head-preflight answers as before.
   postmerge-batch:
     if: ${{ vars.CI_POSTMERGE_BATCH != 'off' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && inputs.same_tree_sha == '' }}
     permissions:
@@ -2413,7 +2409,13 @@ jobs:
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with: *cache-the-webviews-bun-package-cache-with
 
-      # Why: 2026-11-29-react-compiler-cache.md
+      # The React Compiler's output (CMUX_VITE_TRANSFORM_CACHE, webviews/reactCompiler.mjs and
+      # scripts/agent-pane/reactCompilerPlugin.mjs), the pattern cmux-tui-build-package.yml uses for the pane.
+      # Without it every run compiled ~1540 functions cold: the agent pane bundle alone took ~9 of the
+      # job's 15-20 minutes on a cmux-linux runner, so these jobs were cancelled at timeout-minutes.
+      # Entries are keyed by each file's exact source, so an old cache is never wrong, only partly used.
+      # A 6-hour bucket; the pane build's own cache (agent-pane-compiler-v1) is the fallback seed.
+      # Best effort: a miss is the cold build every run had.
       - name: Key the React Compiler cache
         id: compiler-cache
         if: ${{ steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' }}
@@ -3481,7 +3483,13 @@ jobs:
 
       - name: Stop on a Freestyle runner whose link cannot finish this job
         if: ${{ startsWith(runner.name, 'fsr-') }}
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-stop-on-a-freestyle-runner-whose-link-cannot-finish-this-job.sh
+        run: |
+          took=$(( $(date +%s) - ${FSR_CHECKOUT_T0:-$(date +%s)} ))
+          if (( took > 180 )); then
+            echo "::error title=fast tier (cargo) link too slow::checkout took ${took} s on Freestyle runner ${RUNNER_NAME} (pool runners: 18-74 s). The apt, zig, rustup and R2 steps after it are network-bound too and ran past the 30-minute job timeout on every such runner (0 of 90 passed, 2026-11-26): stopping now instead. Rerun the job; it is not the PR."
+            exit 1
+          fi
+          echo "checkout took ${took} s on ${RUNNER_NAME}: link fast enough, continuing"
 
       # Why: 2026-11-29-at-land-2.md
       - name: Merge the head onto the live base
@@ -3490,7 +3498,13 @@ jobs:
           GIT_AUTH_TOKEN: ${{ github.token }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-merge-the-head-onto-the-live-base.sh
+        run: |
+          # An inline step, not a local action: a stale merge commit may predate both.
+          if grep -qs merge-live-base scripts/ci/compile_preflight.py; then
+            python3 -I scripts/ci/compile_preflight.py merge-live-base . "$BASE_REF" "$PR_NUMBER"
+          else
+            echo "this checkout predates scripts/ci/compile_preflight.py merge-live-base; keeping GitHub's merge commit"
+          fi
 
       - name: List the changed paths
         if: ${{ env.FAST_TIER_PR_SCOPE == '1' }}
@@ -3498,7 +3512,14 @@ jobs:
 
       # Why: note-208
       - name: Install Linux build dependencies
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-install-linux-build-dependencies.sh
+        run: |
+          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
+          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
+            echo "clang libclang-dev pkg-config: already installed"
+          else
+            sudo apt-get update
+            sudo apt-get install -y clang libclang-dev pkg-config
+          fi
 
       - name: Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -3510,7 +3531,17 @@ jobs:
       - name: Keep the libghostty-vt zig build in Zig's global cache
         id: zig-local
         continue-on-error: true
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-keep-the-libghostty-vt-zig-build-in-zig-s-global-cache.sh
+        run: |
+          set -euo pipefail
+          env_out="$("${CMUX_ZIG:-zig}" env)"
+          if [[ "${env_out:0:1}" == "{" ]]; then
+            dir="$(python3 -I -c 'import json,sys; print(json.load(sys.stdin)["global_cache_dir"])' <<<"$env_out")"
+          else
+            dir="$(sed -n 's/^[[:space:]]*\.global_cache_dir = "\(.*\)",$/\1/p' <<<"$env_out")"
+          fi
+          [[ -n "$dir" ]]
+          echo "ZIG_LOCAL_CACHE_DIR=$dir" >> "$GITHUB_ENV"
+          echo "libghostty-vt's zig build caches in $dir"
 
       - name: Restore the Zig global cache (feat-cmux-next pushes save it)
         if: ${{ steps.zig-local.outcome == 'success' }}
@@ -3599,7 +3630,9 @@ jobs:
           KEY: ${{ steps.reuse-key.outputs.candidate_key }}
           RUN_URL: ${{ steps.planner-reuse.outputs.run_url }}
           SHA: ${{ steps.planner-reuse.outputs.sha }}
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-reuse-the-trusted-planner-pass.sh
+        run: |
+          echo "::notice title=cmux-next fast tier (cargo) planner reuse::$RUN_URL passed on the trusted feat-cmux-next push (${SHA:0:12})"
+          echo "Planner reused $RUN_URL: it passed on \`${SHA:0:12}\` with the measured input closure (\`$KEY\`)." >> "$GITHUB_STEP_SUMMARY"
 
       # Why: 2026-11-24-fast-tier-cargo-3.md
       - name: Test the warm cargo target
@@ -3609,7 +3642,24 @@ jobs:
       # Why: 2026-11-26-cargo-target-delta.md
       - name: Test the R2 workspace delta
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' }}
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-test-the-r2-workspace-delta.sh
+        run: |
+          bash scripts/ci/tests/cargo-target-delta.test.sh
+          # Why: 2026-11-29-cargo-delta-over-5gib.md
+          bash scripts/ci/tests/r2-cache-multipart.test.sh
+          # Why: 2026-11-29-cargo-restore-timeout-half-target.md
+          bash scripts/ci/tests/r2-cache-restore.test.sh
+          # One download per object per metal host, every runner slot reading the host's copy (own-stack F).
+          bash scripts/ci/tests/r2-cache-host-store.test.sh
+          # Why: 2026-11-29-at-land-2.md
+          bash scripts/ci/tests/cargo-groups-memory.test.sh
+          # The same cap for a single cargo build (repro-capsule journey job 140983092431).
+          bash scripts/ci/tests/cargo-mem-jobs.test.sh
+          # Why: 2026-11-29-at-land-2.md
+          bash scripts/ci/tests/cargo-mem-env.test.sh
+          # Why: 2026-11-29-thin-legs-24gib.md
+          bash scripts/ci/tests/thin-incremental.test.sh
+          # Why: 2026-11-29-cloud-journey-14gib-oom.md
+          bash scripts/ci/tests/rustc-heavy-lock.test.sh
 
       # Why: 2026-11-24-fast-tier-cargo-4.md
       - name: Mount the warm cargo target (feat-cmux-next push, commits)
@@ -3758,7 +3808,12 @@ jobs:
         id: r2-cargo-ws-pack
         if: ${{ !cancelled() && (steps.fast-tier.outcome == 'success' || steps.fast-tier.outcome == 'failure') && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-ws-apply.outcome == 'success' }}
         continue-on-error: true
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-pack-the-workspace-delta.sh
+        run: |
+          set -euo pipefail
+          start=$SECONDS
+          scripts/ci/cargo-target-delta.sh pack cmux-tui/target "$RUNNER_TEMP/cargo-delta.stamp" \
+            "$RUNNER_TEMP/cargo-delta-out" host | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "cargo delta: pack took $((SECONDS - start)) s" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Why: 2026-11-24-fast-tier-cargo-9.md, docs/ci/cmux-next-workflow-notes/2026-11-26-fast-tier-cargo-delta.md
       - name: Strip the workspace's own output before the R2 save
@@ -3840,7 +3895,11 @@ jobs:
         continue-on-error: true
         env:
           JOB_OUTCOME: ${{ job.status }}
-        run: bash -e scripts/ci/cmux-next-steps/fast-tier-cargo-record-rebuild-mirror-outcome.sh
+        run: |
+          python3 -I scripts/ci/rebuild_mirror.py finish \
+            --plan "$RUNNER_TEMP/ci-rebuild-plan.json" --outcome "$JOB_OUTCOME" \
+            --execution-receipt "$RUNNER_TEMP/cmux-next-fast-tier-cargo.json" \
+            --output "$RUNNER_TEMP/ci-rebuild-result.json" >> "$GITHUB_OUTPUT"
 
       - name: Upload rebuild mirror observation
         if: ${{ always() && steps.reuse.outputs.hit != 'true' && steps.planner-reuse.outputs.hit != 'true' && steps.reuse-key.outputs.mirror == 'true' }}
@@ -5527,7 +5586,21 @@ jobs:
           CMUX_STRINGS_BEST_EFFORT: "1"
           CMUX_NEXT_JOB_BUILT: plain
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
-        run: bash -e scripts/ci/cmux-next-steps/generated-files-pack-the-exports-for-the-pr-autofix.sh
+        run: |
+          set -euo pipefail
+          # Why: note-544
+          base="$RUNNER_TEMP/pr-autofix-base"
+          rm -rf "$base" && mkdir -p "$base"
+          git archive HEAD^1 scripts/cmux-next | tar -x -C "$base"
+          pack="$base/scripts/cmux-next/base-autofix-exports-pack.sh"
+          if ! grep -q -- '--pr' "$pack"; then echo "the base's pack script makes no PR pack yet"; exit 0; fi
+          if git log -1 --format=%B HEAD^2 | grep -q '^Autofix-Run: '; then echo "an autofix head: the PR autofix wants no exports"; exit 0; fi
+          areas="$(git diff --no-renames --name-only HEAD^1 HEAD | "$base/scripts/cmux-next/autofix-areas.sh")"
+          if ! grep -qE '^(actions|settings)=true$' <<<"$areas"; then
+            echo "no action or settings inputs changed: the PR autofix wants no exports"
+            exit 0
+          fi
+          "$pack" "$RUNNER_TEMP/pr-exports" --pr | tee -a "$GITHUB_OUTPUT"
 
       - name: Upload the exports for the PR autofix
         if: ${{ steps.reuse.outputs.hit != 'true' && steps.pr-exports.outcome == 'success' && steps.pr-exports.outputs.name != '' }}
@@ -5713,46 +5786,12 @@ jobs:
           SHA: ${{ github.sha }}
         run: scripts/cmux-next/request-nightly-next.sh --sha "$SHA" --repo "$GITHUB_REPOSITORY" --release-compile-green
 
-  release-compile-fleet:
-    # Why: 2026-11-29-release-compile-fleet.md
-    needs: [path_route, app-compile-fleet, pure-checks-coalesce, fast-tier-cargo, compile-status]
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && vars.CI_CMUX_NEXT_RELEASE_COMPILE_STEP != '0' && github.event.pull_request.head.repo.full_name == github.repository && (needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && needs.path_route.outputs.mac_release == 'true' && needs.path_route.outputs.cef_shim != 'true' && needs.path_route.outputs.at_land != 'true' && !contains(fromJSON('["pass","fail","awaiting_land"]'), needs.app-compile-fleet.outputs.verdict) && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    name: cmux-next Release compile (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
-    permissions:
-      contents: read
-    timeout-minutes: 85
-    outputs:
-      verdict: ${{ steps.run.outputs.verdict }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            .github/actions/fleet-client
-            scripts/ci/fleet_client_fetch.py
-            scripts/ci/cmux-next-steps/release-compile-fleet-wait.sh
-            scripts/ci/reset-stale-submodules.sh
-          persist-credentials: false
-      - run: scripts/ci/reset-stale-submodules.sh
-      - id: fleet
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/fleet-client
-        with:
-          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
-      - id: run
-        env:
-          REF: ${{ github.event.pull_request.head.sha }}
-          XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
-          CEF_STORE: ${{ vars.CMUX_FLEET_CONTROLLER }}
-        run: bash scripts/ci/cmux-next-steps/release-compile-fleet-wait.sh
-
   release-compile:
     environment: ${{ github.event_name != 'pull_request' && 'ci-build-cache-reader' || '' }}
     # Why: note-cheap-gate (a PR head's Release compile starts only after Linux cargo is not red, as macos-placement)
-    needs: [path_route, macos-placement, push-head-preflight, app-compile-fleet, release-compile-fast, pure-checks-coalesce, fast-tier-cargo, compile-status, release-compile-fleet]
+    needs: [path_route, macos-placement, push-head-preflight, app-compile-fleet, release-compile-fast, pure-checks-coalesce, fast-tier-cargo, compile-status]
     # Why: 2026-11-27-release-compile-pr-fleet-pass.md (undo: vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC = '0')
-    if: ${{ ((always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && (needs.path_route.outputs.cef_shim == 'true' || needs.app-compile-fleet.outputs.verdict != 'pass' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !contains(fromJSON('["pass","fail"]'), needs.release-compile-fleet.outputs.verdict) }}
+    if: ${{ (always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && (needs.path_route.outputs.cef_shim == 'true' || needs.app-compile-fleet.outputs.verdict != 'pass' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next Release compile (Xcode 26)
     # Why: note-6
     continue-on-error: false
@@ -7384,22 +7423,12 @@ jobs:
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-gcp-pr-control-jit-x64' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64') }} # ephemeral-required: holds a statuses write App token; ephemeral Blacksmith VM, checks nothing out
     timeout-minutes: 58
-    permissions:
-      contents: read
+    permissions: {}
     outputs:
       handoff: ${{ steps.wait.outputs.handoff }}
       # Why: note-519
       state: ${{ steps.wait.outputs.state }}
     steps:
-      - name: Check out CI step scripts
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            scripts/ci
-
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
@@ -7435,24 +7464,14 @@ jobs:
 
   # Why: 2026-11-24-compile-status-2.md, note-83
   compile-status-handoff:
-    needs: [compile-status, release-compile-fast, release-compile, release-compile-fleet]
+    needs: [compile-status, release-compile-fast, release-compile]
     if: ${{ (always() && !cancelled() && needs.compile-status.outputs.handoff != '') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next fleet Release compile (handoff)
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-gcp-pr-control-jit-x64' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64') }} # ephemeral-required: holds a statuses write App token; ephemeral Blacksmith VM, checks nothing out
     timeout-minutes: 58
-    permissions:
-      contents: read
+    permissions: {}
     steps:
-      - name: Check out CI step scripts
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            scripts/ci
-
       - name: Record the job's deadline for rate-limit waits
         # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
         run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 58 * 60 ))" >> "$GITHUB_ENV"'
@@ -7472,7 +7491,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           DOWN: ${{ needs.compile-status.outputs.handoff }}
           FAST: ${{ needs.release-compile-fast.result }}/${{ needs.release-compile-fast.outputs.verdict }}
-          MAC: ${{ needs.release-compile-fleet.outputs.verdict == 'pass' && 'success' || needs.release-compile-fleet.outputs.verdict == 'fail' && 'failure' || needs.release-compile.result }}
+          MAC: ${{ needs.release-compile.result }}
         run: bash -e scripts/ci/cmux-next-steps/compile-status-handoff-publish-the-fallback-s-verdict-as-cmux-next-compile.sh
 
   # Why: docs/ci/cmux-next-workflow-notes.md#note-head-fail-fast

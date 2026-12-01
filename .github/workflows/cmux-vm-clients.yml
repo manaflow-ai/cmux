@@ -26,9 +26,6 @@ on:
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cmux-vm-clients.yml
-      # Scripts and actions its steps run (as on push).
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/warnings_policy.py
   push:
     # feat-cmux-next too: cmux VM lands there first, and without this run an
     # openapi.json change left the generated clients stale unnoticed (cx-b4h.4).
@@ -45,9 +42,6 @@ on:
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cmux-vm-clients.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/warnings_policy.py
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}

@@ -47,6 +47,6 @@ async fn a_cloud_chat_runs_at_the_class_its_create_asked_for_from_its_first_spaw
     assert_eq!(asked.meta().tags.get(TAG).map(|t| t.value.as_str()), Some(INTERACTIVE));
     assert_eq!(cold_start_class(&hub, &asked), INTERACTIVE);
     let script = cloud_chat(&hub, None).await;
-    assert!(!script.meta().tags.contains_key(TAG));
+    assert!(script.meta().tags.get(TAG).is_none());
     assert_eq!(cold_start_class(&hub, &script), BACKGROUND, "a script's chat stays background");
 }

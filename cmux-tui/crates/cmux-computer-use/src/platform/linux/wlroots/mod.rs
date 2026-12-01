@@ -578,18 +578,6 @@ impl Desktop for WlrootsDesktop {
             })
             .collect())
     }
-
-    fn raise_window(&self, window_id: &str) -> DResult<u32> {
-        let (w, _) = self.find(window_id)?;
-        if !w.focused {
-            match (&self.ipc, w.id.strip_prefix("tl:")) {
-                (Some(i), _) => i.focus(&w.id).map_err(DesktopError::Failed)?,
-                (None, Some(serial)) => self.wl().activate(serial.parse().unwrap_or(0))?,
-                _ => return Err(DesktopError::Unsupported("cannot focus this window".into())),
-            }
-        }
-        Ok(w.pid)
-    }
 }
 
 fn button_code(b: Button) -> u32 {

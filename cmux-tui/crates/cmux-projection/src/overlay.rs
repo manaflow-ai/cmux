@@ -32,7 +32,6 @@ use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write as _;
-#[cfg(target_os = "linux")]
 use std::os::fd::AsRawFd as _;
 use std::os::unix::fs::{FileExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
@@ -514,7 +513,6 @@ impl MutationGate {
     }
 
     #[cfg(test)]
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn pause_next(&self) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (entered, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release) = std::sync::mpsc::channel();
@@ -2190,7 +2188,6 @@ impl Overlay {
     }
 
     #[cfg(test)]
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn pause_next_mutation(
         &self,
     ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
@@ -2757,9 +2754,7 @@ mod extend;
 
 #[path = "overlay_fd.rs"]
 mod fd;
-#[cfg(target_os = "linux")]
-use fd::check;
-use fd::{fd_chmod, fd_chown, fd_utimes};
+use fd::{check, fd_chmod, fd_chown, fd_utimes};
 
 #[path = "overlay_sync_status.rs"]
 mod sync;

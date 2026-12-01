@@ -721,7 +721,6 @@ pub(crate) fn serve_client_with_snapshot_timeout(
 /// more, so a lone frame (an echo) leaves at once. Each frame's queue bytes are
 /// released after the write that carried it, as before.
 // perf-hot: 1us terminal-host-output (one writev per writer wake, per client)
-#[cfg(test)]
 pub(crate) fn write_queued_frames(
     stream: &mut HostStream,
     receiver: &std::sync::mpsc::Receiver<Arc<Frame>>,

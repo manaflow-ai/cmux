@@ -7,7 +7,6 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import * as bake from "../scripts/cmux-vm-image/bake";
 import {
   DEFAULT_VM_EDGE_ALIAS_DOMAIN,
@@ -27,7 +26,7 @@ describe("cmux VM image model route", () => {
   // The model plane copy is its route lines, not the whole rendered file: a generated file stays out of git
   // (scripts/ci/generated_files_guard.py), and these lines are what the gate reads.
   test("acpmux's copies of the image's managed settings and model plane route are what the bake writes", () => {
-    const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../cmux-tui/crates/acpmux/src/testdata/cmux_vm_image");
+    const dir = path.join(import.meta.dir, "../../cmux-tui/crates/acpmux/src/testdata/cmux_vm_image");
     const claude = bake.agentModelRouteFiles(DEFAULT_VM_EDGE_ALIAS_DOMAIN).find((f) => f.target === "/etc/claude-code/managed-settings.json");
     expect(readFileSync(path.join(dir, "managed-settings.json"), "utf8")).toBe(claude!.text);
     const rendered = renderVmGuestModelPlaneEnvFile(vmGuestModelPlaneEnv(DEFAULT_VM_EDGE_ALIAS_DOMAIN)).split("\n");

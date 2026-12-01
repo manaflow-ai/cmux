@@ -33,7 +33,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
@@ -54,7 +54,7 @@ import Testing
     /// A hidden page that comes back: the Mac's 118x69 (its pane's own grid
     /// after the release) is held, and the page keeps laying out at 50x20.
     @Test func aHeldMacGridNeverReachesThePagesLayout() {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         let box = Box()
         session.start { box.events.append($0) }
         session.resize(columns: 50, rows: 20)
@@ -74,7 +74,7 @@ import Testing
     /// When the hold does show the Mac's grid (its policy keeps it), the page
     /// reads it then, in step with the grid event.
     @Test func aGridTheHoldShowsIsTheOneThePageReads() {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         let box = Box()
         session.start { box.events.append($0) }
         session.resize(columns: 50, rows: 20)

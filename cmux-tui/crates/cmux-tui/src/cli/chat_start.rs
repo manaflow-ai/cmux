@@ -977,11 +977,10 @@ fn run(global: &GlobalArgs, mut start: Start) -> i32 {
                 return super::wire::print_local_error(&error, global.output, 1);
             }
         },
-        Route::Cloud(_) => match start.repo.as_ref().and_then(cloud_repo_refused) {
-            Some(error) => return usage_failure(&error, global.output),
-            None => start,
-        },
-        Route::Peer(_) => start,
+        Route::Cloud(_) if let Some(error) = start.repo.as_ref().and_then(cloud_repo_refused) => {
+            return usage_failure(&error, global.output);
+        }
+        Route::Cloud(_) | Route::Peer(_) => start,
         // A joined machine runs the chat in its own folders: no clone or copy from here.
         Route::Joined(_)
             if start.repo.is_some() || start.from_folder.is_some() || !start.attach.is_empty() =>

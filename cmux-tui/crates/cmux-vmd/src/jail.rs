@@ -266,7 +266,6 @@ pub fn copy_out(src: &Path, dst: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn clone_or_copy(from: &std::fs::File, to: &std::fs::File, len: u64) -> Result<()> {
     use std::os::fd::AsRawFd as _;
     // SAFETY: FICLONE takes the source fd as its argument; both fds are open for this call.
@@ -295,15 +294,6 @@ fn clone_or_copy(from: &std::fs::File, to: &std::fs::File, len: u64) -> Result<(
         }
         off = hole;
     }
-    Ok(())
-}
-
-/// FICLONE and copy_file_range are Linux's; a host build elsewhere (a Mac's clippy) copies.
-#[cfg(not(target_os = "linux"))]
-fn clone_or_copy(from: &std::fs::File, to: &std::fs::File, len: u64) -> Result<()> {
-    to.set_len(0)?;
-    let copied = std::io::copy(&mut &*from, &mut &*to)?;
-    anyhow::ensure!(copied == len, "copied {copied} of {len} bytes");
     Ok(())
 }
 

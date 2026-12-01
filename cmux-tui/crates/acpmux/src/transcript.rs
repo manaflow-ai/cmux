@@ -251,6 +251,40 @@ impl Transcript {
         self.layout_dirty_from = self.layout_dirty_from.min(from);
     }
 
+    /// Removes user item `pos`, keeping the per-item indices after it in step.
+    fn remove_user_item(&mut self, pos: usize) -> Item {
+        self.invalidate_layout(pos);
+        let item = self.items.remove(pos);
+        self.removed_items.push(pos);
+        let moved: std::collections::HashMap<usize, u64> = self
+            .user_at
+            .drain()
+            .filter_map(|(k, v)| match k.cmp(&pos) {
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some((k - 1, v)),
+                std::cmp::Ordering::Less => Some((k, v)),
+            })
+            .collect();
+        self.user_at = moved;
+        for tt in self.turn_times.iter_mut() {
+            if tt.0 > pos {
+                tt.0 -= 1;
+            }
+        }
+        self.waiting_steers.retain(|(_, i)| *i != pos);
+        for (_, i) in self.waiting_steers.iter_mut() {
+            if *i > pos {
+                *i -= 1;
+            }
+        }
+        self.starts_turn = self.starts_turn.and_then(|s| match s.cmp(&pos) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(s - 1),
+            std::cmp::Ordering::Less => Some(s),
+        });
+        item
+    }
+
     /// Apply a `session/update` params object (live or replayed).
     /// Apply a live or replayed update. Records carry the daemon's sequence
     /// number; anything at or below what was already applied is a duplicate

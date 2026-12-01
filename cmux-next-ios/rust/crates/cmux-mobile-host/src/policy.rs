@@ -695,10 +695,9 @@ fn check_resource(object: &Map<String, Value>) -> Result<(), String> {
         group_params(operation, params)?;
     }
     if operation == "sidebar.pin" || operation == "sidebar.unpin" {
-        let one = params
-            .get("items")
-            .and_then(Value::as_array)
-            .is_some_and(|items| items.len() == 1 && items[0].as_str().is_some_and(document_workspace_item));
+        let one = params.get("items").and_then(Value::as_array).is_some_and(|items| {
+            items.len() == 1 && items[0].as_str().is_some_and(document_workspace_item)
+        });
         if !one {
             return Err(format!("{operation} takes exactly one workspace item from a phone"));
         }
@@ -852,10 +851,7 @@ pub fn ownership(line: &[u8]) -> Option<Ownership> {
         "sidebar.pin" | "sidebar.unpin" => {
             let item = params?.get("items")?.as_array()?.first()?.as_str()?;
             let (session, workspace) = document_item_parts(item)?;
-            Some(Ownership::DocumentWorkspaceItem {
-                session: session.into(),
-                workspace: format!("ws_{workspace}"),
-            })
+            Some(Ownership::DocumentWorkspaceItem { session: session.into(), workspace: format!("ws_{workspace}") })
         }
         _ => None,
     }
@@ -1436,7 +1432,7 @@ mod tests {
         for line in [
             resource("notification.clear", current.clone(), Some("cmux-next-ios-notification-clear-1")),
             resource("sidebar_layout.get", current.clone(), None),
-            resource("sidebar.get", current, None),
+            resource("sidebar.get", current.clone(), None),
             resource(
                 "sidebar.pin",
                 json!({"machine": "current", "session": "current",

@@ -197,8 +197,8 @@ fn a_running_terminal_does_not_park_as_ended() {
 #[test]
 fn a_replay_parks_only_when_it_is_the_smaller_copy() {
     let replay = |len: usize| VtReplay { bytes: vec![b'x'; len], ..VtReplay::default() };
-    assert!(replay_pays(&replay(100), Some(10)), "a small replay beats the page floor");
-    assert!(replay_pays(&replay(100_000), Some(1_000_000)));
-    assert!(!replay_pays(&replay(1_000_000), Some(100_000)));
-    assert!(!replay_pays(&replay(1_000_000), None));
+    assert!(super::replay_pays(&replay(100), Some(10)), "a small replay beats the page floor");
+    assert!(super::replay_pays(&replay(100_000), Some(1_000_000)));
+    assert!(!super::replay_pays(&replay(1_000_000), Some(100_000)));
+    assert!(!super::replay_pays(&replay(1_000_000), None));
 }

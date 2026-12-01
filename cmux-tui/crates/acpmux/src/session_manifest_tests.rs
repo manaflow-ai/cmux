@@ -170,9 +170,9 @@ fn the_mark_holds_only_for_its_folder_and_replaces_a_profiles_own() {
     // The recorded answer wins without reading settings.
     assert!(!claude_all_tools(&env, || panic!("derived although marked")));
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/elsewhere"));
-    assert!(!env.contains_key(RECORDED_ENV));
+    assert!(env.get(RECORDED_ENV).is_none());
     mark_with(false, &mut env, Some(&m), std::path::Path::new("/repo"));
-    assert!(!env.contains_key(RECORDED_ENV));
+    assert!(env.get(RECORDED_ENV).is_none());
 }
 
 /// A Codex chat's folder and its fake Codex (`agent_tools_tests.rs`), with its own `CODEX_HOME`.

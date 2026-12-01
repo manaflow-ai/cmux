@@ -24,10 +24,8 @@ pub enum AutoCloudError {
         /// `auto.snapshot_incomplete`: the chunks the store does not have.
         missing: Vec<String>,
     },
-    /// No answer arrived: no network, a timeout, a dropped connection. `sign_in`: the call was
-    /// never sent, since this machine had no sign-in to send it with (not signed in yet, the
-    /// app not answering): retryable the same, but the person's to fix, not the network's.
-    Transport { message: String, sign_in: bool },
+    /// No answer arrived: no network, a timeout, a dropped connection.
+    Transport { message: String },
     /// An answer arrived that this build cannot read.
     Decoding { message: String },
 }
@@ -69,21 +67,7 @@ impl AutoCloudError {
     }
 
     pub fn transport(message: impl Into<String>) -> AutoCloudError {
-        AutoCloudError::Transport { message: message.into(), sign_in: false }
-    }
-
-    /// The call was not sent: there was no sign-in to send it with, for the reason `message`
-    /// (`cmux is not signed in`).
-    pub fn signed_out(message: impl Into<String>) -> AutoCloudError {
-        AutoCloudError::Transport { message: message.into(), sign_in: true }
-    }
-
-    /// Why there was no sign-in, when that is why the call was not sent.
-    pub fn sign_in_problem(&self) -> Option<&str> {
-        match self {
-            AutoCloudError::Transport { message, sign_in: true } => Some(message),
-            _ => None,
-        }
+        AutoCloudError::Transport { message: message.into() }
     }
 
     pub fn decoding(message: impl Into<String>) -> AutoCloudError {
@@ -217,10 +201,7 @@ impl fmt::Display for AutoCloudError {
             AutoCloudError::Http { status, raw_code, message, .. } => {
                 write!(f, "the Cloud answered {status} {raw_code}: {message}")
             }
-            AutoCloudError::Transport { message, sign_in: true } => {
-                write!(f, "no cmux sign-in to call the Cloud with: {message}")
-            }
-            AutoCloudError::Transport { message, sign_in: false } => {
+            AutoCloudError::Transport { message } => {
                 write!(f, "the Cloud did not answer: {message}")
             }
             AutoCloudError::Decoding { message } => {

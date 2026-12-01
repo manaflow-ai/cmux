@@ -1,5 +1,4 @@
 // A command row names the work and opens to the full shell input, output and exit status.
-import { tagWord } from "./tagWord";
 import { useToolRowCount } from "./toolRowCount";
 import { useFindReveal } from "./chatFind";
 import { memo, useId, useMemo, useState, useContext } from "react";
@@ -143,7 +142,7 @@ export const CommandRow = memo(function CommandRow({ item }: { item: AcpmuxActiv
         </span>
         {tag && (
           <span className="cv-command__failed" data-find-skip>
-            {tagWord(tag)}
+            {tag}
           </span>
         )}
         <span className="cv-command__meta">

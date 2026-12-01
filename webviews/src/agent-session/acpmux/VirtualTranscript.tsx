@@ -3669,17 +3669,6 @@ function TranscriptView({
   const [roomGone, setRoomGone] = useState<
     { sessionId?: string; firstId: string; room: number; end: number } | undefined
   >();
-  // A chat whose rows were drawn at the view's foot (shorter than the view, older history still to load)
-  // keeps them there for as long as it is shown, also once nothing older is left. Decided from
-  // `canLoadOlder` alone, a short chat whose open page was cut (the open's 16 KB page, direct.ts
-  // FIRST_PAGE_BYTES) drew at the foot, and when the rest of its history landed every row dropped to the
-  // view's top (Austin, 2026-11-29: "it starts from the bottom, it loads up, and then it just shifts all
-  // the way to the top"; test/chat-load-no-jump-browser.test.ts). A chat never drawn there (a new chat)
-  // keeps its rows at the top.
-  const [footSession, setFootSession] = useState<string | undefined>();
-  if (canLoadOlder && rows.length > 0 && sessionId !== undefined && footSession !== sessionId)
-    setFootSession(sessionId);
-  const anchorsAtFoot = canLoadOlder || (sessionId !== undefined && footSession === sessionId);
   // The view's height and saved place for a cold open's estimate (`roughAbove`), read without becoming inputs.
   const coldView = useRef({ height, openAt });
   coldView.current = { height, openAt };
@@ -3985,10 +3974,9 @@ function TranscriptView({
     // A first page shorter than the view, with older history still to load, sits at the view's foot from its
     // first paint, where the end-pinned view puts it once the older room arrives. Drawn from the top, every
     // visible row dropped by the slack then (22 px in chat-open-breakpoint-harness; Leo, 2026-11-12: nothing
-    // visible moves after the first paint). A chat that started empty here (a new chat) keeps its
-    // rows at the top (`anchorsAtFoot`).
+    // visible moves after the first paint). A chat with nothing older keeps its rows at the top.
     const rowsHeight = placed.totalHeight - placedOrigin;
-    const footFill = anchorsAtFoot && height > 0 ? Math.max(0, height - rowsHeight) : 0;
+    const footFill = canLoadOlder && height > 0 ? Math.max(0, height - rowsHeight) : 0;
     // Only the part over the held room is the foot's: `giveRoomNearTop` never gives it up.
     const nextFootRoom = Math.max(0, footFill - reserved.reserve);
     const layout = placedWithOrigin(placed, Math.max(reserved.reserve, footFill));
@@ -4024,7 +4012,6 @@ function TranscriptView({
     attachmentView,
     scaledRowWidth,
     canLoadOlder,
-    anchorsAtFoot,
     height,
     earlier,
     promptCount,

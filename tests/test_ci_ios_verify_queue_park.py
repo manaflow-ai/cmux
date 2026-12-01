@@ -60,11 +60,8 @@ class DispatchStepTest(unittest.TestCase):
         self.assertNotIn("--queue-timeout", cmd)
         self.assertEqual(run["result"], "fail")
 
-    def test_signed_in_step_waits_without_a_deadline(self) -> None:
-        # No JOB_END_EPOCH (a coordinator's run): the signed step waits as before. Under a deadline it is bounded
-        # (tests/test_ci_ios_verify_signed_bound.py).
-        with mock.patch.dict(ios_verify.os.environ, {"JOB_END_EPOCH": ""}):
-            _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
+    def test_signed_in_step_waits(self) -> None:
+        _, cmd = self.dispatch(self.step("pair-e2e"), 0, 600, signed="agent")
         self.assertNotIn("--queue-timeout", cmd)
 
 

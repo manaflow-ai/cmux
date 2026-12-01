@@ -507,7 +507,7 @@ fn build_harness_command(
                 let runtime = session_tmp::user_runtime_dir(uid);
                 let mac = cfg!(target_os = "macos");
                 let mut pins =
-                    session_tmp::env_for(&dir, agent, blank, mac, runtime.as_deref(), uid);
+                    session_tmp::env_for(&dir, &agent, blank, mac, runtime.as_deref(), uid);
                 if family_name == "claude" {
                     // Only the profile's own value wins: one the daemon
                     // inherited (started from a Claude) is another session's.

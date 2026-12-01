@@ -9,15 +9,18 @@ import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextWakeups
 
-/// Instant new tab (plans/cmux-next/new-tab.md section 2): ONE prewarmed new tab page per app (Lawrence: "a pool of 1"),
-/// loaded, rendered and connected to acpmux, parked out of sight in the key main window. When another main window becomes key
-/// the parked page moves there (a reparent, no reload). Opening the new tab page in any window adopts it in the same main-actor
-/// turn (no load, no React mount on the open path); the next spare starts ``openSettle`` after a handout (else once input is
-/// quiet for ``idleInput``), so making a web view never lands in an open's frames (nor, when idle, in typing). The spare is
-/// parked at the size of the pane content Cmd-T fills (the target window's focused pane) and follows it in one fit once the
-/// layout is still, never in a motion's frames (RESIZE MAIN BUDGET: in a key resize's spring that fit cost a frame); a Cmd-T
-/// during a motion puts it in its pane, whose layout sizes it (`debug.new_tab` records that as `Opening.refit`). Memory
-/// pressure drops the spare. A spare exists while the new tab page is likely: a person's Cmd-T always opens it.
+/// Instant new tab (plans/cmux-next/new-tab.md section 2): ONE prewarmed new
+/// tab page per app (Lawrence: "a pool of 1"), loaded, rendered and connected
+/// to acpmux, parked out of sight in the key main window. When another main
+/// window becomes key the parked page moves there (a reparent, no reload).
+/// Opening the new tab page in any window adopts it in the same main-actor
+/// turn (no load, no React mount on the open path); the next spare starts
+/// ``openSettle`` after a handout (else once input is quiet for ``idleInput``),
+/// so making a web view never lands in an open's frames (nor, when idle, in typing). The spare is parked at the size of the
+/// pane content Cmd-T fills (the target window's focused pane) and follows it in one fit once the layout is still, never in
+/// a motion's frames (RESIZE MAIN BUDGET: in a key resize's spring that fit cost a frame); a Cmd-T during a motion puts
+/// it in its pane, whose layout sizes it (`debug.new_tab` records that as `Opening.refit`). Memory pressure drops the spare. A spare
+/// exists while the new tab page is likely: a person's Cmd-T always opens it.
 @MainActor
 final class NewTabSparePool {
     typealias Opening = AgentPaneSpareOpening
@@ -260,7 +263,6 @@ final class NewTabSparePool {
         }
         covers.forget(view)
         view.isHidden = false
-        if refill != .idle { view.handOutOpenTiming() } // the tab's open starts here, not at the spare's load; a reservation opens nothing
         // The launch's page took the prewarmed spare: the next one starts once that page painted,
         // not after quiet input, so a Cmd-N right after launch finds a page loading (cx-ec99).
         if !warmedOnce {
@@ -288,7 +290,6 @@ final class NewTabSparePool {
         BenchSpans.measure("pool.recycle") {
             view.adoptNewTab(NewTabPage.sparePage(services))
             slot.parked(view)
-            view.parkOpenTiming()
         }
         schedulePrepare()
         if !refills.isOpening { snapshotParked(view) } // never a capture while an open settles (as `fitParked`)
@@ -404,7 +405,6 @@ final class NewTabSparePool {
         view.autoresizingMask = [.width, .height]
         parking.addSubview(view)
         slot.parked(view)
-        view.parkOpenTiming() // a spare is no chat's open until a tab takes it
         snapshotParked(view)
         schedulePrepare()
         if wantsPage { scheduleWarm() }

@@ -220,3 +220,12 @@ fn wait_for_links(links: &'static IdleLinks) {
         }
     }
 }
+
+/// Tests: whether the poller thread is running and how many links it holds.
+#[cfg(test)]
+pub(super) fn parked_for_test() -> (bool, usize) {
+    idle_links().map_or((false, 0), |links| {
+        let state = links.state.lock().recover_poison();
+        (state.running, state.parked.len())
+    })
+}
