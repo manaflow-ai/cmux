@@ -3,7 +3,8 @@
 // Show and Copy ask the app, which authenticates the person and uses a native sheet or the
 // pasteboard. Keys belong to the app's key dispatcher; the page handles none itself.
 // Each section's list is windowed: only the rows near the viewport are mounted, plus the focused
-// row and the one whose username is being edited. Rows are memoized on their row and offset with
+// row and the one whose username is being edited, and the rows native Tab moves to (the first, the
+// last and the focused row's neighbours). Rows are memoized on their row and offset with
 // stable handlers, so a focus, a scroll step or a reply that changes one row draws only that row.
 import {
   memo,
@@ -20,7 +21,8 @@ import {
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useStableHandlers } from "../../agent-session/acpmux/stableHandlers";
 import type { Strings } from "../shared/i18n";
-import { useLasting } from "../../ui/lasting";
+import { ConnectionChip } from "../../ui/ConnectionChip";
+import { useConnectionQuiet } from "../../ui/lasting";
 import {
   filterExceptions,
   filterPasskeys,
@@ -34,9 +36,11 @@ import {
   sortPasskeys,
   type SortMode,
   type Windowed,
+  neighbourStop,
 } from "./model";
 import type { PasswordsStore } from "./store";
 import type { PasswordException, SavedPasskey, SavedPassword } from "./types";
+import { intl } from "../../ui/intl";
 
 /** Item heights before the first of their kind is measured (styles.css): a site's header carries its
  *  group's 4 px above, its last login the 4 px below. */
@@ -48,7 +52,7 @@ const OVERSCAN = 20;
 const dateFormats = new Map<string, Intl.DateTimeFormat>();
 function dateFormat(language: string): Intl.DateTimeFormat {
   let format = dateFormats.get(language);
-  if (!format) dateFormats.set(language, (format = new Intl.DateTimeFormat(language, { dateStyle: "medium" })));
+  if (!format) dateFormats.set(language, (format = intl.DateTimeFormat(language, { dateStyle: "medium" })));
   return format;
 }
 
@@ -106,7 +110,7 @@ export function PasswordsPage({ store, strings }: { store: PasswordsStore; strin
   const disconnected = snap.connection === "disconnected";
   // A lost link keeps the list on screen and says so only once it lasts (ui/lasting.ts): a daemon
   // restart drops it for a few seconds, and the person has nothing to do (Leo, 2026-11-14).
-  const downLasting = useLasting(disconnected);
+  const downLasting = useConnectionQuiet(disconnected);
   const logins = useMemo(
     () => loginList(groupBySite(filterPasswords(snap.passwords, snap.text), snap.sort)),
     [snap.passwords, snap.text, snap.sort],
@@ -142,11 +146,20 @@ export function PasswordsPage({ store, strings }: { store: PasswordsStore; strin
     onRemovePasskey: (row: SavedPasskey) => void store.removePasskey(row),
     onRemoveException: (row: PasswordException) => void store.removeException(row),
   });
-  const kept = (list: Windowed<unknown>, ...keys: (string | undefined)[]) =>
-    keys.flatMap((key) => {
+  // Native Tab walks the DOM, so the items it moves to stay mounted too: the first and the last item
+  // that holds a tab stop (where Tab and Shift-Tab enter the list) and the focused one's neighbours
+  // (where they leave it), however far the list scrolled. The browser scrolls the row Tab reached into
+  // view and the window follows.
+  const kept = (list: Windowed<unknown>, ...keys: (string | undefined)[]) => {
+    const indexes = [list.firstStop, list.lastStop];
+    for (const key of keys) {
       const index = key === undefined ? undefined : list.place.get(key);
-      return index === undefined ? [] : [index];
-    });
+      if (index === undefined) continue;
+      indexes.push(index);
+      if (key === focused) indexes.push(neighbourStop(list, index, -1), neighbourStop(list, index, 1));
+    }
+    return indexes.filter((index) => index >= 0);
+  };
 
   const notice = snap.notice && (
     <output className={`pw-notice ${snap.notice.kind}`}>
@@ -247,9 +260,9 @@ export function PasswordsPage({ store, strings }: { store: PasswordsStore; strin
       </header>
       {notice}
       <div ref={setScroller} className="pw-scroll" onFocus={onFocus} onBlur={onBlur}>
-        {downLasting ? (
-          <p className="pw-empty pw-disconnected">{t("passwords.page.disconnected")}</p>
-        ) : snap.loading ? (
+        {/* The rows stay while the link is down; a corner mark says so once it lasts (ui/ConnectionChip.tsx). */}
+        {downLasting ? <ConnectionChip text={t("passwords.page.disconnected")} /> : null}
+        {snap.loading ? (
           <p className="pw-empty">{t("passwords.page.loading")}</p>
         ) : disconnected && !snap.passwords.length && !snap.passkeys.length && !snap.exceptions.length ? (
           // Nothing read yet and the link is down: nothing to draw, and no false "No passwords" either.

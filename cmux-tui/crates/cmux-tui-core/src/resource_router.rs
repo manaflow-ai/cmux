@@ -8,6 +8,7 @@ use cmux_json::JsonSet as _;
 mod auxiliary;
 mod browser_engine;
 pub(crate) mod browser_import;
+mod chat_column;
 mod chats;
 mod close_value;
 mod config;
@@ -255,11 +256,11 @@ fn parse_resource_envelope(message: &str) -> Result<RequestEnvelope, ResourceErr
 /// Envelope rules and the operation's catalog params, on an envelope that
 /// is already parsed (it is moved into the request, never parsed again).
 pub(crate) fn validate_resource_envelope(
-    envelope: RequestEnvelope,
+    mut envelope: RequestEnvelope,
     actor: crate::workspace_registry::Actor,
 ) -> Result<ParsedResourceRequest, ResourceError> {
     envelope.validate()?;
-    let (selectors, fields) = validate_catalog_params(envelope.operation, &envelope.params)?;
+    let (selectors, fields) = validate_catalog_params(envelope.operation, &mut envelope.params)?;
     Ok(ParsedResourceRequest { envelope, selectors, fields, actor })
 }
 
@@ -272,6 +273,11 @@ fn dispatch_resource_request(
     browser_engine::route_to_frontend(mux, &mut request)?;
     browser_engine::refuse_without_provider(mux, &request)?;
     crate::debug_spans::mark("router.provider_checked");
+    // A terminal for a workspace that holds only an agent chat: a new
+    // column on the chat's right, never a tab among the chat's own.
+    if let Some(created) = chat_column::dispatch(mux, &request)? {
+        return Ok(created);
+    }
     match operation_owner(operation) {
         OperationOwner::Session => session::dispatch(mux, request),
         OperationOwner::Content => content::dispatch(mux, request),
@@ -342,6 +348,25 @@ fn dispatch_resource_request(
                         .iter()
                         .take(limit)
                         .cloned()
+                        .map(|mut row| {
+                            let delivery = row
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .and_then(|id| NotificationPublicId::parse(id).ok())
+                                .and_then(|id| mux.notification_post(&id))
+                                .and_then(|post| post.delivery);
+                            if let Some(delivery) = delivery {
+                                row.set(
+                                    "delivery",
+                                    json!({
+                                        "desktop": delivery.desktop.as_str(),
+                                        "reason": delivery.reason,
+                                        "at_ms": WireDecimal::new(delivery.at_ms),
+                                    }),
+                                );
+                            }
+                            row
+                        })
                         .collect(),
                 ))
             }
@@ -1146,6 +1171,8 @@ pub(super) fn validation_error(message: &str, details: Value) -> ResourceError {
 }
 
 #[cfg(test)]
+mod browser_after_tests;
+#[cfg(test)]
 mod browser_engine_tests;
 #[cfg(test)]
 mod closed_content_tests;
@@ -1158,10 +1185,16 @@ mod pane_move_tests;
 #[cfg(test)]
 mod partial_create_tests;
 #[cfg(test)]
+mod sidebar_doc_catalog_tests;
+#[cfg(test)]
 mod split_fit_tests;
 #[cfg(test)]
 mod split_focus_tests;
 #[cfg(test)]
+mod terminal_after_tests;
+#[cfg(test)]
 mod terminal_get_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod version_skew_contract_tests;

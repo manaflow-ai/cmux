@@ -380,7 +380,7 @@ class Inputs(unittest.TestCase):
         path = os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-quality-report.yml")
         with open(path) as f:
             workflow = f.read()
-        self.assertIn('quality-report.py merge-god-small --out "$out/god-small.json" "${god_inputs[@]}"', workflow)
+        self.assertIn('quality-report.py merge-god-small --out "$out/god-small.json" ${god_inputs[@]+"${god_inputs[@]}"}', workflow)
         self.assertNotIn('json.dump({"rows": rows}', workflow)
 
     def test_anim_coverage_shapes(self):
@@ -442,6 +442,20 @@ class Sticky(unittest.TestCase):
         bad = self.report(10, 1)
         bad["v2_home"] = {"status": "no report", "exit": 124, "error": "ran past 17 minutes", "why": None}
         self.assertFalse(qr.sticky_done_today(qr.sticky_body(bad, "md", ""), "2026-11-10"))
+
+    def test_done_today_needs_no_failed_gate(self):
+        # 2026-12-01 00:20Z: the home wrote, the acpmux-lib gates failed; that night must stay open for a rerun.
+        red = self.report(10, 1)
+        red["v2_home"] = {"status": "wrote", "exit": 0, "error": None, "why": None}
+        red["god_vs_small"]["rows"] = [{"name": "v2.acpmux.x", "status": "failed", "reason": "no measure"},
+                                       {"name": "v2.book.y", "status": "ok"}]
+        self.assertFalse(qr.sticky_done_today(qr.sticky_body(red, "md", ""), "2026-11-10"))
+        red["god_vs_small"]["rows"] = red["god_vs_small"]["rows"][1:]
+        self.assertTrue(qr.sticky_done_today(qr.sticky_body(red, "md", ""), "2026-11-10"))
+
+    def test_done_today_reruns_a_row_without_v2_failed(self):
+        old = ('<!-- quality-history: [{"at":"2026-11-10","v2_home":"wrote"}] -->')
+        self.assertFalse(qr.sticky_done_today(old, "2026-11-10"))
 
     def test_write_sticky_keeps_good_day_against_bad_run(self):
         good = self.report(10, 1)
@@ -597,6 +611,29 @@ class WorkflowRepair(unittest.TestCase):
         self.assertIn("done-today", workflow)
         self.assertNotIn("actions/cache/restore", workflow)
         self.assertNotIn("actions/cache/save", workflow)
+
+    def test_gate_profile_overrides_every_single_unit_release_package(self):
+        # Nov 21-24: #47836 gave `[profile.release.package.cmux-tui-core]` codegen-units = 1. `[profile.gate]` inherits
+        # release's package overrides, so the gate test build of cmux-tui-core took 35 minutes, the gate step ran out
+        # its limit and the last group (the v2.pr04.* rows) never ran. Every package release builds at fewer units than
+        # the gate profile needs its own `[profile.gate.package.X]` line with at least the gate profile's units.
+        try:
+            import tomllib
+        except ImportError:  # Python before 3.11: this test must never stop the report itself
+            self.skipTest("tomllib needs Python 3.11")
+        root = os.path.join(HERE, "..", "..", "..")
+        with open(os.path.join(root, "cmux-tui", "Cargo.toml"), "rb") as handle:
+            profiles = tomllib.load(handle)["profile"]
+        gate = profiles["gate"]
+        self.assertEqual(gate.get("inherits"), "release")
+        gate_units = gate["codegen-units"]
+        gate_packages = gate.get("package", {})
+        slow = []
+        for name, override in profiles["release"].get("package", {}).items():
+            units = gate_packages.get(name, {}).get("codegen-units", override.get("codegen-units", gate_units))
+            if units < gate_units:
+                slow.append(f"{name}: codegen-units {units} under the gate profile (add [profile.gate.package.{name}])")
+        self.assertEqual(slow, [])
 
     def test_cargo_steps_before_the_home_end_inside_their_step_limit(self):
         # Nov 19: a continue-on-error cargo step ahead of the home hit its timeout-minutes; the CI runner signalled
