@@ -123,6 +123,16 @@ const ALLOWED: readonly { file: string; line: string; why: string }[] = [
     why: "the card's own refusal sentence, shown as is (ops.ts state `error {action, code, message}`, as the hub's)",
   },
   {
+    file: "settings/components/BillingCard.tsx",
+    line: "SIGNED_OUT.test(query.error.message)",
+    why: "matches the signed-out reason to pass a flag; the card shows its own sentence, never the text",
+  },
+  {
+    file: "settings/components/DeveloperTokensCard.tsx",
+    line: '.test(error.message ?? "")',
+    why: "matches the signed-out reason (exit status 3) to return a flag; never shown",
+  },
+  {
     file: "settings/store.ts",
     line: "message: reply.error.message } };",
     why: "carries the host's refusal sentence into the answer the autocloud card shows as is (store.ts runAutocloud)",
