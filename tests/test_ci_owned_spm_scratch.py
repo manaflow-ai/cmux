@@ -498,6 +498,37 @@ class Scratch(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.lease()
 
+    def test_a_submodule_gitlinks_empty_directory_stays_in_the_root(self):
+        # The daemon tests' same-tree fetch runs `git status` in the root: a missing gitlink directory
+        # reads ` D ghostty-next` and pin-cmux-tui.sh refuses the tree as dirty.
+        self.checkout()
+        git(self.workspace, "update-index", "--add", "--cacheinfo",
+            "160000,1111111111111111111111111111111111111111,ghostty-next")
+        git(self.workspace, "commit", "-qm", "gitlink")
+        (self.workspace / "ghostty-next").mkdir()
+        source = self.lease()
+        self.assertTrue((source / "ghostty-next").is_dir())
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+        status = subprocess.run(["git", "-C", str(source), "status", "--porcelain", "--ignore-submodules=dirty",
+                                 "--", "ghostty-next"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(status, "")
+        scratch.release_holders()
+        (source / "ghostty-next/stale.c").write_text("a deinit leaves nothing here")
+        source = self.lease()
+        self.assertEqual(list((source / "ghostty-next").iterdir()), [])
+
+    def test_a_packed_refs_checkouts_empty_git_directories_stay_in_the_root(self):
+        # After pack-refs .git/refs/heads and refs/tags hold no file: dropping them leaves a .git git
+        # refuses ("not a git repository"), and build-web-bundles.sh's `git clean` fails (hosted#1705).
+        self.checkout()
+        git(self.workspace, "pack-refs", "--all")
+        self.assertEqual(list((self.workspace / ".git/refs/heads").iterdir()), [])
+        source = self.lease()
+        self.assertTrue((source / ".git/refs/heads").is_dir())
+        inside = subprocess.run(["git", "-C", str(source), "rev-parse", "--is-inside-work-tree"],
+                                capture_output=True, text=True)
+        self.assertEqual((inside.returncode, inside.stdout.strip()), (0, "true"), inside.stderr)
+
     def test_a_directory_the_cleanup_walk_cannot_read_fails_the_mirror(self):
         # os.walk skips a directory it cannot list unless told otherwise: its stale files would stay in the root.
         self.checkout()
@@ -895,6 +926,31 @@ class SeedRoot(unittest.TestCase):
         self.assertIsNone(self.seed_lease())  # the second job takes the shared roots instead
         scratch.release_holders()
         self.assertEqual(self.seed_lease(), self.seed)
+
+    def test_the_seed_job_builds_in_a_provisioned_root_not_beside_its_checkout(self):
+        # 2026-11-30: the seed jobs moved to owned Macs, whose checkout is under the runner's own _work, and the
+        # seed job's mirror refused every pool ("not beside"). seed-build holds the root as the fast tier does.
+        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
+        self.assertEqual(scratch.seed_build(self.workspace, self.seed, env, store=self.store), self.seed)
+        self.assertEqual((self.seed / "Packages/macOS/B/Sources/b.swift").read_text(), "let b = 1\n")
+        # Held: a fast-tier job (or a second seed job) on this mini takes no root, and the seed job seeds nothing.
+        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
+
+    def test_the_seed_job_seeds_nothing_in_an_unknown_or_unprovisioned_root(self):
+        env = {"CMUX_FAST_TIER_SEED_WORKSPACE": str(self.seed), "RUNNER_NAME": RUNNER}
+        other = Path(self.tmp.name) / "runner/_work/elsewhere/cmux"
+        self.assertIsNone(scratch.seed_build(self.workspace, other, env, store=self.store))
+        (self.seed.parent / SEED_MARKER).unlink()
+        self.assertIsNone(scratch.seed_build(self.workspace, self.seed, env, store=self.store))
+
+    def test_the_seed_workflow_takes_the_root_and_gates_its_build_on_it(self):
+        text = (ROOT / ".github/workflows/cmux-next-fast-tier-seed.yml").read_text()
+        self.assertIn('owned_spm_scratch.py seed-build "$POOL_WORKSPACE"', text)
+        self.assertNotIn("exit 1\n          fi\n          rm -rf \"$POOL_WORKSPACE\"", text)
+        for step in ("Compute fast-tier cache keys", "Record the build's input times", "Run the fast tier",
+                     "Check that every build passed"):
+            block = text.split(f"- name: {step}\n", 1)[1].split("- name:", 1)[0]
+            self.assertIn("steps.root.outputs.root != ''", block, step)
 
     PREFIX = "cmux-next-fast-v3-swift-macOS-ARM64-aaaa-bbbb-cccc-"
 

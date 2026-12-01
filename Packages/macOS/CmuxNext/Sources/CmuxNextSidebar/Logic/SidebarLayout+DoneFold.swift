@@ -80,7 +80,8 @@ nonisolated extension SidebarLayout {
         let counted = indices.map { limits($0) && !(sinks && workspace($0)?.isArchived == true) }
         let rule = ListRule(rule: "fold", drawn: entries(drawn), workspaces: indices.map { workspace($0).map(ListWorkspace.init) },
                             limits: counted, options: ListOptions(o, list: id))
-        let folded = rules(rule)?.drawn?.map { ($0.index, $0.depth) } ?? drawn
+        // A relayout asks again for every list with unchanged rows: answered by the model's cache, not a JSON call.
+        let folded = o.listRules.reply(rule) { rules(rule) }?.drawn?.map { ($0.index, $0.depth) } ?? drawn
         return sinks ? sinkingArchived(folded, workspace: workspace) : folded
     }
 

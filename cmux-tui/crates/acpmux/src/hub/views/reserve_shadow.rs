@@ -137,6 +137,7 @@ impl Shadow {
     }
 }
 
+// test-hook-allow: holds no hook; the daemon's shadow-run state, plain data (cmux-host-budget's ReserveTracker and ReserveReason)
 // test-hook-allow: the daemon's one reserve tracker, runtime state and no hook; the tests build their own Shadow
 static SHADOW: Mutex<Option<Shadow>> = Mutex::new(None);
 
@@ -156,6 +157,6 @@ pub(crate) fn judge_now(
     Some(shadow.get_or_insert_with(Shadow::default).judge(person, &input, log.as_deref()))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "reserve_shadow_tests.rs"]
 mod tests;
