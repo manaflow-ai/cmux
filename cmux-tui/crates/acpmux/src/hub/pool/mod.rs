@@ -65,7 +65,9 @@ pub use reserved::parse_shapes as parse_home_shapes;
 pub use spare::person_spare_shapes;
 #[cfg(test)]
 pub(super) use start::held_reports_full_access;
-use start::{end_pooled, end_pooled_host};
+// `hub::lifecycle` ends a claimed entry it could not reopen into (`end_pooled`).
+pub(super) use start::end_pooled;
+use start::end_pooled_host;
 
 /// How often a pooled start reports that it is still waiting. This is a
 /// progress signal, not a deadline for a live harness.
