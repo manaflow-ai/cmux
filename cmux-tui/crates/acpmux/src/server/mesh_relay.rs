@@ -1095,7 +1095,7 @@ fn without_unsent_answer(mut params: serde_json::Value, message: &InMessage) -> 
 /// The machine a `move_out` asked with `to: "local"` moves the chat to: the asker, as the hub
 /// stamped it (its daemon key, and its host when the stamp names one), the shape
 /// `transfer_hub {resolve}` answers.
-fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
+pub(crate) fn local_move_target(key: &str, host: Option<&str>) -> serde_json::Value {
     let mut machine = serde_json::json!({"daemonId": key});
     if let Some(host) = host.filter(|h| !h.is_empty()) {
         machine["host"] = serde_json::Value::String(host.to_owned());
