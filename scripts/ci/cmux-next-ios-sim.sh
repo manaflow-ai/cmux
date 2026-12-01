@@ -1082,7 +1082,6 @@ compile_open "FFI, xcodegen and the apps"
 # in one of the worker's warm cargo target dirs (ios_ffi_cache.py build), so it recompiles only the
 # path crates, not every registry crate. (A listperf base build below runs its own commit's script,
 # which may predate CARGO_TARGET_DIR, so it builds in its checkout.)
-if grep -q 'CmuxMobileKit' cmux-next-ios/project.yml; then
 ffi_cache=(python3 -I scripts/ci/ios_ffi_cache.py)
 ffi_log="$work/ffi-cache.log"
 : >"$ffi_log"
@@ -1150,9 +1149,6 @@ fi
 grep -h '^ios-ffi cache:' "$ffi_log" || true
 grep -h '^ios-ffi target:' "$work/ffi.log" 2>/dev/null | sed 's/^/- /' | tee -a "$summary" || true
 note "- FFI: $((SECONDS - t0)) s ($ffi_how)"
-else
-  note "- FFI: skipped (not used by project.yml)"
-fi
 (cd cmux-next-ios && "$xcodegen" generate -q) >"$work/xcodegen.log" 2>&1 || {
   cat "$work/xcodegen.log"; echo "error: xcodegen failed" >&2; exit 1; }
 # A runner with the glaeda disk registry exports CMUX_DERIVED_DATA_SLOT: its per-stream DerivedData root.

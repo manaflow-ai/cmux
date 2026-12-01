@@ -35,6 +35,16 @@ set -euo pipefail
 
 rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cmux_mobile_dir="$(cd "$rust_dir/.." && pwd)"
+if ! grep -q 'CmuxMobileKit' "$cmux_mobile_dir/project.yml" 2>/dev/null; then
+  mkdir -p "$cmux_mobile_dir/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework" \
+           "$cmux_mobile_dir/CmuxMobileKit/Sources/CmuxMobileLinkFFI"
+  printf '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>\n' \
+    > "$cmux_mobile_dir/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist"
+  printf '// CmuxMobileLinkFFI unused by SwiftUIApp\n' \
+    > "$cmux_mobile_dir/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
+  echo "ios-ffi target: skipped (project.yml does not use CmuxMobileKit)"
+  exit 0
+fi
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 # Thin LTO would leave LLVM bitcode that Apple's ld may not read.
