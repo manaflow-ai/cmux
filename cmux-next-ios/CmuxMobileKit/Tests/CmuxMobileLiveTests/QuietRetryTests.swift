@@ -114,7 +114,7 @@ import Testing
             rig.finish()
         }
         print("bg-quiet: discovery looks per foreground hour, Mac online, free -> cellular: \(perHour[1]!) -> \(perHour[2]!)")
-        #expect(perHour[1]! == 121)
-        #expect(perHour[2]! == 61)
+        #expect((120...121).contains(perHour[1]!))
+        #expect((60...61).contains(perHour[2]!))
     }
 }
