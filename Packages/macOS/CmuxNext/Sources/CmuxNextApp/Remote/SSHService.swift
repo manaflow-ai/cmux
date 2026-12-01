@@ -48,13 +48,8 @@ final class SSHService {
     @ObservationIgnored private let mainWork: MainWorkScheduler
 
     /// - Parameter mainWork: The app's ``MainWorkScheduler`` (AppServices passes the one it was built with).
-    /// The return moments (activation, wake, network) this service reconnects on; tests pass their own.
-    @ObservationIgnored private let returns: @MainActor () -> AsyncStream<ReturnSignal>
-
-    init(machines: MachineRegistry, bundleID: String?, mainWork: MainWorkScheduler,
-         returns: @escaping @MainActor () -> AsyncStream<ReturnSignal> = { ReturnSignals.stream() }) {
+    init(machines: MachineRegistry, bundleID: String?, mainWork: MainWorkScheduler) {
         self.machines = machines
-        self.returns = returns
         self.mainWork = mainWork
         paths = SSHPaths.standard(bundleID: bundleID)
         binary = try? DaemonLauncher.resolveBinary(bundle: .main, environment: ProcessInfo.processInfo.environment)
@@ -94,10 +89,9 @@ final class SSHService {
     // MARK: Lifecycle
 
     func start() {
-        let returns = returns()
         observers.append(Task { [weak self] in
-            for await signal in returns {
-                self?.wakeAll(Self.wake(for: signal))
+            for await signal in ReturnSignals.stream() {
+                self?.wakeAll(signal == .systemWake ? .systemWake : .appActivated)
             }
         })
         let machines = machines
@@ -118,14 +112,6 @@ final class SSHService {
         for observer in observers { observer.cancel() }
         observers.removeAll()
         for session in machines.ssh { session.close() }
-    }
-
-    static func wake(for signal: ReturnSignal) -> SSHConnectionMachine.Wake {
-        switch signal {
-        case .appActivated: .appActivated
-        case .systemWake: .systemWake
-        case .networkChanged: .networkChanged
-        }
     }
 
     private func wakeAll(_ wake: SSHConnectionMachine.Wake) {
