@@ -474,6 +474,6 @@ fn missing_harness_skips_hosts_without_the_requested_harness() {
     assert_eq!(kept_names, ["agy-box", "legacy-box"]);
     assert_eq!(
         down,
-        [("claude-box".to_owned(), "harness "antigravity" is not installed here".to_owned())]
+        [("claude-box".to_owned(), r#"harness "antigravity" is not installed here"#.to_owned())]
     );
 }
