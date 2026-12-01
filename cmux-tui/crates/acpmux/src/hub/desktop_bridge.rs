@@ -302,7 +302,7 @@ impl Hub {
             return;
         }
         let homes = self.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let found = crate::stamp_pool::run(move || {
+        let found = tokio::task::spawn_blocking(move || {
             // A registered chat (`register.rs`) is bound whatever the setting says; with the
             // setting off, only registered chats are.
             let on = crate::claude_peers::enabled();
@@ -351,6 +351,7 @@ impl Hub {
             crate::codex_desktop::find(&homes.codex, &thread, &listed).map(|_| id.clone())
         })
         .await
+        .ok()
         .flatten();
         if let (Some(id), Some(mux)) =
             (found, prompt.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
@@ -450,6 +451,6 @@ pub(super) fn codex_tags_of(thread: &Thread) -> Value {
     tags
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "desktop_bridge_tests.rs"]
 mod tests;

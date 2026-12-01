@@ -124,9 +124,6 @@ jobs:
           sparse: |
             /*
             !/cmux-next-ios/verify/
-          # The tip check and the train run git (merge-base, commits): keep a .git, as the fallback's full history does
-          # (tests/test_mirror_checkout_keeps_history.py). The drop step at the end removes it.
-          keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         if: steps.mirror-1.outputs.served != 'true'
         with:
@@ -210,15 +207,6 @@ jobs:
           path: train-result.json
           if-no-files-found: ignore
           retention-days: 7  # retention-class: publish
-
-      - name: Drop the mirror-borrowing git store
-        # keep-git above: the mirror checkout keeps a .git that borrows the mirror; a step timeout can kill the
-        # checkout before its own cleanup, and the next job on this runner must not find it.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
 
   # The candidate compile's route, picked on Linux right before it queues: an
   # owned Mac while one of its runners is idle now, else the Blacksmith macOS 26

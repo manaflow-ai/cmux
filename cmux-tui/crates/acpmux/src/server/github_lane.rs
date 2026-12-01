@@ -176,6 +176,6 @@ fn mark(e: &mut RpcError, key: &str, value: &str) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "github_lane_tests.rs"]
 mod tests;

@@ -149,6 +149,6 @@ impl TextChunk {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "transcript_preview_tests.rs"]
 mod tests;

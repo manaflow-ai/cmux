@@ -16,13 +16,13 @@ import {
   showComputerUsePreview,
 } from "./computerUsePreview";
 
-/// Runs `body` with the card's moving, full size and chip on.
+/// Runs `body` with the card's moving, full size and chip on (Labs > Show Preview Features).
 const withControls = (body: () => void) => () => {
   setComputerUsePreviewControls(true);
   try {
     body();
   } finally {
-    setComputerUsePreviewControls(true);
+    setComputerUsePreviewControls(false);
   }
 };
 
@@ -303,29 +303,24 @@ describe("computerUsePreview", () => {
   });
 
   test("with the Labs controls off, a close takes the card away and a place is not drawn", () => {
-    setComputerUsePreviewControls(false);
-    try {
-      setComputerUsePreview({
-        session: "cua_7",
-        app: "Calculator",
-        done: false,
-        frame,
-        place: { x: 0, y: 1, size: "full" },
-      });
-      expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "small" });
-      moveComputerUsePreview("cua_7", { size: "large" });
-      expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "large" });
-      closeComputerUsePreview("cua_7");
-      expect(currentComputerUsePreview()).toBe(null);
-      // The daemon keeps the closed card hidden: nothing draws.
-      setComputerUsePreview({ session: "cua_7", app: "Calculator", done: false, frame, hidden: true });
-      expect(currentComputerUsePreview()).toBe(null);
-      setComputerUsePreview({ session: "cua_8", app: "Notes", done: false, frame, hidden: true });
-      expect(currentComputerUsePreview()).toBe(null);
-      setComputerUsePreview(null);
-    } finally {
-      setComputerUsePreviewControls(true);
-    }
+    setComputerUsePreview({
+      session: "cua_7",
+      app: "Calculator",
+      done: false,
+      frame,
+      place: { x: 0, y: 1, size: "full" },
+    });
+    expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "small" });
+    moveComputerUsePreview("cua_7", { size: "large" });
+    expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({ x: 1, y: 0, size: "large" });
+    closeComputerUsePreview("cua_7");
+    expect(currentComputerUsePreview()).toBe(null);
+    // The daemon keeps the closed card hidden: nothing draws.
+    setComputerUsePreview({ session: "cua_7", app: "Calculator", done: false, frame, hidden: true });
+    expect(currentComputerUsePreview()).toBe(null);
+    setComputerUsePreview({ session: "cua_8", app: "Notes", done: false, frame, hidden: true });
+    expect(currentComputerUsePreview()).toBe(null);
+    setComputerUsePreview(null);
   });
 
   test("a drag moves by the pointer's share of the room and stays inside it", () => {

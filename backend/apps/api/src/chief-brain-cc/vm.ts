@@ -1,9 +1,9 @@
 import type { Env } from "../env.ts"
 import { meteredOwner } from "../model-gateway/routes.ts"
 import { personalTeamIdFor } from "../domains/user.ts"
-import { freestyleCustomer } from "./customer.ts"
+import { freestyleCustomer } from "../providers/freestyle/customer.ts"
 import { freestyleIdleSeconds } from "../auto-pause.ts"
-import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "./background.ts"
+import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "../providers/freestyle/background.ts"
 
 /** The environment tag in provider machine names (cmuxnp-<tag>-...). */
 const cloudEnvTag = (environment: string | undefined): string | null =>
@@ -29,14 +29,7 @@ export const BOOT_MS = 60_000
 /** One turn's time: the agent is told it (turn.ts ccAddendum) and the runner stops Claude Code at it; Freestyle's run cap is above it. */
 export const RUN_MS = 20 * 60_000
 
-/**
- * The turn machines' provider key and API base: the neutral names first (CHIEF_CC_VM_API_KEY, CHIEF_CC_VM_API_URL),
- * else the old ones, so either set works while the Worker secrets move to the neutral names (Leo, 2026-11-30: "we
- * should NOT be having these in public these are in private repos or not at all we need to maintain secrecy").
- */
-export const ccKey = (env: Env): string | undefined => env.CHIEF_CC_VM_API_KEY || env.CHIEF_CC_FREESTYLE_API_KEY
-export const ccApiUrl = (env: Env): string | undefined => env.CHIEF_CC_VM_API_URL || env.CHIEF_CC_FREESTYLE_API_URL
-export const ccConfigured = (env: Env): boolean => env.CHIEF_CC_ENABLED === "1" && Boolean(ccKey(env) && env.CHIEF_CC_TS_OAUTH && env.CHIEF_CC_SNAPSHOT) && cloudEnvTag(env.ENVIRONMENT) !== null
+export const ccConfigured = (env: Env): boolean => env.CHIEF_CC_ENABLED === "1" && Boolean(env.CHIEF_CC_FREESTYLE_API_KEY && env.CHIEF_CC_TS_OAUTH && env.CHIEF_CC_SNAPSHOT) && cloudEnvTag(env.ENVIRONMENT) !== null
 /**
  * This owner's turns run as Claude Code in a VM (the personal route), not on the Cloud model route: only an
  * owner named on CHIEF_CC_OWNERS (its user id or its personal team id, as meteredOwner) that is also a paid-model owner (its turns still count against the
@@ -50,11 +43,11 @@ export const ccRoute = (env: Env, owner: string | null | undefined): boolean => 
 
 export class CcError extends Error {}
 
-const base = (env: Env) => (ccApiUrl(env) || API).replace(/\/+$/, "")
+const base = (env: Env) => (env.CHIEF_CC_FREESTYLE_API_URL || API).replace(/\/+$/, "")
 /** One Freestyle API call with the route's key (sandbox.ts uses it too; the key never leaves the Worker). */
 export const freestyle = async (env: Env, method: string, path: string, body?: unknown, ms = CALL_MS, headers: Record<string, string> = {}): Promise<Response> => {
   try {
-    return await fetch(`${base(env)}${path}`, { method, redirect: "manual", signal: AbortSignal.timeout(ms), headers: { ...headers, authorization: `Bearer ${ccKey(env)}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+    return await fetch(`${base(env)}${path}`, { method, redirect: "manual", signal: AbortSignal.timeout(ms), headers: { ...headers, authorization: `Bearer ${env.CHIEF_CC_FREESTYLE_API_KEY}`, "content-type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
   } catch {
     throw new CcError(`${method} ${path.split("/").slice(0, 3).join("/")}: no answer`)
   }
@@ -106,7 +99,7 @@ export const execRoot = async (env: Env, vm: string, command: string, stdin: Uin
   const sent = await freestyle(env, "POST", `/v5/vms/${encodeURIComponent(vm)}/exec-await`, { command, timeoutMs, linuxUser: "root", ...(stdin ? { stdin: b64(stdin) } : {}) }, timeoutMs + 15_000, stdin ? {} : BACKGROUND_AFTER)
   const res = stdin
     ? sent
-    : (await settleBackground(sent, base(env), { authorization: `Bearer ${ccKey(env)}` }, deadlineAt).catch((e: unknown) => {
+    : (await settleBackground(sent, base(env), { authorization: `Bearer ${env.CHIEF_CC_FREESTYLE_API_KEY}` }, deadlineAt).catch((e: unknown) => {
         throw new CcError(e instanceof BackgroundLost && e.outage ? `exec: ${e.message}` : "exec: no answer by the deadline (the command may have run)")
       })).res
   if (res.status !== 200) {

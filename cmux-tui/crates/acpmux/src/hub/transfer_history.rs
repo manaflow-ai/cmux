@@ -916,12 +916,12 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "emit_lines_tests.rs"]
 mod emit_lines_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "pack_through_kept_tests.rs"]
 mod kept_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_history_tests.rs"]
 mod tests;

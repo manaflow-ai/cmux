@@ -34,8 +34,8 @@ struct CursorShapeTests {
         #expect(report.s?.contains("telepointers") == true, "an older host still reads telepointers from it")
         #expect(report.s?.contains("cursor-shape") == true)
         // Without the rules (cmux-rd-screen `screen_cursor_caps`) a host draws the cursor itself.
-        let data = try? JSONEncoder().encode(report)
-        #expect(data.flatMap { ScreenStreamHost.read($0, viewOnly: false, backendCapabilities: [], rules: ScreenRules()) } == nil)
+        let draws = ScreenStreamHost.viewerDraws(report, rules: ScreenRules())
+        #expect(!draws.pointers && !draws.shapes)
     }
 
     @Test func theShapeAndTheTelepointersThatNameItRoundTrip() throws {

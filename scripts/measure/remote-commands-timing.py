@@ -172,36 +172,9 @@ def refused() -> str | None:
     return None
 
 
-def reveal_bar() -> bool:
-    """Click the viewer's Show Toolbar handle (`macScreen.toolbarHandle`), which a hidden top bar leaves at the pane's
-    top center (cmux#67606), so More is on screen again. False when there is no handle (the bar is already shown)."""
-    code, _, _ = ssax("click", "macScreen.toolbarHandle", timeout=10)
-    if code == 0:
-        time.sleep(0.4)  # the bar's fade-in, before More can be pressed
-    return code == 0
-
-
-def wait_for_more(seconds: float) -> tuple[int, str]:
-    """Wait for More, revealing a hidden bar between short waits: a live viewer may hide its bar before the first
-    wait reads it (the handle is the only control left on screen then)."""
-    deadline = time.monotonic() + seconds
-    code, waited = 1, ""
-    while time.monotonic() < deadline:
-        code, waited, _ = ssax("wait", "macScreen.more", "10", timeout=30)
-        if code == 0:
-            break
-        reveal_bar()
-    return code, waited
-
-
 def open_menu_item(label: str) -> str | None:
     """Click More, then press LABEL in its menu. None when done, else what stopped it."""
     code, _, err = ssax("click", "macScreen.more")
-    if code != 0:
-        # The live viewer's bar hides behind its handle after a few idle seconds (cmux#67606): bring it back the
-        # way a person does, then click More.
-        reveal_bar()
-        code, _, err = ssax("click", "macScreen.more")
     if code != 0:
         return f"click More: {err.strip()[:160]}"
     for _ in range(40):
@@ -366,11 +339,6 @@ if not online:
 t_view = time.monotonic()
 # Run 46332943024 opened 2 s before the target's share host was set up ("offers no screen: Screen Sharing
 # does not list it yet"): listed connected is not yet shared, so the open is retried until it is (5 min).
-# The app came up with `open -g` (behind). Since #67587 a covered or minimized window hides its Mac Screen tab and
-# the hidden grace ends the stream, so bring this instance to the front first (`open` on the running bundle
-# activates it, no new instance).
-run(["/usr/bin/open", APP], timeout=30)
-time.sleep(2)
 open_deadline = time.monotonic() + 300
 while True:
     code, said, err = cmux("tab", "new-mac-screen", "--device", RESULTS.get("hub_device") or ARGS.target, "--scope", "full", "--autoconnect", timeout=60)
@@ -378,31 +346,9 @@ while True:
         break
     time.sleep(5)
 t_view = time.monotonic()
-code2, waited = wait_for_more(60)
-if code2 != 0 and RESULTS.get("hub_device"):
-    # Run 46490250259: the CLI open's tab ended at hubRefused(notFound, requested: view). Ask the hub for Full
-    # Control in a fresh tab, as a person's Connect › Full Control click does (debug.device_hub connect).
-    call("debug.device_hub", {"action": "connect", "device": RESULTS["hub_device"], "scope": "full"}, timeout=60)
-    RESULTS["viewing_retry"] = "debug.device_hub connect full"
-    code2, waited = wait_for_more(90)
+code2, waited, _ = ssax("wait", "macScreen.more", "120", timeout=140)
 RESULTS["viewing_s"] = round(time.monotonic() - t_view, 3) if code2 == 0 else None
-viewing_extra = {"open_exit": code, "toolbar": as_json(waited)}
-if code2 != 0:
-    # Run 46408066004: the open answered success, then no More button in 120 s, with nothing saying why. The tab's
-    # own state (gate, card, phase, path, stats) and what the window held say whether it waited at a card, never
-    # streamed, or streamed with its toolbar out of the tree.
-    _, mac_state, _ = cmux("app", "call", "debug.mac_screen", json.dumps({"action": "state"}), timeout=30)
-    viewing_extra["mac_screen"] = as_json(mac_state) or mac_state[-1500:]
-    # Run 46490250259: the tab ended at hubRefused(notFound) for a device the hub had shared on this team; the
-    # app's own hub list (ids, names, online, shared; no secret) says whether this app's hub knows it at all.
-    hub = call("debug.device_hub", {"action": "state"}) or {}
-    viewing_extra["hub_devices"] = [{k: d.get(k) for k in ("id", "name", "platform", "online", "shared")}
-                                    for d in (hub.get("devices") or []) if isinstance(d, dict)]
-    viewing_extra["hub_status"] = {k: hub.get(k) for k in ("status", "connection", "last_error") if k in hub}
-    _, card, _ = ssax("wait", "macScreen.card", "1", timeout=20)
-    viewing_extra["card"] = as_json(card)
-    run(["/usr/sbin/screencapture", "-x", str(OUT / "viewing-failed.png")], timeout=30)
-step("viewing", code == 0 and code2 == 0, **viewing_extra)
+step("viewing", code == 0 and code2 == 0, open_exit=code, toolbar=as_json(waited))
 if code2 != 0:
     finish(3)
 

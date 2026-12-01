@@ -348,8 +348,8 @@ pub(super) fn tool_line(
         ResourceOperation::ChiefContinue => json!({"tool": "continue"}),
         ResourceOperation::ChiefRetry => {
             let mut line = json!({"tool": "retry"});
-            if let (Some(value), Some(line)) = (fields.get("message"), line.as_object_mut()) {
-                line.insert("message".into(), value.clone());
+            if let Some(value) = fields.get("message") {
+                line["message"] = value.clone();
             }
             line
         }

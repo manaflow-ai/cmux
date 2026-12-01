@@ -33,6 +33,6 @@ pub fn offered(methods: Vec<AuthMethod>, key_only: bool) -> Vec<AuthMethod> {
     methods.into_iter().filter(|m| CLOUD_METHODS.contains(&m.id.as_str())).collect()
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "harness_login_cloud_tests.rs"]
 mod tests;

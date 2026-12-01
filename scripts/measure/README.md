@@ -121,7 +121,6 @@ actions, including doctor refusal and terminal MCP denial.
 | `dev-loop/bound.py` | Each loop's p50 over the Monte Carlo critical path of its stage floors; writes report.json. | goal dev-loop-ceiling | 2026-11-21 | active |
 | `app-try-plan.py` | Times hot-verify.py's snapshot() of the checkout itself, throwaway vs kept index copy vs status-led add (app-try-plan bench). | goal team-dev-build-is-swap | 2026-11-28 | active |
 | `app-try-apply.py` | Times a repeat `app try dir:`'s web apply of an unchanged tree: key hash plus bundle copy vs the kept tree id. | goal team-dev-build-is-swap | 2026-11-29 | active |
-| `app-try-phases.sh` | A cold `cmux app try channel` (and `app try <pointer sha>`) on a side copy of the published NIGHTLY, per-phase ms from `app try status` per run (fetch after cmux#68161). | Leo, "improve the shit out of cmux app try" | 2026-11-30 | active |
 
 ## Launch and update
 

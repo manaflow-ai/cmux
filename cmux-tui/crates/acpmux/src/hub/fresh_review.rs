@@ -343,6 +343,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fresh_review_tests.rs"]
 mod tests;

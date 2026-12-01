@@ -63057,17 +63057,9 @@
           }
         },
         {
-          "choices" : {
-            "argument" : "group",
-            "target_kind" : "tab-group",
-            "trailer" : {
-              "id" : "tabGroup.create",
-              "title_from" : "action"
-            }
-          },
           "enabled_when" : "can_perform",
           "id" : "tabGroup.addTab",
-          "kind" : "choices",
+          "kind" : "action",
           "order" : 2,
           "visible_when" : {
             "debug_only" : false,

@@ -602,6 +602,6 @@ fn read_lines(file: std::fs::File) -> mpsc::UnboundedReceiver<String> {
     rx
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "cli_agent_tests.rs"]
 mod tests;

@@ -785,6 +785,6 @@ fn log_state_removal(path: &Path) {
     );
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "process_census_tests.rs"]
 mod tests;

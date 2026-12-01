@@ -98,7 +98,7 @@ public nonisolated struct CloudCallerPolicy: Sendable {
         "workspace_log.append": Allowed(does: "add a log line to this chat's workspace", fields: ["text", "level"]) { params in
             guard let line = CloudCallerPolicy.text(params["text"], max: 4096, allowEmpty: false) else { return nil }
             let level = CloudCallerPolicy.optionalText(params["level"], max: 16)
-            guard level.map({ ["info", "progress", "success", "warning", "error"].contains($0) }) ?? true else { return nil }
+            guard level == nil || ["info", "progress", "success", "warning", "error"].contains(level!) else { return nil }
             return .log(text: line, level: level)
         },
         "workspace.get": Allowed(does: "read this chat's workspace (id and name)", fields: []) { _ in .readPlace },

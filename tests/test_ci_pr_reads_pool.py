@@ -48,12 +48,6 @@ REVIEWED = {
         "tag pushes only (the job's if: github.ref_type == 'tag')",
     ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run in this workflow's runs"):
         "push only (the step's if); a failed runs list plans the lab and exits 0",
-    ("cmux-next-degenerate-lab.yml", "plan", "Look for tonight's run"):
-        "push only (the step's if); a failed runs list plans the lab and exits 0",
-    ("cmux-next-degenerate-lab.yml", "plan", "Carry tonight's result"):
-        "runs only after a push-only lookup hit (steps.done / steps.done-api are push-only), never on a pull request",
-    ("pr-router.yml", "ios-fast-status", "Post the verdict"):
-        "the red-fast-gate name read (#69558) ends `2>/dev/null || true`: a refusal names the gate 'unnamed', never a red",
     ("classic-api-guard.yml", "classic-api", "Check the changed paths against classic's auto-deploys"):
         "reads the merge ref with git first; the files API is a fallback, and into feat-cmux-next it only warns",
     ("cloud-journey-pr.yml", "journey", "Does this pull request time a folder chat's repo seed?"):

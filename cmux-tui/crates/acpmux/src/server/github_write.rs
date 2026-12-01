@@ -147,8 +147,6 @@ async fn handle(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
         guard.private = github_write_leaks::is_private(guard.private, repo.as_deref(), Some(&list));
     }
     github_write_leaks::check(&call.args, call.cwd.as_deref(), &guard, &sessions)?;
-    // A bot's squash merge credits enrolled people it misses (fails open; inert with no config).
-    coauthors::rewrite(&mut call).await;
     let target = if github_write_pr_target::enabled() {
         github_write_pr_target::check(&call.args, call.cwd.as_deref()).await?
     } else {
@@ -217,12 +215,9 @@ async fn run(call: &Call) -> Result<(i32, String, String), RpcError> {
     Ok((out.status.code().unwrap_or(-1), capped(&out.stdout), capped(&out.stderr)))
 }
 
-#[path = "github_write_coauthors.rs"]
-mod coauthors;
-
 #[path = "github_write_judge.rs"]
 mod judge;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "github_write_tests.rs"]
 mod tests;

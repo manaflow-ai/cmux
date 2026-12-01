@@ -158,7 +158,7 @@ if "remote-probe" in command:
 /// Writes an executable without this process holding a write descriptor
 /// for it: a sibling test's fork would inherit one and executing the script
 /// would fail with ETXTBSY. A short-lived `sh` writes it instead.
-pub(crate) fn write_executable(path: &Path, contents: &[u8]) {
+fn write_executable(path: &Path, contents: &[u8]) {
     use std::io::Write as _;
     let mut child = std::process::Command::new("/bin/sh")
         .args(["-c", "cat >\"$1\" && chmod 755 \"$1\"", "sh"])

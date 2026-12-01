@@ -95,11 +95,7 @@ build_acpmux() {
   setup
   eval "$(print_env)"
   cd "$repo_root/cmux-tui"
-  # The shipping features (scripts/ci/acpmux-build-features.sh): the hub carrier, so another of
-  # the person's machines can open a workspace on this PC through its consent gate.
-  # shellcheck disable=SC2046  # the script prints one word, or nothing
-  cargo build -p acpmux --bin acpmux --release --locked --target x86_64-pc-windows-gnu \
-    $("$repo_root/scripts/ci/acpmux-build-features.sh" crates/acpmux/Cargo.toml x86_64-pc-windows-gnu)
+  cargo build -p acpmux --bin acpmux --release --locked --target x86_64-pc-windows-gnu
   mkdir -p "$out"
   cp "${CARGO_TARGET_DIR:-target}/x86_64-pc-windows-gnu/release/acpmux.exe" "$out/acpmux-x86_64-pc-windows-gnu.exe"
   python3 "$notices" check-windows-binary "$out/acpmux-x86_64-pc-windows-gnu.exe"

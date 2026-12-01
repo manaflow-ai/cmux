@@ -807,6 +807,6 @@ fn names_by_handle(r: &RemoteSession, key: &str) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "mesh_book_tests.rs"]
 mod tests;

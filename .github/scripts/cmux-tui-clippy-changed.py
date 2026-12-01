@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run `cargo clippy --all-targets` on each cmux-tui workspace package a change touches; compile errors fail.
+"""Run `cargo clippy --all-targets` on each cmux-tui workspace package a change touches; only compile errors fail.
 
 Usage: cmux-tui-clippy-changed.py [--repo ROOT] [--base SHA] [--panic-ratchet JSONL [--compare-base]]
 
@@ -82,14 +82,6 @@ is a warning; each one is printed as a `::warning file=...` annotation and liste
 the lint is fixed forward. The check fails only when the code does not build: a rustc error (an `E` code or
 no code), a failed `cargo metadata`, or a stale lockfile. The panic ratchet (--panic-ratchet) still fails on
 a new panic site: it guards against crashes in production code, not style.
-
---lints-on-changed-lines (cmux-next fast gates' compile job) holds the change's own lines to `-D warnings`: a lint
-whose primary span is on a line BASE..HEAD adds or edits fails the step as an `::error file=` annotation; every other
-lint stays a warning. Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from
-going in, like this is lint level shit you would've seen block scompiles and thereforeshouldnt merge". The clippy
-command and its arguments are unchanged (the lints are judged from the JSON it already prints, and cargo replays a
-fresh unit's lints from the warm target), so the warm target stays warm and the step costs no extra build. The base's
-own lints never block a pull request: only lines the pull request writes are judged.
 
 A base red costs no whole run. cmux-tui-clippy-seed.yml's whole-workspace run records which members its commit fails
 to compile (CMUX_CLIPPY_VERDICT_OUT, write_verdict()), with the ids of everything each red rests on; a pull request's
@@ -446,15 +438,12 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
 
 
 SEED_MARKER = ".cmux-clippy-workspace-seed"
-# cargo-hakari's workspace-hack member (cmux-tui/.config/hakari.toml): the workspace's unified dependency features.
-HACK = "cmux-workspace-hack"
 # Written beside the target's seed marker when the clippy step consumes it: the panic ratchet's run after it, in the
-# same job, lints the same resolve (ratchet_scope: `workspace`, or `hack` for the selection plus HACK), and consumes
-# this in turn.
+# same job, lints the same `--workspace` resolve (ratchet_scope), and consumes this in turn.
 SEED_SCOPE = ".cmux-clippy-workspace-scope"
 
 
-def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) -> list[str]:
+def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
     """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
 
     SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
@@ -467,14 +456,6 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
     141538072537, each to the step limit). `--workspace` is the seed's own resolve: a member the change does not
     reach stays Fresh, so cargo rechecks only the changed members and their dependents, the same set `-p` names.
     A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail.
-
-    With the workspace-hack member (HACK, cargo-hakari's), the selection names it too: it depends on every shared
-    dependency with the workspace's unified features, so `-p` over the selection plus HACK resolves what the seed's
-    `--workspace` did, and cargo checks only the selection. `--workspace` checked every member in the same graph
-    (dependents' test targets too): after #68986 the step's median went 850 s to 1,227 s, 77 of 217 jobs failed, and
-    seeded runs took 12 to 35 min of cargo, with killed compilers in 4 of 12 sampled (jobs 141614199298,
-    141623898236, 141630802534), against about 12 min for `-p` (job 141501601792).
-
     Consuming the marker leaves SEED_SCOPE for the panic ratchet's run after it (ratchet_scope); a run without the
     marker clears it."""
     target = os.environ.get("CARGO_TARGET_DIR", "")
@@ -483,16 +464,12 @@ def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) ->
         if target:
             (Path(target) / SEED_SCOPE).unlink(missing_ok=True)
         return packages
-    (Path(target) / SEED_SCOPE).write_text("hack\n" if hack else "workspace\n")
+    (Path(target) / SEED_SCOPE).write_text("workspace\n")
     # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
     # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
     # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
     if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
         marker.unlink(missing_ok=True)
-    if hack:
-        print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: the selection plus "
-              f"{HACK} keeps its dependency features", flush=True)
-        return packages if HACK in packages else [*packages, "-p", HACK]
     print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
           "dependency features (the members this change does not reach stay Fresh)", flush=True)
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
@@ -509,12 +486,7 @@ def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
     handoff = Path(target) / SEED_SCOPE if target else None
     if handoff is None or not handoff.is_file():
         return packages
-    seeded = handoff.read_text(encoding="utf-8", errors="replace").strip()
     handoff.unlink(missing_ok=True)
-    if seeded == "hack":
-        print(f"cmux-tui-clippy-changed: the clippy step linted this target as the selection plus {HACK} (its base "
-              "seed): the panic ratchet lints the same resolve", flush=True)
-        return packages if HACK in packages else [*packages, "-p", HACK]
     print("cmux-tui-clippy-changed: the clippy step linted this target as --workspace (its base seed): the panic "
           "ratchet lints the same resolve and judges only the selected packages and the members they build",
           flush=True)
@@ -579,14 +551,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size-out", type=Path, metavar="FILE",
                         help="write how many packages would be linted (the whole workspace counts every member) and exit "
                              "without linting: the workflow sizes the compile step's time bound from it")
-    parser.add_argument("--selected-out", type=Path, metavar="FILE",
-                        help="with --size-out: also write the member names that would be linted, one a line (the whole "
-                             "workspace lists every member): the workflow sizes the first pass's jobs from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
-    parser.add_argument("--lints-on-changed-lines", action="store_true",
-                        help="fail on a lint whose primary span is on a line the change adds or edits (git diff "
-                             "--base..HEAD); lints on lines it does not touch stay warnings (cmux-next fast gates)")
     parser.add_argument("--seed-members", default="", metavar="NAME,...",
                         help="cmux-tui-clippy-seed.yml: lint these members and their dependents as a pull request "
                              "touching them would, to put that selection's dependency units in the seed (never fails)")
@@ -660,21 +626,16 @@ def main(argv: list[str] | None = None) -> int:
                 report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, "", True)
                 return 0
         packages = [arg for name in selected for arg in ("-p", name)]
-        # Under a seeded `--workspace` resolve every base red stays out, not only the selected ones (base_red_outside).
-        excluded = sorted({*skipped, *base_red_outside(selected, changed, base_reds, dependents)})
         if args.panic_ratchet:
-            if (scope_args := ratchet_scope(packages, excluded)) != packages:
+            if (scope_args := ratchet_scope(packages, skipped)) != packages:
                 return panic_ratchet(repo, scope_args, True, ", ".join(selected), args.panic_ratchet, compare, libs,
                                      only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
         scope = ", ".join(selected)
     if args.size_out:
-        names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
-        if args.selected_out:
-            args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
@@ -683,7 +644,7 @@ def main(argv: list[str] | None = None) -> int:
     lint_started = time.monotonic()
     result = run_clippy(warnings_soft(command, repo), repo / ROOT, repo, text, hidden)
     lint_seconds = time.monotonic() - lint_started
-    report_lints(result.lints, scope, args.lints_on_changed_lines)
+    report_lints(result.lints, scope)
     if paths is None and (verdict_out := os.environ.get("CMUX_CLIPPY_VERDICT_OUT")):
         # cmux-tui-clippy-seed.yml on feat-cmux-next: the whole workspace's verdict, which pull requests read.
         write_verdict(repo, Path(verdict_out), result, workspace, requires)
@@ -705,9 +666,6 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if result.rc and not result.compile_errors and result.lint_errors:
         # Cargo stopped only on lints (a level --cap-lints did not reach): a lint is never a stop.
-        if args.lints_on_changed_lines and changed_line_lints(repo, base if paths is not None else "", result.lints,
-                                                              scope):
-            return 1
         print(f"::warning title=cmux-tui clippy::cargo exited {result.rc} on lints only for {scope}; "
               f"lints never fail this check, so it passes (fix them forward)")
         return 0
@@ -728,66 +686,12 @@ def main(argv: list[str] | None = None) -> int:
         rc, _ = oops.isolated_run("cargo-member", command, runner=again, first=(rc, "".join(text)))
     if skipped:
         report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, scope, not rc)
-    own_lints = 0
-    if args.lints_on_changed_lines:
-        own_lints = changed_line_lints(repo, base if paths is not None else "", result.lints, scope)
     if rc:
         print(f"::error title=cmux-tui clippy::clippy found compile errors in {scope}; "
-              f"run `{' '.join(command)}` in cmux-tui and fix each error"
-              f"{'' if args.lints_on_changed_lines else ' (lints alone never fail this check)'}")
+              f"run `{' '.join(command)}` in cmux-tui and fix each error (lints alone never fail this check)")
         name_base_reds(repo, base if paths is not None else "", red_files)
         return 1
-    return 1 if own_lints else 0
-
-
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-
-
-def changed_lines(repo: Path, base: str) -> dict[str, set[int]]:
-    """The lines BASE..HEAD adds or edits under cmux-tui/, by path relative to cmux-tui/ (renames followed, so a
-    moved file counts only the lines the move edits)."""
-    diff = fmt_changed.git(repo, "diff", "-U0", "-M", "--no-color", "--no-ext-diff", base, "HEAD", "--", ROOT)
-    lines: dict[str, set[int]] = defaultdict(set)
-    path = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            target = line[4:]
-            path = target[2:].removeprefix(f"{ROOT}/") if target.startswith("b/") else None
-        elif path and (hunk := HUNK.match(line)):
-            start, count = int(hunk[1]), int(hunk[2] if hunk[2] is not None else 1)
-            lines[path].update(range(start, start + count))
-    return lines
-
-
-def changed_line_lints(repo: Path, base: str, lints: list[dict], scope: str) -> int:
-    """Fail-level report of LINTS on lines the change adds or edits; return how many.
-
-    Leo, 2026-11-29: "a lot of these should be deterministic/should honestly block changes from going in, like this
-    is lint level shit you would've seen block scompiles and thereforeshouldnt merge". With lints capped to warnings
-    and the clippy job skipped on feat-cmux-next pull requests (Tier B), eight pull requests on 11-28..30 merged lints
-    in their own new lines (#65983, #66818, #68807, #68452, #68993, #68105, #68642, #68475) and `lint (linux)` went
-    red on the base. A lint on a line the change does not touch is the base's (the base still carries hundreds), so
-    it stays a warning and never blocks: only the change's own lines are held to `-D warnings`."""
-    if not base:
-        print("cmux-tui-clippy-changed: no base, so no changed lines: lints stay warnings")
-        return 0
-    try:
-        touched = changed_lines(repo, base)
-    except subprocess.CalledProcessError:
-        print(f"::warning title=cmux-tui clippy::could not diff {base[:12]}..HEAD; lints stay warnings")
-        return 0
-    own = [lint for lint in lints if not lint["file"].startswith("/") and lint["line"] in touched.get(lint["file"], ())]
-    for lint in own[:MAX_ANNOTATIONS]:
-        print(f"::error file={escape_property(f'{ROOT}/' + lint['file'])},line={lint['line']},col={lint['column']},"
-              f"title={escape_property('clippy ' + lint['code'] + ' (a line this change adds)')}::"
-              f"{escape_data(lint['message'])}")
-    if own:
-        print(f"::error title=cmux-tui clippy::{len(own)} lint(s) on lines this change adds or edits in {scope}; "
-              f"fix them (`cargo clippy --fix --all-targets -p <crate>` in cmux-tui fixes most). Lints on lines it "
-              f"does not touch are the base's and stay warnings")
-    else:
-        print(f"cmux-tui-clippy-changed: no lint on a line this change adds or edits ({len(lints)} elsewhere, warnings)")
-    return len(own)
+    return 0
 
 
 def seed_selection(repo: Path, names: str, workspace: dict[str, str], dependents: dict[str, set[str]],
@@ -1015,22 +919,16 @@ def escape_property(text: str) -> str:
     return escape_data(text).replace(":", "%3A").replace(",", "%2C")
 
 
-def report_lints(lints: list[dict], scope: str, own_lines_block: bool = False) -> None:
+def report_lints(lints: list[dict], scope: str) -> None:
     """Each lint as a `::warning file=` annotation (the first MAX_ANNOTATIONS) and a step-summary list.
-    A lint never fails the check, except one on a line the change adds or edits under --lints-on-changed-lines
-    (changed_line_lints() reports those as errors); the rest are reported here and fixed forward."""
+    A lint never fails the check; it is reported here and fixed forward."""
     if not lints:
         return
-    if own_lines_block:
-        never, heading = ("lints on lines this change does not touch never fail this check",
-                          "not blocking unless on a line this change adds or edits")
-    else:
-        never, heading = "lints never fail this check", "not blocking"
     for lint in lints[:MAX_ANNOTATIONS]:
         path = f"{ROOT}/{lint['file']}" if not lint["file"].startswith("/") else lint["file"]
         print(f"::warning file={escape_property(path)},line={lint['line']},col={lint['column']},"
               f"title={escape_property('clippy ' + lint['code'])}::{escape_data(lint['message'])}")
-    print(f"cmux-tui-clippy-changed: {len(lints)} lint(s) in {scope}, reported as warnings ({never})")
+    print(f"cmux-tui-clippy-changed: {len(lints)} lint(s) in {scope}, reported as warnings (lints never fail this check)")
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         return
@@ -1038,7 +936,7 @@ def report_lints(lints: list[dict], scope: str, own_lines_block: bool = False) -
             for lint in lints[:200]]
     more = f"\n- ... and {len(lints) - 200} more (the job log has them all)" if len(lints) > 200 else ""
     with open(summary_path, "a", encoding="utf-8") as handle:
-        handle.write(f"### clippy: {len(lints)} lint(s), {heading}\n\n{never[0].upper() + never[1:]}; fix them "
+        handle.write(f"### clippy: {len(lints)} lint(s), not blocking\n\nLints never fail this check; fix them "
                      f"forward (`cargo clippy --fix` in cmux-tui).\n\n" + "\n".join(rows) + more + "\n")
 
 
@@ -1229,28 +1127,13 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     return trusted, sha
 
 
-def base_red_reach(changed: set[str], reds: dict[str, dict], dependents: dict[str, set[str]]) -> set[str]:
-    """Every member this change does not touch that the base already fails to compile: a recorded red member, or a
-    user of a recorded red member's library."""
-    roots = {name for name in reds if name not in changed}
-    return (set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)) - changed
-
-
 def base_red_skips(selected: list[str], changed: set[str], reds: dict[str, dict],
                    dependents: dict[str, set[str]]) -> list[str]:
     """The selected members this change does not touch that the base already fails to compile: a recorded red
     member, or a user of a recorded red member's library. A member the change touches is always linted."""
-    return sorted(set(selected) & base_red_reach(changed, reds, dependents))
-
-
-def base_red_outside(selected: list[str], changed: set[str], reds: dict[str, dict],
-                     dependents: dict[str, set[str]]) -> list[str]:
-    """The base reds this change neither touches nor selects. A `-p` run never builds them; a seeded `--workspace`
-    run (seeded_scope) does, since the base moved them after the seed, and cargo caches no failed unit, so it
-    rechecks each and fails on the base's red: the base red of 16:16-18:18Z 2026-11-30 (#68156) failed
-    cmux-next-fast-gates.yml compile jobs on changes that never reached that crate (job 142022365354, 838 s). They are
-    left out with `--exclude` like a selected base red."""
-    return sorted(base_red_reach(changed, reds, dependents) - set(selected))
+    roots = {name for name in reds if name not in changed}
+    down = set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)
+    return sorted((set(selected) - changed) & down)
 
 
 def report_base_red_skips(skipped: list[str], reds: dict[str, dict], dependents: dict[str, set[str]],

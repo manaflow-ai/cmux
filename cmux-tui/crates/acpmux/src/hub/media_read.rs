@@ -632,6 +632,6 @@ mod sys {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 #[path = "media_read_tests.rs"]
 mod tests;

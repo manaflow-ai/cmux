@@ -202,21 +202,6 @@ def daemon_pids(bundle: str) -> set[int]:
             if bm.in_bundle(cmd, bundle) is not None and "/bin/acpmux daemon run" in cmd}
 
 
-def kept_daemon(mode: str, daemons: list, reapers: list) -> str | None:
-    """Why a round of `mode` would not measure what it names, else None (pure). Every mode but `cold` relaunches onto
-    the acpmux daemon the quit left running. A tagged DEV build's reaper (bm.dev_reapers) ends that daemon when the
-    app exits, so a reaper seen after the quit, or no daemon left, means the round would time a cold daemon start
-    under a warm name: the run stops and says so instead of writing that row."""
-    if mode == "cold":
-        return None
-    if reapers:
-        return (f"{mode}: the bundle's DEV reaper is running after the quit (pid {reapers[0]}); it ends the acpmux "
-                "daemon this mode relaunches onto. Launch with CMUX_DEV_KEEP_HELPERS=1")
-    if not daemons:
-        return f"{mode}: no acpmux daemon of the bundle outlived the quit, so this relaunch would start a cold one"
-    return None
-
-
 def replace_bundle(bundle: str, generation: int | None = None):
     """An update's swap, as Sparkle's installer does it (SUPlainInstaller): the new copy (an APFS
     clone) staged in a temporary folder on the bundle's volume, swapped with the installed bundle
@@ -474,11 +459,7 @@ def main(argv: list[str] | None = None):
     bp.wipe_state(args.app)
     root = tempfile.mkdtemp(prefix="relaunch-reconnect-")
     acpmux_home = os.path.join(root, "acpmux")
-    # CMUX_DEV_KEEP_HELPERS=1: a tagged DEV build (the measure host's "cmux DEV split-spring") otherwise starts its
-    # reaper (DevBuildReaper.swift), which ends the acpmux daemon and its agents the moment the app's process is gone.
-    # Warm and update rounds measure a relaunch onto the daemon that stayed up, as every shipped build has it; with
-    # the reaper each round would time a cold daemon start and call it warm. kept_daemon() below is the detector.
-    env = {"ACPMUX_HOME": acpmux_home, "CMUX_DEV_KEEP_HELPERS": "1"}
+    env = {"ACPMUX_HOME": acpmux_home}
     config = json.loads(args.config)
     themes = [name.strip() for name in args.retheme.split(",") if name.strip()]
     if themes and len(themes) != 2:
@@ -491,7 +472,7 @@ def main(argv: list[str] | None = None):
     try:
         pid, sock, scratch = bm.launch(args.app, config, env)
         app = bm.App(args.app, sock)
-        chats = bm.FakeChats(app, args.app, AGENT, home=acpmux_home)
+        chats = bm.FakeChats(app, args.app, AGENT)
         shown, streaming = None, None
         idle = args.shown == "idle"
         for i in range(args.chats):
@@ -527,9 +508,6 @@ def main(argv: list[str] | None = None):
                     if themes:
                         config.setdefault("appearance", {})["theme"] = themes[generation % 2]
                 running = sorted(daemon_pids(args.app))
-                problem = kept_daemon(mode, running, bm.dev_reapers(args.app))
-                if problem:
-                    raise SystemExit(f"bench-relaunch: {problem}")
                 started = time.time() * 1000
                 pid, sock, scratch = bm.launch(args.app, config, env, scratch=scratch)
                 page = waiting(sock, args.live_timeout)

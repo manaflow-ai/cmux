@@ -241,7 +241,6 @@
     "field:wg-init#relayedTls",
     "field:wg-init#ticketEarly",
     "field:wg-init#version",
-    "field:wg-relay#peerRelay",
     "field:wg-resp#endpoints",
     "field:wg-resp#lanes",
     "field:wg-resp#overlayIP",

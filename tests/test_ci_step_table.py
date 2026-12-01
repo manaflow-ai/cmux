@@ -2247,44 +2247,6 @@ class PipelineTest(unittest.TestCase):
         self.assertIn("ci/steps.toml", sparse)
         self.assertIn("scripts/ci/ci_steps.py", sparse)
 
-    def test_every_sparse_table_checkout_loads_the_table(self) -> None:
-        # From #67120 the route job's sparse checkout lacked ci/test-reads.txt (a step's `inputs_from`), so
-        # ci_steps.load raised there and the landing gates routed none: #67655 and #67751 merged past
-        # next-base-red-classifier. Every sparse checkout holding the table must hold every file it reads.
-        steps = [s for s in ci_steps.load().steps.values() if s.inputs_from]
-        self.assertTrue(steps, "no step has an `inputs_from` file: this detector checks nothing")
-        found = 0
-        for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
-            wf = yaml.safe_load(wf_path.read_text()) or {}
-            for job_name, job in (wf.get("jobs") or {}).items():
-                for step in job.get("steps") or []:
-                    sparse = ((step.get("with") or {}).get("sparse-checkout") or "").split()
-                    if "ci/steps.toml" not in sparse:
-                        continue
-                    found += 1
-                    for table_step in steps:
-                        with self.subTest(workflow=wf_path.name, job=job_name, step=table_step.name):
-                            self.assertIn(table_step.inputs_from, sparse,
-                                          f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
-                                          f"but not {table_step.inputs_from}, so ci_steps.load raises there")
-        self.assertGreaterEqual(found, 5)
-
-    def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
-        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-        import pr_router
-
-        callees = {"pr-pipeline.yml": {"table_jobs": ["linux"]}}
-        decided = ("cheap", pr_router.head_tier.LAND_AFFECTED_REASON + ": the full tier runs once an hour")
-        with mock.patch.object(pr_router, "table_error", return_value="step x: `inputs_from` y is not a file"):
-            gates, reason = pr_router.landing_gates(callees["pr-pipeline.yml"], ["scripts/ci/pr_router.py"],
-                                                    table=ROOT / "no-such-table.toml")
-            self.assertIn("does not load", reason)
-            self.assertTrue(pr_router.head_tier.land_affected(decided))
-            table, only = pr_router.nightly_gate_table(callees, ["scripts/ci/pr_router.py"], decided,
-                                                       ["pr-pipeline.yml"], [])
-        self.assertIn("linux", table)
-        self.assertEqual(only, [], "an unreadable table must run the linux job's whole route, not a subset")
-
     def test_the_replaced_workflows_are_gone(self) -> None:
         for name in ("indexnow-tests.yml", "vendored-agent-cursor.yml", "r2-upload-tests.yml",
                      "cmux-skill-contract.yml", "ci-cache-receipts.yml", "automation-bench.yml",

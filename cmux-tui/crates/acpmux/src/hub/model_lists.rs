@@ -319,6 +319,6 @@ fn tags(harness: &str, binary: Option<CacheKey>) -> Vec<ListTag> {
     tags
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_lists_tests.rs"]
 mod tests;

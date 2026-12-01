@@ -623,7 +623,6 @@ impl Hub {
 /// How long a start waits for the owner's Mac to send the credential again: about one
 /// reconnect's re-send, so a turn sent as the link comes back takes the credential.
 #[cfg(not(test))]
-// timeout: about one reconnect's re-send; past it the start answers credentials.no_session and can be sent again.
 pub(super) const OWNER_CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 #[cfg(test)]
 pub(super) const OWNER_CREDENTIAL_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
@@ -693,10 +692,10 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "credentials_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "credentials_resume_tests.rs"]
 mod resume_tests;

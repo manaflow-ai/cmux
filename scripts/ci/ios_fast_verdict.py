@@ -48,7 +48,7 @@ iOS inputs changes the digest, so the merged tree is built again. Before: in the
 ios fast verdict jobs (405 of 2154 Mac min) rebuilt a head whose verdict had already passed.
 
     python3 scripts/ci/ios_fast_verdict.py plan [--paths-file FILE] [--root DIR]
-    python3 scripts/ci/ios_fast_verdict.py status STATE DESCRIPTION   (env REPO, SHA, TOKENS; red only when no post landed)
+    python3 scripts/ci/ios_fast_verdict.py status STATE DESCRIPTION   (env REPO, SHA, TOKENS; never fails the job)
 
 prints the plan as JSON and, under GitHub Actions, writes `run`, `plan` and `summary` to $GITHUB_OUTPUT. With no
 --paths-file it diffs HEAD^1..HEAD (the merge commit); no merge commit plans nothing, since the full matrix runs.
@@ -352,70 +352,27 @@ def summary(p: dict) -> str:
     return tag + "; ".join(parts)
 
 
-LIMIT_WAIT_S = 3900.0  # no job bound: wait out at most one hourly budget window (and a margin)
-DEADLINE_MARGIN_S = 45.0  # the post itself, and the step's exit, after the last wait
-
-
-def _quiet(line: str) -> None:
-    # gh_http names a deadline-cut wait as an ::error; here the round that follows decides, so it is plain log.
-    print(line.replace("::error title=GitHub rate limit::", ""), file=sys.stderr)
-
-
 def post_status(state: str, description: str, repo: str, sha: str, tokens: list[str], target_url: str = "",
-                rounds: int = 3, pause: float = 10.0, clock=time.monotonic, now=time.time) -> bool:
-    """POST the STATUS_CONTEXT commit status: each token once a round. A round where every token was refused for
-    its rate limit waits for the soonest reset any of them names, as long as the job's bound (gh_http.deadline_left)
-    leaves room, and does not count against ROUNDS; a token answering 401 is dropped; any other refusal (a 5xx, a
-    network error) is ROUNDS rounds.
-
-    Before, each token waited out its own limit inside a 240 s bound, the pool tokens answered 401, and a reset
-    5-25 min out turned the job red ("Post the verdict :: gh_http: POST ... rate-limited until HH:MMZ": 8 of the
-    false reds in the 24 h to 2026-11-30 11Z, jobs 141764218409, 141701361944, 141697724686) though its rerun
-    posted. GitHub refuses a description over 140 characters."""
+                rounds: int = 3, pause: float = 10.0) -> bool:
+    """POST the STATUS_CONTEXT commit status, each token in turn, ROUNDS times (a spent budget or a 5xx on one is
+    retried on the next). GitHub refuses a description over 140 characters."""
     body = json.dumps({"state": state, "context": STATUS_CONTEXT, "description": description[:140],
                        **({"target_url": target_url} if target_url else {})}).encode()
-    start, failed, waited = clock(), 0, 0.0
-    tokens = list(tokens)
-    while failed < rounds and tokens:
-        limits: list[float] = []
-        for token in list(tokens):
+    for attempt in range(rounds):
+        for token in tokens:
             req = urllib.request.Request(f"https://api.github.com/repos/{repo}/statuses/{sha}", data=body, method="POST",
                                          headers={"Accept": "application/vnd.github+json",
                                                   "Authorization": f"Bearer {token}",
                                                   "X-GitHub-Api-Version": "2022-11-28"})
             try:
-                status, answer, headers = gh_http.request(req, 20, log=_quiet)
+                status, answer, _ = gh_http.request_through_rate_limit(req, 20)
+                if status == 201:
+                    return True
+                print(f"{STATUS_CONTEXT}: post refused (HTTP {status}: {answer[:200]!r})", file=sys.stderr)
             except Exception as e:  # noqa: BLE001 - the next token, then the next round
                 print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e})", file=sys.stderr)
-                continue
-            if status == 201:
-                return True
-            if status == 401:
-                # Bad credentials (an unset or expired pool secret) cannot change: drop it, so a round where the
-                # live tokens are all rate-limited waits for their reset.
-                tokens.remove(token)
-            wait = gh_http.refusal_wait(status, headers, answer, 0, now()) if status in (403, 429) else None
-            if wait is not None:
-                limits.append(gh_http.named_wait(headers, now()) or wait)
-            print(f"{STATUS_CONTEXT}: post refused (HTTP {status}"
-                  + (f", rate-limited until {gh_http.limited_until(headers, now()) or 'unnamed'}" if wait is not None else "")
-                  + f": {answer[:200]!r})", file=sys.stderr)
-        if limits and len(limits) == len(tokens):
-            left = gh_http.deadline_left(clock, now)
-            budget = LIMIT_WAIT_S if left is None else left - DEADLINE_MARGIN_S
-            wait = min(limits) + 2
-            # The waits asked count too: a stubbed sleep that does not move the clock still ends at the bound.
-            if wait > budget or max(clock() - start, waited) + wait > LIMIT_WAIT_S:
-                print(f"{STATUS_CONTEXT}: every token is rate-limited for {wait:.0f} s more; the job's bound leaves "
-                      f"{max(0.0, budget):.0f} s", file=sys.stderr)
-                return False
-            print(f"{STATUS_CONTEXT}: every token is rate-limited; posting again in {wait:.0f} s", file=sys.stderr)
-            time.sleep(wait)
-            waited += wait
-            continue
-        failed += 1
-        if failed < rounds:
-            time.sleep(pause * failed)
+        if attempt + 1 < rounds:
+            time.sleep(pause * (attempt + 1))
     return False
 
 
@@ -449,8 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             # Red, not a warning: a green job whose post was refused (a spent hourly budget on every token) left
             # no cmux/ios-fast at the head, and a passed job cannot be rerun, so its land waited for a new head
             # (cmux#64513: a passed verdict lost at 11:39Z, then an empty push that started no router run).
-            # A failed job is rerun with `gh run rerun RUN --failed` once the budget refills. A rate limit alone no
-            # longer lands here: post_status waits for the reset inside the job's 65 min bound.
+            # A failed job is rerun with `gh run rerun RUN --failed` once the budget refills.
             run = os.environ.get("GITHUB_RUN_ID", "RUN")
             print(f"::error::{STATUS_CONTEXT} ({args.state}) was not posted at {sha}: its land waits on the last "
                   f"state posted there (rerun once the rate limit lifts: gh run rerun {run} --failed)")

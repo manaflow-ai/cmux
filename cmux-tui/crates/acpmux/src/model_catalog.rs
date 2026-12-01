@@ -53,50 +53,6 @@ pub fn variant_efforts(
         .collect()
 }
 
-/// The option ids that carry thinking effort, portable name first. Antigravity (`agy acp`)
-/// calls its option `thinking_level`.
-pub const EFFORT_OPTION_IDS: [&str; 6] =
-    ["effort", "reasoning_effort", "thinking", "reasoning", "thought_level", "thinking_level"];
-
-/// The ACP category a harness puts its thinking-effort option in, whatever its id.
-pub const THOUGHT_LEVEL_CATEGORY: &str = "thought_level";
-
-/// The id of the option that carries thinking effort in `options` (a `configOptions`
-/// list): one of [`EFFORT_OPTION_IDS`], else the first option in the `thought_level`
-/// category. Leo, 2026-11-30: "and then i cant pick any reasoning levels" (Antigravity's
-/// `thinking_level` matched neither before).
-pub fn effort_option_id(options: &[Value]) -> Option<String> {
-    let id_of = |o: &Value| o.get("id").and_then(Value::as_str).map(str::to_owned);
-    EFFORT_OPTION_IDS
-        .iter()
-        .find_map(|cand| options.iter().filter_map(id_of).find(|id| id == cand))
-        .or_else(|| {
-            options
-                .iter()
-                .find(|o| o.get("category").and_then(Value::as_str) == Some(THOUGHT_LEVEL_CATEGORY))
-                .and_then(id_of)
-        })
-}
-
-/// The reasoning levels the agent's own effort option lists for the model it runs now:
-/// `(model option value, levels)`. Antigravity offers a `thinking_level` option (category
-/// `thought_level`) for the selected family even when its variant ids carry no level suffix
-/// (`gemini-pro-agent` is 3.1 Pro on high), which [`variant_efforts`] cannot see.
-pub fn option_efforts(config_options: &[Value]) -> Option<(String, Vec<String>)> {
-    let model = config_options
-        .iter()
-        .find(|o| o.get("id").and_then(Value::as_str) == Some("model"))?
-        .get("currentValue")
-        .and_then(Value::as_str)?
-        .to_owned();
-    let effort_id = effort_option_id(config_options)?;
-    let option = config_options
-        .iter()
-        .find(|o| o.get("id").and_then(Value::as_str) == Some(effort_id.as_str()))?;
-    let levels: Vec<String> = choices(option).into_iter().map(|(value, _)| value).collect();
-    (!levels.is_empty()).then_some((model, levels))
-}
-
 /// Preserve exact ids. DSH also permits the friendly provider/model spelling
 /// or a bare model name, but only if that name identifies one advertised route.
 pub fn resolve(option: &Value, requested: &str) -> Result<String, String> {
@@ -593,6 +549,6 @@ pub fn same_model(entry: Option<&crate::catalog::CatalogHarness>, a: &str, b: &s
     id(a) == id(b)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "model_catalog_tests.rs"]
 mod alias_tests;

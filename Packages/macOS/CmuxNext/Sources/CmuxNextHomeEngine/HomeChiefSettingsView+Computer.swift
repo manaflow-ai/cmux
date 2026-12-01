@@ -55,21 +55,27 @@ extension HomeChiefSettingsView {
     /// Fills the picker for `computer` (engine.json's `machine:<id>`, nil: this Mac). A machine the
     /// list no longer has (deleted, or the list still loading) stays shown by its id. Items are added
     /// as menu items, never by title: two machines may share a name (`addItem(withTitle:)` keeps one).
-    /// Rust's `chief_settings.computerItems`.
     func showComputer(_ computer: String?) {
         shownComputer = computer
-        let picker = HomeChiefCardRules.computerItems(computer, machines: cloudComputers())
+        let machines = cloudComputers()
         let menu = NSMenu()
-        for entry in picker.items {
-            guard entry.kind == "item" else { menu.addItem(.separator()); continue }
-            let item = NSMenuItem(title: entry.title ?? "", action: nil, keyEquivalent: "")
-            item.representedObject = entry.target
-            item.tag = entry.new == true ? Self.newComputerTag : 0
+        func add(_ title: String, _ target: String?, tag: Int = 0) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.representedObject = target
+            item.tag = tag
             menu.addItem(item)
         }
+        add(HomeEngineStrings.computerThisMac, nil)
+        for machine in machines { add(machine.title, machine.target) }
+        // The Chief's own computer (Set Up Computer in its profile) is no Cloud machine of the list.
+        if let computer, computer.hasPrefix("chief:") { add(HomeEngineStrings.computerOwn, computer) }
+        else if let computer, !machines.contains(where: { $0.target == computer }) { add(computer, computer) }
+        menu.addItem(.separator())
+        add(HomeEngineStrings.computerNew, nil, tag: Self.newComputerTag)
         computerPicker.menu = menu
-        computerPicker.selectItem(at: picker.selected)
-        computerNote.stringValue = picker.cloud ? HomeEngineStrings.computerCloudNote : HomeEngineStrings.computerMacNote
+        let index = computer.flatMap { target in menu.items.firstIndex { ($0.representedObject as? String) == target } } ?? 0
+        computerPicker.selectItem(at: index)
+        computerNote.stringValue = computer != nil ? HomeEngineStrings.computerCloudNote : HomeEngineStrings.computerMacNote
         // Show Desktop opens a Cloud machine's; the Chief's own computer shows in its profile's Computer tab.
         let machine = attachedMachine != nil
         if computerDesktop.isHidden == machine { computerDesktop.isHidden = !machine }

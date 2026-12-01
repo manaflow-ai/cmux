@@ -837,7 +837,8 @@ impl Translator {
                 self.foreground_ended().await;
                 // The window Claude Code reports for the chat's model: the pane's
                 // context ring fills by used over it (cx-ncc.79).
-                if let Some(window) = self.result_ring_window(line, parent.is_none()).await {
+                if let Some(window) = self.result_context_window(line).await {
+                    self.context_window.store(window, Ordering::SeqCst);
                     let used = self.context_used.load(Ordering::SeqCst);
                     if used > 0 && parent.is_none() {
                         let mut usage =
@@ -1153,6 +1154,19 @@ impl Translator {
         out
     }
 
+    /// A result's context window for the chat's model (`modelUsage`, keyed by
+    /// model id and cumulative over the session): the entry of the model the
+    /// main loop last ran, else of the configured one. None keeps the last
+    /// window: another entry may be a subagent's or an earlier model's.
+    async fn result_context_window(&self, line: &Value) -> Option<u64> {
+        let usage = line.get("modelUsage")?.as_object()?;
+        let window =
+            |entry: &Value| entry.get("contextWindow").and_then(Value::as_u64).filter(|w| *w > 0);
+        let looped = self.loop_model.lock().await.clone();
+        let configured = self.model.lock().await.clone();
+        usage.get(&looped).and_then(window).or_else(|| usage.get(&configured).and_then(window))
+    }
+
     /// Claude's task events for a subagent: `task_started` or `task_updated`
     /// moves it to the background, and `task_notification` ends a background
     /// one (its Agent tool call returned at launch). Returns the subagent's
@@ -1454,6 +1468,6 @@ pub(super) fn relabel_auto_background(text: &str) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "inbound_relabel_tests.rs"]
 mod relabel_tests;

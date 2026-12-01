@@ -145,14 +145,6 @@ PY
       >"$d/auth-token.out" 2>"$d/auth-token.err"; rc=$?
     src="copy cli-env (no daemon running yet)"
   fi
-  # The daemon's own log (its ACPMUX_HOME) and the egress audit file it was given, redacted, into report.tgz.
-  local ah ea
-  ah="$(sed -n 's/^ACPMUX_HOME=//p' "$envfile" 2>/dev/null | head -1)"
-  ea="$(sed -n 's/^CMUX_EGRESS_AUDIT=//p' "$envfile" 2>/dev/null | head -1)"
-  for f in "$ah"/daemon.log* "$ah"/*.log "$ea"; do
-    [[ -n "$f" && -f "$f" ]] || continue
-    tail -c 4000000 "$f" | redact >"$d/daemon-home_$(basename "$f")"
-  done
   redact <"$d/auth-token.out" >"$d/auth-token.out.r"; mv "$d/auth-token.out.r" "$d/auth-token.out"
   redact <"$d/auth-token.err" >"$d/auth-token.err.r"; mv "$d/auth-token.err.r" "$d/auth-token.err"
   [[ -f "$envfile" ]] && { redact <"$envfile" | grep -vE '^(CMUX_CI_SIGNIN_FILE|.*(TOKEN|SECRET|KEY|PASS)[A-Z_]*)=' >"$envfile.r"; mv "$envfile.r" "$envfile"; }

@@ -723,7 +723,7 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-pub(crate) fn host_overloaded() -> bool {
+fn host_overloaded() -> bool {
     false
 }
 
@@ -738,7 +738,7 @@ fn host_cores() -> usize {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-pub(crate) fn host_overloaded() -> bool {
+fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
@@ -1169,6 +1169,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "gauges_tests.rs"]
 mod tests;

@@ -194,6 +194,6 @@ impl crate::hub::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "policy_grant_tests.rs"]
 mod tests;

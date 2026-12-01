@@ -831,6 +831,6 @@ pub(crate) fn drop_plane_pair(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "claude_cloud_auth_tests.rs"]
 mod tests;

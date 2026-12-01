@@ -56,9 +56,7 @@ class WebPerfValidationBoundaryTests(unittest.TestCase):
         self.assertNotEqual(measure_id, validate_id, "head code can overwrite same-runner policy and tools")
         self.assertIn(measure_id, validator["needs"])
         runs_on = workflow_jobs.single_runs_on(validator)
-        # A fresh one-job runner, never one the head's measurement ran on: #68244 moved it to the owned fleet label.
-        self.assertIn("cmux-fleet-linux-x64", runs_on)
-        self.assertNotIn("blacksmith", runs_on)
+        self.assertIn("blacksmith-4vcpu-ubuntu-2404", runs_on)
         self.assertNotIn("vars.LINUX_RUNNER", runs_on)
         checkouts = [step for step in validator["steps"] if step.get("uses", "").startswith("actions/checkout@")]
         self.assertEqual(len(checkouts), 1)

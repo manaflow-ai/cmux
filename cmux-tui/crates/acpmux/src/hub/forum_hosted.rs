@@ -346,6 +346,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "forum_hosted_tests.rs"]
 mod tests;

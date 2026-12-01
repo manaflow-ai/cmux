@@ -180,7 +180,7 @@ pub fn owns_word(word: &str) -> bool {
     Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod agent_front_door_tests {
     use super::owns_word;
 
@@ -261,16 +261,6 @@ pub enum Command {
     /// gh's output and exits with its code (`cli/gh_write.rs`).
     #[command(name = "gh-write")]
     GhWrite(crate::cli::gh_write::GhWriteArgs),
-    /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
-    /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
-    /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
-    #[command(name = "gh-content")]
-    GhContent(crate::cli::gh_content::GhContentArgs),
-    /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
-    /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
-    /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
-    #[command(name = "gh-merged")]
-    GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -1165,7 +1155,7 @@ pub enum Command {
     /// `acpmux send` takes the first step itself, as claude-desktop-<first 8 of its session id>,
     /// so a chat that messages an agent gets the code without asking
     #[command(
-        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait build-mac/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
+        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait cosmic-gray/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
     )]
     Register {
         /// The name, e.g. desktop-zoe.
@@ -1800,15 +1790,15 @@ pub fn flatten(c: Command) -> Command {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "intent_tests.rs"]
 mod intent_tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "command_parse_tests.rs"]
 mod parse_tests;
 

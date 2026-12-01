@@ -41,7 +41,6 @@ nonisolated extension SidebarLayout {
               !group.workspaces.contains(where: { o.settled.contains($0.id) }),
               !(o.foldsArchived && group.workspaces.contains(where: \.isArchived)),
               !(o.archiveSection && (group.isArchived || group.workspaces.contains(where: \.isArchived))),
-              !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)),
               !(o.sessionTree.map { tree in group.workspaces.contains { tree.parents[$0.id] != nil } } ?? false),
               o.rowLimit == 0 || group.members.count <= o.rowLimit + 1,
               !section.nodes.contains(where: { if case let .group(child) = $0 { child.parent == group.id } else { false } }) else { return false }

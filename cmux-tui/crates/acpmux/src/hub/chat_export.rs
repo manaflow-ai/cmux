@@ -327,6 +327,6 @@ pub fn export_value(
     Ok(json!({"format": "json", "content": content, "chatCount": bundle.chats.len()}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "chat_export_tests.rs"]
 mod tests;

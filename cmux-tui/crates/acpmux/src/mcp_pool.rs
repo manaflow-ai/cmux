@@ -202,10 +202,7 @@ async fn serve(pool: Arc<Pool>, listener: UnixListener) {
     }
 }
 
-/// A chat's channel. A line is shared, not copied: a server notification broadcast to every
-/// attached chat is one allocation behind an [`Arc<str>`], where a `String` per chat copied the
-/// whole JSON line once per chat under the pool's lock.
-type Out = mpsc::UnboundedSender<Arc<str>>;
+type Out = mpsc::UnboundedSender<String>;
 
 struct Pending {
     client: u64,
@@ -299,16 +296,8 @@ impl State {
     }
     fn send_client(&self, client: u64, v: &Value) {
         if let Some(out) = self.clients.get(&client) {
-            let _ = out.send(line(v).into());
+            let _ = out.send(line(v));
         }
-    }
-}
-
-/// Sends `v` to every attached chat: one shared line, a refcount bump per chat.
-fn broadcast(clients: &HashMap<u64, Out>, v: &Value) {
-    let l: Arc<str> = line(v).into();
-    for out in clients.values() {
-        let _ = out.send(Arc::clone(&l));
     }
 }
 
@@ -500,7 +489,10 @@ fn from_server(sh: &Arc<Shared>, mut m: Value) {
                 }
                 return;
             }
-            broadcast(&st.clients, &m);
+            let l = line(&m);
+            for out in st.clients.values() {
+                let _ = out.send(l.clone());
+            }
         }
         (None, None) => {}
     }
@@ -592,7 +584,7 @@ async fn client(pool: Arc<Pool>, stream: UnixStream) -> Result<()> {
     let key = key.trim().to_owned();
     let sh = shared(&pool, &key).await?;
     let id = pool.next_client.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let (tx, mut rx) = mpsc::unbounded_channel::<Arc<str>>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     {
         let mut st = sh.lock();
         st.clients.insert(id, tx);
@@ -917,6 +909,6 @@ fn shim<I: std::io::BufRead + Send, O: std::io::Write + Send>(
 pub mod bench;
 pub mod hub;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mcp_pool_tests.rs"]
 mod tests;

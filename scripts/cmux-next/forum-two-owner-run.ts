@@ -39,7 +39,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Api, CHAT_START_SIZE, directExec, freshAccountSignUp, http, passwordSignIn, resolveBackend, scrub, STACK, STACK_API, waitRunning, type Exec } from "./cloud-journey.ts";
-import { createWithProviderRetry } from "./cloud-resume-matrix.ts";
 
 /** Each backend's cmux-platform origin (the forum's front) and the teams its FORUM_TEAMS lists (ids, not secrets). */
 export const FORUM = {
@@ -236,10 +235,7 @@ export function verdict(input: { thread: any; asks: any[]; posted: Posted[]; non
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i < 0 ? undefined : process.argv[i + 1]; };
 
-/** No create is asked later than this after the first (one 300 s wait plus a 30 s backoff fits; a third ask does not), so the run fits its 25-minute job. */
-const CREATE_LATEST_START_MS = 8 * 60_000;
-
-type Owner = { label: "A" | "B"; email: string; password: string; api: Api; machine?: string; made?: string[]; exec?: Exec; user?: string; team?: string; install?: string; source?: string };
+type Owner = { label: "A" | "B"; email: string; password: string; api: Api; machine?: string; exec?: Exec; user?: string; team?: string; install?: string; source?: string };
 
 async function main(): Promise<number> {
   const backendName = arg("--backend") ?? "staging";
@@ -304,20 +300,12 @@ async function main(): Promise<number> {
     owners.push(b);
     await Promise.all(owners.map((o) => step(`${o.label} creates a Cloud machine`, async () => {
       await o.api.op("user.ensure", {}, `${nonce}-${o.label}-user`);
-      // A create the provider loses (cloud.provider.unavailable, or settled cloud.machine.create_overdue: run
-      // 46403822629) is asked again after a wait, as the resume matrix does; any other error fails the run at once.
-      // No ask starts past CREATE_LATEST_START_MS so the run fits its 25-minute job. Every machine made is deleted.
-      const t0 = Date.now();
-      const { retries } = await createWithProviderRetry(async (n) => {
-        const suffix = n ? `-r${n}` : "";
-        const made = await o.api.op("cloud.machine.create", { name: `${nonce}-${o.label.toLowerCase()}${suffix}`, size: CHAT_START_SIZE }, `${nonce}-${o.label}-machine${suffix}`);
-        o.machine = made.machine.id;
-        (o.made ??= []).push(made.machine.id);
-        await waitRunning(o.api, o.machine!, 300_000);
-      }, { latestStartAt: t0 + CREATE_LATEST_START_MS, log: (l) => console.log(`${o.label}: ${l}`) });
+      const made = await o.api.op("cloud.machine.create", { name: `${nonce}-${o.label.toLowerCase()}`, size: CHAT_START_SIZE }, `${nonce}-${o.label}-machine`);
+      o.machine = made.machine.id;
+      await waitRunning(o.api, o.machine!, 300_000);
       o.api.bearer = await bearer(o);
       o.exec = directExec(o.api, o.machine!, journey);
-      return { value: null, detail: `${o.machine} running${retries.length ? ` after ${retries.length} create(s) lost to the provider` : ""}` };
+      return { value: null, detail: `${o.machine} running` };
     })));
     host = await step("the host team (a team the forum is on, where A may act)", async () => {
       const candidates: string[] = arg("--host-team") ? [arg("--host-team")!] : [...forum.teams];
@@ -458,13 +446,12 @@ async function main(): Promise<number> {
       }).catch(() => undefined);
     }
     for (const o of owners) {
-      for (const [i, machine] of (o.made ?? []).entries()) {
-        await step(`${o.label}'s machine${i ? ` (create ${i + 1})` : ""} is deleted`, async () => {
-          o.api.bearer = await bearer(o);
-          await o.api.deleteMachine(machine, `${nonce}-${o.label}-delete${i ? `-r${i}` : ""}`, 120_000);
-          return { value: null, detail: machine };
-        }).catch((error) => { failure = failure ?? scrub(String((error as Error).message ?? error), secrets); });
-      }
+      if (!o.machine) continue;
+      await step(`${o.label}'s machine is deleted`, async () => {
+        o.api.bearer = await bearer(o);
+        await o.api.deleteMachine(o.machine!, `${nonce}-${o.label}-delete`, 120_000);
+        return { value: null, detail: o.machine! };
+      }).catch((error) => { failure = failure ?? scrub(String((error as Error).message ?? error), secrets); });
     }
   }
   record.finished_at = new Date().toISOString();
