@@ -20,8 +20,15 @@
 //! the home folder.
 //!
 //! Measured per turn on `turn_result` as `harnessMagic.prefetch.*`: `files`, `tokens`,
-//! `rereadAnyway` (read calls of a prefetched file in that turn), `neverRead` and
-//! `estRequestsSaved`.
+//! `rereadAnyway` (read calls of a prefetched file in that turn), `neverRead`, `hits` (attached
+//! files the turn then read or edited, RFD 0160's hit: `hits / files` is the hit rate) and
+//! `estRequestsSaved`. The turn is stamped `prefetch` in `harnessMagic.enabled` whenever the
+//! switch is on (`hub/harness_magic.rs`), so the scorecard's `byFeature` splits prefetch on
+//! against off.
+//!
+//! With the session manifest on (`session_manifest.rs`, RFD 0181 B7 step 19), the files in the
+//! session's folder a turn attached are kept in its manifest as its working set
+//! (`session_manifest::keep_prefetched`), carried by a move and a same-folder fork.
 //!
 //! Off: `agents.harnessMagic.prefetch.enabled: false` in the settings file, or
 //! `ACPMUX_HM_PREFETCH=0` in the daemon's environment.
@@ -62,7 +69,7 @@ pub fn enabled_by(doc: Option<&Value>, env: Option<&str>) -> bool {
         .unwrap_or(true)
 }
 
-fn enabled() -> bool {
+pub(crate) fn enabled() -> bool {
     let env = std::env::var(ENV_KILL).ok();
     match crate::user_settings::read() {
         crate::user_settings::Settings::Parsed(doc) => enabled_by(Some(&doc), env.as_deref()),
@@ -500,6 +507,7 @@ pub struct PrefetchTurn {
     calls: HashSet<String>,
     reread: u64,
     read: HashSet<String>,
+    edited: HashSet<String>,
 }
 
 fn read_verb(command: &str) -> bool {
@@ -513,6 +521,25 @@ fn read_verb(command: &str) -> bool {
             )
         },
     )
+}
+
+/// The paths an edit tool call names: its locations and its input's path keys (Claude's
+/// `file_path`, `notebook_path`; Codex's `apply_patch` lists its files in `locations`).
+fn edit_paths(update: &Value) -> Vec<&str> {
+    let mut paths: Vec<&str> = update
+        .get("locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.get("path").and_then(Value::as_str))
+        .collect();
+    let raw = update.get("rawInput");
+    for key in ["file_path", "path", "filePath", "notebook_path"] {
+        if let Some(p) = raw.and_then(|r| r.get(key)).and_then(Value::as_str) {
+            paths.push(p);
+        }
+    }
+    paths
 }
 
 impl PrefetchTurn {
@@ -560,6 +587,17 @@ impl PrefetchTurn {
         let raw = update.get("rawInput");
         let mut hit: Option<usize> = None;
         let is_read = kind == Some("read") || title.starts_with("Read");
+        let is_edit = kind == Some("edit")
+            || ["Edit", "MultiEdit", "Write", "NotebookEdit"].iter().any(|t| title.starts_with(t));
+        if is_edit {
+            let edited: Vec<String> = edit_paths(update)
+                .into_iter()
+                .filter_map(|p| self.matches(p))
+                .filter_map(|i| self.files.get(i).map(|f| f.0.clone()))
+                .collect();
+            self.edited.extend(edited);
+            return;
+        }
         if is_read {
             let mut paths: Vec<&str> = update
                 .get("locations")
@@ -608,6 +646,7 @@ impl PrefetchTurn {
         m.insert("harnessMagic.prefetch.tokens".into(), json!(self.tokens));
         m.insert("harnessMagic.prefetch.rereadAnyway".into(), json!(self.reread));
         m.insert("harnessMagic.prefetch.neverRead".into(), json!(files - self.read.len()));
+        m.insert("harnessMagic.prefetch.hits".into(), json!(self.read.union(&self.edited).count()));
         m.insert(
             "harnessMagic.prefetch.estRequestsSaved".into(),
             json!((saved * 100.0).round() / 100.0),
@@ -643,12 +682,34 @@ impl super::Hub {
             if !enabled() {
                 return None;
             }
-            plan(&text, &cwd, dirs::home_dir().as_deref(), first)
+            let plan = plan(&text, &cwd, dirs::home_dir().as_deref(), first)?;
+            Some((plan, std::fs::canonicalize(&cwd).ok()))
         });
-        let Ok(Ok(Some(plan))) = tokio::time::timeout(BUDGET, job).await else { return };
+        let Ok(Ok(Some((plan, folder)))) = tokio::time::timeout(BUDGET, job).await else { return };
+        if let Some(folder) = folder {
+            self.keep_working_set(session, &folder, &plan);
+        }
         *session.prefetch.lock().unwrap_or_else(|e| e.into_inner()) =
             Some(PrefetchTurn::new(turn_id, &plan));
         blocks.push(plan.block);
+    }
+
+    /// Keeps the files `plan` attached from the session's folder (`folder`, canonical) in its
+    /// manifest's working set, saving the meta only when one is new (RFD 0181 B7 step 19).
+    fn keep_working_set(&self, session: &super::Session, folder: &Path, plan: &Plan) {
+        let on = crate::session_manifest::on();
+        if !on {
+            return;
+        }
+        let files: Vec<PathBuf> = plan.files.iter().map(|f| f.path.clone()).collect();
+        let kept = {
+            let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
+            let cwd = PathBuf::from(&m.cwd);
+            crate::session_manifest::keep_prefetched(on, &mut m.manifest, &cwd, folder, &files)
+        };
+        if kept {
+            self.save_meta(session);
+        }
     }
 
     /// A tool call of the running turn (`stalled_turn.rs` `note_tool_update`).
@@ -674,6 +735,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "prefetch_tests.rs"]
 mod tests;
