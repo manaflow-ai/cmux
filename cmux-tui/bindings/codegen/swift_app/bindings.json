@@ -4189,7 +4189,8 @@
                 "Base64."
               ]
             }
-          }
+          },
+          "allow_unadvertised_capability": "local-attachments-v1"
         },
         "conversation-attachment-upload": {
           "name": "ConversationAttachmentUploadRequest",
@@ -4290,7 +4291,8 @@
                 "`chunk`: bytes received so far for the piece."
               ]
             }
-          }
+          },
+          "allow_unadvertised_capability": "local-attachments-v1"
         }
       },
       "objects": {
