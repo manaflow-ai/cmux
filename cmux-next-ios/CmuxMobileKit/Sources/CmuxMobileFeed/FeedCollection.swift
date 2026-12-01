@@ -1282,7 +1282,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         } else {
             landingTries += 1
             trace("top did not hold at \(Int(collectionView.contentOffset.y)), try \(landingTries)")
-            if landingTries < Self.landingTryLimit { scheduleLandingCheck() } else { jumpingToTop = false }
+            scheduleLandingCheck()
         }
         syncAtTop()
     }
