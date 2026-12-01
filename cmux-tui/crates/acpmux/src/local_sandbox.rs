@@ -331,6 +331,19 @@ fn last_settings(args: &[String]) -> Result<Option<&str>, ()> {
 /// Only the original profile contributes this value, and it never reaches the child.
 pub(crate) const FLAG_ORIGIN: &str = "ACPMUX_LOCAL_SETTINGS_ORIGIN";
 
+/// The launch choices and the team route can each replace a file-backed --settings with
+/// inline JSON. Keep its origin for the local Seatbelt decision after both merges (a local
+/// Claude Code launch only).
+pub(crate) fn capture_launch_origin(
+    remote_origin: bool,
+    p: &mut crate::config::HarnessProfile,
+    cwd: &str,
+) {
+    if !remote_origin && p.kind == crate::config::HarnessKind::ClaudeStdio {
+        capture_flag_origin(&p.argv, Path::new(cwd), &mut p.env);
+    }
+}
+
 pub(crate) fn capture_flag_origin(argv: &[String], cwd: &Path, env: &mut BTreeMap<String, String>) {
     env.remove(FLAG_ORIGIN);
     let origin = match last_settings(argv.get(1..).unwrap_or_default()) {
