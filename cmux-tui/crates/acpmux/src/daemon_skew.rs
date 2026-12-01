@@ -112,7 +112,10 @@ fn update(daemon: &impl RawDaemon) -> Result<(), String> {
 const LOCK_WITHIN: std::time::Duration = std::time::Duration::from_secs(60); // timeout: a bound on a peer's restart
 
 /// An exclusive lock on a restart's lock file, released when dropped (or when the process dies).
-struct RestartLock(std::fs::File);
+struct RestartLock {
+    /// Held only for its lock, which the OS releases when the file closes.
+    _file: std::fs::File,
+}
 
 impl RestartLock {
     /// The lock at `path`, waiting up to [`LOCK_WITHIN`]. None when the file cannot be opened or
@@ -123,7 +126,7 @@ impl RestartLock {
         let start = std::time::Instant::now();
         loop {
             if file.try_lock().is_ok() {
-                return Some(Self(file));
+                return Some(Self { _file: file });
             }
             if start.elapsed() >= LOCK_WITHIN {
                 return None;
