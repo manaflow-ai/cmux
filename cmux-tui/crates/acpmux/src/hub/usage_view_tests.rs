@@ -227,7 +227,7 @@ async fn a_read_that_lists_nothing_tells_the_watchers_the_rows_it_changed() {
     let mut watcher = hub.events.subscribe();
     hub.usage_pass_due_for_test();
     hub.read_usage_and_tell().await.unwrap();
-    assert!(!hub.usage_stats.stats.lock().unwrap().contains_key("aging"), "its stats went");
+    assert!(hub.usage_stats.stats.lock().unwrap().get("aging").is_none(), "its stats went");
     let told = std::iter::from_fn(|| watcher.try_recv().ok()).any(|ev| ev.session_id == "aging");
     assert!(told, "the watchers heard its row");
 }
