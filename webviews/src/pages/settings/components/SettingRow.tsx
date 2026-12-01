@@ -72,11 +72,13 @@ export const SettingRow = memo(function SettingRow({
   const store = useStore();
   const labelId = useId();
   const gatedOff = useGatedOff(row.key);
-  const disabled = inactive || gatedOff || !state.connected || !state.readable || state.managed !== null;
+  const disabled = inactive || !state.connected || !state.readable || state.managed !== null;
   const menu = rowMenu(row.key, state, store);
   const beta = useBetaChips() && isExperimentalRow(row);
   const consent = asksConsent(row);
   const [asking, setAsking] = useState(false);
+  // A row whose gate switch is off (rowGates.ts) is not drawn at all.
+  if (gatedOff) return null;
   return (
     <RowFrame
       settingKey={row.key}

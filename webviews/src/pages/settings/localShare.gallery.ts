@@ -28,10 +28,6 @@ export default settingsPageEntry({
   ],
   anchors: [{ selector: `[data-row-key="${KEY}"]` }],
   variants: {
-    "autocloud-off": variant(
-      { "cloud.autoCloud": false },
-      "AutoCloud off (the default): the slider sits on 50% dimmed and does nothing until Auto Places Chats in Cloud is on.",
-    ),
     "autocloud-on-default": variant(
       { "cloud.autoCloud": true },
       "AutoCloud on, share unset: the thumb on 50%, half of this Mac for AutoCloud's chats, the rest on Cloud machines.",

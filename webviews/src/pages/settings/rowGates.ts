@@ -1,4 +1,4 @@
-// A row that applies only while another key's switch is on: drawn dimmed and inert while it is off.
+// A row that applies only while another key's switch is on: hidden (not drawn) while it is off.
 import { useSettingsSelector } from "./context";
 import { valueOf } from "./store";
 

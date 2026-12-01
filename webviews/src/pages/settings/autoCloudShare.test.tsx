@@ -1,6 +1,6 @@
 // Settings > Cloud (Cloud Workspaces): AutoCloud's Share of This Mac (autocloud.localShare), a 1-99% slider under
 // Auto Places Chats in Cloud (Leo, 2026-11-29: "how much of your existing computer you want
-// autocloud to be allowed to use? say like minimum 1%, maximum 99%?"). It is dimmed and inert while
+// autocloud to be allowed to use? say like minimum 1%, maximum 99%?"). It is hidden while
 // AutoCloud (`cloud.autoCloud`, default off) is off, and a drag writes the whole percent the CLI
 // reads back (`cmux config get autocloud.localShare`).
 import { afterAll, afterEach, expect, test } from "bun:test";
@@ -44,9 +44,10 @@ afterEach(() => {
 const slider = (rendered: Rendered) =>
   rowElement(rendered.container, KEY).querySelector<HTMLInputElement>('input[type="range"]')!;
 
-test("the slider is inert while AutoCloud is off", async () => {
+test("the row is hidden while AutoCloud is off", async () => {
   page = await renderPage({ path: "/settings/cloud", mock: { values: { "cloud.autoCloud": false } } });
-  expect(slider(page).disabled).toBe(true);
+  expect(page.container.querySelector(`[data-row-key="${KEY}"]`)).toBeNull();
+  expect(page.container.querySelector(`[data-row-key="cloud.autoCloud"]`)).not.toBeNull();
 });
 
 test("with AutoCloud on, a drag writes the whole percent once on release", async () => {
