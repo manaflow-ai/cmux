@@ -788,7 +788,9 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                     let ran = match shim {
                         // A collate shim (`collate.rs`): shared reads and the scan budget.
                         Some(program) if program.starts_with(crate::collate::SHIM_PREFIX) => {
-                            let program = &program[crate::collate::SHIM_PREFIX.len()..];
+                            let program = program
+                                .strip_prefix(crate::collate::SHIM_PREFIX)
+                                .unwrap_or_default();
                             Ok(crate::collate::shim_main(program, &command))
                         }
                         Some(program) => {
