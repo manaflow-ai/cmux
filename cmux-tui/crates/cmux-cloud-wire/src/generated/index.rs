@@ -47,6 +47,7 @@ pub mod op_names {
     pub const CLOUD_ENVIRONMENT_LIST: &str = "cloud.environment.list";
     pub const CLOUD_ENVIRONMENT_SET: &str = "cloud.environment.set";
     pub const CLOUD_MACHINE_ARCHIVE_DELETE: &str = "cloud.machine.archive_delete";
+    pub const CLOUD_MACHINE_BOARD: &str = "cloud.machine.board";
     pub const CLOUD_MACHINE_CONNECT_INFO: &str = "cloud.machine.connect_info";
     pub const CLOUD_MACHINE_CREATE: &str = "cloud.machine.create";
     pub const CLOUD_MACHINE_DELETE: &str = "cloud.machine.delete";
@@ -56,6 +57,7 @@ pub mod op_names {
     pub const CLOUD_MACHINE_LINK_TOKEN: &str = "cloud.machine.link_token";
     pub const CLOUD_MACHINE_LIST: &str = "cloud.machine.list";
     pub const CLOUD_MACHINE_PAUSE: &str = "cloud.machine.pause";
+    pub const CLOUD_MACHINE_PLACE: &str = "cloud.machine.place";
     pub const CLOUD_MACHINE_RENAME: &str = "cloud.machine.rename";
     pub const CLOUD_MACHINE_RESIZE: &str = "cloud.machine.resize";
     pub const CLOUD_MACHINE_START: &str = "cloud.machine.start";
@@ -311,6 +313,7 @@ pub mod op_names {
         CLOUD_ENVIRONMENT_LIST,
         CLOUD_ENVIRONMENT_SET,
         CLOUD_MACHINE_ARCHIVE_DELETE,
+        CLOUD_MACHINE_BOARD,
         CLOUD_MACHINE_CONNECT_INFO,
         CLOUD_MACHINE_CREATE,
         CLOUD_MACHINE_DELETE,
@@ -320,6 +323,7 @@ pub mod op_names {
         CLOUD_MACHINE_LINK_TOKEN,
         CLOUD_MACHINE_LIST,
         CLOUD_MACHINE_PAUSE,
+        CLOUD_MACHINE_PLACE,
         CLOUD_MACHINE_RENAME,
         CLOUD_MACHINE_RESIZE,
         CLOUD_MACHINE_START,
@@ -578,6 +582,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.environment.list" => visitor.visit::<CloudEnvironmentListOp>(),
         "cloud.environment.set" => visitor.visit::<CloudEnvironmentSetOp>(),
         "cloud.machine.archive_delete" => visitor.visit::<CloudMachineArchiveDeleteOp>(),
+        "cloud.machine.board" => visitor.visit::<CloudMachineBoardOp>(),
         "cloud.machine.connect_info" => visitor.visit::<CloudMachineConnectInfoOp>(),
         "cloud.machine.create" => visitor.visit::<CloudMachineCreateOp>(),
         "cloud.machine.delete" => visitor.visit::<CloudMachineDeleteOp>(),
@@ -587,6 +592,7 @@ pub fn visit_op<V: crate::OpVisitor>(name: &str, visitor: V) -> Option<V::Output
         "cloud.machine.link_token" => visitor.visit::<CloudMachineLinkTokenOp>(),
         "cloud.machine.list" => visitor.visit::<CloudMachineListOp>(),
         "cloud.machine.pause" => visitor.visit::<CloudMachinePauseOp>(),
+        "cloud.machine.place" => visitor.visit::<CloudMachinePlaceOp>(),
         "cloud.machine.rename" => visitor.visit::<CloudMachineRenameOp>(),
         "cloud.machine.resize" => visitor.visit::<CloudMachineResizeOp>(),
         "cloud.machine.start" => visitor.visit::<CloudMachineStartOp>(),
