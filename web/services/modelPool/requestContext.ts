@@ -6,26 +6,26 @@ import {
   requiresBrowserMutationProtection,
 } from "../vms/routeHelpers";
 import {
-  isSubrouterAuthorizationError,
+  isModelPoolAuthorizationError,
   unauthorized,
-  verifySubrouterRequest,
-  withSubrouterAuthorizationDeadline,
+  verifyModelPoolRequest,
+  withModelPoolAuthorizationDeadline,
   type AuthedUser,
   parseNativeStackTokens,
 } from "../vms/auth";
 import { getStackServerApp } from "../../app/lib/stack";
 import { withStackAuthSpan } from "../auth/stackTelemetry";
 import {
-  createHostedSubrouterClient,
-  type HostedSubrouterClient,
+  createHostedModelPoolClient,
+  type HostedModelPoolClient,
 } from "./hostedClient";
-import { hostedSubrouterCutoverReadyForTeam } from "./cutover";
+import { hostedModelPoolCutoverReadyForTeam } from "./cutover";
 import {
   resolveTeam,
   serviceUnavailableResponse,
 } from "./routeHelpers";
 
-export type SubrouterRequestContext = {
+export type ModelPoolRequestContext = {
   readonly user: AuthedUser;
   readonly team: {
     readonly teamId: string;
@@ -34,22 +34,22 @@ export type SubrouterRequestContext = {
     readonly manageAccounts: boolean;
   };
   readonly accessToken: string;
-  readonly client: HostedSubrouterClient;
+  readonly client: HostedModelPoolClient;
 };
 
-export async function resolveSubrouterRequestContext(
+export async function resolveModelPoolRequestContext(
   request: Request,
   options: {
     readonly allowCookie?: boolean;
   } = {},
 ): Promise<
-  | { readonly ok: true; readonly value: SubrouterRequestContext }
+  | { readonly ok: true; readonly value: ModelPoolRequestContext }
   | { readonly ok: false; readonly response: Response }
 > {
   try {
-    return await withSubrouterAuthorizationDeadline(async (signal) => {
+    return await withModelPoolAuthorizationDeadline(async (signal) => {
       const requestedTeamId = requestedVmTeamIdFromRequest(request);
-      const user = await verifySubrouterRequest(request, signal, {
+      const user = await verifyModelPoolRequest(request, signal, {
         requestedTeamId,
         allowCookie: options.allowCookie ?? true,
       });
@@ -73,11 +73,11 @@ export async function resolveSubrouterRequestContext(
 
       let hostedCutoverReady: boolean;
       try {
-        hostedCutoverReady = await hostedSubrouterCutoverReadyForTeam(
+        hostedCutoverReady = await hostedModelPoolCutoverReadyForTeam(
           team.teamId,
         );
       } catch (error) {
-        console.error("Subrouter cutover state unavailable", {
+        console.error("Model pool gateway cutover state unavailable", {
           errorType: error instanceof Error ? error.name : typeof error,
         });
         return {
@@ -95,7 +95,7 @@ export async function resolveSubrouterRequestContext(
         };
       }
 
-      const client = createHostedSubrouterClient();
+      const client = createHostedModelPoolClient();
       if (!client.tenantControlConfigured) {
         return {
           ok: false,
@@ -116,11 +116,11 @@ export async function resolveSubrouterRequestContext(
         const authoritativeTokens = await withStackAuthSpan(
           "get_auth_json",
           () => getStackServerApp().getAuthJson({ tokenStore }),
-          { "cmux.auth.flow": "subrouter_request" },
+          { "cmux.auth.flow": "model_pool_request" },
         );
         accessToken = authoritativeTokens?.accessToken;
       } catch (error) {
-        console.error("Subrouter Stack token refresh unavailable", {
+        console.error("Model pool gateway Stack token refresh unavailable", {
           errorType: error instanceof Error ? error.name : typeof error,
         });
         return {
@@ -146,8 +146,8 @@ export async function resolveSubrouterRequestContext(
       };
     });
   } catch (error) {
-    if (isSubrouterAuthorizationError(error)) {
-      console.error("Subrouter authorization unavailable", {
+    if (isModelPoolAuthorizationError(error)) {
+      console.error("Model pool gateway authorization unavailable", {
         errorType: error.name,
       });
       return {
