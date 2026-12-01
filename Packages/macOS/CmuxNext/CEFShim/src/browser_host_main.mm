@@ -59,6 +59,10 @@
 #include "host_focus_policy.h"
 #include "page_scheme_registration.h"
 
+namespace actprobe {
+void Line(NSString* event, NSString* detail, bool withStack);
+}  // namespace actprobe
+
 @interface ChromiumHostApplication : NSApplication <CefAppProtocol> {
   BOOL _handlingSendEvent;
 }
@@ -74,6 +78,16 @@
 - (void)sendEvent:(NSEvent*)event {
   CefScopedSendingEvent sendingEventScoper;
   [super sendEvent:event];
+}
+// The host never makes itself the active app (feat-cmux-next's host_focus_policy.h, 3). Chromium shows its own
+// windows (an extension's action popup, a bubble, a dialog) with [NSApp activateIgnoringOtherApps:YES] and then
+// makeKeyAndOrderFront: (NativeWidgetNSWindowBridge::SetVisibilityState, kShowAndActivateWindow): rc-func-b3's
+// chrome.action.openPopup() took the front app from cmux. Refused here (the activation probe logs each refusal).
+- (void)activateIgnoringOtherApps:(BOOL)flag {
+  actprobe::Line(@"activate_refused", @"how=activateIgnoringOtherApps", true);
+}
+- (void)activate {
+  actprobe::Line(@"activate_refused", @"how=activate", true);
 }
 @end
 

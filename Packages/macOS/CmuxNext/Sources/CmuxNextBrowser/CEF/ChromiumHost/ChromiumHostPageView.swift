@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 import QuartzCore
 
@@ -27,6 +28,8 @@ public final class ChromiumHostPageView: NSView {
     private var remote: CALayer?
     private var tracking: NSTrackingArea?
     private var lastGeometry: ChromiumHostGeometry?
+    /// The window's moves (``viewWillMove(toWindow:)``).
+    private var windowMoveObservation: MainActorObservation?
     /// The remote Cocoa resize probe's last layer chain (written again only when it changes).
     private var lastProbeChain = ""
     /// Remote Cocoa: the page's views go into ``remoteContainer``; nothing is forwarded.
@@ -100,6 +103,16 @@ public final class ChromiumHostPageView: NSView {
         super.setFrameSize(newSize)
         pinRemoteDrawing()
         reportGeometry()
+    }
+
+    /// A move of the window changes the page's screen place with no layout here. The host's page window follows the
+    /// geometry, and Chromium's own windows over the page (an extension's action popup, a bubble, a dialog) are its
+    /// child windows: without this they stayed where the page was when cmux's window moved.
+    public override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        windowMoveObservation = newWindow.map { window in
+            MainActorObservation(NSWindow.didMoveNotification, object: window) { [weak self] in self?.reportGeometry() }
+        }
     }
 
     public override func viewDidMoveToWindow() {
