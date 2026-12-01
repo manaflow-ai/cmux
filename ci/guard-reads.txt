@@ -639,6 +639,7 @@ backend/scripts/stripe-plan-e2e.ts
 backend/scripts/stripe-usage-e2e.ts
 biome.json
 bun.lock
+ci/guard-reads.txt
 ci/proof-record/README.md
 ci/release-notary-reads.txt
 ci/run
@@ -2276,6 +2277,7 @@ scripts/ci/github_token_polling.py
 scripts/ci/glaeda_log.py
 scripts/ci/guard_attribution.py
 scripts/ci/guard_base_verdicts.py
+scripts/ci/guard_read_paths.py
 scripts/ci/guard_step_inputs.py
 scripts/ci/guards-from-base.sh
 scripts/ci/guards-local.sh

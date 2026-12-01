@@ -299,6 +299,8 @@ jobs:
             ci/steps.toml
             ci/steps.d/
             ci/test-reads.txt
+            ci/release-notary-reads.txt
+            ci/guard-reads.txt
             scripts/ci/ci_steps.py
             scripts/ci/pr_status.py
             scripts/ci/pr_size.py

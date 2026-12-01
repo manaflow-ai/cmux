@@ -786,8 +786,12 @@ class FeatGuardRoutingTests(unittest.TestCase):
 
     def test_release_notary_runs_only_on_its_inputs(self):
         """release-notary ran on every pull request: about 200,000 runner-minutes in 14 days, and none of its 18
-        PR failures was the change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md)."""
+        PR failures was the change's own (cmuxterm-hq plans/ci/baggage-2026-11-05.md). Its inputs are what its steps
+        read (ci/release-notary-reads.txt): cmux#60636 and cmux#60912 changed files a guard read and merged with it
+        skipped (hosted#1651)."""
         for path in (
+            ".github/workflows/cmux-next-hot-verify.yml", ".github/workflows/cmux-tui-artifacts.yml",
+            "scripts/ci/linux-release-sign.sh", "Packages/macOS/CmuxNext/Package.resolved", "AGENTS.md",
             ".github/workflows/nightly.yml", ".github/warm-sources.json", ".github/nightly-step-coverage.json",
             "scripts/ci/nightly-sparkle-key.sh", "scripts/ci/resume-stapled-app-notarization.sh",
             "scripts/ci/poll-notary-submission.py", "scripts/ci/nightly-steps/release-notes-sign.sh",
@@ -807,8 +811,7 @@ class FeatGuardRoutingTests(unittest.TestCase):
         for paths in (
             ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift"], ["webviews/src/x.ts"],
             ["cmux-tui/crates/a/src/lib.rs"], ["cmux-tui/crates/a/Cargo.toml"], ["backend/x.ts"],
-            ["docs/guide.md", "AGENTS.md"],
-            ["Packages/macOS/CmuxNext/Package.resolved"], ["Native/OptChat/x.swift"],
+            ["docs/guide.md", "plans/x.md"], ["Native/OptChat/x.swift"],
         ):
             with self.subTest(paths=paths):
                 self.assertNotIn("release-notary", self.feat(paths))
@@ -857,7 +860,9 @@ class FeatGuardRoutingTests(unittest.TestCase):
         self.assertEqual(self.feat(["release-notes/next/x.md"]), ("release-notary",))
 
     def test_docs_only_runs_no_extra_group(self):
-        self.assertEqual(self.feat(["docs/guide.md", "plans/x.md", "AGENTS.md"]), ())
+        self.assertEqual(self.feat(["docs/guide.md", "plans/x.md"]), ())
+        # AGENTS.md is read by release-notary's CI helpers (ci/release-notary-reads.txt), so it runs that group.
+        self.assertEqual(self.feat(["AGENTS.md"]), ("release-notary",))
 
     def test_a_routing_policy_change_runs_every_routed_group(self):
         self.assertEqual(self.feat(["scripts/ci/workflow_guard_groups.py"]), detect_linux_guard_changes.FEAT_ROUTED)
