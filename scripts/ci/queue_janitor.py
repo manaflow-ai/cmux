@@ -267,7 +267,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pr_runner_pool import MAX_RUN_JOBS  # noqa: E402
 from pr_runner_pool import persistent as owned_pool  # noqa: E402
 from pr_runner_pool import CAPABILITY_LABELS, pool_label, root_label, side_label  # noqa: E402
-from pr_runner_pool import LANE_LABEL  # noqa: E402
+from pr_runner_pool import LANE_LABEL, version_free  # noqa: E402
 from pr_runner_pool import OWNED_POOL_LEAD_LINUX  # noqa: E402
 from pr_runner_pool import SIM_FIRST_CAPABILITY, sim_first  # noqa: E402
 from pr_runner_pool import GitHub as PoolClient  # noqa: E402
@@ -843,8 +843,11 @@ def attach_owned_idle(snapshot: dict[str, Any], token: str | None, repo: str, *,
 
 
 def lane_label(job: Mapping[str, Any]) -> str | None:
-    """The feat-cmux-next lane label (pr_runner_pool.LANE_LABEL: session, fast, dev, nightly) a job asked for."""
-    return next((str(label) for label in job.get("labels") or () if LANE_LABEL.fullmatch(str(label))), None)
+    """The feat-cmux-next lane label (pr_runner_pool.LANE_LABEL: session, fast, dev, nightly) a job asked for, or
+    the version-free owned label (pr_runner_pool.version_free(): mac-std, mac-light, mac-gui, ...), which like a lane
+    label is no pool of the pickers but its own queue."""
+    return next((str(label) for label in job.get("labels") or ()
+                 if LANE_LABEL.fullmatch(str(label)) or version_free(str(label))), None)
 
 
 def runner_pool(job: Mapping[str, Any]) -> str:
@@ -1030,7 +1033,8 @@ def fleet_gates_label(label: Any) -> bool:
     """A label the fleet gates own: a glaeda Mac pool, or an owned Linux one (pr_runner_pool.OWNED_POOL_LEAD_LINUX,
     which the dashboard's reading has carried since `cmux-fleet-linux-x64` got native listeners; until 2026-11-25 this
     reader took glaeda- labels alone and refused every such reading whole, so starved-label pages said no reading)."""
-    return isinstance(label, str) and (label.startswith("glaeda-") or label in OWNED_POOL_LEAD_LINUX)
+    return isinstance(label, str) and (label.startswith("glaeda-") or version_free(label)
+                                       or label in OWNED_POOL_LEAD_LINUX)
 
 
 def fleet_gates(raw: str | None) -> tuple[dict[str, Any] | None, str | None]:
@@ -1424,7 +1428,8 @@ def label_started(runs: Sequence[Mapping[str, Any]],
             if started is None:
                 continue
             for label in {str(item) for item in job.get("labels") or ()}:
-                if not (owned_pool(label) or LANE_LABEL.fullmatch(label) or "macos" in label.lower()
+                if not (owned_pool(label) or LANE_LABEL.fullmatch(label) or version_free(label)
+                        or "macos" in label.lower()
                         or rescue.BLACKSMITH_PORTABLE_LABEL.fullmatch(label) or label in OWNED_POOL_LEAD_LINUX):
                     continue
                 if label not in newest or started > newest[label]:
