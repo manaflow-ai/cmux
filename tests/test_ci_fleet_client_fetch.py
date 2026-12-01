@@ -105,7 +105,7 @@ class Fetch(unittest.TestCase):
         f._error = lambda m, q=False: msgs.append(m)
         try:
             f.runner_on_tailnet = lambda c: True
-            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 7)
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 8)
             self.assertIn("controller did not answer", msgs[-1])
             self.assertNotIn("not on the tailnet", msgs[-1])
             f.runner_on_tailnet = lambda c: False
