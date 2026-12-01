@@ -611,7 +611,7 @@ async fn a_permanent_ssh_endpoint_refusal_drops_the_route_for_the_dial() {
     assert!(ConnectionError::Provider(error).is_retryable_carrier_failure());
     assert!(route.authorize().await.is_err());
     assert_eq!(source.calls.load(Ordering::SeqCst), 1, "not asked again");
-    assert_eq!(route.refused(), Some("cmux-platform answered 501 not_implemented"));
+    assert_eq!(route.refused(), Some("cmux-platform answered 501 not_implemented; no"));
     let set = carrier_routes(&with_ssh, relay(), Some(route.clone()));
     assert!(set.dialers[1].refused().is_some());
     assert!(set.dialers[0].refused().is_none());
@@ -1298,4 +1298,18 @@ async fn an_open_queued_behind_a_refused_prewarm_skips_ssh_without_asking() {
     );
     assert_eq!(source.calls.load(Ordering::SeqCst), 1, "the queued open asked nothing");
     assert!(refusal.get().is_some());
+}
+
+#[test]
+fn ssh_endpoint_refusal_keeps_the_platform_why_and_its_code() {
+    let body = json!({"ok": false, "error": {
+        "code": "cloud.machine.ssh_mesh_pending",
+        "message": "pass running past 8000 ms",
+    }});
+    let error = read_ssh_endpoint(503, &body, 0).unwrap_err();
+    assert!(error.is_mesh_pending(), "{error:?}");
+    assert_eq!(
+        error.detail,
+        "cmux-platform answered 503 cloud.machine.ssh_mesh_pending; pass running past 8000 ms"
+    );
 }
