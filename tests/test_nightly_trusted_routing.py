@@ -130,7 +130,6 @@ OWNED_SECRET_JOBS = {
     'recover-nightly-next-notarization': "signing keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'generate-nightly-deltas': "Sparkle keys; the signer's label alone (test_nightly_sign_runner.py SECRET_JOBS)",
     'publish-nightly': 'release and feed credentials; isolated one-job Linux VM',
-    'keep-published-dsyms': 'release credentials; isolated one-job Linux VM',
     'nightly-next-pkg': "the .pkg's Installer identity (RFD 0134 cut 2, #54859); the signer's label, after publish",
     'republish-nightly-deltas': "the signer's label on nightly-next, the JIT nightly label for classic and RC (NIGHTLY_NEXT_ONLY_OWNED)",
 }
@@ -252,6 +251,8 @@ def evaluate(node, context):
         args = [evaluate(arg, context) for arg in node[2]]
         if node[1].lower() == 'startswith':
             return str(args[0]).lower().startswith(str(args[1]).lower())
+        if node[1].lower() == 'endswith':
+            return str(args[0]).lower().endswith(str(args[1]).lower())
         if node[1].lower() == 'format':
             return args[0].format(*args[1:])
         if node[1].lower() == 'fromjson':
@@ -1026,7 +1027,8 @@ class DaemonBesideTheApp(unittest.TestCase):
         self.assertNotIn('needs.build-nightly-app', json.dumps(daemon))
         # It runs exactly when the app builds (and never for a build-only measurement).
         app_if = DOC['jobs']['build-nightly-app']['if']
-        self.assertTrue(daemon['if'].startswith(app_if), daemon['if'])
+        common_if, _, _ = app_if.partition(" && (!inputs.verify_xcode_27_2")
+        self.assertTrue(daemon['if'].startswith(common_if), daemon['if'])
         self.assertIn("needs.decide.outputs.build_only != 'true'", daemon['if'])
 
     def test_one_build_number_for_the_app_and_the_daemon(self):
@@ -1141,6 +1143,11 @@ def control_select(doc, job, pool='', attempt=1, owner='manaflow-ai', variable='
     })
 
 
+# The base's credentialed nightly-only routes this PR keeps: they hold the CI pool tokens or the helper lookup token.
+NIGHTLY_ONLY_CONTROLS = frozenset({'resolve-nightly-cmux-tui-client', 'resolve-nightly-ghostty-cli-helper',
+                                   'published-build'})
+
+
 def control_route_failures(doc):
     """Each credentialed control whose route can leave the nightly-only pool, with the reason."""
     failures = {}
@@ -1161,7 +1168,8 @@ def control_route_failures(doc):
                 for attempt in (1, 2, 3):
                     for variable in ('', NIGHTLY_ONLY):
                         got = control_select(doc, job, pool, attempt, variable=variable, runs_on=runs_on)
-                        if got != JIT_LABEL and job not in failures:
+                        want = NIGHTLY_ONLY if job in NIGHTLY_ONLY_CONTROLS else JIT_LABEL
+                        if got != want and job not in failures:
                             failures[job] = f'attempt {attempt} with RUNNER_POOLS={pool!r} takes {got!r}'
             got = control_select(doc, job, 'not json', owner='someone', runs_on=runs_on)
             if got != HOSTED and job not in failures:
