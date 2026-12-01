@@ -1998,6 +1998,7 @@ function TranscriptView({
       const { detail, target } = event as FieldGrowthEvent;
       if (!(target instanceof HTMLElement)) return;
       if (detail.outside) {
+        ((globalThis as any).__ev ??= []).push(["grewOutside", Math.round(performance.now()), !!thread.current, thread.current ? transactionOn(thread.current) : null, followingRef.current, jumpTarget.current !== undefined, thread.current ? foldMs(thread.current) : null, workingRef.current]);
         // A send cleared a tall prompt. Under the transaction, from the latest row, its collapse is part of the send's one motion: the hold opens now (rows come later, `sendMoves` renews it), the field stays drawn tall while held, then shrinks on the rows' clock, landing with them. Leo, 2026-11-22: "when i send it collapses the compser then sends it to you... but i think we should be able to calculate it out to be like one smooth motion." Otherwise the field lands at once.
         const rows = thread.current;
         if (
@@ -2011,6 +2012,7 @@ function TranscriptView({
         // A send during a turn goes to the queue: no prompt row lands to release the hold (sendMoves, #50851), so holding the field drew the tall composer for the hold's bound (266 ms measured, 15-lines-busy-latest), then dropped it 149 px in one frame (Leo, 2026-11-22: the collapse of the composer took too long, and the send jumped). A queued send's collapse plays as a growth does: field on its own spring, rows on its clock.
         if (!workingRef.current) {
           const tx = threadTransaction(rows);
+          ((globalThis as any).__ev ??= []).push(["grew", Math.round(performance.now()), tx.expecting(), promptLandedRows.current === previousRows.current]);
           tx.expect("send");
           tx.ride(detail.animation);
         }
@@ -4218,8 +4220,9 @@ function TranscriptView({
   // Last pass's rows (its layout effect writes them), read once.
   const placedRows = previousRows.current;
   const keptAt = following && !sessionSwitched ? newestPromptIndex(rows) : -1;
-  const promptTail = () =>
-    measured.layout.totalHeight - (keptAt >= 0 ? layoutGeometry(measured.layout).topAt(keptAt) : 0) + tailGap;
+  const promptRows = () =>
+    measured.layout.totalHeight - (keptAt >= 0 ? layoutGeometry(measured.layout).topAt(keptAt) : 0);
+  const promptTail = () => promptRows() + tailGap;
   const under = roomUnder({
     following,
     sessionSwitched,
@@ -4244,6 +4247,7 @@ function TranscriptView({
     prompt: keptAt >= 0 ? rows[keptAt]!.id : undefined,
     // From the prompt's top, so older history landing above it takes none of the room.
     promptTail,
+    promptRows,
     // Opt-in (Leo, cmux#56827: "sent message scrolls to top"): a prompt this view sent sits at the
     // view's top, THREAD_TOP under it, with room under it for the reply. A chat opened on an old prompt
     // keeps its end: only prompts sent here (`sentPromptIds`) go to the top.
@@ -5510,6 +5514,7 @@ function TranscriptView({
     const held = thread.current && transactionOn(thread.current) ? threadTransaction(thread.current) : undefined;
     const promptLanded = held !== undefined && broughtSentPrompt(oldRows, rows);
     promptLandedRows.current = promptLanded ? rows : undefined;
+    ((globalThis as any).__ev ??= []).push(["pass", Math.round(performance.now()), held?.expecting() ?? null, promptLanded, rows.length, oldRows.length]);
     if (held?.expecting()) {
       held.settle("pass");
       if (rows.length > oldRows.length || promptLanded) held.release("send");
@@ -5653,6 +5658,7 @@ function TranscriptView({
   // 2026-11-30: "there's a super awkward jumpy increase in bottom space in these situtaions it just keeps
   // making extraneous space"). The reader's held input waits; scrolled up, nothing goes.
   const blank = following && !sessionSwitched ? heldBlank(under) : 0;
+  { const g = globalThis as unknown as { __held?: unknown[] }; (g.__held ??= []).push([Math.round(performance.now()), under.tailHold, tailGap, under.trayHold, under.noticeHold, under.cardHold, dockTray, dockNotice, dockSpace]); }
   const giveHeldRoomBack = useStableCallback(() => {
     const node = ref.current;
     const rows = thread.current;
@@ -6290,6 +6296,7 @@ function TranscriptView({
       // Held for the prompt's rows: the move to the new end and the ended chase stay drawn as they were.
       sendTx?.settle("send-scroll");
       // The prompt's rows came in this commit's pass, before this effect: the held shift plays now.
+      ((globalThis as any).__ev ??= []).push(["sendMoves", Math.round(performance.now()), !!sendTx, promptLandedRows.current === rows]);
       if (promptLandedRows.current === rows) sendTx?.release("send");
     }
     // The kept place is the latest message again: a relaunch opens there.

@@ -318,6 +318,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
           return;
         }
         if (running) land(field);
+        ((globalThis as any).__ev ??= []).push(["follow", Math.round(performance.now()), Math.round(from), Math.round(to), outside, full, !!running]);
         if (from < 0 || Math.abs(to - from) < 0.5) return;
         // A value set from outside that shrinks the field (a send clearing it) is offered to the
         // transcript below, which may take it into the send's one motion; else it lands at once.
