@@ -23,9 +23,9 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// Why Mark All Notifications as Read failed on a Mac, shown once.
     @State private var markFailure: String?
     @State private var rowContext = FeedRowContext(store: FeedStore.shared)
-    /// The agents working right now (the strip above the chips). The screen reads only whether
-    /// the strip shows; the strip reads the agents.
-    @State private var working = FeedWorkingNow.shared
+    /// A failed refresh is retried on its own (reconnect, then read again): no Retry. Its row
+    /// shows only past the quiet bound, and Dismiss stops the retries.
+    @State private var autoRetry = AutoRetry()
     /// Bounces the caught-up seal each time that state appears.
     @State private var caughtUpBounce = 0
     @Environment(AppStore.self) private var appStore
@@ -55,12 +55,16 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                     FeedCollection(
                         items: store.visibleItems, context: rowContext, swipe: swipe, control: list,
                         header: AnyView(header), headerSignature: AnyHashable(headerSignature),
-                        headerContent: AnyHashable(store.needsYouCount), headerAnimatedPart: AnyHashable(working.isShowing)
+                        headerContent: AnyHashable(store.needsYouCount)
                     )
                     .ignoresSafeArea(.container, edges: .vertical)
                 }
+            .autoRetry(autoRetry, failing: store.refreshError != nil) { await store.retry(reconnect: reconnect) }
             .overlay(alignment: .bottom) { DoneUndoBar(store: store) }
             .overlay(alignment: .top) { newPill }
+            #if DEBUG
+            .overlay(alignment: .bottomLeading) { if FeedWebCensusProbe.isEnabled { FeedWebCensusProbe() } }
+            #endif
             .background(Color.cmuxMobileBackground)
             .navigationTitle("Feed")
             .navigationBarTitleDisplayMode(.inline)
@@ -82,13 +86,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         }
         .onAppear {
             rowContext.open = { open($0) }
-            working.follow(appStore, feed: store)
-            rowContext.openFromPeek = { open($0, animated: false) }
-            rowContext.chat = { item in
-                guard let workspace = appStore.workspaces.first(where: { $0.id == item.workspaceID }),
-                      workspace.tabs.contains(where: { $0.id == item.tabID }) else { return nil }
-                return AgentSessionDirectory.shared.existingStore(id: item.tabID, macID: workspace.macID)
-            }
             #if DEBUG
             FeedStressRig.shared.start(store: store)
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_EVENT=<event id> scrolls that event to the top.
@@ -101,16 +98,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
                         try? await Task.sleep(for: .seconds(1))
                         DemoDirector.shared.post(.feedStack(event: stack, expanded: true))
                     }
-                }
-            }
-            // Screenshot rig: CMUX_MOBILE_FEED_SHOT_ANSWER=<event id> allows that permission request
-            // (the ask leaves the pinned group for its place in time).
-            if let event = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_ANSWER"], !event.isEmpty {
-                Task { @MainActor in
-                    try? await Task.sleep(for: .seconds(1.5))
-                    guard case .permission(let request) = store.item(id: event)?.kind,
-                          let option = request.options.first(where: \.isAllow) else { return }
-                    store.respond(event, option: option)
                 }
             }
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_FILTER=needsYou|finished|errors|all picks the filter;
@@ -147,8 +134,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         #endif
     }
 
-    /// `animated: false`: from the long-press preview, which has already grown to the screen.
-    private func open(_ item: FeedItem, animated: Bool = true) {
+    private func open(_ item: FeedItem) {
         store.markRead(item.id)
         // A Mac Feed request (a PR held for trial) opens its page.
         if let link = item.link {
@@ -160,48 +146,28 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             openTerminal(item)
             return
         }
-        let destination = AgentChatDestination(workspaceID: item.workspaceID, tabID: item.tabID)
-        guard !animated else {
-            path.append(destination)
-            return
-        }
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { path.append(destination) }
-    }
-
-    /// A working agent's capsule: its chat, or a terminal agent's terminal tab (as `open(_:)` routes events).
-    private func open(_ agent: WorkingAgent) {
-        if agent.opensTerminal, let openTerminal = FeedRouting.shared.openTerminal {
-            openTerminal(FeedItem(id: "working-now", kind: .response, workspaceID: agent.workspaceID, tabID: agent.tabID,
-                                  agentName: agent.agentName, harness: agent.harness, workspaceTitle: agent.workspaceTitle,
-                                  markdown: "", quote: nil, createdAt: .now))
-            return
-        }
-        path.append(AgentChatDestination(workspaceID: agent.workspaceID, tabID: agent.tabID))
+        path.append(AgentChatDestination(workspaceID: item.workspaceID, tabID: item.tabID))
     }
 
     /// What can change the list header's height: it is measured again only when this changes (a
     /// chip's count or the selected chip redraw in place; the header cell re-reads its view).
     private var headerSignature: [String] {
-        [store.refreshError ?? "", "\(store.visibleItems.isEmpty)", "\(store.syncState)", "\(store.needsYouCount > 0)", store.filter.rawValue,
-         "\(working.isShowing)"]
+        [store.refreshError ?? "", "\(autoRetry.isQuietLineShown)", "\(store.visibleItems.isEmpty)", "\(store.syncState)", "\(store.needsYouCount > 0)", store.filter.rawValue]
     }
 
-    /// The working-now strip, the filter chips, a refresh error and an empty or connecting state, above the events.
+    /// The filter chips, a refresh error and an empty or connecting state, above the events.
     private var header: some View {
         VStack(spacing: 0) {
-            FeedWorkingStrip(model: working) { open($0) }
             chips
-            if let refreshError = store.refreshError {
+            // Retried on its own (`autoRetry`): a short failure shows nothing.
+            if let refreshError = store.refreshError, autoRetry.isQuietLineShown {
                 refreshErrorRow(refreshError)
             }
-            if store.visibleItems.isEmpty {
-                if store.syncState == .connecting {
-                    connectingState
-                } else {
-                    emptyState
-                }
+            switch FeedEmptyBody.resolve(isEmpty: store.visibleItems.isEmpty, sync: store.syncState,
+                                         filter: store.filter, known: store.hasKnownData) {
+            case .caughtUp: caughtUpState
+            case .noEvents: noEventsState
+            case nil: EmptyView()
             }
         }
         .frame(maxWidth: .infinity)
@@ -252,16 +218,17 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         .scrollIndicators(.hidden)
         .trailingOverflowFade(width: 32)
         .padding(.vertical, 2)
-        .sensoryFeedback(.selection, trigger: store.filter)
+        .cmuxMobileSensoryFeedback(.selection, trigger: store.filter)
     }
 
     private func refreshErrorRow(_ message: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle").foregroundStyle(.secondary)
-            Text(message).font(.footnote).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(message).font(.footnote).foregroundStyle(.secondary)
+                AutoRetryQuietLine(autoRetry)
+            }
             Spacer(minLength: 8)
-            RetryButton { await store.retry(reconnect: reconnect) }
-                .accessibilityIdentifier("feed.retry")
             Button {
                 store.clearRefreshError()
             } label: {
@@ -273,13 +240,14 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("feed.refreshError")
     }
 
     @ViewBuilder
     private var newPill: some View {
         let count = list.newAbove + store.unseenNewIDs.count
         // The pill stays through its jump: had it gone at the tap, a second tap on the same spot
-        // reached the row moving under it mid-jump. Its count clears (and it goes) near the top.
+        // reached the row moving under it mid-jump. Its count clears (and it goes) once the top holds.
         if count > 0, !list.atTop || list.jumpingToTop {
             Button {
                 list.scrollToTop()
@@ -335,27 +303,6 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             if glyphs.count == 3 { break }
         }
         return glyphs
-    }
-
-    /// No events known yet and the Mac has not answered: not "Nothing yet".
-    private var connectingState: some View {
-        VStack(spacing: 10) {
-            CmuxSpinner()
-            Text("Connecting to your Mac…")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-        .padding(.top, 160)
-        .accessibilityIdentifier("feed.connecting")
-    }
-
-    @ViewBuilder
-    private var emptyState: some View {
-        if store.filter == .needsYou {
-            caughtUpState
-        } else {
-            noEventsState
-        }
     }
 
     /// Needs you with nothing left: the point of the filter reached, said as such (an inbox's
@@ -426,18 +373,21 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     }
     #endif
 }
-/// The Filter menu: its own view, so the Mac's workspace list (which changes
-/// with every tree update while an agent works: titles, status) re-renders
-/// this menu only, never the Feed's list and its layout.
-private struct FeedFilterMenu: View {
+/// The Filter menu. It reads neither the Feed's items nor the workspaces itself: the
+/// sections that do are their own views, built when the menu shows them, so a busy Mac's
+/// tree updates (titles, status, several a second) and new Feed items never rebuild the
+/// navigation bar's menu, or a toggle per workspace, while the Feed scrolls.
+struct FeedFilterMenu: View {
     @Bindable var store: FeedStore
     /// Why Clear All Notifications failed (the screen's alert).
     @Binding var clearFailure: String?
     /// Why Mark All Notifications as Read failed (the screen's alert).
     @Binding var markFailure: String?
-    @Environment(AppStore.self) private var appStore
 
     var body: some View {
+        #if DEBUG
+        let _ = FeedMenuProbe.shared.menuBodies += 1
+        #endif
         Menu {
             Picker("Show", selection: $store.filter) {
                 ForEach(FeedFilter.allCases, id: \.self) { Text($0.rawValue) }
@@ -446,17 +396,7 @@ private struct FeedFilterMenu: View {
             // The Mac's Mark All Notifications as Read (NotificationActionCatalog): every Feed
             // event here, and every tab each linked Mac shows unread (`ack-tab-notifications`).
             Section {
-                Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
-                    store.markAllRead()
-                    guard let mark = FeedRouting.shared.markAllNotificationsRead else { return }
-                    Task {
-                        do { _ = try await mark() } catch {
-                            markFailure = UserFacingError.message(error)
-                        }
-                    }
-                }
-                .disabled(store.items.allSatisfy(\.isRead) && FeedRouting.shared.markAllNotificationsRead == nil)
-                .accessibilityIdentifier("feed.markAllRead")
+                FeedMarkAllReadButton(store: store, markFailure: $markFailure)
             }
             if let clear = FeedRouting.shared.clearAllNotifications {
                 // The Mac's Clear All Notifications: its notification ledger, as its panel's Clear All.
@@ -472,14 +412,7 @@ private struct FeedFilterMenu: View {
                 }
             }
             Section("Workspaces") {
-                ForEach(appStore.workspaces) { workspace in
-                    Toggle(workspace.title, isOn: Binding(
-                        get: { !store.mutedWorkspaces.contains(workspace.id) },
-                        set: { on in
-                            if on { store.mutedWorkspaces.remove(workspace.id) } else { store.mutedWorkspaces.insert(workspace.id) }
-                        }
-                    ))
-                }
+                FeedWorkspaceToggles(store: store)
             }
         } label: {
             Label("Filter", systemImage: "line.3.horizontal.decrease")
@@ -488,7 +421,58 @@ private struct FeedFilterMenu: View {
     }
 }
 
+/// Mark All Notifications as Read, disabled with nothing unread: its own view, reading the
+/// store's `hasUnread` flag (kept with the derived lists), never a scan of every event.
+struct FeedMarkAllReadButton: View {
+    let store: FeedStore
+    @Binding var markFailure: String?
+
+    var body: some View {
+        #if DEBUG
+        let _ = FeedMenuProbe.shared.markAllBodies += 1
+        #endif
+        Button("Mark All Notifications as Read", systemImage: "checkmark.circle") {
+            store.markAllRead()
+            guard let mark = FeedRouting.shared.markAllNotificationsRead else { return }
+            Task {
+                do { _ = try await mark() } catch {
+                    markFailure = UserFacingError.message(error)
+                }
+            }
+        }
+        .disabled(!store.hasUnread && FeedRouting.shared.markAllNotificationsRead == nil)
+        .accessibilityIdentifier("feed.markAllRead")
+    }
+}
+
+/// One toggle per workspace (mute its events): its own view, so only the open menu reads
+/// the workspaces, which change on every Mac tree update.
+private struct FeedWorkspaceToggles: View {
+    let store: FeedStore
+    @Environment(AppStore.self) private var appStore
+
+    var body: some View {
+        ForEach(appStore.workspaces) { workspace in
+            Toggle(workspace.title, isOn: Binding(
+                get: { !store.mutedWorkspaces.contains(workspace.id) },
+                set: { on in
+                    if on { store.mutedWorkspaces.remove(workspace.id) } else { store.mutedWorkspaces.insert(workspace.id) }
+                }
+            ))
+        }
+    }
+}
+
 #if DEBUG
+/// How often the Feed's filter menu and its Mark All Read button built their bodies (tests: a
+/// Feed change that moves neither the filter, the mutes nor the unread flag builds neither).
+@MainActor
+final class FeedMenuProbe {
+    static let shared = FeedMenuProbe()
+    var menuBodies = 0
+    var markAllBodies = 0
+}
+
 @MainActor
 enum FeedScreenRig {
     static let scroller = FeedAutoScroller(config: FeedStressRig.shared.config)
@@ -529,3 +513,20 @@ private struct DoneUndoBar: View {
     }
 }
 #endif
+
+/// What an empty Feed shows under its chips. Before the Mac has answered (`.connecting`)
+/// nothing at all: no spinner and no "Connecting to your Mac…". The phone keeps connecting
+/// and the events fill in when they arrive (Leo, 2026-11-24: "all the connecting...
+/// indicators ... nah let's not do that. let's just keep optimistically connecting and
+/// reinforcing the connection"). "Nothing yet" only once the Mac has said so.
+enum FeedEmptyBody: Equatable {
+    case caughtUp, noEvents
+
+    /// `known`: the account's cached snapshot or a live result already said what the Feed holds,
+    /// so an empty Feed is truly empty even while the Mac reconnects.
+    static func resolve(isEmpty: Bool, sync: FeedStore.SyncState, filter: FeedFilter,
+                        known: Bool = false) -> FeedEmptyBody? {
+        guard isEmpty, sync == .live || known else { return nil }
+        return filter == .needsYou ? .caughtUp : .noEvents
+    }
+}

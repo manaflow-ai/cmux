@@ -5,65 +5,31 @@ import SwiftUI
 
 /// The key row (classic cmux iOS's accessory toolbar): pinned at the leading
 /// edge the keyboard key, the joystick and the compose key; then a scroller
-/// of keys that hug their labels, in `KeyBarLayout`'s order (classic's, with
-/// the arrows before the agent launchers), ending in Hide Toolbar.
+/// of keys that hug their labels, in classic's order, ending in Hide Toolbar.
 /// It shows whether or not the keyboard is up. Each key is its own Liquid
 /// Glass cap (classic: `.glass()` / `.prominentGlass()`), in cmux NEXT's
 /// small-radius shape; there is no bar behind them.
 struct TerminalKeyBar: View {
     let model: TerminalModel
-    var layout: KeyBarLayout = .current
     /// Scroller keys clipped at its edges (`KeyBarClipping`): hidden from
     /// accessibility, offered as row actions.
     @State private var clipped = KeyBarClippedKeys()
-    /// The pinned keys' width: nothing is drawn under them.
-    @State private var pinnedWidth: CGFloat = 0
-    /// How far the row is scrolled past its start (points).
-    @State private var scrolled: CGFloat = 0
 
     var body: some View {
         ScrollView(.horizontal) {
             // Its own view, fed only reference types: the per-frame
             // `scrolled` updates below re-evaluate this bar's body, but
             // SwiftUI skips the ~30 glass keys' bodies when their inputs are
-            // unchanged (they were rebuilt every scroll frame: the lag). The
-            // layout is a plain enum, so it keeps that.
-            KeyBarScrollerKeys(model: model, layout: layout, clipped: clipped)
+            // unchanged (they were rebuilt every scroll frame: the lag).
+            KeyBarScrollerKeys(model: model, clipped: clipped)
         }
         .scrollIndicators(.hidden)
-        // At rest a key an edge cuts is not drawn (`KeyBarClipping.isWhole`):
-        // the row ended in a sliver of a key at the trailing edge (iOS release
-        // bar read-back: "no clipped keys"). While the finger scrolls, every
-        // key is drawn.
-        .onScrollPhaseChange { _, phase in
-            if clipped.resting != (phase == .idle) { clipped.resting = phase == .idle }
-        }
-        .onScrollGeometryChange(for: CGFloat.self) { geometry in
-            geometry.contentOffset.x + geometry.contentInsets.leading
-        } action: { _, new in
-            // The fade only depends on the first `KeyRowFade.width` points:
-            // past them the value stops changing, so the bar stops updating.
-            let clamped = min(KeyRowFade.width, max(0, new.rounded()))
-            if clamped != scrolled { scrolled = clamped }
-        }
-        // Keys dissolve over 24 pt as they reach the pinned keys, more the
-        // farther the row is scrolled, as under an iOS toolbar (classic's
-        // `AccessoryEdgeFadeScrollView`); nothing is drawn under the pinned
-        // glass keys themselves. iOS's own soft edge effect is hidden on this
-        // edge: over these glass keys it drew a uniform dim band with a hard
-        // seam where it ended.
-        .mask(alignment: .leading) {
-            let edge = KeyRowFade().leadingEdgeAlpha(scrolled: scrolled)
-            HStack(spacing: 0) {
-                Color.clear.frame(width: pinnedWidth)
-                LinearGradient(colors: [.black.opacity(edge), .black], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: KeyRowFade.width)
-                Rectangle()
-            }
-            // Measured from the scroller's own edge, not its safe area (the bar's inset).
-            .ignoresSafeArea()
-        }
-        .scrollEdgeEffectHidden(true, for: .leading)
+        // Apple's scroll edge effect, not a hand-made mask: keys soften as
+        // they slide under the pinned keys (the scroller's leading bar, so
+        // the system draws the effect behind them) and off the trailing
+        // edge. Soft, the style iOS gives a toolbar over scrolling content
+        // (HIG, Scroll views: "scroll edge effect").
+        .scrollEdgeEffectStyle(.soft, for: .horizontal)
         // The pinned keys are the scroller's leading bar, as a toolbar is a
         // scroll view's: the keys scroll under them.
         .safeAreaBar(edge: .leading, spacing: TerminalDockMetrics.keySpacing) {
@@ -79,7 +45,6 @@ struct TerminalKeyBar: View {
             // The gaps between the pinned keys take their taps too, so none
             // falls through to a hidden key scrolled under them.
             .contentShape(.rect)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pinnedWidth = $0 }
         }
         // Room above and below the 28 pt row for the glass's touch lift,
         // which the scroller would otherwise clip; the row's layout height
@@ -91,7 +56,7 @@ struct TerminalKeyBar: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("More keys")
         .accessibilityActions {
-            ForEach(layout.scroller.filter { clipped.keys.contains($0) }, id: \.self) { key in
+            ForEach(KeyBarKey.row.filter { clipped.keys.contains($0) }, id: \.self) { key in
                 Button(key.accessibilityLabel) { model.keyBar(key) }
             }
         }
@@ -103,50 +68,29 @@ struct TerminalKeyBar: View {
 @Observable @MainActor
 final class KeyBarClippedKeys {
     private(set) var keys: Set<KeyBarKey> = []
-    /// Keys an edge cuts (not wholly inside the visible bounds).
-    private(set) var cut: Set<KeyBarKey> = []
-    /// The row isn't being scrolled: cut keys are not drawn.
-    var resting = true
 
     func set(_ key: KeyBarKey, clipped: Bool) {
         // Write only on a real change: every write invalidates readers.
         if clipped, !keys.contains(key) { keys.insert(key) }
         if !clipped, keys.contains(key) { keys.remove(key) }
     }
-
-    func set(_ key: KeyBarKey, cut isCut: Bool) {
-        if isCut, !cut.contains(key) { cut.insert(key) }
-        if !isCut, cut.contains(key) { cut.remove(key) }
-    }
-
-    /// Whether `key` is drawn: always while scrolling, at rest only whole.
-    func draws(_ key: KeyBarKey) -> Bool {
-        !(resting && cut.contains(key))
-    }
 }
 
-/// The scroller's keys (`KeyBarLayout`), ending in Hide Toolbar.
+/// The scroller's keys, in classic's order, ending in Hide Toolbar.
 struct KeyBarScrollerKeys: View {
     let model: TerminalModel
-    let layout: KeyBarLayout
     let clipped: KeyBarClippedKeys
 
     var body: some View {
         GlassEffectContainer(spacing: 0) {
             HStack(spacing: TerminalDockMetrics.keySpacing) {
-                ForEach(layout.scroller, id: \.self) { key in
+                ForEach(KeyBarKey.row, id: \.self) { key in
                     KeyBarScrollerKey(key: key, model: model, clipped: clipped)
                 }
             }
             .padding(.trailing, TerminalDockMetrics.horizontalInset)
         }
     }
-}
-
-/// Where a scroller key sits against the row's visible bounds.
-struct KeyBarKeyVisibility: Equatable {
-    var activatable: Bool
-    var whole: Bool
 }
 
 /// One scroller key; it reads only its own clipped flag.
@@ -157,7 +101,6 @@ struct KeyBarScrollerKey: View {
 
     var body: some View {
         let isClipped = clipped.keys.contains(key)
-        let drawn = clipped.draws(key)
         Group {
             if key == .paste {
                 // The system paste control: no "Allow Paste" prompt (Codex QA F14).
@@ -169,23 +112,17 @@ struct KeyBarScrollerKey: View {
                 KeyCap(key: key, model: model)
             }
         }
-        .onGeometryChange(for: KeyBarKeyVisibility.self) { proxy in
+        .onGeometryChange(for: Bool.self) { proxy in
             // Measured on iOS 26.5: the scroll view's visible bounds already
             // start after its leading bar (the pinned keys), so a key under
             // them reads as clipped with no offset here.
-            let frame = CGRect(origin: .zero, size: proxy.size)
-            let visible = proxy.bounds(of: .scrollView)
-            return KeyBarKeyVisibility(activatable: KeyBarClipping().isActivatable(frame, in: visible),
-                                       whole: KeyBarClipping().isWhole(frame, in: visible))
-        } action: { visibility in
-            clipped.set(key, clipped: !visibility.activatable)
-            clipped.set(key, cut: !visibility.whole)
+            KeyBarClipping().isActivatable(CGRect(origin: .zero, size: proxy.size), in: proxy.bounds(of: .scrollView))
+        } action: { visible in
+            clipped.set(key, clipped: !visible)
         }
-        .opacity(drawn ? 1 : 0)
-        .animation(.easeOut(duration: 0.15), value: drawn)
         // A key under the pinned keys is neither seen, read nor tapped.
         .accessibilityHidden(isClipped)
-        .allowsHitTesting(!isClipped && drawn)
+        .allowsHitTesting(!isClipped)
     }
 }
 

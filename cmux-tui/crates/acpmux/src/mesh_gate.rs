@@ -27,6 +27,9 @@ pub struct Gate {
     failures: AtomicU32,
     /// Until when no post may go; a probe moves it on as it claims its slot.
     until: Mutex<Option<Instant>>,
+    /// The window whose probe slot a queued delivery claimed ahead of its attempt
+    /// ([`Gate::claim_ahead`]): the next [`Gate::may_try`] in it takes it.
+    ahead: Mutex<Option<Instant>>,
     /// Woken when a shut gate opens: the outbox's hub deliveries end their retry wait on it.
     pub opened: tokio::sync::Notify,
 }
@@ -43,11 +46,38 @@ impl Gate {
         if failures == 0 {
             return true;
         }
+        if self.ahead.lock_or_recover().take().is_some_and(|end| now < end) {
+            return true;
+        }
+        self.claim_window(now)
+    }
+
+    /// Claims the shut gate's window for one post when it has come: yes once per window.
+    fn claim_window(&self, now: Instant) -> bool {
+        let failures = self.failures.load(SeqCst);
         let mut until = self.until.lock_or_recover();
         if until.is_some_and(|u| now < u) {
             return false;
         }
         *until = Some(now + window(failures));
+        true
+    }
+
+    /// Whether a queued delivery woken for the gate (its reopening, or [`Gate::opened`]) is the
+    /// one to try now: an open gate says yes; a shut one claims its probe slot for that delivery,
+    /// whose attempt then posts in it ([`Gate::may_try`] takes the claim), and says no to the
+    /// rest. A delivery told no waits again without an attempt: each attempt is a store write and
+    /// a request built before the gate keeps its post, and a queue of them woken on every flap of
+    /// a failing hub was an acpmux at 150% CPU for an hour (2026-11-28).
+    pub fn claim_ahead(&self) -> bool {
+        let now = Instant::now();
+        if self.failures.load(SeqCst) == 0 {
+            return true;
+        }
+        if !self.claim_window(now) {
+            return false;
+        }
+        *self.ahead.lock_or_recover() = *self.until.lock_or_recover();
         true
     }
 
@@ -91,78 +121,6 @@ fn window(failures: u32) -> Duration {
     FIRST_WINDOW.saturating_mul(1 << failures.saturating_sub(1).min(16)).min(MAX_WINDOW)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use futures::FutureExt;
-
-    /// `ms` milliseconds after a fixed start.
-    fn at(ms: u64) -> Instant {
-        static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        *START.get_or_init(Instant::now) + Duration::from_millis(ms)
-    }
-
-    fn ms(d: Duration) -> u64 {
-        u64::try_from(d.as_millis()).unwrap()
-    }
-
-    #[test]
-    fn an_open_gate_lets_every_post_go() {
-        let gate = Gate::default();
-        assert!((0..100).all(|_| gate.may_try_at(at(5))));
-    }
-
-    #[test]
-    fn a_shut_gate_lets_one_probe_go_per_window_and_the_window_doubles() {
-        let gate = Gate::default();
-        gate.failed_at(at(1_000), None);
-        // Within the first window nothing goes.
-        assert!(!gate.may_try_at(at(1_500)));
-        // At its end one probe goes; the others in that window do not.
-        assert!(gate.may_try_at(at(2_000)));
-        assert!(!gate.may_try_at(at(2_000)));
-        assert!(!gate.may_try_at(at(2_900)));
-        // The probe failed too: two seconds now.
-        gate.failed_at(at(2_100), None);
-        assert!(!gate.may_try_at(at(3_500)));
-        assert!(gate.may_try_at(at(4_100)));
-        // A hundred failures in a row still wait one minute at most.
-        for _ in 0..100 {
-            gate.failed_at(at(10_000), None);
-        }
-        assert!(gate.may_try_at(at(10_000 + ms(MAX_WINDOW))));
-        // An answer opens it.
-        let opened = gate.opened.notified();
-        tokio::pin!(opened);
-        assert!(opened.as_mut().now_or_never().is_none(), "a shut gate has not opened yet");
-        gate.answered();
-        assert!(!gate.shut());
-        assert!(opened.now_or_never().is_some(), "opening it wakes the waits armed before");
-        assert!((0..10).all(|_| gate.may_try_at(at(10_001))));
-    }
-
-    #[tokio::test]
-    async fn an_answer_after_failing_wakes_every_send_waiting_behind_it() {
-        let gate = Gate::default();
-        gate.failed(Some(Duration::from_secs(30)));
-        assert!(gate.reopens_at().is_some());
-        let mut waits: Vec<_> = (0..20).map(|_| Box::pin(gate.opened.notified())).collect();
-        for w in &mut waits {
-            w.as_mut().enable();
-        }
-        gate.answered();
-        assert!(gate.reopens_at().is_none());
-        assert!(waits.into_iter().all(|w| w.now_or_never().is_some()));
-    }
-
-    #[test]
-    fn the_hubs_retry_after_is_kept_up_to_the_cap() {
-        let gate = Gate::default();
-        gate.failed_at(at(0), Some(Duration::from_secs(10)));
-        assert!(!gate.may_try_at(at(9_999)));
-        assert!(gate.may_try_at(at(10_000)));
-        let gate = Gate::default();
-        gate.failed_at(at(0), Some(Duration::from_secs(3_600)));
-        assert!(gate.may_try_at(at(ms(MAX_WINDOW))));
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "mesh_gate_tests.rs"]
+mod tests;

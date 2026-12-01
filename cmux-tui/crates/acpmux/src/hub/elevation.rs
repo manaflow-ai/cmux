@@ -201,7 +201,7 @@ impl Hub {
         params: &Value,
     ) -> Result<Value, RpcError> {
         let ask = check(params)?;
-        if session.meta().remote_origin {
+        if session.read_meta(|m| m.remote_origin) {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started runs nothing as root",
             ));
@@ -218,7 +218,7 @@ impl Hub {
             "host": super::start_gate::host_label(),
             "timeoutSecs": ask.timeout.as_secs(),
         });
-        let (outcome, password) = self.ask_person(session, CARD, card, ASK_TTL).await;
+        let (outcome, password, _) = self.ask_person(session, CARD, card, ASK_TTL).await;
         let Some(password) = password else {
             return Ok(json!({"outcome": outcome}));
         };
@@ -615,6 +615,6 @@ async fn forget_timestamp(sudo: &Path) {
     let _ = tokio::time::timeout(Duration::from_secs(10), forget).await;
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "elevation_tests.rs"]
 mod tests;
