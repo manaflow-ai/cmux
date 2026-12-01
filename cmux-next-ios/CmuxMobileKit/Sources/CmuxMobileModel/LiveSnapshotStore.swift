@@ -236,20 +236,31 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         let legacy = legacyFile(accountID)
         if FileManager.default.fileExists(atPath: legacy.path) { try? FileManager.default.removeItem(at: legacy) }
         if hasUnwritten(accountID) { flush() }
-        guard let teamID = lastTeamID(accountID) else { return nil }
+        guard let teamID = lastTeamID(accountID) else {
+            CacheMetrics.shared.miss(.liveSnapshot, .absent)
+            return nil
+        }
         return loadFirstScreen(accountID: accountID, teamID: teamID)
     }
 
     /// `loadFirstScreen` for one team the phone has shown before (a switch to it draws these rows).
     public func loadFirstScreen(accountID: String, teamID: String) -> LiveSnapshot? {
         // A save of this account not written yet is what the phone last saw: write it first.
+        let started = CacheMetrics.now(), metrics = CacheMetrics.shared
         if hasUnwritten(accountID) { flush() }
-        guard let data = try? Data(contentsOf: headFile(accountID, teamID: teamID)) else { return nil }
+        let data: Data
+        do { data = try Data(contentsOf: headFile(accountID, teamID: teamID)) } catch {
+            metrics.miss(.liveSnapshot, (error as? CocoaError)?.code == .fileReadNoSuchFile ? .absent : .ioError)
+            return nil
+        }
         guard let head = try? JSONDecoder().decode(Head.self, from: data), head.format == Self.formatVersion,
               head.teamID == teamID else {
+            metrics.miss(.liveSnapshot, .unreadable)
             try? FileManager.default.removeItem(at: teamDirectory(accountID, teamID: teamID))
             return nil
         }
+        metrics.hit(.liveSnapshot, .disk)
+        metrics.firstContent("workspaces", readStarted: started, cached: true)
         let lists = head.lists.mapValues {
             LiveSnapshot.MacWorkspaces(workspaces: $0.rows, savedAt: $0.savedAt, total: $0.total, tailToken: $0.tail)
         }
@@ -276,11 +287,19 @@ public final class LiveSnapshotStore: @unchecked Sendable {
             if let data = try? Data(contentsOf: url) {
                 if let tail = try? JSONDecoder().decode(Tail.self, from: data), tail.format == Self.formatVersion {
                     // Another token: a newer save's tail, named by the head now on disk. Not ours; it stays.
-                    if tail.token == list.tailToken { rows += tail.rows }
+                    if tail.token == list.tailToken {
+                        rows += tail.rows
+                        CacheMetrics.shared.hit(.liveSnapshot, .disk)
+                    } else {
+                        CacheMetrics.shared.miss(.liveSnapshot, .unreadable)
+                    }
                 } else {
                     // Unreadable or another format (writes are atomic): nothing will read it.
+                    CacheMetrics.shared.miss(.liveSnapshot, .unreadable)
                     try? FileManager.default.removeItem(at: url)
                 }
+            } else {
+                CacheMetrics.shared.miss(.liveSnapshot, .absent)
             }
             result[macID] = LiveSnapshot.MacWorkspaces(workspaces: rows, savedAt: list.savedAt, tailToken: list.tailToken)
         }
@@ -399,8 +418,15 @@ public final class LiveSnapshotStore: @unchecked Sendable {
         }
         let head = Head(format: Self.formatVersion, teamID: snapshot.teamID, teamName: snapshot.teamName, macs: snapshot.macs,
                         linkedMacID: snapshot.linkedMacID, lists: lists)
-        guard let data = try? encoder.encode(head) else { return }
-        try? data.write(to: headFile(accountID, teamID: snapshot.teamID), options: options)
+        guard let data = try? encoder.encode(head) else {
+            CacheMetrics.shared.writeDropped(.liveSnapshot)
+            return
+        }
+        if (try? data.write(to: headFile(accountID, teamID: snapshot.teamID), options: options)) != nil {
+            CacheMetrics.shared.wrote(.liveSnapshot)
+        } else {
+            CacheMetrics.shared.writeDropped(.liveSnapshot)
+        }
         let lastTeam = lastTeamFile(accountID)
         if (try? Data(contentsOf: lastTeam)) != Data(snapshot.teamID.utf8) {
             try? Data(snapshot.teamID.utf8).write(to: lastTeam, options: options)

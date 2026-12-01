@@ -1,5 +1,6 @@
 import CmuxConversationCore
 import CmuxMobileAgentChat
+import CmuxMobileModel
 import Foundation
 import os
 
@@ -108,19 +109,39 @@ public final class AgentTranscriptCache: @unchecked Sendable {
     /// kept before head files. Leo, 2026-11-14: "i also want all our connectivity stuff to shut the
     /// f*** up and load faster/percievably load faster".
     @MainActor public func firstScreen(_ key: String) -> AgentTranscriptEntry? {
-        if let held = cached(key) { return held }
-        if let lastHead, lastHead.key == key { return lastHead.entry }
+        let started = CacheMetrics.now(), metrics = CacheMetrics.shared
+        if let held = cached(key) ?? (lastHead?.key == key ? lastHead?.entry : nil) {
+            metrics.hit(.agentTranscript, .memory)
+            metrics.firstContent("chat", readStarted: started, cached: true)
+            return held
+        }
         // A bounded read on the main actor, on purpose: the first frame draws the kept turns,
         // never "Loading chat…" over a chat this phone holds.
-        guard let data = try? Data(contentsOf: headFile(for: key)),
-              let entry = try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data) else { return nil }
+        let data: Data
+        do { data = try Data(contentsOf: headFile(for: key)) } catch {
+            metrics.miss(.agentTranscript, Self.isNoSuchFile(error) ? .absent : .ioError)
+            return nil
+        }
+        guard let entry = try? JSONDecoder().decode(AgentTranscriptEntry.self, from: data) else {
+            metrics.miss(.agentTranscript, .unreadable)
+            return nil
+        }
+        metrics.hit(.agentTranscript, .disk)
+        metrics.firstContent("chat", readStarted: started, cached: true)
         lastHead = (key, entry)
         return entry
     }
 
+    static func isNoSuchFile(_ error: Error) -> Bool {
+        (error as? CocoaError)?.code == .fileReadNoSuchFile
+    }
+
     /// The entry for `key`: from memory, else read from disk off the main thread.
     @MainActor public func load(_ key: String) async -> AgentTranscriptEntry? {
-        if let held = cached(key) { return held }
+        if let held = cached(key) {
+            CacheMetrics.shared.hit(.agentTranscript, .memory)
+            return held
+        }
         let url = file(for: key), started = generation, forgot = forgets[key, default: 0]
         let read: AgentTranscriptEntry? = await withCheckedContinuation { continuation in
             queue.async {
@@ -132,6 +153,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
         // A save during the read is newer than what was on disk.
         if let held = cached(key) { return held }
         if let read { remember(key, read) }
+        if read != nil { CacheMetrics.shared.hit(.agentTranscript, .disk) } else { CacheMetrics.shared.miss(.agentTranscript, .absent) }
         return read
     }
 
@@ -203,6 +225,7 @@ public final class AgentTranscriptCache: @unchecked Sendable {
             // Not even the newest turn fits: an older copy must not stay behind it.
             try? FileManager.default.removeItem(at: file(for: key))
             try? FileManager.default.removeItem(at: headFile(for: key))
+            CacheMetrics.shared.writeDropped(.agentTranscript)
             return
         }
         var directory = directory
@@ -214,7 +237,11 @@ public final class AgentTranscriptCache: @unchecked Sendable {
             try? directory.setResourceValues(values)
         }
         let url = file(for: key)
-        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        if (try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil {
+            CacheMetrics.shared.wrote(.agentTranscript)
+        } else {
+            CacheMetrics.shared.writeDropped(.agentTranscript)
+        }
         // The newest turns on their own, for the next open's first frame (``firstScreen(_:)``);
         // a newest turn too big for the head leaves none (the open reads the whole copy then).
         let head = headFile(for: key)

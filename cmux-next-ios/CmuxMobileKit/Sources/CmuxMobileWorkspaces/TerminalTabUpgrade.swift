@@ -1,3 +1,4 @@
+import CmuxMobileModel
 import Foundation
 
 /// Which terminal tabs still run on a placeholder session and must move to
@@ -131,10 +132,17 @@ public struct TerminalFrameStore: Sendable {
     /// written or the tab's file was removed since.
     public func save(_ data: Data, for key: TerminalFrameKey, ticket: Int) {
         ledger.lock.withLock {
-            guard ticket > (ledger.written[key] ?? 0), ticket > (ledger.removed[key] ?? 0) else { return }
+            guard ticket > (ledger.written[key] ?? 0), ticket > (ledger.removed[key] ?? 0) else {
+                CacheMetrics.shared.writeDropped(.terminalFrame)
+                return
+            }
             ledger.written[key] = ticket
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? data.write(to: url(for: key), options: .atomic)
+            if (try? data.write(to: url(for: key), options: .atomic)) != nil {
+                CacheMetrics.shared.wrote(.terminalFrame)
+            } else {
+                CacheMetrics.shared.writeDropped(.terminalFrame)
+            }
         }
     }
 
@@ -157,7 +165,16 @@ public struct TerminalFrameStore: Sendable {
     }
 
     public func load(_ key: TerminalFrameKey) -> Data? {
-        try? Data(contentsOf: url(for: key))
+        let started = CacheMetrics.now(), metrics = CacheMetrics.shared
+        do {
+            let data = try Data(contentsOf: url(for: key))
+            metrics.hit(.terminalFrame, .disk)
+            metrics.firstContent("terminal", readStarted: started, cached: true)
+            return data
+        } catch {
+            metrics.miss(.terminalFrame, (error as? CocoaError)?.code == .fileReadNoSuchFile ? .absent : .ioError)
+            return nil
+        }
     }
 
     /// Removes the tab's file; frames captured before this are never written.
