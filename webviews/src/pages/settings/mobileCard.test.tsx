@@ -63,10 +63,8 @@ test("Mobile is its own category with the allow switch; Accounts has no iPhone c
   await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
   await settle();
   expect(page.container.querySelector('[data-row-key="mobile.allowIPhoneConnections"]')).not.toBeNull();
-  // The terminal sizing policy row sits under the iPhone card's More Options (the page's first);
+  // The terminal sizing policy row sits directly on Mobile in Phase 1;
   // its priority order is set on the phone and stays hidden here.
-  await act(async () => page.container.querySelector<HTMLElement>(".more-options")!.click());
-  await settle();
   expect(page.container.querySelector('[data-row-key="mobile.terminalSizing"]')).not.toBeNull();
   expect(page.container.querySelector('[data-row-key="mobile.terminalSizingOrder"]')).toBeNull();
   expect(card(page.container)).not.toBeNull();

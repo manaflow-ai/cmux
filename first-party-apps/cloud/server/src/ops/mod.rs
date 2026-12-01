@@ -13,6 +13,7 @@ mod pause_all;
 mod plan;
 mod snapshot;
 pub(crate) mod start_retry;
+pub mod surge;
 
 pub use declared::{backend_ops, declared_errors};
 pub use machine_projection::{Projection, WatchEvent};
@@ -44,6 +45,8 @@ const OPS: &[(&str, Kind)] = &[
     // Create and resize spend money (resize may go up; only the plan knows),
     // delete destroys: a person confirms them (contract 1.1).
     ("cloud.machine.create", Kind::UserOnly),
+    // Server-owned placement (cmux-platform ChatPlacement.ts): create's money, the server's choice.
+    ("cloud.machine.place", Kind::UserOnly),
     ("cloud.machine.rename", Kind::Mutation),
     ("cloud.machine.start", Kind::Mutation),
     ("cloud.machine.pause", Kind::Mutation),
@@ -73,6 +76,11 @@ const OPS: &[(&str, Kind)] = &[
     ("cloud.environment.boot", Kind::UserOnly),
     ("cloud.environment.delete", Kind::UserOnly),
     ("cloud.plan.get", Kind::Read),
+    // The team's allotment and the scheduler's proposal (Settings Compute card): a read.
+    ("cloud.allotment.get", Kind::Read),
+    // The team's hold for its people: a money op on the platform, so a person sets it.
+    ("cloud.allotment.set", Kind::UserOnly),
+    ("cloud.usage.current", Kind::Read),
     ("cloud.billing.checkout", Kind::UserOnly),
     // Classic migration (contract 4): one way per user, then per machine.
     ("cloud.migration.status", Kind::Read),
@@ -172,6 +180,7 @@ fn relay_args(called: &str, name: &str, args: &Value) -> Value {
 /// `{deleted: true}` result; the `removed` event for the id settles them.
 const REVISION_RESULTS: &[&str] = &[
     "cloud.machine.create",
+    "cloud.machine.place",
     "cloud.machine.rename",
     "cloud.machine.start",
     "cloud.machine.pause",
@@ -550,7 +559,9 @@ impl<C: ControlPlane> Server<C> {
             "machine" => machine::run(&mut ctx, &mut self.lifecycle, name, args),
             "snapshot" => snapshot::run(&mut ctx, name, args),
             "environment" => environment::run(&mut ctx, name, args),
-            "plan" | "billing" | "retention" => plan::run(&mut ctx, name, args),
+            "plan" | "usage" | "billing" | "retention" | "allotment" => {
+                plan::run(&mut ctx, name, args)
+            }
             "migration" => migration::run(&mut ctx, name, args),
             _ => Err(CloudError::new(codes::UNKNOWN_OP, format!("{name} has no handler"))),
         }

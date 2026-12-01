@@ -47,8 +47,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The verdicts' folder (nightly.yml NIGHTLY_NEXT_VERDICTS_BASE), where the app
   # reads them (UpdaterService.channelFolder); nightly-next-guard.py checks every
   # write against these values.
@@ -68,19 +68,67 @@ jobs:
       actions: read
       contents: read
     # A literal ephemeral label: this job holds the feed's write token.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && (vars.CI_FORK_LINUX_RUNNER || 'ubuntu-24.04') || 'cmux-linux' }}
-    timeout-minutes: 5
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Long enough to wait out a spent GitHub API budget (gh_budget_wait.sh, below): the canary only
+    # dispatches this run and never waits on it.
+    timeout-minutes: 70
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Bring the mirror-checkout action from the host's git mirror
+        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        id: mirror-action
+        continue-on-error: true
+        timeout-minutes: 1
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          cd "$GITHUB_WORKSPACE"
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            [ -d "$c" ] || continue
+            mkdir -p .github/actions/mirror-checkout
+            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
+              echo "ready=true" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done
+      - name: Check out the workspace (host git mirror)
+        id: mirror-1
+        if: steps.mirror-action.outputs.ready == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: ./.github/actions/mirror-checkout
         with:
-          persist-credentials: false
-          sparse-checkout: |
+          sparse: |
             scripts/ci/nightly_next_train.py
+            scripts/ci/nightly_next_canary_latency.py
+            scripts/ci/nightly_next_artifact_check.py
             scripts/ci/nightly_next_fix_forward.py
             scripts/ci/nightly-next-guard.py
             scripts/ci/nightly_next_ring.py
             scripts/ci/upload-r2-object.py
+            scripts/ci/gh_budget_wait.sh
+            .gitmodules
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.mirror-1.outputs.served != 'true'
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/nightly_next_train.py
+            scripts/ci/nightly_next_canary_latency.py
+            scripts/ci/nightly_next_artifact_check.py
+            scripts/ci/nightly_next_fix_forward.py
+            scripts/ci/nightly-next-guard.py
+            scripts/ci/nightly_next_ring.py
+            scripts/ci/upload-r2-object.py
+            scripts/ci/gh_budget_wait.sh
+            .gitmodules
           sparse-checkout-cone-mode: false
+
+      # Every workflow shares the installation's REST budget; when another one has spent it, verdict-check's
+      # first read used to fail the run and drop a passed canary's verdict (run 46236422581, 2026-11-29 07:07Z:
+      # "gh: API rate limit exceeded for installation" reading run 46233794934). The same reads, after the reset.
+      - name: Wait out the API limit on every gh call
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 70
 
       - name: Check the verdict and write the document
         id: doc
@@ -94,7 +142,26 @@ jobs:
           python3 scripts/ci/nightly_next_train.py verdict-check \
             --repo "$GITHUB_REPOSITORY" --build "$BUILD" --verdict "$VERDICT" \
             --canary-run "$CANARY_RUN" --out "verdict.json"
+          echo "attempt=$(jq -r '.canaryAttempt // empty' verdict.json)" >> "$GITHUB_OUTPUT"
           echo "key=${NIGHTLY_NEXT_R2_PREFIX}verdicts/${BUILD}.json" >> "$GITHUB_OUTPUT"
+
+      # Read evidence only after verdict-check authenticated the scheduled pass and build.
+      - name: Read the canary's latency measurements
+        if: inputs.verdict == 'pass' && steps.doc.outputs.attempt != ''
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.canary_run }}
+          name: canary-latency-${{ inputs.build }}-${{ steps.doc.outputs.attempt }}
+          path: ${{ runner.temp }}/felt-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Include the felt-latency verdict
+        if: inputs.verdict == 'pass'
+        continue-on-error: true
+        env:
+          FELT: ${{ runner.temp }}/felt-${{ github.run_id }}-${{ github.run_attempt }}/canary-latency.json
+        run: python3 -I scripts/ci/nightly_next_canary_latency.py attach --verdict verdict.json --report "$FELT"
 
       - name: Upload the verdict
         env:
