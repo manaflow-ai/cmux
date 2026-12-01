@@ -107,6 +107,10 @@ die() { echo "ios-live: $*" >&2; exit 1; }
 # two pairs on the shared agent account never see each other's Mac.
 pair_tag() { local h; h="$(hostname -s | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | sed 's/--*/-/g; s/^-//; s/-$//')"; echo "livepair-$h-$1"; }
 signin_file="$base_root/signin/agent.json"
+# The Mac app's web bundles (pair-e2e, pair-up) need the host's own bun (~/.bun/bin), which a reach command's PATH
+# lacks: on aws-m4pro-7 (2026-12-01) the tagged Mac build stopped at "need bun 1.4.4 or newer" with 1.4.4 there.
+[[ -x "$HOME/.bun/bin/bun" ]] && export PATH="$HOME/.bun/bin:$PATH"
+
 # tui_client_env: in a cmux checkout (cwd), CMUX_TUI_CLIENT_LOCAL for reload.sh when no cmux-tui is published for this
 # tree, built here as cmux-next-pair-e2e-vm.yml does (a lane branch's tree never has a published client).
 tui_client_env() {
