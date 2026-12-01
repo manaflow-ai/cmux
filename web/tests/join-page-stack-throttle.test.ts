@@ -48,7 +48,7 @@ describe("join link viewer", () => {
   test("a Stack 5xx or timeout is a retry", async () => {
     for (const cause of [
       Object.assign(new Error("Stack failed"), { status: 502 }),
-      Object.assign(new Error("Stack authorization deadline exceeded"), { name: "SubrouterAuthorizationTimeoutError" }),
+      Object.assign(new Error("Stack authorization deadline exceeded"), { name: "ModelPoolAuthorizationTimeoutError" }),
     ]) {
       nextRead = async () => { throw new DashboardSessionUnavailableError("Dashboard Stack authorization unavailable", { cause }); };
       expect(await readJoinViewer()).toEqual({ kind: "unavailable" });
@@ -58,7 +58,7 @@ describe("join link viewer", () => {
   test("any other failure keeps its real handling instead of the retry state", async () => {
     const configuration = new DashboardSessionUnavailableError("Dashboard Stack authorization unavailable", {
       cause: Object.assign(new Error("SUBROUTER_STACK_AUTH_TIMEOUT_MS must be a positive integer"), {
-        name: "SubrouterAuthorizationConfigurationError",
+        name: "ModelPoolAuthorizationConfigurationError",
       }),
     });
     nextRead = async () => { throw configuration; };
