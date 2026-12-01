@@ -1,4 +1,4 @@
-use super::{parse_line, validate_arguments};
+use super::{parse_line, refuse_on_cloud_vm, validate_arguments};
 
 #[test]
 fn accepts_one_trimmed_line_only() {
@@ -49,4 +49,13 @@ fn a_join_refuses_a_symlinked_home_naming_its_target() {
     // A real directory, or none yet, joins as before.
     super::refuse_symlinked_home_at(&target).unwrap();
     super::refuse_symlinked_home_at(&dir.path().join("missing")).unwrap();
+}
+
+#[test]
+fn a_hand_join_on_a_cloud_vm_is_refused_by_name() {
+    assert!(refuse_on_cloud_vm(false).is_ok());
+    let error = refuse_on_cloud_vm(true).unwrap_err();
+    let app = error.downcast_ref::<crate::cli::errors::AppError>().expect("an AppError");
+    assert_eq!(app.detail, "join.cloud_vm");
+    assert_eq!(app.code.name(), "refused");
 }

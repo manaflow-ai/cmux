@@ -1401,6 +1401,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             if status {
                 return crate::cli::cloud_join::status(hub, json_out).await;
             }
+            crate::cli::join_input::refuse_on_cloud_vm(crate::cloud_host::is_cloud_vm())?;
             // A symlinked home is refused by name; then a process-wide file lock protects the check, redeem
             // and commit as one transaction. A second installer never redeems behind the first one.
             crate::cli::join_input::refuse_symlinked_home()?;
