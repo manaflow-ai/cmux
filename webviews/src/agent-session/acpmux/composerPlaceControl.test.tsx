@@ -87,6 +87,6 @@ test("a started chat draws its place control once, after its model and mode chip
 });
 
 test("a new chat does not draw the started chat's place control", async () => {
-  const page = await draw(chat([], { sessionId: "s-new" }));
+  const page = await draw(chat([]));
   expect(page.querySelectorAll("[data-test-place]").length).toBe(0);
 });
