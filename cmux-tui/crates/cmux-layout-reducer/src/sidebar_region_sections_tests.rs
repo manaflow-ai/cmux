@@ -183,8 +183,7 @@ fn two_sections() -> (Vec<Section>, RegionLayout) {
         list_row("itm_2", "sec_a", rect(0.0, 40.0, 100.0, 20.0)),
         header("sec_b", rect(0.0, 60.0, 100.0, 20.0)),
         list_row("itm_3", "sec_b", rect(0.0, 80.0, 100.0, 20.0)),
-        // sec_b's empty part below its last row.
-        row(RowKind::Chip { item: "client.x".into(), section: "sec_b".into() }, rect(0.0, 100.0, 0.0, 0.0)),
+        // A second header row stands in for sec_b's empty part below its last row.
         header("sec_b", rect(0.0, 100.0, 100.0, 20.0)),
         row(RowKind::App { section: "sec_app".into() }, rect(0.0, 120.0, 100.0, 40.0)),
     ]);
