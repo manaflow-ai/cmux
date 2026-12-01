@@ -108,6 +108,12 @@ fn only_the_daemons_own_turns_and_permission_prompts_make_it_busy() {
         {"name": "long-idle", "status": "ready", "turn": null, "createdAt": 1, "updatedAt": 1},
     ]});
     assert_eq!(busy_sessions(&older.to_string(), None), Some(vec!["just-made".into()]));
+    // A chat being moved is busy: a restart would cut its transfer.
+    let moving = json!({"sessions": [
+        {"name": "moving", "status": "idle", "turn": null, "starting": false, "moving": true},
+        {"name": "staying", "status": "idle", "turn": null, "starting": false, "moving": false},
+    ]});
+    assert_eq!(busy_sessions(&moving.to_string(), None), Some(vec!["moving".into()]));
     assert_eq!(busy_sessions(r#"{"sessions": []}"#, None), Some(vec![]));
     assert_eq!(busy_sessions("", None), None, "unreadable is not idle");
     assert_eq!(
@@ -621,6 +627,28 @@ fn an_update_pushes_the_targets_binary_and_restarts_the_unit() {
     assert!(peer.exists("agents"));
 }
 
+/// A pushed update leaves its caller on the host (`update_caller.rs`): the record the daemon's
+/// swap reads, and the restart's row in the host's restart ledger file, name the tool and builds.
+#[test]
+#[cfg(unix)]
+fn a_pushed_update_names_its_caller_on_the_host() {
+    let peer = FakePeer::new("caller");
+    peer.offer(NEW, Some(NEW));
+    assert_eq!(peer.update(true).outcome, Outcome::Updated);
+    let record = peer.read(".acpmux/update.caller");
+    let now = std::time::SystemTime::now();
+    let caller = crate::update_caller::read(&peer.home.join(".acpmux"), now).expect(&record);
+    assert_eq!(caller.tool, "host update");
+    assert!(caller.builds().contains(OLD) && caller.builds().contains(NEW), "{record}");
+    let ledger = peer.read(".local/state/acpmux-restarts.jsonl");
+    assert!(ledger.starts_with("{\"t\": "), "{ledger}");
+    let row: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+    assert_eq!(row["slot"], "fake");
+    assert_eq!(row["step"], "host update restart");
+    assert_eq!(row["who"], caller.who().as_str());
+    assert_eq!(row["why"], caller.builds().as_str());
+}
+
 /// A host set up before the unit stopped giving up (huge-blue's
 /// `StartLimitBurst=5`) gets the new unit text from the update, and keeps
 /// its own drop-ins; an edited unit is the user's and stays.
@@ -1046,6 +1074,55 @@ fn the_hosts_install_step_refuses_a_push_inside_the_restart_window() {
     // The window is the host's: two minutes, or 0 (off), in its file.
     exempt("window-short", &|p: &FakePeer| p.write(".acpmux/update.restart-window", "120\n"));
     exempt("window-off", &|p: &FakePeer| p.write(".acpmux/update.restart-window", "0\n"));
+}
+
+/// A daemon that runs but does not answer yet (still loading its sessions:
+/// a fleet lane VM, 2026-11-28, ~270 sessions took 8+ min, and every timer
+/// pass restarted it again) is held by the window like one that answers: its
+/// `daemon.lock` names a live pid. A lock whose pid is gone holds nothing.
+#[test]
+#[cfg(unix)]
+fn the_restart_window_holds_a_daemon_that_is_still_starting() {
+    let opts = |peer: &FakePeer| UpdateOptions {
+        binary_dir: Some(peer.home.join("binaries")),
+        if_idle: false,
+        keep_newer: false,
+        allow_downgrade: false,
+        caller: None,
+        now: false,
+        same_build_installed: false,
+    };
+    let peer = FakePeer::new("window-starting");
+    restarted_ago(&peer, 5 * 60);
+    peer.offer(NEW, Some(NEW));
+    let _ = std::fs::remove_file(peer.home.join("daemon"));
+    peer.write(".acpmux/daemon.lock", &format!("{}\n", std::process::id()));
+    let installed = peer.read(".local/bin/acpmux");
+    let up = update_peer(&peer, &opts(&peer));
+    assert_eq!(
+        (up.outcome, up.reason.as_deref()),
+        (Outcome::Busy, Some("restartWindow")),
+        "{up:?}"
+    );
+    assert!(up.line().contains("is still starting"), "{}", up.line());
+    assert_eq!(peer.read(".local/bin/acpmux"), installed);
+    // The host's install step refuses it too, for a pusher that never asks.
+    let binary = peer.home.join(format!("binaries/acpmux-{TARGET}"));
+    let e = push_update(&peer, &binary, None, false, false).expect_err("refused while starting");
+    assert!(e.is::<RestartWindow>(), "{e:#}");
+    assert_eq!(peer.read(".local/bin/acpmux"), installed);
+
+    // A lock left by a daemon that is gone: nothing to wake, the update goes on.
+    let peer = FakePeer::new("window-stale-lock");
+    restarted_ago(&peer, 5 * 60);
+    peer.offer(NEW, Some(NEW));
+    let _ = std::fs::remove_file(peer.home.join("daemon"));
+    let mut child = std::process::Command::new("true").spawn().expect("spawn true");
+    let gone = child.id();
+    child.wait().expect("wait true");
+    peer.write(".acpmux/daemon.lock", &format!("{gone}\n"));
+    let up = update_peer(&peer, &opts(&peer));
+    assert_ne!(up.reason.as_deref(), Some("restartWindow"), "{up:?}");
 }
 
 /// The window's length comes from the host: its file, else the daemon

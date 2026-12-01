@@ -31,6 +31,7 @@ pub(crate) const FEATURES: &[Feature] = &[
     Feature { name: "surgery", on: h::surgery::enabled },
     Feature { name: h::best_of_n::FEATURE, on: h::best_of_n::enabled },
     Feature { name: "dedupe", on: stdio::dedupe_enabled },
+    Feature { name: crate::cited_memory::FEATURE, on: crate::cited_memory::enabled },
     Feature { name: h::sidecars::FEATURE, on: || enabled(h::sidecars::FEATURE) },
     Feature { name: "dirRules", on: stdio::dir_rules_enabled },
     Feature { name: h::idle_digest::FEATURE, on: h::idle_digest::enabled },
@@ -46,6 +47,7 @@ pub(crate) const FEATURES: &[Feature] = &[
 /// One step a settled turn's `turn_result` goes through before it is written: a feature's
 /// counters or verdict onto it. `name` only tells rows apart (the uniqueness test).
 pub(in crate::hub) struct TurnEnd {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub name: &'static str,
     pub run: fn(&Hub, &Session, &mut Value),
 }
@@ -75,24 +77,6 @@ fn map(msg: &mut Value, f: impl FnOnce(&mut serde_json::Map<String, Value>)) {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::HashSet;
-
-    #[test]
-    fn each_feature_row_is_unique() {
-        let mut seen = HashSet::new();
-        let doubled: Vec<&str> =
-            FEATURES.iter().map(|f| f.name).filter(|n| !seen.insert(*n)).collect();
-        assert!(doubled.is_empty(), "FEATURES rows kept twice (merged in twice?): {doubled:?}");
-    }
-
-    #[test]
-    fn each_turn_end_row_is_unique() {
-        let mut seen = HashSet::new();
-        let doubled: Vec<&str> =
-            TURN_END.iter().map(|t| t.name).filter(|n| !seen.insert(*n)).collect();
-        assert!(doubled.is_empty(), "TURN_END rows kept twice (merged in twice?): {doubled:?}");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "harness_magic_registry_tests.rs"]
+mod tests;
