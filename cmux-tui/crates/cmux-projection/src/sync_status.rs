@@ -459,6 +459,12 @@ impl Progress {
         }
     }
 
+    /// The copy's measured rate, in bytes a second (0 before its first sample).
+    #[must_use]
+    pub fn rate_bytes_per_s(&self) -> u64 {
+        self.lock().rate.bytes_per_s()
+    }
+
     /// The byte budget of the last start (0 before one).
     #[must_use]
     pub fn budget(&self) -> u64 {
