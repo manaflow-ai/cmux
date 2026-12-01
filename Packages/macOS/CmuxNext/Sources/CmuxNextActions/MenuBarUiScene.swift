@@ -49,10 +49,15 @@ public struct MenuBarUiScene {
                       harnessName: "Claude Code", workspace: "payments-platform-monorepo-2026", state: "working", cloud: true, at: ago(1)),
             ], limit: 100))
         case "many":
-            let chats = (1...50).map { n in
-                MenuBarMenuState.Chat(id: "m\(n)", title: "task-\(n)", harness: n % 2 == 0 ? "codex" : "claude",
-                                      harnessName: n % 2 == 0 ? "Codex" : "Claude Code", workspace: "acme-web",
-                                      state: n % 5 == 0 ? "input" : "working", at: ago(Double(51 - n)))
+            // Typed locals: three ternaries inline in one initializer time out the type checker.
+            let chats: [MenuBarMenuState.Chat] = (1...50).map { (n: Int) -> MenuBarMenuState.Chat in
+                let codex: Bool = n % 2 == 0
+                let harness: String = codex ? "codex" : "claude"
+                let harnessName: String = codex ? "Codex" : "Claude Code"
+                let state: String = n % 5 == 0 ? "input" : "working"
+                let at: Date = ago(Double(51 - n))
+                return MenuBarMenuState.Chat(id: "m\(n)", title: "task-\(n)", harness: harness, harnessName: harnessName,
+                                             workspace: "acme-web", state: state, at: at)
             }
             return MenuBarMenuState(account: account, running: .init(chats, limit: 100))
         default:
