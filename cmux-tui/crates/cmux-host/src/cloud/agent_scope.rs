@@ -180,6 +180,26 @@ in the app.",
         platform: &["/v1/cloud/apps"],
         state: State::Works,
     },
+    Verb {
+        // The image bakes a browser role and its host (cloud-vm-image-bake.yml), and the
+        // image roll's agent tools probe gates on an agent calling these tools: leaving them
+        // off this table refused them and held every image roll red.
+        id: "browser",
+        line: "Drive a browser on this machine: browser_repl_open, browser_repl_eval (navigate, \
+read, screenshot), browser_repl_list, browser_repl_close; the cmux-browser skill says how.",
+        cli: &[],
+        mcp: &[
+            "browser_repl_open",
+            "browser_repl_eval",
+            "browser_repl_list",
+            "browser_repl_guide",
+            "browser_repl_reset",
+            "browser_repl_close",
+        ],
+        socket: &[],
+        platform: &[],
+        state: State::Works,
+    },
 ];
 
 /// What the machine's own software runs in the agent's processes.

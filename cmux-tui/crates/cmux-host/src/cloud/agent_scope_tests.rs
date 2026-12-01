@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    CliRoute, PLUMBING, State, VERBS, cli_route, platform_listed, refusal_text, socket_listed,
+    CliRoute, PLUMBING, State, VERBS, cli_route, mcp_allows, platform_listed, refusal_text,
+    socket_listed,
 };
 
 /// Every non-test Rust file under this crate's `src`.
@@ -97,8 +98,14 @@ fn the_named_verbs_are_all_there() {
         "rename-workspace",
         "preview",
         "message-agent",
+        "browser",
     ] {
         assert!(VERBS.iter().any(|v| v.id == id), "{id}");
+    }
+    // The image roll's agent tools probe (web/scripts/cmux-vm-image/agent-tools-probe.ts)
+    // calls these from an agent chat on a Cloud machine.
+    for tool in ["browser_repl_open", "browser_repl_eval"] {
+        assert!(mcp_allows(tool), "{tool}");
     }
     for verb in VERBS {
         match verb.state {
