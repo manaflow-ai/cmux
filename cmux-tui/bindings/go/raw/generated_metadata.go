@@ -6,7 +6,7 @@ package raw
 const (
 	SDKSchemaVersion   = 2
 	MuxProtocolVersion = 12
-	SDKIRSHA256        = "78c221c45e9f597626594585e6b98d4e94681fc3d257c33d4aedb01ba4abad61"
+	SDKIRSHA256        = "b5ed1112ed01687543472b0325487cddb5e02420b1779a5ff69ddc2c5436bd28"
 )
 
 type Authority string
@@ -215,6 +215,7 @@ var commandMetadata = map[string]CommandMetadata{
 	"list-terminals":                     {Name: "list-terminals", GoMethod: "ListTerminals", Authority: AuthorityControl, Since: 9, Capability: "", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspace-groups":              {Name: "list-workspace-groups", GoMethod: "ListWorkspaceGroups", Authority: AuthorityControl, Since: 12, Capability: "workspace-groups-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"list-workspaces":                    {Name: "list-workspaces", GoMethod: "ListWorkspaces", Authority: AuthorityControl, Since: 5, Capability: "", Stream: "", FieldSince: map[string]uint32{"after": 12, "known": 12, "limit": 12}, FieldCapabilities: map[string]string{"after": "list-workspaces-page-v1", "known": "list-workspaces-known-v1", "limit": "list-workspaces-limit-v1", "since": "workspace-list-delta-v1"}},
+	"live-auto":                          {Name: "live-auto", GoMethod: "LiveAuto", Authority: AuthorityLocalAdmin, Since: 12, Capability: "live-auto-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-listening-tcp":              {Name: "machine-listening-tcp", GoMethod: "MachineListeningTcp", Authority: AuthorityControl, Since: 12, Capability: "machine-listening-tcp-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"machine-usage":                      {Name: "machine-usage", GoMethod: "MachineUsage", Authority: AuthorityControl, Since: 12, Capability: "machine-usage-v1", Stream: "", FieldSince: nil, FieldCapabilities: nil},
 	"mark-workspaces-provider-managed":   {Name: "mark-workspaces-provider-managed", GoMethod: "MarkWorkspacesProviderManaged", Authority: AuthorityProviderAuthority, Since: 9, Capability: "provider-managed-workspace-authority-v2", Stream: "", FieldSince: nil, FieldCapabilities: nil},
@@ -530,7 +531,7 @@ func ProfileInfo(name Profile) (ProfileMetadata, bool) {
 }
 
 func AllCommandMetadata() []CommandMetadata {
-	result := make([]CommandMetadata, 0, 318)
+	result := make([]CommandMetadata, 0, 319)
 	result = append(result, cloneCommandMetadata(commandMetadata["ack-tab-notifications"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-screens-to-screen-group"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["add-tabs-to-tab-group"]))
@@ -684,6 +685,7 @@ func AllCommandMetadata() []CommandMetadata {
 	result = append(result, cloneCommandMetadata(commandMetadata["list-terminals"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["list-workspace-groups"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["list-workspaces"]))
+	result = append(result, cloneCommandMetadata(commandMetadata["live-auto"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["machine-listening-tcp"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["machine-usage"]))
 	result = append(result, cloneCommandMetadata(commandMetadata["mark-workspaces-provider-managed"]))

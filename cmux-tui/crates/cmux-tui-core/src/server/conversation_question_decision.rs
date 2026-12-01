@@ -267,7 +267,7 @@ pub(in crate::server) fn decision(mux: &Mux, params: DecisionParams) -> anyhow::
     let sockets = resolved
         .as_ref()
         .map(|r| r.candidates.clone())
-        .unwrap_or_else(|| mux.control_clients.agent_sessions.socket().into_iter().collect());
+        .unwrap_or_else(|| mux.control_clients().agent_sessions.socket().into_iter().collect());
     let owner = resolved.as_ref().map(|r| r.chief_home_id.as_str());
     let deadline = std::time::Instant::now() + BUDGET;
     decide_over(&question, &params.answer, raw, &sockets, owner, deadline, read_info)

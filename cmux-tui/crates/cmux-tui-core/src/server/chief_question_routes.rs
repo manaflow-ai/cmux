@@ -23,7 +23,7 @@ pub(super) fn resolve(
     let uid = unsafe { libc::geteuid() };
     Ok(ChiefQuestionRoutes {
         chief_home_id: super::chief_work::home_id(&brain),
-        candidates: candidates(&root, &brain, mux.control_clients.agent_sessions.socket(), uid),
+        candidates: candidates(&root, &brain, mux.control_clients().agent_sessions.socket(), uid),
     })
 }
 

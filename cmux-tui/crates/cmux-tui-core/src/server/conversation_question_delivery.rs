@@ -248,7 +248,7 @@ fn transport(
     let sockets = resolved
         .as_ref()
         .map(|r| r.candidates.clone())
-        .unwrap_or_else(|| mux.control_clients.agent_sessions.socket().into_iter().collect());
+        .unwrap_or_else(|| mux.control_clients().agent_sessions.socket().into_iter().collect());
     let deadline = Instant::now() + Duration::from_secs(15);
     for socket in sockets {
         // connect itself has a three-second bound; do not start it past the shared budget.
