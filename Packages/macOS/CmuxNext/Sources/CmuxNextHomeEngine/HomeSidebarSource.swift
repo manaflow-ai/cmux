@@ -235,6 +235,7 @@ public final class HomeSidebarSource {
         if !pinnedCacheCleanupScheduled {
             pinnedCacheCleanupScheduled = true
             // task-owner: one coalesced end-of-turn clear for the pinned-id lookup; ends after clearing
+            // main-hop-allow: this source holds no scheduler; the hop only drops a derived lookup (O(1), no model or observed write), one per pass
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.pinnedCacheCleanupScheduled = false
