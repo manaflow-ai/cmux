@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 import os
 
@@ -205,6 +206,8 @@ public actor AgentSessionAttachClient {
         var children = false
         /// `agent-session-fork-v1`.
         var fork = false
+        /// `agent-session-fork-live-v1`.
+        var forkLive = false
         /// `agent-session-side-v1`.
         var side = false
         /// `agent-session-presence-v1`.
@@ -752,20 +755,21 @@ public actor AgentSessionAttachClient {
     }
 
     /// `agent-session-fork` (`agent-session-fork-v1`): fork this attached chat through its
-    /// latest completed turn. The daemon pins the source session from the attachment and the
+    /// latest completed turn, or as it is now with `throughSeq` nil (`agent-session-fork-live-v1`,
+    /// its running turn going on). The daemon pins the source session from the attachment and the
     /// acpmux fork copies its transcript without changing the parent.
-    public func fork(throughSeq: Int, name: String? = nil) async throws -> (session: String, data: Data) {
+    public func fork(throughSeq: Int?, name: String? = nil) async throws -> (session: String, data: Data) {
         guard mode == .attach else {
             throw AgentSessionAttachError(code: Self.forkUnsupported, message: "a read-only agent session cannot fork a chat")
         }
-        guard throughSeq > 0 else {
+        if let throughSeq, throughSeq <= 0 {
             throw AgentSessionAttachError(code: "agent_session.refused", message: "throughSeq must be positive")
         }
         _ = try await liveTransport()
-        guard served.fork else {
+        guard served.fork, throughSeq != nil || served.forkLive else {
             throw AgentSessionAttachError(code: Self.forkUnsupported, message: "the daemon does not serve agent session fork")
         }
-        var params: [String: any Sendable] = ["through_seq": throughSeq]
+        var params: [String: any Sendable] = throughSeq.map { ["through_seq": $0] } ?? ["live": true]
         if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { params["name"] = name }
         let data = try await call("agent-session-fork", params)
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -773,6 +777,19 @@ public actor AgentSessionAttachClient {
             throw AgentSessionAttachError(code: "agent_session.refused", message: "agent-session-fork answered no session")
         }
         return (session, data)
+    }
+
+    /// Whether the daemon forks this attached chat through a turn on its machine
+    /// (`agent-session-fork-v1`); an observation never does.
+    public func servesFork() async -> Bool {
+        guard mode == .attach else { return false }
+        return (try? await liveConnection())?.1.fork ?? false
+    }
+
+    /// Whether the daemon also forks this attached chat as it is now (`agent-session-fork-live-v1`).
+    public func servesLiveFork() async -> Bool {
+        guard mode == .attach else { return false }
+        return (try? await liveConnection())?.1.forkLive ?? false
     }
 
     /// Whether the daemon opens a side chat of this attached chat on its machine
@@ -1198,6 +1215,7 @@ public actor AgentSessionAttachClient {
                             trustVMKind: identity.supports(DaemonCapability.agentSessionTrustVMKind.rawValue),
                             children: identity.supports(DaemonCapability.agentSessionChildren.rawValue),
                             fork: identity.supports(DaemonCapability.agentSessionFork.rawValue),
+                            forkLive: identity.supports(DaemonCapability.agentSessionForkLive.rawValue),
                             side: identity.supports(DaemonCapability.agentSessionSide.rawValue),
                             presence: identity.supports(DaemonCapability.agentSessionPresence.rawValue),
                             attention: identity.supports(DaemonCapability.agentSessionAttention.rawValue),
@@ -1278,10 +1296,23 @@ public struct AgentSessionAttachError: Error, Sendable, Equatable {
 }
 
 /// The current push handler, read on the transport's reader thread.
-private final class HandlerBox: Sendable {
-    private let lock = OSAllocatedUnfairLock<AgentSessionAttachClient.EventHandler?>(initialState: nil)
-    var current: AgentSessionAttachClient.EventHandler? { lock.withLock { $0 } }
-    func set(_ handler: AgentSessionAttachClient.EventHandler?) { lock.withLock { $0 = handler } }
+///
+/// The closure lives inside a non-generic struct rather than directly as the lock's generic `Value`
+/// so `withLock` never performs an `inout` reabstraction writeback that wraps the stored closure in
+/// two more thunks on every read (#40144).
+final class HandlerBox: Sendable {
+    private struct State {
+        var handler: AgentSessionAttachClient.EventHandler?
+    }
+
+    private let lock = Mutex(State())
+    var current: AgentSessionAttachClient.EventHandler? { lock.withLock { $0.handler } }
+    func set(_ handler: AgentSessionAttachClient.EventHandler?) { lock.withLock { $0.handler = handler } }
     /// The handler, which is cleared: one caller tells it the attachment ended.
-    func take() -> AgentSessionAttachClient.EventHandler? { lock.withLock { current in defer { current = nil }; return current } }
+    func take() -> AgentSessionAttachClient.EventHandler? {
+        lock.withLock { state in
+            defer { state.handler = nil }
+            return state.handler
+        }
+    }
 }
