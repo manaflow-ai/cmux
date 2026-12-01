@@ -16,6 +16,7 @@ import {
   INITIAL_HOLD_MS,
   PROVIDER_CREATE_BUDGET_MS,
   parseCreateAdmission,
+  CREATE_CALL_MS,
   CREATE_DEADLINE_MARGIN_MS,
   CREATE_QUEUE_WAIT_CEILING_MS,
   localCreateAdmission,
@@ -307,6 +308,29 @@ describe("background creates (spares) behind people's creates", () => {
     expect(create).toMatchObject({ admitted: true });
   });
 
+  it("RFD 0250 (cmux-platform#2855): under a full queue of creates, an interactive start takes the reserved slot at once", async () => {
+    const lane: CreateAdmissionSettings = { ...SETTINGS, startSlots: 1 };
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    for (const holder of ["a", "b", "c"]) await queue.admit(holder, lane);
+    const queued: Array<CreateAdmission | null> = [];
+    for (let n = 0; n < 10; n++) {
+      queued.push(null);
+      void queue.admit(`create_${n}`, lane).then((answer) => { queued[n] = answer; });
+    }
+    await settle();
+    expect(queued.some((answer) => answer?.admitted === true)).toBe(false);
+    expect(await queue.admit("person_start", lane, false, undefined, true)).toMatchObject({ admitted: true, waitedMs: 0 });
+    // The start's slot is its own: no queued create (waiting or refused by the queue's bound) got a create slot.
+    await settle();
+    expect(queued.some((answer) => answer?.admitted === true)).toBe(false);
+    await queue.release("person_start");
+    await settle();
+    expect(queued.some((answer) => answer?.admitted === true)).toBe(false);
+    await queue.release("a");
+    await settle();
+    expect(queued.filter((answer) => answer?.admitted === true)).toHaveLength(1);
+  });
+
   it("parses PROVIDER_START_SLOTS: unset, 0 or a typo is off", () => {
     expect(parseCreateAdmission(undefined, undefined)?.startSlots).toBeUndefined();
     expect(parseCreateAdmission(undefined, undefined, "0")?.startSlots).toBeUndefined();
@@ -498,6 +522,36 @@ describe("a create that names its deadline (cmux-platform#2217)", () => {
     expect(after).toEqual({ admittedAtMs: 54_000, refusals: 0 });
   });
 
+  it("production 2026-11-29 20:03Z: queue wait plus the 45 s send plus reads and attach fits the platform's 270 s call, whatever the machine's deadline", () => {
+    // The machine's deadline is its 300 s journey, later than this try's 270 s call.
+    const wait = queueWaitFor(SETTINGS, 300_000, 0);
+    expect(wait + PROVIDER_CREATE_BUDGET_MS + 30_000).toBeLessThanOrEqual(CREATE_CALL_MS);
+    expect(queueWaitFor(SETTINGS, 10_000_000, 0) + PROVIDER_CREATE_BUDGET_MS + 30_000).toBeLessThanOrEqual(CREATE_CALL_MS);
+    expect(CREATE_DEADLINE_MARGIN_MS).toBeGreaterThanOrEqual(PROVIDER_CREATE_BUDGET_MS + 30_000);
+  });
+
+  it("a full queue refuses wait_expired inside the ceiling, before the platform's call is cut", async () => {
+    // Holders that outlive the wait (a long lease), so only the wait ends the queue.
+    const client = localCreateAdmission(new CreateAdmissionQueue(memoryLedgerStorage()), { ...SETTINGS, leaseMs: 10 * CREATE_CALL_MS });
+    for (const holder of ["a", "b", "c"]) await client.admit(holder);
+    const waiting = client.admit("p", false, undefined, Date.now() + 300_000);
+    await vi.advanceTimersByTimeAsync(CREATE_QUEUE_WAIT_CEILING_MS);
+    expect(await waiting).toMatchObject({ admitted: false, reason: "wait_expired" });
+    expect(CREATE_QUEUE_WAIT_CEILING_MS).toBeLessThan(CREATE_CALL_MS - PROVIDER_CREATE_BUDGET_MS);
+  });
+
+  it("a create still queued when its caller gives up leaves the queue on release and never takes a slot", async () => {
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    const client = localCreateAdmission(queue, SETTINGS);
+    for (const holder of ["a", "b", "c"]) await client.admit(holder);
+    const waiting = client.admit("gone", false, undefined, Date.now() + 300_000);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await queue.release("gone");
+    expect(await waiting).toMatchObject({ admitted: false, reason: "wait_expired" });
+    await queue.release("a");
+    expect(queue.state.inFlight).toBe(2);
+  });
+
   it("waits at most the ceiling, under the platform's 270 s call, and ignores a deadline that is not a number", () => {
     expect(queueWaitFor(SETTINGS, 10_000_000, 0)).toBe(CREATE_QUEUE_WAIT_CEILING_MS);
     expect(queueWaitFor(SETTINGS, 100_000, 0)).toBe(100_000 - CREATE_DEADLINE_MARGIN_MS);
@@ -577,6 +631,29 @@ describe("reserved provider operations under sustained fleet pressure", () => {
     expect(await chat).toMatchObject({ admitted: true });
     await queue.release("bulk-b");
     expect(await waiting).toMatchObject({ admitted: true });
+  });
+
+  it("gives a freed slot to the team holding the fewest, not the team with the longest queue (production 2026-12-01)", async () => {
+    // Leo, 2026-12-01: "normal cloud working is the gate to launch". A person's one create waited out its whole
+    // deadline (createPastDeadline after 241-261 s) while other teams' creates kept the queue full.
+    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
+    await queue.admit("a1", SETTINGS, false, "team-a");
+    await queue.admit("a2", SETTINGS, false, "team-a");
+    await queue.admit("b0", SETTINGS, false, "team-b");
+    const b = [1, 2].map((n) => queue.admit(`b${n}`, SETTINGS, false, "team-b"));
+    const c = queue.admit("c1", SETTINGS, false, "team-c");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(queue.position("b1")).toBe(1);
+    expect(queue.position("c1")).toBe(3);
+    await queue.release("b0");
+    // team-b and team-c now hold none each: the older waiter (b1) goes first.
+    expect(await b[0]).toMatchObject({ admitted: true });
+    await queue.release("a1");
+    // team-b holds one, team-c none: c1 goes before b2 though b2 is older.
+    expect(await c).toMatchObject({ admitted: true });
+    expect(queue.position("b2")).toBe(1);
+    await queue.release("a2");
+    expect(await b[1]).toMatchObject({ admitted: true });
   });
 
   it("does not leave a slot idle while one tenant's creates queue (staging 2026-11-29 09:12Z: inFlight 2, queued 11-15)", async () => {

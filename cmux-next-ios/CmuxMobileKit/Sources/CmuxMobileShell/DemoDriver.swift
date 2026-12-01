@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-fit", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-offline", "retry-workspaces-updating", "retry-home-updating", "retry-chat-updating", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-fit", "ws-terminal-reattach", "ws-terminal-offline-cover", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -67,6 +67,38 @@ struct DemoDriver {
         case "retry-refresh-failed":
             shell.tab = .workspaces
             shell.store.teamDataState = .failed
+        // The first-load hand-off (#48907, #48947; WorkspacesLaunchStatesUITests): the team loads,
+        // then the Macs are known and their lists still on the way, then an offline Mac's line, then
+        // the rows, 2.5 s each, so the placeholder rows must stay on screen from the first phase to the rows.
+        case "retry-first-launch-handoff":
+            shell.tab = .workspaces
+            let store = shell.store
+            let teams = store.teams, rows = store.workspaces
+            store.workspaces = []
+            store.teams = teams.map { var team = $0; team.macs = []; return team }
+            store.isOffline = false
+            store.teamDataState = .loading
+            try? await Task.sleep(for: .seconds(2.5))
+            let macIDs = teams.flatMap(\.macs).map(\.id)
+            store.accountMacCount = macIDs.count
+            for id in macIDs {
+                var machine = MacDataMachine()
+                machine.handle(.connecting)
+                store.macData[id] = machine
+            }
+            store.tracksMacData = true
+            store.teams = teams
+            store.teamDataState = .loaded
+            try? await Task.sleep(for: .seconds(2.5))
+            // The Mac line (#48947): an offline Mac's rows arrive first, folded under its line, while
+            // the online Mac's list still loads, so the list's own loading rows take over from the page's.
+            let offline = Set(teams.flatMap(\.macs).filter { !$0.isOnline }.map(\.id))
+            store.workspaces = rows.filter { offline.contains($0.macID) }
+            try? await Task.sleep(for: .seconds(2.5))
+            store.workspaces = rows
+            for id in macIDs {
+                store.macData[id]?.handle(.received(count: rows.filter { $0.macID == id }.count))
+            }
         // Leo, 2026-11-24 ("they dont need to know that it's updating before they KNOW it's
         // updating"): every place the app said "Updating…" over rows it already had, held there
         // for QuietUpdatingUITests. The Workspaces list refreshing its team over cached rows
@@ -101,6 +133,19 @@ struct DemoDriver {
             // A failed real refresh is the fixture; no private connection is used.
             FeedStore.shared.actions = nil
             FeedStore.shared.setRefreshErrorForDemo()
+        // The Feed's other states, each from one launch argument (a shots step renders them
+        // without reaching them live): nothing yet, nothing for the filter, waiting for the Mac,
+        // and the phone offline with the events it kept.
+        case "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting":
+            shell.tab = .feed
+            FeedStore.shared.actions = nil
+            FeedStore.shared.replaceAll([])
+            if name == "retry-feed-filtered-empty" { FeedStore.shared.filter = .errors }
+            FeedStore.shared.syncState = name == "retry-feed-connecting" ? .connecting : .live
+        case "retry-feed-offline":
+            shell.tab = .feed
+            FeedStore.shared.actions = nil
+            shell.store.isOffline = true
         case "retry-home-offline":
             // CMUX-489: Home's Mac is not connected; the rows this phone kept show under the
             // top bar (no link is dialed: the mock store marks the Mac's link failed).
@@ -132,6 +177,40 @@ struct DemoDriver {
             shell.store.tracksMacData = true
             shell.store.macConnection["mac-studio"] = .failed("Can't reach the Mac right now.")
             shell.tab = .home
+        case "tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer":
+            // Tailscale only (PROTOCOL.md "Tailscale-only links"): the Mac's view says why the tailnet
+            // could not carry the dial and what to do, with Retry (mock store, no link dialed).
+            let problem: TailscaleProblem = switch name {
+            case "tailscale-phone-off": .phoneOff
+            case "tailscale-mac-off": .macOff
+            case "tailscale-unreachable": .unreachable
+            default: .noAnswer
+            }
+            shell.settings.transport = .tailscale
+            MacHomeFeed.shared.seedStressRows(count: 0, macID: "mac-studio")
+            shell.store.tracksMacData = true
+            shell.store.macConnection["mac-studio"] = .failed("Offline")
+            shell.store.macFailure["mac-studio"] = .tailscale(problem)
+            if let team = shell.store.activeTeam { shell.macFilter.select(.mac("mac-studio"), in: team.id) }
+            shell.tab = .workspaces
+        case "tailscale-fallback":
+            // Tailscale only with Fall back to WireGuard: Tailscale is off, the Mac still connects.
+            shell.settings.transport = .tailscale
+            shell.settings.tailscaleFallback = true
+            shell.settingsPath = [.transport]
+            shell.tab = .settings
+        case "tailscale-tour":
+            // The What's New clip: Settings > Transport switches from WireGuard to Tailscale only,
+            // shows whether Tailscale is connected, then turns on Fall back to WireGuard.
+            shell.settings.transport = .wireguard
+            shell.settings.tailscaleFallback = false
+            shell.settingsPath = [.transport]
+            shell.tab = .settings
+            await pause(1.5)
+            shell.settings.transport = .tailscale
+            await pause(2.5)
+            shell.settings.tailscaleFallback = true
+            await pause(2)
         case "retry-empty-mac-first-load", "retry-empty-mac-redial":
             // One online Mac with no workspaces (cmux#57410). First load: dialing, no answer yet,
             // the placeholder rows. Redial: it answered empty, then its link drops and redials
@@ -269,6 +348,22 @@ struct DemoDriver {
             model.reconnect = { [weak model] in model?.demoConnection(.attached) }
             await pause(16)
             await model.reconnect?()
+        case "ws-terminal-saved-copy":
+            // Leo, 2026-11-30 (TestFlight, Kumquat "Connecting…"): "this is still the fucked up version of
+            // the terminal though". The zsh tab draws live (about 4 s), then waits on its Mac as a
+            // relaunched page does: its own last frame kept and the Mac's screen text pushed. The page
+            // shows its own frame (the Mac's theme, font and grid), not the plain text.
+            shell.store.requestOpen(tabID: "t-zsh", in: "ws-cmux")
+            shell.tab = .workspaces
+            await pause(1.0)
+            if let ws = shell.store.workspace(id: "ws-cmux") { shell.workspacesPath = [ws] }
+            await pause(4.0)
+            guard let model = shell.terminalTabs.model(forTabID: "t-zsh") else { return }
+            model.captureSnapshot()
+            let text = model.demoScreenText()
+            model.demoConnection(.connecting(mac: "Demo Mac"))
+            model.restoreLastFrame(model.snapshot)
+            model.cardScreenText = text
         case "ws-terminal-outage":
             // Leo, 2026-11-23: the "Keys typed while your Mac was unreachable were not
             // sent." banner "shows up even when you didnt type into the terminal... it
@@ -1012,7 +1107,7 @@ struct DemoDriver {
         model.send()
         let ms = (ContinuousClock.now - t0).components.attoseconds / 1_000_000_000_000_000
         guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == marker
             } == true
         }) else { return step("live-attach no terminal-readback") }
@@ -1074,7 +1169,7 @@ struct DemoDriver {
                                                        notSent: { inputFailed = true },
                                                        maybeSent: { inputFailed = true })
         guard defined, await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == "defined-" + nonce
             } == true
         }), !inputFailed else { step("live-attach no image-check-command"); return false }
@@ -1087,7 +1182,7 @@ struct DemoDriver {
         }
         model.session.send(Data([13]))
         guard await until(15, {
-            model.rowsForSaving()?.split(separator: "\n").contains {
+            model.demoScreenText()?.split(separator: "\n").contains {
                 $0.trimmingCharacters(in: .whitespaces) == marker
             } == true
         }) else { step("live-attach no image-readback"); return false }

@@ -295,7 +295,7 @@ extension AgentTabStore {
         // else a split below, never a third column. A lone chat, Home's dock and an offline daemon keep their split's route (false).
         tabs.openCloudTerminalScoped = { [weak services] chat, cwd in
             guard let services else { return false }
-            return CloudFrontedChats.openTool(.terminal, chat: chat, cwd: cwd, services: services) ?? false
+            return CloudFrontedChats.openTool(.terminal, chat: chat, cwd: cwd, splitDown: true, services: services) ?? false
         }
         tabs.openToolScoped = { [weak services] chat, kind, cwd in
             guard let services else { return false }
@@ -393,7 +393,7 @@ extension AgentTabStore {
         }
         tabs.startPermissionMode = { [weak services] in services?.settings?.chatSettings.permissionMode }
         tabs.remoteMachineName = { [weak services] daemon in
-            services?.machines.machineName(daemon.machineID).flatMap(AgentTabStore.displayName)
+            services?.machines.machineName(daemon.machineID).flatMap(AgentMachineDisplayName.clean)
         }
         // A new chat on another machine with no folder in its seed starts in a folder of its
         // workspace there (a terminal's), never a folder of this Mac.
@@ -467,8 +467,9 @@ extension AgentTabStore {
                                            servesKeyedReason: daemon.supports(DaemonCapability.agentSessionStartKeyedReason.rawValue))
             host.linksHost = AgentTabStore.registryHost(of: daemon); host.chatNoted = AgentTabRemoteHost.notesChats(of: machineID) // names from this daemon only (cmux#55668)
             host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
+            host.servesFork = daemon.supports(DaemonCapability.agentSessionFork.rawValue); host.knownCapabilities = daemon.connection != nil && daemon.identity != nil
             host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
-            host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key) // the tab's store; CloudCallerPolicy decides (cmux#66086)
+            host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key); host.savedChat = host.cloudMachineID.map { CloudSavedChat.reader(machine: $0, auth: services.cloud.auth) } // the tab's store; CloudCallerPolicy decides (cmux#66086); its rows from cmux Cloud's copy while the machine cannot answer (cmux#66354)
             // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines, cmux#45953).
             if host.cloudMachineID != nil {
                 let timelines = services.cloud.sendTimelines, timedMachine = daemon.machineID, timedTab = key.key
@@ -495,9 +496,9 @@ extension AgentTabStore {
                 host.claudeSignedIn = { [weak services] in await services?.chatSignIn.closeChatApproval(key.key, onMachine: machineID) }
             }
             if host.cloudMachineID != nil, let ownerLink = links?.ownerLink {
-                host.restoreCloudCredential = { [weak tabs] surface, session in
-                    await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink,
-                                                       reconnect: reconnect, endpoint: endpoint)
+                host.restoreCloudCredential = { [weak tabs, weak daemon] surface, session, allowReconnect in
+                    guard allowReconnect || (await daemon?.connection) != nil else { return false }
+                    return await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink, reconnect: allowReconnect ? reconnect : nil, endpoint: endpoint) ?? false
                 }
             }
             // A start its older daemon refused updates the machine and tries once more on the link it brought back (the owner's machine only).
@@ -649,7 +650,7 @@ extension AgentTabStore {
         AgentPaneModel.localMachineName = Task { [weak tabs] in
             let name = await AgentTabStore.localMachineName(showcase: showcase) { await MacName().displayName() }
             tabs?.localHostName = name
-            return AgentPaneModel.rememberLocalMachineName(AgentTabStore.displayName(name) ?? name)
+            return AgentPaneModel.rememberLocalMachineName(AgentMachineDisplayName.clean(name) ?? name)
         }
         tabs.onPageBuilt = { [weak services, weak tabs] key in
             services?.cache.hibernation?.agentPages?.pages.pageBuilt(key)

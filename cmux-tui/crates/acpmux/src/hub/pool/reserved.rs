@@ -235,11 +235,15 @@ impl Hub {
             self.pool_spec_in(None, None, folder.clone(), None, &PrewarmShape::default()).await?;
         let key = spec.key.clone();
         self.pool_want(Role::Reserved, spec).await;
-        let personal = if crate::config::spare_personal_enabled() {
-            self.spare_home_shapes(&home, &folder, &key, shapes).await
-        } else {
-            Vec::new()
-        };
+        // A small machine (a fresh lease runs at its spare size until it is resized) warms the
+        // reserved entry alone: personal spares beside it pegged its cores while the person's
+        // first chat started (three harnesses at once on two cores, load 7).
+        let personal =
+            if crate::config::spare_personal_enabled() && !too_small_for_personal_spares() {
+                self.spare_home_shapes(&home, &folder, &key, shapes).await
+            } else {
+                Vec::new()
+            };
         let mut state = self.reserved_state(&key);
         let mut states: Vec<_> = personal.iter().map(|k| self.reserved_state(k)).collect();
         if wait {
@@ -300,6 +304,14 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "reserved_tests.rs"]
 mod tests;
+
+/// The fewest cores a machine warms personal spares on beside its reserved entry.
+const PERSONAL_SPARE_MIN_CORES: usize = 4;
+
+/// Whether this machine has fewer than [`PERSONAL_SPARE_MIN_CORES`] online now.
+fn too_small_for_personal_spares() -> bool {
+    std::thread::available_parallelism().is_ok_and(|n| n.get() < PERSONAL_SPARE_MIN_CORES)
+}

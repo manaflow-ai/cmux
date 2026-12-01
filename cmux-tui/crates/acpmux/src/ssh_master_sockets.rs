@@ -40,7 +40,7 @@ pub(crate) fn sweep(dir: &Path) -> Swept {
         match std::os::unix::net::UnixStream::connect(&path) {
             Ok(_) => swept.live += 1,
             Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                if std::fs::remove_file(&path).is_ok() {
+                if crate::home_fs::remove_file(&path).is_ok() {
                     swept.removed += 1;
                 }
             }
@@ -62,6 +62,6 @@ pub(crate) fn sweep(_dir: &Path) -> Swept {
     Swept::default()
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "ssh_master_sockets_tests.rs"]
 mod tests;

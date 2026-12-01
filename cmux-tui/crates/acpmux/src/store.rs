@@ -31,6 +31,7 @@ pub use superseded::{Superseded, starts_prompt};
 mod kind_heads;
 mod kind_index;
 mod sealed_segments;
+mod segment_kinds;
 mod segment_starts;
 #[cfg(test)]
 pub(crate) use kind_heads::KEYED_KINDS;
@@ -543,6 +544,21 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
     }
+    /// The heads a fold of an adoption whose host has not started yet steps
+    /// (`hub/hosts/journal.rs`): before `raw_from`, the records of
+    /// [`kind_index::ADOPTION_KINDS`] and the tool calls that name a subagent, with no place,
+    /// which a file store reads from its segments' kind copies; from `raw_from` on (and in the
+    /// open segment), every head with its place, as `scan_heads_from`. A store with no copies
+    /// shows every head, which such a fold passes as it is.
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        let _ = raw_from;
+        self.scan_heads_from(id, 0, None, visit)
+    }
     /// The adoption checkpoint of `id` (`hub/hosts/checkpoint.rs`), as saved. None in a store
     /// that keeps none.
     fn adoption_checkpoint(&self, _id: &str) -> Option<Vec<u8>> {
@@ -827,7 +843,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub use log_line::RecordHead;
+pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
 /// (`Store::scan_heads_from`).
@@ -842,7 +858,7 @@ pub(crate) use log_line::PARSED_LINES;
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
-    parse_record, record_dir, record_kind, record_seq, start_of_seq,
+    parse_record, record_dir, record_kind, record_reads, record_seq, start_of_seq,
 };
 
 pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {
@@ -950,6 +966,8 @@ pub struct LocalStore {
     kind_index_checks: kind_index::Checked,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
+    /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
+    segment_kinds: segment_kinds::SegmentKinds,
     segment_table: segment_table::SegmentTable,
     #[cfg(test)]
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -993,6 +1011,7 @@ impl LocalStore {
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
             segment_starts: Default::default(),
+            segment_kinds: Default::default(),
             segment_table: Default::default(),
             #[cfg(test)]
             meta_saves: Default::default(),
@@ -1545,9 +1564,12 @@ impl Store for LocalStore {
         self.scan_lines(id, after, true, None, visit)
     }
 
-    /// Reads from `hint` when the line there holds `from` (an adoption's checkpoint: no byte
-    /// before it), else from the start of the segment that holds `from`, passing the lines
-    /// before `from` on their `seq` alone.
+    /// Reads from `hint` when the line there holds `from`, or holds `from - 1` and is passed (an
+    /// adoption's checkpoint: no byte before it), else from the start of the segment that holds
+    /// `from`, passing the lines before `from` on their `seq` alone. A checkpoint kept at the
+    /// log's end names its own last line: the line after it was not written yet, and without a
+    /// place each later adoption read that whole segment again (12 MB of a 103 MB god chat at
+    /// every restart, `stress::god_chat`).
     fn scan_heads_from(
         &self,
         id: &str,
@@ -1565,8 +1587,16 @@ impl Store for LocalStore {
                 BufReader::with_capacity(64 * 1024, crate::config::private_state_file(path).ok()?);
             reader.seek(SeekFrom::Start(h.offset)).ok()?;
             line.clear();
-            reader.read_until(b'\n', &mut line).ok()?;
-            (record_seq(&line) == Some(from)).then_some((index, h.offset, reader))
+            let n = reader.read_until(b'\n', &mut line).ok()?;
+            let seq = record_seq(&line)?;
+            if seq == from {
+                return Some((index, h.offset, reader));
+            }
+            // The checkpoint's own last line, whole: the scan starts at the line after it.
+            (from > 0 && seq == from - 1 && line.ends_with(b"\n")).then(|| {
+                line.clear();
+                (index, h.offset + n as u64, reader)
+            })
         });
         let (start, mut first) = match hinted {
             Some((index, offset, reader)) => (index, Some((offset, reader))),
@@ -1612,6 +1642,15 @@ impl Store for LocalStore {
             }
         }
         Ok(())
+    }
+
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        self.scan_adoption_heads_in(id, raw_from, visit)
     }
 
     /// None once the log was compacted since it was saved: a compaction cuts records' strings
@@ -2097,6 +2136,7 @@ impl Store for LocalStore {
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
         self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
         self.segment_table.forget(id);
         let dir = self.dir(id);
         // macOS returns ENOTEMPTY when a file lands mid-removal; retry briefly.

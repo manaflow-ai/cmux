@@ -105,6 +105,7 @@ mod felt;
 mod fill;
 mod fix_from_link;
 mod follow;
+mod fork_merge;
 mod fork_through;
 mod forum;
 mod github_lane;
@@ -183,6 +184,8 @@ mod outbound;
 #[cfg(test)]
 mod outbound_queue_tests;
 pub(crate) mod outbox;
+/// A delivery the hub does not list, handed to the send relay that does (`outbox_broker.rs`).
+mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
@@ -222,6 +225,7 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
+pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;

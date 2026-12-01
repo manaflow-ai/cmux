@@ -266,7 +266,7 @@ impl Hub {
             plan.args.extend(super::additional_dirs::claude_args(&meta));
             // Its stop condition, at every start (a resume or respawn too: `stop_condition.rs`).
             if !super::spawn::launch_requires_claude_machine_login(&meta) {
-                plan.args.extend(super::stop_condition::claude_args(&meta));
+                super::stop_condition::add_claude_args(&mut plan.args, &meta);
             }
             // A restricted chat's folder settings and MCP servers stay off (`restricted.rs`).
             plan.args.extend(super::restricted::claude_args(&meta));
@@ -428,7 +428,9 @@ impl Hub {
                     .and_then(crate::agent_credentials::AgentCredential::key_provider)
                     .is_some_and(|provider| crate::recovery::start_connection_key(&mut e, provider))
                 {
-                    crate::recovery::start_sign_in(&mut e, &meta.harness);
+                    if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                        self.record_probe_error(&meta.harness, e.message.clone()).await;
+                    }
                 }
                 return Err(e);
             }
@@ -441,7 +443,9 @@ impl Hub {
         }) && let Err(e) = child.request(method::AUTHENTICATE, params).await
         {
             let mut e = Self::explain_start_failure(session, e).await;
-            crate::recovery::start_sign_in(&mut e, &meta.harness);
+            if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                self.record_probe_error(&meta.harness, e.message.clone()).await;
+            }
             return Err(e);
         }
         let supports_load = init
@@ -551,6 +555,7 @@ impl Hub {
             self.note_start_level(session, &child, true);
             self.save_meta(session);
             let meta_now = session.meta();
+            self.clear_probe_error(&meta_now.harness).await;
             self.remember_models(&meta_now.harness, &meta_now);
             return Ok(child);
         }
@@ -684,7 +689,9 @@ impl Hub {
                             crate::recovery::start_connection_key(&mut e, provider)
                         })
                     {
-                        crate::recovery::start_sign_in(&mut e, &meta.harness);
+                        if crate::recovery::start_sign_in(&mut e, &meta.harness) {
+                            self.record_probe_error(&meta.harness, e.message.clone()).await;
+                        }
                     }
                     return Err(e);
                 }
@@ -738,6 +745,7 @@ impl Hub {
         self.note_start_level(session, &child, true);
         self.save_meta(session);
         let meta_now = session.meta();
+        self.clear_probe_error(&meta_now.harness).await;
         self.remember_models(&meta_now.harness, &meta_now);
         Ok(child)
     }
@@ -772,8 +780,15 @@ impl Hub {
             .and_then(Value::as_str)
             .filter(|mode| !super::start_mode::is_full_access(mode) || off.allows_full_access())
         {
+            let wire = {
+                let meta = session.meta();
+                let family = crate::web_modes::family_of(&meta);
+                super::start_mode::standin_wire_mode(&family, &meta, mode)
+                    .unwrap_or(mode)
+                    .to_owned()
+            };
             if let Err(e) = child
-                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": mode}))
+                .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
                 .await
             {
                 tracing::warn!(session = %session.id, "replay mode {mode}: {}", e.message);

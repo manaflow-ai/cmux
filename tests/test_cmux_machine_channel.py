@@ -1468,6 +1468,50 @@ class CloudMachineRolloutStep(unittest.TestCase):
         # Any ring failing starts both at their first share.
         self.assertEqual(first("internal", self.rings(customer=(1, 1))), 1)
 
+    def test_with_the_internal_ring_ours_start_first_and_customers_wait_for_each_build(self):
+        """Internal-first on every build: a one-ring file (the ring was off) seeds the internal share at its first
+        share, never its 100%; customers start each new build at 0, whatever share the previous build reached."""
+        new = "e" * 40
+        def first(ring, first, inventory, internal_ring=False, commit=new):
+            argv = ["cmux-machine-channel.py", "first-pct", "--first", str(first), "--commit", commit, "--ring", ring,
+                    "--keys", str(self.repo / KEYS_PATH), "--current", str(self.current())]
+            argv += ["--internal-ring"] if internal_ring else []
+            inv = self.tmp / f"wait-inv-{len(list(self.tmp.iterdir()))}.json"
+            inv.write_text(json.dumps(inventory))
+            argv += ["--inventory", str(inv)]
+            with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(channel.main(argv), 0)
+            return int(out.getvalue()), err.getvalue()
+        # The ring turned on over a one-ring file at every machine.
+        self.assert_ok(self.point(self.build(pct=100)))
+        pct, err = first("internal", 10, self.ok())
+        self.assertEqual(pct, 10)
+        self.assertIn("has no internal ring", err)
+        self.assertEqual(first("customer", 0, self.ok(), internal_ring=True)[0], 0)
+        # Without the internal ring the customer share still inherits, as before.
+        self.assertEqual(first("customer", 0, self.ok())[0], 100)
+        # A build fully rolled out in both rings: ours inherit 100, customers still start the next build at 0.
+        self.assert_ok(self.point(self.ring_build(100, 100, commit="d" * 40, committed_at=COMMITTED_AT + 60,
+                                                  key="2" * 64), run_id="60"))
+        inventory = self.rings(customer=(3, 0)) | {"commit": "d" * 40}
+        self.assertEqual(first("internal", 10, inventory)[0], 100)
+        pct, err = first("customer", 0, inventory, internal_ring=True)
+        self.assertEqual(pct, 0)
+        self.assertIn("customers wait", err)
+        # The same commit (point-linux adding aarch64) keeps its own share in either ring.
+        self.assertEqual(first("customer", 0, inventory, internal_ring=True, commit="d" * 40)[0], 100)
+
+    def test_turning_the_ring_off_lets_the_next_build_reach_every_machine(self):
+        """Rollback: with the variables unset the next build signs no rollout field; it replaces a ringed file at
+        0% customer, and every machine, ours and customers', reads 100%."""
+        self.assert_ok(self.point(self.ring_build(0, 10)))
+        self.assert_ok(self.point(self.build(commit="d" * 40, committed_at=COMMITTED_AT + 60, key="2" * 64,
+                                             pct=None), run_id="70"))
+        value = self.verified(self.CHANNEL, "cloud-machine", "cmux-cloud-machine-update")
+        self.assertEqual(value["commit"], "d" * 40)
+        self.assertNotIn("rollout", value)
+        self.assertEqual((pointer.rollout_pct(value), pointer.internal_pct(value)), (100, 100))
+
     def test_the_stepper_and_first_share_stay_off_unless_the_variable_is_set(self):
         """Never flipped on here: the scheduled job and both first-share points run only with
         vars.CLOUD_MACHINE_FIRST_PCT set, and the inventory stub writes no file without its URL."""
@@ -1478,6 +1522,10 @@ class CloudMachineRolloutStep(unittest.TestCase):
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" ]] || rollout=('), 2)
         # The internal ring is off unless both variables are set.
         self.assertEqual(machine.count('[[ -z "$CLOUD_MACHINE_FIRST_PCT" || -z "$CLOUD_MACHINE_INTERNAL_FIRST_PCT" ]]'), 2)
+        # The artifacts fallback point signs the same shares: no Cloud machine publisher skips the ring.
+        artifacts = (workflows / "cmux-tui-artifacts.yml").read_text()
+        self.assertEqual(artifacts.count('rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")'), 1)
+        self.assertEqual(artifacts.count('scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")'), 1)
         out = self.tmp / "inv.json"
         env = {k: v for k, v in os.environ.items() if k != "CLOUD_MACHINE_INVENTORY_URL"}
         r = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-machine-channel-inventory.sh"), self.BUILD,
@@ -1793,6 +1841,57 @@ class CloudMachinePoint(unittest.TestCase):
             result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2")
             self.assertIn("moves unjudged", result.stdout)
         self.assertEqual(self.published(), (self.D, OTHER))
+
+    def skew_step(self, commit, code, lines):
+        # The workflow's skew step (cmux-machine-channel-skew.sh) against a fake check; its verdict file and summary.
+        shutil.copy(ROOT / "scripts/ci/cmux-machine-channel-skew.sh", self.repo / "scripts/ci/")
+        self.fake_skew(code, "\n".join(lines))
+        verdict, summary = self.tmp / "skew.txt", self.tmp / "summary.md"
+        result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-skew.sh", commit, str(verdict)],
+                                cwd=self.repo, text=True, capture_output=True,
+                                env={**os.environ, "GITHUB_STEP_SUMMARY": str(summary)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return verdict, summary.read_text()
+
+    def test_the_skew_step_names_the_shipped_build_and_method_and_the_point_holds_on_its_verdict(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        verdict, summary = self.skew_step(self.D, 1, [
+            "::error::protocol skew: nightly 249ce9c515d: the page there sends session/load, which this relay no "
+            "longer allows",
+            "::error::protocol skew: cmux-tui/src/x.rs:9: a new decoder refuses unknown fields (deny_unknown_fields)",
+            "::error::protocol skew: stable build 812: its commit could not be resolved (no sourceCommit, no notes "
+            "head), so it was not judged",
+            "protocol skew: 3 refusal(s) against base, nightly 249ce9c515d, stable 0123456789a"])
+        self.assertIn("**Held.**", summary)
+        self.assertIn("| nightly 249ce9c515d | the page there sends session/load, which this relay no longer allows |",
+                      summary)
+        self.assertIn("| every shipped build | cmux-tui/src/x.rs:9: a new decoder", summary)
+        self.assertIn("| stable build 812 | its commit could not be resolved", summary)
+        self.assertIn("Judged: base, nightly 249ce9c515d, stable 0123456789a.", summary)
+        # The point reads the step's verdict, not a second run: the check now passes, and the channel still holds.
+        self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2", ok=False,
+                            env_extra={"CLOUD_CHANNEL_SKEW_RESULT": str(verdict)})
+        self.assertIn("the verdict of the skew step", result.stdout)
+        self.assertIn("would refuse a Mac app still shipped", result.stdout)
+        self.assertEqual((self.moves(), self.published()), (1, (self.B, THIN)))
+
+    def test_a_skew_verdict_for_another_commit_is_ignored(self):
+        self.point(self.payload(self.B, COMMITTED_AT, THIN))
+        verdict, summary = self.skew_step(self.C, 1, ["::error::protocol skew: base: x",
+                                                      "protocol skew: 1 refusal(s) against base"])
+        self.assertIn("| the running channel's commit | x |", summary)
+        self.fake_skew(0, "protocol skew: 0 refusal(s) against base")
+        result = self.point(self.payload(self.D, COMMITTED_AT + 60, OTHER), run_id="2",
+                            env_extra={"CLOUD_CHANNEL_SKEW_RESULT": str(verdict)})
+        self.assertNotIn("the verdict of the skew step", result.stdout)
+        self.assertEqual(self.published(), (self.D, OTHER))
+
+    def test_a_skew_step_that_could_not_judge_says_so(self):
+        _, summary = self.skew_step(self.D, 2, ["protocol skew: the channel's commit could not be read (x)"])
+        self.assertIn("**Not judged** (exit 2)", summary)
+        _, summary = self.skew_step(self.D, 0, ["protocol skew: 0 refusal(s) against base, nightly 249ce9c515d"])
+        self.assertIn("**Pass.**", summary)
 
     def moves(self):
         log = self.tmp / "uploads.log"

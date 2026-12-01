@@ -571,6 +571,15 @@ pub const DESKTOP_LEASE_SERVER: &str = "cmux-desktop";
 const DESKTOP_LEASE_OWNER_ENV: &str = "DESKTOP_LEASE_OWNER";
 const DESKTOP_LEASE_SOCKET_ENV: &str = "DESKTOP_LEASE_SOCKET";
 
+/// The `cmux` CLI next to this executable (the app's bundle), as sessions get it: None when
+/// there is none there.
+pub fn cmux_cli() -> Option<PathBuf> {
+    let dir = std::env::var_os(BIN_DIR_ENV).filter(|v| !v.is_empty()).map(PathBuf::from).or_else(
+        || std::env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)),
+    )?;
+    Some(dir.join("cmux")).filter(|path| is_executable(path))
+}
+
 impl Inputs {
     pub fn current() -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
@@ -691,7 +700,7 @@ pub fn settings_turn_off(env: &BTreeMap<String, String>, cwd: &Path) -> bool {
     files.iter().any(|file| {
         let Ok(bytes) = std::fs::read(file) else { return false };
         let Ok(json) = serde_json::from_slice::<Value>(&bytes) else { return false };
-        match &json["env"][TOOL_SEARCH_ENV] {
+        match json.get("env").and_then(|env| env.get(TOOL_SEARCH_ENV)).unwrap_or(&Value::Null) {
             Value::Null => false,
             Value::String(v) => !matches!(v.trim(), "true" | "1"),
             Value::Bool(on) => !on,
@@ -1225,7 +1234,7 @@ fn project_servers_at_head(env: &BTreeMap<String, String>, cwd: &Path) -> Map<St
     if !project_mcp::filling(&cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf())) {
         return Map::new();
     }
-    let Some(cmux) = project_mcp::cmux_program() else {
+    let Some(cmux) = project_mcp::cmux_program().filter(crate::peer_verbs::serves_mcp_lazy) else {
         tracing::warn!("agent tools: no cmux-tui beside acpmux; project MCP servers start at once");
         return Map::new();
     };
@@ -1497,6 +1506,21 @@ impl AgentTools {
         if let Some(keep) = keep {
             let keep: Vec<&str> = keep.split(',').map(str::trim).collect();
             self.servers.retain(|s| keep.contains(&s.name.as_str()));
+        }
+        // The chat's chosen hosted MCP servers (`hosted_mcp_select.rs`, the composer's Cloud
+        // options): none chosen takes `cmux-hosted` out; else its server filters by the list.
+        let hosted_env = crate::hosted_mcp_select::SESSION_SERVERS_ENV;
+        if let Some(chosen) = session_env.get(hosted_env) {
+            let selection = crate::hosted_mcp_select::Selection::parse(Some(chosen.as_str()));
+            if selection.is_some_and(|s| !s.keeps_any()) {
+                self.servers.retain(|s| s.name != crate::hosted_mcp::SERVER_NAME);
+            }
+            for server in
+                self.servers.iter_mut().filter(|s| s.name == crate::hosted_mcp::SERVER_NAME)
+            {
+                server.env.retain(|(k, _)| k != hosted_env);
+                server.env.push((hosted_env.to_owned(), chosen.clone()));
+            }
         }
         let tools = session_env.get(MCP_TOOLS_ENV);
         let engine = session_env.get(CHIEF_ENGINE_ENV);

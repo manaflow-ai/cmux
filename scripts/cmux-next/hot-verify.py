@@ -4,7 +4,7 @@
     hot-verify.py plan --source dir:PATH|pr:N|sha:SHA [--repo CMUX_CLONE] [--app APP | --base COMMIT] [--json]
     hot-verify.py look --source dir:PATH|pr:N|sha:SHA --app APP --out DIR [--repo CMUX_CLONE] [--side NAME]
                        [--kit DIR] [--state STEPS.json] [--no-video] [--watch] [--pr N --record [--no-post]]
-                       [--head-app APP]
+                       [--head-app APP] [--readback]
     hot-verify.py run --source dir:PATH|pr:N|sha:SHA --app APP --side NAME [--repo CMUX_CLONE] [--label TEXT]
     hot-verify.py extract --side NAME [--out FILE.patch]
     hot-verify.py stop --side NAME [--remove]
@@ -113,6 +113,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
 import look_page_log  # noqa: E402
+import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
 NO_APP = "/nonexistent/hot-verify-no-app"
@@ -925,6 +926,18 @@ class Side:
 
     def dir(self) -> Path:
         return self.app().parent
+
+    def running_pid(self) -> int | None:
+        """The copy's pid while the process side-instance.sh launch recorded still runs from the copy (its
+        `running`: the pid file, then that pid's executable under the copy); else None."""
+        try:
+            app = self.app()
+            pid = int((app.parent / "pid").read_text().strip())
+        except (OSError, ValueError, LookError):
+            return None
+        done = subprocess.run(["ps", "-o", "comm=", "-p", str(pid)], capture_output=True, text=True)
+        exe = done.stdout.strip()
+        return pid if exe.startswith(f"{app}/Contents/MacOS/") else None
 
     def env(self) -> dict:
         """The copy's web overlay environment (side-instance.sh env)."""
@@ -2210,13 +2223,41 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
 # ---------------------------------------------------------------- look
 
 
-def set_theme(sock: str, mode: str) -> None:
+DAEMON_LOG_FILES = 3
+
+
+def daemon_logs(side) -> list[str]:
+    """The copy's own daemon logs: the newest DAEMON_LOG_FILES `*daemon*.log` files under its folder (its homes'
+    daemon.log, which the app and its daemons write), outside the app bundle; none when the folder is unknown."""
+    try:
+        root = Path(side.dir())
+    except Exception:  # noqa: BLE001 - a diagnostic: a side that cannot say its folder adds no logs
+        return []
+    found = []
+    with contextlib.suppress(OSError):
+        for path in root.rglob("*daemon*.log"):
+            if any(part.endswith(".app") for part in path.relative_to(root).parts):
+                continue
+            with contextlib.suppress(OSError):
+                found.append((path.stat().st_mtime, str(path)))
+    return [path for _, path in sorted(found, reverse=True)[:DAEMON_LOG_FILES]]
+
+
+def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
     rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
-    answer = rpc(sock, "settings.set", {"path": "appearance.theme", "value": THEMES[mode]}, timeout=30)
+    # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
+    answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
+                                           "appearance.theme", THEMES[mode])
     if "error" in answer:
-        raise LookError(f"settings.set appearance.theme: {answer['error']}")
+        said = control_settings.failure("settings.set appearance.theme", answer)
+        # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
+        # above is "method_not_found" and the look named no cause (cmux#68907's look, 2026-12-01, twice on two
+        # Macs). The copy's own output and its daemon logs carry it.
+        if side is not None and pid is not None:
+            said += "; " + launch_failure(pid, side.logs() + daemon_logs(side))
+        raise LookError(said)
 
 
 def png_pixels(path: Path) -> str:
@@ -2311,9 +2352,11 @@ def command_look(args) -> int:
         if planned["needs_build"] and not built:
             receipt["errors"].append("the change needs a build: " + "; ".join(planned["build"]))
             return finish(out, receipt, phases, began, EXIT_NEEDS_BUILD)
-        if not planned["layers"] and not built:
+        if not planned["layers"] and not built and not getattr(args, "readback", False):
             receipt["plan"]["notes"].append("nothing in the app changes: nothing to look at")
             return finish(out, receipt, phases, began, EXIT_LOOKED)
+        if getattr(args, "readback", False) and (planned["layers"] or built):
+            raise Usage("--readback looks at --app as it ships: give the app's own commit as the source")
         unsupported = [layer for layer in planned["layers"] if layer not in ("web", "rust")]
         if unsupported:
             raise LookError(f"this engine applies no {', '.join(unsupported)} layer yet")
@@ -2374,6 +2417,10 @@ def command_look_recorded(args) -> int:
 def finish(out: Path, receipt: dict, phases, began: float, code: int) -> int:
     receipt["phases"] = {**phases.rounded(), "total": round(time.monotonic() - began, 3)}
     write_receipt(out, receipt)
+    # Why it failed, in the log too: a fleet step keeps no receipt.json when it fails (no artifact), so a look that
+    # printed only its phases said nothing of the error it held (cmux#64610's look, 2026-11-29: "0 screens").
+    for error in receipt.get("errors") or []:
+        log(f"look error: {str(error)[:600]}")
     log("look " + ", ".join(f"{k} {v:.1f}" for k, v in receipt["phases"].items()) + f" (exit {code})")
     return code
 
@@ -2463,7 +2510,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             pid, sock, repaint = copy_of(the_app)
         with phases("before"):
             for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode)
+                set_theme(sock, mode, side, pid)
                 # The first theme may be the one the copy has: only a later switch must show a change.
                 repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
                 shoot(pid, out / "before" / f"{mode}.png")
@@ -2508,7 +2555,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         receipt["applied"] = applied
         with phases("after"):
             for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode)
+                set_theme(sock, mode, side, pid)
                 # A new copy's first theme may be the one it launched in, as before's was.
                 repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
                 shoot(pid, out / "after" / f"{mode}.png")
@@ -3150,7 +3197,15 @@ def command_run(args) -> int:
             if side.exists():
                 remake = "an app was built" if built_app is not None else \
                     reusable_copy(side.state(), the_app, label, layers)
-                side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
+                # A reused copy that still runs and takes only web: no stop and no relaunch. The overlay install
+                # below rewrites web-dev.json, which the running copy watches and reloads every page on
+                # (web-overlay.sh), so its session, windows and daemon stay up. A stop and warm relaunch cost a
+                # re-try 2.2 s of side phase and 3.5 s more before the copy answered signed in (goal
+                # team-dev-build-is-swap, row 2026-11-30T18:12Z: 7120 ms against its 5000 ms bound).
+                if remake is None and layers == ["web"] and side.running_pid() is not None:
+                    result["copy_kept_running"] = True
+                else:
+                    side.stop(keep_dev_server_of=src_tree if remake is None and "web" in layers else None)
             if remake is None:
                 golden_held.close()
                 result["copy_reused"] = True
@@ -3261,6 +3316,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo-slug", default="manaflow-ai/cmux", help="the GitHub repository --record posts on")
     p.add_argument("--no-post", action="store_true",
                    help="with --record: write proof-record.md and post nothing (a fleet step: its caller posts it)")
+    p.add_argument("--readback", action="store_true",
+                   help="no change goes in: shoot --app as it ships and run --state's steps on it (scripts/measure/"
+                   "nightly-look.sh: a merged change read back in the NIGHTLY that carries it)")
     p.add_argument("--head-app", help="the head's Swift swapped into a copy of --app (scripts/measure/"
                    "ui-proof-look.sh): the look's after copy for a plan whose build only a swap needs, instead of "
                    "a fleet app build")

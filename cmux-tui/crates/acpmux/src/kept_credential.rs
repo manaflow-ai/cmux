@@ -1,23 +1,27 @@
-//! A hibernated chat's delivered launch credential, kept across a daemon that ends without a
-//! handoff (a crash, a SIGKILL, a rollback's restart): `agent_credentials.rs` "Left open".
+//! A chat's delivered launch credential, kept across a daemon that ends before an agent carries
+//! it (a crash, a SIGKILL, a rollback's restart, a take-over before the chat's first start,
+//! cmux#57418): `agent_credentials.rs` "Left open".
 //!
 //! The credential lives in memory only (`agent_credentials.rs`): a live agent carries it in its
-//! env, which an adopting daemon reads back. A hibernated chat has no agent, so before this the
+//! env, which an adopting daemon reads back. A hibernated or not yet started chat has no agent, so before this the
 //! credential sat in the ending daemon's memory alone and the chat's next start ran on no login
 //! (Claude's "Not logged in"; the carrier chaos probe's agent daemon restart, cmuxterm-hq
 //! `goals/cloud-resume-no-lost-output.md`). While it sleeps, it is also kept in the kernel's
 //! per-user keyring (Linux `add_key(2)`): kernel memory, never a file, gone at reboot like the
 //! daemon's own. Only this user's processes can read it, the same ones that can read a live
-//! agent's `/proc/PID/environ`, the existing recovery source. It is kept from the hibernation
-//! ([`keep`]) until the chat is no longer hibernated or its credential is withdrawn ([`forget`]),
-//! with a kernel timeout ([`TIMEOUT_S`]) for a chat closed while asleep. A daemon that loads a
-//! hibernated chat reads it back ([`read`]) through the same checks as an agent's env
+//! agent's `/proc/PID/environ`, the existing recovery source. It is kept whenever the chat comes
+//! to hold one (its `session/new`, a refresh, a fork, a move, an adoption; again at each
+//! hibernation, [`keep`]) until the chat closes, switches to the machine's login or its
+//! credential is withdrawn ([`forget`]), with a kernel timeout ([`TIMEOUT_S`]) for one never
+//! forgotten. A daemon that loads a chat the owner sent one (`owner_credential`) reads it back
+//! ([`read`]) through the same checks as an agent's env
 //! (`agent_credentials::recovered_from_launch`). Elsewhere (not Linux, or a sandbox without
 //! keyrings) nothing is kept and a crash still loses it, as before. Names only are ever logged.
 
 use crate::agent_credentials::AgentCredential;
 
 /// A kept credential the kernel drops by itself: a chat closed or deleted while asleep.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const TIMEOUT_S: u32 = 7 * 24 * 3600;
 
 fn description(session: &str) -> String {
@@ -60,7 +64,7 @@ pub(crate) fn keep(session: &str, credential: &AgentCredential) -> bool {
             "a hibernated chat's launch credential is kept in the user keyring"
         ),
         Err(e) => {
-            tracing::info!(session, ?names, error = %e, "the user keyring took no launch credential: a daemon crash while it sleeps loses it")
+            tracing::info!(session, ?names, error = %e, "the user keyring took no launch credential: a daemon that ends before an agent carries it loses it")
         }
     }
     kept.is_ok()
@@ -84,7 +88,9 @@ mod sys {
     use std::ffi::CString;
     use std::io;
 
+    const KEY_SPEC_SESSION_KEYRING: libc::c_long = -3;
     const KEY_SPEC_USER_KEYRING: libc::c_long = -4;
+    const KEYCTL_LINK: libc::c_long = 8;
     const KEYCTL_SETPERM: libc::c_long = 5;
     const KEYCTL_UNLINK: libc::c_long = 9;
     const KEYCTL_SEARCH: libc::c_long = 10;
@@ -102,6 +108,33 @@ mod sys {
         if n < 0 { Err(io::Error::last_os_error()) } else { Ok(n) }
     }
 
+    /// Links the user keyring into this process's session keyring, once, so this daemon
+    /// possesses the keys it adds there. A daemon a service manager started (a systemd scope or
+    /// unit with a private session keyring) does not otherwise: `add_key` makes the key with the
+    /// default possessor-only permissions, and the `KEYCTL_SETPERM` that would let the user read
+    /// it is refused (EACCES), as is the `KEYCTL_INVALIDATE` after it. That key then stays,
+    /// view-only and with no timeout, and every later `add_key` of the chat (an update of it)
+    /// is refused too: the credential is never kept, and each delivery says so again.
+    /// Possessing it, this daemon also repairs such a key at its next keep.
+    fn possess() {
+        static LINKED: std::sync::Once = std::sync::Once::new();
+        LINKED.call_once(|| {
+            // SAFETY: `keyctl(KEYCTL_LINK, key, ring)` with two special keyring ids.
+            let linked = unsafe {
+                libc::syscall(
+                    libc::SYS_keyctl,
+                    KEYCTL_LINK,
+                    KEY_SPEC_USER_KEYRING,
+                    KEY_SPEC_SESSION_KEYRING,
+                )
+            };
+            if linked < 0 {
+                let e = io::Error::last_os_error();
+                tracing::info!(error = %e, "the user keyring could not be linked into the session keyring: kept credentials may be refused");
+            }
+        });
+    }
+
     fn search(desc: &CString) -> io::Result<libc::c_long> {
         // SAFETY: `keyctl(KEYCTL_SEARCH, ring, type, desc, dest)` with NUL-terminated strings.
         ok(unsafe {
@@ -117,6 +150,7 @@ mod sys {
     }
 
     pub(super) fn add(desc: &str, payload: &[u8]) -> io::Result<()> {
+        possess();
         let desc = CString::new(desc).map_err(io::Error::other)?;
         // SAFETY: `add_key(type, desc, payload, len, ring)`; the payload outlives the call.
         let key = ok(unsafe {
@@ -151,6 +185,7 @@ mod sys {
     }
 
     pub(super) fn read(desc: &str) -> io::Result<Option<Vec<u8>>> {
+        possess();
         let desc = CString::new(desc).map_err(io::Error::other)?;
         let key = match search(&desc) {
             Ok(key) => key,
@@ -184,6 +219,7 @@ mod sys {
     }
 
     pub(super) fn forget(desc: &str) {
+        possess();
         let Ok(desc) = CString::new(desc) else { return };
         while let Ok(key) = search(&desc) {
             // SAFETY: `keyctl(KEYCTL_INVALIDATE, key)`, else unlinked from the user keyring.
@@ -213,6 +249,6 @@ mod sys {
     pub(super) fn forget(_desc: &str) {}
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "kept_credential_tests.rs"]
 mod tests;
