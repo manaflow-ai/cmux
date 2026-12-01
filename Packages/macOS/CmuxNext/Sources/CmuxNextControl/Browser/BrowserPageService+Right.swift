@@ -103,7 +103,8 @@ extension BrowserPageService {
                                                                 "The shown tab is the person's: read it, or open your own with `cmux browser right navigate <url>`"),
                                    data: ["tab": .string(shown.id), "url": .string(shown.url ?? "about:blank")])
             }
-            let opened = try await Self.openRightTab(Self.openPlace(column: column, topology: topology), url: url, call: call, router: router)
+            let own = await leases.ownTab(of: agent, among: candidates.map(\.id))
+            let opened = try await Self.openRightTab(Self.openPlace(column: column, topology: topology, own: own), url: url, call: call, router: router)
             if let holder = await leases.acquire(opened, for: agent, opened: true) { throw held(holder, opened) }
             return answer(opened, created: true, navigated: url != nil)
         }.claimingProgress().withLimit { _, _ in Self.rightOpenLimit }
@@ -121,8 +122,13 @@ extension BrowserPageService {
 
     /// The column right of the Home chat when there is one; else beside the person's current tab, in
     /// any workspace, when it is not the Home chat itself; else a new column right of the Home chat.
-    static func openPlace(column: BrowserRightColumn, topology: ControlTopology) -> OpenPlace {
+    /// `own`: the agent's own tab (opened or held); in the column, the new tab opens right after it, not at the
+    /// strip's end (Leo 2026-11-30: "immediately to the right of your own tab").
+    static func openPlace(column: BrowserRightColumn, topology: ControlTopology, own: String? = nil) -> OpenPlace {
         let focus = topology.focus
+        if let pane = column.pane, let own, pane.tabs.contains(where: { $0.id == own }) {
+            return .beside(anchor: own, pane: pane.id, background: focus.paneID == pane.id)
+        }
         if let pane = column.pane, let anchor = pane.selectedTabID ?? pane.tabs.first?.id {
             return .beside(anchor: anchor, pane: pane.id, background: focus.paneID == pane.id)
         }
