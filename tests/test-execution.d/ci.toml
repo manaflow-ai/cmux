@@ -6,6 +6,10 @@ path = "tests/test_ci_acpmux_job_home.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_acpmux_test_shards.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_acpmux_tests_full_ci_own_paths.py"
 lane = "linux-guard"
 
@@ -19,6 +23,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_advisory_idle_step.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_advisory_off_head.py"
 lane = "linux-guard"
 
 [[test]]
@@ -68,6 +76,10 @@ path = "tests/test_ci_apt_skips_baked_packages.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_base_linux_failed_twice.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_base_red_skip.py"
 lane = "linux-guard"
 
@@ -104,11 +116,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_ci_canonical_build_root.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_acpmux_test_shards.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_acpmux_test_shards.py"
 
 [[test]]
 path = "tests/test_ci_cargo_affected.py"
@@ -224,6 +231,10 @@ path = "tests/test_ci_compile_preflight.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_compile_rust_inputs_key.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_compile_test_plan.py"
 lane = "linux-guard"
 
@@ -314,6 +325,10 @@ path = "tests/test_ci_fast_checks_warm_checkout.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_fast_gate_static_checks.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_fast_tier_current_base.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_fast_tier_current_base.py"
@@ -337,10 +352,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_fixit_lint.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_ci_fast_gate_static_checks.py"
 lane = "linux-guard"
 
 [[test]]
@@ -570,7 +581,15 @@ path = "tests/test_ci_ios_sim_public_user_agent.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_sim_udid.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_auto_at_land.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_ios_verify_auto_mint_proxy.py"
 lane = "linux-guard"
 
 [[test]]
@@ -582,6 +601,10 @@ path = "tests/test_ci_ios_verify_detach.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_ios_verify_fetch_bound.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_verify_queue_park.py"
 lane = "linux-guard"
 
@@ -589,6 +612,10 @@ lane = "linux-guard"
 path = "tests/test_ci_ios_verify_slim_refused.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23, AGENTS.md:214). Run python3 tests/test_ci_ios_verify_slim_refused.py after changing run_step or the slim words in scripts/ci/ios_verify.py (seconds, no build)."
+
+[[test]]
+path = "tests/test_ci_ios_verify_stale_tooling.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_ios_verify_work_dropped.py"
@@ -984,6 +1011,10 @@ path = "tests/test_ci_pr_pipeline_linux_batch.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_pr_plan_shadow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_pr_ran_line.py"
 lane = "linux-guard"
 
@@ -1296,6 +1327,10 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_same_head_compile_wait.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_same_head_job.py"
 lane = "linux-guard"
 
@@ -1404,8 +1439,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_staging_journey_builds_bounded.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_staging_journey_builds_bounded.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_standalone_files.py"
@@ -1527,11 +1561,23 @@ path = "tests/test_ci_tui_clippy_red_skips_ratchet.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_clippy_seed_marker_rerun.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_clippy_skipped_stops_job.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_darwin_on_linux_fat_runner.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_tui_fat_legs_never_one_shot.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_ci_tui_focused_dev_profile.py"
 lane = "linux-guard"
 
 [[test]]

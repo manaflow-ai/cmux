@@ -2,7 +2,15 @@
 # Keep entries sorted by path; scripts/ci/test_execution_registry.py says how it is split.
 
 [[test]]
+path = "tests/test_accounts_cmux_signin_probe.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_accounts_nightly_transport.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
 [[test]]
@@ -142,7 +150,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cargo_groups_lead_is_critical_path.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cargo_groups_lead_is_critical_path.py"
 
 [[test]]
 path = "tests/test_cargo_lock_local_versions.py"
@@ -194,6 +203,10 @@ lane = "linux-guard"
 path = "tests/test_cef_cache_key_checkout_independent.py"
 lane = "manual"
 reason = "Shell-script unit test (no app, no network): run it with python3 -I before a change to merge-cef-universal.sh, build-cef-shim.sh or embed-cef.sh; no CI job runs it (kept manual under the 2026-10-23 no-new-CI rule, since lifted)."
+
+[[test]]
+path = "tests/test_checks_pr_gate.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_chromium_live.py"
@@ -429,6 +442,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_github_spend.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_github_token_pace.py"
 lane = "linux-guard"
 
 [[test]]
@@ -753,11 +770,23 @@ path = "tests/test_migrate_journey_verdict.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_mirror_checkout_keeps_credentials.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_mirror_checkout_keeps_history.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_mobile_ffi_pin.py"
 lane = "linux-guard"
 
 [[test]]
 path = "tests/test_mobile_live_tests_guard_ios_only_types.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_move_inline_tests.py"
 lane = "linux-guard"
 
 [[test]]
@@ -896,6 +925,10 @@ path = "tests/test_post_edit_checks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_postmerge_batch_flag.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_prefetch_sparse_checkout.py"
 lane = "manual"
 reason = "No ci-guards step runs it yet. Pins scripts/ci/prefetch-sparse-checkout.sh (path_route's checkout): run python3 tests/test_prefetch_sparse_checkout.py after editing it or scripts/ci/path-route-sparse-checkout.txt."
@@ -933,6 +966,10 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 path = "tests/test_privacy_hosts_from_gate.py"
 lane = "manual"
 reason = "Pins that scripts/privacy_hosts_from_gate.py drops a hand row for a host the generated table lists; in CI the same rule is enforced by test_egress_gate (doc is generated) and test_outbound_hosts (listed twice). Run python3 tests/test_privacy_hosts_from_gate.py after changing the script (under a second)."
+
+[[test]]
+path = "tests/test_proof_model_stub.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_prune_nightly_release_assets.py"
@@ -1099,10 +1136,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_runner_routing_table.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
 [[test]]
