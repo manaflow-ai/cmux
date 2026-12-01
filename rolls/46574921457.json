@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46574921457",
+  "recorded_at": "2026-12-01T04:40:06Z",
+  "reason": "cmux-tui 1e406d177494 changes the image's cmux-tui (pinned f8acc6c286e2)",
+  "dry_run": false,
+  "cmux_tui": "1e406d177494e45ddb298ca3fb06b231b7c4ec19",
+  "fixes": [
+    {
+      "sha": "8b26d4a0afffb76cda21ddb8b032d4f8fe632d4a",
+      "mergedAt": "2026-12-01T03:48:40Z",
+      "subject": "acpmux: walk a session's tmp dir once per tick, and a small one once a minute (#70570)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T04:40:06Z",
+    "snapshot_id": "sh-06bcdf703b6840158fb4c64880dc736a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46574921457): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "97838fcd712bbb38cb896cd15f63711462351d47",
+    "image": "cloud-native-auto-1e406d17-46574921457-1",
+    "revision": "ci-46574921457-1",
+    "at": "2026-12-01T04:40:06Z"
+  },
+  "rolled_back": false
+}
