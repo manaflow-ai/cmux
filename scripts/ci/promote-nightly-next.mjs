@@ -968,7 +968,7 @@ export function parseRequest(requested) {
 
 // The promote job's decision for one dispatch: the cadence gate, then
 // decideNewest().
-export async function decideRequest({ requested, actor, ...rest }) {
+export async function decideRequest({ requested, actor, minGapMinutes = 0, ...rest }) {
   const { sha, dryRun, tick } = parseRequest(requested);
   if (!onCadence({ tick, actor })) {
     return {
@@ -976,7 +976,41 @@ export async function decideRequest({ requested, actor, ...rest }) {
       requested: sha, scanFailed: false, dryRun, tick,
     };
   }
+  if (tick) {
+    const wait = await tickGapWait({ ...rest, minGapMinutes });
+    if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
+  }
   return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
+}
+
+// The tick's even cadence, held in the one writer. The rolling rule in
+// nightly-next-tick.yml spaces the starts, but a one-commit tick dispatch
+// (inputs.sha) skips it and runs in its own concurrency group, so its request
+// could land right behind the regular tick's: on 2026-11-30 nightly-next moved
+// to db279424 at 13:21:33 and to 6666eeb9 at 13:22:09, two builds 30 s apart
+// (Leo: "at least evenly space them out a bit instead of nothing for 3 hours
+// then 3 at once?"). Every tick request is serialized here, so this job skips
+// one when nightly-next last moved under minGapMinutes ago (the activity API
+// stamps the ref update itself; the push run is created up to a minute later).
+// The next tick asks again for the newest buildable commit. A person's
+// dispatch is not held. A failed read does not hold the request either.
+export async function tickGapWait({ github, core, owner, repo, minGapMinutes = 0, now = () => Date.now() }) {
+  if (!Number.isFinite(minGapMinutes) || minGapMinutes <= 0) return '';
+  let last;
+  try {
+    const { data } = await github.request('GET /repos/{owner}/{repo}/activity', {
+      owner, repo, ref: `refs/heads/${TARGET}`, per_page: 1,
+    });
+    last = (data || [])[0];
+  } catch (error) {
+    core?.warning?.(`Could not read when ${TARGET} last moved (${error.status || error.message}); deciding without the tick gap.`);
+    return '';
+  }
+  const at = Date.parse(last?.timestamp || '');
+  if (!Number.isFinite(at)) return '';
+  const minutes = (now() - at) / 60_000;
+  if (minutes >= minGapMinutes) return '';
+  return `${TARGET} moved ${minutes.toFixed(1)} min ago (to ${(last.after || '').slice(0, 12)}), under the tick gap of ${minGapMinutes} min; the next tick promotes the newest buildable commit`;
 }
 
 export async function decideNewest({ github, core, owner, repo, sha, runId, ...rest }) {

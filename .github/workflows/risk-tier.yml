@@ -5,9 +5,10 @@ name: risk tier
 # as soon as it has graded them. A high head with no sign-off, or with a BLOCK, gets a warning only:
 # the lander lands nothing with a BLOCK at its head, and a self or helper review receipt
 # (`Review (<reviewer>): SHIP at <full head sha>`) clears it. No person is needed (Leo, 2026-11-06:
-# "this does not need a human."). The check is red for one thing, in any tier: the pull request takes
-# back another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
-# gh-merge-green and next-autoland refuse a red `risk evidence` check.
+# "this does not need a human."). It warns for one thing, in any tier: the pull request takes back
+# another pull request's change from the last week, until a `Takes back #N: <why>` line owns it.
+# This check never goes red (Leo, 2026-11-30: "dude stop having the risk evidence gate"): the grade and the
+# takeback steps are continue-on-error, so their findings are warnings and the job passes.
 #
 # This copy is the one that runs. GitHub runs pull_request_target workflows from the default branch
 # (main) whatever the pull request's base, so the copy on feat-cmux-next never ran: no feat pull
@@ -31,7 +32,8 @@ permissions:
 env:
   # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
   # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   evidence:
@@ -53,7 +55,8 @@ jobs:
     # grade of the push before stands. 2026-11-27 14:34-15:07Z they were 33 of 147 graded runs on this job's
     # secret-jit pool (each a second grade of a head already graded, and each cancelling the push's grade in
     # flight), while risk evidence waited p50 4.5 min (peak 7-12) in that pool's queue for a 0.3 min grade.
-    if: ${{ !(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))) }}
+    # Agent gate: a person's pull request skips it (Leo 2026-11-29: "for everybody else, just keep shit normal"); feat-cmux-next scripts/ci/pr_author.py has the same test.
+    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!(((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')))) }}
     name: ${{ ((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) && 'risk evidence label (ignored)' || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) && 'risk evidence title edit (ignored)' || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]')) && 'risk evidence review bot edit (ignored)' || 'risk evidence' }}
     concurrency:
       group: risk-evidence-${{ github.event.pull_request.number }}${{ (((github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'risk:human-ok' && github.event.label.name != 'risk:waived' && (github.event.label.name != 'freeze-ok' || vars.MERGE_FREEZE_OWN_RUNNER == '1')) || (github.event.action == 'edited' && !github.event.changes.body && !github.event.changes.base) || (github.event.action == 'edited' && !github.event.changes.base && (github.event.sender.login == 'cubic-dev-ai[bot]' || github.event.sender.login == 'blacksmith-sh[bot]'))) && format('-ignored-{0}', github.run_id) || '' }}
@@ -251,16 +254,22 @@ jobs:
 
       # A grade both tokens' budgets refused (risk_tier.py's `risk-evidence.rate-limited {json}` marker, tier=ungraded)
       # is graded again once after the sooner of the two resets the markers name, when that is at most
-      # RATE_LIMIT_WAIT_S away, on the token that resets first. It stays red (exit 1, no verdict) when the reset is
-      # further off or the regrade is refused again: an ungraded pull request never passes as graded. Before this the
+      # RATE_LIMIT_WAIT_S away, on the token that resets first. The step fails (exit 1, no verdict, a warning only:
+      # the job passes) when the reset is further off or the regrade is refused again: an ungraded pull request
+      # is never labeled as graded. Before this the
       # red went to a rerun that, inside the same hour, was refused the same way: cmux#61052 run 45967298587 was red
       # on two attempts, the App's budget back at 08:51:11Z and GITHUB_TOKEN's at 08:54:41Z, 5.7 and 9.2 min after
       # the 08:45:29Z refusals (tests/test_ci_risk_tier_rate_limit_wait.py).
       - name: Grade the pull request
         id: grade
+        # Never a merge gate (Leo, 2026-11-30: "dont block on these, ever", "dude stop having the risk evidence
+        # gate"): a failed or ungraded grade warns in the log and the job still passes.
+        continue-on-error: true
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
           GH_TOKEN: ${{ github.token }}
+          # The CI pool (CI_POOL_TOKEN_1/2), each its own hour: tried when the App's and GITHUB_TOKEN's are both spent.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ github.event.pull_request.number }}
           RATE_LIMIT_WAIT_S: '420'
@@ -293,7 +302,31 @@ jobs:
               if [ -n "$app_reset" ] && { [ -z "$reset" ] || [ "$app_reset" -lt "$reset" ]; }; then
                 token="$READ_TOKEN" reset="$app_reset"
               fi
-              if [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
+              # Every token so far was refused for budget alone: grade on each CI pool token, its own hour, before
+              # waiting. A pool grade that ends red with a tier is that verdict, never waited on. Before
+              # this the step waited only on the App and GITHUB_TOKEN, both spent together for ~18 min at a time:
+              # 6 false reds in 24 h on 2026-11-29 (job 141397102153: resets 15:46Z and 15:52Z, 343 s left).
+              pool_verdict=""
+              if [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
+                read -r -a pool <<< "${POOL_TOKENS:-}"
+                if [ "${#pool[@]}" = 2 ] && [ $(( ${GITHUB_RUN_ID:-0} % 2 )) = 1 ]; then pool=("${pool[1]}" "${pool[0]}"); fi
+                for p in "${pool[@]}"; do
+                  echo "::notice::risk evidence: the App's and GITHUB_TOKEN's budgets refused the grade; grading on a CI pool token"
+                  rc=0
+                  GH_TOKEN="$p" grade || rc=$?
+                  [ "$rc" != 0 ] || break
+                  r="$(refused_until)"
+                  if [ -z "$r" ]; then
+                    # A held tier is the verdict. No tier at all (a revoked or expired pool token, a network error)
+                    # is that token's failure, not the PR's: try the next one, then the wait on the App or GITHUB_TOKEN.
+                    if grep -q '^tier=.' "$RUNNER_TEMP/grade.out"; then pool_verdict=1; break; fi
+                    echo "::warning::risk evidence: a CI pool token's grade failed without a tier; trying the next token"
+                    continue
+                  fi
+                  if [ "$r" -lt "$reset" ]; then token="$p" reset="$r"; fi
+                done
+              fi
+              if [ "$rc" != 0 ] && [ -z "$pool_verdict" ] && [ -n "$reset" ] && [ -n "$job_reset" ] && { [ -z "${READ_TOKEN:-}" ] || [ -n "$app_reset" ]; }; then
                 wait=$(( reset - $(date +%s) + 5 ))
                 [ "$wait" -ge 1 ] || wait=1
                 room="$RATE_LIMIT_WAIT_S"
@@ -340,7 +373,10 @@ jobs:
       # included), so this step creates them only when adding one fails: creating all four on every
       # run spent four GITHUB_TOKEN calls on 422s. The read goes on the App's budget; writes stay on
       # GITHUB_TOKEN, whose label events start no workflow (this one would re-grade itself otherwise).
+      # It runs only on a graded head: the grade step is continue-on-error, so a failed or ungraded grade
+      # leaves the label empty, and the loop below would then strip every risk:low/normal/high label.
       - name: Set the risk label
+        if: steps.grade.outputs.label != ''
         continue-on-error: true
         env:
           READ_TOKEN: ${{ (steps.glaeda-token-bot.outputs.token || steps.glaeda-token.outputs.token) }}
@@ -451,8 +487,8 @@ jobs:
             echo "::warning title=merge freeze status not posted::$state was not posted (risk evidence's verdict is unaffected; mergers read the freezes again): $(printf '%s' "$err" | head -n 1 | cut -c1-200)"
           fi
 
-      # Only an unowned takeback keeps this check red (any tier): a squash from a stale base that quietly
-      # reverts a change merged in the last week breaks the base. Nothing else does. A BLOCK, or a
+      # Only an unowned takeback warns here (any tier), and the check stays green: a squash from a stale base
+      # that quietly reverts a change merged in the last week breaks the base. Nothing else warns. A BLOCK, or a
       # sign-off read GitHub refused, on a high head only warns: land-judge refuses a BLOCK at the head
       # itself, and a self or helper review clears it (Leo, 2026-11-21: "its just a nice to have").
       # This step used to be "Hold high until a person looked" and failed on every held verdict with
@@ -460,6 +496,8 @@ jobs:
       # ENFORCE_FROM stays for gh-merge-green, which reads it from the base's copy.
       - name: Hold only an unowned takeback
         if: steps.grade.outputs.ready != 'true'
+        # Reports a takeback without holding the merge (Leo, 2026-11-30: "dude stop having the risk evidence gate").
+        continue-on-error: true
         env:
           TIER: ${{ steps.grade.outputs.tier }}
           TAKES_BACK: ${{ steps.grade.outputs.takes_back }}
@@ -471,3 +509,20 @@ jobs:
             exit 1
           fi
           echo "::warning::risk:$TIER has a review verdict to address (the job summary says which). The lander refuses a BLOCK at the head; this check does not."
+
+  person-pass:
+    # A person's pull request gets normal CI (Leo, 2026-11-29: "for everybody else, just keep shit normal"): the
+    # agent job above skips it, and this same-named check passes at once, so a newer green replaces an older red
+    # run of `risk evidence` on that head (scripts/gh-merge-green keeps the newest non-skipped run per name).
+    # Only on an open pull request's push-like events: a label event changes no verdict of a person's PR, and a closed
+    # PR needs no check (tests/test_ci_fix_cause_labels_start_no_jobs.py).
+    if: ${{ github.event_name == 'pull_request_target' && github.event.pull_request.state == 'open' && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !(github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/')) }}
+    name: risk evidence
+    concurrency:
+      group: risk-evidence-person-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-pr-control-jit-x64' }} # ephemeral-required: pull_request_target, no token, no checkout
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - run: echo "A person's pull request, so the agent gate 'risk evidence' does not apply."

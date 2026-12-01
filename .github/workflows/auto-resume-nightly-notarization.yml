@@ -28,8 +28,8 @@ permissions:
   {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   SOURCE_WORKFLOW_PATHS: .github/workflows/nightly.yml
   # Nightly builds and publishes Apple silicon only (nightly.yml decide). Intel
   # and universal ship from the stable release; their nightly feeds, the
@@ -71,7 +71,56 @@ jobs:
       # Run 41790985234 (2026-11-04) failed here on its first read with "HTTP 403 API rate
       # limit exceeded for installation". The wrapper waits for the budget's reset and tries
       # again (scripts/ci/gh_budget_wait.sh), bounded by this job's timeout.
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches. On main the two wrapper files come from
+      # the host's cmux mirror at main's tip (github.sha), and this job packs that commit depth 1 for the jobs on
+      # hosted runners, which have no mirror. No mirror, another ref or any failure: the checkout below runs as before.
+      - name: Read the rate-limit wrapper from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+          PATHS: scripts/ci/gh_app_token.sh scripts/ci/gh_budget_wait.sh
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          t="$GITHUB_WORKSPACE/.preflight-tooling"
+          rm -rf -- "$t" && mkdir -p "$t"
+          git -c safe.directory="$m" --git-dir="$m" archive "$SHA" -- $PATHS | tar -x -C "$t"
+          p="$RUNNER_TEMP/continuation-tools-pack"
+          rm -rf -- "$p"
+          if git init -q "$p/repo" &&
+            git -C "$p/repo" -c safe.directory="$m" -c uploadpack.allowAnySHA1InWant=true fetch -q --depth 1 --no-tags "file://$m" "$SHA" &&
+            git -C "$p/repo" update-ref --no-deref HEAD "$SHA" &&
+            tar -C "$p/repo" -cf "$p/source.tar" .git; then
+            rm -rf -- "$p/repo"
+            echo "packed=true" >> "$GITHUB_OUTPUT"
+            echo "packed $SHA for the hosted runners: $(du -m "$p/source.tar" | cut -f1) MB"
+          fi
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA:$PATHS from the host mirror (github.com git fetches this job: 0)"
+
+      - name: Upload the trusted tools pack for hosted runners
+        if: steps.mirror.outputs.packed == 'true'
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: ${{ runner.temp }}/continuation-tools-pack/source.tar
+          # Git's packs are already compressed.
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 1
+
       - name: Checkout the rate-limit wrapper
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -223,7 +272,7 @@ jobs:
     outputs:
       all_accepted: ${{ steps.poll.outputs.all_accepted }}
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     timeout-minutes: 90
     concurrency:
       group: notarization-poll-${{ needs.preflight.outputs.channel }}-${{ needs.preflight.outputs.short_sha }}
@@ -244,7 +293,68 @@ jobs:
       ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -373,6 +483,10 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   wait-and-staple:
     needs: [preflight, poll]
     if: needs.preflight.outputs.ready == 'true' && needs.poll.outputs.all_accepted == 'true'
@@ -402,7 +516,68 @@ jobs:
             "OUTER_STATE=$RUNNER_TEMP/cmux-outer-dmg-notarization.state" \
             "OUTER_LOG=$RUNNER_TEMP/cmux-outer-dmg-notarization.state.log" >> "$GITHUB_ENV"
 
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -640,6 +815,10 @@ jobs:
           ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
             || security delete-keychain build.keychain >/dev/null 2>&1 || true
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   poll-outer:
     needs: [preflight, wait-and-staple]
     if: >-
@@ -648,7 +827,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -666,7 +845,68 @@ jobs:
       ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -726,6 +966,10 @@ jobs:
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   staple-outer:
     needs: [preflight, poll-outer]
     # always(): a failed variant makes the poll exit 1, but the variants it
@@ -751,7 +995,68 @@ jobs:
       SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
       VARIANT: ${{ matrix.variant }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -968,6 +1273,10 @@ jobs:
           ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
             || security delete-keychain build.keychain >/dev/null 2>&1 || true
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   # A recovered helper's outer DMG gets the DMG around its stapled app in
   # staple-outer; one still at Apple is polled here like poll-outer does.
   poll-stapled:
@@ -978,7 +1287,7 @@ jobs:
     outputs:
       decided: ${{ steps.poll.outputs.decided }}
       outer_variants: ${{ steps.poll.outputs.outer_variants }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     # A stapled-app DMG is polled until Accepted or its 6 h fallback.
     timeout-minutes: 360
     environment: release
@@ -996,7 +1305,68 @@ jobs:
       ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1056,6 +1426,10 @@ jobs:
         id: poll
         run: ./scripts/ci/poll-outer-notarizations.sh outer "$RUNNER_TEMP/outer-variants" poll-reports
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   staple-stapled:
     needs: [preflight, poll-stapled]
     # always(): a failed variant makes the poll exit 1, but the variants it
@@ -1081,7 +1455,68 @@ jobs:
       SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
       VARIANT: ${{ matrix.variant }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1197,6 +1632,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   verify-stapled:
     name: Verify stapled DMG (${{ matrix.variant }})
     # No environment and no secrets: this job launches the app inside each
@@ -1220,7 +1659,68 @@ jobs:
       SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
       VARIANT: ${{ matrix.variant }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted continuation tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1261,6 +1761,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   publish:
     needs: [preflight, wait-and-staple, staple-outer, staple-stapled, verify-stapled]
     if: >-
@@ -1275,7 +1779,7 @@ jobs:
       actions: read
       contents: write
       issues: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     env:
       # One writer at a time, newest first, without a concurrency group (a
       # group replaces a pending publisher): scripts/ci/classic_publish_lease.py.
@@ -1298,7 +1802,38 @@ jobs:
       DMG_PREFIX: ${{ needs.preflight.outputs.dmg_prefix }}
       SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      # No pack here: the stale-continuation guard needs full history, which only the mirror or a
+      # full-depth checkout gives.
       - name: Checkout trusted publication tools
+        if: steps.mirror.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1495,7 +2030,9 @@ jobs:
             # refuses an older build. An RC must not move the feed to a lower
             # marketing version, so RC compares versions instead of ancestry.
             if [ -n "$published_sha" ]; then
-              git fetch --no-tags origin "$SOURCE_HEAD_SHA" "$published_sha"
+              # From the host mirror both commits are already here: no github.com fetch.
+              git cat-file -e "$SOURCE_HEAD_SHA^{commit}" 2>/dev/null && git cat-file -e "$published_sha^{commit}" 2>/dev/null ||
+                git fetch --no-tags origin "$SOURCE_HEAD_SHA" "$published_sha"
               if [ "$CHANNEL" = rc ]; then
                 marketing_version() {
                   local project versions
@@ -1706,6 +2243,10 @@ jobs:
               ref: process.env.SOURCE_BRANCH, sha: process.env.SOURCE_HEAD_SHA, runUrl, log: core.info,
             });
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   generate-deltas:
     # Delta generation remains downstream of the first accepted publication.
     # It can be slow without holding the signed build or the first full feed.
@@ -1736,7 +2277,68 @@ jobs:
       SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
       NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted delta tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1804,6 +2406,10 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"
+
   republish-deltas:
     needs: [preflight, publish, generate-deltas]
     if: >-
@@ -1813,7 +2419,7 @@ jobs:
     permissions:
       actions: read
       contents: write
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }}
     environment: release
     env:
       # One writer at a time, newest first, without a concurrency group (a
@@ -1833,7 +2439,68 @@ jobs:
       SHORT_SHA: ${{ needs.preflight.outputs.short_sha }}
       SOURCE_HEAD_SHA: ${{ needs.preflight.outputs.source_head_sha }}
     steps:
+      # Leo's checkout-429 order: a nightly makes 0 github.com git fetches, and this continuation is the path that
+      # publishes it. On main the trusted tools are main's tip (github.sha), which the host's cmux mirror holds: the
+      # workspace borrows its objects with no network. A hosted runner has no mirror and takes the depth-1 pack
+      # preflight made. No mirror, no pack, another ref or any failure: the checkout below runs as before.
+      - name: Check out the trusted tools from the host's git mirror
+        id: mirror
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          SHA: ${{ github.ref == 'refs/heads/main' && github.sha || '' }}
+        run: |
+          set -euo pipefail
+          [ -n "$SHA" ] || { echo "not main: the checkout below takes refs/heads/main"; exit 0; }
+          m=""
+          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
+            if { [ -e "$c/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$c/glaeda-verified" ] && [ ! -e "$c/glaeda-repair-pending" ]; }; then m="$c"; break; fi
+          done
+          if [ -z "$m" ]; then echo "no ready cmux mirror on this host"; exit 0; fi
+          if ! git -c safe.directory="$m" --git-dir="$m" cat-file -e "$SHA^{commit}" 2>/dev/null; then echo "the host mirror lacks $SHA"; exit 0; fi
+          ws="$GITHUB_WORKSPACE"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          git init -q "$ws"
+          echo "$m/objects" > "$ws/.git/objects/info/alternates"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from the host mirror (github.com git fetches this job: 0)"
+      - name: Download preflight's trusted tools pack
+        id: tools-pack-download
+        if: steps.mirror.outputs.served != 'true' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-continuation-tools-${{ github.sha }}
+          path: .continuation-tools-pack
+
+      - name: Check out the trusted tools from preflight's pack
+        id: tools-pack
+        if: steps.tools-pack-download.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 2
+        shell: bash
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          ws="$GITHUB_WORKSPACE" p="$RUNNER_TEMP/continuation-tools-pack.tar"
+          # The download lands in the workspace; move it out before the workspace is emptied.
+          mv -f -- "$ws/.continuation-tools-pack/source.tar" "$p"
+          trap 'find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +' ERR
+          find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          tar -xf "$p" -C "$ws"
+          rm -f -- "$p"
+          git -C "$ws" remote add origin "https://github.com/$GITHUB_REPOSITORY"
+          git -C "$ws" -c advice.detachedHead=false checkout -q -f --detach "$SHA"
+          echo "served=true" >> "$GITHUB_OUTPUT"
+          echo "served $SHA from preflight's pack (github.com git fetches this job: 0)"
+
       - name: Checkout trusted publication tools
+        if: steps.mirror.outputs.served != 'true' && steps.tools-pack.outputs.served != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -1974,3 +2641,7 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           R2_BUCKET: cmux-binaries
         run: python3 scripts/ci/classic_publish_lease.py release || true
+
+      - name: Drop the mirror-borrowing git store
+        if: always() && steps.mirror.outputs.served == 'true'
+        run: rm -rf "$GITHUB_WORKSPACE/.git"

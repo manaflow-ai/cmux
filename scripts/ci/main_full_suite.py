@@ -35,8 +35,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -290,8 +292,27 @@ def failed_command_message(error: subprocess.CalledProcessError) -> str:
     return f"{command[:300]} failed with exit status {error.returncode}: {detail}"
 
 
-def gh_json_lines(args: list[str]) -> list[dict]:
-    output = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+# gh's stderr for a GitHub 5xx or a dropped connection: the same read can succeed a few seconds later.
+# Run 46295286884 failed the issue sync on one `read: connection reset by peer` listing ci.yml's runs.
+TRANSIENT = re.compile(r"HTTP 5\d\d|bad gateway|service unavailable|gateway time-?out|timed? ?out|"
+                       r"connection (reset|refused|closed)|reset by peer|error connecting|unexpected EOF|"
+                       r"TLS handshake|temporary failure|something went wrong", re.I)
+READ_BACKOFF_S = (5, 20, 60)
+
+
+def gh_json_lines(args: list[str], sleep=time.sleep) -> list[dict]:
+    """A gh api read (every caller is a GET), retried on a transient transport or 5xx failure."""
+    for attempt, pause in enumerate((*READ_BACKOFF_S, None)):
+        try:
+            output = subprocess.run(["gh", "api", *args], check=True, capture_output=True, text=True).stdout
+            break
+        except subprocess.CalledProcessError as error:
+            stderr = error.stderr.decode("utf-8", "replace") if isinstance(error.stderr, bytes) else (error.stderr or "")
+            if pause is None or not TRANSIENT.search(stderr):
+                raise
+            print(f"::warning::gh api read failed (attempt {attempt + 1}), retrying in {pause}s: "
+                  f"{' '.join(stderr.split())[-200:]}", file=sys.stderr)
+            sleep(pause)
     return [json.loads(line) for line in output.splitlines() if line.strip()]
 
 

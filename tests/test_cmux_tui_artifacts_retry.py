@@ -15,6 +15,7 @@ import importlib.util
 from pathlib import Path
 import sys
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/cmux_tui_artifacts_retry.py"
@@ -296,6 +297,70 @@ class CompileErrorTests(unittest.TestCase):
         for text in ("error: process didn't exit successfully (signal: 9, SIGKILL)\n", None):
             with self.subTest(text=text):
                 self.assertEqual(self._main(text), ["https://api.github.com/repos/o/r/actions/runs/7/rerun-failed-jobs"])
+
+
+class RateLimitTests(unittest.TestCase):
+    """11-29 run 46307670379: the first GET died on a 403 with 0 of 5000 left and a reset two minutes off."""
+
+    @staticmethod
+    def refusal(code=403, **headers):
+        import email.message
+        import io
+        import urllib.error
+        msg = email.message.Message()
+        for key, value in headers.items():
+            msg[key] = value
+        return urllib.error.HTTPError("https://api.github.com/x", code, "Forbidden", msg,
+                                      io.BytesIO(b'{"message": "API rate limit exceeded for installation."}'))
+
+    @staticmethod
+    def ok():
+        response = unittest.mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'{"id": 1}'
+        return response
+
+    def limited(self, reset_in=120):
+        return self.refusal(**{"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1_000_000 + reset_in)})
+
+    def test_waits_for_the_named_reset_once_then_sends_again(self):
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[self.limited(), self.ok()]) as opened, \
+                patch.object(retry.time, "time", return_value=1_000_000.0), \
+                patch.object(retry.time, "sleep") as slept:
+            self.assertEqual(retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t"), {"id": 1})
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual([c.args[0] for c in slept.call_args_list], [120 + retry.RESET_SLACK_S])
+
+    def test_a_reset_past_the_job_deadline_fails_named_without_another_call(self):
+        # The real time.sleep stays in place: job_deadline.sleep checks the deadline only before a real sleep,
+        # and this wait does not fit, so it exits before sleeping.
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[self.limited(reset_in=1800)]) as opened, \
+                patch.object(retry.time, "time", return_value=1_000_000.0), \
+                patch.dict("os.environ", {"JOB_END_EPOCH": str(1_000_000 + 300)}), \
+                patch("sys.stderr") as err:
+            with self.assertRaises(SystemExit):
+                retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t")
+        self.assertEqual(opened.call_count, 1)
+        written = "".join(c.args[0] for c in err.write.call_args_list)
+        self.assertIn("::error title=GitHub rate limit::", written)
+        self.assertIn("rate-limited until", written)
+
+    def test_a_permission_403_is_raised_not_waited_on(self):
+        denied = self.refusal(**{"x-ratelimit-remaining": "4000", "x-ratelimit-reset": "1000120"})
+        with patch.object(retry.urllib.request, "urlopen", side_effect=[denied]) as opened, \
+                patch.object(retry.time, "sleep") as slept:
+            with self.assertRaises(retry.urllib.error.HTTPError):
+                retry._api("GET", "https://api.github.com/repos/o/r/actions/runs/1", "t")
+        self.assertEqual(opened.call_count, 1)
+        slept.assert_not_called()
+
+    def test_retry_after_is_honored_and_other_codes_are_not_rate_limits(self):
+        self.assertEqual(retry.rate_limit_wait(self.refusal(429, **{"retry-after": "30"}), 0.0), 30.0)
+        self.assertIsNone(retry.rate_limit_wait(self.refusal(500, **{"x-ratelimit-remaining": "0"}), 0.0))
+
+    def test_the_workflow_records_its_deadline_and_has_room_to_wait(self):
+        text = (Path(__file__).resolve().parents[1] / ".github/workflows/cmux-tui-artifacts-retry.yml").read_text()
+        self.assertIn("timeout-minutes: 15", text)
+        self.assertIn("bash scripts/ci/job_deadline.sh --set 15", text)
 
 
 if __name__ == "__main__":
