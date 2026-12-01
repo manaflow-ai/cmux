@@ -36,9 +36,26 @@ def crate(name: str) -> str:
     return "(C and other)"
 
 
+def path(name: str, depth: int) -> str:
+    """The first `depth` segments of a legacy (_ZN) path, `<T as X>` kept whole; else the crate."""
+    if not name.startswith("_ZN"):
+        return crate(name)
+    segs, i = [], 3
+    while len(segs) < depth:
+        m = re.match(r"(\d+)", name[i:])
+        if not m:
+            break
+        i += m.end()
+        segs.append(name[i:i + int(m.group(1))])
+        i += int(m.group(1))
+    return "::".join(segs) or crate(name)
+
+
 def main() -> int:
     top = int(sys.argv[1]) if len(sys.argv) > 1 else 60
     out: collections.Counter = collections.Counter()
+    sub: collections.Counter = collections.Counter()
+    syms: list[tuple[int, str]] = []
     total = 0
     for line in sys.stdin:
         p = line.split()
@@ -47,9 +64,15 @@ def main() -> int:
         n = int(p[1], 16)
         total += n
         out[crate(p[3])] += n
+        sub[path(p[3], 2)] += n
+        syms.append((n, p[3]))
     print(f"ffi-crate-total {total / 1e6:.3f} MB in sized text symbols")
     for k, v in out.most_common(top):
         print(f"ffi-crate {v / 1e6:8.3f} {k}")
+    for k, v in sub.most_common(top):
+        print(f"ffi-module {v / 1e6:8.3f} {k}")
+    for n, name in sorted(syms, reverse=True)[:top]:
+        print(f"ffi-symbol {n / 1e6:8.3f} {name[:300]}")
     return 0
 
 
