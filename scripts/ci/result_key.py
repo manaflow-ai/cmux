@@ -26,8 +26,8 @@ import json
 from collections.abc import Iterable, Mapping
 
 # Fields of a step-table step that never change what the step does: its prose, where its inputs list was read from,
-# and the workflow that runs it today. A caller leaves them out of the step part of its key.
-UNKEYED_FIELDS = ("title", "about", "inputs_from", "workflow")
+# the workflow that runs it today and the machine size it asks for. A caller leaves them out of the step part of its key.
+UNKEYED_FIELDS = ("title", "about", "inputs_from", "workflow", "size")
 
 
 def digest(doc: Mapping) -> str:

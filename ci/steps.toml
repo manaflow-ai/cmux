@@ -27,6 +27,8 @@
 # `workflow = ".github/workflows/X.yml"` marks a step that workflow still runs in a job of its own: the table declares
 # its inputs so the one result key (scripts/ci/result_key.py, cmuxterm-hq RFD 0217 part 2) covers it, and `ci/run`
 # never routes, shards or runs it. It moves into `ci/run` by dropping the line.
+# `size = "8c32g"` is the machine the step asks for (cores, GB of RAM; RFD 0217 part 4, filled from the autocloud
+# step-sizing path). Empty: the job's default. It is not in the result key.
 
 # A new step is its own file, ci/steps.d/NAME.toml, holding only `[step.NAME]` (RFD 0212: two pull requests that
 # each add a step add two files and never conflict). scripts/ci/ci_steps.py merges them into this table; a change to

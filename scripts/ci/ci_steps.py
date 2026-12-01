@@ -209,6 +209,10 @@ class Step:
     # declares every step's inputs, so one result key covers it). `ci/run` never routes, shards or runs such a step;
     # its workflow computes its key (scripts/ci/result_key.py) from the inputs declared here.
     workflow: str = ""
+    # The machine size the step asks the scheduler for (RFD 0217 part 4; sizes come from the autocloud step-sizing
+    # path, 2026-11-29). Empty: the job's default machine. Not in the result key (result_key.UNKEYED_FIELDS): a bigger
+    # machine gives the same result, so filling this column in reuses every stored green.
+    size: str = ""
 
 
 TIERS = ("pr", "push")
@@ -292,6 +296,7 @@ def parse(doc: dict) -> Table:
             land_gate=raw.get("land_gate", False),
             inputs_from=raw.get("inputs_from", ""),
             workflow=raw.get("workflow", ""),
+            size=raw.get("size", ""),
         )
         if step.inputs_from:
             listed = ROOT / step.inputs_from
@@ -303,6 +308,8 @@ def parse(doc: dict) -> Table:
         if step.workflow and (not isinstance(step.workflow, str) or not re.fullmatch(
                 r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", step.workflow)):
             raise TableError(f"step {name}: `workflow` names the .github/workflows/ file that runs it")
+        if step.size and (not isinstance(step.size, str) or not re.fullmatch(r"[0-9]+c[0-9]+g", step.size)):
+            raise TableError(f"step {name}: `size` is COREScRAMg, e.g. 8c32g")
         if step.tier not in TIERS:
             raise TableError(f"step {name}: `tier` is one of {TIERS}")
         if step.job not in jobs:

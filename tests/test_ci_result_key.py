@@ -116,5 +116,29 @@ class DeclaredStepTest(unittest.TestCase):
                 compile_key.job_files(bad)
 
 
+class SizeColumnTest(unittest.TestCase):
+    """The `size` column (RFD 0217 part 4) is filled in from the autocloud step-sizing path: filling it in must reuse
+    every stored green, so it is not in the key; a malformed size is refused when the table loads."""
+
+    def test_size_is_not_in_the_key(self):
+        from dataclasses import replace
+
+        table = ci_steps.load()
+        step = next(s for s in table.steps.values() if not s.workflow)
+        files = [("a", "100644", "0" * 40)]
+        keys = {ci_steps.step_key(replace(step, size=size), table, files, "t", None, {}) for size in ("", "8c32g")}
+        self.assertEqual(len(keys), 1)
+        self.assertIn("size", result_key.UNKEYED_FIELDS)
+
+    def test_a_bad_size_is_refused(self):
+        path = ROOT / "ci/steps.toml"
+        doc = ci_steps.merge_entries(ci_steps.tomllib.loads(path.read_text(encoding="utf-8")),
+                                     ci_steps.entry_texts(path))
+        name = next(iter(doc["step"]))
+        doc["step"][name]["size"] = "big"
+        with self.assertRaises(ci_steps.TableError):
+            ci_steps.parse(doc)
+
+
 if __name__ == "__main__":
     unittest.main()
