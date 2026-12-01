@@ -105,7 +105,21 @@ pub enum Verdict {
 struct State {
     entries: HashMap<Key, Entry>,
     next_sweep: Option<Instant>,
+    /// Lines held back since the start, by call site and peer: `perfSlots.logRepeaters`.
+    totals: HashMap<Key, Total>,
 }
+
+/// One call site's (and peer's) held-back lines since the daemon started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Total {
+    pub site: &'static str,
+    pub peer: Option<String>,
+    pub held: u64,
+}
+
+/// The most call sites (and peers) [`Repeats::top`] keeps totals for; past it a new one is
+/// counted only in `daemon.log.suppressed`, so the map stays bounded whatever logs.
+pub const TOTALS_CAP: usize = 256;
 
 /// The counts, for a report: lines let through, lines held back, summaries said.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -191,15 +205,40 @@ impl Repeats {
                 Verdict::Let
             } else {
                 entry.held.count += 1;
-                Verdict::Hold { first: entry.held.count == 1 }
+                let first = entry.held.count == 1;
+                let total = if state.totals.len() < TOTALS_CAP {
+                    Some(state.totals.entry(key_of(site, peer)).or_insert_with(|| Total {
+                        site: name,
+                        peer: peer.map(str::to_owned),
+                        held: 0,
+                    }))
+                } else {
+                    state.totals.get_mut(&key_of(site, peer))
+                };
+                if let Some(total) = total {
+                    total.held = total.held.saturating_add(1);
+                }
+                Verdict::Hold { first }
             }
         };
         self.say(said);
         match verdict {
             Verdict::Let => self.let_through.fetch_add(1, Ordering::Relaxed),
-            Verdict::Hold { .. } => self.held.fetch_add(1, Ordering::Relaxed),
+            Verdict::Hold { .. } => {
+                crate::perf_slots::slot::LOG_SUPPRESSED.add(1);
+                self.held.fetch_add(1, Ordering::Relaxed)
+            }
         };
         verdict
+    }
+
+    /// The `n` call sites (and peers) that held back the most lines since the start, most first.
+    pub fn top(&self, n: usize) -> Vec<Total> {
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut totals: Vec<Total> = state.totals.values().cloned().collect();
+        totals.sort_by(|a, b| b.held.cmp(&a.held).then_with(|| a.site.cmp(b.site)));
+        totals.truncate(n);
+        totals
     }
 
     /// Keeps the first held-back line's message for its window's summary.
@@ -379,6 +418,21 @@ pub fn say_pending() {
     if let Some(repeats) = INSTALLED.get() {
         repeats.say_all();
     }
+}
+
+fn key_of(site: &Identifier, peer: Option<&str>) -> Key {
+    Key { site: site.clone(), peer: peer.map(peer_hash) }
+}
+
+/// `perfSlots.logRepeaters` in `daemon status`: the call sites that held back the most lines
+/// since the daemon started, as `[{site, peer, held}]`; empty with the limiter off.
+pub fn repeaters(n: usize) -> serde_json::Value {
+    let top = INSTALLED.get().map(|repeats| repeats.top(n)).unwrap_or_default();
+    serde_json::Value::Array(
+        top.into_iter()
+            .map(|t| serde_json::json!({"site": t.site, "peer": t.peer, "held": t.held}))
+            .collect(),
+    )
 }
 
 /// The installed limiter's counts, if one is installed.

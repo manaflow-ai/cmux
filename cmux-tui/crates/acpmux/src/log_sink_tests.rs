@@ -215,3 +215,19 @@ fn burst_bench() {
         );
     }
 }
+
+/// Every line the writer thread writes lands in `daemon.log.lines` and its bytes in
+/// `daemon.log.bytes`, the perf doctor's slots for this log.
+#[test]
+fn written_lines_and_bytes_fill_the_log_perf_slots() {
+    let (lines, bytes) =
+        (crate::perf_slots::slot::LOG_LINES.get(), crate::perf_slots::slot::LOG_BYTES.get());
+    let sink = Sink::start(std::io::sink()).expect("the writer thread starts");
+    for n in 0..10 {
+        log(&sink, &format!("line {n}\n"));
+    }
+    assert!(flush_shared(&sink.shared, Duration::from_secs(10)), "the lines are written");
+    // Other tests share the slots: each rose by at least this test's own.
+    assert!(crate::perf_slots::slot::LOG_LINES.get() >= lines + 10);
+    assert!(crate::perf_slots::slot::LOG_BYTES.get() >= bytes + 70);
+}

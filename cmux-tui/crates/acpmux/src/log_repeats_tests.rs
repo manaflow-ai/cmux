@@ -213,3 +213,53 @@ fn a_peer_field_logged_through_the_layer_keys_its_own_budget_and_names_the_peer(
 fn the_default_lets_five_lines_through_each_five_minutes() {
     assert_eq!(Policy::default(), Policy { burst: 5, window: Duration::from_secs(300) });
 }
+
+#[test]
+fn top_names_the_call_sites_that_held_back_most_and_fills_the_suppressed_slot() {
+    let (out, _said) = collected();
+    let repeats = Repeats::new(Policy { burst: 1, window: Duration::from_secs(3600) }, out);
+    let (a, b) = (tracing::callsite::Identifier(&SITE), tracing::callsite::Identifier(&OTHER));
+    let suppressed = crate::perf_slots::slot::LOG_SUPPRESSED.get();
+    let now = Instant::now();
+    for _ in 0..10 {
+        repeats.admit(&a, "acpmux::hub", Some("fs-agent-lane-a"), now);
+    }
+    for _ in 0..4 {
+        repeats.admit(&b, "acpmux::carrier", None, now);
+    }
+    let top = repeats.top(10);
+    assert_eq!(
+        top,
+        [
+            Total { site: "acpmux::hub", peer: Some("fs-agent-lane-a".into()), held: 9 },
+            Total { site: "acpmux::carrier", peer: None, held: 3 },
+        ]
+    );
+    assert_eq!(repeats.top(1).len(), 1);
+    // Other tests share the slot, so it rose by at least this test's 12.
+    assert!(crate::perf_slots::slot::LOG_SUPPRESSED.get() >= suppressed + 12);
+}
+
+#[test]
+fn totals_stay_bounded_however_many_peers_repeat() {
+    let (out, _said) = collected();
+    let repeats = Repeats::new(Policy { burst: 0, window: Duration::from_secs(3600) }, out);
+    let site = tracing::callsite::Identifier(&SITE);
+    let now = Instant::now();
+    for n in 0..(TOTALS_CAP + 100) {
+        let peer = format!("peer-{n}");
+        repeats.admit(&site, "s", Some(&peer), now);
+        repeats.admit(&site, "s", Some(&peer), now);
+    }
+    assert_eq!(repeats.state.lock().unwrap().totals.len(), TOTALS_CAP);
+    assert_eq!(repeats.counts().held, 2 * (TOTALS_CAP as u64 + 100));
+}
+
+#[test]
+fn repeaters_is_a_list_and_the_log_slots_are_in_daemon_status() {
+    assert!(repeaters(10).is_array());
+    let slots = crate::perf_slots::status();
+    for id in ["daemon.log.lines", "daemon.log.bytes", "daemon.log.suppressed"] {
+        assert!(slots["slots"].get(id).is_some(), "{id}: {slots}");
+    }
+}
