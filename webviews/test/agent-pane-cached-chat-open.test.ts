@@ -18,7 +18,6 @@ import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { turnView, WORKED } from "../src/agent-session/acpmux/conversation/turns";
 import { NO_FOLD_TOGGLES as NO_FOLDS } from "../src/agent-session/acpmux/conversation/viewFolds";
 import { settleReact } from "./support/domTeardown";
-import { eventKindsFilter } from "./support/eventKinds";
 import { importWithDom } from "./support/importWithDom";
 
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
@@ -253,8 +252,7 @@ class Daemon {
       };
     } else if (message.method === "_acpmux/events") {
       const older = message.params?.beforeSeq !== undefined ? this.older.get(sessionId) : undefined;
-      // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
-      const records = older ? events(sessionId, older).filter(eventKindsFilter(message.params?.kinds)) : [];
+      const records = older ? events(sessionId, older) : [];
       result = { events: records, hasMore: older?.hasMore === true, lastSeq: records.at(-1)?.seq ?? 0 };
     }
     this.onmessage?.({ data: JSON.stringify({ jsonrpc: "2.0", id: message.id, result }) });

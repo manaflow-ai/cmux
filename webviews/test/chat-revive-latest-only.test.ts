@@ -14,7 +14,6 @@
 import { beforeEach, expect, test } from "bun:test";
 import { AcpmuxDirectClient, type CarriedChat } from "../src/agent-session/acpmux/direct";
 import { resetKeptTailsForTests } from "../src/agent-session/acpmux/tailCache";
-import { eventKindsFilter } from "./support/eventKinds";
 
 beforeEach(() => resetKeptTailsForTests());
 
@@ -106,15 +105,13 @@ function daemon(records: Record<string, any>[], options: { ignoresAfterSeq?: boo
           // A page of transcript history; a bounded read of one record kind (the prompt index, the commands
           // catalog) is no history drawn.
           if (!Array.isArray(params.kinds)) state.olderReads += 1;
-          // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
-          const ofKinds = eventKindsFilter(params.kinds);
-          const older = state.records.filter((event) => event.seq < params.beforeSeq && ofKinds(event));
+          const older = state.records.filter((event) => event.seq < params.beforeSeq);
           const limit = Number(params?.limit ?? 5_000);
           return { events: older.slice(-limit), hasMore: older.length > limit };
         }
         const after = Number(params?.afterSeq ?? 0);
         const limit = Number(params?.limit ?? 5_000);
-        const newer = state.records.filter((event) => event.seq > after && eventKindsFilter(params?.kinds)(event));
+        const newer = state.records.filter((event) => event.seq > after);
         return { events: newer.slice(0, limit), hasMore: newer.length > limit, lastSeq: lastSeq() };
       }
       default:

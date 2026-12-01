@@ -40,11 +40,11 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
-import { eventKindsFilter } from "./support/eventKinds";
 import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
+const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
 const { keptTail, rememberTail, resetKeptTailsForTests } = await importWithDom(
   () => import("../src/agent-session/acpmux/tailCache"),
 );
