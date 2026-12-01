@@ -213,6 +213,26 @@ export default componentEntry<StageProps>({
       },
       play: open,
     },
+    "failed-on-cloud": {
+      note: "A move back failed on Cloud: Move to a device stays, then the reason on one truncated line (full text on hover), then Retry.",
+      props: {
+        ...ON_CLOUD,
+        place: {
+          ...CLOUD,
+          move: {
+            ...MOVE,
+            direction: "toLocal",
+            to: "Studio",
+            state: "failed",
+            canCancel: false,
+            canRetry: true,
+            runsAt: "cloud",
+            reason: "Restore failed at download: the snapshot archive could not be fetched from the machine",
+          },
+        },
+      },
+      play: open,
+    },
     capturing: {
       note: "Moving back to Studio: Capturing on the machine, then Restoring here.",
       props: {

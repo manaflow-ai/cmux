@@ -101,6 +101,9 @@ export function MachineChipView({
   );
   const bringBack = offloads.includes("bringBack");
   const label = word ? t("machineChip.labelState", { name, state: word }) : t("machineChip.label", { name });
+  const failedLine = move?.reason
+    ? t("machineChip.lastFailed", { reason: move.reason })
+    : t("machineChip.lastFailedPlain");
   return (
     <Menu>
       <MenuButton
@@ -180,8 +183,8 @@ export function MachineChipView({
         )}
         {stopped && (
           <>
-            <p className="acpmux-machine-menu-failed">
-              {move.reason ? t("machineChip.lastFailed", { reason: move.reason }) : t("machineChip.lastFailedPlain")}
+            <p className="acpmux-machine-menu-failed" title={failedLine}>
+              {failedLine}
             </p>
             {move.canRetry && (
               <MenuItem data-value="machine-retry-move" onSelect={actions.retry}>
