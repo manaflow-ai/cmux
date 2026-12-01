@@ -159,6 +159,7 @@ mod mac_screen_view;
 mod notification_banners;
 #[cfg(unix)]
 mod vault;
+#[cfg(unix)]
 mod vm_usage;
 pub(crate) use completion::refuse_in_help_reader;
 #[cfg(unix)]
@@ -316,10 +317,11 @@ mod machine_doctor;
 #[cfg(unix)]
 mod machine_join;
 #[cfg(unix)]
+mod machine_keep_warm;
+#[cfg(unix)]
 mod machine_link;
 #[cfg(unix)]
 mod machine_list_reads;
-#[cfg(unix)]
 mod machine_request;
 #[cfg(unix)]
 mod mobile_pair_requests;
@@ -813,6 +815,17 @@ pub(crate) use engine_verbs::TOP_LEVEL_ENGINE_VERBS;
 /// one `--json` after the word, which only shapes a refusal. Any other leading option stays where it is, and the parser's
 /// refusal names the right form. `device` keeps its own handling
 /// (devices::device_args).
+/// The typed words as dispatch reads them: `help X` as `X --help`, acpmux's list spellings
+/// (`chat ls`, `agents ls`, `sessions`: chat_start.rs `list_spellings`), then a leading
+/// `--json` after its scope. The list spellings go before the hoist, which moves `--json` past
+/// the scope word they read.
+pub(crate) fn normalize_args(args: &mut Vec<String>) {
+    rewrite_help_word(args);
+    #[cfg(unix)]
+    chat_start::list_spellings(args);
+    hoist_leading_json(args);
+}
+
 pub(crate) fn hoist_leading_json(args: &mut Vec<String>) {
     let lead = args.iter().take_while(|word| matches!(word.as_str(), "--json" | "--jsonl")).count();
     let (Some(scope), Some(rest)) = (args.get(lead).cloned(), args.get(lead..)) else {
@@ -1242,6 +1255,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_auth_handoff_relay::run_if_requested(args))
         .or_else(|| cloud_install_post::run_if_requested(args))
         .or_else(|| machine_request::run_if_requested(args))
+        .or_else(|| machine_keep_warm::run_if_requested(args))
         .or_else(|| machine_link::run_if_requested(args))
         .or_else(|| mobile_pair_requests::run_if_requested(args))
         .or_else(|| machine_join::run_if_requested(args))

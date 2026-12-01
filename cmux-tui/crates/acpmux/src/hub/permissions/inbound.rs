@@ -517,9 +517,7 @@ impl Hub {
                             super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
                         );
                 if !synthetic_echo {
-                    if m.mode_set_by_cmux
-                        .as_deref()
-                        .is_some_and(super::start_mode::is_full_access)
+                    if m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
                         && reported != m.mode_set_by_cmux.as_deref()
                     {
                         m.mode_set_by_cmux = None;
@@ -579,7 +577,7 @@ impl Hub {
                 // Claude Code's /context breakdown, sent after each turn (`claude_stdio`). It comes
                 // after the turn's own save, so it is saved here (below), or a restart loses it.
                 if let Some(breakdown) = update.pointer("/_meta/acpmux/contextBreakdown") {
-                    m.context_breakdown = Some(breakdown.clone());
+                    m.context_breakdown = Some(breakdown.clone().into());
                     breakdown_changed = true;
                 }
                 // The account's plan usage limits, merged by window (`claude_stdio`).

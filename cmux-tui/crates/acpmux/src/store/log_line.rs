@@ -91,6 +91,32 @@ pub(super) fn parse_record(line: &[u8]) -> serde_json::Result<EventRecord> {
     serde_json::from_slice(line)
 }
 
+/// Whether `line` reads as a record, as [`parse_record`] reads it, without building it: a copy's
+/// scan (`store/kind_index.rs` `scan_segment`) checks every line of every segment it copies, and
+/// each check built the line's whole `msg` tree only to drop it. At 1 GB of chat that was 3.3 GB
+/// of transient blocks per scan (dhat, `chat_size_sweep`), churn glibc kept as free heap it could
+/// not trim: 42-59 MB of it against 6-21 MB at 1 MB, peakRss 1.21x (`ACPMUX_CHAT_SIZE_MALLOC=1`).
+/// The same fields, the same types: `msg` is any JSON value either way, skipped here.
+pub(super) fn record_reads(line: &[u8]) -> serde_json::Result<()> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    #[allow(dead_code)]
+    struct Shape<'a> {
+        seq: u64,
+        at: u64,
+        #[serde(borrow)]
+        dir: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        kind: std::borrow::Cow<'a, str>,
+        msg: serde::de::IgnoredAny,
+        #[serde(default)]
+        host_seq: Option<u64>,
+    }
+    #[cfg(test)]
+    PARSED_LINES.with(|n| n.set(n.get() + 1));
+    serde_json::from_slice::<Shape<'_>>(line).map(|_| ())
+}
+
 /// The seq of a segment's first readable record.
 /// The `kind` of one serialized record, read without parsing it: records are written
 /// `{"seq":..,"at":..,"dir":"..","kind":"..","msg":..}`, so the first `"kind":"` is the
@@ -415,6 +441,6 @@ pub(super) fn first_seq(path: &Path) -> Result<Option<u64>> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "log_line_tests.rs"]
 mod tests;

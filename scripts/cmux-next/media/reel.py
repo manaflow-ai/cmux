@@ -16,7 +16,8 @@ hand-posted <pr>/<name>.mp4 is used only when no tour clip exists.
 Each clip gets a 1.5 s title card ("#N title") and is scaled to publish.py's
 video profile, then all of them are joined into DIR/reel.mp4. DIR/reel.json and
 a self-contained DIR/index.html list every pull request in the build, with its
-clip or "no clip". `--dry-run` prints the plan and writes only reel.json.
+clip or "no clip". The reel holds at most MAX_REEL_CLIPS clips so the publish gate
+can read it in time; the page marks the rest "not in the reel" and links each. `--dry-run` prints the plan and writes only reel.json.
 
 Notes must verify against the content-signing key (a local --notes file needs
 FILE.sig unless --allow-unsigned), and a truncated listing stops the build
@@ -56,6 +57,12 @@ NOTES_BASE = f"{NOTES_HOST}nightly-next/notes"
 CONTENT_PUBLIC_KEY = "AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4="
 CARD_SECONDS = 1.5
 CLIP_SECONDS = 60
+# The publish gate reads reel.mp4 at a frame a second within its fixed OCR limit
+# (scripts/ci/pr_media_privacy.py ocr_file), sized for about 13 clips of 60 s. A build of
+# 68 clips ran past it and the gate held the reel as unreadable (run 46309573249), so the
+# reel stops at this many clips; the rest stay listed on the page with their own link.
+MAX_REEL_CLIPS = 12
+OVER_CAP = f"not in the reel: it shows the first {MAX_REEL_CLIPS} clips"
 TITLE_MAX = 60
 # path_map.py's TOUR_ORDER: the first tour a pull request has is its clip.
 TOUR_ORDER = ("new-tab", "agent-pane", "chief-settings", "glass", "core")
@@ -345,15 +352,24 @@ def build_reel(entries: list[dict[str, Any]], out: Path, repo: str) -> bool:
     segments = []
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
+        kept = 0
         for entry in entries:
             if entry["clip"] == NO_CLIP:
+                continue
+            if kept >= MAX_REEL_CLIPS:
+                entry["omitted"] = OVER_CAP
                 continue
             try:
                 clip = make_segment(entry["pr"], local_clip(entry["pr"], entry["clip"], work, repo), work)
                 segments += [make_card(entry["pr"], entry["title"], work), clip]
+                kept += 1
             except (OSError, ValueError, RuntimeError) as error:
                 print(f"warning: #{entry['pr']}: {error}", file=sys.stderr)
                 entry["error"] = str(error)[:300]
+        omitted = sum(1 for entry in entries if entry.get("omitted"))
+        if omitted:
+            print(f"reel: {omitted} more clips are not in the reel (cap {MAX_REEL_CLIPS}); "
+                  "the page links each one", file=sys.stderr)
         if not segments:
             return False
         concat(segments, out / "reel.mp4", work)
@@ -428,10 +444,15 @@ def render_html(build: str, repo: str, entries: list[dict[str, Any]], reel: bool
             cell = e(clip)
         if entry.get("error"):
             cell += f" (failed: {e(entry['error'][:120])})"
+        if entry.get("omitted"):
+            cell += f" ({e(entry['omitted'])})"
         rows.append(f'<tr><td><a href="{e(link, quote=True)}">#{entry["pr"]}</a></td>'
                     f'<td>{e(entry["title"])}</td><td>{e(entry["author"])}</td><td>{cell}</td></tr>')
     video = ('<video src="reel.mp4" controls playsinline width="1280"></video>' if reel
              else "<p>No clips for this build.</p>")
+    omitted = sum(1 for entry in entries if entry.get("omitted"))
+    if reel and omitted:
+        video += f"\n<p>{omitted} more clips are not in the reel; each is linked below.</p>"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cmux NEXT {e(build)}</title>

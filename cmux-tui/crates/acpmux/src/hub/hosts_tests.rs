@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
 //! remote env check, the process table). Those reads parse only the records they fold: a long
 //! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of
@@ -559,6 +560,7 @@ async fn a_deferred_withdrawal_never_moves_either_adoption_cursor() {
 }
 
 /// Bytes this thread has read (Linux `rchar`): other tests' reads are not counted.
+#[cfg(target_os = "linux")]
 fn read_bytes() -> u64 {
     std::fs::read_to_string("/proc/thread-self/io")
         .ok()
@@ -570,6 +572,7 @@ fn read_bytes() -> u64 {
 
 /// The reads one adoption of host "inc" makes of `session`'s log (`hosts.rs` `adopt_held`), and
 /// what they recovered.
+#[cfg(target_os = "linux")]
 fn adopt_reads(hub: &Arc<Hub>, session: &Arc<Session>) -> String {
     let env = hub.remote_host_env_current(session, "inc");
     let after = hub.last_host_seq(session, "inc");
@@ -581,6 +584,7 @@ fn adopt_reads(hub: &Arc<Hub>, session: &Arc<Session>) -> String {
 
 /// The bytes a second adoption of the same host reads, after the host ran three more turns past
 /// the first one, from a log of `turns` closed turns before it; and the log's size.
+#[cfg(target_os = "linux")]
 async fn second_adoption_reads(turns: u64) -> (u64, u64) {
     let log = hosted_log_of(turns, UPDATES);
     let (hub, root) = hub_with(1, &log).await;

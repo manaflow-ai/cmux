@@ -408,9 +408,9 @@ jobs:
   pinned-asset-store:
     needs: [coalesce, full-carry]
     name: pinned assets exist in store
-    # Tier A of the merged pull request replay (scripts/ci/affected-jobs.json pull_request_skip): a pull request
-    # into feat-cmux-next skips it unless labeled full-ci; the feat-cmux-next push runs it.
-    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    # Runs on every pull request, not Tier A (scripts/ci/affected-jobs.json pull_request_skip notes, #68842): a pin
+    # whose bytes are not published must be refused before it lands, since the nightly consumes it at once.
+    if: ${{ ((github.event.action != 'ready_for_review') && ((!cancelled() && needs.coalesce.outputs.run != 'false' && needs.full-carry.outputs.tier != 'none' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)))) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
@@ -1015,6 +1015,11 @@ jobs:
         timeout-minutes: 5
         run: python3 tests/test_cmux_next_static_capability_runtime_only.py
 
+      - name: The stand-in daemon capability check refuses the stand-in #69977 fixed
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: python3 tests/test_cmux_next_fixture_daemon_capabilities.py
+
       # Two pull requests that each import one name into a webviews file merge into
       # "Identifier has already been declared" and a red web bundle (layoutGeometry, 2026-11-23..27).
       - name: No webviews file imports one name twice
@@ -1527,7 +1532,7 @@ jobs:
   # the land tier and runs only when a merger dispatches it, and the ci guard group's whole-tree test_egress_gate.py
   # step skips there too: #54956 (a771b2ea, 2026-11-27, byo_endpoint.rs and subscriptions/oauth.rs) merged by hand
   # with no cmux-next/fast-gates status and no egress check run at all, and three sites before it (#57271
-  # cmux-vmd provider.rs, #54405 repo_archive.rs, #55035 ChatShareOpener.swift) landed before the fast gate existed
+  # a provider.rs, #54405 repo_archive.rs, #55035 ChatShareOpener.swift) landed before the fast gate existed
   # under a guard step the base already failed. This runs on every pull request head, draft or ready, with no land
   # tier skip (tests/test_head_tier.py KEEP_ON_EVERY_HEAD), when the diff reaches the scanned roots
   # (workflow-start-lint's `egress_sites`); a push is the guard group's whole-tree step. tests/test_cmux_next_guards_route.py.
@@ -2078,17 +2083,37 @@ jobs:
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
           sparse-checkout: scripts/ci
-      - name: Mint a read token with its own quota
-        id: base-red-token
-        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+      - name: Take a CI pool token over the routing App (base-red-token)
+        id: base-red-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
+      - name: Mint a read token with its own quota
+        id: base-red-token-mint
+        # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository) && steps.base-red-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
+      - name: Routing read token (base-red-token)
+        id: base-red-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          POOL: ${{ steps.base-red-token-pool.outputs.token }}
+          MINT: ${{ steps.base-red-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Restore the base's saved tooling-tests verdict (no API call)
         # One writer per shared answer: cmux-next-guards.yml's tooling-tests-verdict job saves each base push run's
         # verdict to the Actions cache, so this decide reads 0 GITHUB_TOKEN calls on a fresh hit, not ~7.
@@ -2412,6 +2437,11 @@ jobs:
         id: tt-crash-class-fast-gate
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-class-fast-gate ')) }}
         run: python3 tests/test_crash_class_fast_gate.py
+
+      - name: The crash gate names a first frame that never drew as infra
+        id: tt-crash-gate-no-socket
+        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-gate-no-socket ')) }}
+        run: python3 tests/test_crash_gate_no_socket.py
 
       - name: The localization debt ratchet
         id: tt-localization-catalog
