@@ -396,6 +396,29 @@
           ]
         },
         {
+          "key": "browser.siteInfo.agentRows",
+          "note": "RFD 0125 D9: on, the site-info popover and the profile menu list the live browser grants (agent, tier, time left, Revoke) and the site's agent default. Off by default while the site-info redraw is on UI hold.",
+          "title": {
+            "key": "settings.browser.siteInfoAgentRows",
+            "text": "Show Agents in Site Info"
+          },
+          "help": {
+            "key": "settings.browser.siteInfoAgentRows.help",
+            "text": "Site info lists the agents you lent this site to, with time left and Revoke."
+          },
+          "kind": "toggle",
+          "swift_owner": "SiteInfoAgentRowsSetting",
+          "default": false,
+          "keywords": [
+            "agent",
+            "site info",
+            "grant",
+            "lease",
+            "revoke",
+            "privacy"
+          ]
+        },
+        {
           "key": "browser.agentMouse.motion",
           "note": "How an agent's pointer moves in browser tabs.",
           "title": {

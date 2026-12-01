@@ -39,7 +39,7 @@ pub(super) fn create_browser_grant_schema(transaction: &Transaction<'_>) -> anyh
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct BrowserGrant {
     pub id: String,
     pub profile_id: String,

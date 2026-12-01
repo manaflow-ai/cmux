@@ -30,6 +30,9 @@ declare namespace Cmux {
   type BrowserDeviceAddResult = { device: Cmux.JsonValue }
   type BrowserDeviceList = { chrome: Cmux.JsonValue; devices: Array<Cmux.JsonValue> }
   type BrowserDeviceRemoveResult = { removed: boolean }
+  type BrowserGrant = { id: string; profile_id: string; agent_scope: "session" | "agent" | "workspace"; holder: string; site: string; tier: "read" | "act" | "commit"; expires_at: string; expires_in_ms: string; granted_via: string }
+  type BrowserGrantList = { grants: Array<Cmux.BrowserGrant>; site?: string; site_default?: "never" | "ask" | "read" }
+  type BrowserGrantRevokeResult = { id: string; site: string; revoked_at: string | null; changed: boolean }
   type BrowserImportReadError = { kind: string; message: string }
   type BrowserImportReadResult = { ok?: Cmux.JsonValue | null; error?: Cmux.BrowserImportReadError }
   type BrowserImportSearchEngine = { name: string; keyword?: string; search: string; suggest?: string }
@@ -716,6 +719,12 @@ interface CmuxGlobal {
     forward: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; browser: string; expected_revision?: string }, Cmux.MutationResult<Cmux.BrowserSnapshot>>
     /** `browser.get` (read, scope `browser:read`) */
     get: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; browser: string }, Cmux.BrowserSnapshot>
+    grant: {
+      /** `browser.grant.list` (read, scope `browser:read`) */
+      list: CmuxOp<{ machine?: string; session?: string; site?: string; profile?: string }, Cmux.BrowserGrantList>
+      /** `browser.grant.revoke` (mutation, scope `browser:write`) */
+      revoke: CmuxOp<{ machine?: string; session?: string; id: string }, Cmux.MutationResult<Cmux.BrowserGrantRevokeResult>>
+    }
     input: {
       /** `browser.input.key` (mutation, scope `browser:execute`) */
       key: CmuxOp<{ machine?: string; session?: string; workspace?: string; screen?: string; pane?: string; tab?: string; browser: string; key: string; kind?: "down" | "up" | "press"; modifiers?: Array<Cmux.InputModifier>; expected_revision?: string }, Cmux.MutationResult<Cmux.EmptyResult>>

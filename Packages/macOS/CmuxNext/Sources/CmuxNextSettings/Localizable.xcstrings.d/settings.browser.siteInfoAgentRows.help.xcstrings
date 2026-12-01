@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.browser.siteInfoAgentRows.help" : {
+      "comment" : "Settings > Browser > Agent Input: help under the toggle that lists agents holding browser grants in site info (RFD 0125 D9)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Site info lists the agents you lent this site to, with time left and Revoke."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "تعرض معلومات الموقع الوكلاء الذين أعرتهم هذا الموقع، مع الوقت المتبقي وزر الإلغاء."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Informacije o stranici prikazuju agente kojima ste posudili ovu stranicu, s preostalim vremenom i opozivom."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Webstedsinfo viser de agenter, du har lånt dette websted til, med resterende tid og Tilbagekald."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Website-Infos zeigen die Agenten, denen du diese Website geliehen hast, mit Restzeit und Widerrufen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La información del sitio muestra los agentes a los que prestaste este sitio, con el tiempo restante y Revocar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Les infos du site listent les agents à qui vous avez prêté ce site, avec le temps restant et Révoquer."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Le informazioni sul sito elencano gli agenti a cui hai prestato questo sito, con il tempo rimasto e Revoca."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "サイト情報に、このサイトを貸したエージェントと残り時間、取り消しを表示します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ព័ត៌មានគេហទំព័របង្ហាញភ្នាក់ងារដែលអ្នកបានខ្ចីគេហទំព័រនេះ ជាមួយពេលវេលានៅសល់ និងដកហូត។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "사이트 정보에 이 사이트를 빌려준 에이전트와 남은 시간, 취소가 표시됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Nettstedsinfo viser agentene du har lånt ut dette nettstedet til, med gjenværende tid og Tilbakekall."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Informacje o witrynie pokazują agentów, którym użyczono tej witryny, z pozostałym czasem i opcją Odwołaj."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "As informações do site listam os agentes a quem você emprestou este site, com o tempo restante e Revogar."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "В сведениях о сайте показаны агенты, которым вы одолжили этот сайт, с оставшимся временем и кнопкой «Отозвать»."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ข้อมูลเว็บไซต์แสดงเอเจนต์ที่คุณให้ยืมเว็บไซต์นี้ พร้อมเวลาที่เหลือและเพิกถอน"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Site bilgisi, bu siteyi ödünç verdiğiniz ajanları kalan süre ve İptal ile listeler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Відомості про сайт показують агентів, яким ви позичили цей сайт, із залишком часу та кнопкою «Відкликати»."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Thông tin trang web liệt kê các tác tử bạn đã cho mượn trang này, kèm thời gian còn lại và Thu hồi."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "网站信息列出你借出此网站的代理，以及剩余时间和撤销。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "網站資訊列出你借出此網站的代理，以及剩餘時間和撤銷。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

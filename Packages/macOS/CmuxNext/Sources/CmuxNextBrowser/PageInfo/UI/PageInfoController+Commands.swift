@@ -70,6 +70,8 @@ extension PageInfoController {
                 guard await revoking.turnOnCertificateWarnings() else { return }
                 tab.delegate?.browserTab(tab, didRequest: .notice(notice))
             }
+        case .revokeGrant(let id):
+            revokeGrant(id)
         case .show, .close, .reload:
             break
         }
@@ -155,6 +157,7 @@ extension PageInfoController {
         let origin = model.site.origin
         let host = model.site.host
         livePermissions = [:]
+        loadAgents()
         loadTask = Task { [weak self] in
             if let origin {
                 let live = await provider.pageInfoLivePermissions(origin: origin)

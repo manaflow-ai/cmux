@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "An agent must not hide from the person which agents hold their sign-ins."
+}

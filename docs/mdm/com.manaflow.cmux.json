@@ -3982,6 +3982,12 @@
       "title" : "Site Engines",
       "type" : "object"
     },
+    "browser.siteInfo.agentRows" : {
+      "default" : false,
+      "description" : "Site info lists the agents you lent this site to, with time left and Revoke.",
+      "title" : "Show Agents in Site Info",
+      "type" : "boolean"
+    },
     "browser.toolbarButtons" : {
       "default" : [
         "media",

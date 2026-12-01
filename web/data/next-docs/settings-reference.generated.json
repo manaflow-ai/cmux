@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 895,
+  "count": 896,
   "sections": [
     {
       "id": "general",
@@ -7624,6 +7624,14 @@
             "tv.apple.com": "webkit"
           },
           "group": "Engine"
+        },
+        {
+          "key": "browser.siteInfo.agentRows",
+          "title": "Show Agents in Site Info",
+          "help": "Site info lists the agents you lent this site to, with time left and Revoke.",
+          "kind": "toggle",
+          "default": false,
+          "group": "Agent Input"
         },
         {
           "key": "browser.toolbar.back",

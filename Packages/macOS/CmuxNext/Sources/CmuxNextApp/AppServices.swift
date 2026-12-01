@@ -752,7 +752,7 @@ final class AppServices {
         cache.onTerminalConfirmed = { [weak self] tab, daemon in self?.terminalConfirmed(tab, on: daemon) }
         cache.onBrowserEntryCreated = { [registry, weak self] entry in
             guard let self else { return }
-            PageInfoHandlers.installRouter(on: entry, registry: registry)
+            PageInfoHandlers.installRouter(on: entry, registry: registry, services: self)
             CertificateWarningHandlers.installRouter(on: entry, registry: registry)
             BrowserToolbarHandlers.install(on: entry, services: self)
             installOmnibarHooks(on: entry)

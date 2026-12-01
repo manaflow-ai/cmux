@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextBrowser
+import CmuxNextBrowserTabs
 
 /// Page Info actions (the omnibar's "View site information" bubble). Each
 /// handler runs the matching `PageInfoCommand` on the targeted page; the
@@ -19,10 +20,7 @@ enum PageInfoHandlers {
             }
             registry.bind(actionID, unavailable: { reason(ActionInvocation()) }, run: { invocation in
                 let (_, chrome) = try context.shownPage(invocation)
-                var arguments: [String: String] = [:]
-                for (name, value) in invocation.arguments {
-                    if let text = value.stringValue { arguments[name] = text }
-                }
+                let arguments = invocation.arguments.compactMapValues(\.stringValue)
                 do throws(PageInfoCommandError) {
                     try chrome.pageInfo.run(PageInfoCommand.from(actionID: id, arguments: arguments))
                 } catch {
@@ -36,8 +34,10 @@ enum PageInfoHandlers {
 
     /// Bubble controls run their registry action, targeted at the bubble's own tab (it may not be
     /// the focused pane's). Set on the chrome: the bubble is made when it first opens.
-    static func installRouter(on entry: BrowserEntry, registry: ActionRegistry) {
+    static func installRouter(on entry: BrowserEntry, registry: ActionRegistry, services: AppServices) {
         let tabID = entry.key
+        entry.state.pageInfoAgents = BrowserGrantRows(connection: { [weak services] in services?.daemon.connection },  // RFD 0125 D9
+                                                      enabled: { [weak services] in services?.settings?.snapshot.browserSiteInfoAgentRows ?? false })
         entry.state.pageInfoCommandRouter = { [weak registry] command in
             guard let registry, let action = command.action else { return false }
             let invocation = ActionInvocation(

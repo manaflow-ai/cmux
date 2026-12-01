@@ -38,6 +38,8 @@ public final class BrowserChromeTabState: Sendable {
         didSet { chrome?.certificateWarningRouter = certificateWarningRouter }
     }
     public var pageInfoCommandRouter: ((PageInfoCommand) -> Bool)? { didSet { chrome?.pageInfoCommandRouter = pageInfoCommandRouter } }
+    /// The Page Info bubble's "Agents on this site" rows (RFD 0125 D9); nil draws none. Read when the bubble opens.
+    public var pageInfoAgents: (any PageInfoAgentSource)?
     public var extensionMenuHandler: (any ExtensionMenuHandling)? { didSet { chrome?.extensionMenuHandler = extensionMenuHandler } }
     public var onFocusModeBadgePress: (() -> Void)? { didSet { chrome?.onFocusModeBadgePress = onFocusModeBadgePress } }
     public var history: (any BrowserHistoryStore)? {

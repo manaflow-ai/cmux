@@ -46,6 +46,16 @@
       "class": "read",
       "digest": "e48b4bffa370a7be"
     },
+    "browser.grant.list": {
+      "source": "local",
+      "class": "read",
+      "digest": "e289ce1b73647bdd"
+    },
+    "browser.grant.revoke": {
+      "source": "local",
+      "class": "mutation",
+      "digest": "7ddf356f74902a73"
+    },
     "browser.input.key": {
       "source": "local",
       "class": "mutation",

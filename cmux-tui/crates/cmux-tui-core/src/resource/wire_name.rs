@@ -236,6 +236,8 @@ impl ResourceOperation {
             Self::BrowserTabEmulateClear => "browser.tab.emulate.clear",
             Self::BrowserTabSetProfile => "browser.tab.set_profile",
             Self::BrowserProfileList => "browser.profile.list",
+            Self::BrowserGrantList => "browser.grant.list",
+            Self::BrowserGrantRevoke => "browser.grant.revoke",
             Self::BrowserProfileCreate => "browser.profile.create",
             Self::BrowserProfileOpen => "browser.profile.open",
             Self::KeybindingsGet => "keybindings.get",

@@ -319,6 +319,8 @@ const fn access(operation: Op) -> Access {
         | Op::BrowserTabEmulateClear
         | Op::BrowserTabSetProfile
         | Op::BrowserProfileList
+        | Op::BrowserGrantList
+        | Op::BrowserGrantRevoke
         | Op::BrowserProfileCreate
         | Op::BrowserProfileOpen
         | Op::PaletteUsageGet

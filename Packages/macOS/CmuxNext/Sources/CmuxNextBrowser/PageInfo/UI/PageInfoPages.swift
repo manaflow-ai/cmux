@@ -21,7 +21,7 @@ import CmuxNextDesign
 
     private func mainPage() -> NSView {
         let site = model.site
-        var views: [NSView] = [header(site.displayName, subtitle: nil, back: false)]
+        var views: [NSView] = [header(site.displayName, subtitle: nil, back: false)] + agentSection()
         guard let connection = site.connection else {
             views.append(identityRow(for: site.kind))
             return stack(views)

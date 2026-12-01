@@ -28,6 +28,8 @@ public nonisolated enum PageInfoCommand: Hashable, Sendable {
     /// Turns certificate warnings on again for a site the user proceeded
     /// past, and reloads (Chrome's "Turn on warnings").
     case reenableCertificateWarnings
+    /// Ends one browser grant of "Agents on this site" (RFD 0125 D9): the row's Revoke.
+    case revokeGrant(id: String)
     case reload
     case close
 
@@ -51,7 +53,7 @@ public nonisolated enum PageInfoCommand: Hashable, Sendable {
         case .show(.main): (PageInfoCommand.showActionID, [:])
         case .show(.security): (PageInfoCommand.connectionActionID, [:])
         case .show(.cookies): (PageInfoCommand.cookiesActionID, [:])
-        case .show(.permission), .reload, .close: nil
+        case .show(.permission), .revokeGrant, .reload, .close: nil
         case .showCertificate: (PageInfoCommand.certificateActionID, [:])
         case .setPermission(let kind, let setting): (PageInfoCommand.setPermissionActionID, ["permission": kind.rawValue, "setting": setting.rawValue])
         case .resetPermissions: (PageInfoCommand.resetPermissionsActionID, [:])

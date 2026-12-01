@@ -11,6 +11,8 @@ final class PageInfoRowView: PopupRowView {
         case chevron
         case externalLink
         case toggle(Bool)
+        /// Trailing text that names what a click does ("Revoke").
+        case text(String)
     }
 
     var onToggle: ((Bool) -> Void)? {
@@ -52,6 +54,8 @@ final class PageInfoRowView: PopupRowView {
                 size: PageInfoStyle.iconSize - 2) ?? NSImage())
             image.themeTint = { PageInfoStyle.secondaryText }
             return image
+        case .text(let text):
+            return PageInfoStyle.label(text, font: PageInfoStyle.captionFont, color: PageInfoStyle.secondaryText)
         case .toggle(let on):
             let toggle = PageInfoToggle()
             toggle.isOn = on

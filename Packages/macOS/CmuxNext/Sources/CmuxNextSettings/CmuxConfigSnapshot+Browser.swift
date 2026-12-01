@@ -7,5 +7,11 @@ nonisolated extension CmuxConfigSnapshot {
         _ = BrowserPasswordsSetting.parse(root, diagnostics: &snapshot.diagnostics)
         _ = BrowserVerificationAutofillSetting.parse(root, diagnostics: &snapshot.diagnostics)
         _ = BrowserToolbarButtonsSetting.parse(root, diagnostics: &snapshot.diagnostics) // the app reads the root (`current`)
+        if let diagnostic = SiteInfoAgentRowsSetting().parse(root).1 { snapshot.diagnostics.append(diagnostic) }
     }
+}
+
+extension CmuxConfigSnapshot {
+    /// `browser.siteInfo.agentRows` (``SiteInfoAgentRowsSetting``): off when unset or invalid.
+    public var browserSiteInfoAgentRows: Bool { SiteInfoAgentRowsSetting().value(in: root) }
 }

@@ -17,6 +17,8 @@ pub(super) enum OperationOwner {
     /// `browser.tab.set_profile` and `browser.profile.*`
     /// (browser_profile_ops.rs).
     BrowserProfile,
+    /// `browser.grant.*` (browser_grant_ops.rs): the leases of D9's rows.
+    BrowserGrant,
     Credential,
     Connection,
     /// Settings (the settings file): the config owner (resource_router/config.rs).
@@ -186,6 +188,9 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::BrowserProfileList
         | ResourceOperation::BrowserProfileCreate
         | ResourceOperation::BrowserProfileOpen => OperationOwner::BrowserProfile,
+        ResourceOperation::BrowserGrantList | ResourceOperation::BrowserGrantRevoke => {
+            OperationOwner::BrowserGrant
+        }
         ResourceOperation::WorkspaceOpenUrl => OperationOwner::OpenUrl,
         ResourceOperation::StashCreate
         | ResourceOperation::StashList

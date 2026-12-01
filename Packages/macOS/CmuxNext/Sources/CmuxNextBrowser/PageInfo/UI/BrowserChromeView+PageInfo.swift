@@ -15,6 +15,7 @@ extension BrowserChromeView {
     func makePageInfoController() -> PageInfoController {
         let controller = PageInfoController(tab: { [weak self] in self?.tab }, anchor: { [weak self] in self?.addressBar.pageInfoAnchor })
         controller.onReturnFocus = { [weak self] in self?.returnFocusToPage() }
+        controller.agentSource = { [weak self] in self?.boundState?.pageInfoAgents }
         return controller
     }
 
