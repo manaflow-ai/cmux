@@ -9,13 +9,23 @@ on:
   pull_request:
     branches: [feat-cmux-next]
     types: [edited, synchronize, opened, reopened]
+  # A dispatch runs one named profile with no pull request: RFD 0167 row 3's daily reading (`row3`), which main's
+  # cloud-wake-echo.yml schedule dispatches here (GitHub runs schedules only from main) and NOW reads from the artifact.
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: The run profile (row3 = RFD 0167 row 3)
+        required: true
+        default: row3
+        type: choice
+        options: [row3]
 
 permissions:
   contents: read
 
 concurrency:
   # An edit that leaves the body as it was skips, in a group of its own, so it never replaces a pending real run.
-  group: cloud-wake-echo-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}${{ github.event.action == 'edited' && github.event.changes.body == null && format('-noop-{0}', github.run_id) || '' }}
+  group: cloud-wake-echo-${{ github.event.pull_request.number || format('dispatch-{0}', github.run_id) }}-${{ github.event.pull_request.head.sha }}${{ github.event.action == 'edited' && github.event.changes.body == null && format('-noop-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
 env:
@@ -25,6 +35,7 @@ env:
 jobs:
   wake-echo:
     if: >-
+      github.event_name == 'workflow_dispatch' ||
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(github.event.pull_request.body, 'wake-echo: run') &&
       (github.event.action != 'edited' || github.event.changes.body != null)
@@ -52,10 +63,12 @@ jobs:
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          DISPATCH_PROFILE: ${{ inputs.profile }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/$WAKE_ECHO_SUBDIR"
           mkdir -p "$out"
+          if [ "${GITHUB_EVENT_NAME}" = workflow_dispatch ]; then PR_BODY="wake-echo-profile: ${DISPATCH_PROFILE}"; fi
           deadline=$(( $(date +%s) + 125 * 60 ))
           # `wake-echo-hold: N` alone on a body line (seconds, 1-600) sleeps the machine N s per cycle. A user's machine
           # sleeps minutes, not 5 s: runs 46179135080/46183663043 saw the guest stop for 2-4 s and run again 3-5 s
@@ -73,6 +86,7 @@ jobs:
           # `wake-echo-profile: row3` alone on a body line: RFD 0167 row 3's run (dev backend, our own hosts, the dev test
           # team) without naming the provider in a public PR body (public-body-guard refuses it).
           profile=""; if printf '%s\n' "$PR_BODY" | tr -d '\r' | grep -qx 'wake-echo-profile: row3'; then profile=row3; provider=own-host; echo "wake-echo: profile row3"; fi
+          printf '%s' "$profile" > "$out/profile"
           provider_arg=""; if [ -n "$provider" ]; then provider_arg="--machine-provider $provider"; echo "wake-echo: provider ${provider}"; fi
           # `wake-echo-backend: dev` alone on a body line runs against cmux-platform-development, whose own-host settings
           # (cmux-platform dev-own-host-settings.yml) point at a live host; staging lists no test team on
@@ -111,6 +125,16 @@ jobs:
           backend=$(cat "$out/backend" 2>/dev/null || echo staging)
           team=$(cat "$out/team" 2>/dev/null || true); team_arg=""; if [ -n "$team" ]; then team_arg="--team $team"; fi
           bun scripts/cmux-next/cloud-journey.ts --backend "$backend" --cleanup-wake-record "$out/created-machine.json" $team_arg
+      - name: Tag the artifact with its profile
+        # NOW (cmuxterm-hq now_wake_echo.py) reads cloud.resume_to_echo_p95_s from the newest `profile: row3` artifact.
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/$WAKE_ECHO_SUBDIR"
+          profile=$(cat "$out/profile" 2>/dev/null || true)
+          if [ -n "$profile" ] && [ -f "$out/wake-echo.json" ]; then
+            PROFILE="$profile" FILE="$out/wake-echo.json" bun -e 'const f=process.env.FILE; const d=JSON.parse(await Bun.file(f).text()); d.profile=process.env.PROFILE; await Bun.write(f, JSON.stringify(d));'
+            echo "wake-echo: artifact tagged profile ${profile}"
+          fi
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
