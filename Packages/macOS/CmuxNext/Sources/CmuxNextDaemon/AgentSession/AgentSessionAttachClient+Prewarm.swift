@@ -52,9 +52,10 @@ extension AgentSessionAttachClient {
                 throw AgentSessionAttachError(code: Self.startUnsupported, message: "the daemon does not serve this start")
             }
         }
-        guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
+        guard callerOwnsVM, served.prewarm, cwd != nil || served.prewarmChatFolder,
+              !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
               !needsBinding || (served.boundCredentials && served.credentialReattach),
-              claudeAuth == nil || (credentials == nil && served.vmKind),
+              claudeAuth == nil || (credentials == nil && served.vmKind && served.prewarmClaudeAuth),
               !isEarly || served.prewarmEarly else { return (false, false) }
         let connection = credentialConnection.map { served.boundCredentials ? $0 : String($0.prefix(while: { $0 != ":" })) }
         var params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,

@@ -17,10 +17,12 @@
 //! which a withdrawal reaches in acpmux's pool as it reaches bound chats; endpoint credentials never are.
 //!
 //! Gated as the start is, and narrower: only on the caller's own Cloud VM (never a Mac, an SSH
-//! host, a team VM or a phone's channel), only for an unbound agent tab of this store, only in the
-//! start's own folder (an explicit one the home rule allows, or with none the chat's own
-//! `~/chats/<id>`, `agent-session-prewarm-chat-folder-v1`), and only in a folder whose trust
-//! answer lets the agent start. It changes no tab and binds nothing; acpmux's hidden session ends by itself when no
+//! host, a team VM or a phone's channel), only for an unbound agent tab of this store — or, for
+//! an early prewarm (`agent-session-prewarm-early-v1`), before the tab exists when given a
+//! canonical `workspace_key` and an explicit folder — only in the start's own folder (an explicit
+//! one the home rule allows, or with none the chat's own `~/chats/<id>`,
+//! `agent-session-prewarm-chat-folder-v1`), and only in a folder whose trust answer lets the agent
+//! start. It changes no tab and binds nothing; acpmux's hidden session ends by itself when no
 //! start takes it (`pool.idleMinutes`).
 
 use super::*;
@@ -181,7 +183,7 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     let (surface, workspace_key, params) = raw.into_parts();
     let workspace_key_ok = workspace_key
         .as_deref()
-        .is_none_or(|key| (1..=128).contains(&key.len()) && !key.chars().any(char::is_control));
+        .is_none_or(crate::workspace_registry::is_canonical_workspace_key);
     if !workspace_key_ok || (surface.is_some() && workspace_key.is_some()) {
         return super::super::bad_field::refuse_field(writer, id, Some("workspace_key"));
     }

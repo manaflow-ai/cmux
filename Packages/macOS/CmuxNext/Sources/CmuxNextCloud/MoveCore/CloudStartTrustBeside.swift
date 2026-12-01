@@ -100,11 +100,21 @@ public struct CloudStartTrustBeside {
                                          log: @escaping @Sendable (String) -> Void) async {
         if let earlyStart, let task = earlyStart.prewarmTask {
             if !trusted {
-                // No folder trust to wait on: let the early prewarm finish in the background without delaying hand-off.
+                // No folder trust to wait on: detach so hand-off isn't delayed, and still fall back to a surface prewarm if the early hint wasn't accepted.
                 earlyStart.detach()
+                guard let prewarm else { return }
+                // task-owner: detached background watcher for one best-effort fallback prewarm; ends as soon as the early task settles
+                Task { @MainActor in
+                    let answer = await task.value
+                    guard !answer.accepted, sameAccount() else { return }
+                    let began = ContinuousClock.now
+                    prewarm.begin(surface: surface, endpoint: endpoint, ownerLink: ownerLink, permissionMode: permissionMode, credentials: read) {
+                        log("\($0) in \(CloudStartSteps.milliseconds(began.duration(to: .now))) ms")
+                    }
+                }
                 return
             }
-            let answer = await task.value
+            let answer = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
             if answer.trusted { return }
             await AgentSessionAttachClient.trustCopiedFolder(cwd, sourceTrusted: trusted, surface: surface, ownerLink: ownerLink, endpoint: endpoint)
             guard !answer.accepted, let prewarm else { return }
