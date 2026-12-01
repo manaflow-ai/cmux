@@ -51,6 +51,20 @@ that turn's steps, from the latest matching message: its step is the number of t
 {{result.N}} and {{prompt}} read only that turn (its results from 0, its matching message). A turn of 100 numbered
 tool calls (the Cloud chaos leg's counting turn) can so run in a session whose earlier turns already called tools.
 
+Attachments: {{attachment}} and {{attachment~REGEX}} read what the conversation's user messages attached: an Anthropic
+image or document block, an OpenAI input_image or input_file, a Gemini inlineData part. Text is its text; a PNG is its
+tEXt chunks ("keyword: text" lines), so a test image can carry a fact only a reader of the attachment could repeat;
+other bytes are "binary N bytes sha256 H". A request's log row counts them ("attachments").
+
+A text step may carry "chunks": N (1 to 5000) and "chunk_ms": M (0 to 2000): its text streams as N deltas, M ms apart,
+a long slow stream as a real model's is (the protocols' own delta events; a non-streamed request is answered whole).
+
+Gemini (POST /v1beta/models/MODEL:generateContent, and :streamGenerateContent, with ?alt=sse for SSE), for Gemini CLI
+and opencode's Google provider: contents with text, functionCall and functionResponse parts; tools'
+functionDeclarations are the offered tools, and a shell step calls run_shell_command (or the first offered tool named
+like shell, bash or exec) with {"command": ...}. Errors and faults answer in Google's shape ({"error": {"code", "message",
+"status"}}). The credential logged is the x-goog-api-key header.
+
 Every request is one JSON line in --log: the protocol, path, model, whether it streamed, the step it got, the tool
 names offered and the SHA-256 of the credential it carried (Authorization bearer or x-api-key, never the value), so
 a test can prove a forwarded login reached the harness without the test ever holding a real one. GET /__stub/info
@@ -77,21 +91,24 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 # Bump on any change a script or a test could notice (wire shapes, template grammar, log fields).
-STUB_VERSION = 7  # 7: {{context}} templates; 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
+STUB_VERSION = 8  # 8: {{attachment}} templates, a text step's "chunks"/"chunk_ms" long stream, the Gemini wire format; 7: {{context}} templates; 2: {{prompt}} templates; 3: per-turn scripts ("turns"); 4: a step's "pause"; 5: error steps, delay_ms, /__stub/faults; 6: a tool step's "name_match"
 
 DEFAULT_SCRIPT: dict[str, Any] = {"version": 1, "steps": [{"text": "Stub reply {{nonce}}."}]}
 # Codex's exec_command result starts with a header (Chunk ID, Wall time, exit code, token count) before "Output:";
 # {{result.N}} is the command's own output, as it is for Claude Code's Bash.
 _CODEX_EXEC_HEADER = re.compile(r"\A(?:(?:Chunk ID|Wall time|Process exited|Process running|Original token count)[^\n]*\n)+Output:\n")
-_TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|context|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
+_TEMPLATE = re.compile(r"\{\{\s*(nonce|(?:prompt|context|attachment|result\.(\d+))(?:~(.*?))?)\s*\}\}", re.S)
 
 
 class Results(list):
     """A conversation's tool result texts, in order, with the text of its last user message as .prompt."""
 
-    def __init__(self, items: list[str] = (), prompt: str = "", prompts: list[tuple[str, int]] | None = None, context: str = "") -> None:
+    def __init__(self, items: list[str] = (), prompt: str = "", prompts: list[tuple[str, int]] | None = None, context: str = "",
+                 attachments: list[str] | None = None) -> None:
         super().__init__(items)
         self.prompt = prompt
+        # What the user messages attached, one text per attachment (attachment_text): what {{attachment}} reads.
+        self.attachments = attachments if attachments is not None else []
         # The request's system prompt and every user message's text, in order: what {{context}} reads.
         self.context = context
         # Every user message's text, in order, with how many tool results came before it.
@@ -170,6 +187,11 @@ def check_steps(path: str, steps: list[Any]) -> None:
             re.compile(step["tool"]["name_match"])
         if ("text" in step and not isinstance(step["text"], str)) or ("shell" in step and not isinstance(step["shell"], str)):
             raise ValueError(f"{path}: step {i}: text and shell are strings")
+        for key, top in (("chunks", 5000), ("chunk_ms", 2000)):
+            if key in step and (isinstance(step[key], bool) or not isinstance(step[key], int) or not (1 if key == "chunks" else 0) <= step[key] <= top):
+                raise ValueError(f"{path}: step {i}: {key} is a whole number up to {top}")
+        if ("chunks" in step or "chunk_ms" in step) and "text" not in step:
+            raise ValueError(f"{path}: step {i}: chunks and chunk_ms go on a text step")
         pause = step.get("pause", 0)
         if isinstance(pause, bool) or not isinstance(pause, (int, float)) or not 0 <= pause <= 10:
             raise ValueError(f"{path}: step {i}: pause is a number of seconds from 0 to 10")
@@ -187,6 +209,8 @@ def render(template: str, nonce: str, results: list[str]) -> str:
             return nonce
         if m.group(1).startswith("context"):
             text = getattr(results, "context", "").strip()
+        elif m.group(1).startswith("attachment"):
+            text = "\n".join(getattr(results, "attachments", [])).strip()
         elif m.group(2) is None:
             text = getattr(results, "prompt", "").strip()
         else:
@@ -222,8 +246,65 @@ def _text_of(content: Any) -> str:
     return "" if content is None else str(content)
 
 
+def png_text(data: bytes) -> str | None:
+    """A PNG's tEXt chunks as "keyword: text" lines, or None when DATA is not a PNG."""
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return None
+    out, at = [], 8
+    while at + 8 <= len(data):
+        size = int.from_bytes(data[at:at + 4], "big")
+        kind, chunk = data[at + 4:at + 8], data[at + 8:at + 8 + size]
+        if kind == b"tEXt" and b"\0" in chunk:
+            key, _, text = chunk.partition(b"\0")
+            out.append(f"{key.decode('latin-1')}: {text.decode('latin-1')}")
+        at += 12 + size
+    return "\n".join(out)
+
+
+def attachment_text(data: bytes | str) -> str:
+    """One attachment as text: its text, a PNG's tEXt facts, else its size and SHA-256."""
+    if isinstance(data, str):
+        return data
+    facts = png_text(data)
+    if facts is not None:
+        return facts or f"png {len(data)} bytes"
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return f"binary {len(data)} bytes sha256 {hashlib.sha256(data).hexdigest()}"
+
+
+def _b64(value: Any) -> bytes:
+    import base64
+    try:
+        return base64.b64decode(value or "", validate=False)
+    except (ValueError, TypeError):
+        return b""
+
+
+def _data_url(url: Any) -> bytes:
+    if isinstance(url, str) and url.startswith("data:") and "," in url:
+        return _b64(url.split(",", 1)[1])
+    return b""
+
+
+def anthropic_attachments(content: Any) -> list[str]:
+    out = []
+    for c in content if isinstance(content, list) else []:
+        if not isinstance(c, dict) or c.get("type") not in ("image", "document"):
+            continue
+        src = c.get("source") or {}
+        if src.get("type") == "text":
+            out.append(attachment_text(str(src.get("data", ""))))
+        elif src.get("type") == "base64":
+            out.append(attachment_text(_b64(src.get("data"))))
+        elif src.get("type") == "content":
+            out.append(_text_of(src.get("content")))
+    return out
+
+
 def anthropic_results(body: dict[str, Any]) -> Results:
-    out, prompt, prompts = [], "", []
+    out, prompt, prompts, attached = [], "", [], []
     system = body.get("system")
     context = [system if isinstance(system, str) else "\n".join(
         c.get("text", "") for c in system or [] if isinstance(c, dict) and c.get("type") == "text")]
@@ -234,13 +315,14 @@ def anthropic_results(body: dict[str, Any]) -> Results:
         if isinstance(content, list):
             out += [_text_of(c.get("content")) for c in content if isinstance(c, dict) and c.get("type") == "tool_result"]
         if m.get("role") == "user":
+            attached += anthropic_attachments(content)
             text = content if isinstance(content, str) else "\n".join(
                 c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
             if text.strip():
                 prompt = text
                 prompts.append((text, len(out)))
                 context.append(text)
-    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()), attached)
 
 
 def openai_results(body: dict[str, Any]) -> Results:
@@ -250,10 +332,15 @@ def openai_results(body: dict[str, Any]) -> Results:
         return Results([], items, None, "\n".join(c for c in (instructions, items) if c.strip()))
     if not isinstance(items, list):
         return Results([], "", None, instructions)
-    out, prompt, prompts, context = [], "", [], [instructions]
+    out, prompt, prompts, context, attached = [], "", [], [instructions], []
     for it in items:
         if isinstance(it, dict) and it.get("role") == "user":
             content = it.get("content")
+            for c in content if isinstance(content, list) else []:
+                if isinstance(c, dict) and c.get("type") == "input_image":
+                    attached.append(attachment_text(_data_url(c.get("image_url"))))
+                elif isinstance(c, dict) and c.get("type") == "input_file":
+                    attached.append(attachment_text(_data_url(c.get("file_data")) or _b64(c.get("file_data"))))
             text = content if isinstance(content, str) else "\n".join(
                 c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") in ("input_text", "text"))
             if text.strip():
@@ -272,21 +359,53 @@ def openai_results(body: dict[str, Any]) -> Results:
                 if isinstance(parsed, dict) and isinstance(parsed.get("output"), str):
                     raw = parsed["output"]
             out.append(_CODEX_EXEC_HEADER.sub("", _text_of(raw), count=1))
-    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()))
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()), attached)
+
+
+def gemini_results(body: dict[str, Any]) -> Results:
+    """Gemini generateContent: user parts' text and inlineData, and functionResponse parts as tool results."""
+    sys_parts = ((body.get("systemInstruction") or body.get("system_instruction") or {}).get("parts")) or []
+    context = ["\n".join(p.get("text", "") for p in sys_parts if isinstance(p, dict))]
+    out, prompt, prompts, attached = [], "", [], []
+    for c in body.get("contents") or []:
+        if not isinstance(c, dict):
+            continue
+        parts = [p for p in c.get("parts") or [] if isinstance(p, dict)]
+        for p in parts:
+            fr = p.get("functionResponse") or p.get("function_response")
+            if isinstance(fr, dict):
+                resp = fr.get("response")
+                out.append(_text_of(resp.get("output", resp.get("content", resp)) if isinstance(resp, dict) else resp))
+        if c.get("role", "user") == "user":
+            for p in parts:
+                inline = p.get("inlineData") or p.get("inline_data")
+                if isinstance(inline, dict):
+                    attached.append(attachment_text(_b64(inline.get("data"))))
+            text = "\n".join(p.get("text", "") for p in parts if isinstance(p.get("text"), str))
+            if text.strip():
+                prompt = text
+                prompts.append((text, len(out)))
+                context.append(text)
+    return Results(out, prompt, prompts, "\n".join(c for c in context if c.strip()), attached)
 
 
 def tool_names(body: dict[str, Any]) -> list[str]:
     names = []
     for t in body.get("tools") or []:
-        if isinstance(t, dict):
-            names.append(t.get("name") or (t.get("function") or {}).get("name") or t.get("type") or "")
+        if not isinstance(t, dict):
+            continue
+        decls = t.get("functionDeclarations") or t.get("function_declarations")
+        if isinstance(decls, list):
+            names += [d.get("name", "") for d in decls if isinstance(d, dict)]
+            continue
+        names.append(t.get("name") or (t.get("function") or {}).get("name") or t.get("type") or "")
     return names
 
 
 def credential_sha256(headers: Any) -> str:
     auth = headers.get("authorization") or ""
     cred = auth[7:] if auth.lower().startswith("bearer ") else auth
-    cred = cred or headers.get("x-api-key") or ""
+    cred = cred or headers.get("x-api-key") or headers.get("x-goog-api-key") or ""
     return hashlib.sha256(cred.encode()).hexdigest() if cred else ""
 
 
@@ -324,6 +443,29 @@ def openai_tool_call(step: dict[str, Any], offered: list[str], nonce: str, resul
     if "local_shell" in offered:
         return {"kind": "local_shell_call", "command": ["bash", "-lc", cmd]}
     raise ValueError(f"a shell step, but the client offered no shell tool (offered: {', '.join(offered) or 'none'})")
+
+
+def gemini_tool_call(step: dict[str, Any], offered: list[str], nonce: str, results: list[str]) -> dict[str, Any]:
+    if "tool" in step:
+        t = step["tool"]
+        return {"name": tool_name(t, offered), "args": render_value(t.get("input", t.get("arguments", {})), nonce, results)}
+    cmd = render(step["shell"], nonce, results)
+    name = "run_shell_command" if "run_shell_command" in offered else next(
+        (n for n in offered if re.search(r"shell|bash|exec", n, re.I)), None)
+    if not name:
+        raise ValueError(f"a shell step, but the client offered no shell tool (offered: {', '.join(offered) or 'none'})")
+    return {"name": name, "args": {"command": cmd}}
+
+
+def text_chunks(text: str, step: dict[str, Any]) -> list[str]:
+    """A text step's deltas: one, or "chunks" pieces of about equal size (never an empty one)."""
+    n = max(1, min(int(step.get("chunks", 1)), len(text) or 1))
+    size = -(-len(text) // n) if text else 0
+    return [text[i:i + size] for i in range(0, len(text), size)] if size else [text]
+
+
+def is_gemini(path: str) -> bool:
+    return path.startswith("/v1beta/models/") or path.startswith("/v1/models/") and ":" in path
 
 
 class Stub:
@@ -402,7 +544,10 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
         def _error(self, path: str, error: dict[str, Any]) -> None:
             kind = error.get("type") or ("rate_limit_error" if error["status"] == 429 else "api_error")
             message = error.get("message") or f"model stub: injected {error['status']}"
+            status = {400: "INVALID_ARGUMENT", 401: "UNAUTHENTICATED", 403: "PERMISSION_DENIED", 404: "NOT_FOUND",
+                      429: "RESOURCE_EXHAUSTED", 500: "INTERNAL", 503: "UNAVAILABLE", 529: "UNAVAILABLE"}.get(error["status"], "UNKNOWN")
             body = {"type": "error", "error": {"type": kind, "message": message}} if path.endswith("/messages") else \
+                {"error": {"code": error["status"], "message": message, "status": status}} if is_gemini(path) else \
                 {"error": {"type": kind, "code": kind, "message": message}}
             data = json.dumps(body).encode()
             self.send_response(error["status"])
@@ -477,13 +622,13 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             if path.endswith("/messages/count_tokens"):
                 stub.log({"protocol": "anthropic", **row})
                 return self._json(200, {"input_tokens": 10})
-            if (path.endswith("/messages") or path.endswith("/responses")) and row["tools"]:
+            if (path.endswith("/messages") or path.endswith("/responses") or is_gemini(path)) and row["tools"]:
                 fault = stub.take_fault(path)
                 if fault:
                     if fault.get("delay_ms"):
                         time.sleep(fault["delay_ms"] / 1000)  # sleep-ok: the fault's scripted slow answer, a slow peer
                     if "status" in fault:
-                        stub.log({"protocol": "anthropic" if path.endswith("/messages") else "openai", **row, "fault": fault})
+                        stub.log({"protocol": "anthropic" if path.endswith("/messages") else "gemini" if is_gemini(path) else "openai", **row, "fault": fault})
                         return self._error(path, fault)
                     row["fault"] = fault
             try:
@@ -491,6 +636,8 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
                     return self.anthropic(body, row)
                 if path.endswith("/responses"):
                     return self.openai(body, row)
+                if is_gemini(path):
+                    return self.gemini(path, body, row)
             except (BrokenPipeError, ConnectionResetError):  # the client hung up: nothing to answer
                 return
             except Exception as e:  # a script that does not fit the request: a 400 (no retry loop), never a dropped connection
@@ -517,7 +664,7 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             if self.scripted("/v1/messages", i, step, row, results):
                 return
             content, stop = self.anthropic_content(i, step, row["tools"], results)
-            stub.log({"protocol": "anthropic", **row, "tool_results": len(results), "step": i, **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {})})
+            stub.log({"protocol": "anthropic", **row, "tool_results": len(results), "step": i, "attachments": len(results.attachments), **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {})})
             model = body.get("model") or "stub-model"
             usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
             msg = {"id": f"msg_stub_{uuid.uuid4().hex[:12]}", "type": "message", "role": "assistant", "model": model}
@@ -528,7 +675,10 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             for idx, c in enumerate(content):
                 if c["type"] == "text":
                     self._sse("content_block_start", {"type": "content_block_start", "index": idx, "content_block": {"type": "text", "text": ""}})
-                    self._sse("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {"type": "text_delta", "text": c["text"]}})
+                    for k, piece in enumerate(text_chunks(c["text"], step)):
+                        if k and step.get("chunk_ms"):
+                            time.sleep(step["chunk_ms"] / 1000)  # sleep-ok: the step's scripted stream cadence
+                        self._sse("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {"type": "text_delta", "text": piece}})
                 else:
                     self._sse("content_block_start", {"type": "content_block_start", "index": idx, "content_block": {"type": "tool_use", "id": c["id"], "name": c["name"], "input": {}}})
                     self._sse("content_block_delta", {"type": "content_block_delta", "index": idx, "delta": {"type": "input_json_delta", "partial_json": json.dumps(c["input"])}})
@@ -562,7 +712,7 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
             if self.scripted("/v1/responses", i, step, row, results):
                 return
             item = self.openai_item(i, step, row["tools"], results)
-            stub.log({"protocol": "openai", **row, "tool_results": len(results), "step": i, **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {})})
+            stub.log({"protocol": "openai", **row, "tool_results": len(results), "step": i, "attachments": len(results.attachments), **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {})})
             rid = f"resp_stub_{uuid.uuid4().hex[:12]}"
             usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
                      "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15}
@@ -583,7 +733,10 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
                 ev("response.output_item.added", {"output_index": 0, "item": {**item, "status": "in_progress", "content": []}})
                 part = {"type": "output_text", "text": "", "annotations": []}
                 ev("response.content_part.added", {"item_id": item["id"], "output_index": 0, "content_index": 0, "part": part})
-                ev("response.output_text.delta", {"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": text})
+                for k, piece in enumerate(text_chunks(text, step)):
+                    if k and step.get("chunk_ms"):
+                        time.sleep(step["chunk_ms"] / 1000)  # sleep-ok: the step's scripted stream cadence
+                    ev("response.output_text.delta", {"item_id": item["id"], "output_index": 0, "content_index": 0, "delta": piece})
                 ev("response.output_text.done", {"item_id": item["id"], "output_index": 0, "content_index": 0, "text": text})
                 ev("response.content_part.done", {"item_id": item["id"], "output_index": 0, "content_index": 0, "part": {**part, "text": text}})
             elif item["type"] == "function_call":
@@ -594,6 +747,48 @@ def make_handler(stub: Stub) -> type[BaseHTTPRequestHandler]:
                 ev("response.output_item.added", {"output_index": 0, "item": {**item, "status": "in_progress"}})
             ev("response.output_item.done", {"output_index": 0, "item": item})
             ev("response.completed", {"response": response})
+
+        def gemini(self, path: str, body: dict[str, Any], row: dict[str, Any]) -> None:
+            results0 = gemini_results(body)
+            i, step, results, turn = stub.step(results0, row["tools"])
+            if step.get("pause"):
+                time.sleep(step["pause"])  # sleep-ok: the step's scripted pause before answering
+            if self.scripted(path, i, step, row, results):
+                return
+            stub.log({"protocol": "gemini", **row, "tool_results": len(results), "step": i, "attachments": len(results.attachments), **({"side": True} if i < 0 else {}), **({"turn": turn} if turn is not None else {})})
+            model = path.split("/models/", 1)[1].split(":", 1)[0] or "stub-model"
+            usage = {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15}
+            def answer(parts: list[dict[str, Any]], finish: str | None) -> dict[str, Any]:
+                cand: dict[str, Any] = {"content": {"role": "model", "parts": parts}, "index": 0}
+                if finish:
+                    cand["finishReason"] = finish
+                return {"candidates": [cand], "usageMetadata": usage, "modelVersion": model, "responseId": f"stub{uuid.uuid4().hex[:12]}"}
+            if "text" in step:
+                text = render(step["text"], stub.nonce, results)
+                pieces = text_chunks(text, step)
+                if ":streamGenerateContent" not in path:
+                    return self._json(200, answer([{"text": text}], "STOP"))
+                frames = [answer([{"text": p}], "STOP" if k == len(pieces) - 1 else None) for k, p in enumerate(pieces)]
+            else:
+                call = gemini_tool_call(step, row["tools"], stub.nonce, results)
+                one = answer([{"functionCall": call}], "STOP")
+                if ":streamGenerateContent" not in path:
+                    return self._json(200, one)
+                frames = [one]
+            sse = "alt=sse" in self.path
+            if not sse:
+                return self._json(200, frames)
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("cache-control", "no-cache")
+            self.send_header("connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            for k, f in enumerate(frames):
+                if k and step.get("chunk_ms"):
+                    time.sleep(step["chunk_ms"] / 1000)  # sleep-ok: the step's scripted stream cadence
+                self.wfile.write(f"data: {json.dumps(f)}\n\n".encode())
+                self.wfile.flush()
 
     return Handler
 
