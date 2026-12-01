@@ -786,7 +786,7 @@ fn networks_per_daemon_are_bounded() {
         LastGoodRoute::open_on(Some(state.path()), Some(DAEMON), Some(format!("n{network:02}")))
             .unwrap()
             .connected(&route.endpoint);
-        std::thread::sleep(Duration::from_millis(2));
+        thread::sleep(Duration::from_millis(2));
     }
     let path = state.path().join(route_last_good::FILE_NAME);
     let file: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

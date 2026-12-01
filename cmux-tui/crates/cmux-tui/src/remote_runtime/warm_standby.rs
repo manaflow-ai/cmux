@@ -258,6 +258,7 @@ pub(crate) enum Armed<T> {
 
 /// Fills the slot if it is empty, closed (`alive` false) or due its replacement. A new standby
 /// asks the far end to `hold` it unless this peer's far end already answered no hold.
+#[allow(clippy::too_many_arguments, reason = "the reconnect loop's dial context")]
 pub(crate) async fn arm_standby<T: Send + Clone, H: Future<Output = Option<Duration>>>(
     standby: &WarmStandby<T>,
     next: &AtomicUsize,
@@ -323,6 +324,7 @@ pub(crate) fn take_standby<T>(
 /// with no dial (the standby's route is dialed already). Without one, or when it is stale or
 /// closed, the ordinary pass. Returns the group and, for a stale or closed standby, the one to
 /// close.
+#[allow(clippy::too_many_arguments, reason = "the reconnect loop's dial context")]
 pub(crate) async fn next_warm_route<T: Send>(
     standby: &WarmStandby<T>,
     next: &AtomicUsize,
