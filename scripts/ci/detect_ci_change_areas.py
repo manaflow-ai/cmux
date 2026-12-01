@@ -646,6 +646,16 @@ def _is_run_request_file(path: str) -> bool:
     return len(parts) == 3 and parts[0] == ".github" and parts[2] == "request"
 
 
+_STEP_FILE_RE = re.compile(r"ci/steps\.d/[A-Za-z0-9_-]+\.toml")
+
+
+def _is_step_file(path: str) -> bool:
+    """A `ci/steps.d/NAME.toml` step file, which scripts/ci/ci_steps.py merges into ci/steps.toml as step NAME.
+    The walk placed the table but not its files: #70776's acpmux-skew-matrix.toml names
+    scripts/ci/cmux-tui-test-target.sh, and every script that reaches it went to macOS and Release."""
+    return _STEP_FILE_RE.fullmatch(path) is not None
+
+
 def referrer_role(path: str) -> Optional[str]:
     """What ci_helper_areas() makes of a tracked file that names a helper, or
     None when it cannot place the file and so answers every area.
@@ -657,10 +667,12 @@ def referrer_role(path: str) -> Optional[str]:
     """
     if path.startswith(".github/workflows/"):
         return "workflow"
-    if path == "ci/steps.toml":
+    if path == "ci/steps.toml" or _is_step_file(path):
         # The CI v2 step table: pr-pipeline.yml runs its steps, routed by their
         # own `inputs`, outside ci.yml's call tree, so a dead end like that
         # workflow. Its path lists named helpers and made them every area.
+        # A `ci/steps.d/NAME.toml` file is one step of that table
+        # (scripts/ci/ci_steps.py ENTRIES), run the same way.
         return "workflow"
     if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
         return "documentation"

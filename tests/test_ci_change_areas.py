@@ -6439,6 +6439,10 @@ def test_helper_walk_dead_ends_on_fixtures_docs_tables_comments_and_step_table()
     assert module.referrer_role("tests/fixtures/cmux-63557-acpmux.yml") == "data"
     assert module.referrer_role("docs/benches/relevance-map.toml") == "documentation"
     assert module.referrer_role("ci/steps.toml") == "workflow"
+    # One step of that table per file (scripts/ci/ci_steps.py ENTRIES); only that exact shape.
+    assert module.referrer_role("ci/steps.d/acpmux-skew-matrix.toml") == "workflow"
+    assert module.referrer_role("ci/steps.d/nested/x.toml") is None
+    assert module.referrer_role("ci/steps.d/x.json") is None
     text = "// runs scripts/x.sh\n/* scripts/y.sh */\nconst u = 'https://e.com/z';\n"
     stripped = module._without_slash_comments(text)
     assert "x.sh" not in stripped and "y.sh" not in stripped
