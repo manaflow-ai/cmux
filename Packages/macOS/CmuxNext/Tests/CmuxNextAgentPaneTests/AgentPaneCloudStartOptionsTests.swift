@@ -34,6 +34,30 @@ struct AgentPaneCloudStartOptionsTests {
         #expect(start.requestedSizeRefusal == nil)
         #expect(start.envVars[1].planEntry["secret_ref"] as? String == "env:env_1")
         #expect(start.envVars[1].planEntry["value"] == nil)
+        #expect(start.seed(cwd: "/w").hostedMcpServers == ["mcp_github", "mcp_linear"]) // the chat's agent gets the pick
+    }
+
+    /// No MCP pick keeps every hosted server; an empty pick is "none", carried to the chat's start as empty.
+    @Test func anEmptyMcpPickIsNoneAndNoPickIsEvery() throws {
+        let unset = try #require(AgentPaneCloudStart(params: Self.params([:])))
+        #expect(unset.mcpServers == nil)
+        #expect(!unset.hasCloudOptions)
+        #expect(unset.seed(cwd: "/w").hostedMcpServers == nil)
+        let none = try #require(AgentPaneCloudStart(params: Self.params(["mcpServers": [String]()])))
+        #expect(none.mcpServers == [])
+        #expect(none.hasCloudOptions)
+        #expect(none.seed(cwd: "/w").hostedMcpServers == [])
+    }
+
+    /// `cloud.spare.warm` decodes an optional ladder size (`sm`..`2xl`) and refuses unknown sizes or extra keys.
+    @Test func spareWarmRequestDecodesOptionalSize() {
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: nil)?.size == nil)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: [:])?.size == nil)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "lg"])?.size == .lg)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "2xl"])?.size == .xxl)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "huge"]) == nil)
+        #expect(AgentPaneCloudSpareWarmRequest(method: "cloud.spare.warm", params: ["size": "sm", "extra": 1]) == nil)
+        #expect(AgentPaneRequest(method: "cloud.spare.warm", params: ["size": "md"]) == .cloudSpareWarm(.init(size: .md)))
     }
 
     @Test func malformedOptionsRefuseTheStart() {
