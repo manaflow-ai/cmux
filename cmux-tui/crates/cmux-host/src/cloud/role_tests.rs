@@ -422,3 +422,15 @@ fn an_identify_without_subscribe_activity_is_asked_again_and_subscribes_once_ser
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+#[test]
+fn the_auto_mode_pre_pause_hook_quiets_every_cloud_pool() {
+    // The pause notice's hook must be the gate that closes idle pools and holds new requests until the resume
+    // (`cloud_http::pausing_now`, end to end in cmux-server `tests/pause_gate.rs`), not `network_changed`, which
+    // fails only the requests in flight and leaves the idle keep-alives open for the far end to wake the VM on.
+    assert!(std::ptr::fn_addr_eq(super::PAUSE_HOOK, cmux_server::cloud_http::pausing_now as fn()));
+    assert!(!std::ptr::fn_addr_eq(
+        super::PAUSE_HOOK,
+        cmux_server::cloud_http::network_changed as fn()
+    ));
+}
