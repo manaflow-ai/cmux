@@ -261,16 +261,16 @@ fn a_staged_pointer_waits_outside_its_share_and_goes_once_the_share_covers_it() 
     // No rollout field: every Mac, a Mac with no id too.
     assert!(matches!(at(&p, Some(&host)), Look::Take { .. }));
     assert!(matches!(at(&p, None), Look::Take { .. }));
-    p.rollout = cmux_rollout::Rollout { pct: 10 };
+    p.rollout = cmux_rollout::Rollout::at(10);
     assert!(
         matches!(at(&p, Some(&host)), Look::Nothing(why) if why.contains("staged rollout at 10%"))
     );
     // A Mac with no host UUID waits for 100%.
     assert!(matches!(at(&p, None), Look::Nothing(why) if why.contains("no id")));
-    p.rollout = cmux_rollout::Rollout { pct: 50 };
+    p.rollout = cmux_rollout::Rollout::at(50);
     assert!(matches!(at(&p, Some(&host)), Look::Take { .. }));
     assert!(matches!(at(&p, None), Look::Nothing(_)));
-    p.rollout = cmux_rollout::Rollout { pct: 100 };
+    p.rollout = cmux_rollout::Rollout::at(100);
     assert!(matches!(at(&p, None), Look::Take { .. }));
 }
 
@@ -279,7 +279,7 @@ fn a_daemon_on_a_revoked_commit_takes_the_pointer_at_any_share() {
     let host = host_in(90..100);
     let applied = "3333333333333333333333333333333333333333";
     let mut p = payload(200, &[TIP, APP]);
-    p.rollout = cmux_rollout::Rollout { pct: 1 };
+    p.rollout = cmux_rollout::Rollout::at(1);
     let on = Seat {
         applied_commit: Some(applied),
         host: Some(&host),

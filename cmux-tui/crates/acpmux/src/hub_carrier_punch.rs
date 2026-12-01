@@ -325,6 +325,8 @@ pub(crate) struct Punches {
     mapped: RwLock<Option<SocketAddr>>,
     /// That port's public address as a STUN server saw it ([`reflexive`]), when one answered.
     reflexive: RwLock<Option<SocketAddr>>,
+    /// Our regional PoPs' STUN servers the platform's answer named ([`reflexive::pop_first`]).
+    pop_stun: RwLock<Vec<String>>,
     /// Interface addresses a test names in place of this machine's own.
     addresses: RwLock<Option<Vec<IpAddr>>>,
     /// Punched connections waiting for a dial, by machine and lane.
@@ -466,7 +468,8 @@ impl Punches {
         hold
     }
 
-    /// The hold on `daemon` now, if any (tests and `_acpmux/carrier`).
+    /// The hold on `daemon` now, if any (tests).
+    #[cfg(test)]
     pub(crate) fn hold(&self, daemon: &str) -> Option<PunchHold> {
         self.held.lock().unwrap_or_else(|e| e.into_inner()).get(daemon).copied()
     }
@@ -571,6 +574,18 @@ impl HubCarrier {
     /// candidate.
     pub fn set_punch_reflexive(&self, reflexive: Option<SocketAddr>) {
         *self.direct.punch.reflexive.write().unwrap_or_else(|e| e.into_inner()) = reflexive;
+    }
+
+    /// Keep the STUN servers of our regional PoPs that the platform's answer named, which the
+    /// public-address lookup asks first while `ACPMUX_PUNCH_POP_STUN=1` ([`reflexive`]).
+    pub fn set_punch_pop_stun(&self, named: &[String]) {
+        *self.direct.punch.pop_stun.write().unwrap_or_else(|e| e.into_inner()) =
+            reflexive::valid_pop_stun(named);
+    }
+
+    /// The PoP STUN servers the last answer named.
+    pub fn punch_pop_stun(&self) -> Vec<String> {
+        self.direct.punch.pop_stun.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Offer these addresses in place of this machine's interfaces (tests).
@@ -938,6 +953,6 @@ pub fn punch_listener(port: u16) -> std::io::Result<tokio::net::TcpListener> {
         .or_else(|_| listen(SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port)))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "hub_carrier_punch_tests.rs"]
 mod tests;

@@ -220,7 +220,7 @@ async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Value, RpcErr
         Route::Ssh(destination) => re::task_command("ssh", destination, &path),
         Route::Carrier(machine) => {
             if script.len() as u64 > crate::hand::fsops::MAX_FILE_BYTES {
-                let _ = std::fs::remove_file(&path);
+                let _ = crate::home_fs::remove_file(&path);
                 return Err(RpcError::invalid_params(format!(
                     "{peer}: the changes are too big to send to a Cloud machine (over 8 MB); commit and push them first"
                 )));
@@ -268,6 +268,6 @@ fn write_script(run_id: &str, script: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "run_elsewhere_tests.rs"]
 mod tests;
