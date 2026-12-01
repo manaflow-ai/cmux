@@ -876,15 +876,32 @@ fn a_read_past_a_cursor_in_a_cold_segment_decodes_from_its_chunk() {
             .unwrap();
         (seqs, DECODED.with(std::cell::Cell::get))
     };
-    // Segment 1 holds about seqs 2,200 to 4,400; 4,000 is in its last chunks.
-    let (seqs, decoded) = page(4000);
-    assert_eq!(seqs, (4001..=4050).collect::<Vec<_>>());
+    // The cursor sits in the last chunk of a cold segment of 3 chunks or more, taken from its
+    // index: a fixed seq fell in a segment's first chunk once records changed size, and a read
+    // from the start then decoded that one chunk too (CI run 46580249770).
+    let (after, chunks) = store
+        .segments(ID)
+        .unwrap()
+        .iter()
+        .find_map(|(_, path)| match open_segment(path).ok()? {
+            SegmentFile::Cold(cold) if cold.index.chunks.len() >= 3 => {
+                let last = cold.index.chunks.last()?[4];
+                (last > 0).then_some((last + 5, cold.index.chunks.len()))
+            }
+            _ => None,
+        })
+        .expect("no cold segment of 3 chunks or more");
+    let (seqs, decoded) = page(after);
+    assert_eq!(seqs, (after + 1..=after + 50).collect::<Vec<_>>());
     assert!(decoded <= 3 * 128 * 1024, "{decoded} bytes decoded for 50 records");
     crate::store::COLD_SEEK_OFF.with(|off| off.set(true));
-    let (before, from_start) = page(4000);
+    let (before, from_start) = page(after);
     crate::store::COLD_SEEK_OFF.with(|off| off.set(false));
     assert_eq!(before, seqs, "the seek changed what the read returns");
-    assert!(from_start > decoded * 2, "{from_start} from the start against {decoded} sought");
+    assert!(
+        from_start > decoded * 2,
+        "{from_start} from the start against {decoded} sought (after {after}, {chunks} chunks)"
+    );
     // Every cursor reads what a read from the start reads.
     for after in [1, 2_199, 2_200, 2_201, 4_399, 4_400, 4_401, 8_999, 9_000] {
         let (sought, _) = page(after);
