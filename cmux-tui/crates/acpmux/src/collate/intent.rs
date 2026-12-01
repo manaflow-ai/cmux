@@ -22,8 +22,8 @@ pub enum Intent {
 fn git_globals(args: &[String]) -> Option<(Vec<String>, Vec<String>, usize)> {
     let (mut dirs, mut configs) = (Vec::new(), Vec::new());
     let mut i = 0;
-    while i < args.len() {
-        let a = args[i].as_str();
+    while let Some(a) = args.get(i) {
+        let a = a.as_str();
         match a {
             "-C" => {
                 dirs.push(args.get(i + 1)?.clone());
@@ -90,8 +90,7 @@ fn fetch_value_option(a: &str) -> bool {
 pub fn fetch_names_refspec(words: &[&str]) -> bool {
     let mut positional = 0;
     let mut i = 0;
-    while i < words.len() {
-        let a = words[i];
+    while let Some(&a) = words.get(i) {
         if a == "--all" || a == "--multiple" {
             return false;
         }
@@ -207,8 +206,9 @@ pub fn classify(program: &str, args: &[String], cwd: &Path, git: &str) -> Intent
 
 fn classify_git(args: &[String], cwd: &Path, git: &str) -> Intent {
     let Some((dirs, configs, at)) = git_globals(args) else { return Intent::Pass };
-    let sub = args[at].as_str();
-    let rest = &args[at + 1..];
+    let Some(sub) = args.get(at) else { return Intent::Pass };
+    let sub = sub.as_str();
+    let rest = args.get(at + 1..).unwrap_or_default();
     let repo = apply_dirs(cwd, &dirs);
     match sub {
         "fetch" => {
@@ -265,8 +265,8 @@ pub fn history_scan(sub: &str, rest: &[String]) -> bool {
     let mut limited = false;
     let mut walks = sub == "whatchanged";
     let mut i = 0;
-    while i < rest.len() {
-        let a = rest[i].as_str();
+    while let Some(a) = rest.get(i) {
+        let a = a.as_str();
         if a == "--" {
             if i + 1 < rest.len() {
                 walks = true;
@@ -428,8 +428,8 @@ pub fn search_walks_tree(program: &str, args: &[String], cwd: &Path) -> bool {
     let mut recursive = !ugrep;
     let mut i = 0;
     let mut after_dashes = false;
-    while i < args.len() {
-        let a = args[i].as_str();
+    while let Some(a) = args.get(i) {
+        let a = a.as_str();
         if after_dashes || !a.starts_with('-') || a == "-" {
             positionals.push(a);
             i += 1;
@@ -509,27 +509,27 @@ pub(super) fn stdin_is_data() -> bool {
 pub fn find_walks_tree(args: &[String], cwd: &Path) -> bool {
     let mut i = 0;
     // BSD and GNU options before the starting points.
-    while i < args.len()
-        && matches!(
-            args[i].as_str(),
+    while args.get(i).is_some_and(|a| {
+        matches!(
+            a.as_str(),
             "-H" | "-L" | "-P" | "-E" | "-X" | "-d" | "-s" | "-x" | "-O0" | "-O1" | "-O2" | "-O3"
         )
-    {
+    }) {
         i += 1;
     }
     if args.get(i).is_some_and(|a| a == "-f") {
         return false;
     }
     let mut roots = Vec::new();
-    while i < args.len() {
-        let a = args[i].as_str();
+    while let Some(a) = args.get(i) {
+        let a = a.as_str();
         if a.starts_with('-') || a == "(" || a == "!" {
             break;
         }
         roots.push(a);
         i += 1;
     }
-    let expr = &args[i..];
+    let expr = args.get(i..).unwrap_or_default();
     for (j, a) in expr.iter().enumerate() {
         if a == "-maxdepth"
             && expr
