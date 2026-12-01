@@ -52,13 +52,9 @@ enum Slot {
     Empty,
     /// An allocation under way; `waiter` is a dial waiting for it.
     Making { task: JoinHandle<()>, waiter: Waiter },
-    Ready {
-        /// Boxed: a carrier is far larger than the other variants
-        /// (clippy::large_enum_variant under `-D warnings`).
-        carrier: Box<TurnCarrier>,
-        made: Instant,
-        route: Option<IpAddr>,
-    },
+    /// Boxed: a `TurnCarrier` is far larger than the other variants (clippy
+    /// large_enum_variant, base red in rust-workspaces / cmux-next-ios/rust).
+    Ready { carrier: Box<TurnCarrier>, made: Instant, route: Option<IpAddr> },
 }
 
 struct State {
