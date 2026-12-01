@@ -158,6 +158,13 @@ fn parse(args: &[String]) -> Res<Opts> {
         }
         i += 2;
     }
+    // A folder that is not there walks as empty, and an empty corpus measures every candidate
+    // as equal to the best: the climb then "drops" every step and NOW reads green on no data
+    // (11-26 01:25Z to 11-27 06:22Z, steps 13 to 44, after the corpus was removed). An empty
+    // folder is a real case; a missing one is an error.
+    if let Some((n, p)) = o.folders.iter().find(|(_, p)| !p.is_dir()) {
+        return Err(format!("folder {n}={} is not a directory", p.display()));
+    }
     Ok(o)
 }
 
@@ -679,3 +686,7 @@ ExecStart={bin} prefetch --folders-file {folders} --runs 9 --cap-bytes 67108864 
     );
     Ok(true)
 }
+
+#[cfg(test)]
+#[path = "cmux-bytes/tests.rs"]
+mod tests;

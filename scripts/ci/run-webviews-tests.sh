@@ -112,7 +112,9 @@ set -euo pipefail
 
 # run_with_timeout SECONDS COMMAND...: exit 124 when SECONDS pass, as `timeout -k 10` does. scripts/ci/timeout.sh
 # runs the command in its own process group, so the TERM (and the KILL 10 s later) reach everything bun started.
-ci_timeout="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/timeout.sh"
+# This script's own folder, absolute: it later cds into webviews/, where a relative BASH_SOURCE no longer resolves.
+ci_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+ci_timeout="$ci_dir/timeout.sh"
 run_with_timeout() {
   bash "$ci_timeout" --kill-after=10 "$@"
 }
@@ -215,14 +217,32 @@ if [ "${1:-}" = --one ]; then
     printf '%s\n' "$file" >> "$results/not-run"
     exit 0
   fi
+  # A file that exits 0 having run no test (bun's " 0 pass" and " 0 fail": every test skipped) judged nothing, and a
+  # passing file's log is never printed. 2026-11-28: a fleet run of 30 browser files read "30 files, 0 failed" while
+  # its browser files skipped (cmuxterm-hq docs/handbook/green-that-judged-nothing.md). The file's first skip reason
+  # (requireBrowserLane's guard, probeEngineOrSkip's "skipping, webkit did not launch here", a file's own
+  # `skipping chromium`) goes to ran-none: the summary names it and cmux-ci's coverage_failure reads that line.
+  ran_none=""
+  if [ "$result" = PASS ] && grep -qE '^[[:space:]]*0 pass[[:space:]]*$' "$log" && grep -qE '^[[:space:]]*0 fail[[:space:]]*$' "$log"; then
+    ran_none="$(grep -m1 -E 'browser test skipped|skipping|did not launch|[Nn]o Playwright' "$log" | tr -d '\t\r' || true)"
+    ran_none="${ran_none:0:240}"
+    ran_none="${ran_none:-every test skipped}"
+    printf '%s\t%s\n' "$file" "$ran_none" >> "$results/ran-none"
+  fi
   printf '%s %s %s\n' "$result" "$file" "$log" >> "$results/summary"
   # CMUX_WEB_TEST_PASSED_OUT: each file that passes, as it passes, so a run a newer head cancels still leaves its passes
   # to that head's shard (ci-web.yml reuses those its change cannot reach).
   if [ "$result" = PASS ] && [ -n "${CMUX_WEB_TEST_PASSED_OUT:-}" ]; then printf '%s\n' "$file" >> "$CMUX_WEB_TEST_PASSED_OUT"; fi
   # Each run's wall seconds; a retry's line comes after its first run's, which the manifest keeps.
   printf '%s %s\n' "$((SECONDS - started))" "$file" >> "$results/durations"
+  # The same with the verdict, for the manifest: a failed first run records no seconds (webviews_test_shards.py record).
+  printf '%s %s %s\n' "$((SECONDS - started))" "$result" "$file" >> "$results/timed"
   # Keep the named verdict immediate; the complete log is emitted once in the final summary below.
-  echo "$result $file (raw log retained for the final bounded summary)"
+  if [ -n "$ran_none" ]; then
+    echo "$result $file (ran no test: $ran_none)"
+  else
+    echo "$result $file (raw log retained for the final bounded summary)"
+  fi
   exit 0
 fi
 
@@ -283,7 +303,7 @@ elif [ "${CMUX_BROWSER_TESTS:-}" = 1 ] && [ "${GITHUB_ACTIONS:-}" != true ]; the
   ./node_modules/.bin/playwright install webkit
   # Chromium is the system Google Chrome (test/preload.ts), never Playwright's bundled build, which
   # lacks recent security fixes and runs unsandboxed. A host without a current Chrome skips Chromium.
-  chrome_out="$("$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ensure-system-chrome.sh" --optional)"
+  chrome_out="$("$ci_dir/ensure-system-chrome.sh" --optional)"
   printf '%s\n' "$chrome_out"
   shell_line="$(printf '%s\n' "$chrome_out" | grep '^CMUX_CHROME_HEADLESS_SHELL=' | tail -1 || true)"
   [ -n "$shell_line" ] && export CMUX_CHROME_HEADLESS_SHELL="${shell_line#CMUX_CHROME_HEADLESS_SHELL=}"
@@ -311,7 +331,7 @@ if [ "${GITHUB_ACTIONS:-}" = true ]; then
 fi
 git ls-files -z --cached ${others[@]+"${others[@]}"} -- '*.test.ts' '*.test.tsx' '*.test.js' '*.test.jsx' '*.test.mjs' \
   '*_test.ts' '*_test.tsx' '*.spec.ts' '*.spec.tsx' '*_spec.ts' '*_spec.tsx' > "$results/files"
-if [ -n "${CMUX_WEB_TEST_FILES:-}" ] || [ "${#selection[@]}" -gt 0 ]; then
+if [ -n "${CMUX_WEB_TEST_FILES:-}" ] || [ -n "${CMUX_WEB_TEST_FILES_FROM:-}" ] || [ "${#selection[@]}" -gt 0 ]; then
   python3 - "$results/files" ${selection[@]+"${selection[@]}"} <<'PY'
 import os
 import pathlib
@@ -319,7 +339,13 @@ import sys
 
 path = pathlib.Path(sys.argv[1])
 listed = [item.decode() for item in path.read_bytes().split(b"\0") if item]
-wanted = [line.strip() for line in os.environ.get("CMUX_WEB_TEST_FILES", "").splitlines() if line.strip()]
+text = os.environ.get("CMUX_WEB_TEST_FILES", "")
+# CMUX_WEB_TEST_FILES_FROM: a file with the same list, for lists past the 128 KiB a single environment
+# variable may hold (MAX_ARG_STRLEN): webviews_pr_shards.py passed a full-ci closure inline, the exec
+# failed with E2BIG and the shard pick fell back to every shard.
+if os.environ.get("CMUX_WEB_TEST_FILES_FROM"):
+    text += "\n" + pathlib.Path(os.environ["CMUX_WEB_TEST_FILES_FROM"]).read_text()
+wanted = [line.strip() for line in text.splitlines() if line.strip()]
 missing = [name for name in wanted if name not in listed]
 if missing:
     sys.exit("error: CMUX_WEB_TEST_FILES names files that are not webviews test files: " + ", ".join(missing))
@@ -384,6 +410,16 @@ if [[ "$sized_for" =~ ^[1-9][0-9]*$ && "$default_jobs" =~ ^[1-9][0-9]*$ ]] && [ 
   plain_jobs=$((jobs - browser_jobs))
   echo "this runner has $default_jobs of the $sized_for vCPU these widths are for: $jobs files at a time, $dev_jobs dev server files"
 fi
+# Once the plain pool is done, the browser files left run CMUX_WEB_TEST_BROWSER_ALONE_JOBS wide (default the dev
+# server width, which runs a browser per file too, never narrower than the browser pool): nothing else runs then.
+# On the 8 vCPU fleet runners the browser pool is 1 wide, and shard 8 of run 46177265997 ran its browser files one
+# at a time for 26 min after the plain pool drained, with three of its four slots idle. GNU xargs takes one more
+# worker per SIGUSR1; another xargs (BSD on a Mac) keeps the browser pool's width.
+browser_alone_jobs="${CMUX_WEB_TEST_BROWSER_ALONE_JOBS:-$((dev_jobs > browser_jobs ? dev_jobs : browser_jobs))}"
+[[ "$browser_alone_jobs" =~ ^[1-9][0-9]*$ ]] || browser_alone_jobs="$browser_jobs"
+if [ "$browser_alone_jobs" -gt "$jobs" ]; then browser_alone_jobs="$jobs"; fi
+xargs_grows=0
+if xargs --version 2> /dev/null | grep -q 'GNU findutils'; then xargs_grows=1; fi
 shard="${CMUX_WEB_TEST_SHARD:-}"
 shard_count="${CMUX_WEB_TEST_SHARD_COUNT:-}"
 durations="${CMUX_WEB_TEST_DURATIONS:-/dev/null}"
@@ -462,6 +498,16 @@ if [ "${CMUX_WEB_TEST_LIST_ONLY:-}" = 1 ]; then
   tr '\0' '\n' < "$results/files"
   exit 0
 fi
+# No bun, no verdicts: a runner whose toolchain setup failed stops here, before any file starts, and writes no
+# CMUX_WEB_TEST_RESULTS, so the base history records nothing for it. Without this every file "failed" in a second
+# (`timeout: failed to run command 'bun'`) as a file-level red with no test name: post-merge batch 46040477174
+# attempt 2 shard 4 (hetzner-2-28, setup-bun `EACCES: mkdir '/home/runner/.bun/bin'`) wrote 628 such reds, tick
+# 46023562151 shards 6-7 (hetzner-1-13, -11) 1,032 a shard, and those reds read as real ones to the history's flake,
+# known-red and held-red answers. Detector: tests/test_webviews_tests_per_file.py (no bun on PATH).
+if ! command -v bun > /dev/null 2>&1; then
+  echo "::error::run-webviews-tests.sh: no bun on PATH (did Setup Bun fail on this runner?); ran none of the $count files and recorded no verdicts"
+  exit 3
+fi
 xargs -0 grep -lE --null -- "$dev_servers" < "$results/files" > "$results/serial" || true
 serial="$(tr -cd '\0' < "$results/serial" | wc -c | tr -d ' ')"
 xargs -0 grep -LE --null -- "$dev_servers" < "$results/files" > "$results/parallel" || true
@@ -484,10 +530,28 @@ browser="$(tr -cd '\0' < "$results/browser" | wc -c | tr -d ' ')"
 shard_note=""
 if [ -n "$shard" ]; then shard_note=", shard $shard/$shard_count"; fi
 if [ "$plain_jobs" -ge 1 ]; then pool_note="$plain_jobs at a time, beside $browser browser files $browser_jobs at a time"
-else pool_note="$jobs at a time, then $browser browser files $browser_jobs at a time"; fi
+else pool_note="$jobs at a time, then $browser browser files $browser_alone_jobs at a time"; fi
+if [ "$plain_jobs" -ge 1 ] && [ "$xargs_grows" = 1 ] && [ "$browser_alone_jobs" -gt "$browser_jobs" ]; then
+  pool_note="$pool_note, $browser_alone_jobs once the plain pool is done"
+fi
 echo "running $count webviews test files${shard_note}, $pool_note ($serial dev server files after, $dev_jobs at a time), ${timeout_seconds}s each"
 : > "$results/summary"
 : > "$results/not-run"
+: > "$results/ran-none"
+# prep_limit DEFAULT: the seconds a once-per-run preparation (the warm below, the gallery build) may take. Under
+# CMUX_WEB_TEST_STOP_AT it takes at most half of what is left, so the files it prepares for always get the other half:
+# react-apps-base-check's first replay is guaranteed one file's time (webviews_test_results.py
+# --first-replay-stop-at), and on a cold 8 vCPU Freestyle runner the warm ran 310 s to an OOM kill and the gallery
+# build the remaining 587 s, so all 34 of its head-red files were "NOT RUN ... past CMUX_WEB_TEST_STOP_AT" and the
+# job ran into its 55 minutes with no base verdict (cmux#65070, job 141117153828).
+prep_limit() {
+  local limit=$1 left
+  if [[ "${CMUX_WEB_TEST_STOP_AT:-}" =~ ^[1-9][0-9]*$ ]]; then
+    left=$(( (CMUX_WEB_TEST_STOP_AT - $(date +%s)) / 2 ))
+    if [ "$left" -lt "$limit" ]; then limit=$left; fi
+  fi
+  echo "$limit"
+}
 # warm_transforms: once per run, before the first browser or dev server file, compile the agent pane's
 # modules into the run's React Compiler cache (webviews/scripts/warm-react-compiler-cache.mjs, about
 # 35 s), so the files that start together read it instead of each compiling App.tsx at once. A base
@@ -497,12 +561,9 @@ warm_transforms() {
   : > "$results/transforms-warmed"
   [ -f scripts/warm-react-compiler-cache.mjs ] || return 0
   { [ -s "$results/browser" ] || [ -s "$results/serial" ]; } || return 0
-  local limit=300
-  if [[ "${CMUX_WEB_TEST_STOP_AT:-}" =~ ^[1-9][0-9]*$ ]]; then
-    limit=$((CMUX_WEB_TEST_STOP_AT - $(date +%s)))
-    if [ "$limit" -lt 1 ]; then return 0; fi
-    if [ "$limit" -gt 300 ]; then limit=300; fi
-  fi
+  local limit
+  limit="$(prep_limit 300)"
+  if [ "$limit" -lt 1 ]; then return 0; fi
   if run_with_timeout "$limit" bun scripts/warm-react-compiler-cache.mjs > "$results/warm-transforms.log" 2>&1 < /dev/null; then
     grep '^warm-react-compiler-cache:' "$results/warm-transforms.log" || true
   else
@@ -526,11 +587,8 @@ gallery_stages() {
     : > "$results/gallery-tried"
     if grep -q '"gallery:build"' package.json 2> /dev/null && [ -f test/support/galleryStageServer.ts ] &&
       xargs -0 grep -lE -- "$gallery_stage_files" < "$results/files" > /dev/null 2>&1; then
-      local limit=600
-      if [[ "${CMUX_WEB_TEST_STOP_AT:-}" =~ ^[1-9][0-9]*$ ]]; then
-        limit=$((CMUX_WEB_TEST_STOP_AT - $(date +%s)))
-        if [ "$limit" -gt 600 ]; then limit=600; fi
-      fi
+      local limit
+      limit="$(prep_limit 600)"
       local started=$SECONDS
       if [ "$limit" -ge 1 ] && CMUX_GALLERY_STAGE_CSS=dev CMUX_GALLERY_OUT_DIR="$build" run_with_timeout "$limit" bun run gallery:build > "$results/gallery-build.log" 2>&1 < /dev/null &&
         [ -f "$build/frame.html" ]; then
@@ -547,11 +605,29 @@ gallery_stages() {
 }
 if [ "$plain_jobs" -ge 1 ] && [ -s "$results/browser" ] && [ -s "$results/plain" ]; then
   # The plain jsdom files start at once; the browser files wait for the warm, beside them.
-  { warm_transforms; gallery_stages; xargs -0 -P "$browser_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/browser"; } &
+  # The browser pool widens to browser_alone_jobs once the plain pool is done (plain-pool-done), still in this order.
+  {
+    warm_transforms
+    gallery_stages
+    xargs -0 -P "$browser_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/browser" &
+    browser_xargs=$!
+    if [ "$xargs_grows" = 1 ] && [ "$browser_alone_jobs" -gt "$browser_jobs" ]; then
+      # The 1 s before the first look also lets xargs set its SIGUSR1 handler before any signal reaches it.
+      sleep 1
+      while kill -0 "$browser_xargs" 2> /dev/null && [ ! -e "$results/plain-pool-done" ]; do sleep 1; done
+      if kill -0 "$browser_xargs" 2> /dev/null; then
+        echo "plain pool done: the browser files left run $browser_alone_jobs at a time"
+        # One signal per worker, apart: two pending at once are one signal, so one worker.
+        for ((grow = browser_jobs; grow < browser_alone_jobs; grow++)); do kill -USR1 "$browser_xargs" 2> /dev/null || true; sleep 0.2; done
+      fi
+    fi
+    wait "$browser_xargs"
+  } &
   browser_pool=$!
   # A failed plain pool still waits for the browser pool, so no worker outlives the results directory.
   plain_status=0
   xargs -0 -P "$plain_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/plain" || plain_status=$?
+  : > "$results/plain-pool-done"
   wait "$browser_pool"
   [ "$plain_status" -eq 0 ] || exit "$plain_status"
 else
@@ -561,7 +637,8 @@ else
   if [ -s "$results/browser" ]; then
     warm_transforms
     gallery_stages
-    xargs -0 -P "$browser_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/browser"
+    # Nothing runs beside them here: the browser files run at their alone width.
+    xargs -0 -P "$browser_alone_jobs" -I{} bash "$self" --one {} "$results" "$timeout_seconds" < "$results/browser"
   fi
 fi
 [ ! -s "$results/serial" ] || warm_transforms
@@ -691,17 +768,23 @@ if [ "$retries" -ne 0 ] && [ -n "${CMUX_WEB_TEST_BASE_REDS:-}" ] && [ -s "$CMUX_
     : > "$results/base-red"
 fi
 base_red_skipped=0
-# CMUX_WEB_TEST_RETRY_BREAKER=K (0 or unset: off): once K alone retries have run and none passed, the rest of the red
+# CMUX_WEB_TEST_RETRY_BREAKER=K (0 or unset: off): once K alone retries in a row have failed again, the rest of the red
 # files get no alone retry and go to react-apps-base-check with their first run, as a base red does. A shard where
 # nothing passes alone is not losing races for the CPU, so its retries only re-confirm reds: 24 h of shards to
 # 2026-11-22 07:17Z had 2,440 jobs with a 30-80 min test step, and in 8 sampled long shards 7 of 88 alone retries
 # passed, while the gallery files (accent-glass-invariants, control-contrast) failed again at 470-615 s apiece.
 # The verdict does not move: the base check replays every red on the base and re-runs alone on the head any red it
 # would charge to the change (up to 25 a shard), so a contention flake the breaker left unretried still passes there.
-# Retries with a pass among the first K run as before (their shard is contended). Undo: set it to 0.
+# A pass resets the streak (its shard is contended while retries still pass). Undo: set it to 0.
 retry_breaker="${CMUX_WEB_TEST_RETRY_BREAKER:-0}"
 [[ "$retry_breaker" =~ ^[0-9]+$ ]] || retry_breaker=0
 breaker_skipped=0
+# The breaker counts alone retries that failed again since the last alone retry that passed (a streak, not a total): a
+# pass resets it. 4 long shard logs of 11-26 (cmux jobs 139837141437, 139914975059, 139931434150 and 139768823898's
+# siblings): 52 alone retries, 4 passed, 4,000 s of 18,000 s of test-step time; a pass among the first K, or a pooled
+# retry's pass, kept the old breaker off for the rest of the shard, so 13-19 retries ran after the last pass. With a
+# streak of K the same logs stop 2,300 s earlier, and the base check still replays and re-runs alone every red left.
+alone_fail_streak=0
 # CMUX_WEB_TEST_RETRY_SLOW_SECONDS=S (0 or unset: off): a red file whose first run took more than S seconds (a timeout
 # at a limit over S, or a long failure) gets no alone retry and goes to react-apps-base-check with its first run, as a
 # base red does. CMUX_WEB_TEST_ALONE_RETRY_BUDGET=B (unset: off): every alone retry, failed or timed out, starts within
@@ -731,6 +814,28 @@ keep_first() {
   echo "NO RETRY $result $file: $1; react-apps-base-check judges it"
   printf '%s\n' "$file" >> "$results/retry-skipped"
   printf '%s %s %s\n' "$result" "$file" "$log" >> "$results/summary"
+}
+# retry_unreached FIRST_RESULT: a retry CMUX_WEB_TEST_STOP_AT stopped (or never started) writes no verdict, and one that
+# never started no log either, so the file keeps its first run's verdict and log instead of losing both. Without it a
+# stopped retry dropped the first run's FAIL (the file read NOT RUN, its log never printed), and one that never started
+# had its missing log read under set -e, ending the whole run before its summary, results and durations (post-merge
+# batch 46058976708 shard 3: about 30 FAIL lines, then `cat: ...tool-group-scroll.test.ts.log: No such file`, exit 1).
+retry_unreached() {
+  if grep -qF -- " $file $log" "$results/summary"; then return 1; fi
+  echo "retry of $file stopped at CMUX_WEB_TEST_STOP_AT: keeping its first run's $1"
+  if [ -f "$log" ]; then
+    { cat "$log.first"; echo "--- retry stopped at CMUX_WEB_TEST_STOP_AT (no verdict) ---"; cat "$log"; } > "$log.both"
+    mv "$log.both" "$log"
+    rm -f "$log.first"
+  else
+    mv "$log.first" "$log"
+  fi
+  if [ -f "$results/not-run" ]; then
+    grep -vxF -- "$file" "$results/not-run" > "$results/not-run.kept" || true
+    mv "$results/not-run.kept" "$results/not-run"
+  fi
+  printf '%s\n' "$file" >> "$results/retry-skipped"
+  printf '%s %s %s\n' "$1" "$file" "$log" >> "$results/summary"
 }
 # CMUX_WEB_TEST_RETRY_POOL=W (0 or unset: off): before the alone retries, the red files due one run again W at a time
 # on the otherwise idle runner (the first pass ran 12 files at once). Each pooled retry then settles its file
@@ -824,8 +929,8 @@ while read -r result file log; do
     printf '%s %s %s\n' "$result" "$file" "$log" >> "$results/summary"
     continue
   fi
-  if [ "$retry_breaker" -gt 0 ] && [ $((retried + timeout_retried)) -ge "$retry_breaker" ] && [ ! -s "$results/retry-passed" ]; then
-    echo "NO RETRY $result $file: the first $retry_breaker alone retries all failed again (CMUX_WEB_TEST_RETRY_BREAKER); react-apps-base-check judges it"
+  if [ "$retry_breaker" -gt 0 ] && [ "$alone_fail_streak" -ge "$retry_breaker" ]; then
+    echo "NO RETRY $result $file: the last $retry_breaker alone retries all failed again (CMUX_WEB_TEST_RETRY_BREAKER); react-apps-base-check judges it"
     breaker_skipped=$((breaker_skipped + 1))
     printf '%s\n' "$file" >> "$results/retry-skipped"
     printf '%s %s %s\n' "$result" "$file" "$log" >> "$results/summary"
@@ -869,9 +974,13 @@ while read -r result file log; do
       if tr '\0' '\n' < "$results/serial" | grep -qxF -- "$file"; then cache="$vite/timeout-retry-$timeout_retried"; fi
       bash "$self" --one "$file" "$results" "$timeout_seconds" "$cache" < /dev/null
       if [ -n "$cache" ]; then rm -rf "$cache" || true; fi
-      if grep -qxF "PASS $file $log" "$results/summary"; then
+      if retry_unreached TIMEOUT; then
+        :
+      elif grep -qxF "PASS $file $log" "$results/summary"; then
         echo "$file (first run: TIMEOUT)" >> "$results/retry-passed"
+        alone_fail_streak=0
       else
+        alone_fail_streak=$((alone_fail_streak + 1))
         # TIMEOUT again stays TIMEOUT; a FAIL alone keeps the retry's named failures, as for a failed file.
         { echo "--- first run: TIMEOUT ---"; cat "$log.first"; echo "--- retry, alone ---"; cat "$log"; } > "$log.both"
         mv "$log.both" "$log"
@@ -900,7 +1009,9 @@ while read -r result file log; do
   if tr '\0' '\n' < "$results/serial" | grep -qxF -- "$file"; then cache="$vite/retry-$retried"; fi
   CMUX_WEB_TEST_MAX_FILE_TIMEOUT="$retry_limit" bash "$self" --one "$file" "$results" "$timeout_seconds" "$cache" < /dev/null
   if [ -n "$cache" ]; then rm -rf "$cache" || true; fi
-  if [ "$retry_limit" -lt "$normal_limit" ] && grep -qxF "TIMEOUT $file $log" "$results/summary"; then
+  if retry_unreached "$result"; then
+    :
+  elif [ "$retry_limit" -lt "$normal_limit" ] && grep -qxF "TIMEOUT $file $log" "$results/summary"; then
     # An incomplete retry is not a full-file timeout: keep the first run's actual named
     # failure. Otherwise an old base assertion would become a new file-level head red.
     echo "retry budget exhausted during $file; retaining its first failure"
@@ -914,7 +1025,9 @@ while read -r result file log; do
     mv "$log.both" "$log"
   elif grep -qxF "PASS $file $log" "$results/summary"; then
     echo "$file (first run: $result)" >> "$results/retry-passed"
+    alone_fail_streak=0
   else
+    alone_fail_streak=$((alone_fail_streak + 1))
     { echo "--- first run: $result ---"; cat "$log.first"; echo "--- retry, alone ---"; cat "$log"; } > "$log.both"
     mv "$log.both" "$log"
   fi
@@ -951,7 +1064,7 @@ done < <(sort -k2 "$results/summary")
 
 if [ -n "${CMUX_WEB_TEST_DURATIONS_OUT:-}" ]; then
   mkdir -p "$(dirname "$CMUX_WEB_TEST_DURATIONS_OUT")"
-  python3 "$shards_py" record "$results/durations" "$CMUX_WEB_TEST_DURATIONS_OUT"
+  python3 "$shards_py" record "$results/timed" "$CMUX_WEB_TEST_DURATIONS_OUT"
 fi
 
 # Per-test results for webviews-tests-new-reds.sh, which compares them with the base's.
@@ -977,7 +1090,7 @@ if [ "$pooled" -gt 0 ]; then
   echo "retried beside other retries (CMUX_WEB_TEST_RETRY_POOL=$retry_pool): $pooled; red again on the same tests, so not retried alone: $pool_kept"
 fi
 if [ "$breaker_skipped" -gt 0 ]; then
-  breaker_line="alone retries skipped: $breaker_skipped, since the first $retry_breaker alone retries all failed again (not contention; react-apps-base-check judges them; CMUX_WEB_TEST_RETRY_BREAKER=0 retries every red file)"
+  breaker_line="alone retries skipped: $breaker_skipped, since the last $retry_breaker alone retries in a row all failed again (not contention; react-apps-base-check judges them; CMUX_WEB_TEST_RETRY_BREAKER=0 retries every red file)"
   echo "$breaker_line"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then echo "$breaker_line" >> "$GITHUB_STEP_SUMMARY" || true; fi
 fi
@@ -993,4 +1106,20 @@ fi
 while read -r result file _; do
   [ "$result" = PASS ] || echo "$result $file (limit $(file_limit "$file" "$timeout_seconds")s)"
 done < <(sort -k2 "$results/summary")
-[ "$failed" -eq 0 ] && [ ! -s "$results/not-run" ]
+# Files that passed having run no test, each with its first skip reason (a retried file is listed once). Where the
+# browser lane was asked for (CMUX_BROWSER_TESTS=1, which a Mac unsets above) an engine that did not launch fails the
+# run: the step installed the engines, so a browser file it skipped is a broken host, not a pass. Only
+# CMUX_BROWSER_SKIP_UNLAUNCHABLE=1 keeps that skip, for a laptop or VM with one engine.
+unlaunched=0
+if [ -s "$results/ran-none" ]; then
+  sort -u -o "$results/ran-none" "$results/ran-none"
+  echo "ran no test (every test skipped; a pass that judged nothing): $(grep -c . "$results/ran-none") of $count files"
+  while IFS=$'\t' read -r file why; do echo "  RAN NONE $file: $why"; done < "$results/ran-none"
+  if [ "${CMUX_BROWSER_TESTS:-}" = 1 ] && [ "${CMUX_BROWSER_SKIP_UNLAUNCHABLE:-}" != 1 ]; then
+    unlaunched="$(grep -cE 'did not launch|skipping (chromium|webkit|firefox)\b' "$results/ran-none" || true)"
+    if [ "$unlaunched" -gt 0 ]; then
+      echo "browser lane asked for (CMUX_BROWSER_TESTS=1) but an engine did not launch, so these files skipped: $unlaunched; the run fails (CMUX_BROWSER_SKIP_UNLAUNCHABLE=1 keeps the skip on a laptop or VM)"
+    fi
+  fi
+fi
+[ "$failed" -eq 0 ] && [ ! -s "$results/not-run" ] && [ "$unlaunched" -eq 0 ]

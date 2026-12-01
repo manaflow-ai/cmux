@@ -151,7 +151,7 @@ public final class TerminalSession {
 
     let io: any TerminalIO
     private let ioMode: ghostty_surface_io_mode_e
-    private let input: TerminalInputSink
+    let input: TerminalInputSink
     private var eventsTask: Task<Void, Never>?
     private var writerTask: Task<Void, Never>?
     /// Tasks an owner ties to this session's lifetime: ``close()`` cancels them.
@@ -227,8 +227,8 @@ public final class TerminalSession {
                 switch item {
                 case .bytes(let data):
                     await io.write(data)
-                case .filePaste(let pasteboard):
-                    do { try await io.pasteFiles(pasteboard) }
+                case .filePaste, .filePasteEncoding:
+                    do { try await io.pasteFiles(item.filePaste()) }
                     catch {
                         if Task.isCancelled { return }
                         await self?.filePasteFailed()

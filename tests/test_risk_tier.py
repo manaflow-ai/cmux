@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -922,6 +923,101 @@ class MergeBaseTests(unittest.TestCase):
             risk.gh_json = saved
 
 
+class GitEntriesTests(unittest.TestCase):
+    """The changed files come from the base history's clone, not `pulls/N/files`: that read was the REST call whose
+    budget refusals were risk evidence's false reds (7 of 22 cmux false reds in the 4 h to 2026-11-29 08Z)."""
+
+    def git(self, repo, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t")
+        return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    def fixture(self, repo):
+        self.git(repo, "init", "-q")
+        Path(repo, "keep.txt").write_text("one\ntwo\nthree\n")
+        Path(repo, "gone.txt").write_text("bye\n")
+        Path(repo, "old name.txt").write_text("".join(f"line {n}\n" for n in range(20)))
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "fork")
+        fork = self.git(repo, "rev-parse", "HEAD")
+        Path(repo, "keep.txt").write_text("one\n2\nthree\n")
+        Path(repo, "gone.txt").unlink()
+        Path(repo, "new.txt").write_text("hi\n")
+        self.git(repo, "mv", "old name.txt", "new name.txt")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "head")
+        return fork, self.git(repo, "rev-parse", "HEAD")
+
+    def test_git_lists_the_files_api_entries(self):
+        with tempfile.TemporaryDirectory() as repo:
+            fork, head = self.fixture(repo)
+            got = {e["filename"]: e for e in risk.git_entries(repo, fork, head)}
+        self.assertEqual(set(got), {"keep.txt", "gone.txt", "new.txt", "new name.txt"})
+        self.assertEqual(got["keep.txt"]["status"], "modified")
+        self.assertEqual(got["keep.txt"]["patch"], "@@ -1,3 +1,3 @@\n one\n-two\n+2\n three")
+        self.assertEqual(got["gone.txt"]["status"], "removed")
+        self.assertEqual(got["gone.txt"]["patch"], "@@ -1 +0,0 @@\n-bye")
+        self.assertEqual(got["new.txt"]["status"], "added")
+        self.assertEqual(got["new name.txt"]["status"], "renamed")
+        self.assertEqual(got["new name.txt"]["previous_filename"], "old name.txt")
+        self.assertEqual(got["new name.txt"]["patch"], "")
+        self.assertEqual(risk.deleted_ranges(got["keep.txt"]["patch"]), [(2, 2)])
+
+    def test_git_that_cannot_answer_whole_is_none(self):
+        with tempfile.TemporaryDirectory() as repo:
+            fork, _head = self.fixture(repo)
+            self.assertIsNone(risk.git_entries(repo, fork, HEAD))
+            self.assertIsNone(risk.git_entries(None, fork, fork))
+            self.assertIsNone(risk.git_entries(repo, "main", fork))
+
+    def test_a_modified_rename_in_a_blobless_clone_stays_a_rename(self):
+        # Review F1 on cmux#67674: with the blobs missing, -M could not pair an inexact rename (a delete and an
+        # add), the patch diff after the fetch did, the split did not line up and pr mode read the files API.
+        with tempfile.TemporaryDirectory() as origin, tempfile.TemporaryDirectory() as parent:
+            self.git(origin, "init", "-q")
+            Path(origin, "a.txt").write_text("".join(f"line {n}\n" for n in range(40)))
+            self.git(origin, "add", "-A")
+            self.git(origin, "commit", "-q", "-m", "fork")
+            fork = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "mv", "a.txt", "b.txt")
+            Path(origin, "b.txt").write_text("".join(f"line {n}\n" for n in range(40)) + "one more\n")
+            self.git(origin, "add", "-A")
+            self.git(origin, "commit", "-q", "-m", "head")
+            head = self.git(origin, "rev-parse", "HEAD")
+            self.git(origin, "config", "uploadpack.allowFilter", "true")
+            self.git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+            clone = str(Path(parent, "clone"))
+            self.git(parent, "clone", "-q", "--filter=blob:none", "--no-checkout", f"file://{origin}", clone)
+            blob = self.git(clone, "rev-parse", f"{head}:b.txt")
+            lacks = subprocess.run(["git", "-C", clone, "cat-file", "-e", blob], capture_output=True,
+                                   env=dict(os.environ, GIT_NO_LAZY_FETCH="1"))
+            self.assertNotEqual(lacks.returncode, 0)  # the clone starts without the head's blob
+            got = risk.git_entries(clone, fork, head)
+        self.assertIsNotNone(got)
+        self.assertEqual([(e["filename"], e["status"], e.get("previous_filename")) for e in got],
+                         [("b.txt", "renamed", "a.txt")])
+        self.assertIn("+one more", got[0]["patch"])
+
+    def test_pr_mode_with_the_clone_makes_no_files_call(self):
+        with tempfile.TemporaryDirectory() as repo, tempfile.TemporaryDirectory() as tmp:
+            fork, head = self.fixture(repo)
+            listed = []
+            saved = risk.gh_json, risk.gh_items
+            risk.gh_json = lambda *args: {"head": {"sha": head}, "base": {"sha": fork}, "body": "", "labels": [],
+                                          "user": {"login": "a"}}
+            risk.gh_items = lambda endpoint: listed.append(endpoint) or []
+            try:
+                out = Path(tmp) / "out"
+                with contextlib.redirect_stdout(io.StringIO()):
+                    risk.main(["pr", "--repo", "o/r", "--number", "7", "--github-output", str(out),
+                               "--repo-dir", repo])
+            finally:
+                risk.gh_json, risk.gh_items = saved
+            self.assertEqual([e for e in listed if "/files" in e], [])
+            self.assertIn("tier=", out.read_text())
+
+
 class RenderTests(unittest.TestCase):
     def test_a_file_name_cannot_start_a_workflow_command(self):
         name = "docs/a\n::add-mask::x`b.md"
@@ -1475,11 +1571,34 @@ class RateLimitedPrModeTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("ready=false\n", out.read_text())
             self.assertIn("tier=ungraded\n", out.read_text())
+            self.assertNotIn("takes_back=", out.read_text())
             self.assertIn("not a verdict", summary.read_text())
+            self.assertNotIn("provider refused", summary.read_text())
             markers = [line for line in stdout.getvalue().splitlines()
                        if line.startswith("risk-evidence.rate-limited ")]
             self.assertEqual(len(markers), 1)
             self.assertEqual(json.loads(markers[0].split(" ", 1)[1]), error.marker)
+
+    def test_known_unowned_takeback_survives_later_quota_refusal(self):
+        pull = {"body": "", "head": {"sha": HEAD}, "base": {"sha": "b" * 40}}
+        error = risk.RateLimited(1, ["gh", "api", "repos/o/r/pulls/7/reviews"],
+                                 endpoint="repos/o/r/pulls/7/reviews", status=429, reset=2000000000)
+        with tempfile.TemporaryDirectory() as tmp:
+            out, summary = Path(tmp) / "out", Path(tmp) / "summary"
+            stdout = io.StringIO()
+            with mock.patch.object(risk, "gh_items", return_value=[{"filename": "scripts/ci/risk_tier.py", "patch": ""}]), \
+                    mock.patch.object(risk, "gh_json", return_value=pull), \
+                    mock.patch.object(risk, "merge_base_of", return_value="b" * 40), \
+                    mock.patch.object(risk, "recent_reverts", return_value={57000: ["docs/note.md"]}), \
+                    mock.patch.object(risk, "human_ok_by", side_effect=error), contextlib.redirect_stdout(stdout):
+                code = risk.main(["pr", "--repo", "o/r", "--number", "7", "--repo-dir", tmp,
+                                  "--github-output", str(out), "--summary", str(summary)])
+            self.assertEqual(code, 1)
+            self.assertEqual(error.takeback_numbers, [57000])
+            self.assertIn("Takes back #57000:", stdout.getvalue())
+            self.assertIn("Takes back #57000:", summary.read_text())
+            self.assertNotIn("takes_back=false", out.read_text())
+
 
 
 class GhFailureTests(unittest.TestCase):
@@ -1555,11 +1674,95 @@ class GhFailureTests(unittest.TestCase):
         self.assertEqual(risk.api_endpoint(["gh", "api", "-H", "Accept: raw", "repos/o/r/contents/a?ref=123"]),
                          "repos/o/r/contents/a?ref=123")
 
+    def test_http_date_retry_after_is_a_reset_boundary(self):
+        self.response(429, {"Retry-After": "Thu, 01 Jan 1970 01:00:00 GMT"})
+        with self.assertRaises(risk.RateLimited) as caught:
+            self.call()
+        self.assertEqual(caught.exception.marker["reset"], 3600)
+        self.assertEqual(self.slept, [])
+
+    def test_bad_reset_uses_bounded_secondary_fallback(self):
+        self.response(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "NaN",
+                            "Retry-After": "not a date"})
+        with self.assertRaises(risk.RateLimited) as caught:
+            self.call()
+        self.assertEqual(caught.exception.marker["reset"], 1060)
+        self.assertEqual(self.slept, [61])
+
+    def test_quota_diagnostic_contains_no_provider_controlled_text(self):
+        self.response(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "2800"},
+                      body="private response", stderr="##[warning]provider text")
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr), self.assertRaises(risk.RateLimited):
+            risk.gh_run(["gh", "api", "repos/o/r/pulls/7/files"])
+        self.assertIn("GitHub API quota: structured refusal", stderr.getvalue())
+        self.assertNotIn("private response", stderr.getvalue())
+        self.assertNotIn("provider text", stderr.getvalue())
+
+    def test_http_looking_body_cannot_spoof_the_status(self):
+        self.response(500, {}, body="HTTP/2 429 Too Many Requests\nretry-after: 60\n\n{}")
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            self.call()
+        self.assertNotIsInstance(caught.exception, risk.RateLimited)
+
     def test_optional_rust_source_read_propagates_quota(self):
         self.response(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "2800"})
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(risk.RateLimited):
             risk.rust_sources("o/r", "a" * 40, {"x": "a.rs"})
 
+
+
+class RustSourcesFromGitTests(unittest.TestCase):
+    """Rust sources come from risk-tier.yml's blobless history, not the contents API, when it has them: risk
+    evidence went red on a refused REST budget (2026-11-28, ledger hq docs/findings/2026-11-28-rerun-green-ledger.md),
+    and a contents read per Rust file spent that budget."""
+
+    def git(self, repo, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                   GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        return subprocess.run(["git", "-C", repo, *args], check=True, capture_output=True, text=True,
+                              env=env).stdout.strip()
+
+    def blobless(self, tmp):
+        origin = os.path.join(tmp, "origin")
+        os.makedirs(os.path.join(origin, "src"))
+        self.git(origin, "init", "-q", "-b", "main")
+        self.git(origin, "config", "uploadpack.allowFilter", "true")
+        self.git(origin, "config", "uploadpack.allowAnySHA1InWant", "true")
+        Path(origin, "src", "a.rs").write_text("fn a() {}\n")
+        self.git(origin, "add", ".")
+        self.git(origin, "commit", "-q", "-m", "a")
+        head = self.git(origin, "rev-parse", "HEAD")
+        history = os.path.join(tmp, "history")
+        os.makedirs(history)
+        self.git(history, "init", "-q")
+        self.git(history, "fetch", "-q", "--no-tags", "--filter=blob:none", f"file://{origin}",
+                 "+refs/heads/main:refs/remotes/origin/main")
+        return history, head
+
+    def test_a_blobless_history_serves_the_file_without_a_contents_read(self):
+        calls = []
+        saved = risk.gh_run
+        risk.gh_run = lambda args, attempts=3: calls.append(args[-1]) or "api\n"
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                history, head = self.blobless(tmp)
+                got = risk.rust_sources("o/r", head, {"x": "src/a.rs", "y": "src/gone.rs"}, history)
+        finally:
+            risk.gh_run = saved
+        self.assertEqual(got, {"x": "fn a() {}\n", "y": "api\n"})
+        self.assertEqual(calls, [f"repos/o/r/contents/src/gone.rs?ref={head}"])
+
+    def test_a_ref_git_lacks_falls_back_to_the_contents_api(self):
+        saved = risk.gh_run
+        risk.gh_run = lambda args, attempts=3: "api\n"
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                history, _head = self.blobless(tmp)
+                got = risk.rust_sources("o/r", "f" * 40, {"x": "src/a.rs"}, history)
+        finally:
+            risk.gh_run = saved
+        self.assertEqual(got, {"x": "api\n"})
 
 if __name__ == "__main__":
     unittest.main()

@@ -72,6 +72,7 @@ fn a_call_for_a_machine_is_never_forwarded_by_its_session() {
         method::MUX_COMPUTER_USE_MACHINES,
         method::MUX_COMPUTER_USE_STATE,
         method::MUX_MACHINE_FILES_CALL,
+        method::MUX_MACHINE_PORTS_CALL,
         method::MUX_KEYS_MINT,
     ] {
         assert!(!super::super::peer_forward::names_a_session(m), "{m}");
@@ -150,4 +151,14 @@ fn a_lost_link_is_retryable_and_a_peer_refusal_keeps_its_code() {
         RpcError::invalid_params("no").with_data(json!({"code": "computer_use_remote_denied"})),
     );
     assert_eq!(refused.data.unwrap()["code"], "computer_use_remote_denied");
+}
+
+#[test]
+fn only_the_persons_own_daemon_counts_as_their_own_machine_for_control() {
+    use crate::machine_record::Requester;
+    assert_eq!(requester(ConnAuth::PeerToken), Requester::OwnMachine);
+    assert_eq!(requester(ConnAuth::CarrierOwner), Requester::OwnMachine);
+    // A paired client credential may be anyone's the person gave it to: it still needs a grant.
+    assert_eq!(requester(ConnAuth::Device), Requester::Other);
+    assert_eq!(requester(ConnAuth::CarrierTeam), Requester::Other);
 }

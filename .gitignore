@@ -50,6 +50,9 @@ node_modules/
 tests/visual_output/
 tests/visual_report.html
 experiments/*/target/
+# every Cargo crate's build output, wherever the crate sits (14 crates had none: an unignored 624 MB
+# first-party-apps/cloud/server/target/ kept a lane wip-dirty 14 h, its checkpoint bundle too large to push)
+target/
 
 # Stale pre-rebrand Rust TUI build dir (renamed to cmux-tui/; old checkouts may
 # still have an untracked mux/target). mux/ itself is the mux brain host.
@@ -103,10 +106,24 @@ tmux-*.log
 # The settings Swift: the SettingsSchemaPlugin build-tool plugin writes it into its work directory from
 # schemas/settings (gen-settings-sources.py --swift-out, RFD 0048); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/*.generated.swift
+# The backdrop art enum and records: the BackdropArtEntriesPlugin build-tool plugin writes them into its work
+# directory from art/manifest.json (generate_backdrop_art.py --entries-out); a copy here would compile twice.
+/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift
+/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt+Entries.swift
 /Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/**/*.generated.swift
+# The CmuxNextWindowRules FFI wire types: WindowRulesWireTypesPlugin writes them into its work directory from
+# cmux-tui/crates/cmux-window-rules (cmux-tui/bindings/codegen/swift_ffi/generate.py); a copy here would compile twice.
+/Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/*.generated.swift
+# CmuxNextSidebar's, from cmux-tui/crates/cmux-layout-reducer (swift_ffi/sidebar.json), the same way.
+/Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/*.generated.swift
+# CmuxNextApp's, from cmux-tui/crates/cmux-app-workspace-creation (swift_ffi/workspace_creation.json), the same way.
+/Packages/macOS/CmuxNext/Sources/CmuxNextApp/*.generated.swift
 # The Swift design scale: the DesignScalePlugin build-tool plugin writes it into its work directory from
 # schemas/design-scale (gen-design-scale-swift.py --swift-out); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/DesignScale.generated.swift
+# enum DaemonCapability: DaemonCapabilitiesPlugin writes it into its work directory from
+# cmux-tui/spec/gui-capabilities.json (gen-daemon-capabilities.py --swift-out); a copy here would compile twice.
+/Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Connection/DaemonCapability.generated.swift
 # The React pages' strings tables: build output of webviews/scripts/pages/gen-strings.mjs, written
 # by bun install, the webviews test preload and every bundle build from the xcstrings catalogs
 # (#21946). Committed copies collided in every pull request that touched a catalog.
@@ -162,5 +179,9 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 # cmux_customize::schema (build.rs); `cmux customize schema --typescript` prints the same text.
 /cmux-tui/crates/cmux-extension-sdk/typescript/src/generated/
 
+/Packages/Shared/CmuxDeviceHub/Sources/CmuxDeviceHub/DeviceGlyphKind.swift
+/Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceGlyphKind.swift
 # Written at test time by TwoToneTests (cmux-config two_tone::fixture); never committed.
 /schemas/settings/two-tone-fixture.json
+# The CI reachability map: build output of scripts/ci/reach_map.py build.
+/ci/reach-map.json

@@ -23,7 +23,7 @@ struct Target {
     env: BTreeMap<String, String>,
 }
 
-fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
+pub(super) fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
     match profile.kind {
         HarnessKind::ClaudeStdio if !profile.argv.is_empty() => Some(Cli::Claude),
         HarnessKind::Acp if crate::config::derive_family(name, profile) == "codex" => {
@@ -280,8 +280,8 @@ impl Hub {
         );
     }
 
-    /// Probes every live-list harness at once; with `wait`, returns when all
-    /// have answered or timed out. Runs beside the ACP probes.
+    /// Probes every live-list harness; with `wait` (someone waits) all at once, returning when
+    /// all have answered or timed out; without, through the background CLI gate.
     pub(super) async fn probe_live_models(
         self: &Arc<Self>,
         wait: bool,
@@ -311,15 +311,21 @@ impl Hub {
                 let hub = self.clone();
                 let cfg = cfg.clone();
                 tokio::spawn(async move {
+                    // Nobody waits on it: one of the daemon's background CLI slots
+                    // (`background_cli`), shared with the ACP probes, the harness check and
+                    // auto-update; its CLI then runs at background priority.
+                    let asker = super::model_probe::asker(wait);
+                    let _slot = crate::background_cli::GATE.slot(asker).await;
                     let id = name.clone();
                     // Resolving a profile can consult its credential store. Only do it for a scheduled probe.
                     match tokio::task::spawn_blocking(move || target(&cfg, &id, cli)).await {
-                        Ok(Ok(target)) => hub.probe_live(target).await,
+                        Ok(Ok(target)) => hub.probe_live(target, asker).await,
                         _ => {
-                            hub.probe_errors
-                                .lock()
-                                .unwrap_or_else(PoisonError::into_inner)
-                                .insert(name, "could not resolve the harness model probe".into());
+                            hub.record_probe_error(
+                                &name,
+                                "could not resolve the harness model probe".into(),
+                            )
+                            .await;
                         }
                     }
                 })
@@ -332,7 +338,7 @@ impl Hub {
         }
     }
 
-    async fn probe_live(self: &Arc<Self>, target: Target) {
+    async fn probe_live(self: &Arc<Self>, target: Target, asker: crate::background_cli::Asker) {
         // MDM's off as the list starts: its one read, taken first (review 120 of #23322).
         let latch = self.off_latch();
         let program = target.argv.first().map(std::path::PathBuf::from);
@@ -359,12 +365,13 @@ impl Hub {
         let listed = match self.probe_bound(&latch, &target.argv) {
             Err(e) => Err(e),
             Ok(mut bound) => {
-                let probe = crate::live_models::probe(
+                let probe = crate::live_models::probe_as(
                     target.cli,
                     &target.argv,
                     &target.env,
                     &cwd,
                     PROBE_TIMEOUT,
+                    asker,
                 );
                 tokio::select! {
                     listed = probe => listed,
@@ -386,15 +393,11 @@ impl Hub {
             Err(e) => {
                 tracing::warn!(agent = %harness, error = %format!("{e:#}"), "live model list failed");
                 // A cached or reported list stays; the reason shows beside it.
-                self.probe_errors
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(harness, format!("{e:#}"));
+                self.record_probe_error(&harness, format!("{e:#}")).await;
                 return;
             }
         };
         tracing::info!(agent = %harness, models = models.len(), ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "live model list");
-        self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
         if let Some(key) = binary.clone() {
             let (name, list) = (harness.clone(), models.clone());
             let _ = tokio::task::spawn_blocking(move || {
@@ -404,7 +407,10 @@ impl Hub {
         }
         let changed = self.model_lists.put_live(&harness, models, binary, written);
         if changed {
+            self.probe_errors.lock().unwrap_or_else(PoisonError::into_inner).remove(&harness);
             self.announce_harnesses().await;
+        } else {
+            self.clear_probe_error(&harness).await;
         }
     }
 
