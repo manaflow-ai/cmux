@@ -1158,7 +1158,7 @@ impl Hub {
                 extras.push(("subagentsSeen", json!(tree.seen())));
             }
         }
-        extras.push(("commandsRunning", json!(work.commands)));
+        self.push_background_work(session, work.commands, &mut extras);
         // The build its live agent host runs, and whether it differs from this daemon's: a
         // host that has not hibernated since an update (`views/host_build.rs`).
         let host_build = host_build::live_host_build(session);

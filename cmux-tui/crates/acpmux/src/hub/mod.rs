@@ -54,6 +54,7 @@ mod background_cause;
 pub mod background_turn;
 #[cfg(test)]
 mod background_turn_end_tests;
+mod background_waits;
 mod bg_folder;
 #[cfg(all(test, unix))]
 mod bg_folder_bench;
@@ -71,6 +72,7 @@ pub(crate) mod cancel;
 mod capacity_retry;
 /// A chat waiting for capacity: the one calm state every client draws.
 pub(crate) mod capacity_wait;
+mod state_kinds;
 // A turn ends when its agent ends it; the steers it runs on with are the next turn's.
 mod carried_turn;
 mod catalog_reload;
@@ -2700,6 +2702,7 @@ impl Hub {
             work_below_since: StdMutex::new(0),
             loop_timers: StdMutex::new(None),
             asks_below: StdMutex::new((0, 0)),
+            waits: Default::default(),
             held_messages: StdMutex::new(std::collections::VecDeque::new()),
             unread_after_work: AtomicBool::new(false),
             asks_in_flight: std::sync::atomic::AtomicUsize::new(0),
@@ -3528,38 +3531,7 @@ impl Hub {
         self.ledger.observe(session, &record);
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
         session.summary_gen.fetch_add(1, Ordering::SeqCst);
-        if matches!(
-            kind,
-            "status"
-                | "permission_request"
-                | "permission_decision"
-                | "permission_auto"
-                | "permission_group"
-                | "permission_chat_allowance"
-                | "turn_started"
-                | "turn_result"
-                | "turn_end"
-                | "turn_error"
-                | "stopping"
-                | "unstuck"
-                | "loop_detected"
-                | "loop_cleared"
-                | harness_sandbox::RECORD_KIND
-                | "harness_sandbox_recovered"
-                | work_below::RECORD_KIND
-                | asks_below::RECORD_KIND
-                | "queued"
-                | "dequeued"
-                | "queue_removed"
-                | "queue_order"
-                | "queue_restored"
-                | "queue_paused"
-                | "queue_resumed"
-                | "created"
-                | "tags"
-                | "rules"
-                | profile_respawn::RECORD_KIND
-        ) {
+        if state_kinds::bumps_state_seq(kind) {
             session.state_seq.fetch_add(1, Ordering::SeqCst);
         }
         let closed = session.status() == SessionStatus::Closed;

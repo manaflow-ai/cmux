@@ -148,6 +148,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// "Settled (N)" row at the end of its list until its next turn, question or failure (the rule is Rust's,
     /// `cmux-layout-reducer` `settle`). Off by default; the Studio look turns it on.
     public var settleFinished = false
+    /// `sidebar.workingShelf`: an agent chat waiting on background work (a background task, a subagent, a watch) folds
+    /// into one "Working (N)" row at the end of its list and comes back when it needs the person. Off by default.
+    public var workingShelf = false
     /// `sidebar.showAgentSessions`: sessions another session's agent started list in the sidebar, each nested under
     /// the row of the session that started it. Off by default: they draw no row (Leo 2026-11-25 about the nested
     /// helper sessions: "idk who asked for those in teh sidebar. it's weird"), except one that waits on the person

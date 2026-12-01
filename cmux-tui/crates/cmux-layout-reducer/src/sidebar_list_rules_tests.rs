@@ -249,6 +249,36 @@ fn folds_draw_automatic_then_settled_then_done_then_archived() {
     );
 }
 
+/// The working shelf (`sidebar.workingShelf`): a shelved chat draws behind "Working (N)" before
+/// every other fold, a shelved Done row stays under Done, and a drag of a shelved row unfolds.
+#[test]
+fn the_working_fold_draws_first_and_done_wins_over_it() {
+    let workspaces =
+        vec![Some(ws("job")), Some(done("marked")), Some(ws("settled")), Some(ws("live"))];
+    let drawn = entries(&[(0, 0), (1, 0), (2, 0), (3, 0)]);
+    let mut o = FoldOptions {
+        folds_done: true,
+        shelved: HashSet::from(["job".to_owned(), "marked".to_owned(), "settled".to_owned()]),
+        settled: HashSet::from(["settled".to_owned()]),
+        ..FoldOptions::default()
+    };
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &o),
+        entries(&[(3, 0), (WORKING_FOLD, 2), (DONE_FOLD, 1)])
+    );
+    o.open = HashSet::from([FoldKind::Working]);
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &o),
+        entries(&[(3, 0), (WORKING_FOLD, 2), (0, 0), (2, 0), (DONE_FOLD, 1)])
+    );
+    assert!(drag_unfolds(&[ws("job")], &[], &FoldOptions { folds_done: false, ..o.clone() }));
+    o.active = Some("job".to_owned());
+    assert_eq!(
+        fold(&drawn, &workspaces, &[], &o),
+        entries(&[(0, 0), (3, 0), (WORKING_FOLD, 1), (2, 0), (DONE_FOLD, 1)])
+    );
+}
+
 #[test]
 fn a_done_root_takes_its_run_and_the_active_row_keeps_its_run_in_place() {
     let workspaces = vec![Some(done("root")), Some(ws("child")), Some(ws("other"))];

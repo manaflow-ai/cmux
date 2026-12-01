@@ -46,6 +46,8 @@ public final class SidebarModel {
     @ObservationIgnored private var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
+    /// The shelved chats of `contentRevision` (`shelvedChats()`): one Rust call per change of the rows.
+    @ObservationIgnored var shelfCache: (revision: UInt64, shelved: Set<WorkspaceID>)?
     /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
     /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
     let rowContents = RowContentCache()
@@ -281,6 +283,8 @@ public final class SidebarModel {
     public var relativeTimestamps = false
     /// Seen, finished agent chats fold behind a "Settled (N)" row (`sidebar.settleFinished`, off by default).
     public var settlesFinished = false
+    /// Chats waiting on background work fold behind a "Working (N)" row (`sidebar.workingShelf`, off by default).
+    public var shelvesWaiting = false
     /// `sidebar.showColors` (off: no workspace or group color) and `workspaceColors.indicatorStyle`.
     public var showsColors = true
     public var colorIndicator: WorkspaceColorIndicatorStyle = .leftRail
@@ -824,33 +828,6 @@ public final class SidebarModel {
         selection = after.selection
     }
 
-    /// Cmd-Opt-Up/Down: move the selection one slot. Returns false at a
-    /// boundary or while filtering.
-    @discardableResult
-    public func moveSelection(_ direction: KeyboardReorder.Direction) -> Bool {
-        move(orderedSelection, direction)
-    }
-
-    /// Move Up/Down on row `id`: moves ``actionTargets(for:)`` one slot as one block, as
-    /// Cmd-Opt-Up/Down does. Returns false at a boundary or while reordering is locked.
-    @discardableResult
-    public func moveActionTargets(of id: WorkspaceID, _ direction: KeyboardReorder.Direction) -> Bool {
-        move(actionTargets(for: id), direction)
-    }
-
-    private func move(_ ids: [WorkspaceID], _ direction: KeyboardReorder.Direction) -> Bool {
-        guard !locksReorder, !ids.isEmpty else { return false }
-        if isFiltering, let docDrag {
-            guard docDrag.keyboardMove(ids, up: direction == .up, model: self) else { return false }
-            noteUserMove()
-            return true
-        }
-        guard let position = KeyboardReorder.target(moving: ids, direction: direction, in: sections) else { return false }
-        noteUserMove()
-        send(.reorder(ids, to: position))
-        return true
-    }
-
     /// The `sidebar.*` settings that shape the workspace list.
     func applyListPreferences(_ preferences: SidebarSectionsPreferences) {
         workspaceRow = preferences.workspaceRow
@@ -858,6 +835,7 @@ public final class SidebarModel {
         detailedStatus = preferences.detailedStatusIcons
         (showsTimestamps, relativeTimestamps) = (preferences.showTimestamps, preferences.relativeTimestamps)
         settlesFinished = preferences.settleFinished
+        shelvesWaiting = preferences.workingShelf
         (showsColors, colorIndicator) = (preferences.showColors, preferences.workspaceColorIndicator)
         showsLocalMachine = preferences.showLocalMachine
         groupHeaderDetails = GroupHeaderDetails(memberCount: preferences.groupHeaderMemberCount,
@@ -912,6 +890,7 @@ public final class SidebarModel {
         if grouping.groupsByRecents && o.rowLimit == 0 { o.rowLimit = SidebarLayout.projectLimit }
         (o.openDoneFolds, o.openShowMore) = (openDoneFolds, openShowMore)
         o.grouping = settledGrouping()
+        if shelvesWaiting { o.shelved = shelvedChats() }
         if settlesFinished { o.settled = settledChats() }
         return o
     }

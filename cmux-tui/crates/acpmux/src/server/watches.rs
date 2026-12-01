@@ -74,7 +74,9 @@ pub(super) async fn handle(
             let id = params["id"]
                 .as_str()
                 .ok_or_else(|| RpcError::invalid_params("watch id is required"))?;
-            match hub.watches.remove(id)? {
+            let removed = hub.watches.remove(id)?;
+            hub.watches.recount(hub);
+            match removed {
                 Some(owed) => Ok(json!({"removed": id, "owed": owed})),
                 None => Err(RpcError::not_found(format!("no watch {id:?}; call _acpmux/watch_ls"))),
             }
@@ -137,7 +139,7 @@ pub(super) async fn handle(
                 Some((due, every, end, prompt)) => (Some(due), every, end, Some(prompt)),
                 None => (None, None, None, None),
             };
-            hub.watches.add(Watch {
+            let added = hub.watches.add(Watch {
                 id: uuid::Uuid::now_v7().to_string(),
                 to,
                 sessions,
@@ -153,7 +155,9 @@ pub(super) async fn handle(
                 every_ms,
                 end_ms,
                 prompt,
-            })
+            });
+            hub.watches.recount(hub);
+            added
         }
     }
 }

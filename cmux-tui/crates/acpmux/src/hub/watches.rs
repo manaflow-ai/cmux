@@ -66,10 +66,23 @@ struct Saved {
     watches: BTreeMap<String, Watch>,
     pending: BTreeMap<String, Delivery>,
 }
+impl Saved {
+    /// The chats live watches wake, each with how many (`background_waits.rs`).
+    fn waking(&self) -> BTreeMap<&str, usize> {
+        let mut to = BTreeMap::new();
+        for w in self.watches.values().filter(|w| w.active) {
+            *to.entry(w.to.as_str()).or_default() += 1;
+        }
+        to
+    }
+}
 #[derive(Default)]
 struct Inner {
     saved: Saved,
     path: Option<PathBuf>,
+    /// The chats a saved change moved the live watches of: `recount` counts their background
+    /// waits again (`background_waits.rs`).
+    recount: BTreeSet<String>,
 }
 const REMOTE_WORKERS: usize = 8;
 #[cfg(test)]
@@ -184,6 +197,8 @@ impl Watches {
     }
     // Do not acknowledge a mutation that could not be saved; keep the previous
     // checkpoint so a later event/restart can retry without losing the wake.
+    // A change in which live watches wake a chat leaves it to `recount` (`background_waits.rs`),
+    // which the caller holding the hub runs once the watches are let go.
     fn change<T>(&self, f: impl FnOnce(&mut Saved) -> T) -> Result<T, RpcError> {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut next = inner.saved.clone();
@@ -193,8 +208,30 @@ impl Watches {
             crate::config::write_atomic(path, &bytes)
                 .map_err(|e| RpcError::internal(format!("cannot save watches: {e}")))?;
         }
+        let (before, after) = (inner.saved.waking(), next.waking());
+        let moved: Vec<String> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|to| before.get(*to) != after.get(*to))
+            .map(|to| (*to).to_owned())
+            .collect();
+        inner.recount.extend(moved);
         inner.saved = next;
         Ok(result)
+    }
+    /// Counts again the background waits of the chats whose live watches changed since the last
+    /// call (`background_waits.rs`): each hears `session_changed` when its count moved.
+    pub(crate) fn recount(&self, hub: &Hub) {
+        let moved =
+            std::mem::take(&mut self.inner.lock().unwrap_or_else(|e| e.into_inner()).recount);
+        for to in moved {
+            hub.refresh_background_waits_of(&to);
+        }
+    }
+    /// How many live watches wake chat `to` (`background_waits.rs`).
+    pub(super) fn waking(&self, to: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.saved.watches.values().filter(|w| w.active && w.to == to).count()
     }
     pub fn add(&self, watch: Watch) -> Result<Value, RpcError> {
         let result = watch.status();
@@ -239,7 +276,10 @@ impl Watches {
                 loop {
                     let rearm = hub.watches.timers.notified();
                     let now = crate::store::now_ms();
-                    let earliest = match hub.watches.fire_timers(now) {
+                    let fired = hub.watches.fire_timers(now);
+                    // A last fire ends its watch: the chat it woke waits on one less.
+                    hub.watches.recount(&hub);
+                    let earliest = match fired {
                         Ok((fired, earliest)) => {
                             if !fired.is_empty() {
                                 tracing::info!(
@@ -284,6 +324,14 @@ impl Watches {
                 let mut events = hub.subscribe(); // Subscribe before startup/reconciliation.
                 hub.wait_logs().await;
                 hub.wait_startup().await;
+                // The chats the saved watches wake count them (`background_waits.rs`).
+                let to: BTreeSet<String> = {
+                    let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    inner.saved.waking().into_keys().map(str::to_owned).collect()
+                };
+                for to in to {
+                    hub.refresh_background_waits_of(&to);
+                }
                 let mut refresh = true;
                 loop {
                     #[cfg(test)]
@@ -379,7 +427,7 @@ fn commit(
     if old.cursors == next.cursors && old.offline == next.offline && lines.is_empty() {
         return Ok(());
     }
-    hub.watches.change(|saved| {
+    let saved = hub.watches.change(|saved| {
         let Some(w) = saved.watches.get_mut(&old.id) else { return };
         if !w.active || w.cursors.get(key) != old.cursors.get(key) {
             return;
@@ -409,7 +457,9 @@ fn commit(
             let text = format!("acpmux watch {}:\n{}", w.id, lines.join("\n\n"));
             saved.pending.insert(id.clone(), timers::delivery(w, id, text, resolved));
         }
-    })
+    });
+    hub.watches.recount(hub);
+    saved
 }
 fn snapshot(hub: &Hub) -> Vec<Watch> {
     let inner = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -586,6 +636,7 @@ fn drain(hub: &Arc<Hub>, retry: bool) {
             },
         }
     }
+    hub.watches.recount(hub);
 }
 
 #[cfg(all(test, acpmux_tests_hub))]

@@ -119,6 +119,7 @@ pub(super) fn report_remote_created(
         offline: Default::default(),
         ..Default::default()
     })?;
+    hub.watches.recount(hub);
     Ok(())
 }
 
