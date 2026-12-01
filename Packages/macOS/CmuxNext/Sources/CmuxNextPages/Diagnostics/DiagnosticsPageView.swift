@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 public import AppKit
 import CmuxNextDesign
 
@@ -17,7 +18,7 @@ public final class DiagnosticsPageView: NSView {
     private let status = NSTextField(labelWithString: "")
     private let copyButton = NSButton()
     private let saveButton = NSButton()
-    /// The window whose occlusion changes this view observes (selector-based: unregistered on free).
+    /// The window whose occlusion changes this view follows (the app's one observer; FrameScheduler.followSight).
     private weak var observedWindow: NSWindow?
     private var shownState: DiagnosticsPageModel.State?
     /// What the state draws below the buttons: one view, swapped whole on each change.
@@ -92,17 +93,11 @@ public final class DiagnosticsPageView: NSView {
 
     override public func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let center = NotificationCenter.default
-        if let observedWindow { center.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: observedWindow) }
+        if let observedWindow, observedWindow !== window { FrameScheduler.unfollowSight(of: observedWindow, owner: self) }
         observedWindow = window
-        if let window {
-            center.addObserver(self, selector: #selector(occlusionChanged), name: NSWindow.didChangeOcclusionStateNotification, object: window)
-        }
+        if let window { FrameScheduler.followSight(of: window, owner: self) { [weak self] in self?.updateSeen() } }
         updateSeen()
     }
-
-    /// AppKit posts occlusion changes on the main thread.
-    @objc private func occlusionChanged(_ note: Notification) { updateSeen() }
 
     override public func viewDidHide() { super.viewDidHide(); updateSeen() }
     override public func viewDidUnhide() { super.viewDidUnhide(); updateSeen() }
