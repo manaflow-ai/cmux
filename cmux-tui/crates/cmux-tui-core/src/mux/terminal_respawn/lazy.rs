@@ -23,9 +23,11 @@
 //! needs start it once: the restart marks the terminal respawning under the
 //! registry lock, and every later need waits for that start.
 //!
-//! The setting: `CMUX_TUI_LAZY_START` (`1`/`on` turns the restore parking
-//! on; off by default). The wake on first need is always on: it only acts on
-//! tabs that are already parked to start on show.
+//! The setting: `CMUX_TUI_LAZY_START`, on by default (Leo, 2026-10-21:
+//! "Fix it in small PRs, defaulting to aggressive savings"); `0`/`off`/
+//! `false`/`no` turns the restore and create parking off, so every shell
+//! starts at once as before. The wake on first need is always on: it only
+//! acts on tabs that are already parked to start on show.
 
 use super::manual::TabRestartError;
 use super::*;
@@ -38,10 +40,17 @@ pub(crate) const LAZY_START_ENV: &str = "CMUX_TUI_LAZY_START";
 /// The longest a request waits for a parked tab's shell to start.
 const WAKE_WAIT: Duration = Duration::from_secs(10);
 
-/// Whether `CMUX_TUI_LAZY_START` turns the restore parking on.
+/// Whether lazy start is on: unless `CMUX_TUI_LAZY_START` turns it off.
 pub(crate) fn lazy_start_from_env() -> bool {
-    std::env::var(LAZY_START_ENV)
-        .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true" | "yes"))
+    lazy_start_setting(std::env::var(LAZY_START_ENV).ok().as_deref())
+}
+
+/// Lazy start for the value of [`LAZY_START_ENV`]: on when unset, empty or
+/// anything but an explicit off.
+fn lazy_start_setting(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| {
+        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
+    })
 }
 
 impl Mux {
@@ -139,7 +148,7 @@ impl Mux {
     /// active workspace, or a client is attached to one of its tabs.
     pub(crate) fn slot_workspace_shown(&self, slot: SurfaceId) -> bool {
         // The client registry first: never under the state lock.
-        let attached = self.control_clients.attached_client_ids_by_surface();
+        let attached = self.clients.attached_client_ids_by_surface();
         self.with_state(|state| {
             let workspace_of = |surface: SurfaceId| {
                 state.pane_of(surface).and_then(|pane| state.screen_of(pane)).map(|(w, _)| w)
@@ -404,7 +413,7 @@ impl Mux {
     /// Whether a client shows the workspace `workspace_key`: one is
     /// attached to a tab of it.
     fn workspace_key_shown(&self, workspace_key: &str) -> bool {
-        let attached = self.control_clients.attached_client_ids_by_surface();
+        let attached = self.clients.attached_client_ids_by_surface();
         if attached.is_empty() {
             return false;
         }
@@ -620,3 +629,7 @@ impl Mux {
     #[cfg(not(unix))]
     pub(crate) fn finish_lazy_created_at(&self, _slot: SurfaceId) {}
 }
+
+#[cfg(test)]
+#[path = "lazy_tests.rs"]
+mod setting_tests;

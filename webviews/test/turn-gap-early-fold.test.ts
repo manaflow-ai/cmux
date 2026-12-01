@@ -59,7 +59,12 @@ const fromAgent = (id: string, body: string, extra: Record<string, unknown> = {}
 async function after(steps: Step[], count: number, working: boolean) {
   const { client, rows } = await connect(fakeDaemon(record(steps.slice(0, count))));
   try {
-    const view = turnView(rows(), new Set(), { working, now: Date.now() + 1e9 }).filter((row) => row.kind !== "date");
+    // Each count reads the turn as a pane that watched it reach that step. The fake daemon hands the
+    // whole history to a fresh connect, which reads as a chat opened mid-turn: the work already there
+    // folds as read at open (`readAtOpen`, turns.ts `withoutReadWork`, #53933). A watched turn has
+    // none, so it is cleared here.
+    const watched = rows().map(({ readAtOpen: _read, ...row }) => row);
+    const view = turnView(watched, new Set(), { working, now: Date.now() + 1e9 }).filter((row) => row.kind !== "date");
     const layout = layoutConversation(view, 720);
     const gap = (id: string) => {
       const at = view.findIndex((row) => row.id === id);
@@ -122,24 +127,32 @@ const steered: Step[] = [
 
 for (const fold of [undefined, "runs"] as const)
   test(`turn_started > text > tool_call(SendMessage) > tool_call > steer > tool_call: nothing folds until text (claude-turn-fold ${fold ?? "default"})`, async () => {
-    globalThis.cmuxExperiments = fold ? { "claude-turn-fold": fold } : undefined;
+    // This test reads each call on its own line mid-turn: the `open` arm of live-turn-work, the default
+    // it was written under (#48766), pinned since #51082 made `folded` the default (the work folds under
+    // Working for from the first call, so no activity row is drawn mid-turn there).
+    const arms = (extra: Record<string, string> = {}) => ({
+      ...(fold && { "claude-turn-fold": fold }),
+      "live-turn-work": "open",
+      ...extra,
+    });
+    globalThis.cmuxExperiments = arms();
     // Mid-turn, after each of: the second call, the steered message, the third call.
     for (const count of [5, 6, 7]) {
       const { view } = await after(steered, count, true);
       expect(view.filter((row) => row.kind === MESSAGE_RUN)).toHaveLength(0);
       expect(view.some((row) => row.kind === "activity")).toBe(true);
     }
-    // The agent's paragraph ends the run. By default (live-turn-work `open`, #48766) nothing folds while
+    // The agent's paragraph ends the run. Under live-turn-work `open` (#48766) nothing folds while
     // the turn runs (Leo, 2026-11-21: "i thought we dont fold while you're still going"): every call
     // stays in sight on its own line.
     const said = await after(steered, 8, true);
     expect(said.view.filter((row) => row.kind === MESSAGE_RUN)).toHaveLength(0);
     expect(said.view.some((row) => row.kind === "activity")).toBe(true);
     // Under `runs` (the Codex app's way) the paragraph folds the run then, still mid-turn.
-    globalThis.cmuxExperiments = { ...(fold && { "claude-turn-fold": fold }), "live-turn-work": "runs" };
+    globalThis.cmuxExperiments = arms({ "live-turn-work": "runs" });
     const runs = await after(steered, 8, true);
     expect(runs.view.filter((row) => row.kind === MESSAGE_RUN)).toHaveLength(1);
-    globalThis.cmuxExperiments = fold ? { "claude-turn-fold": fold } : undefined;
+    globalThis.cmuxExperiments = arms();
     // And at turn_result it is folded too.
     const done = await after(steered, steered.length, false);
     const rows: AcpmuxRow[] = done.view;

@@ -13,6 +13,10 @@ const MAX_OPEN_REQUESTS: usize = 1000;
 /// Responses a tab remembers the address of (net.fetch's rebinding check).
 const MAX_RESPONSES: usize = 256;
 
+/// Finished or failed requests a tab remembers the URL of, for the
+/// `responseReceivedExtraInfo` that Chromium may send after `loadingFailed`.
+const MAX_FINISHED_REQUESTS: usize = 64;
+
 /// What a request's later events need from its first one.
 #[derive(Debug, Clone)]
 pub struct OpenRequest {
@@ -73,11 +77,44 @@ fn record_challenge(tab: &mut TabState, request_id: &str, params: &Value) {
     else {
         return;
     };
-    let Some(url) = tab.requests.get(request_id).map(|open| open.url.clone()) else { return };
+    // `responseReceivedExtraInfo` is not ordered against `loadingFailed`: a
+    // sign-in Chromium refuses at once can fail its request first (run
+    // 46208919367 lost the realm that way), so a finished request's URL
+    // still answers.
+    let url = tab.requests.get(request_id).map(|open| open.url.clone()).or_else(|| {
+        tab.finished_requests
+            .iter()
+            .rev()
+            .find(|(id, _)| id == request_id)
+            .map(|(_, url)| url.clone())
+    });
+    // CDP also allows the event before the request's `requestWillBeSent`:
+    // that challenge waits for the request's URL.
+    let Some(url) = url else {
+        if tab.pending_challenges.len() >= MAX_AUTH_CHALLENGES {
+            tab.pending_challenges.pop_front();
+        }
+        tab.pending_challenges.push_back((request_id.to_owned(), realm(challenge)));
+        return;
+    };
+    push_challenge(tab, url, realm(challenge));
+}
+
+fn push_challenge(tab: &mut TabState, url: String, realm: String) {
     if tab.auth_challenges.len() >= MAX_AUTH_CHALLENGES {
         tab.auth_challenges.pop_front();
     }
-    tab.auth_challenges.push_back((url, realm(challenge)));
+    tab.auth_challenges.push_back((url, realm));
+}
+
+/// A challenge that came before its request's `requestWillBeSent`, now that
+/// the request's URL is known.
+fn resolve_pending_challenge(tab: &mut TabState, request_id: &str, url: &str) {
+    if let Some(at) = tab.pending_challenges.iter().position(|(id, _)| id == request_id)
+        && let Some((_, realm)) = tab.pending_challenges.remove(at)
+    {
+        push_challenge(tab, url.to_owned(), realm);
+    }
 }
 
 /// The driver event for a `Network.*` CDP event of a tab, if any.
@@ -106,6 +143,7 @@ pub fn event(
                 method: request["method"].as_str().unwrap_or("GET").to_owned(),
                 resource_type: params["type"].as_str().unwrap_or("Other").to_ascii_lowercase(),
             };
+            resolve_pending_challenge(tab, &request_id, &open.url);
             let mut payload = payload(&request_id, &open);
             payload.insert("headers".into(), request.get("headers").cloned().unwrap_or(json!({})));
             if tab.requests.len() >= MAX_OPEN_REQUESTS
@@ -133,6 +171,10 @@ pub fn event(
         "Network.loadingFinished" | "Network.loadingFailed" => {
             let open = tab.requests.remove(&request_id)?;
             tab.request_order.retain(|id| *id != request_id);
+            if tab.finished_requests.len() >= MAX_FINISHED_REQUESTS {
+                tab.finished_requests.pop_front();
+            }
+            tab.finished_requests.push_back((request_id.clone(), open.url.clone()));
             let mut payload = payload(&request_id, &open);
             let name = if method == "Network.loadingFailed" {
                 payload.insert(
