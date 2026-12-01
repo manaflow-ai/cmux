@@ -11,6 +11,6 @@ extension CommandPaletteInteractionDismissal {
     ///   sees the menu bar begin tracking, and only the key window's find-window gives
     ///   focus back.
     func restoresFindWindowFocus(windowIsKey: Bool) -> Bool {
-        self == .mainMenuBeganTracking
+        self == .mainMenuBeganTracking && windowIsKey
     }
 }
