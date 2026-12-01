@@ -828,17 +828,38 @@ async function run(name: string, engine: BrowserType) {
       // Each forced style or layout pass by the script that forced it (the trace's stack on a pass that a read
       // forced; a frame's own pass has none): the top frame and its caller.
       const forcers = new Map<string, number>();
+      // What each forcer's passes cost: elements restyled (style) and ms, so a pass count names its weight.
+      const forcerCost = new Map<string, { elements: number; ms: number }>();
+      let unforced = { passes: 0, elements: 0, ms: 0 };
       for (const event of events) {
         if ((event.name !== "UpdateLayoutTree" && event.name !== "Layout") || event.ph !== "X") continue;
         const stack = event.args?.beginData?.stackTrace;
-        if (!stack?.length) continue;
+        const elements = event.args?.elementCount ?? event.args?.data?.elementCount ?? 0;
+        if (!stack?.length) {
+          if (event.name === "UpdateLayoutTree")
+            unforced = {
+              passes: unforced.passes + 1,
+              elements: unforced.elements + elements,
+              ms: unforced.ms + (event.dur ?? 0) / 1000,
+            };
+          continue;
+        }
         const at = (frame?: { functionName?: string; url?: string; lineNumber?: number }) =>
           frame ? `${frame.functionName || "(anon)"}@${(frame.url ?? "").split("/").pop()}:${frame.lineNumber}` : "";
         const key = `${event.name} ${at(stack[0])} <- ${at(stack[1])} <- ${at(stack[2])}`;
         forcers.set(key, (forcers.get(key) ?? 0) + 1);
+        const cost = forcerCost.get(key) ?? { elements: 0, ms: 0 };
+        forcerCost.set(key, { elements: cost.elements + elements, ms: cost.ms + (event.dur ?? 0) / 1000 });
       }
-      for (const [key, count] of [...forcers].sort((a, b) => b[1] - a[1]).slice(0, 20))
-        console.log(`transcript-scroll-up ${name} forced ${count} ${key}`);
+      for (const [key, count] of [...forcers].sort((a, b) => b[1] - a[1]).slice(0, 20)) {
+        const cost = forcerCost.get(key)!;
+        console.log(
+          `transcript-scroll-up ${name} forced ${count} ${key} (${cost.elements} elements, ${Math.round(cost.ms)} ms)`,
+        );
+      }
+      console.log(
+        `transcript-scroll-up ${name} unforced style ${unforced.passes} (${unforced.elements} elements, ${Math.round(unforced.ms)} ms)`,
+      );
       const selectors = new Map<string, { us: number; attempts: number; matches: number; rejects: number }>();
       for (const event of events as { args?: { selector_stats?: { selector_timings?: SelectorTiming[] } } }[]) {
         for (const timing of event.args?.selector_stats?.selector_timings ?? []) {
