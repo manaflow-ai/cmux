@@ -3,11 +3,12 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { FreestyleApiError } from "freestyle";
 import { VmBillingGateway, noOpVmBillingGateway } from "../services/vms/billingGateway";
+import { ProviderCreateCleanupError } from "../services/vms/drivers/providerCreateCleanup";
 import { ProviderError } from "../services/vms/drivers/types";
 import { VmProviderOperationError } from "../services/vms/errors";
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { VmRepository, type BeginBaseCreateResult, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
-import { createVm, openBaseVm } from "../services/vms/workflows";
+import { createVm, forkVm, openBaseVm } from "../services/vms/workflows";
 
 // A create that Freestyle refuses (production 2026-11-26..12-01: 429
 // INFRASTRUCTURE_OVERLOADED, "VM start capacity queue wait expired", after a
@@ -74,7 +75,12 @@ function baseCreate(vm: CloudVmRow): Extract<BeginBaseCreateResult, { kind: "cre
 function fakeRepo(failures: (MarkCreateFailed | MarkBaseCreateFailed)[], events: UsageEvent[]): VmRepositoryShape {
   const vm = row();
   const now = new Date();
+  const source = { ...vm, id: "00000000-0000-4000-8000-0000000f0a91", providerVmId: "vm-source", status: "running" as const, imageId: "sh-lg",
+    providerMetadata: { cmuxResourceReservation: { vcpus: 2, memoryMb: 8192, diskMb: 32768 } } };
   return {
+    findUserVm: () => Effect.succeed(source),
+    findUserVmAnyStatus: () => Effect.succeed(source),
+    markProviderObservedStatus: () => Effect.succeed(true),
     beginBaseOpen: () => Effect.succeed(baseCreate(vm)),
     markBaseCreateFailed: (input: MarkBaseCreateFailed) => Effect.sync(() => { failures.push(input); return true; }),
     beginCreate: () => Effect.succeed({ inserted: true, vm }),
@@ -100,6 +106,9 @@ function fakeRepo(failures: (MarkCreateFailed | MarkBaseCreateFailed)[], events:
 
 function failingProviders(cause: unknown): VmProviderGatewayShape {
   return {
+    capabilities: () => ({ snapshot: true, restore: true, fork: true, ports: false }),
+    getStatus: () => Effect.succeed("running" as const),
+    fork: () => Effect.fail(new VmProviderOperationError({ provider: "freestyle", operation: "fork", cause })),
     create: () => Effect.fail(new VmProviderOperationError({ provider: "freestyle", operation: "create", cause })),
     destroy: () => Effect.void,
     supportsPrivateNetworking: () => true,
@@ -107,7 +116,7 @@ function failingProviders(cause: unknown): VmProviderGatewayShape {
   } as unknown as VmProviderGatewayShape;
 }
 
-async function runFailingCreate(cause: unknown, operation: "create" | "base" = "create") {
+async function runFailingCreate(cause: unknown, operation: "create" | "base" | "fork" = "create") {
   const failures: (MarkCreateFailed | MarkBaseCreateFailed)[] = [];
   const events: UsageEvent[] = [];
   const layer = Layer.mergeAll(
@@ -124,7 +133,11 @@ async function runFailingCreate(cause: unknown, operation: "create" | "base" = "
     provider: "freestyle" as const,
     image: "sh-lg",
   };
-  const run = operation === "base" ? openBaseVm(input).pipe(Effect.asVoid) : createVm(input).pipe(Effect.asVoid);
+  const run = operation === "base"
+    ? openBaseVm(input).pipe(Effect.asVoid)
+    : operation === "fork"
+      ? forkVm({ ...input, teamIds: [input.billingTeamId], providerVmId: "vm-source" }).pipe(Effect.asVoid)
+      : createVm(input).pipe(Effect.asVoid);
   await Effect.runPromise(run.pipe(Effect.either, Effect.provide(layer)));
   return { failures, events };
 }
@@ -173,5 +186,24 @@ describe("a failed provider create records the provider's answer", () => {
     expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED)");
     const failed = events.find((event) => event.eventType === "vm.base.create.failed");
     expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
+  });
+
+  test("a native fork the provider refuses keeps the same answer", async () => {
+    const overloaded = new FreestyleApiError(429, { code: "INFRASTRUCTURE_OVERLOADED", message: "capacity" }, "/v5/vms/fork");
+    const { failures, events } = await runFailingCreate(new ProviderError("freestyle", "fork(vm-source) failed", overloaded), "fork");
+
+    expect(failures).toHaveLength(1);
+    expect(failures[0].message).toBe("[freestyle] fork(vm-source) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED)");
+    const failed = events.find((event) => event.eventType === "vm.create.failed");
+    expect(failed?.metadata).toMatchObject({ providerStatus: 429, providerCode: "INFRASTRUCTURE_OVERLOADED" });
+  });
+
+  test("an unconfirmed rollback keeps the refused create's answer beside the cleanup failure", async () => {
+    const overloaded = new FreestyleApiError(429, { code: "INFRASTRUCTURE_OVERLOADED", message: "capacity" }, "/v5/vms");
+    const created = new ProviderError("freestyle", "create(sh-lg) failed", overloaded);
+    const { failures } = await runFailingCreate(new ProviderCreateCleanupError("vm-orphan", created, new Error("delete timed out")));
+
+    expect(failures[0].code).toBe("provider_create_cleanup_pending");
+    expect(failures[0].message).toBe("[freestyle] create(sh-lg) failed (provider answered 429 INFRASTRUCTURE_OVERLOADED); cleanup: delete timed out");
   });
 });
