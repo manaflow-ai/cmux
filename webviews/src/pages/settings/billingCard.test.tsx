@@ -87,3 +87,15 @@ test("a failed read draws one line with Try Again, which reads again", async () 
   expect(card(page.container)!.querySelector("[data-billing-plan-name]")!.textContent).toBe("cmux NEXT Pro");
   page.unmount();
 });
+
+test("signed out: one plain line asks to sign in, with no Retry", async () => {
+  const page = await renderCard(<BillingCard />, {
+    mock: { failing: { "cmux.settings.billing.summary": "cloud.signed_out" } },
+  });
+  const element = card(page.container)!;
+  expect(element.querySelector("[data-billing-signed-out]")!.textContent).toBe(
+    "Sign in to cmux to see your plan and usage.",
+  );
+  expect(element.querySelector("button")).toBeNull();
+  page.unmount();
+});

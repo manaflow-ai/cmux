@@ -3,7 +3,7 @@
 import { componentEntry } from "../../../gallery/format";
 import type { MockBillingState } from "../mockBilling";
 
-type Props = { state: MockBillingState | "failed" };
+type Props = { state: MockBillingState | "failed" | "signedOut" | "loading" };
 
 async function load() {
   const { installCatalog } = await import("../strings");
@@ -14,8 +14,10 @@ async function load() {
     return (
       <section className="settings-page" style={{ padding: 16 }}>
         <BillingCardView
-          summary={state === "failed" ? null : mockBilling[state]}
-          failed={state === "failed"}
+          summary={state === "failed" || state === "signedOut" || state === "loading" ? null : mockBilling[state]}
+          failed={state === "failed" || state === "signedOut"}
+          signedOut={state === "signedOut"}
+          loading={state === "loading"}
           onRetry={noop}
         />
       </section>
@@ -43,10 +45,13 @@ export default componentEntry<Props>({
       note: "Pro mid-period: hours near 40%, memory with no limit, a card on file.",
       props: { state: "midUsage" },
     },
-    "over-limit": {
+    "zero-usage": { note: "A new period: every meter at zero of its limit.", props: { state: "zeroUsage" } },
+    "at-cap": {
       note: "Hours and machines at their limit, spend past the plan near its cap, one read missing.",
       props: { state: "overLimit" },
     },
+    "signed-out": { note: "No one is signed in: one plain line, no Retry.", props: { state: "signedOut" } },
+    loading: { note: "The first read in flight.", props: { state: "loading" } },
     failed: { note: "The read failed: one line with Try Again.", props: { state: "failed" } },
   },
 });

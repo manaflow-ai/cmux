@@ -36,15 +36,21 @@ export function BillingCard() {
     <BillingCardView
       summary={query.data ?? null}
       failed={query.isError}
+      signedOut={query.isError && SIGNED_OUT.test(query.error.message)}
       loading={query.isFetching}
       onRetry={() => void query.refetch()}
     />
   );
 }
 
+/** The read's refusal codes that mean no one is signed in to cmux (the app's Cloud ops and the cmux API). */
+const SIGNED_OUT = /signed_out|not_signed_in|unauthenticated/;
+
 export type BillingCardViewProps = {
   summary: BillingSummary | null;
   failed?: boolean;
+  /** The read failed because no one is signed in: say so, with no Retry. */
+  signedOut?: boolean;
   loading?: boolean;
   onRetry(): void;
 };
@@ -139,7 +145,11 @@ export function BillingCardView({ summary, failed = false, loading = false, onRe
       <section className="group" data-card="billing" aria-labelledby="billing-card-title" aria-busy={loading}>
         {title}
         <div className="rows">
-          {failed ? (
+          {failed && signedOut ? (
+            <div className="row" data-billing-signed-out="">
+              <p className="row-help m-0">{t("settingsPage.billing.signedOut")}</p>
+            </div>
+          ) : failed ? (
             <div className="row settings-error-row" data-billing-failed="">
               <p className="row-error" role="alert">
                 {t("settingsPage.billing.loadFailed")}

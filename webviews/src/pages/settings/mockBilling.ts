@@ -14,7 +14,7 @@ function meter(id: BillingMeter["id"], unit: BillingMeter["unit"], used: number,
   return { id, unit, used, limit, left: Math.max(limit - used, 0), fraction, state };
 }
 
-export type MockBillingState = "noPlan" | "planNoCard" | "midUsage" | "overLimit";
+export type MockBillingState = "noPlan" | "planNoCard" | "zeroUsage" | "midUsage" | "overLimit";
 
 export const mockBilling: Record<MockBillingState, BillingSummary> = {
   noPlan: {
@@ -42,6 +42,24 @@ export const mockBilling: Record<MockBillingState, BillingSummary> = {
       meter("saved_machines", "machines", 0, 10),
     ],
     payment: { attached: false, brand: null, last4: null },
+    test_mode: false,
+    missing: [],
+  },
+  // A new period on a paid plan: nothing used yet.
+  zeroUsage: {
+    plan_id: "next_plus",
+    plan_name: "cmux NEXT Plus",
+    has_plan: true,
+    upgrade_plan: "next_pro",
+    period_end_ms: END,
+    meters: [
+      meter("machine_hours", "hours", 0, 40),
+      meter("machines_running", "machines", 0, 2),
+      meter("memory", "gib", 0, null),
+      meter("saved_machines", "machines", 0, 4),
+      meter("spend_past_plan", "usd", 0, 20),
+    ],
+    payment: { attached: true, brand: "visa", last4: "4242" },
     test_mode: false,
     missing: [],
   },
