@@ -5,7 +5,7 @@ import Foundation
 /// The spare never serves file pages or arbitrary origins. Keeping this table to bundled React
 /// pages also prevents a pooled WebKit view from acquiring a TCC-sensitive file URL.
 enum PageServedHosts {
-    static let pooledDescriptors: [PageDescriptor] = [.settings, .history, .cloud]
+    static let pooledDescriptors: [PageDescriptor] = [.settings, .history]
 
     static func served(host: String, current: PageDescriptor,
                        dynamicSource: (any PageDynamicResourceSource)?) -> PageSchemeHandler.Served? {
