@@ -45,15 +45,22 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
     /// (Claude Code, then OpenCode, then Claude Code) starts on the model it last ran, and a family
     /// tab opens on the route picked last in it. Absent in a copy saved before it existed.
     public var harnesses: [Pick]
+    /// The permission mode last picked for a new chat, per bucket and agent: `cloud` (Cloud and Auto)
+    /// and `local` (This Mac), each `harness → mode id` (the page's newChatMode.ts, cmux#57157). The
+    /// page's own copy ends with the launch, so a Cloud chat after a relaunch or an update started in
+    /// the machine's default (Auto) instead of the person's last pick (Bypass permissions).
+    public var newChatModes: [String: [String: String]]?
 
-    public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil, harnesses: [Pick] = []) {
+    public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil, harnesses: [Pick] = [],
+                newChatModes: [String: [String: String]]? = nil) {
         self.global = global
         self.folders = folders
         self.cloud = cloud
         self.harnesses = harnesses
+        self.newChatModes = newChatModes
     }
 
-    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses }
+    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -61,6 +68,28 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         folders = try container.decodeIfPresent([FolderPick].self, forKey: .folders) ?? []
         cloud = try container.decodeIfPresent(Pick.self, forKey: .cloud)
         harnesses = try container.decodeIfPresent([Pick].self, forKey: .harnesses) ?? []
+        newChatModes = try container.decodeIfPresent([String: [String: String]].self, forKey: .newChatModes)
+    }
+
+    /// The agents kept per mode bucket (the page keeps as many).
+    public static let maxModeAgents = 32
+
+    /// Records (or, for a forget, drops) `pick`'s mode in its bucket. False when nothing changed.
+    public mutating func record(_ pick: AgentPaneRememberedPick.NewChatMode) -> Bool {
+        var bucket = newChatModes?[pick.bucket] ?? [:]
+        if pick.forget {
+            guard bucket[pick.harness] == pick.mode else { return false }
+            bucket[pick.harness] = nil
+        } else {
+            guard bucket[pick.harness] != pick.mode else { return false }
+            // A new agent past the cap is not kept; the ones already kept stay.
+            guard bucket[pick.harness] != nil || bucket.count < Self.maxModeAgents else { return false }
+            bucket[pick.harness] = pick.mode
+        }
+        var modes = newChatModes ?? [:]
+        modes[pick.bucket] = bucket.isEmpty ? nil : bucket
+        newChatModes = modes.isEmpty ? nil : modes
+        return true
     }
 
     /// The model a pick of an agent's own default names.
@@ -109,6 +138,36 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// The level picked with a Cloud pick (`effort`, with `place: "cloud"`); nil keeps the level last
     /// picked on the same agent.
     public var effort: String?
+    /// A permission mode picked (or one the agent refused, `forget`) for a new chat (`newChatMode`):
+    /// the mode the next new chat in its bucket starts in (``AgentPaneLastPicks/newChatModes``).
+    public var newChatMode: NewChatMode?
+
+    public nonisolated struct NewChatMode: Sendable, Equatable {
+        /// `cloud` (Cloud and Auto) or `local` (This Mac).
+        public var bucket: String
+        public var harness: String
+        public var mode: String
+        /// Drop `mode` if it is the bucket's pick for `harness` (a start the agent refused it for).
+        public var forget = false
+
+        public static let buckets: Set<String> = ["cloud", "local"]
+
+        public init(bucket: String, harness: String, mode: String, forget: Bool = false) {
+            self.bucket = bucket
+            self.harness = harness
+            self.mode = mode
+            self.forget = forget
+        }
+
+        /// `{bucket, harness, mode, forget?}` from the page; nil for anything else.
+        public init?(_ value: Any?) {
+            guard let object = value as? [String: Any],
+                  let bucket = object["bucket"] as? String, Self.buckets.contains(bucket),
+                  let harness = object["harness"] as? String, !harness.isEmpty, harness.count <= 128,
+                  let mode = object["mode"] as? String, !mode.isEmpty, mode.count <= 128 else { return nil }
+            self.init(bucket: bucket, harness: harness, mode: mode, forget: object["forget"] as? Bool == true)
+        }
+    }
 
     /// A folder (absolute) or a GitHub repository (`github:owner/name`), at most 4096 characters.
     public static func isCloudPick(_ value: String) -> Bool {
