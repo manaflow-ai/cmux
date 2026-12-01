@@ -414,7 +414,7 @@ struct CloudStartSession {
         } catch let ended {
             guard made, CloudMoveCLI.StartChatPlan.strands(ended), account == services.cloud.account else { throw ended }
             let failure = ActionFailure.of(ended, adding: await facts(), text: CloudStrings.errorText) // before the delete, which runs whatever facts() answered
-            do { try await delete() } catch { throw failure.with(message: failure.message + " " + CloudStartSessionStrings.newMachineKept(name, id: id)) }
+            do { try await CloudStartRelease.standard.run(delete) } catch { throw failure.with(message: failure.message + " " + CloudStartSessionStrings.newMachineKept(name, id: id)) }
             guard ended is ActionFailure else { throw ended } // another error keeps its own type
             throw failure.with(message: CloudStartSessionStrings.newMachineDeleted(name, id: id, after: failure.message) ?? failure.message)
         }
