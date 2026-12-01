@@ -406,9 +406,7 @@ impl Hub {
         // next start reads it back (`restore_kept_credential`), so it is delivered without
         // waking the agent. Waking it here made every resend of the same credential start a
         // hibernated agent that went back to sleep two minutes later.
-        if kept
-            && session.status() != SessionStatus::Closed
-            && session.child.lock().await.is_none()
+        if kept && session.status() != SessionStatus::Closed && session.child.lock().await.is_none()
         {
             return Ok(json!({"sessionId": session.id, "restart": "none"}));
         }
