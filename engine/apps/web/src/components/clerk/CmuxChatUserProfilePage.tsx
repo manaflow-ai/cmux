@@ -108,12 +108,12 @@ export function CmuxChatUserProfilePage() {
                         target="_blank"
                         rel="noopener noreferrer"
                       >
-                        t3.chat
+                        cmux.com
                       </a>
                       , then select Refresh.
                     </T>
                   ) : (
-                    gt("You confirm the link on t3.chat.")
+                    gt("You confirm the link on cmux.com.")
                   )}
                 </p>
               </div>

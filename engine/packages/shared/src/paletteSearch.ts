@@ -262,7 +262,7 @@ function matchToken(
       field.wordStarts[index] ||
       (ownBoundary ??= !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!))
     ) {
-      // Whole when the match ends where a word ends: "t3c" is a prefix of
+      // Whole when the match ends where a word ends: "cmuxe" is a prefix of
       // "cmux-engine", ".ts" whole in "index.ts" but a prefix in "parser.tsx".
       const end = index + token.length;
       const whole =
@@ -324,7 +324,7 @@ function matchToken(
 
 /**
  * Short words followed by a short prefix are noise inside a title ("inth" in "in thread").
- * Allow them at its start ("t3co"), before three letters ("gomod"), or a whole word ("vscode").
+ * Allow them at its start ("cmuxe"), before three letters ("gomod"), or a whole word ("vscode").
  */
 function matchJoinedWords(field: SearchField, token: string): TokenMatch | null {
   for (

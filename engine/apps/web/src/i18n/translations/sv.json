@@ -5156,7 +5156,7 @@
   "3bd17825c03a079e": "Ta bort från den här enheten",
   "0c908cde609c9b94": "Länka ett betalt cmux chat-konto för fler cmux relay-tunnlar: upp till {pro} med Pro, {premier} med Premier.",
   "fa83ec856513632c": "Inte länkat",
-  "24bab46ab33849d8": "Du bekräftar länken på t3.chat.",
+  "24bab46ab33849d8": "Du bekräftar länken på cmux.com.",
   "beee4f20216dd965": "Tar bort länk…",
   "ce63a11bca54e095": "Ta bort länk",
   "33816562fde5450a": "Öppnar…",
@@ -5210,7 +5210,7 @@
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "cmux.com"
     },
     " och välj sedan Uppdatera."
   ],

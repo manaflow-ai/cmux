@@ -5120,7 +5120,7 @@
   "3bd17825c03a079e": "Usuń z tego urządzenia",
   "0c908cde609c9b94": "Powiąż płatne konto cmux chat, aby mieć więcej tuneli cmux relay: do {pro} z Pro, {premier} z Premier.",
   "fa83ec856513632c": "Niepowiązane",
-  "24bab46ab33849d8": "Powiązanie potwierdzisz na t3.chat.",
+  "24bab46ab33849d8": "Powiązanie potwierdzisz na cmux.com.",
   "beee4f20216dd965": "Odwiązywanie…",
   "ce63a11bca54e095": "Odwiąż",
   "33816562fde5450a": "Otwieranie…",
@@ -5174,7 +5174,7 @@
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "cmux.com"
     },
     ", a potem wybierz Odśwież."
   ],

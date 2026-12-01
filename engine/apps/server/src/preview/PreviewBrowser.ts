@@ -26,6 +26,8 @@ import { openZipArchive } from "../zipArchive.ts";
 // Never pin below 156.0.8078.70: the shell has no CRLSet and older SPKI blocklists trust
 // compromised eMudhra intermediates (crrev.com/c/8627687).
 export const VERSION = "158.0.8127.88";
+/** Off in cmux builds; see makePreviewBrowser. */
+const HEADLESS_BROWSER_DOWNLOAD_ENABLED = false;
 const ARCHIVES = {
   linux64: {
     bytes: 132_091_593,
@@ -119,7 +121,7 @@ export class PreviewBrowserUnsupportedError extends Schema.TaggedError<PreviewBr
   { platform: Schema.String, arch: Schema.String },
 ) {
   override get message(): string {
-    return `cmux's headless browser is not available on ${this.platform}-${this.arch}: Chrome for Testing has no headless shell for it.`;
+    return `The agent browser is not available in this cmux build (${this.platform}-${this.arch}). Use the cmux browser instead.`;
   }
 }
 
@@ -167,8 +169,14 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
   const serviceScope = yield* Effect.scope;
   const platform = yield* HostProcess.Platform;
   const arch = yield* HostProcess.Architecture;
-  const release =
-    options.release === undefined ? previewBrowserRelease(platform, arch) : options.release;
+  // cmux never downloads a headless browser: the agent browser tools are off until they route
+  // to the cmux browser (the desktop browser channel, bootstrap fds 6/7). `release` stays null,
+  // so `executable` fails with PreviewBrowserUnsupportedError and nothing is fetched.
+  const release = HEADLESS_BROWSER_DOWNLOAD_ENABLED
+    ? options.release === undefined
+      ? previewBrowserRelease(platform, arch)
+      : options.release
+    : null;
   const wait = options.wait ?? "45 seconds";
   const installRoot = path.join(
     options.baseDir,

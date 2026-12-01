@@ -1,5 +1,5 @@
-import { passkeys } from "@clerk/electron/passkeys";
-import { ClerkProvider } from "@clerk/electron/react";
+import { passkeys } from "~/cmux/signedOutAuth";
+import { ClerkProvider } from "~/cmux/signedOutAuth";
 import type { ReactNode } from "react";
 
 import { ManagedRelayAuthProvider } from "../../cloud/managedAuth";

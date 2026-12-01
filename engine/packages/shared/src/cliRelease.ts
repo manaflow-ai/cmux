@@ -3,8 +3,11 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-const CLI_RELEASE_REPOSITORY = "pingdotgg/t3code";
-export const CLI_RELEASES_PAGE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases`;
+// cmux ships the engine inside the app and pushes it to SSH hosts; there is no public release
+// feed to read. TODO(lane S): an SSH host gets the engine bundle from the Mac over SSH (or from a
+// cmux-hosted mirror named by CMUX_ENGINE_RELEASE_BASE_URL), never from upstream releases.
+const CLI_RELEASE_REPOSITORY = "";
+export const CLI_RELEASES_PAGE_URL = "https://cmux.com/download";
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
 export const CLI_RELEASE_BASE_URL_ENV = "CMUX_ENGINE_RELEASE_BASE_URL";
 
@@ -42,14 +45,19 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `cmux-engine-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-const CLI_RELEASE_DEFAULT_BASE_URL = `https://github.com/${CLI_RELEASE_REPOSITORY}/releases/download`;
+/** Empty: archive downloads need CMUX_ENGINE_RELEASE_BASE_URL (a cmux mirror). TODO(lane S). */
+const CLI_RELEASE_DEFAULT_BASE_URL = "";
 
 export function cliReleaseDownloadBaseUrl(
   version: string,
   baseUrl: string | undefined = CLI_RELEASE_DEFAULT_BASE_URL,
 ): string {
-  return `${(baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "")}/v${version}`;
+  const base = (baseUrl?.trim() || CLI_RELEASE_DEFAULT_BASE_URL).replace(/\/+$/, "");
+  return base === "" ? "" : `${base}/v${version}`;
 }
+
+/** Whether a release feed exists to list versions from; false in cmux builds. */
+export const CLI_RELEASE_INDEX_AVAILABLE = CLI_RELEASE_REPOSITORY !== "";
 
 /** `segments` added to `baseUrl`'s path, keeping its query, such as a signed mirror URL's token. */
 export function releaseAssetUrl(baseUrl: string, ...segments: ReadonlyArray<string>): string {
@@ -155,12 +163,12 @@ export function newestCliReleaseVersion(
 }
 
 const NpmReleaseMigrationManifest = Schema.Struct({
-  cmux-engine: Schema.Struct({ databaseMigration: Schema.Int }),
+  "cmux-engine": Schema.Struct({ databaseMigration: Schema.Int }),
 });
 const decodeNpmReleaseMigrationManifest = Schema.decodeUnknownOption(NpmReleaseMigrationManifest);
 
 /** Highest database migration a release's server knows, from its npm `cmux-engine` manifest. */
 export function npmReleaseDatabaseMigration(manifest: unknown): number | undefined {
-  return Option.getOrUndefined(decodeNpmReleaseMigrationManifest(manifest))?.cmux-engine
+  return Option.getOrUndefined(decodeNpmReleaseMigrationManifest(manifest))?.["cmux-engine"]
     .databaseMigration;
 }

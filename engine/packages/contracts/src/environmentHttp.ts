@@ -528,7 +528,7 @@ export type EngineConnectTroubleshootingSection = (typeof ENGINE_CONNECT_TROUBLE
 
 /** Clients, the CLI, and server logs link here as "More info". */
 export function engineConnectTroubleshootingUrl(section: EngineConnectTroubleshootingSection): string {
-  return `https://github.com/pingdotgg/t3code/blob/main/docs/user/cmux-engine-connect-troubleshooting.md#${section}`;
+  return `https://cmux.com/docs#${section}`;
 }
 
 const REACHABILITY_SECTION = {

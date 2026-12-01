@@ -5155,7 +5155,7 @@
   "3bd17825c03a079e": "Quitar de este dispositivo",
   "0c908cde609c9b94": "Vincula una cuenta de pago de cmux chat para tener más túneles de cmux relay: hasta {pro} con Pro y {premier} con Premier.",
   "fa83ec856513632c": "No vinculado",
-  "24bab46ab33849d8": "Confirmas el vínculo en t3.chat.",
+  "24bab46ab33849d8": "Confirmas el vínculo en cmux.com.",
   "beee4f20216dd965": "Desvinculando…",
   "ce63a11bca54e095": "Desvincular",
   "33816562fde5450a": "Abriendo…",
@@ -5209,7 +5209,7 @@
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "cmux.com"
     },
     " y selecciona Actualizar."
   ],

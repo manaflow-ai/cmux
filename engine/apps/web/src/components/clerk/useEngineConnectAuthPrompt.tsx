@@ -1,4 +1,4 @@
-import { useClerk } from "@clerk/react";
+import { useClerk } from "~/cmux/signedOutAuth";
 
 import { isElectron } from "../../env";
 import { resolveClerkSignInProps } from "./authRedirect";

@@ -157,7 +157,7 @@ function EngineConnectTunnelUsage() {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                t3.chat
+                cmux.com
               </a>
               , then select Refresh.
             </T>

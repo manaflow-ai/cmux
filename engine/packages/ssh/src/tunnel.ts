@@ -496,6 +496,9 @@ if [ -n "$ENGINE_SYSTEM_EXECUTABLE" ] && ENGINE_SYSTEM_VERSION="$("$ENGINE_SYSTE
   exec "$ENGINE_SYSTEM_EXECUTABLE" "$@"
 fi
 # Self-contained release archive: no Node, npm, or compiler on the remote.
+# TODO(lane S): cmux has no public release feed. Replace this download with the engine bundle
+# the Mac pushes over SSH (engine/scripts/build-bundle.sh --target linux-x64|linux-arm64|darwin-*).
+# Until then the download runs only when ENGINE_RELEASE_BASE_URL (CMUX_ENGINE_RELEASE_BASE_URL) is set.
 # Unpacked into the pinned-runtime layout so \`cmux-engine service install\` reuses it.
 ENGINE_RELEASE_BASE_URL=@@ENGINE_RELEASE_BASE_URL@@
 ENGINE_RUNTIME_DIR="$HOME/.cmux-engine/runtime/versions/$ENGINE_ARCHIVE_VERSION"
@@ -546,6 +549,10 @@ if ! engine_runtime_ready; then
     printf 'Remote host needs tar to unpack %s. Install tar on it and try again.\\n' "$ENGINE_ARCHIVE" >&2
     exit 1
   fi
+  if [ -z "$ENGINE_RELEASE_BASE_URL" ]; then
+    printf 'cmux-engine %s is not installed on this host. Add this machine from the cmux app, which copies it here.\\n' "$ENGINE_ARCHIVE_VERSION" >&2
+    exit 1
+  fi
   ENGINE_STAGING="$(mktemp -d "$HOME/.cmux-engine/runtime/versions/.staging-XXXXXX")"
   trap 'rm -rf "$ENGINE_STAGING" "$ENGINE_LOCK"' EXIT
   engine_fetch() {
@@ -553,7 +560,7 @@ if ! engine_runtime_ready; then
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$ENGINE_ARCHIVE" >&2; exit 1
     fi || {
-      printf 'Could not download cmux-engine %s from %s. If this host cannot reach it, install cmux-engine %s on it with https://t3.codes/install.sh (CMUX_ENGINE_VERSION=%s; CMUX_ENGINE_RELEASE_BASE_URL selects a mirror).\\n' "$ENGINE_ARCHIVE_VERSION" "$1" "$ENGINE_ARCHIVE_VERSION" "$ENGINE_ARCHIVE_VERSION" >&2
+      printf 'Could not download cmux-engine %s from %s. Add this machine again from the cmux app, which copies cmux-engine %s to it.\\n' "$ENGINE_ARCHIVE_VERSION" "$1" "$ENGINE_ARCHIVE_VERSION" >&2
       exit 1
     }
   }

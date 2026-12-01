@@ -1,17 +1,18 @@
-// cmux ingest retains events and deduplicates retries by UUID.
+// The analytics ingest retains events and deduplicates retries by UUID.
 import * as HostProcess from "@cmux-engine/shared/HostProcess";
-import { isCiEnvironment, isDoNotTrackSet } from "@cmux-engine/shared/otelEnvironment";
+import { isDoNotTrackSet } from "@cmux-engine/shared/otelEnvironment";
 import type { ClientOs } from "@cmux-engine/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Random from "effect/Random";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -67,14 +68,19 @@ function retryDelayMs(failures: number, random: number): number {
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
+// cmux product analytics (project 244066). Off unless the cmux app passes consent.
+const CMUX_ANALYTICS_KEY = "phc_opOVu7oFzR9wD3I6ZahFGOV2h3mqGpl5EHyQvmHciDP";
+const CMUX_ANALYTICS_HOST = "https://us.i.posthog.com";
+/**
+ * The cmux app writes "1" or "0" here when the person changes analytics consent, so a running
+ * engine follows the setting without a restart. Absent: the launch environment decides.
+ */
+export const TELEMETRY_CONSENT_FILE = "telemetry-consent";
+const CONSENT_REFRESH_MS = 10_000;
+
 const TelemetryEnvConfig = Config.all({
-  ingestKey: Config.String("CMUX_ENGINE_TELEMETRY_KEY").pipe(
-    Config.withDefault("phc_XOWci4oZP4VvLiEyrFqkFjP4CZn55mjYYBMREK5Wd6m"),
-  ),
-  ingestHost: Config.String("CMUX_ENGINE_TELEMETRY_HOST").pipe(
-    Config.withDefault("https://ingest.t3.codes"),
-  ),
-  enabled: Config.Boolean("CMUX_ENGINE_TELEMETRY_ENABLED").pipe(Config.option),
+  // CMUX_ENGINE_TELEMETRY=1 is the launcher's consent signal; anything else keeps analytics off.
+  consent: Config.Boolean("CMUX_ENGINE_TELEMETRY").pipe(Config.withDefault(false)),
   flushBatchSize: Config.Number("CMUX_ENGINE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
   maxBufferedEvents: Config.Number("CMUX_ENGINE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
     Config.withDefault(1_000),
@@ -147,37 +153,35 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 }
 
 /** @public */
-/** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   const hostEnvironment = yield* HostProcess.Environment;
-  const awaitingShellConsent = hostEnvironment.CMUX_ENGINE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
-  const enabledByDefault = !isCiEnvironment(hostEnvironment);
-  const enabledAtStartup = Option.getOrElse(telemetryConfig.enabled, () => enabledByDefault);
   // A managed policy can switch analytics off over the environment, never on.
   const policyAllows =
     ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry") === undefined;
-  // A cached PATH does not establish consent from the current login shell.
-  const telemetryEnabled = Effect.suspend(() => {
-    if (!enabledAtStartup || !policyAllows || isDoNotTrackSet(hostEnvironment))
-      return Effect.succeed(false);
-    if (!awaitingShellConsent) return Effect.succeed(true);
-    if (hostEnvironment.CMUX_ENGINE_DESKTOP_SHELL_DISCOVERY_PENDING === "1")
-      return Effect.succeed(false);
-    const preference = hostEnvironment.CMUX_ENGINE_TELEMETRY_ENABLED;
-    return Config.Boolean("CMUX_ENGINE_TELEMETRY_ENABLED").pipe(
-      Config.withDefault(enabledByDefault),
-      Effect.provideService(
-        ConfigProvider.ConfigProvider,
-        ConfigProvider.fromEnv({
-          env: preference === undefined ? {} : { CMUX_ENGINE_TELEMETRY_ENABLED: preference },
-        }),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const consentPath = path.join(serverConfig.baseDir, TELEMETRY_CONSENT_FILE);
+  const consentRef = yield* Ref.make(telemetryConfig.consent);
+  const consentCheckedAtRef = yield* Ref.make(0);
+  const readConsent = fileSystem.readFileString(consentPath).pipe(
+    Effect.map((text) => Option.some(text.trim() === "1")),
+    Effect.orElseSucceed(() => Option.none<boolean>()),
+  );
+  const refreshConsent = Effect.gen(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now - (yield* Ref.get(consentCheckedAtRef)) < CONSENT_REFRESH_MS) return;
+    yield* Ref.set(consentCheckedAtRef, now);
+    const fromFile = yield* readConsent;
+    yield* Ref.set(consentRef, Option.getOrElse(fromFile, () => telemetryConfig.consent));
+  });
+  const telemetryEnabled = Effect.gen(function* () {
+    if (!policyAllows || isDoNotTrackSet(hostEnvironment)) return false;
+    yield* refreshConsent;
+    return yield* Ref.get(consentRef);
   });
   const httpClient = yield* HttpClient.HttpClient;
-  const serverConfig = yield* ServerConfig.ServerConfig;
   const { distinctId, installId } = yield* getTelemetryIdentity;
   const crypto = yield* SecureRandom.SecureRandom;
   const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
@@ -240,7 +244,7 @@ export const make = Effect.gen(function* () {
     if (!(yield* telemetryEnabled) || !distinctId) return;
 
     const payload = {
-      api_key: telemetryConfig.ingestKey,
+      api_key: CMUX_ANALYTICS_KEY,
       batch: events.map((event) => ({
         uuid: event.uuid,
         event: event.event,
@@ -272,7 +276,7 @@ export const make = Effect.gen(function* () {
       })),
     };
 
-    yield* HttpClientRequest.post(`${telemetryConfig.ingestHost}/batch/`).pipe(
+    yield* HttpClientRequest.post(`${CMUX_ANALYTICS_HOST}/batch/`).pipe(
       HttpClientRequest.bodyJson(payload),
       Effect.flatMap(httpClient.execute),
       Effect.flatMap(HttpClientResponse.filterStatusOk),

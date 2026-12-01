@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
-import { useAuth } from "@clerk/react";
+import { useAuth } from "~/cmux/signedOutAuth";
 import { useAtomValue } from "@effect/atom-react";
 import {
   managedCapabilityDenial,

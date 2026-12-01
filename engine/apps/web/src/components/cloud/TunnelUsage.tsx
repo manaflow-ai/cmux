@@ -13,7 +13,7 @@ import { Skeleton } from "../ui/skeleton";
 // Above this, one slot per tunnel is too thin to read, so the bar fills instead.
 const MAX_SEGMENTS = 10;
 
-export const CMUX_CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
+export const CMUX_CHAT_SUBSCRIPTION_URL = "https://cmux.com/pricing";
 
 /** Components pass `useMessages()` so the copy follows a language switch. */
 export function tunnelUpgradeCopy(

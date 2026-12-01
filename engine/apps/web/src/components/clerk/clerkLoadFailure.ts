@@ -1,4 +1,4 @@
-import { useClerk } from "@clerk/react";
+import { useClerk } from "~/cmux/signedOutAuth";
 
 export function useClerkLoadFailed() {
   return useClerk().status === "error";

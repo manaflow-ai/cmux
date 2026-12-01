@@ -51,7 +51,7 @@ export function runServicePreflight(input: {
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
         `The installed service launcher speaks protocol ${launcherProtocol}, but cmux-engine@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
-        `On the server machine, install this exact CLI: \`curl -fsSL https://t3.codes/install.sh | CMUX_ENGINE_VERSION=${version} sh\`.`,
+        `On the server machine, install cmux-engine ${version} from the cmux app (Settings → Machines).`,
         `Check that \`cmux-engine --version\` prints ${version} and that \`which -a cmux-engine\` lists no older cmux-engine (such as an npm or nvm install) first, then run \`~/.local/bin/cmux-engine service install\` (the installer's default path).`,
         "Updating the desktop app does not update this CLI, and `cmux-engine service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),

@@ -33,7 +33,6 @@
     "vite",
     "vite.config.ts",
     "gt.config.json",
-    "scripts/verify-built-boot.ts",
     "scripts/warm-dep-cache.ts",
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",

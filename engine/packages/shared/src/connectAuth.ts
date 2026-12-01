@@ -7,7 +7,11 @@ const CONNECT_LOOPBACK_CALLBACK_PATH = "/callback";
 
 const CONNECT_AUTHORIZE_PATH = "/connect";
 
-export const DEFAULT_HOSTED_APP_URL = "https://app.t3.codes";
+/**
+ * Origin for hosted thread links and approval pages. cmux has no hosted engine app yet, so this
+ * is the cmux site; CMUX_ENGINE_HOSTED_APP_URL overrides it.
+ */
+export const DEFAULT_HOSTED_APP_URL = "https://cmux.com";
 
 export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
 

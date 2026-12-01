@@ -25,8 +25,11 @@ import {
 } from "./providerCompatibility.ts";
 import * as ModelCatalog from "@cmux-engine/provider-core/server/ModelCatalog";
 
-const MODEL_MANIFEST_URL =
-  "https://raw.githubusercontent.com/pingdotgg/t3code/main/apps/server/src/provider/model-manifest.json";
+/**
+ * cmux ships the bundled manifest only; the engine never fetches one from upstream. Set
+ * CMUX_ENGINE_MODEL_MANIFEST_URL to a cmux-hosted manifest to turn refreshes back on.
+ */
+const MODEL_MANIFEST_URL: string = process.env.CMUX_ENGINE_MODEL_MANIFEST_URL?.trim() ?? "";
 
 const MANIFEST_TTL_MS = 60 * 60 * 1000;
 
@@ -245,6 +248,7 @@ export const make = Effect.gen(function* () {
     // Expire future timestamps after clock rollback; disk caches cross restarts, ruling out monotonic time.
     const isWithin = (sinceMs: number | null, windowMs: number) =>
       sinceMs !== null && now >= sinceMs && now - sinceMs < windowMs;
+    if (MODEL_MANIFEST_URL === "") return manifest;
     if (!force && isWithin(fetchedAtMs, ttlMs)) return manifest;
     if (!force && isWithin(lastAttemptMs, MANIFEST_RETRY_MS)) return manifest;
 

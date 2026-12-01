@@ -18,7 +18,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as ProcessRunner from "../processRunner.ts";
 
 const Version = Schema.String.check(Schema.isPattern(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/));
-const Manifest = Schema.Struct({ version: Version, cmux-engine: Schema.optionalKey(Schema.Unknown) });
+const Manifest = Schema.Struct({ version: Version, "cmux-engine": Schema.optionalKey(Schema.Unknown) });
 // npm prints a bare version string when the release has no `cmux-engine` field.
 const decodeManifest = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Union([Manifest, Schema.Tuple([Manifest]), Version])),
@@ -27,6 +27,7 @@ const decodeError = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ error: Schema.Struct({ code: Schema.String }) })),
 );
 const decodeInput = Schema.decodeUnknownEffect(ServerNpmReleaseInput);
+const NPM_RELEASE_LOOKUP_ENABLED = false;
 
 export class NpmRelease extends Context.Service<
   NpmRelease,
@@ -122,6 +123,9 @@ export const make = Effect.fn("NpmRelease.make")(function* () {
           () => new ServerNpmReleaseError({ reason: "Invalid release version or track." }),
         ),
       );
+      // The npm name `cmux-engine` is not published by cmux: never ask npm or its registry.
+      // cmux updates the engine with the app, so there is no npm release to report.
+      if (!NPM_RELEASE_LOOKUP_ENABLED) return null;
       return yield* Cache.get(cache, spec);
     }),
   });

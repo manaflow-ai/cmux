@@ -7,7 +7,7 @@ import type { ProjectScopedServerSettingKey, ServerSettings } from "./settings.t
 
 export const ENGINE_PROJECT_FILE_NAME = "cmux-engine.json";
 
-export const ENGINE_PROJECT_FILE_SCHEMA_URL = "https://t3.codes/schema/cmux-engine.json";
+export const ENGINE_PROJECT_FILE_SCHEMA_URL = "https://cmux.com/schema/cmux-engine.json";
 
 const ENGINE_PROJECT_FILE_PATH_MAX_LENGTH = 512;
 const ENGINE_PROJECT_FILE_COMMAND_MAX_LENGTH = 4096;
@@ -151,7 +151,7 @@ export const EngineProjectFile = Schema.Struct({
 }).annotate({
   title: "cmux project file",
   description:
-    "Checked-in project configuration for cmux (cmux-engine.json at the repository root). See https://t3.codes for documentation.",
+    "Checked-in project configuration for cmux (cmux-engine.json at the repository root). See https://cmux.com/docs.",
 });
 export type EngineProjectFile = typeof EngineProjectFile.Type;
 

@@ -5156,7 +5156,7 @@
   "3bd17825c03a079e": "Retirer de cet appareil",
   "0c908cde609c9b94": "Associez un compte cmux chat payant pour plus de tunnels cmux relay : jusqu’à {pro} avec Pro, {premier} avec Premier.",
   "fa83ec856513632c": "Non associé",
-  "24bab46ab33849d8": "Vous confirmez l’association sur t3.chat.",
+  "24bab46ab33849d8": "Vous confirmez l’association sur cmux.com.",
   "beee4f20216dd965": "Dissociation…",
   "ce63a11bca54e095": "Dissocier",
   "33816562fde5450a": "Ouverture…",
@@ -5210,7 +5210,7 @@
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "cmux.com"
     },
     ", puis sélectionnez Actualiser."
   ],

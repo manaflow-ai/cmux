@@ -5157,7 +5157,7 @@
   "3bd17825c03a079e": "Von diesem Gerät entfernen",
   "0c908cde609c9b94": "Verknüpfe ein kostenpflichtiges cmux-chat-Konto für mehr cmux-relay-Tunnel: bis zu {pro} mit Pro, {premier} mit Premier.",
   "fa83ec856513632c": "Nicht verknüpft",
-  "24bab46ab33849d8": "Du bestätigst die Verknüpfung auf t3.chat.",
+  "24bab46ab33849d8": "Du bestätigst die Verknüpfung auf cmux.com.",
   "beee4f20216dd965": "Verknüpfung wird gelöst…",
   "ce63a11bca54e095": "Verknüpfung lösen",
   "33816562fde5450a": "Wird geöffnet…",
@@ -5211,7 +5211,7 @@
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "cmux.com"
     },
     " und wähle dann „Aktualisieren“."
   ],

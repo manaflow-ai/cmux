@@ -130,7 +130,7 @@ const within = <A>(work: Promise<A>, ms: number): Promise<A | undefined> => {
 
 const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyArray<unknown>> => {
   const api = await import("./api.ts");
-  const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...cmux-engine } = api;
+  const { Duration, Effect: effect, Option: option, Schedule, Schema: schema, ...engineApi } = api;
   const workflow = ((...input: Parameters<typeof api.workflow>) => {
     const current = evaluating.getStore();
     if (current === undefined || !current.open) {
@@ -143,7 +143,7 @@ const evaluate = async (url: string, evaluation: Evaluation): Promise<ReadonlyAr
     return definition;
   }) as typeof api.workflow;
   Object.assign(globalThis, {
-    cmux: { ...cmux-engine, workflow },
+    cmux: { ...engineApi, workflow },
     Effect: effect,
     Schema: schema,
     Option: option,

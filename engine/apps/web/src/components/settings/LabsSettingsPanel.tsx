@@ -1,6 +1,6 @@
 import { msg } from "gt-react";
 import { managedCapabilityDenial } from "@cmux-engine/client-runtime/contract-labels";
-import { useAuth } from "@clerk/react";
+import { useAuth } from "~/cmux/signedOutAuth";
 import { Link } from "@tanstack/react-router";
 import {
   AgentFeedbackMode,

@@ -1,4 +1,4 @@
-import { useAuth } from "@clerk/react";
+import { useAuth } from "~/cmux/signedOutAuth";
 import type { EnvironmentId } from "@cmux-engine/contracts";
 import { Link } from "@tanstack/react-router";
 import { T } from "gt-react";

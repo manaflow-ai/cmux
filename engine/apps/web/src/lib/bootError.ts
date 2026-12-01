@@ -1,8 +1,8 @@
 import type { DesktopBridge, DesktopUpdateState } from "@cmux-engine/contracts";
 
 const FALLBACK_TRIAGE_COMMAND = "npx cmux-engine triage";
-const DOWNLOAD_URL = "https://t3.codes/download";
-const ISSUE_URL = "https://github.com/pingdotgg/t3code/issues/new";
+const DOWNLOAD_URL = "https://cmux.com/download";
+const ISSUE_URL = "https://github.com/manaflow-ai/cmux/issues/new";
 const LAST_FAILURE_KEY = "cmux-engine:boot-failed-at";
 const REPEAT_FAILURE_MS = 5 * 60_000;
 const MAX_CAUSES = 3;

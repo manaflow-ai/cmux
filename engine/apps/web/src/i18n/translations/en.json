@@ -5157,7 +5157,7 @@
   "3bd17825c03a079e": "Remove from this device",
   "0c908cde609c9b94": "Link a paid cmux chat account for more cmux relay tunnels: up to {pro} with Pro, {premier} with Premier.",
   "fa83ec856513632c": "Not linked",
-  "24bab46ab33849d8": "You confirm the link on t3.chat.",
+  "24bab46ab33849d8": "You confirm the link on cmux.com.",
   "beee4f20216dd965": "Unlinking…",
   "ce63a11bca54e095": "Unlink",
   "33816562fde5450a": "Opening…",
@@ -5211,7 +5211,7 @@
     {
       "t": "a",
       "i": 1,
-      "c": "t3.chat"
+      "c": "cmux.com"
     },
     ", then select Refresh."
   ],

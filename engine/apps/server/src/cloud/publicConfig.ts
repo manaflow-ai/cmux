@@ -12,8 +12,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaIssue from "effect/SchemaIssue";
 
-declare const __CMUX_ENGINE_BUILD_RELAY_URL__: string | undefined;
-declare const __CMUX_ENGINE_BUILD_CHANNEL__: "nightly" | "latest" | undefined;
 declare const __CMUX_ENGINE_BUILD_CLERK_PUBLISHABLE_KEY__: string | undefined;
 declare const __CMUX_ENGINE_BUILD_CLERK_CLI_OAUTH_CLIENT_ID__: string | undefined;
 declare const __CMUX_ENGINE_BUILD_RELAY_CLIENT_OTLP_TRACES_URL__: string | undefined;
@@ -51,10 +49,8 @@ function normalizeSecureUrl(value: string): string | null {
   }
 }
 
-const buildTimeRelayUrl =
-  typeof __CMUX_ENGINE_BUILD_RELAY_URL__ === "undefined"
-    ? ""
-    : (normalizeSecureRelayUrl(__CMUX_ENGINE_BUILD_RELAY_URL__) ?? "");
+const buildTimeRelayUrl = "";
+const RELAY_ALLOWED = false;
 const buildTimeClerkPublishableKey = readBuildTimeValue(
   typeof __CMUX_ENGINE_BUILD_CLERK_PUBLISHABLE_KEY__ === "undefined"
     ? undefined
@@ -102,6 +98,14 @@ export function resolveRelayClientTracingConfig(
 }
 
 export function makeRelayUrlConfig(fallback = buildTimeRelayUrl) {
+  // The upstream relay is stripped: no environment variable can point the engine at one.
+  if (!RELAY_ALLOWED) {
+    return Config.fail(
+      new Schema.SchemaError(
+        new SchemaIssue.InvalidValue({ message: "The relay is not available in cmux builds." }),
+      ),
+    );
+  }
   const runtimeConfig = Config.NonEmptyString("CMUX_ENGINE_RELAY_URL");
   return (fallback ? runtimeConfig.pipe(Config.withDefault(fallback)) : runtimeConfig).pipe(
     Config.mapEffect(validateRelayUrl),
@@ -115,17 +119,13 @@ export const hostedAppUrlConfig = makePublicValueConfig(
   DEFAULT_HOSTED_APP_URL,
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
-const NIGHTLY_HOSTED_APP_URL = "https://nightly.app.t3.codes";
 
 /**
- * Where agent sign-ins on the cmux relay address are approved. A nightly build defaults to the
- * nightly hosted app, which ships the same approval page; app.t3.codes serves stable.
+ * Where agent sign-ins on the relay address are approved.
  */
 export const agentApprovalAppUrlConfig = makePublicValueConfig(
   "CMUX_ENGINE_HOSTED_APP_URL",
-  typeof __CMUX_ENGINE_BUILD_CHANNEL__ !== "undefined" && __CMUX_ENGINE_BUILD_CHANNEL__ === "nightly"
-    ? NIGHTLY_HOSTED_APP_URL
-    : DEFAULT_HOSTED_APP_URL,
+  DEFAULT_HOSTED_APP_URL,
 ).pipe(Config.mapEffect(validateHostedAppUrl));
 
 function validateHostedAppUrl(value: string) {
@@ -218,8 +218,8 @@ export function makeCloudCliOAuthConfig({
 
 export const cloudCliOAuthConfig = makeCloudCliOAuthConfig();
 
-export const hasCloudPublicConfig = Boolean(
-  (normalizeSecureRelayUrl(process.env.CMUX_ENGINE_RELAY_URL ?? "") ?? buildTimeRelayUrl) &&
-  (process.env.CMUX_ENGINE_CLERK_PUBLISHABLE_KEY?.trim() || buildTimeClerkPublishableKey) &&
-  (process.env.CMUX_ENGINE_CLERK_CLI_OAUTH_CLIENT_ID?.trim() || buildTimeClerkCliOAuthClientId),
-);
+/**
+ * The upstream relay and its hosted sign-in are stripped from cmux builds: relay, account and
+ * managed-tunnel code paths stay compiled but never start. A cmux relay is phase 2.
+ */
+export const hasCloudPublicConfig = false;

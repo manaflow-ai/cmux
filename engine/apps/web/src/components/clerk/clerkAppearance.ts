@@ -1,4 +1,4 @@
-import type { ClerkProviderProps } from "@clerk/react";
+import type { ClerkProviderProps } from "~/cmux/signedOutAuth";
 
 // Scoped to auth flows: UserProfile reuses formButtonPrimary for destructive confirmations.
 const authFlowElements = {

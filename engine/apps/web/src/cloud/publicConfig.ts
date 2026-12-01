@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 
 import { isHostedStaticApp } from "../hostedPairing";
 
+const CLOUD_ALLOWED = false;
+
 export class CloudPublicConfigMissingError extends Schema.TaggedError<CloudPublicConfigMissingError>()(
   "CloudPublicConfigMissingError",
   {
@@ -95,6 +97,8 @@ export function resolveRelayTracingConfig() {
 }
 
 export function hasCloudPublicConfig(): boolean {
+  // The upstream relay and hosted sign-in are stripped from cmux builds.
+  if (!CLOUD_ALLOWED) return false;
   const config = resolveCloudPublicConfig();
   if (!config.clerkPublishableKey || !config.clerkJwtTemplate || !config.relayUrl) {
     return false;

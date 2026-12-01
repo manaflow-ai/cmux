@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useAuth } from "@clerk/react";
+import { useAuth } from "~/cmux/signedOutAuth";
 import { findErrorTraceId, thrownErrorMessage } from "@cmux-engine/client-runtime/errors";
 import { AuthRelayReadScope, AuthRelayWriteScope, type EnvironmentId } from "@cmux-engine/contracts";
 import { ManagedRelay } from "@cmux-engine/client-runtime/relay";
