@@ -39,6 +39,9 @@ import sys
 import time
 from typing import Any, Callable, Iterable, Mapping
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gh_pages  # noqa: E402
+
 # cmux-next-fast-gates.yml's compile jobs (check-run names carry no workflow prefix).
 COMPILE = re.compile(r"^compile \(")
 RED = {"failure", "timed_out", "cancelled", "action_required", "startup_failure"}
@@ -170,12 +173,11 @@ class GitHub:
         return json.loads(done.stdout or "null")
 
     def check_runs(self, sha: str) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/commits/{sha}/check-runs?per_page=100", "--paginate", "--slurp")
-        return [run for page in pages or [] for run in (page or {}).get("check_runs", [])]
+        # One bounded page per call (gh_pages.py): the gh quota wrapper refuses gh api's paginate flag.
+        return gh_pages.items(lambda url: self._gh(url), f"repos/{self.repo}/commits/{sha}/check-runs")
 
     def comments(self, number: int) -> list[Mapping[str, Any]]:
-        pages = self._gh(f"repos/{self.repo}/issues/{number}/comments?per_page=100", "--paginate", "--slurp")
-        return [c for page in pages or [] for c in page or []]
+        return gh_pages.items(lambda url: self._gh(url), f"repos/{self.repo}/issues/{number}/comments")
 
     def open_prs(self) -> list[Mapping[str, Any]]:
         return self._gh(f"repos/{self.repo}/pulls?state=open&base=feat-cmux-next&sort=created&direction=desc"

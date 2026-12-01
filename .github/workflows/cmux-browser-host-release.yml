@@ -20,7 +20,7 @@ name: cmux-browser-host release
 on:
   push:
     branches: [feat-cmux-next]
-    paths: &release-paths
+    paths:
       - "cmux-tui/crates/cmux-browser-host/**"
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/Cargo.toml"
@@ -36,7 +36,19 @@ on:
       - "cmux-browser-host-v*"
   pull_request:
     branches: [feat-cmux-next]
-    paths: *release-paths
+    # The push list again, spelled out: scripts/ci/pr_trigger_paths.py reads triggers without YAML aliases.
+    paths:
+      - "cmux-tui/crates/cmux-browser-host/**"
+      - "cmux-tui/Cargo.lock"
+      - "cmux-tui/Cargo.toml"
+      - "cmux-tui/rust-toolchain.toml"
+      - ".github/workflows/cmux-browser-host-release.yml"
+      - "scripts/cmux-next/browser-host-release.py"
+      - "tests/test_browser_host_release_package.py"
+      - "cmux-tui/build-support/notices/**"
+      - "cmux-tui/dist/notices/**"
+      - "cmux-tui/dist/npm/cmux/LICENSE"
+      - "LICENSE"
 
 permissions: {}
 
