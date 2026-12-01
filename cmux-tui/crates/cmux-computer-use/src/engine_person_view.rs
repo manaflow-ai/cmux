@@ -71,4 +71,24 @@ impl Engine {
     pub fn raise_window(&self, window_id: &str) -> Result<u32, DesktopError> {
         self.desktop.raise_window(window_id)
     }
+
+    /// The agent's turn ended (`session/idle`): its Computer Use is no
+    /// longer active, so its cursor hides and its preview turns done; its
+    /// approvals stay for its next turn. `session` names one session, or
+    /// with `prefix` every session whose key starts with it (a terminal's
+    /// agents, `terminal:<id>:`). The sessions it ended.
+    pub fn idle(&self, session: &str, prefix: bool) -> Vec<String> {
+        if session.is_empty() {
+            return Vec::new();
+        }
+        let ended =
+            self.cursor.end_where(|s| if prefix { s.starts_with(session) } else { s == session });
+        // Always deliver a Hide for a named session even if its cursor was already ended
+        // (e.g. by a stop or an observation target without an active cursor), so ActivityReporter
+        // removes any lingering row for the finished turn.
+        if !prefix && !ended.iter().any(|s| s == session) {
+            self.cursor.show(CursorEvent::Hide { session: session.to_string() });
+        }
+        ended
+    }
 }
