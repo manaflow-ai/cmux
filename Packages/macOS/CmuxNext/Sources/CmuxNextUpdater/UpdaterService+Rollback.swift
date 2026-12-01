@@ -154,14 +154,18 @@ extension UpdaterService {
         if !sealed.isEmpty { log.append("sealed \(sealed.joined(separator: ", ")) for rollback") }
     }
 
+    /// acpmux's `machine update-caller` records who swaps it (update_caller.rs); one spawn, not waited on.
+    nonisolated static func stampCaller(cli: URL, from: String, to: String) {
+        _ = try? Process.run(cli, arguments: ["acp", "machine", "update-caller", "--tool", "app updater", "--from", from, "--to", to])
+    }
+
     /// Sparkle is about to replace the running bundle. The bundle was kept
     /// when the update staged; only a keep that never ran or failed runs
     /// here (a quit that installs an update staged before this launch).
     public func updaterWillInstallUpdate(build: String) {
         installingBuild = build
         stopPrewarmForInstall()
-        // main-actor-ok: one spawn, no wait; acpmux's `machine update-caller` records who swaps it (update_caller.rs).
-        _ = try? Process.run(NightlyInstallCheck(self).cli, arguments: ["acp", "machine", "update-caller", "--tool", "app updater", "--from", identity.build, "--to", build])
+        Self.stampCaller(cli: NightlyInstallCheck(self).cli, from: identity.build, to: build)
         guard keptRunningBuild == nil else { return }
         // The install is waiting: the full check of the copy runs at the next launch (sealPending).
         _ = Self.cloneForRollback(store: keptVersions, bundle: Bundle.main.bundleURL, build: identity.build, limit: preferences.keepPreviousVersions,
