@@ -349,6 +349,62 @@ export function longStrings(root: object, min: number, depth = 12, limit = 12): 
   return out.sort((a, b) => b[1] - a[1]).slice(0, limit);
 }
 
+/// Per path under `root` (array and Map/Set positions folded to `[]`), how many objects and string characters it
+/// holds, to `depth`: two of them diffed name what a scenario keeps that the entry counts (depth 3) cannot see.
+export function heldByPath(root: object, depth = 10): Map<string, { objects: number; chars: number }> {
+  const out = new Map<string, { objects: number; chars: number }>();
+  const seen = new Set<object>();
+  let budget = 400_000;
+  const add = (path: string, objects: number, chars: number) => {
+    const cell = out.get(path) ?? { objects: 0, chars: 0 };
+    cell.objects += objects;
+    cell.chars += chars;
+    out.set(path, cell);
+  };
+  const walk = (value: unknown, path: string, left: number) => {
+    if (typeof value === "string") return add(path, 0, value.length);
+    if (value === null || typeof value !== "object" || seen.has(value) || left <= 0 || --budget <= 0) return;
+    seen.add(value);
+    add(path, 1, 0);
+    if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer || value instanceof Promise) return;
+    if (value instanceof Map || value instanceof Set || Array.isArray(value)) {
+      for (const item of value.values()) walk(item, `${path}[]`, left - 1);
+      if (Array.isArray(value)) return;
+    }
+    for (const key of Object.keys(value)) {
+      let child: unknown;
+      try {
+        child = (value as Record<string, unknown>)[key];
+      } catch {
+        continue;
+      }
+      walk(child, path ? `${path}.${key}` : key, left - 1);
+    }
+  };
+  walk(root, "", depth);
+  return out;
+}
+
+/// What grew between two heldByPath snapshots, per op, largest first: `path +objects/op +chars/op`.
+export function heldGrowth(
+  before: Map<string, { objects: number; chars: number }>,
+  after: Map<string, { objects: number; chars: number }>,
+  ops: number,
+  limit = 10,
+): string[] {
+  const rows: [string, number, number][] = [];
+  for (const [path, cell] of after) {
+    const was = before.get(path) ?? { objects: 0, chars: 0 };
+    const objects = (cell.objects - was.objects) / ops;
+    const chars = (cell.chars - was.chars) / ops;
+    if (objects >= 0.5 || chars >= 8) rows.push([path || "(root)", objects, chars]);
+  }
+  return rows
+    .sort((a, b) => b[1] * 64 + b[2] - (a[1] * 64 + a[2]))
+    .slice(0, limit)
+    .map(([path, objects, chars]) => `${path} +${objects.toFixed(1)} obj +${chars.toFixed(0)} ch`);
+}
+
 export function retainedEntries(root: object, depth = 3): Map<string, number> {
   const out = new Map<string, number>();
   const seen = new Set<object>();
@@ -675,6 +731,7 @@ export async function reconnectMidStream(options: ScenarioOptions): Promise<Grow
   const records = recordWeight(say(chunk), 5);
   const weight = { objects: records.objects + 5, heapBytes: records.heapBytes + 5 * chunk.length };
   seq -= 1;
+  const heldBefore = heldByPath(client);
   const growth = await measure(
     "reconnect-mid-stream",
     options,
@@ -699,6 +756,7 @@ export async function reconnectMidStream(options: ScenarioOptions): Promise<Grow
           .map(([path, length]) => `${path || "(root)"} ${length}`)
           .join(", ") || "none"
       }`,
+      `held per op: ${heldGrowth(heldBefore, heldByPath(client), daemon.opened || growth.ops).join("; ")}`,
     );
   // The scenario measures nothing unless each drop was followed by a fresh connection.
   if (daemon.opened < growth.ops)
