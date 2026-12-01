@@ -115,6 +115,8 @@ final class AgentPaneNavigation: NSObject, WKNavigationDelegate {
         // A preview frame stays on loopback pages; a click inside it does not leave the frame. It
         // never loads the pane's own page (a dev-server pane is on loopback too), which would make
         // it same-origin with the pane.
+        // The engine client makes no frames of its own; its links open outside the pane.
+        if case .engine = source, !mainFrame { return url.absoluteString == "about:srcdoc" ? .allow : .cancel }
         if !mainFrame {
             // Only the pane may create an artifact's script-capable frame. A loopback preview
             // must not acquire that endpoint by creating a nested frame of its own.

@@ -1,50 +1,39 @@
 import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextControl
-import CmuxNextHomeEngine
+import CmuxNextSettings
 import Foundation
 
-/// The agent tabs' pane page and acpmux host (outside AgentTabStore, which is at its size limit).
+/// The agent tabs' pane page and agent host (outside AgentTabStore, which is at its size limit).
 @MainActor struct AgentTabPaneSource {
-    /// The agent pane page and its acpmux host. Release loads only the
-    /// bundled page; the dev server is for Debug and tagged builds
-    /// (webviews/src/agent-session/acpmux/README.md). The page never opens a
-    /// socket to acpmux: the host does (AgentPaneTransport), always with the
-    /// bundled pane's origin, so even a dev server page reaches LocalApp and
-    /// the app starts the daemon with no dev origin and no `--dev`
-    /// (``AcpmuxEnvironment/resolve(build:bundledBinDirectory:environment:userHome:uid:isExecutable:launchEnvironment:)``). Only the
-    /// browser dev slot, with no host, still needs both (dev-slot.sh). `daemons`: the app's local daemons.
-    static func resolvePane(build: BuildIdentity?, environment: [String: String], showcase: Bool, daemons: AcpmuxLocalDaemons, peerApprover: AgentPanePeerApprover?)
+    /// The engine host every agent pane shares, set by ``resolvePane(build:environment:showcase:)``;
+    /// the app's quit stops it (``AppDelegate/applicationWillTerminate(_:)``).
+    private(set) static var engineHost: EngineHost?
+
+    /// The agent pane page and its host: the cmux engine's web client in `Contents/Resources/engine`
+    /// and the engine sidecar (``EngineHost``). Debug builds may point at another engine bundle
+    /// (`CMUX_ENGINE_BUNDLE_DIR`). A build without the engine bundle loads no page, and its host
+    /// refuses with "engine missing", which the pane shows. The engine's
+    /// `CMUX_ENGINE_TELEMETRY` follows the person's analytics consent (``AnonymousTelemetryConsent``),
+    /// read at each engine launch.
+    static func resolvePane(build: BuildIdentity?, environment: [String: String], showcase: Bool)
         -> (source: AgentPaneSource?, host: any AgentPaneHostProviding) {
         #if DEBUG
-        let allowsDevServer = true
+        let allowsOverride = true
         #else
-        let allowsDevServer = false
+        let allowsOverride = false
         #endif
-        let source = AgentPaneSource.resolve(
-            environment: environment, bundledPage: AgentPaneView.bundledPage, allowsDevServer: allowsDevServer
+        let consentKey = AnonymousTelemetryConsent.preferenceKey
+        let host = engineHost ?? EngineHost.resolve(
+            bundleResources: Bundle.main.resourceURL, tag: build?.tag, allowsOverride: allowsOverride,
+            environment: environment, telemetry: { UserDefaults.standard.bool(forKey: consentKey) }
         )
-        if showcase || environment["CMUX_NEXT_AGENT_PANE_MOCK"] == "1" {
-            return (source, MockAgentPaneHost())
-        }
-        let bin = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true)
-        let launch = LaunchIdentity.current()
-        // NIGHTLY's Chief runs on this daemon (ChiefHome.usesAppAcpmux): acpmux's built-in Chief
-        // presets read its Chief home from the daemon's own environment (chief_builtins.rs).
-        let chief = ChiefHome.resolve(tag: build?.tag, environment: environment)
-        let chiefMuxHome = chief.usesAppAcpmux ? chief.muxHome.path : nil
-        // A DEV build with `CMUX_NEXT_ACPMUX_ATTACH` reads that home's daemon; its host never starts,
-        // upgrades or hands that daemon off (``AcpmuxEnvironment/isAttached``).
-        let attach = AcpmuxEnvironment.attachHome(build: build, environment: environment)
-        let resolve: @Sendable () -> AcpmuxEnvironment? = {
-            AcpmuxEnvironment.resolve(build: build, bundledBinDirectory: bin, environment: environment,
-                                      launchEnvironment: launch.terminalEnvironment).map { own in
-                var resolved = attach.map { own.attached(to: $0) } ?? own
-                if let chiefMuxHome { resolved.childEnvironment[AcpmuxEnvironment.chiefMuxHomeKey] = chiefMuxHome }
-                return resolved
-            }
-        }
-        let host = AcpmuxHost(daemons: daemons, resolve: resolve, peerApprover: peerApprover)
-        return (source, host)
+        engineHost = host
+        return (host.pageSource, host)
+    }
+
+    /// Stops the engine sidecar at the app's quit (a SIGTERM; the quit cannot await).
+    static func terminateForAppExit() {
+        engineHost?.terminateForAppExit()
     }
 }

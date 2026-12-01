@@ -65,6 +65,16 @@ public actor EngineHost: AgentPaneHostProviding {
         try await ensureEngine()
     }
 
+    /// The pane page for this host: the engine's web client, nil when this build has no engine.
+    public nonisolated var pageSource: AgentPaneSource? {
+        engine.map { .engine($0.sidecar.location.webRoot) }
+    }
+
+    /// SIGTERM to the engine now, for the app's synchronous quit (``EngineSidecar/terminateForAppExit()``).
+    public nonisolated func terminateForAppExit() {
+        engine?.sidecar.terminateForAppExit()
+    }
+
     /// Stops the engine (the app quits, or the person turns the agent pane off).
     public func stop() async {
         await engine?.stop()

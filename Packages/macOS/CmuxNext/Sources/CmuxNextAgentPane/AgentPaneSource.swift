@@ -29,6 +29,10 @@ public nonisolated enum AgentPaneSource: Equatable, Sendable {
     /// A Vite dev server on loopback, by its root URL
     /// (`http://127.0.0.1:<port>/`).
     case devServer(URL)
+    /// The engine's web client, by its folder (`Contents/Resources/engine/web`), under
+    /// `cmux-agent://engine/` (AgentPaneSource+Engine.swift). It talks to the engine only through
+    /// the `cmuxEngine` bridge.
+    case engine(URL)
 
     /// The scheme and host the bundled page loads from (`AgentPaneSchemeHandler`):
     /// a real origin, `cmux-agent://pane`, where a `file://` page would send
@@ -48,6 +52,8 @@ public nonisolated enum AgentPaneSource: Equatable, Sendable {
                 ?? URL(fileURLWithPath: "/dev/null")
         case .devServer(let url):
             url
+        case .engine:
+            Self.enginePageURL
         }
     }
 
@@ -56,6 +62,7 @@ public nonisolated enum AgentPaneSource: Equatable, Sendable {
         switch self {
         case .bundled(let url): "bundled:\(url.path)"
         case .devServer(let url): "dev:\(url.absoluteString)"
+        case .engine(let root): "engine:\(root.path)"
         }
     }
 
@@ -107,20 +114,28 @@ public nonisolated enum AgentPaneSource: Equatable, Sendable {
                   let port = candidate.port, port == origin.port
             else { return false }
             return true
+        case .engine:
+            return Self.isEnginePage(url)
         }
     }
 
     /// Serves the bundled page's directory on `configuration` (before the
     /// web view is made from it); the dev server needs nothing.
     @MainActor func register(on configuration: WKWebViewConfiguration) {
-        guard case .bundled(let page) = self else { return }
-        configuration.setURLSchemeHandler(AgentPaneSchemeHandler(root: page.deletingLastPathComponent()), forURLScheme: Self.bundledScheme)
+        switch self {
+        case .bundled(let page):
+            configuration.setURLSchemeHandler(AgentPaneSchemeHandler(root: page.deletingLastPathComponent()), forURLScheme: Self.bundledScheme)
+        case .engine(let root):
+            configuration.setURLSchemeHandler(AgentPaneSchemeHandler(root: root, engine: true), forURLScheme: Self.bundledScheme)
+        case .devServer:
+            break
+        }
     }
 
     /// Navigates `webView` to the page.
     @MainActor func load(into webView: WKWebView) {
         switch self {
-        case .bundled:
+        case .bundled, .engine:
             webView.load(URLRequest(url: pageURL))
         case .devServer(let url):
             webView.load(URLRequest(url: url))

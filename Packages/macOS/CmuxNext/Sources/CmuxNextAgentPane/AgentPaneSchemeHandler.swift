@@ -18,16 +18,22 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
     let root: URL
     /// The markdown viewer's bundled libraries (the chart library's files).
     let libraries: URL?
+    /// Serves the engine's web client under `cmux-agent://engine/` (AgentPaneSource+Engine.swift)
+    /// and nothing else: no render frames, media, libraries or dev overlays.
+    let engine: Bool
 
-    init(root: URL, libraries: URL? = Bundle.main.resourceURL.map(PageDescriptor.markdownLibraries(inAppResources:))) {
+    init(root: URL, engine: Bool = false,
+         libraries: URL? = Bundle.main.resourceURL.map(PageDescriptor.markdownLibraries(inAppResources:))) {
         self.root = root.standardizedFileURL.resolvingSymlinksInPath()
-        self.libraries = libraries
+        self.engine = engine
+        self.libraries = engine ? nil : libraries
     }
 
     /// Tasks started and not yet answered or stopped; a stopped task must not be answered.
     var active: Set<ObjectIdentifier> = []
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        if engine { return serveEngine(task) }
         WebDevOverrideWatcher.shared.served(webView) // a web-dev.json change reloads it
         WebProjection.shared.served(webView, isDocument: task.request.mainDocumentURL == task.request.url) // a projection window's pane loads from its server
         if task.request.httpMethod.map({ $0 == "GET" }) ?? true,
@@ -95,6 +101,29 @@ final class AgentPaneSchemeHandler: NSObject, WKURLSchemeHandler {
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
         active.remove(ObjectIdentifier(task))
+    }
+
+    /// One engine client file (GET only), or `index.html` for a client route, with the engine policy.
+    private func serveEngine(_ task: any WKURLSchemeTask) {
+        guard task.request.httpMethod.map({ $0 == "GET" }) ?? true, let url = task.request.url,
+              let file = AgentPaneSource.engineFileURL(for: url, root: root)
+        else {
+            task.didFailWithError(URLError(.fileDoesNotExist))
+            return
+        }
+        let id = ObjectIdentifier(task)
+        active.insert(id)
+        // task-owner: one file read per scheme task; a stopped task is never answered
+        Task { @MainActor [weak self] in
+            let data = await Self.read(file)
+            guard let self, self.active.remove(id) != nil else { return }
+            guard let data else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+            let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                           headerFields: AgentPaneSource.engineHeaders(for: file, length: data.count))
+            task.didReceive(response ?? URLResponse(url: url, mimeType: nil, expectedContentLength: data.count, textEncodingName: nil))
+            task.didReceive(data)
+            task.didFinish()
+        }
     }
 
     /// Reads `file` off the main thread.

@@ -83,7 +83,11 @@ public actor EngineSidecar {
         let tasks: [Task<Void, Never>]
     }
 
-    private var run: Run?
+    private var run: Run? {
+        didSet { livePID.withLock { $0 = run?.pid } }
+    }
+    /// The running engine's process id, for ``terminateForAppExit()`` (the app's quit cannot await).
+    private nonisolated let livePID = OSAllocatedUnfairLock<pid_t?>(initialState: nil)
     private var starting: Task<EngineEndpoint, any Error>?
     private var restartTask: Task<Void, Never>?
     private var wanted = false
@@ -132,6 +136,14 @@ public actor EngineSidecar {
         let task = Task { try await self.launch() }
         starting = task
         return try await task.value
+    }
+
+    /// Sends SIGTERM to the running engine's process group now, without waiting: for the app's
+    /// `applicationWillTerminate`, which cannot await ``stop()``. The engine also ends by itself
+    /// when its parent changes, so a missed signal leaves no orphan.
+    public nonisolated func terminateForAppExit() {
+        guard let pid = livePID.withLock({ $0 }) else { return }
+        EngineSpawn.signal(SIGTERM, pid: pid)
     }
 
     /// Stops the engine and keeps it stopped until the next ``start()``: SIGTERM to its process
