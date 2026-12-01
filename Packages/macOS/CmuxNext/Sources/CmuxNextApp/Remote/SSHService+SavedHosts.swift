@@ -36,8 +36,17 @@ extension SSHService {
         }
     }
 
-    func forgetSavedHost(_ machineID: String) {
-        writeSavedHosts("forget") { $0.remove(id: machineID) }
+    /// The saved list's Forget, awaited: false when it did not land.
+    func forgetSavedHost(_ machineID: String) async -> Bool {
+        guard let store = savedHostsStore() else { return false }
+        do {
+            _ = try await store.load()
+            _ = try await store.update { $0.remove(id: machineID) }
+            return true
+        } catch {
+            logger.error("saved hosts: forget failed: \(String(describing: error), privacy: .public)")
+            return false
+        }
     }
 
     /// Adds saved hosts the registry does not hold and drops those it does.
