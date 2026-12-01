@@ -1,5 +1,5 @@
 import AppKit
-@testable import CmuxNextApp
+@testable import CmuxNextAccounts
 import CmuxNextPages
 import CmuxNextSettings
 import Foundation
