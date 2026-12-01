@@ -42,6 +42,19 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
+    /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file leaves it
+    /// on and `effective` says off. RFD 0241 tells the two apart (`policy_off` versus `off`): both remove a carried
+    /// login, and Settings names which one did.
+    public func useMyGitHubLoginPolicyOff(personal: JSONValue, effective: JSONValue) -> Bool {
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == false
+    }
+
+    @MainActor public static func useMyGitHubLoginPolicyOff(_ settings: SettingsController?) -> Bool {
+        guard let settings else { return false }
+        return Self().useMyGitHubLoginPolicyOff(personal: settings.fileRoot, effective: settings.snapshot.root)
+    }
+
     /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add
     /// Folder and an agent's access-request cards in every Cloud chat. A missing or non-boolean
     /// value is on (Leo, 2026-11-25: "it doesnt work if it's not \"on by default\"").
