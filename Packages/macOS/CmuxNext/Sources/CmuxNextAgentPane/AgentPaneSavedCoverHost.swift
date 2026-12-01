@@ -11,22 +11,25 @@ public protocol AgentPaneSavedCoverHost: NSView {
     var onLaunchImageCleared: (() -> Void)? { get set }
     /// Clears only this cover, preserving any replacement installed meanwhile.
     func clearLaunchImage(ifShowing image: NSView)
+    /// Puts this cover back over the live page while the page shows, until the window draws it in place.
+    func raiseLaunchImage(ifShowing image: NSView)
 }
 
 extension AgentPaneView {
-    /// Keeps the saved page beneath this view until its paint or loading reveal completes.
-    public func holdSavedCover(in host: any AgentPaneSavedCoverHost, rebuilt: Bool) {
+    /// Keeps the saved page until the window shows this view's page in place (``clearPictureWhenShown(limit:_:)``),
+    /// raised over the page as it shows (``whenPageShowsOverPicture(_:)``), or `limit` after its paint at the latest.
+    public func holdSavedCover(in host: any AgentPaneSavedCoverHost, rebuilt: Bool, limit: Duration) {
         guard let imageView = host.launchImageView else { return }
         standOverPicture()
         holdChromiumPageUntilPainted(rebuilt: rebuilt)
-        // A chat's attach can outlast the image deadline; handing over before paint would show an empty pane.
-        host.launchImageMayClear = { [weak self] in self?.model.hasPainted ?? true }
         host.onLaunchImageCleared = { [weak self] in self?.pictureBelowWent() }
-        loadingView.whenRevealed { [weak host, weak imageView] in
+        whenPageShowsOverPicture { [weak host, weak imageView] in
             guard let imageView else { return }
-            host?.clearLaunchImage(ifShowing: imageView)
+            host?.raiseLaunchImage(ifShowing: imageView)
         }
-        whenPagePainted { [weak host, weak imageView] in
+        // A chat's attach can outlast the image deadline, and a page that painted can still show an empty pane
+        // until the window draws it in place: the deadline takes the image only once the page showed.
+        host.launchImageMayClear = clearPictureWhenShown(limit: limit) { [weak host, weak imageView] in
             guard let imageView else { return }
             host?.clearLaunchImage(ifShowing: imageView)
         }

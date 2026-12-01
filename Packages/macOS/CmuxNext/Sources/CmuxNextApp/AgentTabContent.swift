@@ -96,7 +96,7 @@ struct AgentTabContent {
             // Built while the saved pages still decode: the page once they have, if this pane still shows the chat unpainted.
             images.whenReadEnds(images.slot(key, machine: pane.daemon.machineID)) { [weak pane] in guard let pane, pane.currentTabKey == key, pane.view.launchImageView == nil else { return }; let view = pane.services.agentTabs.existingView(key, machine: pane.daemon.machineID); if view?.model.hasPainted != true { AgentTabContent(pane: pane).drawLastPage(key, until: view) } }
         }
-        if paneView.launchImageView != nil, let view { view.holdSavedCover(in: paneView, rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil) }
+        if paneView.launchImageView != nil, let view { view.holdSavedCover(in: paneView, rebuilt: pane.services.agentTabs.rebuiltAway.remove(key) != nil, limit: paneLaunchImageLimit) }
     }
 
     /// A parked spare taken into this pane draws nothing until WebKit renders it in its new place

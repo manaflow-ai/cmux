@@ -29,6 +29,14 @@ struct AgentPaneSavedCoverRevealTests {
             onLaunchImageCleared = nil
             cleared?()
         }
+
+        func raiseLaunchImage(ifShowing image: NSView) {}
+    }
+
+    private func waitUntil(_ limit: Duration, _ done: () -> Bool) async throws {
+        let clock = ContinuousClock()
+        let end = clock.now.advanced(by: limit)
+        while !done(), clock.now < end { try await Task.sleep(for: .milliseconds(10)) }
     }
 
     private func pane(chromium: Bool) async throws -> (AgentPaneView, NSWindow, NSView) {
@@ -117,13 +125,15 @@ struct AgentPaneSavedCoverRevealTests {
         defer { view.page?.close(); window.close() }
         let host = SavedCoverHost()
         host.launchImageView = saved
-        view.holdSavedCover(in: host, rebuilt: false)
+        view.holdSavedCover(in: host, rebuilt: false, limit: .seconds(3))
         #expect(host.launchImageMayClear?() == false)
         #expect(host.clears == 0)
         let replacement = NSView()
         if replaced { host.launchImageView = replacement }
 
         _ = await view.model.respond(to: AgentPaneRequest(body: ["method": "pane.painted"]))
+        // The cover goes once the window shows the page in place, not at the paint report (cmux#68720).
+        try await waitUntil(.seconds(10)) { host.launchImageMayClear?() == true }
 
         #expect(host.launchImageMayClear?() == true)
         #expect(host.clears == (replaced ? 0 : 1))
