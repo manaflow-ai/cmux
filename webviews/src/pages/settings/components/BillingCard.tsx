@@ -134,7 +134,13 @@ function payment(summary: BillingSummary): string {
 }
 
 /** The card itself: a dumb renderer of the summary (the gallery draws it with fixtures). */
-export function BillingCardView({ summary, failed = false, loading = false, onRetry }: BillingCardViewProps) {
+export function BillingCardView({
+  summary,
+  failed = false,
+  signedOut = false,
+  loading = false,
+  onRetry,
+}: BillingCardViewProps) {
   const title = (
     <h3 className="group-title" id="billing-card-title">
       {t("settingsPage.billing.title")}
