@@ -2,4 +2,4 @@
 //! `cmux_git::secrets`, shared with `acpmux session move --carry-changes`, so a Cloud seed and a
 //! move to another machine leave out the same files.
 
-pub use cmux_git::secrets::reason;
+pub use cmux_git::secrets::{reason, stays};

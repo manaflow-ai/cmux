@@ -309,10 +309,11 @@ fn intent_payload(mut data: &[u8]) -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((paths, placeholders))
 }
 
-/// Why an untracked file stays behind (`cmux_git::secrets`), or None when it goes.
+/// Why an untracked file stays behind (`cmux_git::secrets::stays`: secrets by name, registry
+/// tokens, credential folders and files), or None when it goes.
 #[cfg(unix)]
 fn leave_out(top: &Path, relative: &[u8]) -> Option<&'static str> {
-    cmux_git::secrets::reason(top, relative)
+    cmux_git::secrets::stays(top, relative)
 }
 
 /// The secrets rule reads git's raw path bytes, which only unix has: elsewhere no untracked file

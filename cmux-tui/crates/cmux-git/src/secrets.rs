@@ -1,9 +1,11 @@
 //! Untracked files a seed leaves out because they likely hold secrets.
 //! Tracked files are never left out: the remote already has them. One rule
-//! everywhere: the Mac's seed plan leaves these out of its WORK commit, the
-//! machine's export (cmux-tui-core `git_seed::export`) leaves out the same, so
-//! an `.env` the machine made never comes back to the Mac, and
-//! `acpmux session move --carry-changes` leaves them out of what it carries.
+//! everywhere ([`stays`]): the Mac's seed plan leaves these out of its WORK
+//! commit, the machine's export (cmux-tui-core `git_seed::export`) leaves out
+//! the same, so an `.env` the machine made never comes back to the Mac,
+//! `acpmux session move --carry-changes` leaves them out of what it carries,
+//! and a plain folder's copy (cmux-tui `link/sync_cli`) leaves them out too.
+//! The rule is the same whether the folder is a git checkout or not.
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
@@ -58,6 +60,90 @@ pub fn reason(top: &Path, relative: &[u8]) -> Option<&'static str> {
         }
     }
     None
+}
+
+/// Folders of keys and logins, as paths of one or more names, left out at
+/// any depth (by case too). The same list, in the same order, as the App's
+/// `AgentPaneCloudFolderRefusal.secretFolders`, which refuses home's as a
+/// selected folder (a cmux-tui test reads that list and compares): one list
+/// for both. A project's own `.cargo/` and `.docker/` stay here too.
+pub const CREDENTIAL_FOLDERS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".config/gcloud",
+    ".config/gh",
+    ".kube",
+    ".docker",
+    ".secrets",
+    ".azure",
+    ".cargo",
+    ".gem",
+    ".terraform.d",
+    ".password-store",
+    "Library/Keychains",
+];
+
+/// Files of tokens or passwords by name, anywhere.
+pub const CREDENTIAL_NAMES: &[&str] =
+    &[".netrc", "_netrc", ".npmrc", ".pypirc", ".git-credentials", ".pgpass"];
+
+/// Files of tokens by path (`.config/hub`: hub's GitHub token).
+pub const CREDENTIAL_FILES: &[&str] = &[".config/hub"];
+
+/// What [`credential`] found a path to be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Credential {
+    /// A folder of keys and logins ([`CREDENTIAL_FOLDERS`]), or a file in one.
+    Folder,
+    /// A file of tokens or passwords ([`CREDENTIAL_NAMES`], [`CREDENTIAL_FILES`]).
+    File,
+}
+
+impl Credential {
+    /// The reason in plain words, as a copy's summary says it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::Folder => "secret: credential folders are shared only on purpose",
+            Self::File => "secret: credential files are shared only on purpose",
+        }
+    }
+}
+
+/// Whether the names of `names` (lower case) that end at `end` (exclusive) are `path`.
+pub fn path_ends_with(names: &[String], end: usize, path: &str) -> bool {
+    let parts: Vec<String> = path.split('/').map(str::to_ascii_lowercase).collect();
+    end.checked_sub(parts.len())
+        .and_then(|start| names.get(start..end))
+        .is_some_and(|tail| tail == parts.as_slice())
+}
+
+/// Whether `relative` (a folder when `folder`) is, or is in, a folder of
+/// keys and logins, or is a file of tokens or passwords: never copied
+/// (gh's `hosts.yml`, Cargo's `credentials.toml`, `.netrc`, ...).
+pub fn credential(relative: &str, folder: bool) -> Option<Credential> {
+    let names: Vec<String> = relative.split('/').map(str::to_ascii_lowercase).collect();
+    let folders = if folder { names.len() } else { names.len().saturating_sub(1) };
+    for end in 1..=folders {
+        if CREDENTIAL_FOLDERS.iter().any(|path| path_ends_with(&names, end, path)) {
+            return Some(Credential::Folder);
+        }
+    }
+    if folder {
+        return None;
+    }
+    let last = names.last().map_or("", String::as_str);
+    (CREDENTIAL_NAMES.contains(&last)
+        || CREDENTIAL_FILES.iter().any(|path| path_ends_with(&names, names.len(), path)))
+    .then_some(Credential::File)
+}
+
+/// Why the file at `relative` (under `top`, git's raw bytes) that git does not track stays
+/// where it is on every move, carry, seed and copy, or None when it goes: [`reason`]'s names
+/// and registry tokens, then [`credential`]'s folders and files. Tracked files are never asked.
+pub fn stays(top: &Path, relative: &[u8]) -> Option<&'static str> {
+    reason(top, relative)
+        .or_else(|| credential(&String::from_utf8_lossy(relative), false).map(Credential::text))
 }
 
 /// The longest registry file searched for a token; a longer one stays here.
