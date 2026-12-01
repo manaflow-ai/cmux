@@ -443,6 +443,11 @@ path = "tests/test_nightly_step_coverage.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_failure_suspects.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_nightly_failure_suspects.py"
+
+[[test]]
 path = "tests/test_nightly_stop_if_publish_doomed.py"
 lane = "linux-guard"
 
