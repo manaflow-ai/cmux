@@ -70,6 +70,18 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("Packages/", "cmux-tui/", "webviews/", "scripts/", S + "check-state-roots", S + "classic-ids-baseline")),
     ("Main-thread concurrency (main-actor work)",
      ["python3", "-I", S + "check-main-actor-work.py", "--root", "{root}"], (PKG, S + "check-main-actor-work")),
+    # ci.yml's Fast static checks (scripts/verify-local.py) skips every pull request into feat-cmux-next, so these
+    # three of its checks first ran after the merge: on 2026-11-27 cmux#55708 dropped a catalog's "version" key and
+    # turned Fast static checks red on the base. Names and inputs are verify-local.py's CHECKS and CHECK_INPUTS.
+    ("XCStrings structure",
+     ["python3", "-I", "scripts/lint-xcstrings.py"], ("*.xcstrings", "scripts/lint-xcstrings.py")),
+    ("Localization parity",
+     ["python3", "-I", "scripts/localization_catalog.py", "check", "--root", "{root}"],
+     ("*.xcstrings", "scripts/localization_catalog.py", "scripts/localization-allowed-omissions.json",
+      "scripts/localization-plurals.json")),
+    ("Workspace Swift package groups",
+     ["python3", "-I", "scripts/check-workspace-package-groups.py", "--check"],
+     ("Packages/", "cmux.xcworkspace/contents.xcworkspacedata", "scripts/check-workspace-package-groups.py")),
 ]
 
 TIMEOUT_S = 600
@@ -83,8 +95,13 @@ def changed_files(repo: Path, base: str, head: str) -> list[str]:
     return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
 
 
+def matches(path: str, pattern: str) -> bool:
+    """A path prefix, or "*.EXT": any file with that suffix anywhere in the tree."""
+    return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
+
+
 def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]:
-    return [g for g in GUARDS if any(p.startswith(pre) for p in changed for pre in g[2])]
+    return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
 
 
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
