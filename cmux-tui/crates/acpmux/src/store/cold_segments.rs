@@ -2,7 +2,8 @@
 //! back in place (`hub/cold_segments.rs` moves them; `agents.chats.coldSegments`, off by default).
 //!
 //! An open chat's log only grows: 152 MB at 100k rows, every byte of it local. A segment no longer
-//! written (every one but the newest, never `000000`, a fork's history) is cut into chunks of
+//! written (every one but the newest; `000000`, a fork's or a moved chat's history, too, with
+//! `agents.chats.coldSegmentsHistory` on, the default) is cut into chunks of
 //! about [`CHUNK_RAW`] raw bytes at line ends, each its own zstd frame with its checksum, in
 //! `<session>/cold-segments/NNNNNN.zst`. Its index, `events/NNNNNN.cold.idx` (each chunk's raw and
 //! compressed offset and length and first seq; the raw length and SHA-256), stays beside the hot
@@ -59,6 +60,24 @@ const CHUNK_RAW: usize = 128 * 1024;
 const SCHEMA: &str = "acpmux.cold-seg.v1";
 /// zstd's level when the setting names none.
 pub const DEFAULT_LEVEL: i32 = 3;
+
+/// Whether segment `000000` (a fork's or a moved chat's history, written whole by
+/// `Store::history_writer`, never appended to) goes cold with the others:
+/// `agents.chats.coldSegmentsHistory`, on unless set false. Forked and moved chats keep most of
+/// their bytes there.
+/// Written again (a failed meta save, a move received again), it is renamed in under the
+/// writers' lock, so a commit never removes the new one; the next settle finds the `.ndjson`
+/// beside an archive whose SHA-256 it does not match and sets the archive aside.
+static HISTORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Sets [`HISTORY`] (`hub/cold_segments.rs`, from the settings at each move).
+pub(crate) fn set_history(on: bool) {
+    HISTORY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn history_goes_cold() -> bool {
+    HISTORY.load(std::sync::atomic::Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -832,7 +851,7 @@ impl LocalStore {
         let newest = segments.last().map_or(0, |(i, _)| *i);
         let mut todo = segments
             .into_iter()
-            .filter(|(i, path)| *i > 0 && *i < newest && !is_cold(path))
+            .filter(|(i, path)| (*i > 0 || history_goes_cold()) && *i < newest && !is_cold(path))
             .collect::<Vec<_>>();
         if todo.is_empty() {
             return Ok(None);

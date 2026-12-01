@@ -1310,7 +1310,11 @@ pub(crate) mod disk_fault;
 pub(crate) mod test_write_fault;
 
 /// [`LocalStore::history_writer`]'s segment `000000`.
-struct SegmentZero {
+struct SegmentZero<'a> {
+    /// Its rename is under the store's writers' lock: a cold move's commit (`store/cold_segments.rs`)
+    /// checks the segment and removes it under that lock, so it never removes a `000000` written
+    /// again meanwhile.
+    store: &'a LocalStore,
     /// Taken by `commit`.
     file: Option<std::io::BufWriter<File>>,
     tmp: PathBuf,
@@ -1318,7 +1322,7 @@ struct SegmentZero {
     dir: PathBuf,
 }
 
-impl HistoryWriter for SegmentZero {
+impl HistoryWriter for SegmentZero<'_> {
     fn write(&mut self, record: &EventRecord) -> Result<()> {
         let Some(file) = self.file.as_mut() else { anyhow::bail!("history segment committed") };
         serde_json::to_writer(&mut *file, record)?;
@@ -1329,7 +1333,10 @@ impl HistoryWriter for SegmentZero {
         let Some(file) = self.file.take() else { anyhow::bail!("history segment committed") };
         let file = file.into_inner().map_err(|e| anyhow::anyhow!("{e}"))?;
         file.sync_all()?;
-        crate::home_fs::rename(&self.tmp, &self.path)?;
+        {
+            let _writers = self.store.writers.lock_or_recover();
+            crate::home_fs::rename(&self.tmp, &self.path)?;
+        }
         sync_directory(&self.dir)?;
         // `events/`, and the chat's folder, may be new (a fork with no record of its own yet): the
         // folders that name them are synced too, or a power loss could keep the meta that drops the
@@ -1341,7 +1348,7 @@ impl HistoryWriter for SegmentZero {
     }
 }
 
-impl Drop for SegmentZero {
+impl Drop for SegmentZero<'_> {
     /// One never committed leaves nothing; a committed one was renamed away.
     fn drop(&mut self) {
         let _ = crate::home_fs::remove_file(&self.tmp);
@@ -1525,7 +1532,7 @@ impl Store for LocalStore {
         let tmp = dir.join("000000.ndjson.history");
         let _ = crate::home_fs::remove_file(&tmp);
         let file = std::io::BufWriter::with_capacity(256 * 1024, open_private_append(&tmp)?);
-        Ok(Some(Box::new(SegmentZero { file: Some(file), tmp, path, dir })))
+        Ok(Some(Box::new(SegmentZero { store: self, file: Some(file), tmp, path, dir })))
     }
 
     /// Reads only past `after`: a segment whose successor starts at or before `after + 1`
