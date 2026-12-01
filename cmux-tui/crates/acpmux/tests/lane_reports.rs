@@ -1017,3 +1017,61 @@ async fn lane_report_a_lane_whose_retries_run_out_reports_itself_blocked() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
+
+/// Session `id`'s inbox records of lane reports (`hub/inbox.rs`): kept and listed, no turn.
+async fn inbox_reports(c: &mut Client, id: &str) -> Vec<Value> {
+    let page = c.ok("_acpmux/events", json!({"sessionId": id, "limit": 5000})).await;
+    page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "inbox" && e["msg"]["report"] == true)
+        .map(|e| e["msg"].clone())
+        .collect()
+}
+
+/// A report with no news goes to the parent's inbox as an FYI, which starts no turn there; an idle
+/// end with nothing to come still runs in the parent as before, so it hears its lane stopped.
+/// A coordinator took about 25 such wakes an hour from its helpers, most saying only "the run
+/// started" or "(no reply)" (2026-11-30).
+#[tokio::test]
+async fn lane_report_with_no_news_lands_in_the_parents_inbox_without_a_turn() {
+    let hub = hub_with_inbox(true);
+    let mut person = Client::new(&hub);
+    let coord = person.new_session("coord", json!({})).await;
+    let lane = Client::as_session(&hub, &coord).await.new_session("lane-q", json!({})).await;
+    let mut from_coord = Client::as_session(&hub, &coord).await;
+
+    // Nothing to come: the idle end runs in the parent, as before.
+    from_coord.prompt(&lane, "first-task-marker").await;
+    let got = person.exactly(&coord, 1).await;
+    assert!(text(&got[0]).contains("first-task-marker"), "{}", got[0]);
+    let turns =
+        hub.session_summary(&hub.resolve(&coord).unwrap())["turnCount"].as_u64().unwrap_or(0);
+
+    // The lane's own time watch is due in an hour: its next end is no news.
+    let mut own = Client::as_session(&hub, &lane).await;
+    let due = acpmux::store::now_ms() + 3_600_000;
+    own.ok("_acpmux/watch_add", json!({"to": lane, "atMs": due, "prompt": "check later"})).await;
+    from_coord.prompt(&lane, "second-task-marker").await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let kept = loop {
+        let kept = inbox_reports(&mut person, &coord).await;
+        if !kept.is_empty() {
+            break kept;
+        }
+        assert!(Instant::now() < deadline, "the report never reached the inbox");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    assert_eq!(kept.len(), 1, "{kept:#?}");
+    assert_eq!(kept[0]["class"], "fyi", "{kept:#?}");
+    assert!(kept[0]["text"].as_str().unwrap().contains("second-task-marker"), "{kept:#?}");
+    // No turn of its own and no steer: the parent's report turns stay one.
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(person.reports(&coord).await.len(), 1);
+    assert_eq!(
+        hub.session_summary(&hub.resolve(&coord).unwrap())["turnCount"].as_u64().unwrap_or(0),
+        turns,
+        "the FYI started a turn"
+    );
+}
