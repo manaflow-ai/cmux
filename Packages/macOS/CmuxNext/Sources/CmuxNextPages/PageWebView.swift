@@ -180,6 +180,9 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// can keep a picture of the last frame on screen until the new document paints (Leo 2026-11-22: a reload
     /// of every chat "compLETELY blanked out this agent chat").
     public var onDocumentWillChange: (@MainActor (PageDocumentChange) -> Void)?
+    /// Who asked for the reload about to start (``PageReloadCause``), for the host's ring line at its
+    /// ``onDocumentWillChange`` `.reload`; the host takes it (``takeReloadCause()``).
+    public internal(set) var reloadCause: PageReloadCause?
     /// Why the last crash reported to ``onCrash`` ended the page's process (WebKit's reason and
     /// pid); nil before any crash.
     public internal(set) var lastTermination: PageTermination?

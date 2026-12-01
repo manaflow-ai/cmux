@@ -95,7 +95,7 @@ pub mod github;
 mod hot;
 pub mod machine_sign_out;
 pub mod parse;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers
@@ -1091,7 +1091,8 @@ pub(crate) fn google_oauth_status(
 ) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let store = cli.store(agent);
-    let has_file = |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
+    let has_file =
+        |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
         Agent::Antigravity => {
             has_file(store.join("antigravity-acp/acp_token.json"))
@@ -1128,7 +1129,7 @@ pub(crate) fn google_oauth_logout(
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
     for path in paths {
-        if let Err(e) = std::fs::remove_file(&path)
+        if let Err(e) = crate::home_fs::remove_file(&path)
             && e.kind() != std::io::ErrorKind::NotFound
         {
             return Err(LoginError::new(
@@ -1495,7 +1496,10 @@ pub async fn finish(
         return Err(match (agent, code_sent.load(Ordering::SeqCst)) {
             (Agent::Claude | Agent::Gemini | Agent::Antigravity, true) => LoginError::new(
                 reason::BAD_CODE,
-                format!("{} did not accept the code: start again and paste the new code", agent.name()),
+                format!(
+                    "{} did not accept the code: start again and paste the new code",
+                    agent.name()
+                ),
             ),
             (Agent::Claude | Agent::Gemini | Agent::Antigravity, false) => LoginError::new(
                 reason::FAILED,
