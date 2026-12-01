@@ -70,7 +70,12 @@ test("an empty completed notification turn has no footer, while a failed one kee
   expect(turnView(empty, new Set())).toEqual([]);
   expect(turnView([row("empty-prompt", "user", { text: "" }), summary()], new Set())).toEqual([]);
   const failed = [hidden, row("failed", "assistant", { text: "" }), summary("failed")];
-  expect(turnView(failed, new Set()).map((entry) => entry.kind)).toEqual(["turnSummary"]);
+  // Its line still says how long it ran, holding nothing (turns.ts `failedTime`; Leo, 2026-11-29:
+  // "these failed things probably still need some kind of worked for otherwise the empty thing is weird").
+  const shaped = turnView(failed, new Set());
+  expect(shaped.map((entry) => entry.kind)).toEqual(["worked", "turnSummary"]);
+  expect(shaped[0]!.foldEmpty).toBe(true);
+  expect(shaped[1]!.status).toBe("failed");
 });
 
 test("an invisible prompt keeps its logical boundary without adding layout space", () => {
