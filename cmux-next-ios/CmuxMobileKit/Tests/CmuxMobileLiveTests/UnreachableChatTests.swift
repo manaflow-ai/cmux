@@ -50,7 +50,9 @@ import Testing
             let continuation = continuation
             func reply(_ result: String) { continuation.yield(Data(#"{"jsonrpc":"2.0","id":\#(id),"result":\#(result)}"#.utf8)) }
             switch method {
-            case "initialize": reply(#"{"protocolVersion":1}"#)
+            // A current Mac: it serves the sudo card's kinds, so the attach written with
+            // `initialize` asks exactly what the chat's own read would, and its reply is read.
+            case "initialize": reply(#"{"protocolVersion":1,"_meta":{"acpmux":{"capabilities":["elevation-cards-v1"]}}}"#)
             case "_acpmux/watch":
                 reply(#"{"sessions":[{"sessionId":"s1","name":"s1","harness":"codex","cwd":"/tmp/w","status":"idle"},{"sessionId":"gone","name":"gone","harness":"codex","cwd":"/tmp/w","status":"idle"}]}"#)
             case "_acpmux/attach" where session == "gone":
