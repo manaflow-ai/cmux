@@ -37,8 +37,8 @@ DEFAULTS = {
     "LINUX_FAT_RUNNER_LABEL": "",
 }
 
-# The thin and nightly fat musl legs' label (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL); see plan-build's comment.
-FAT_RUNNER = "cmux-gcp-build-jit-x64"
+# The thin and nightly fat musl legs' label: a 24G+ slot on our own boxes (cmuxterm-hq pool.sh); see plan-build's comment.
+FAT_RUNNER = "cmux-owned-build-x64"
 
 
 def linux_runners(env: Mapping[str, str]) -> tuple[str, str]:
