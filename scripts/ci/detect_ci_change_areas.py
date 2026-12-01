@@ -342,6 +342,25 @@ def _helper_walk_out_of_time() -> bool:
     return _walk_deadline is not None and time.monotonic() > _walk_deadline
 
 
+def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedProcess]:
+    """`git grep -I -l -F` for `tokens` over the tree, stopped at the walk's deadline.
+
+    The deadline was checked only between searches, so one search started just before it ran on:
+    with 31 other workers reading the tree, a search takes 50-100 s, and the walk answered at
+    300 s against a 150 s budget. None when the search fails or the deadline stops it, which the
+    walk reads as "could not search" and answers every area, as it did past the deadline before.
+    """
+    command = ["git", "-C", str(root), "grep", "-I", "-l", "-F"]
+    for token in tokens:
+        command += ["-e", token]
+    timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    return result if result.returncode in (0, 1) else None
+
+
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     """Tracked files that name `token` as a whole name, not inside a longer one.
 
@@ -373,11 +392,8 @@ def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
     todo = sorted({token for token in tokens if token and (str(root), token) not in _naming_cache})
     if len(todo) < 2 or not _tree_is_complete(str(root)):
         return
-    command = ["git", "-C", str(root), "grep", "-I", "-l", "-F"]
-    for token in todo:
-        command += ["-e", token]
-    result = subprocess.run(command, capture_output=True, text=True)
-    if result.returncode not in (0, 1):
+    result = _grep_tree(root, todo)
+    if result is None:
         return
     hits: dict[str, list[str]] = {token: [] for token in todo}
     for candidate in result.stdout.splitlines():
@@ -403,12 +419,9 @@ def _whole_name(token: str) -> "re.Pattern[str]":
 def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
     if not _tree_is_complete(str(root)):
         return None
-    result = subprocess.run(
-        # -I: a binary file (an image, an archive) names no helper.
-        ["git", "-C", str(root), "grep", "-I", "-l", "-F", "-e", token],
-        capture_output=True, text=True,
-    )
-    if result.returncode not in (0, 1):
+    # -I: a binary file (an image, an archive) names no helper.
+    result = _grep_tree(root, [token])
+    if result is None:
         return None
     whole_name = _whole_name(token)
     named = []
