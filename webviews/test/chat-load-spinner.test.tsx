@@ -95,3 +95,50 @@ test("a read chat with no rows (a new chat) shows no spinner", async () => {
   expect(marks()).toEqual([]);
   await act(async () => root.unmount());
 });
+
+// Leo, 2026-12-01: "the whole loading spinner or whatever just seems to pop up way too much, where you could
+// instead just simply like not flicker the spinner like that. Just show what should be there."
+const spinnersDrawn = () => document.querySelectorAll(".acpmux-transcript-loading .cv-spinner").length;
+const transcript = (rows: AcpmuxRow[], loading: boolean, sessionId: string) => (
+  <VirtualTranscript
+    rows={rows}
+    sessionId={sessionId}
+    loading={loading}
+    onToggleActivity={() => {}}
+    expanded={new Set()}
+  />
+);
+
+test("switching to a chat whose rows come in within the pane's beat never draws a spinner", async () => {
+  const root = createRoot(document.getElementById("root")!);
+  // Count every spinner that mounts in the loading mark, however briefly.
+  let mounts = 0;
+  const watch = new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node instanceof dom.window.Element && (node.matches(".cv-spinner") || node.querySelector(".cv-spinner")))
+          mounts += 1;
+  });
+  watch.observe(document.getElementById("root")!, { childList: true, subtree: true });
+  for (const chat of ["a", "b", "c"]) {
+    await act(async () => root.render(transcript([], true, chat)));
+    expect(marks()).toEqual(["Loading chat…"]);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
+    await act(async () => root.render(transcript([reply], false, chat)));
+  }
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
+  watch.disconnect();
+  expect(mounts).toBe(0);
+  await act(async () => root.unmount());
+});
+
+test("a chat still loading past the pane's beat shows its spinner", async () => {
+  const root = createRoot(document.getElementById("root")!);
+  await act(async () => root.render(transcript([], true, "slow")));
+  expect(spinnersDrawn()).toBe(0);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 700)));
+  expect(spinnersDrawn()).toBe(1);
+  await act(async () => root.render(transcript([reply], false, "slow")));
+  expect(spinnersDrawn()).toBe(0);
+  await act(async () => root.unmount());
+});

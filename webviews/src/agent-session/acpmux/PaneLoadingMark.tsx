@@ -6,8 +6,10 @@
 import { useEffect, useState } from "react";
 import { Spinner } from "./conversation/icons";
 
-/// The host's beat before its loading spinner shows (AgentPaneLoadingView.markDelay).
-const LATE_MS = 600;
+/// The host's beat before its loading spinner shows (AgentPaneLoadingView.markDelay). The transcript's
+/// own loading marks (a chat switched to before its rows are in) wait the same beat (transcriptShell.tsx).
+export const PANE_MARK_DELAY_MS = 600;
+const LATE_MS = PANE_MARK_DELAY_MS;
 
 export function PaneLoadingMark({ label }: { label: string }) {
   const [late, setLate] = useState(false);
