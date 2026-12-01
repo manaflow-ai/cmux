@@ -75,7 +75,12 @@ impl SessionList {
     /// taken from the row cache. Returns the reply's bytes.
     pub fn list(&self) -> usize {
         self.hub
-            .session_list_text(&serde_json::json!({}), true, false, usize::MAX)
+            .session_list_text_in(
+                &serde_json::json!({}),
+                true,
+                crate::hub::page_replies::Reach::ALL,
+                usize::MAX,
+            )
             .map_or(0, |text| text.len())
     }
 }
