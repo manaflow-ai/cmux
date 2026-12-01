@@ -1481,7 +1481,7 @@ export function createVm(input: CreateVmInput): Effect.Effect<VmEntry, VmWorkflo
               ? { code: PROVIDER_CREATE_CLEANUP_PENDING_FAILURE_CODE, cleanupProviderVmId: err.cause.providerVmId }
               : { code: PROVIDER_CREATE_UNAVAILABLE_FAILURE_CODE }),
             message: isProviderCreateCleanupError(err.cause)
-              ? `${errorMessage(err.cause.cause)}; cleanup: ${errorMessage(err.cause.cleanupCause)}`
+              ? `${providerFailureMessage(err.cause.cause)}; cleanup: ${errorMessage(err.cause.cleanupCause)}`
               : providerFailureMessage(err.cause),
           }), {
             userId: input.userId,
