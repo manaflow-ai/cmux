@@ -10,6 +10,7 @@
 #       effects=full|reduced (default full: the phones' motion and transparency, below).
 # Output: artifacts/ios-sim-linux/result.tgz with junit.xml, summary.txt and the run's log; exit 0 only when every
 # test that ran passed.
+# bash32-parse: linux-only (a Linux pool phone step (ci-client --os linux))
 set -euo pipefail
 
 products="${CMUX_CI_PRODUCTS_DIR:-}"

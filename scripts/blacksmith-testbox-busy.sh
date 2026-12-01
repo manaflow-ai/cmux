@@ -6,6 +6,7 @@
 # started it is gone. The keepalive passes its own pid. On a match it prints
 # the holder ("pid N (comm) in DIR") on stdout. Linux /proc only; with
 # no /proc it reports not busy.
+# bash32-parse: linux-only (ci-guards runs it on a Linux runner)
 set -euo pipefail
 checkout="$(cd "${1:?checkout}" && pwd -P)"
 exclude="${2:?exclude pid}"

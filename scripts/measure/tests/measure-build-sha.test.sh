@@ -57,7 +57,7 @@ reset() { rm -rf "$root"/*.app "$root"/*.reload-args "$root/driver" "$root/log";
 
 # Bad shas: exit 2, nothing built, no driver run.
 for script in relaunch-restore.sh instant-new-surfaces.sh; do
-  for bad in deadbeef "${a^^}" "${a}0" "g${a:1}"; do
+  for bad in deadbeef "$(printf '%s' "$a" | tr '[:lower:]' '[:upper:]')" "${a}0" "g${a:1}"; do
     reset
     if [[ "$script" == relaunch-restore.sh ]]; then args=(dmg=build "build=$bad"); else args=(--runs=2 "--build=$bad"); fi
     status=0

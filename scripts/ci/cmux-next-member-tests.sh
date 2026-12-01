@@ -12,6 +12,7 @@
 #
 # Fails when a test fails, when nothing compiles, and when the filter runs no test (as the gate does). A recognized
 # Cargo fetch failure is retried twice, as in the gate.
+# bash32-parse: linux-only (the cmux_next_ daemon test steps run on Linux)
 set -euo pipefail
 member="${1:?usage: $0 MEMBER_DIR [TEST FILTER]}"
 only_test="${2:-}"

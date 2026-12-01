@@ -30,6 +30,7 @@
 # `appimageupdatetool cmux-x86_64.AppImage`, moves it to the newest build in place).
 # The channel moves only when the Linux release channel names this commit, so it inherits that channel's
 # ordering (an older run finishing late leaves the AppImage channel alone).
+# bash32-parse: linux-only (Linux release packaging)
 set -euo pipefail
 built=$1 work=$2 channel=${3:-feat-cmux-next}
 case "$channel" in
