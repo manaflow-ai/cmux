@@ -437,12 +437,12 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
         // Settings' Claude sign-out and the break glass `cmux vm logout`.
         method::MUX_AGENT_LOGIN_LOGOUT => {
             let agent = agent_of(params)?;
-            if (!login::machine_sign_out::PROVIDERS.contains(&agent) && agent != Agent::Antigravity)
+            if !login::machine_sign_out::PROVIDERS.contains(&agent)
                 || params.get("sessionId").is_some()
             {
                 return Err(error(LoginError::new(
                     reason::UNSUPPORTED,
-                    "expected this machine's Claude, Codex, Gemini, or Antigravity login",
+                    "expected this machine's Claude, Codex, Gemini, Antigravity, or OpenCode login",
                 )));
             }
             // A missing CLI does not stop a sign-out: its files are where it would keep them.
@@ -450,11 +450,6 @@ pub(super) async fn handle(hub: &Arc<Hub>, m: &str, params: &Value) -> Result<Va
                 Ok((cli, _)) => cli,
                 Err(_) => Cli { program: agent.program().to_owned(), ..Cli::default() },
             };
-            if agent == Agent::Antigravity {
-                login::google_oauth_logout(&machine(hub), &cli, agent).map_err(error)?;
-                hub.login_changed(agent.name(), &cli.store(agent), None).await?;
-                return Ok(json!({"signedIn": false}));
-            }
             let done = login::machine_sign_out::sign_out(&cli, agent).await.map_err(error)?;
             let store = cli.store(agent);
             // Each chat on this login reads its sign-in again: its card says signed out.
