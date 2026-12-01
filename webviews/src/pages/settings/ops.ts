@@ -967,8 +967,20 @@ export type ModelsRun =
       machineName?: string;
     }
   | { action: "finishClaudeLogin"; cloud: boolean; code: string; machine?: string; recoverySession?: string }
-  | { action: "checkGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
-  | { action: "connectGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string; environment?: string; machineName?: string }
+  | {
+      action: "checkGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
+  | {
+      action: "connectGoogleLogin";
+      agent: "antigravity" | "gemini";
+      machine?: string;
+      environment?: string;
+      machineName?: string;
+    }
   | { action: "finishGoogleLogin"; agent: "antigravity" | "gemini"; code: string; machine?: string }
   | { action: "cancelGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
   | { action: "signOutGoogleLogin"; agent: "antigravity" | "gemini"; machine?: string }
