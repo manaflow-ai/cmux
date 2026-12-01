@@ -91,6 +91,10 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// splits into the stack moving (the keyboard) and the stack growing (a composer line):
     /// only the move carries a scrolled-up reader's view (`updateInsets`).
     private var insetStackHeight: CGFloat?
+    /// The stack has taken a measured height once. Its first measure, as a chat opens, is not the
+    /// stack moving: it lands at once, so the rows drawn meanwhile keep their place
+    /// (TranscriptLayoutShiftTests `noRowMovesWhileAKeptChatOpens`).
+    private var stackMeasured = false
     private var positionedInitially = false
     private var shownIdentity: ObjectIdentifier?
     private var keyboardPin: NSLayoutConstraint?
@@ -731,6 +735,14 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// timing never has to match SwiftUI's.
     private func stackHeightFrame(_ height: CGFloat) {
         guard abs(stackHeight - height) > 0.01 else { return }
+        guard stackMeasured else {
+            stackMeasured = true
+            springTarget = nil
+            let measured = surface.stackHeight.flatMap { $0 > 0 ? $0 : nil } ?? height
+            // Set from inside SwiftUI's graph update: no layout here (see the spring below).
+            applyStackHeight(measured)
+            return
+        }
         // A frame of the stack's own spring toward the height it settles at
         // (`surface.stackHeight`, its laid-out height): the transcript takes that
         // height once, on a UIKit spring with the stack's timing
