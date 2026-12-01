@@ -211,7 +211,7 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public func seed(cwd: String?, draft: String? = nil) -> AgentPaneSeed {
         var seed = AgentPaneSeed(cwd: cwd, draft: draft, prompt: task, promptAttachments: attachments.isEmpty ? nil : attachments,
                                  promptBy: .person, harness: harness, model: model, mode: mode)
-        seed.effort = effort
+        seed.effort = effort; seed.hostedMcpServers = mcpServers
         seed.autoCloudStartKey = autoPlaced ? key : nil
         return seed
     }

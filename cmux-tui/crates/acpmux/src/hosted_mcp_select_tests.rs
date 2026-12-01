@@ -47,6 +47,17 @@ fn an_added_server_is_kept_by_its_id_or_by_its_name_without_the_annotation() {
     assert_eq!(names(&reply2), ["linear_create_issue", "notes_find"]);
 }
 
+/// The pick only narrows what the platform listed for this machine's own sign-in: naming a server the account
+/// does not have (another person's id, a guess) adds nothing, and its tools stay out of reach.
+#[test]
+fn a_hosted_mcp_pick_naming_a_server_the_account_lacks_reaches_nothing() {
+    let selection = Selection::parse(Some("mcps_someone_else,stripe")).unwrap();
+    assert!(selection.keeps_any());
+    let mut reply = reply();
+    assert!(selection.filter_reply(&mut reply).is_empty());
+    assert!(names(&reply).is_empty());
+}
+
 #[test]
 fn an_empty_choice_keeps_no_hosted_server() {
     let selection = Selection::parse(Some("")).unwrap();

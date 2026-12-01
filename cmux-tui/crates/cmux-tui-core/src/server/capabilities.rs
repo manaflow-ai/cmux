@@ -128,6 +128,8 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
             .push(agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY);
         capabilities
             .push(agent_session_attach::agent_session_start::CREDENTIAL_REATTACH_CAPABILITY);
+        // The person's hosted MCP pick, applied on their own Cloud VM only (agent_session_start.rs).
+        capabilities.push(agent_session_attach::agent_session_start::HOSTED_MCP_CAPABILITY);
         capabilities.push(agent_session_attach::agent_session_start::BOUND_CREDENTIALS_CAPABILITY);
         capabilities.push(agent_session_attach::CREDENTIAL_WITHDRAWAL_CAPABILITY);
         // A Codex credential's provider reaches app-server (acpmux agent_credentials.rs, cmux#45774).
