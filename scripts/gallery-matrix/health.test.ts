@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { axeReport, axeSummary, brokenReason, brokenStates, judge, shardStates, stateKey, summary } from "./health";
+import { axeReport, axeSummary, brokenReason, brokenStates, judge, stillBroken, shardStates, stateKey, summary } from "./health";
 
 const ready = { id: "a", params: { entry: "ui.select", variant: "open" }, ready: "1" };
 
@@ -124,4 +124,12 @@ test("axe violations are counted by rule and state, and a state without axe is n
   expect(report.rules.map((r) => r.rule)).toEqual(["color-contrast", "label"]);
   expect(axeSummary(report)).toContain("1 of 2 states");
   expect(axeSummary(axeReport([]))).toBe("");
+});
+
+test("a state broken again reports its latest reason, with the first try's when it differs", () => {
+  const first = new Map([["a#x", "never reported ready"], ["b#y", "did not render"], ["c#z", "never reported ready"]]);
+  const again = new Map([["a#x", "play threw: moved 2 phases"], ["b#y", "did not render"]]);
+  expect(stillBroken(first, again)).toEqual(
+    new Map([["a#x", "play threw: moved 2 phases (first try: never reported ready)"], ["b#y", "did not render"]]),
+  );
 });

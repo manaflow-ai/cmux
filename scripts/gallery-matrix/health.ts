@@ -155,6 +155,18 @@ export function brokenStates(results: HealthResult[]): Map<string, string> {
   return broken;
 }
 
+// A state broken again keeps the reason of its latest try: a first try that timed out under full
+// concurrency must not hide the real failure a quieter retry reached (#gallery-health-reds).
+export function stillBroken(broken: Map<string, string>, again: Map<string, string>): Map<string, string> {
+  const kept = new Map<string, string>();
+  for (const [state, first] of broken) {
+    const latest = again.get(state);
+    if (latest === undefined) continue;
+    kept.set(state, latest === first ? latest : `${latest} (first try: ${first})`);
+  }
+  return kept;
+}
+
 export function summary(verdict: Verdict, cases: number): string {
   const lines = [`Gallery health: ${cases} cases; ${verdict.fresh.length} newly broken state(s), ${verdict.known.length} on the allowlist.`];
   if (verdict.fresh.length) {
@@ -299,8 +311,7 @@ async function main(): Promise<void> {
     const manifest = join(outputDir, `retry-${attempt}.json`);
     await writeFile(manifest, JSON.stringify(again));
     results = (await run(manifest, attempt, again.length)) as HealthResult[];
-    const still = brokenStates(results);
-    broken = new Map([...broken].filter(([state]) => still.has(state)));
+    broken = stillBroken(broken, brokenStates(results));
     timings.push(readyTimes(results));
     slow = slowStates();
     shiftRuns.push(shiftScores(results));
