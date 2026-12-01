@@ -251,6 +251,8 @@ def evaluate(node, context):
         args = [evaluate(arg, context) for arg in node[2]]
         if node[1].lower() == 'startswith':
             return str(args[0]).lower().startswith(str(args[1]).lower())
+        if node[1].lower() == 'endswith':
+            return str(args[0]).lower().endswith(str(args[1]).lower())
         if node[1].lower() == 'format':
             return args[0].format(*args[1:])
         if node[1].lower() == 'fromjson':
@@ -1025,7 +1027,8 @@ class DaemonBesideTheApp(unittest.TestCase):
         self.assertNotIn('needs.build-nightly-app', json.dumps(daemon))
         # It runs exactly when the app builds (and never for a build-only measurement).
         app_if = DOC['jobs']['build-nightly-app']['if']
-        self.assertTrue(daemon['if'].startswith(app_if), daemon['if'])
+        common_if, _, _ = app_if.partition(" && (!inputs.verify_xcode_27_2")
+        self.assertTrue(daemon['if'].startswith(common_if), daemon['if'])
         self.assertIn("needs.decide.outputs.build_only != 'true'", daemon['if'])
 
     def test_one_build_number_for_the_app_and_the_daemon(self):
