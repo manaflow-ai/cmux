@@ -35,13 +35,17 @@ pub(super) struct HttpWaker {
     secret: Vec<u8>,
     issuer: String,
     client: reqwest::Client,
+    tasks: cmux_scope::Scope,
 }
 
 impl HttpWaker {
     pub(super) fn new(url: String, secret: Vec<u8>, issuer: String) -> anyhow::Result<Self> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::Client::builder().timeout(WAKE_REQUEST_TIMEOUT).build()?;
-        Ok(Self { url, secret, issuer, client })
+        // The operator named this host (`CMUX_RELAY_WAKE_URL`), so the egress gate lets it pass.
+        cmux_egress::allow_named(&url);
+        let client = cmux_egress::client_builder("cmux_relay::wake")
+            .timeout(WAKE_REQUEST_TIMEOUT)
+            .build()?;
+        Ok(Self { url, secret, issuer, client, tasks: cmux_scope::Scope::new("cmux_relay::wake") })
     }
 }
 
@@ -76,7 +80,7 @@ impl Waker for HttpWaker {
             .header("content-type", "application/json")
             .header(SIGNATURE_HEADER, signature)
             .body(body);
-        tokio::spawn(async move {
+        self.tasks.spawn_named("wake-request", async move {
             match request.send().await {
                 Ok(response) if response.status().is_success() => {}
                 Ok(response) => {
