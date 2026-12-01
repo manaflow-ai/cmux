@@ -19,6 +19,7 @@
 
 use cmux_codex_acp::Out;
 use cmux_json::JsonGet as _;
+use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 /// The app-server method that stops a background terminal, and the method
@@ -195,7 +196,13 @@ impl Background {
             } else {
                 "failed"
             };
-            return vec![update(&exec, state, json!({"exitCode": item.get("exitCode")}))];
+            // Codex starts no turn when a background terminal ends, so the hub brings this end
+            // to the chat (`hub/harness_end_wake.rs`), with the last of what it printed.
+            let mut extra = json!({"exitCode": item.get("exitCode"), END_WAKES: true});
+            if let Some(tail) = item.get_nonempty_str("aggregatedOutput").map(output_tail) {
+                extra.set(OUTPUT_TAIL, json!(tail));
+            }
+            return vec![update(&exec, state, extra)];
         }
         let open = self.open.iter().position(|e| e.thread == thread && e.item == id);
         let exec = match open {
@@ -223,6 +230,26 @@ impl Background {
         let message = format!("codex app-server stopped: {why}");
         asked.into_iter().map(|a| error(a.client, &message)).collect()
     }
+}
+
+/// The field of an end's update that asks the hub to bring the end to its chat: Codex starts no
+/// turn of its own when a background terminal ends, so an agent that ended its turn waiting on
+/// one (a CI wait, a build) heard nothing until someone prompted it (cmux#66011).
+pub const END_WAKES: &str = "endWakes";
+
+/// The field of an end's update with the last [`OUTPUT_TAIL_BYTES`] of the terminal's output.
+pub const OUTPUT_TAIL: &str = "outputTail";
+
+/// How much of a terminal's output its end carries.
+const OUTPUT_TAIL_BYTES: usize = 4 << 10;
+
+/// The last [`OUTPUT_TAIL_BYTES`] of `output`, cut at a character boundary.
+fn output_tail(output: &str) -> String {
+    let mut from = output.len().saturating_sub(OUTPUT_TAIL_BYTES);
+    while !output.is_char_boundary(from) {
+        from += 1;
+    }
+    output[from..].to_owned()
 }
 
 /// An exec item that names its process.
