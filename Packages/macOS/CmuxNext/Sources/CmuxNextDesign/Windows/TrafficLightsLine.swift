@@ -26,7 +26,10 @@ public struct TrafficLightsLine {
     /// (``TopRowLineLook/concentric``) at `scale`: where the red light's ink starts. The sidebar's rows sit so Home's
     /// house centers under the light (Lucas 2026-11-24), and every row's first glyph and text-only title start where
     /// the house does. Pure in the density, so a row layout reads it without a window.
-    public static func defaultLeadingX(scale: CGFloat = 2) -> CGFloat {
+    public static func defaultLeadingX(scale: CGFloat = 2) -> CGFloat { uncachedDefaultLeadingX(scale: scale) }
+
+    /// ``defaultLeadingX(scale:)`` derived again from the pane chrome (two design core calls).
+    static func uncachedDefaultLeadingX(scale: CGFloat) -> CGFloat {
         let line = TopRowLine.concentric(WindowTitlebar.topRowMetrics(scale: scale), rim: PaneTabRowRim.height, scale: scale)
         return placement(centerY: line.centerY, buttonHeight: buttonSide, nativeHeight: nativeTitlebarHeight, scale: scale).leadingX
     }
