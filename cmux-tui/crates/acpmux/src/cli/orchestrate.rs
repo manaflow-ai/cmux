@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 pub(crate) const SKILL: &str = include_str!("../../skills/agents/SKILL.md");
 mod presets;
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod wait_tests;
 pub(crate) use presets::{defaults, preset};
 
@@ -275,7 +275,7 @@ async fn wait_inner(
         }
     }
     if code != 0 {
-        crate::cli::errors::exit_code(code);
+        std::process::exit(code);
     }
     Ok(())
 }
@@ -754,7 +754,7 @@ fn unreadable_fallback(
     home.filter(|h| denied && std::fs::read_dir(h).is_ok())
 }
 
-#[cfg(all(test, acpmux_tests_cli, unix))]
+#[cfg(all(test, unix))]
 mod ensure_cwd_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

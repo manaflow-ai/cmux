@@ -142,25 +142,18 @@ pub(crate) fn list_spellings(raw_args: &mut Vec<String>) -> bool {
     let (head, next) = (word(at), word(at + 1));
     let listed = matches!(next, Some("ls" | "list"));
     match head {
-        Some("chat") if next == Some("ls") => put(raw_args, at, "chats"),
+        Some("chat") if next == Some("ls") => raw_args[at] = "chats".to_owned(),
         Some("agents" | "sessions") if listed => {
-            put(raw_args, at, "agent");
-            put(raw_args, at + 1, "ls");
+            raw_args[at] = "agent".to_owned();
+            raw_args[at + 1] = "ls".to_owned();
         }
         Some("sessions") if next.is_none_or(|w| w.starts_with('-')) => {
-            put(raw_args, at, "agent");
+            raw_args[at] = "agent".to_owned();
             raw_args.insert(at + 1, "ls".to_owned());
         }
         _ => return false,
     }
     true
-}
-
-/// Writes `word` over `args[at]`, a word [`list_spellings`] just read there.
-fn put(args: &mut [String], at: usize, word: &str) {
-    if let Some(slot) = args.get_mut(at) {
-        word.clone_into(slot);
-    }
 }
 
 /// The refusal for `chat VERB` when VERB is a CLI verb on its own ([`VERB_NOT_PROMPT`]).

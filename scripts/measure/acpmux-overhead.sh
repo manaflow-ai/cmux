@@ -357,9 +357,7 @@ for h, s in d.items():
         continue
     if s["errors"]:
         bad.append(f"{h}: {len(s['errors'])} failed runs, first: {s['errors'][0]}")
-    # request_kb_each, not request_kb: the run's total scales with its request count (tool_calls),
-    # so the gate reads what acpmux adds to each model request (cmux#65869).
-    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb_each"):
+    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb"):
         delta = s["delta_p50"][m]
         raw = sorted(r[m] for r in s["runs"]["raw"] if r.get(m) is not None)
         # Noise: the standard error of the raw median (1.25 IQR / sqrt n), so a cold start

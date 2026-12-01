@@ -104,6 +104,6 @@ pub fn text_model() -> Option<String> {
     document().as_ref().and_then(text_model_from_doc)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "model_settings_tests.rs"]
 mod tests;

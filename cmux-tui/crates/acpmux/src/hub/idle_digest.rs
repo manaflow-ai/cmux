@@ -322,6 +322,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "idle_digest_tests.rs"]
 mod tests;

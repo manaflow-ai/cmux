@@ -210,6 +210,6 @@ pub struct HereSyncPeer {
     pub unacknowledged_edits: u64,
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "here_tolerant_tests.rs"]
 mod tolerant_tests;

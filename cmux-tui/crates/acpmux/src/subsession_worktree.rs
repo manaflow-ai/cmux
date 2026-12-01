@@ -1356,11 +1356,11 @@ fn listed_worktree(folder: &Path, root: &Path) -> Option<Option<String>> {
     found.then_some(None)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "subsession_worktree_tests.rs"]
 mod base_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -2,9 +2,7 @@
 // blur and a move with a button held do not; the stop removes every listener.
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { importWithDom } from "../../test/support/importWithDom";
-import type { PressEnd } from "./pressRelease";
-const { watchPress } = await importWithDom(() => import("./pressRelease"));
+import { watchPress, type PressEnd } from "./pressRelease";
 
 function setup() {
   const dom = new JSDOM("<!doctype html><body><button>row</button></body>");

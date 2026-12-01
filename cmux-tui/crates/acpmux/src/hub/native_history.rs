@@ -507,6 +507,6 @@ fn fit_reply(mut reply: Value) -> Value {
     reply
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "native_history_tests.rs"]
 mod tests;

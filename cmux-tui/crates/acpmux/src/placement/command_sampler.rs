@@ -750,6 +750,6 @@ impl Shadow {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "command_sampler_tests.rs"]
 mod tests;

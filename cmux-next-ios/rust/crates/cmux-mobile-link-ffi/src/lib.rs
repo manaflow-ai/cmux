@@ -1445,14 +1445,11 @@ async fn finish_link(
             lease.release_after(HOLD_GRACE);
         }
     });
-    // Measure once right away so the app shows an RTT immediately. Not if
-    // the app parked the link first: this task can run late (a loaded
-    // runtime), and its ping, sent after the park's open, ended the Mac's
-    // park while the phone was silent (park_resume false red, 2026-11-30).
+    // Measure once right away so the app shows an RTT immediately.
     let first_ping = connected.link.clone();
     let ping_timeline = timeline.clone();
     tokio::spawn(async move {
-        if matches!(first_ping.ping_unless_parked().await, Ok(Some(_))) {
+        if first_ping.ping().await.is_ok() {
             ping_timeline.mark("first_pong");
         }
     });

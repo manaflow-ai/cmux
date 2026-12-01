@@ -318,6 +318,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "peer_cache_tests.rs"]
 mod tests;

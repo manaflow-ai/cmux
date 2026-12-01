@@ -677,6 +677,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "worktree_care_care_tests.rs"]
 mod care_tests;

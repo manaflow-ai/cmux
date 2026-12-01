@@ -338,39 +338,27 @@ pub enum Gate {
         /// A removal of me is a leave.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         leave: bool,
-        /// A group just made that the list does not show yet: the op goes without opening it.
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        unlisted: bool,
     },
     Stop {
         outcome: Outcome,
     },
 }
 
-/// What a change carries besides its conversation.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct GateInput<'a> {
-    /// A send's typed text.
-    pub text: Option<&'a str>,
-    /// The person a removal names.
-    pub person: Option<&'a str>,
-    /// The people an add names; an empty list is `noPeople`.
-    pub people: Option<&'a [String]>,
-    /// `setChiefReplies(waiting:)`: a group just made may not be listed yet.
-    pub waiting: bool,
-}
-
-/// `run(on:naming:removing:requiresGroup:)` and the checks each change makes before it, in Swift's
-/// order: the change's own check, then the conversation is listed, then it is a group where the change
-/// needs one. A leave (and a removal of me, which is a leave) needs a group, as `leave(_:)` did.
-pub fn gate(book: &Book, change: Change, conversation: &str, input: GateInput<'_>) -> Gate {
+/// `run(on:naming:removing:requiresGroup:)` and the checks each change makes before it.
+pub fn gate(
+    book: &Book,
+    change: Change,
+    conversation: &str,
+    text: Option<&str>,
+    person: Option<&str>,
+) -> Gate {
     let stop = |outcome| Gate::Stop { outcome };
     let me = book.me.as_deref();
     let mut leave = false;
     let mut trimmed = None;
     let requires_group = match change {
         Change::Send => {
-            let typed = trim_space(input.text.unwrap_or(""));
+            let typed = trim_space(text.unwrap_or(""));
             if typed.is_empty() {
                 return stop(Outcome::EmptyText);
             }
@@ -381,19 +369,16 @@ pub fn gate(book: &Book, change: Change, conversation: &str, input: GateInput<'_
             if me.is_none() {
                 return stop(Outcome::Offline);
             }
-            true
+            false
         }
-        Change::Remove if input.person.is_some() && input.person == me => {
+        Change::Remove if person.is_some() && person == me => {
+            if me.is_none() {
+                return stop(Outcome::Offline);
+            }
             leave = true;
-            true
-        }
-        Change::Add if input.people.is_some_and(<[String]>::is_empty) => {
-            return stop(Outcome::NoPeople);
+            false
         }
         Change::Add | Change::Remove => !book.shares_my_chief(conversation),
-        Change::SetChiefReplies if input.waiting && book.row(conversation).is_none() => {
-            return Gate::Run { text: None, leave: false, unlisted: true };
-        }
         Change::Rename | Change::SetChiefReplies => true,
     };
     let Some(row) = book.row(conversation) else {
@@ -402,7 +387,7 @@ pub fn gate(book: &Book, change: Change, conversation: &str, input: GateInput<'_
     if requires_group && row.kind != RowKind::Group {
         return stop(Outcome::NotAGroup);
     }
-    Gate::Run { text: trimmed, leave, unlisted: false }
+    Gate::Run { text: trimmed, leave }
 }
 
 /// What the op came to, mapped for the change: a send offline is queued, a leave done is left.
@@ -503,9 +488,6 @@ pub struct GateRequest {
     pub conversation: String,
     pub text: Option<String>,
     pub person: Option<String>,
-    pub people: Option<Vec<String>>,
-    #[serde(default)]
-    pub waiting: bool,
     #[serde(default)]
     pub can_mute: bool,
     #[serde(flatten)]

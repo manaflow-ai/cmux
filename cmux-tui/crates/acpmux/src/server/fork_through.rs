@@ -355,6 +355,6 @@ fn cancel_token(params: &Value) -> serde_json::Map<String, Value> {
     mux
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "fork_through_tests.rs"]
 mod tests;

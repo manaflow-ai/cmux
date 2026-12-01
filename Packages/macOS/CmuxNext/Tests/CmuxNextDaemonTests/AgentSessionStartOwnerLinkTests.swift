@@ -233,23 +233,6 @@ import Testing
         #expect(!daemon.frames.contains { $0["cmd"] as? String == "agent-session-prewarm" })
     }
 
-    @Test(arguments: ["ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"])
-    func aBoundClaudeTokenGoesToPrewarmWithItsConnectionBinding(variable: String) async throws {
-        let daemon = try PresenceDaemon(capabilities: [
-            "agent-session-attach-v1", "agent-session-start-v1", AgentSessionAttachClient.prewarmCapability,
-            DaemonCapability.agentSessionStartVMKind.rawValue, AgentSessionAttachClient.startCredentialsCapability,
-            AgentSessionAttachClient.boundCredentialsCapability, "agent-session-credential-reattach-v1",
-        ])
-        defer { daemon.stop() }
-        let binding = "claude-token:" + String(repeating: "a", count: 64)
-        let client = AgentSessionAttachClient(surface: 7) { DaemonEndpoint(socketPath: daemon.path) }
-        _ = try await client.prewarm(cwd: "/w", harness: "claude", ownerLink: link(3, 3),
-                                     credentials: [variable: "sk-ant-oat-fixture"], credentialConnection: binding)
-        await client.close()
-        let frame = try #require(daemon.frames.first { $0["cmd"] as? String == "agent-session-prewarm" })
-        #expect((frame["credentials"] as? [String: Any])?["connection"] as? String == binding)
-    }
-
     /// A new Cloud machine's first start (or a down machine that reconnects on use): its link was
     /// not up yet, or came up again, while the start connected. The answer is taken again around
     /// the connection that is now live, instead of refusing the start the next try would allow.

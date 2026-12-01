@@ -25,8 +25,6 @@ pub(super) fn machine(
         created_unix_ms: created,
         on_disk,
         state_since_ms: since,
-        dirty_base: false,
-        own_mem: false,
         lost: None,
     }
 }
@@ -324,8 +322,6 @@ async fn fake_machine_with(
         created_unix_ms: now_ms(),
         on_disk: false,
         state_since_ms: now_ms(),
-        dirty_base: false,
-        own_mem: false,
         lost: None,
     };
     host.lock_state().machines.insert(id.clone(), meta);
@@ -607,97 +603,6 @@ async fn an_oom_killed_command_says_so_over_raw_output() {
 #[test]
 fn ids_are_path_safe() {
     assert!(valid_name(&new_id("vm")));
-}
-
-#[test]
-fn meta_from_before_diff_pause_writes_its_next_pause_in_full() {
-    let old = json!({
-        "id": "vm-1", "name": "vm-1", "image": "default", "vcpus": 2, "mem_mib": 4096,
-        "slot": 3, "pid": 99, "state": "running", "created_unix_ms": 5, "from_snapshot": "s-1",
-    });
-    let m: MachineMeta = serde_json::from_value(old).unwrap();
-    assert!(!m.dirty_base, "no dirty log to diff against: full");
-    assert!(!m.own_mem, "still maps its snapshot: the collector holds s-1");
-    let snap = json!({
-        "id": "s-1", "source_machine": "vm-0", "image": "default", "vcpus": 2, "mem_mib": 4096,
-        "created_unix_ms": 7,
-    });
-    let s: SnapshotMeta = serde_json::from_value(snap).unwrap();
-    assert_eq!(s.last_used_unix_ms, 0);
-}
-
-/// P2: a model wait pauses a running machine in memory and its reply resumes it; the fake's
-/// Firecracker sees Paused then Resumed.
-#[tokio::test]
-async fn a_model_wait_pauses_in_memory_and_the_reply_resumes() {
-    let m = fake_machine("p2", RunState::Running, &[], 0).await;
-    assert!(m.host.model_wait_begin(0).await);
-    assert_eq!(m.host.machine(&m.id).unwrap().state, RunState::Paused);
-    assert!(m.host.model_wait_end(0).await);
-    assert_eq!(m.host.machine(&m.id).unwrap().state, RunState::Running);
-    let calls = m.fc_calls.lock().unwrap().join("\n");
-    let p = calls.find("Paused").expect("paused");
-    let r = calls.find("Resumed").expect("resumed");
-    assert!(p < r, "{calls}");
-    // A slot with no machine is a no-op.
-    assert!(!m.host.model_wait_begin(9).await);
-    assert!(!m.host.model_wait_end(9).await);
-    std::fs::remove_dir_all(&m.root).unwrap();
-}
-
-/// The reply resumes only a machine the wait paused: one paused by hand stays paused.
-#[tokio::test]
-async fn a_reply_leaves_a_hand_paused_machine_paused() {
-    let m = fake_machine("byhand", RunState::Paused, &[], 0).await;
-    assert!(!m.host.model_wait_begin(0).await);
-    assert!(!m.host.model_wait_end(0).await);
-    assert_eq!(m.host.machine(&m.id).unwrap().state, RunState::Paused);
-    std::fs::remove_dir_all(&m.root).unwrap();
-}
-
-/// An exec blocked on a model reply does not hold the machine awake for idle pause; an exec
-/// with no model wait does.
-#[tokio::test]
-async fn an_exec_blocked_on_the_model_is_not_busy() {
-    let m = fake_machine("blocked", RunState::Running, &[(IDLE_PAUSE_LABEL, "1")], 0).await;
-    let t0 = Instant::now();
-    m.host.pause_idle(t0).await;
-    let call = m.host.begin_guest_call(&m.id, "exec on").await.unwrap();
-    assert!(m.host.pause_idle(t0 + Duration::from_secs(60)).await.is_empty());
-    m.host.lock_state().model_waiting.insert(m.id.clone(), 1);
-    assert_eq!(
-        m.host.pause_idle(Instant::now() + Duration::from_secs(60)).await,
-        vec![m.id.clone()]
-    );
-    drop(call);
-    std::fs::remove_dir_all(&m.root).unwrap();
-}
-
-/// A machine paused in memory past `disk_pause_seconds` is due for writing out; one paused
-/// less long, or with the window off, is not. (The write itself is covered by the pause-to-disk
-/// tests; here the fake has no snapshot to write, so only the choice is checked.)
-#[tokio::test]
-async fn only_a_long_pause_is_written_out() {
-    let m = fake_machine("long", RunState::Paused, &[], 0).await;
-    let since = m.host.machine(&m.id).unwrap().state_since_ms;
-    let host = &m.host;
-    assert_eq!(host.config().disk_pause_seconds, 120);
-    // 119 s in: not due, nothing tried.
-    let before = m.fc_calls.lock().unwrap().len();
-    assert!(host.write_out_long_paused(since + 119_000).await.is_empty());
-    assert_eq!(m.fc_calls.lock().unwrap().len(), before);
-    // 120 s in: due, so the write is tried (the fake's snapshot call is recorded).
-    host.write_out_long_paused(since + 120_000).await;
-    assert!(m.fc_calls.lock().unwrap().len() > before, "write-out was not tried");
-    std::fs::remove_dir_all(&m.root).unwrap();
-}
-
-#[test]
-fn the_p2_defaults() {
-    let c = Config::default();
-    assert_eq!(c.idle_pause_seconds, 2);
-    assert_eq!(c.disk_pause_seconds, 120);
-    assert!(c.pause_on_model_wait);
 }
 
 /// S3 of the security review: a jailed machine's meta (pid, slot, egress the daemon trusts)

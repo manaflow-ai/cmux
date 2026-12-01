@@ -947,6 +947,6 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
         .context("build hub client")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "cloud_join_tests.rs"]
 mod tests;

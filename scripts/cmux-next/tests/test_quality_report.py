@@ -380,7 +380,7 @@ class Inputs(unittest.TestCase):
         path = os.path.join(HERE, "..", "..", "..", ".github", "workflows", "cmux-next-quality-report.yml")
         with open(path) as f:
             workflow = f.read()
-        self.assertIn('quality-report.py merge-god-small --out "$out/god-small.json" ${god_inputs[@]+"${god_inputs[@]}"}', workflow)
+        self.assertIn('quality-report.py merge-god-small --out "$out/god-small.json" "${god_inputs[@]}"', workflow)
         self.assertNotIn('json.dump({"rows": rows}', workflow)
 
     def test_anim_coverage_shapes(self):

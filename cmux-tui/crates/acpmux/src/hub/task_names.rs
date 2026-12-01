@@ -234,6 +234,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "task_names_tests.rs"]
 mod tests;

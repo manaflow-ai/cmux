@@ -21,12 +21,10 @@ case "$target" in
     if has_feature tailnet; then features="tailnet"; fi
     ;;
 esac
-# The hub carrier (src/hub_carrier.rs) ships on macOS, Linux and Windows, whose
-# package jobs build libghostty-vt with zig for cmux-tui anyway. On Windows it
-# serves Screen Sharing's Open Terminal and Run Command on that PC (Leo,
-# 2026-11-29: "mac or linux or windows"), through the same consent gate.
+# The hub carrier (src/hub_carrier.rs) ships on macOS and Linux, whose package
+# jobs build libghostty-vt with zig for cmux-tui anyway.
 case "$target" in
-  *-apple-darwin|*-linux-gnu|*-linux-musl|x86_64-pc-windows-gnu)
+  *-apple-darwin|*-linux-gnu|*-linux-musl)
     if has_feature hub-carrier; then features="${features:+$features,}hub-carrier"; fi
     ;;
 esac

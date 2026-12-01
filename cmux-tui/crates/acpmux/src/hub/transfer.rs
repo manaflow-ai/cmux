@@ -1116,13 +1116,13 @@ pub(super) enum Live {
     Moved(Option<crate::agent_credentials::AgentCredential>),
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_reference_export_tests.rs"]
 mod fork_reference_export_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "import_publish_tests.rs"]
 mod import_publish_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_tests.rs"]
 mod tests;

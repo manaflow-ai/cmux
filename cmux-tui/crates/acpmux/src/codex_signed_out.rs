@@ -86,6 +86,6 @@ pub(crate) fn refusal(host: &str, harness: &str) -> String {
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "codex_signed_out_tests.rs"]
 mod tests;

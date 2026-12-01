@@ -157,6 +157,6 @@ trait Pipe: Sized {
 
 impl<T> Pipe for T {}
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "machine_info_tests.rs"]
 mod tests;

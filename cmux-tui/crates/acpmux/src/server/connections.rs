@@ -1169,11 +1169,7 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await.map_err(|e| RpcError::internal(e.to_string()))
 }
 
-/// Antigravity before Gemini CLI: both keep their Google sign-in under `~/.gemini`, and Antigravity
-/// replaced Gemini CLI (Leo, 2026-11-30), so a Mac signed in to Antigravity lists Antigravity only
-/// ([`include_native_sign_ins`] drops the Gemini CLI row then).
-const NATIVE_SIGN_INS: [(Agent, &str, &str); 4] = [
-    (Agent::Antigravity, "antigravity-login", "Antigravity"),
+const NATIVE_SIGN_INS: [(Agent, &str, &str); 3] = [
     (Agent::Gemini, "gemini-login", "Gemini CLI"),
     (Agent::Grok, "grok-native-login", "Grok Build"),
     (Agent::Cursor, "cursor-native-login", "Cursor"),
@@ -1207,15 +1203,6 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
     })
 }
 
-/// The native rows without Gemini CLI's when Antigravity's is there: one Google sign-in, named
-/// for the CLI that runs it now.
-fn superseded_gemini(mut rows: Vec<Connection>) -> Vec<Connection> {
-    if rows.iter().any(|row| row.id == "antigravity-login") {
-        rows.retain(|row| row.id != "gemini-login");
-    }
-    rows
-}
-
 async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let Some(connections) = state.get_mut("connections").and_then(Value::as_array_mut) else {
         return state;
@@ -1223,15 +1210,13 @@ async fn include_native_sign_ins(hub: &Hub, mut state: Value) -> Value {
     let config = hub.config.read().await.clone();
     if let Ok((rows, claude_available)) = blocking(move || {
         let claude_available = cfg!(target_os = "macos") && installed_claude_cli(&config).is_some();
-        let rows = superseded_gemini(
-            NATIVE_SIGN_INS
-                .into_iter()
-                .filter_map(|(agent, id, label)| {
-                    let cli = super::agent_login::cli_for(&config, agent, None)?;
-                    native_sign_in(agent, id, label, &cli)
-                })
-                .collect::<Vec<_>>(),
-        );
+        let rows = NATIVE_SIGN_INS
+            .into_iter()
+            .filter_map(|(agent, id, label)| {
+                let cli = super::agent_login::cli_for(&config, agent, None)?;
+                native_sign_in(agent, id, label, &cli)
+            })
+            .collect::<Vec<_>>();
         (rows, claude_available)
     })
     .await
@@ -1864,6 +1849,6 @@ pub(super) async fn handle(
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "connections_tests.rs"]
 mod tests;

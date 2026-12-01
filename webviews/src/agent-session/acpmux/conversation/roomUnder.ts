@@ -166,20 +166,6 @@ export function tailHoldFor(
   return { hold, next: { prompt: input.prompt, tail, hold } };
 }
 
-/// Blank room a hold keeps under the last row this pass: what the running turn's rows gave back
-/// (`tailHold`), and the room a tray line or notice left on its own (their negative holds). Each absorbs
-/// a shrink that growth refills at once (issue 66758), and goes once the view is still for
-/// HELD_ROOM_QUIET_MS (VirtualTranscript `giveHeldRoomBack`): kept for the turn, it piled up while the
-/// turn waited on the model and messages came and went (Leo, 2026-11-30: "there's a super awkward jumpy
-/// increase in bottom space in these situtaions it just keeps making extraneous space").
-export function heldBlank(under: Pick<RoomUnder, "tailHold" | "trayHold" | "noticeHold">): number {
-  return Math.max(0, under.tailHold) + Math.max(0, -under.trayHold) + Math.max(0, -under.noticeHold);
-}
-
-/// How long rows and stack stay still before held blank room goes (`heldBlank`): past a tool row's
-/// swap for its result and a Thinking block's fold into the next call, short of a turn waiting.
-export const HELD_ROOM_QUIET_MS = 600;
-
 /// The one release rule: rows grew in a pass after the chat opened at its latest row, in the chat
 /// drawn last. Holds the stack keeps let go in that pass.
 export function rowsMoved(input: Pick<RoomUnderInput, "openedAtLatest" | "sessionSwitched" | "rowsGrew">): boolean {

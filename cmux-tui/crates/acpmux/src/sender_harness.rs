@@ -712,6 +712,6 @@ fn parse_signer(codesign: &str) -> Option<String> {
         .map(|a| a.trim().chars().take(MAX_FIELD_CHARS).collect())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sender_harness_tests.rs"]
 mod tests;

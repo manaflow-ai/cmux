@@ -156,8 +156,6 @@ fn rig(name: &str, raw: bool, older: bool) -> Rig {
         created_unix_ms: now_ms(),
         on_disk: false,
         state_since_ms: now_ms(),
-        dirty_base: false,
-        own_mem: false,
         lost: None,
     };
     host.lock_state().machines.insert(id.clone(), meta);

@@ -184,20 +184,12 @@ pub fn endpoint_for(
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PeerRelayBook {
     offers: std::collections::BTreeMap<String, PeerRelayOffer>,
-    /// When this device first heard each held offer (Unix ms, its own clock): a dial uses an
-    /// offer only once both ends have likely heard it ([`SETTLE_MS`]).
-    heard_ms: std::collections::BTreeMap<String, u64>,
-    /// Each Mac's owner, from the same presence: a dial uses only offers of the dialed Mac's
-    /// owner, a rule both ends check against the same hub's word.
-    owners: std::collections::BTreeMap<String, String>,
 }
 
 impl PeerRelayBook {
     /// A `hello`: its Macs are the whole list, so offers from devices it leaves out go.
     pub fn hello(&mut self, macs: &[crate::signaling::MacPresence]) {
         self.offers.clear();
-        self.heard_ms.clear();
-        self.owners.clear();
         for mac in macs {
             self.presence(mac);
         }
@@ -205,55 +197,14 @@ impl PeerRelayBook {
 
     /// A `presence` (or one Mac of a `hello`).
     pub fn presence(&mut self, mac: &crate::signaling::MacPresence) {
-        self.presence_at(mac, now_ms());
-    }
-
-    /// [`Self::presence`] heard at `now_ms`.
-    pub fn presence_at(&mut self, mac: &crate::signaling::MacPresence, now_ms: u64) {
-        if let Some(owner) = mac.owner_user_id.as_ref().filter(|owner| !owner.is_empty()) {
-            self.owners.insert(mac.device_id.clone(), owner.clone());
-        }
         match &mac.peer_relay {
             Some(offer) if mac.online && offer.device_id == mac.device_id && !offer.url.is_empty() => {
-                let same = self.offers.get(&mac.device_id).is_some_and(|held| held.url == offer.url);
-                if !same {
-                    self.heard_ms.insert(mac.device_id.clone(), now_ms);
-                }
                 self.offers.insert(mac.device_id.clone(), offer.clone());
             }
             _ => {
                 self.offers.remove(&mac.device_id);
-                self.heard_ms.remove(&mac.device_id);
             }
         }
-    }
-
-    /// The owner presence named for `device`, if any.
-    pub fn owner_of(&self, device: &str) -> Option<&str> {
-        self.owners.get(device).map(String::as_str)
-    }
-
-    /// The offer held for `device`, if any.
-    pub fn offer(&self, device: &str) -> Option<&PeerRelayOffer> {
-        self.offers.get(device)
-    }
-
-    /// The offers a dial between `phone` and `mac` may use at `now_ms`: the dialed Mac's owner's
-    /// ([`PeerRelayOffer::usable`]), heard at least [`SETTLE_MS`] ago.
-    fn settled<'a>(
-        &'a self,
-        phone: &'a str,
-        mac: &'a str,
-        now_ms: u64,
-    ) -> impl Iterator<Item = &'a PeerRelayOffer> {
-        let owner = self.owner_of(mac);
-        self.offers.values().filter(move |offer| {
-            owner.is_some_and(|owner| offer.usable(owner, phone, mac, now_ms))
-                && self
-                    .heard_ms
-                    .get(&offer.device_id)
-                    .is_some_and(|heard| now_ms.saturating_sub(*heard) >= settle_ms())
-        })
     }
 
     /// Every offer held, by device id.
@@ -281,147 +232,6 @@ impl PeerRelayBook {
             .filter_map(|offer| measured(offer).map(|(a_ms, b_ms)| PeerCandidate { offer, a_ms, b_ms }))
             .collect();
         choose_on(user_id, a, b, pop_a_ms, pop_b_ms, &candidates, now_ms)
-    }
-}
-
-/// A dial waits at most this long for its legs ([`pick_for_dial`]); a leg not timed by then is
-/// not a candidate (or, for the PoP, keeps the PoP).
-pub const PROBE_CAP: std::time::Duration = std::time::Duration::from_millis(250);
-/// A dial uses an offer only once it has been held this long: the Mac heard the same presence
-/// by then, so both ends agree on it ([`adopt`]).
-pub const SETTLE_MS: u64 = 5_000;
-
-/// This device's clock, Unix ms.
-pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
-}
-
-/// One leg's round trip: how long a TCP connect to `url`'s host takes through `egress`
-/// (the system proxy when it says so), at most `cap`. `None`: not reached in time.
-pub async fn connect_ms(url: &str, egress: &crate::egress::Egress, cap: std::time::Duration) -> Option<u32> {
-    let parsed = url::Url::parse(url).ok()?;
-    let secure = matches!(parsed.scheme(), "https" | "wss");
-    let host = parsed.host_str()?.trim_start_matches('[').trim_end_matches(']').to_owned();
-    let port = parsed.port_or_known_default().or(Some(if secure { 443 } else { 80 }))?;
-    // The egress gate (docs/privacy.md) before the connect: this probe is one of its sites.
-    cmux_egress::check(&host, "cmux_mobile_link::peer_relay::connect_ms").ok()?;
-    let started = std::time::Instant::now();
-    let connect = async {
-        let connected = crate::egress::connect_tcp(&host, port, secure, egress).await;
-        #[cfg(feature = "testing")]
-        if let Some(extra) = shaped(&host, port) {
-            tokio::time::sleep(extra).await;
-        }
-        connected
-    };
-    let connected = tokio::time::timeout(cap, connect).await;
-    matches!(connected, Ok(Ok(_))).then(|| u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX))
-}
-
-static SETTLE_OVERRIDE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-
-fn settle_ms() -> u64 {
-    match SETTLE_OVERRIDE_MS.load(Ordering::Relaxed) {
-        u64::MAX => SETTLE_MS,
-        ms => ms,
-    }
-}
-
-/// Tests: hold an offer this long before a dial uses it instead of [`SETTLE_MS`] (`None`: back).
-#[cfg(feature = "testing")]
-pub fn set_settle_ms(ms: Option<u64>) {
-    SETTLE_OVERRIDE_MS.store(ms.unwrap_or(u64::MAX), Ordering::Relaxed);
-}
-
-#[cfg(feature = "testing")]
-static SHAPED: std::sync::Mutex<Vec<(String, u16, std::time::Duration)>> = std::sync::Mutex::new(Vec::new());
-
-/// Tests: every [`connect_ms`] to `host:port` takes `extra` longer after its real connect (a
-/// far PoP on loopback); `None` clears every shaped leg.
-#[cfg(feature = "testing")]
-pub fn shape_leg(leg: Option<(&str, u16, std::time::Duration)>) {
-    let mut shaped = SHAPED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    match leg {
-        Some((host, port, extra)) => shaped.push((host.to_owned(), port, extra)),
-        None => shaped.clear(),
-    }
-}
-
-#[cfg(feature = "testing")]
-fn shaped(host: &str, port: u16) -> Option<std::time::Duration> {
-    SHAPED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .iter()
-        .find(|(h, p, _)| h == host && *p == port)
-        .map(|(_, _, extra)| *extra)
-}
-
-/// The phone's pick as its dial starts (RFD 0142 T-d): [`RelayChoice::Pop`] at once, timing
-/// nothing, unless [`enabled`] and `book` holds a settled offer of the dialed Mac's owner. Then
-/// `measure` times this end's leg to the PoP (`pop_url`) and to each such peer, all at once,
-/// and [`choose_on`] picks. The Mac's legs are not known to the phone yet: they count the same
-/// for every relay (0), so a peer wins on the phone's leg by both margins.
-pub async fn pick_for_dial<F, Fut>(
-    book: &PeerRelayBook,
-    phone: &str,
-    mac: &str,
-    pop_url: &str,
-    now_ms: u64,
-    measure: F,
-) -> RelayChoice
-where
-    F: Fn(String) -> Fut,
-    Fut: std::future::Future<Output = Option<u32>>,
-{
-    if !enabled() {
-        return RelayChoice::Pop;
-    }
-    let offers: Vec<&PeerRelayOffer> = book.settled(phone, mac, now_ms).collect();
-    if offers.is_empty() {
-        return RelayChoice::Pop;
-    }
-    let (pop, peers) = futures_util::future::join(
-        measure(pop_url.to_owned()),
-        futures_util::future::join_all(offers.iter().map(|offer| measure(offer.url.clone()))),
-    )
-    .await;
-    let Some(pop_ms) = pop else {
-        return RelayChoice::Pop;
-    };
-    let candidates: Vec<PeerCandidate<'_>> = offers
-        .iter()
-        .copied()
-        .zip(peers)
-        .filter_map(|(offer, ms)| ms.map(|a_ms| PeerCandidate { offer, a_ms, b_ms: 0 }))
-        .collect();
-    let Some(owner) = book.owner_of(mac) else {
-        return RelayChoice::Pop;
-    };
-    choose_on(owner, phone, mac, pop_ms, 0, &candidates, now_ms)
-}
-
-/// The Mac's side of the same pick: the peer the phone named in its `wg-relay` cue
-/// (`peerRelay`), at the URL in this device's own book (never one the phone sent), when
-/// [`enabled`] and that offer is the dialed Mac's owner's, usable and settled. Else
-/// [`RelayChoice::Pop`], as the phone's join then also is unless it named one.
-pub fn adopt(book: &PeerRelayBook, phone: &str, mac: &str, named: Option<&str>, now_ms: u64) -> RelayChoice {
-    let Some(named) = named.filter(|_| enabled()) else {
-        return RelayChoice::Pop;
-    };
-    book.settled(phone, mac, now_ms).find(|offer| offer.device_id == named).map_or(
-        RelayChoice::Pop,
-        |offer| RelayChoice::Peer { device_id: offer.device_id.clone(), url: offer.url.clone() },
-    )
-}
-
-/// The device id a `wg-relay` cue names for `choice`.
-pub fn named(choice: &RelayChoice) -> Option<String> {
-    match choice {
-        RelayChoice::Peer { device_id, .. } if enabled() => Some(device_id.clone()),
-        _ => None,
     }
 }
 

@@ -17,7 +17,6 @@ import {
   remoteTmuxDocsLocales,
 } from "../../i18n/locale-availability";
 import { genericCodingAgents } from "../../i18n/coding-agents";
-import { NEXT_START_MARKDOWN_URL, nextGuideMarkdownUrl } from "../../data/next-docs/markdown";
 import { nextDocPages, nextDocPublicPath } from "../../data/next-docs/pages";
 import {
   docsCanonicalOrigin,
@@ -390,8 +389,6 @@ export function buildLlmsText(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   const link = (path: string) => llmsLink(origin, path, env);
-  // Same rule as the page list below: a cmux.com/docs/nightly/next link 404s, the repository copy serves.
-  const startLink = link(variantPathForPage(nextDocPublicPath("start"), "md"));
   const lines = [
     "# cmux",
     "",
@@ -399,7 +396,7 @@ export function buildLlmsText(
     "",
     "## Set up cmux for a person",
     "",
-    `If a person asked you, an agent, to set up cmux or cmux Cloud for them, read ${startLink.includes("/docs/nightly/next") ? NEXT_START_MARKDOWN_URL : startLink} and follow its "If you are an agent" steps: install, sign in, find or make a Cloud machine, and start an agent there. Stop for the browser sign-ins and for the card that allows a paid machine; never type a password or approve a charge for the person.`,
+    `If a person asked you, an agent, to set up cmux or cmux Cloud for them, read ${link(variantPathForPage(nextDocPublicPath("start"), "md"))} and follow its "If you are an agent" steps: install, sign in, find or make a Cloud machine, and start an agent there. Stop for the browser sign-ins and for the card that allows a paid machine; never type a password or approve a charge for the person.`,
     "",
     "## What cmux is",
     "",
@@ -449,18 +446,10 @@ export function buildLlmsText(
     "## Agent-readable pages",
     "",
     `- [Every cmux NEXT docs page in full, as one Markdown file](${link("/llms-full.txt")})`,
-    ...agentReadablePages.flatMap(({ path, title }) => {
-      // cmux-next pages: cmux.com/docs/nightly/next/* answers 404, so link the repository's Markdown copy that serves.
-      // The nightly docs zone serves these at /docs/next/*; a link to cmux.com/docs/nightly/next/* answers 404
-      // (cmux.com/docs reaches the release zone, which has none), so that link names the repository copy instead.
-      const next = nextDocPages.find((page) => nextDocPublicPath(page.slug) === path);
-      const md = link(variantPathForPage(path, "md"));
-      if (next && md.includes("/docs/nightly/next")) return [`- [${title}](${nextGuideMarkdownUrl(next.slug)})`];
-      return [
-        `- [${title}](${md})`,
-        `  - Text: ${link(variantPathForPage(path, "txt"))}`,
-      ];
-    }),
+    ...agentReadablePages.flatMap(({ path, title }) => [
+      `- [${title}](${link(variantPathForPage(path, "md"))})`,
+      `  - Text: ${link(variantPathForPage(path, "txt"))}`,
+    ]),
     "",
     "Localized pages use the same extension pattern with the locale prefix, for example `/ja/docs/getting-started.md`.",
     "",

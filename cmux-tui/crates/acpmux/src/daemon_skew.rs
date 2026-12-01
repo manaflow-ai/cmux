@@ -162,10 +162,10 @@ pub fn restart_in_place(cli: &Path, socket: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "daemon_skew_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "daemon_skew_lint_tests.rs"]
 mod lint_tests;

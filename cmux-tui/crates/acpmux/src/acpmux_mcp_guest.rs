@@ -619,6 +619,6 @@ fn tools_list() -> Value {
     tools(&tools_with_artifacts(false))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_guest_tests.rs"]
 mod tests;

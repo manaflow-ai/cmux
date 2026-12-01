@@ -784,6 +784,6 @@ pub fn mask(text: &str) -> String {
 #[path = "secret_scan_watched_tests.rs"]
 pub(crate) mod watched;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "secret_scan_tests.rs"]
 mod tests;

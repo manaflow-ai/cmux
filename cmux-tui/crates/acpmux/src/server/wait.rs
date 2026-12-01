@@ -372,18 +372,18 @@ impl Drop for OpenWait<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "wait_retry_deciding_tests.rs"]
 mod retry_deciding_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "wait_agent_messaging_tests.rs"]
 mod agent_messaging_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "wait_turn_ended_tests.rs"]
 mod turn_ended_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "wait_stream_tests.rs"]
 mod wait_stream_tests;

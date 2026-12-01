@@ -900,6 +900,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cold_tests.rs"]
 mod tests;

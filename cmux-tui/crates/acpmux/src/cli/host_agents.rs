@@ -438,6 +438,6 @@ pub(crate) fn run(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_agents_tests.rs"]
 mod tests;

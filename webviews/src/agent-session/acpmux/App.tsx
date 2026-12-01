@@ -6879,11 +6879,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // A chat switch, a subagent shown in place or back, or a placement change is not the tray
   // leaving: its kept copy goes before the frame paints.
   useLayoutEffect(() => settleTrayExit(), [shownSessionId, shownSubagentId, trayPlacement]);
-  // Tucked, the hat's band over the composer stays whether or not anything runs (Leo, 2026-11-30: "the
-  // composer hat is causing layout shifts when it's tucked in the small only number variation"): the band
-  // came with the first running line and went with the last, so the composer's top and the transcript's
-  // foot moved by it each time. Kept, the count pill coming and going moves nothing (PaneComposer.tsx).
-  const hatBandKept = trayPlacement === "tray" && trayTucked && !quick && !freshView && shownSubagentId === undefined;
   const trayNode = hasTray ? (
     <BackgroundTaskOutputContext.Provider value={backgroundTaskOutput}>
       <SubagentClockContext.Provider value={snapshot.clockOffsetMs ?? 0}>
@@ -11229,7 +11224,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     hatQuestionActions,
     trayPlacement,
     trayTucked,
-    hatBandKept,
     trayNode,
     trayList,
     waitingAgents,

@@ -1,13 +1,11 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Strings } from "../shared/i18n";
-import { importWithDom } from "../../../test/support/importWithDom";
-const { AccountPanel } = await importWithDom(() => import("./AccountPanel"));
-const { MockCloudProvider } = await importWithDom(() => import("./mockProvider"));
-import type { CloudUsage } from "./ops";
-const { ACTION_RUN, CloudActions, CloudOps } = await importWithDom(() => import("./ops"));
-const { CloudStore } = await importWithDom(() => import("./store"));
-const { cardBrand, meterAmount, usageAllowance } = await importWithDom(() => import("./usage"));
+import { AccountPanel } from "./AccountPanel";
+import { MockCloudProvider } from "./mockProvider";
+import { ACTION_RUN, CloudActions, CloudOps, type CloudUsage } from "./ops";
+import { CloudStore } from "./store";
+import { cardBrand, meterAmount, usageAllowance } from "./usage";
 
 // Leo, 2026-11-24: billing in the NIGHTLY "at least at the most basic level". The Cloud page shows this month's
 // usage and its cost (`cloud.usage.current`, priced by the billing owner) and a button to attach a card.

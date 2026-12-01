@@ -1333,7 +1333,7 @@ def procs_main(args, daemon: Daemon, env, scratch):
 
 PREWARM_METRICS = ["ready", "first", "end", "warm_start", "pool_hit"]
 METRICS = ["ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "tool_calls", "tool_nice",
-           "tool_pri", "requests", "request_kb", "request_kb_each", "request_ktok"]
+           "tool_pri", "requests", "request_kb", "request_ktok"]
 
 
 def pct(xs, q):
@@ -1500,11 +1500,6 @@ def main():
                         # Model requests and KB this run sent (the turn, and any side request
                         # such as a title, made before the run ended).
                         r["requests"], r["request_kb"] = n1 - n0, round((b1 - b0) / 1024, 1)
-                        # KB per model request: what acpmux adds to each one (cmux tools, guidance),
-                        # independent of how many requests the run's turns make. request_kb sums
-                        # the run, so it grows with tool_calls (5 since #66544) at the same
-                        # per-request cost; the parity gate reads this one (cmux#65869).
-                        r["request_kb_each"] = round((b1 - b0) / 1024 / (n1 - n0), 1) if n1 > n0 else None
                         # Input tokens sent, estimated at 4 bytes per token of request JSON.
                         r["request_ktok"] = round((b1 - b0) / 4000, 1)
                     except Exception as e:  # noqa: BLE001: a bench reports and goes on

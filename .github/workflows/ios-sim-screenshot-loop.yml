@@ -29,8 +29,6 @@ on:
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
       - scripts/select-ci-xcode.sh
-      # Prose no build or screenshot reads (as on pull_request).
-      - '!**/*.md'
   pull_request:
     # labeled: the heavy-at-land rule on `loop` runs it on the event that adds ready-to-land (or full-ci).
     types: [opened, synchronize, reopened, ready_for_review, labeled]

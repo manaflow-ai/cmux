@@ -1,5 +1,4 @@
 public import AppKit
-import CmuxNextCompat
 import CmuxNextWakeups
 
 /// `perf.drive.scroll`: a MEASUREMENT DRIVER, not a feature. It scrolls whatever is under a point of the key window
@@ -95,17 +94,7 @@ public final class PerfScrollDriver {
         event.setIntegerValueField(.mouseEventWindowUnderMousePointer, value: Int64(window.windowNumber))
         event.setIntegerValueField(.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, value: Int64(window.windowNumber))
         guard let scroll = NSEvent(cgEvent: event) else { error = "NSEvent(cgEvent:) returned nil"; return }
-        // `NSEvent(cgEvent:)` leaves `window` nil for an event that never went through the window server, whatever
-        // the window fields say, so `locationInWindow` stays in screen coordinates and `sendEvent`'s hit test misses
-        // the chat (fleet run 8b32ae9ce908: ~900 events per leg, 0 in the window). Attach the window the way
-        // Chromium's test event utils do (AttachWindowToCGEvent), through AppKit's own window setter when it has one.
-        if scroll.window == nil { CheckedKVC.set("window", to: window, on: scroll) }
-        guard scroll.window === window else {
-            error = "the scroll event did not resolve to the target window"
-            sent += 1
-            return
-        }
-        resolved += 1
+        if scroll.window === window { resolved += 1 }
         window.sendEvent(scroll)
         sent += 1
     }

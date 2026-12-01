@@ -22,8 +22,6 @@ struct NewWorkspaceDiskFullRefusalTests {
     log = open(sys.argv[1], 'a')
     FULL = {'code': 'operation.failed', 'message': 'database or disk is full', 'retryable': False,
             'details': {'operation': 'resource.runtime', 'reason': 'database or disk is full'}}
-    # No profiles-v1 in identify, so the app never sends pin-workspace here; create-workspace's refusal is the test.
-    # fixture-capability-unadvertised: pin-workspace
     print('{"ok":true}', file=sys.stderr, flush=True)
     for line in sys.stdin:
         request = json.loads(line)

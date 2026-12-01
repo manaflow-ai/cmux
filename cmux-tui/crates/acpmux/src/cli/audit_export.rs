@@ -95,6 +95,6 @@ pub(crate) async fn run(client: Arc<Client>, args: ExportArgs) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "audit_export_tests.rs"]
 mod tests;

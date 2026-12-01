@@ -166,6 +166,6 @@ fn not_found_is_ok(error: std::io::Error) -> std::io::Result<()> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "pack_trust_tests.rs"]
 mod tests;

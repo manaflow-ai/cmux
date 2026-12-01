@@ -184,6 +184,6 @@ impl AutoRecord {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "record_tests.rs"]
 mod tests;

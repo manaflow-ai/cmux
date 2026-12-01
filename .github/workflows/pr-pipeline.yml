@@ -1063,12 +1063,8 @@ jobs:
     if: ${{ needs.ios-fast-runner.outputs.run == 'true' && needs.ios-fast-runner.outputs.reused != 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.ios-fast-runner.outputs.retry_runs_on || needs.ios-fast-runner.outputs.runs_on) }}
     # Warm: about 3-4 min. Cold (a new Mac, a changed FFI or Package.resolved): the FFI (the fleet's copy, up to
-    # 10 min, or this Mac builds its simulator slice) and a full kit build. 50, not 40: one cold dispatched verdict
-    # (cmux#66704, the FFI built on the Mac) took 23 min on one 6-vCPU Mac (run 46451841043), 39m22s on another
-    # (run 46463896581, 38 s under the limit) and was cancelled at 40 on a third, its tests just started (run
-    # 46454351608). The simulator slice alone saves about 8 min of the slow two's FFI build, which still leaves
-    # the slowest at about 38 min: 40 left it no margin for a runner twice as slow as the fast one.
-    timeout-minutes: 50
+    # 10 min, or this Mac builds it) and a full kit build.
+    timeout-minutes: 40
     permissions:
       contents: read
       # RFD 0051 route 9's Linux app build by OIDC on a Mac off the tailnet (ios_fast_verdict.sh, fleet_ios_build.py).

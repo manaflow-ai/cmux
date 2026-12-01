@@ -160,6 +160,6 @@ pub(crate) fn ranked(
     (usable_hosts.iter().map(|h| name(h)).collect(), skipped)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "move_targets_tests.rs"]
 mod tests;

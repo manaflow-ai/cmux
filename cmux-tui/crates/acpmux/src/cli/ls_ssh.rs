@@ -245,6 +245,6 @@ pub(crate) fn replace_rows(rows: &mut Vec<Value>, hosts: &[String], far: Vec<Val
     n
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ls_ssh_tests.rs"]
 mod tests;

@@ -4,7 +4,7 @@
 pub(crate) mod grok_hook;
 mod oauth;
 pub(crate) mod openrouter;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 use std::{

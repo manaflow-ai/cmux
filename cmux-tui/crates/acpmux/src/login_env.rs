@@ -37,10 +37,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod cmux_cli_tests;
 mod machine;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod read_block_tests;
 mod watch;
 pub use watch::start as watch_startup_files;
@@ -1867,10 +1867,10 @@ fn startup_files() -> Vec<PathBuf> {
     files
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "login_env_machine_file_tests.rs"]
 mod machine_file_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "login_env_effective_tests.rs"]
 mod effective_tests;

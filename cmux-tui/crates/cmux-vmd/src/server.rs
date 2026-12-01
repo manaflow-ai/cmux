@@ -18,11 +18,7 @@
 //! GET    /v1/abuse                    per machine: limits' drop counters, egress IP, quarantine
 //! GET    /v1/snapshots
 //! DELETE /v1/snapshots/{id}
-//! POST   /v1/snapshots/{id}/fork      same body as create (image ignored); pulls it from the cold tier if absent
-//! POST   /v1/snapshots/{id}/push      to the cold tier (--r2-env)
-//! POST   /v1/snapshots/{id}/pull      from the cold tier onto this host
-//! POST   /v1/machines/{id}/push       a machine paused on disk, to the cold tier
-//! POST   /v1/machines/{id}/restore    a pushed machine onto this host (any host), paused on disk
+//! POST   /v1/snapshots/{id}/fork      same body as create (image ignored)
 //! GET    /v1/placement                counted capacity for cross-host placement (place.rs, vmd-capacity/v1)
 //! GET    /v1/leases                   every machine's lease, for the hub's diff (host/lease.rs)
 //! POST   /v1/leases/renew             {ids?: [id], all?: bool}: the hub's heartbeat renews what it knows
@@ -117,10 +113,6 @@ pub fn router_with(
         .route("/v1/snapshots", get(snapshots))
         .route("/v1/snapshots/{id}", delete(remove_snapshot))
         .route("/v1/snapshots/{id}/fork", post(fork))
-        .route("/v1/snapshots/{id}/push", post(push_snapshot))
-        .route("/v1/snapshots/{id}/pull", post(pull_snapshot))
-        .route("/v1/machines/{id}/push", post(push_machine))
-        .route("/v1/machines/{id}/restore", post(restore_machine))
         .merge(crate::ownhost::routes(own));
     if let Some(ing) = ingress {
         // A deleted VM's ingress rules go with it.
@@ -324,24 +316,6 @@ async fn remove_snapshot(State(st): State<AppState>, Path(id): Path<String>) -> 
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-async fn push_snapshot(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    Ok(Json(st.host.push_snapshot(&id).await?).into_response())
-}
-
-async fn pull_snapshot(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let pulled = st.host.ensure_snapshot_local(&id).await?;
-    Ok(Json(json!({"pulled": pulled.is_some(), "timing": pulled})).into_response())
-}
-
-async fn push_machine(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    Ok(Json(st.host.push_machine(&id).await?).into_response())
-}
-
-async fn restore_machine(State(st): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let (machine, timing) = st.host.restore_machine(&id).await?;
-    Ok((StatusCode::CREATED, Json(json!({"machine": machine, "timing": timing}))).into_response())
-}
-
 async fn fork(
     State(st): State<AppState>,
     Path(id): Path<String>,
@@ -484,5 +458,14 @@ async fn abuse(State(st): State<AppState>) -> ApiResult {
 }
 
 #[cfg(test)]
-#[path = "server_tests.rs"]
-mod tests;
+mod tests {
+    use super::token_matches;
+
+    #[test]
+    fn token_comparison() {
+        assert!(token_matches(b"abc", b"abc"));
+        assert!(!token_matches(b"abd", b"abc"));
+        assert!(!token_matches(b"ab", b"abc"));
+        assert!(!token_matches(b"", b"abc"));
+    }
+}

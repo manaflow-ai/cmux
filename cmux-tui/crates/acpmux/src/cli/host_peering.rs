@@ -542,6 +542,6 @@ pub(crate) async fn peer_back_with(io: &impl Io, t: &PeerTarget<'_>, fix: bool) 
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_peering_tests.rs"]
 mod tests;

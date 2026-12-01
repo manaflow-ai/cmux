@@ -54,6 +54,6 @@ pub fn describe(l: &Value) -> String {
     )
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "session_limits_tests.rs"]
 mod tests;

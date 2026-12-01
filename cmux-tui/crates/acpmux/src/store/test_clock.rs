@@ -42,7 +42,6 @@ pub(crate) fn reset() {
 /// host, never move it, so the wall-clock rules a test drives (a peer parked after a day
 /// down) fall on the same tick in every run (`stress::reconnect`, "a seed replays its
 /// schedule exactly", failed at 9dc6d10f under load 22-60).
-#[cfg(acpmux_tests_rest)]
 #[tokio::test(start_paused = true)]
 async fn a_followed_clock_moves_with_ticked_time_only() {
     follow_tokio();

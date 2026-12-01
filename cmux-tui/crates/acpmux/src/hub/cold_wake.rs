@@ -516,6 +516,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "cold_wake_tests.rs"]
 mod tests;

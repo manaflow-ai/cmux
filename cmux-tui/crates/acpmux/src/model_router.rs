@@ -131,6 +131,6 @@ pub fn route(input: &Value) -> Option<Value> {
     route_with(input, &routes_with(doc.as_ref()))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "model_router_tests.rs"]
 mod tests;

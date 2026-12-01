@@ -1268,11 +1268,11 @@ impl Hub {
 #[path = "subagent_retry_manual.rs"]
 mod manual;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subagent_retry_tests.rs"]
 mod race_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

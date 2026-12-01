@@ -707,6 +707,6 @@ pub(crate) fn swap_memory() -> u64 {
         .saturating_mul(1024)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "session_scope_tests.rs"]
 mod tests;

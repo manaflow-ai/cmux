@@ -1303,6 +1303,6 @@ impl ForkView {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "fork_view_tests.rs"]
 mod tests;

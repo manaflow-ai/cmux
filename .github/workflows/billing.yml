@@ -100,8 +100,6 @@ on:
       - "cmux-next-ios/rust/scripts/build-xcframework.sh"
       - "scripts/ci/hung_test_watchdog.py"
       - "scripts/ci/ios_runner_pool.py"
-      - "scripts/ci/ios_sim_udid.py"
-      - "scripts/ci/ios_sim_runtime.py"
       - "scripts/ci/require_selected_test_execution.sh"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/select-ci-xcode.sh"
@@ -180,8 +178,6 @@ on:
       - "cmux-next-ios/rust/scripts/build-xcframework.sh"
       - "scripts/ci/hung_test_watchdog.py"
       - "scripts/ci/ios_runner_pool.py"
-      - "scripts/ci/ios_sim_udid.py"
-      - "scripts/ci/ios_sim_runtime.py"
       - "scripts/ci/require_selected_test_execution.sh"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/select-ci-xcode.sh"
@@ -690,24 +686,40 @@ jobs:
         # billing's pick puts this job on an iOS simulator host (an owned
         # glaeda-ios-sim mini or Blacksmith macOS 26); before it, a side-lane
         # Mac had no ready-made iPhone simulator (push run 44618497833 on
-        # ultra2) and no iOS runtime (run 45151017348). An existing iPhone is used
-        # (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest);
-        # else this step makes one (ios_sim_runtime.py picks the runtime,
-        # honoring CMUX_CI_IOS_SIM_RUNTIME, and the iPhone type) and deletes it
-        # when the step ends. No iOS runtime fails the step, naming the
-        # runtimes the host has: the slot never passes skipped.
+        # ultra2) and no iOS runtime (run 45151017348). An existing iOS 26 iPhone is used;
+        # else this step makes one from an iOS 26 runtime (ios_sim_runtime.py
+        # picks the runtime, honoring CMUX_CI_IOS_SIM_RUNTIME, and the iPhone
+        # type) and deletes it when the step ends. No iOS 26 runtime fails the
+        # step, naming the runtimes the host has: the slot never passes skipped.
         run: |
           set -euo pipefail
-          udid="$(python3 -I scripts/ci/ios_sim_udid.py 2>/dev/null || true)"
+          udid="$(xcrun simctl list devices available -j | python3 -I -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          found = sorted(
+              (runtime, device["udid"])
+              for runtime, items in devices.items()
+              if ".SimRuntime.iOS-26" in runtime
+              for device in items
+              if device["name"].startswith("iPhone")
+          )
+          print(found[-1][1] if found else "")
+          ')"
           if [[ -z "$udid" ]]; then
             listing="$(xcrun simctl list -j runtimes devicetypes)"
-            if ! choice="$(printf '%s' "$listing" | python3 -I scripts/ci/ios_sim_runtime.py)"; then
+            # Only iOS 26 runtimes: the selected Xcode is 26 (CMUX_CI_XCODE_APP).
+            if ! choice="$(printf '%s' "$listing" | python3 -I -c '
+          import json, sys
+          listing = json.load(sys.stdin)
+          listing["runtimes"] = [r for r in listing.get("runtimes", []) if str(r.get("version", "")).split(".")[0] == "26"]
+          json.dump(listing, sys.stdout)
+          ' | python3 -I scripts/ci/ios_sim_runtime.py)"; then
               have="$(printf '%s' "$listing" | python3 -I -c '
           import json, sys
           runtimes = json.load(sys.stdin).get("runtimes", [])
           print(", ".join("%s (%s)" % (r.get("name"), r.get("buildversion")) for r in runtimes if r.get("platform") == "iOS" and r.get("isAvailable")) or "none")
           ')"
-              echo "::error::no usable iOS simulator runtime on this runner (see above; iOS runtimes: $have)"
+              echo "::error::no usable iOS 26 simulator runtime on this runner (see above; iOS runtimes: $have)"
               exit 1
             fi
             read -r runtime device_type <<< "$choice"

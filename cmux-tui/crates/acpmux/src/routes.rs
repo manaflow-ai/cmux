@@ -1755,6 +1755,6 @@ pub(crate) fn resolve_reference(value: &str) -> Result<String, String> {
     Ok(value.to_owned())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "routes_tests.rs"]
 mod tests;

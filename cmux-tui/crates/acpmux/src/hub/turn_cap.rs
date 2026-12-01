@@ -227,6 +227,6 @@ impl Hub {
 }
 
 // The tests gate turns with a named pipe (`libc::mkfifo`), which only Unix has.
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 #[path = "turn_cap_tests.rs"]
 mod tests;

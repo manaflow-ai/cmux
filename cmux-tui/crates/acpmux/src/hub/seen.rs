@@ -359,6 +359,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "seen_tests.rs"]
 mod tests;

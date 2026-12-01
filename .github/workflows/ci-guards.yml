@@ -537,10 +537,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_fast_cold_mac.py
 
-      - name: Validate the CI iPhone pick takes the pinned or newest iOS runtime, not only iOS 26
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_ios_sim_udid.py
-
       - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_reload_build_no_cold_wait.py
@@ -580,10 +576,6 @@ jobs:
       - name: Validate dispatch workflow registration
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_workflows_registered.py
-
-      - name: Validate workflow read mints take a CI pool token first
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_pool_token_pick.py
 
       - name: Validate API workerd green markers
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -2015,86 +2007,6 @@ jobs:
       - name: Validate registered style guards level
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_style_guards_level.py
-
-      - name: Validate registered checks pr gate
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_checks_pr_gate.py
-
-      - name: Validate registered ci base linux failed twice
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_base_linux_failed_twice.py
-
-      - name: Validate registered ci fleet waits fit the job
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_fleet_waits_fit_the_job.py
-
-      - name: Validate registered ci heavy builds own vm
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_heavy_builds_own_vm.py
-
-      - name: Validate registered ci ios verify auto mint proxy
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_ios_verify_auto_mint_proxy.py
-
-      - name: Validate registered ci ios verify fetch bound
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_ios_verify_fetch_bound.py
-
-      - name: Validate registered ci ios verify stale tooling
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_ios_verify_stale_tooling.py
-
-      - name: Validate registered ci sparse checkout runs
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_sparse_checkout_runs.py
-
-      - name: Validate registered ci staging journey builds bounded
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_staging_journey_builds_bounded.py
-
-      - name: Validate registered ci tui clippy seed marker rerun
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_tui_clippy_seed_marker_rerun.py
-
-      - name: Validate registered ci tui clippy skipped stops job
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_tui_clippy_skipped_stops_job.py
-
-      - name: Validate registered ci tui fat legs never one shot
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_tui_fat_legs_never_one_shot.py
-
-      - name: Validate registered ci tui focused dev profile
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_tui_focused_dev_profile.py
-
-      - name: Validate registered cmux next fast tier seed prune deadline
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cmux_next_fast_tier_seed_prune_deadline.py
-
-      - name: Validate registered fast gates sparse covers check inputs
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_fast_gates_sparse_covers_check_inputs.py
-
-      - name: Validate registered ios rust merge compile
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ios_rust_merge_compile.py
-
-      - name: Validate registered mirror checkout keeps credentials
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_mirror_checkout_keeps_credentials.py
-
-      - name: Validate registered nightly next republish off signer
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_nightly_next_republish_off_signer.py
-
-      - name: Validate registered postmerge batch flag
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_postmerge_batch_flag.py
-
-      - name: Validate registered proof model stub
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_proof_model_stub.py
 
       - name: Validate every workflow guard is wired
         if: ${{ !cancelled() && matrix.group == 'ci' }}

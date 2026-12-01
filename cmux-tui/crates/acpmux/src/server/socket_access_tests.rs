@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! The daemon's unix socket admits this user only: bound owner-only, its own directory narrowed
 //! to 0700 when it already existed wider, and each peer's uid checked at accept.
 //!

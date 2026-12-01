@@ -10,7 +10,6 @@
 pub mod cmd;
 pub mod console;
 pub mod credproxy;
-pub mod diskstate;
 pub mod edge;
 pub mod fc;
 pub mod fleet;
@@ -27,8 +26,6 @@ pub mod proto;
 pub mod provider;
 pub mod scale;
 pub mod server;
-pub mod store;
-pub mod tier;
 pub mod vsock;
 
 /// Sets `key` on a JSON object; a non-object is left as it is. `value[key] = ..` would panic on one.
