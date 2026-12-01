@@ -53,7 +53,11 @@ public struct StatusMapping {
             // The title only: `app` is a machine name, never the only label.
             reports.append(StatusReport(id: "program:\(tab.id)", source: .program, state: state, label: record.title))
         }
-        if let ref = tab.agentSession, let turn = visibleTurn(tab) {
+        // A finished turn is no row symbol of its own (cmux#66105): the chat's daemon notification
+        // says it, as the tab's blue dot and its pane's ring, and reading that is what clears the
+        // row. acpmux's `done` alone drew a blue dot with no ring to dismiss, went when the person
+        // entered the workspace before the tab's dot did, and stayed while the next turn ran.
+        if let ref = tab.agentSession, let turn = visibleTurn(tab), turn != .done {
             reports.append(StatusReport(id: "acp:\(ref.session ?? tab.id)", source: .agent, state: state(turn), label: ref.harness))
         }
         if let report = command(tab) { reports.append(report) }
@@ -140,17 +144,17 @@ public struct StatusMapping {
     /// An unseen OSC 7501 outcome for the tab's badge: `error` is a failure,
     /// `done` a success, until the user looks at the terminal. Nil while a
     /// stronger record (blocked, working) is live or nothing is unseen.
-    /// An agent chat's failed turn, or one that completed unwatched, is the
-    /// same outcome (acpmux owns both facts).
+    /// An agent chat's failed or lost turn is the same failure (acpmux owns
+    /// it); its completed turn shows as its notification's dot (cmux#66105).
     public func outcome(_ tab: TabModel) -> TabStatus? {
         switch ProgramStatusRecord.strongest(seen.visible(tab))?.state {
         case .error?: return .failure
         case .done?: return .success
         default: break
         }
+        // A chat's finished turn is its notification's blue dot, never a badge of its own (cmux#66105).
         switch visibleTurn(tab) {
         case .failed?, .lost?: return .failure
-        case .done?: return .success
         default: return nil
         }
     }
