@@ -350,7 +350,7 @@ async fn restore_run(opens: usize) -> Vec<String> {
                 let _ = std::fs::remove_file(&point);
                 if with_point && i > 0 {
                     // The point a first open left, put back for each timed open.
-                    if let Some(saved) = std::fs::read(sessions.join(format!("{id}.saved"))).ok() {
+                    if let Ok(saved) = std::fs::read(sessions.join(format!("{id}.saved"))) {
                         std::fs::write(&point, saved).unwrap();
                     }
                 }
