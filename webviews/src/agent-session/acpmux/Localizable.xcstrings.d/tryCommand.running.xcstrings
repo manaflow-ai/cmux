@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تجربة {target} في نسخة بجانب cmux. قد يستغرق ذلك بضع دقائق؛ ويستمر cmux في العمل."
+            "value" : "تجربة {target} في نسخة؛ يستمر cmux لديك في العمل."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Isprobava se {target} u kopiji pored vašeg cmuxa. Ovo može potrajati nekoliko minuta; vaš cmux nastavlja raditi."
+            "value" : "Isprobavam {target} u kopiji; vaš cmux nastavlja raditi."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prøver {target} i en kopi ved siden af din cmux. Det kan tage et par minutter; din cmux kører videre."
+            "value" : "Prøver {target} i en kopi; din cmux kører videre."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{target} wird in einer Kopie neben deinem cmux ausprobiert. Das kann einige Minuten dauern; dein cmux läuft weiter."
+            "value" : "{target} wird in einer Kopie ausprobiert; dein cmux läuft weiter."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Trying {target} in a copy beside your cmux. This can take a few minutes; your cmux keeps working."
+            "value" : "Trying {target} in a copy; your cmux keeps working."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Probando {target} en una copia junto a tu cmux. Puede tardar unos minutos; tu cmux sigue funcionando."
+            "value" : "Probando {target} en una copia; tu cmux sigue funcionando."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Essai de {target} dans une copie à côté de votre cmux. Cela peut prendre quelques minutes ; votre cmux continue de fonctionner."
+            "value" : "Essai de {target} dans une copie ; votre cmux continue de fonctionner."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prova di {target} in una copia accanto al tuo cmux. Può richiedere qualche minuto; il tuo cmux continua a funzionare."
+            "value" : "Provo {target} in una copia; il tuo cmux continua a funzionare."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{target} を cmux の横のコピーで試しています。数分かかることがあります。今の cmux はそのまま使えます。"
+            "value" : "{target} をコピーで試しています。いつもの cmux はそのまま使えます。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "កំពុងសាកល្បង {target} ក្នុងច្បាប់ចម្លងក្បែរ cmux របស់អ្នក។ វាអាចចំណាយពេលពីរបីនាទី ហើយ cmux របស់អ្នកនៅតែដំណើរការ។"
+            "value" : "កំពុងសាក {target} ក្នុងច្បាប់ចម្លង; cmux របស់អ្នកនៅតែដំណើរការ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux 옆의 사본에서 {target}을(를) 사용해 보는 중입니다. 몇 분 걸릴 수 있으며 cmux는 계속 작동합니다."
+            "value" : "사본에서 {target}을(를) 시험하는 중입니다. 사용 중인 cmux는 그대로 작동합니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Prøver {target} i en kopi ved siden av cmux. Dette kan ta noen minutter; cmux fortsetter å virke."
+            "value" : "Prøver {target} i en kopi; cmux-en din fortsetter å kjøre."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wypróbowywanie {target} w kopii obok twojego cmux. Może to potrwać kilka minut; twój cmux działa dalej."
+            "value" : "Wypróbowuję {target} w kopii; Twój cmux działa dalej."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Testando {target} em uma cópia ao lado do seu cmux. Isso pode levar alguns minutos; seu cmux continua funcionando."
+            "value" : "Testando {target} em uma cópia; seu cmux continua funcionando."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пробуем {target} в копии рядом с вашим cmux. Это может занять несколько минут; ваш cmux продолжает работать."
+            "value" : "Пробую {target} в копии; ваш cmux продолжает работать."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "กำลังลอง {target} ในสำเนาข้าง cmux ของคุณ อาจใช้เวลาสักครู่ cmux ของคุณยังทำงานต่อได้"
+            "value" : "กำลังลอง {target} ในสำเนา cmux ของคุณยังทำงานต่อ"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{target} cmux'unun yanındaki bir kopyada deneniyor. Birkaç dakika sürebilir; cmux'un çalışmaya devam eder."
+            "value" : "{target} bir kopyada deneniyor; cmux'unuz çalışmaya devam ediyor."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пробуємо {target} у копії поруч із вашим cmux. Це може тривати кілька хвилин; ваш cmux працює далі."
+            "value" : "Пробую {target} у копії; ваш cmux працює далі."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Đang dùng thử {target} trong một bản sao cạnh cmux của bạn. Có thể mất vài phút; cmux của bạn vẫn hoạt động."
+            "value" : "Đang thử {target} trong một bản sao; cmux của bạn vẫn hoạt động."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在 cmux 旁的副本中试用 {target}。这可能需要几分钟；你的 cmux 仍可正常使用。"
+            "value" : "正在副本中试用 {target}；你的 cmux 照常工作。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在 cmux 旁的副本中試用 {target}。這可能需要幾分鐘；你的 cmux 仍可正常使用。"
+            "value" : "正在副本中試用 {target}；你的 cmux 照常運作。"
           }
         }
       }
