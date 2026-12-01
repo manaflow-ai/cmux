@@ -50,13 +50,12 @@ export const NEXT_PLAN_NAMES: Readonly<Record<NextPlanId, string>> = {
 /**
  * How many machines each plan keeps running at once: cmux-platform Plan.ts
  * UNMETERED_COUNTS `max_active`, which the platform enforces (Admission.ts,
- * `cloud.quota.exceeded`). Doubled 2026-11-30 to twice what Capy sells at
- * each price; every machine draws on the same monthly hours.
+ * `cloud.quota.exceeded`). Every machine draws on the same monthly hours.
  */
 export const NEXT_PLAN_KEPT_RUNNING: Readonly<Record<NextPlanId, number>> = {
-  next_plus: 16,
-  next_pro: 64,
-  next_max: 128,
+  next_plus: 8,
+  next_pro: 32,
+  next_max: 64,
 };
 
 /**

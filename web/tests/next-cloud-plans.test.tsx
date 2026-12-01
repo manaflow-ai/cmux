@@ -102,9 +102,9 @@ describe("agents kept running and hours", () => {
   test("the plan table prints each plan's count beside its hours", async () => {
     const html = await renderPage("en");
     const table = text(html.match(/<table[^>]*data-testid="cloud-plan-table"[\s\S]*?<\/table>/)?.[0] ?? "");
-    expect(table).toContain("cmux NEXT Plus $20 /mo 16 375");
-    expect(table).toContain("cmux NEXT Pro $50 /mo 64 937.5");
-    expect(table).toContain("cmux NEXT Max $200 /mo 128 3,750");
+    expect(table).toContain("cmux NEXT Plus $20 /mo 8 375");
+    expect(table).toContain("cmux NEXT Pro $50 /mo 32 937.5");
+    expect(table).toContain("cmux NEXT Max $200 /mo 64 3,750");
     expect(text(html)).toContain("On cmux NEXT Max every hour after is $0.08; Plus and Pro pause at their hours.");
     expect(text(await renderPage("ja"))).toContain("cmux NEXT Max では超えた分は 1 時間 $0.08 です。");
   });
