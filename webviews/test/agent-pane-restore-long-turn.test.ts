@@ -306,8 +306,9 @@ test("a titleless completed tool update survives a page boundary until its opene
   }));
   const { client, state } = await open(history);
   try {
-    await client.loadOlder();
-    await client.loadOlder();
+    // The open is a screenful, the rest read after first paint (#64821): ask until the opener is in.
+    for (let asks = 0; state.snapshot?.canLoadOlder && asks < 8; asks++) await client.loadOlder();
+    expect(state.snapshot?.canLoadOlder).toBe(false);
     const tool = state.snapshot?.rows.flatMap((row) => row.items ?? []).find((item) => item.kind === "tool") as
       | {
           tool?: {

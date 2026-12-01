@@ -190,7 +190,13 @@ class Daemon {
         lastSeq: this.copy?.lastSeq ?? last,
       });
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
-      const older = this.log.filter((event) => event.seq < Number(p.beforeSeq));
+      // The newest records before `beforeSeq` (and after `afterSeq`). A read for a turn's end
+      // (#69264 `wholeEndedTurn`) names those kinds: only they come, as acpmux filters `kinds`.
+      const after = Number(p.afterSeq ?? -1);
+      const ends = Array.isArray(p.kinds) && p.kinds.includes("turn_end") ? new Set<unknown>(p.kinds) : undefined;
+      const older = this.log.filter(
+        (event) => event.seq < Number(p.beforeSeq) && event.seq > after && (!ends || ends.has(event.kind)),
+      );
       const events = older.slice(-Number(p.limit ?? 400));
       return result({ events, hasMore: events.length < older.length, lastSeq: last });
     }
