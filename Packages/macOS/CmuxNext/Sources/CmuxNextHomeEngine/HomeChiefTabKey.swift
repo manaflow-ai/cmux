@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+internal import CmuxNextHomeModel
 public import Foundation
 
 /// The idempotency key of one chief tab creation (`origin` + `mutation_id`
