@@ -132,22 +132,6 @@ struct PageTabReply<'a> {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct ChiefOpenReq {
-    chief: String,
-    #[serde(default)]
-    workspaces: Vec<Workspace>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct KeyStepReq {
-    #[serde(default)]
-    state: chief_tab_key::KeyState,
-    event: chief_tab_key::KeyEvent,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ActionPlanReq {
     front: action_plan::Front,
     #[serde(default)]
@@ -448,11 +432,11 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
             ops::reply(&home_dock::opens_link(req.scheme.as_deref()))
         }
         "chief_tab_open" => {
-            let req: ChiefOpenReq = ops::parse(request)?;
+            let req: chief_tab_key::OpenRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::is_open(&req.chief, &req.workspaces))
         }
         "chief_tab_key_step" => {
-            let req: KeyStepReq = ops::parse(request)?;
+            let req: chief_tab_key::StepRequest = ops::parse(request)?;
             ops::reply(&chief_tab_key::step(req.state, req.event))
         }
         "chief_action_plan" => {

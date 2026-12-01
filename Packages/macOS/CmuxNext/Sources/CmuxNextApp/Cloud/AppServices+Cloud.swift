@@ -62,9 +62,7 @@ extension AppServices {
         let signedIn = cloud.isSignedIn
         context.remove([.signedIn, .signedOut, .cloudWorkspace])
         context.insert(signedIn ? .signedIn : .signedOut)
-        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil {
-            context.insert(.cloudWorkspace)
-        }
+        if signedIn, let machine = windows.active?.state.machineID, machines.session(machine) != nil { context.insert(.cloudWorkspace) }
         #if DEBUG
         // `debug.cloud_machine_fixture`: a capture's Cloud machine header, with no session or sign-in.
         if debugFixtures.holdsCloudWorkspace { context.insert(.cloudWorkspace) }
@@ -120,6 +118,7 @@ extension AppServices {
             for await state in ObservationStream({ (cloud.isSignedIn, machines.cloud.count, cloud.auth.user?.id, cloud.auth.teamID, cloud.auth.managedTeamID != nil) }) {
                 guard let self else { return }
                 self.cloudContextDidChange()
+                if state.0, state.2 != nil { cloud.lastSeen.markReadyAtLaunch(for: cloud.account) } // the probe's launch mark (CloudLastSeenMachines.readyMark)
                 self.agentTabs.syncCloudAccountActions(services: self)
                 let user = state.0 ? state.2 : nil
                 // The sign-in acpmux mints GitHub App tokens with (GitHubAppLease) follows the user
