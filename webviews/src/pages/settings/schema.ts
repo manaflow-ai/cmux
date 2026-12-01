@@ -35,7 +35,7 @@ export type SettingKind =
   // lists). The daemon checks it and says where a value went wrong (`accepted.problems`).
   | "json";
 
-export type NumberUnit = "points" | "milliseconds" | "seconds" | "minutes" | "days" | "count" | "fraction";
+export type NumberUnit = "points" | "milliseconds" | "seconds" | "minutes" | "days" | "count" | "fraction" | "percent";
 
 export type NumberRange = { min: number; max: number; step: number; unit: NumberUnit; placeholder: number };
 

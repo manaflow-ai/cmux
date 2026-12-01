@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.autocloud.localShare.help" : {
+      "comment" : "Settings > Machines: help under the AutoCloud share slider.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "How much of this Mac AutoCloud's chats and work may use. The rest runs on Cloud machines."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "مقدار ما يمكن لمحادثات AutoCloud وأعماله استخدامه من هذا الـ Mac. يعمل الباقي على أجهزة السحابة."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Koliko ovog Maca smiju koristiti AutoCloudovi razgovori i poslovi. Ostatak radi na mašinama u oblaku."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hvor meget af denne Mac AutoClouds chats og arbejde må bruge. Resten kører på Cloud-maskiner."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wie viel dieses Macs die Chats und Aufgaben von AutoCloud nutzen dürfen. Der Rest läuft auf Cloud-Maschinen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Cuánto de este Mac pueden usar los chats y el trabajo de AutoCloud. El resto se ejecuta en máquinas en la nube."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "La part de ce Mac que les discussions et tâches d'AutoCloud peuvent utiliser. Le reste tourne sur des machines cloud."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quanto di questo Mac possono usare le chat e il lavoro di AutoCloud. Il resto gira su macchine cloud."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud のチャットと作業がこの Mac をどれだけ使えるか。残りはクラウドマシンで実行されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ចំនួន Mac នេះដែលការជជែក និងការងាររបស់ AutoCloud អាចប្រើ។ ផ្នែកដែលនៅសល់ដំណើរការលើម៉ាស៊ីន Cloud។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud의 채팅과 작업이 이 Mac을 얼마나 쓸 수 있는지. 나머지는 클라우드 머신에서 실행됩니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Hvor mye av denne Mac-en AutoClouds chatter og arbeid kan bruke. Resten kjører på skymaskiner."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Jaką część tego Maca mogą używać czaty i prace AutoCloud. Reszta działa na maszynach w chmurze."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Quanto deste Mac as conversas e o trabalho do AutoCloud podem usar. O resto roda em máquinas na nuvem."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Какую часть этого Mac могут использовать чаты и задачи AutoCloud. Остальное выполняется на облачных машинах."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "แชตและงานของ AutoCloud ใช้ Mac เครื่องนี้ได้มากแค่ไหน ส่วนที่เหลือทำงานบนเครื่องคลาวด์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud sohbetlerinin ve işlerinin bu Mac'in ne kadarını kullanabileceği. Kalanı Cloud makinelerinde çalışır."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Яку частину цього Mac можуть використовувати чати й завдання AutoCloud. Решта працює на хмарних машинах."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Lượng máy Mac này mà cuộc trò chuyện và công việc của AutoCloud được dùng. Phần còn lại chạy trên máy Cloud."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud 的聊天和工作可使用本机的多少资源。其余的在云端机器上运行。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "AutoCloud 的聊天和工作可使用本機的多少資源。其餘的在雲端機器上執行。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -12,6 +12,7 @@ afterAll(() => restore());
 const { changeValue, click, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
 const { isDuration } = await import("./editors/DurationEditor");
 const { ROW_LEVELS } = await import("./rowLevelsData");
+const { ROW_GATES } = await import("./rowGates");
 const { DENSITY_CARD_ROWS } = await import("./density");
 const { BACKDROP_ROWS } = await import("./components/HostCards");
 const { CHIEF_PET_ROWS } = await import("./components/ChiefPetCard");
@@ -41,6 +42,9 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
       if (row.key === "app.uiScale") return has("select") && !has("input") ? null : "no zoom menu";
       // A time row with a wide range is a menu of durations (DurationEditor), not a slider.
       if (isDuration(row)) return has("select") && !has('input[type="range"]') ? null : "no duration menu";
+      // AutoCloud's share is the shared LocalShareSlider (session info draws it too): slider + percent.
+      if (row.key === "autocloud.localShare")
+        return has('input[type="range"]') && has(".local-share-value") ? null : "no share slider";
       return has('input[type="range"]') && has("input.number") ? null : "no slider + field";
     case "color":
       return has('input[type="color"]') && has("input.hex") ? null : "no swatch + hex field";
@@ -109,6 +113,14 @@ describe("editors", () => {
         if (hidden) {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: drawn on ${category.id}`);
+          continue;
+        }
+        // A gated row (rowGates.ts) is not drawn while its gate switch is off, as it is by default
+        // (autoCloudShare.test.tsx checks it drawn with the gate on).
+        const gate = ROW_GATES[row.key];
+        if (gate !== undefined && rowsByKey.get(gate)?.default !== true) {
+          if (page.container.querySelector(`[data-row-key="${row.key}"]`))
+            failures.push(`${row.key}: drawn with ${gate} off`);
           continue;
         }
         // The Theme section draws appearance.theme as its theme picker.

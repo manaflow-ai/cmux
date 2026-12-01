@@ -59,7 +59,7 @@ name, a syntax example). A row:
                  choices another source defines (a catalog in Swift, another schemas table);
                  `choices` may then be empty, and the default may be one of them
   range          {min, max, step, unit, placeholder?}: number, choice_or_number and number_list rows;
-                 unit is points | milliseconds | seconds | minutes | days | count | fraction;
+                 unit is points | milliseconds | seconds | minutes | days | count | fraction | percent;
                  placeholder (default min) is where the control sits while a null default is unset
   url_key        choice_or_url only: the object member that holds the address
   shape          json only: the value's JSON Schema (draft 2020-12), type "array" or "object", of
@@ -287,7 +287,7 @@ def load_generator_sections():
 
 SYMBOL = __import__("re").compile(r"^[a-z0-9]+(\.[a-z0-9]+)*$")
 MEMBER = __import__("re").compile(r"^[A-Z][A-Za-z0-9]*\.[a-z][A-Za-z0-9]*$")
-UNITS = {"points", "milliseconds", "seconds", "minutes", "days", "count", "fraction"}
+UNITS = {"points", "milliseconds", "seconds", "minutes", "days", "count", "fraction", "percent"}
 ROW_FIELDS = {"key", "name", "note", "title", "help", "summary", "kind", "choices", "choices_from", "range", "url_key", "default",
               "default_label", "placeholder", "aliases", "keywords", "consumers", "palette_hidden", "page_hidden",
               "palette_shown", "swift_enum", "swift_owner", "shape"}
