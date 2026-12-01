@@ -747,6 +747,7 @@ machine list
 machine <selector> show
 machine <selector> session list
 machine <selector> session <selector> open
+machine request --vcpu N [--mem GIB] [--fanout K] [--kind linux|mac|gpu] --for "why" [--until DONE|2h] [--json]
 
 session list
 session <selector> open|show|snapshot|events|ping|shutdown
@@ -782,7 +783,7 @@ agent message release <message-id> --recipient <agent> --approve|--decline
 agent message unsend <message-id> [--recipient <agent>]
 agent inbox [<agent>] [--state <state>] [--limit <n>] [--ack]
 agent report --terminal <selector> --state working|blocked|idle|ended|unknown --source <source>
-agent hook emit --source <provider> --event <native-event> [--terminal <id>]
+agent hook emit --source <provider> --event <native-event> [--terminal <id>] [--deadline-ms <n>]
 agent hook install|uninstall|status [provider...]
 
 agent ls [--all] [--json]
@@ -1120,7 +1121,8 @@ status and line counts, adds patches only with `--patch` (each cut at
 `--max-patch-bytes`, 262144 by default, and marked `patch_truncated`; each
 hunk keeps `--context-lines` unchanged lines around it, 3 by default), lists at
 most `--max-files` (500) files with the rest counted in `files_omitted`, and
-counts at most 200 untracked files, reporting the rest as `untracked_skipped`.
+counts the lines of untracked text files up to 16 MiB of them per read, in
+path order, reporting the files past it as `untracked_uncounted`.
 `--after-path` (`after_path`) lists the files after a path, so the reply's
 `next_path` reads the next page. With `--patch` and exactly one file path,
 `--patch-offset` (`patch_offset`, a decimal byte offset; start at 0) returns a

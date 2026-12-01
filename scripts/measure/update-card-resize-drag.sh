@@ -6,6 +6,10 @@
 #
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/update-card-resize-drag.sh \
 #     --ref <sha with this script> --artifact artifacts/update-card-drag --arg=--arm=base@<sha> --arg=--arm=head@<sha>
+#
+# Each arm runs dark over a striped backdrop and snapshots the window after every leg (artifacts/update-card-drag/NAME/
+# shots/): UCD-STEP carries card_std/ref_std (the luminance spread over the card and the sidebar above it) and the
+# build's own glass report. For the glass itself pass an arm from before #60682 (95456ab6) as well.
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 . scripts/measure/app-at-commit.sh
@@ -29,7 +33,7 @@ xcrun swiftc -O scripts/cmux-next/pointer-probe.swift -o "$out/pointer-probe" 2>
   || { echo "UCD-FAIL pointer-probe did not compile: $(head -c 300 "$out/probe.err")"; exit 1; }
 
 status=0
-for arm in "${arms[@]}"; do
+for arm in ${arms[@]+"${arms[@]}"}; do
   name="${arm%%@*}" sha="${arm#*@}"
   app="$(measure_app_at_commit "$sha" "ucd-$name" "$out/at-$name")" || { echo "UCD-FAIL $name build at $sha"; status=1; continue; }
   echo "UCD-BUILT $name $sha $app"

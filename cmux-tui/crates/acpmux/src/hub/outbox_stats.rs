@@ -31,6 +31,7 @@ pub(crate) const SAVE_EVERY_MS: u64 = 10_000;
 
 /// The failure classes a failed delivery is counted under: a bounded set, so the file and the
 /// status stay small whatever the errors say.
+#[cfg(test)]
 pub(crate) const CLASSES: &[&str] = &[
     "unknown_recipient",
     "no_session",
@@ -257,6 +258,6 @@ pub fn ls_line(stats: &Value) -> Option<String> {
     Some(line)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "outbox_stats_tests.rs"]
 mod tests;

@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use sha1::{Digest as _, Sha1};
 
 use crate::manifest::{Case, Item, Kind, Manifest};
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 use crate::sparse::Sparse;
 use crate::{Fetch, FetchError};
 
@@ -237,7 +237,38 @@ pub fn ls_tree_cached_with(
     let temp = cache.with_extension(format!("tmp{}", std::process::id()));
     std::fs::write(&temp, &bytes)?;
     std::fs::rename(&temp, cache)?;
+    if let Some(parent) = cache.parent() {
+        prune_listings(parent);
+    }
     Ok(items)
+}
+
+/// The listings folder every mount of `git_dir` shares by default: a new worktree's own keep
+/// starts empty, and with no listing beside it `ls_tree_cached_with` reads every blob's size and
+/// fetches each absent blob before the mount comes up (31-195 s for cmux's 77,000 files on a
+/// loaded lane VM, 2026-11-27, against 1-2 s from the last commit's listing). In the mirror, so
+/// wt, the cloud start and any other caller of one mirror share it with no flag.
+pub fn shared_trees(git_dir: &Path) -> PathBuf {
+    git_dir.join("cmux-projection-trees")
+}
+
+/// Listings a shared folder keeps (about 10 MB each for cmux): the newest are the ones a new
+/// commit's sizes come from, and an older commit's listing is rebuilt from them in about a second.
+pub const KEPT_LISTINGS: usize = 8;
+
+/// Removes all but the newest [`KEPT_LISTINGS`] listings in `folder` (temp files, named with a
+/// dot, are left to their writers).
+fn prune_listings(folder: &Path) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let mut listings: Vec<_> = entries
+        .flatten()
+        .filter(|entry| !entry.file_name().to_string_lossy().contains('.'))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    listings.sort_by_key(|b| std::cmp::Reverse(b.0));
+    for (_, path) in listings.into_iter().skip(KEPT_LISTINGS) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Each blob's size in the newest listing beside `cache` (its folder's other files), if any.
@@ -701,20 +732,44 @@ pub struct Worktree {
 }
 
 impl Worktree {
-    /// Validates a name and refuses to take over an ordinary or differently mounted worktree.
+    /// Checks that an existing admin directory belongs to this projection, without writing it.
     pub fn validate(git_dir: &Path, name: &str, at: &Path) -> anyhow::Result<Self> {
-        let path = Path::new(name);
+        let name_path = Path::new(name);
         anyhow::ensure!(
-            path.components().count() == 1
-                && matches!(path.components().next(), Some(std::path::Component::Normal(_))),
+            name_path.components().count() == 1
+                && matches!(name_path.components().next(), Some(std::path::Component::Normal(_))),
             "invalid worktree name {name:?}"
         );
-        let admin = git_dir.join("worktrees").join(path);
-        if admin.exists() {
-            let expected = format!("{}\n", at.join(".git").display());
-            let held = std::fs::read_to_string(admin.join("gitdir"))
-                .map_err(|error| anyhow::anyhow!("cannot inspect worktree {name:?}: {error}"))?;
-            anyhow::ensure!(held == expected, "worktree {name:?} is not owned by this projection");
+        let admin = git_dir.join("worktrees").join(name_path);
+        match std::fs::symlink_metadata(&admin) {
+            Ok(metadata) => {
+                anyhow::ensure!(
+                    metadata.file_type().is_dir(),
+                    "worktree admin {} is not a directory",
+                    admin.display()
+                );
+                let expected_gitdir = format!("{}\n", at.join(".git").display());
+                let checks = [
+                    ("commondir", b"../..\n".as_slice()),
+                    ("gitdir", expected_gitdir.as_bytes()),
+                    ("locked", b"a cmux-projection mount\n".as_slice()),
+                ];
+                for (file, expected) in checks {
+                    let held = std::fs::read(admin.join(file)).map_err(|error| {
+                        anyhow::anyhow!(
+                            "worktree admin {} is not owned by this projection: cannot read {file}: {error}",
+                            admin.display()
+                        )
+                    })?;
+                    anyhow::ensure!(
+                        held == expected,
+                        "worktree admin {} is not owned by this projection",
+                        admin.display()
+                    );
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
         Ok(Self { admin })
     }
@@ -732,8 +787,52 @@ impl Worktree {
         excludes: &[String],
     ) -> anyhow::Result<Self> {
         let worktree = Self::validate(git_dir, name, at)?;
-        let admin = worktree.admin.clone();
-        std::fs::create_dir_all(&admin)?;
+        let admin = &worktree.admin;
+
+        let mut bare = git(git_dir);
+        bare.args(["config", "--bool", "core.bare"]);
+        let bare = output(bare).is_ok_and(|out| config_is_true(&out));
+        let mut shared_bare = Command::new("git");
+        shared_bare
+            .arg("config")
+            .arg("--file")
+            .arg(git_dir.join("config"))
+            .args(["--bool", "core.bare"]);
+        let shared_bare = output(shared_bare).is_ok_and(|out| config_is_true(&out));
+        let mut extension = git(git_dir);
+        extension.args(["config", "--bool", "extensions.worktreeConfig"]);
+        let extension_enabled = output(extension).is_ok_and(|out| config_is_true(&out));
+        if shared_bare {
+            // A bare mirror's `core.bare=true` used to live in the shared config.  Once
+            // worktreeConfig is enabled that value is inherited by every ordinary worktree,
+            // making `git status` there fail with "must be run in a work tree".  Move the
+            // setting to the mirror's own worktree config before enabling the extension, then
+            // remove it from the shared config so ordinary worktrees stay non-bare.
+            let main_config = git_dir.join("config.worktree");
+            let mut command = Command::new("git");
+            command.arg("config").arg("--file").arg(&main_config);
+            command.args(["core.bare", "true"]);
+            output(command)?;
+            if !extension_enabled {
+                let mut command = git(git_dir);
+                command.args(["config", "extensions.worktreeConfig", "true"]);
+                output(command)?;
+            }
+            let mut command = git(git_dir);
+            command.args(["config", "--unset", "core.bare"]);
+            output(command)?;
+        }
+
+        std::fs::create_dir_all(git_dir.join("worktrees"))?;
+        match std::fs::create_dir(admin) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                // A concurrent claimant may have created this directory after the first
+                // validation. Re-read all ownership markers before touching any file.
+                Self::validate(git_dir, name, at)?;
+            }
+            Err(error) => return Err(error.into()),
+        }
         // Each file is written only when its bytes change: build scripts watch `HEAD` (cmux's
         // build identity does), and a rewrite with the same commit would rerun them.
         write_if_changed(&admin.join("commondir"), b"../..\n")?;
@@ -748,11 +847,9 @@ impl Worktree {
         }
         write_if_changed(&exclude, text.as_bytes())?;
         write_if_changed(&admin.join("index"), index)?;
-        // git reads a worktree's own config only with extensions.worktreeConfig (the lane mirrors
-        // have it); without it the build output links show as untracked, and nothing else differs.
-        let mut command = git(git_dir);
-        command.args(["config", "--bool", "extensions.worktreeConfig"]);
-        if output(command).is_ok_and(|out| out.starts_with(b"true")) {
+        // Git reads a worktree's own config only with extensions.worktreeConfig. Enable it for
+        // bare mirrors too; without it the build output links show as untracked.
+        if bare || extension_enabled {
             let config = admin.join("config.worktree");
             let mut read = Command::new("git");
             read.arg("config").arg("--file").arg(&config).args(["--get", "core.excludesFile"]);
@@ -763,6 +860,12 @@ impl Worktree {
                 command.arg("core.excludesFile").arg(&exclude);
                 output(command)?;
             }
+            if bare {
+                let mut command = Command::new("git");
+                command.arg("config").arg("--file").arg(&config);
+                command.args(["core.bare", "false"]);
+                output(command)?;
+            }
         }
         Ok(worktree)
     }
@@ -771,7 +874,7 @@ impl Worktree {
     /// `info/sparse-checkout` count as the same), so an index written for other patterns is
     /// written again.
     #[must_use]
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub fn sparse_matches(admin: &Path, sparse: Option<&Sparse>) -> bool {
         let held = std::fs::read_to_string(admin.join("info").join("sparse-checkout")).ok();
         held.as_deref() == sparse.map(Sparse::text)
@@ -780,7 +883,7 @@ impl Worktree {
     /// Records `sparse` as this worktree's sparse patterns the way `git sparse-checkout set
     /// --no-cone` does: the patterns in `info/sparse-checkout`, `core.sparseCheckout=true` and
     /// `core.sparseCheckoutCone=false` in the worktree's own config. None turns sparse off again.
-    #[cfg(any(target_os = "linux", test))]
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub fn set_sparse(&self, git_dir: &Path, sparse: Option<&Sparse>) -> anyhow::Result<()> {
         let file = self.admin.join("info").join("sparse-checkout");
         let config = self.admin.join("config.worktree");
@@ -825,6 +928,23 @@ impl Worktree {
     pub fn gitfile(admin: &Path) -> String {
         format!("gitdir: {}\n", admin.display())
     }
+}
+
+/// Whether remounting may replace the worktree's HEAD and index.  A symbolic HEAD means that
+/// somebody used ordinary Git in the mounted checkout (for example `git switch -c topic`), so a
+/// non-fresh remount must refuse instead of silently discarding that branch and its staged state.
+pub fn remount_needs_reset(admin: &Path, commit: &str, fresh: bool) -> anyhow::Result<bool> {
+    let head = std::fs::read_to_string(admin.join("HEAD")).ok();
+    if !fresh && head.as_deref().is_some_and(|head| head.trim_start().starts_with("ref:")) {
+        anyhow::bail!(
+            "existing projection worktree has a symbolic HEAD; refusing remount without --fresh"
+        );
+    }
+    Ok(fresh || head.is_none_or(|head| head.trim() != commit) || !admin.join("index").exists())
+}
+
+fn config_is_true(value: &[u8]) -> bool {
+    value.strip_suffix(b"\n").unwrap_or(value) == b"true"
 }
 
 /// Writes `bytes` to `file` (through a temporary file) unless it already holds them, so its mtime

@@ -140,4 +140,39 @@ import Testing
         for _ in 0..<20 { await Task.yield(); sidebar.needsLayout = true; sidebar.layoutSubtreeIfNeeded() }
         #expect(!sidebar.nowPlayingCardView.isHidden && !sidebar.nowPlayingCardView.frame.isEmpty, "a tip pushed Now Playing out")
     }
+    /// cmux#66319: under Notify Only a newer Nightly found by a check nobody asked for (the release
+    /// push's, the fast check's, a scheduled one) drew nothing the person saw, only the footer's
+    /// quiet icon, so the update sat found until a manual Check for Updates. It is the sidebar's
+    /// notice card with its Update button, and it takes the slot from Now Playing.
+    @Test func aBackgroundFoundUpdateUnderNotifyOnlyShowsTheCardOverNowPlaying() async throws {
+        let updater = Self.updater(feed: HeldFeed())
+        updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: false)
+        updater.debugIndicatorPhase = .checking
+        updater.debugIndicatorPhase = .available(version: "1.0.0-nightly.200")
+        #expect(!updater.flow.userAsked, "the test's check was the person's own")
+        let notice = try #require(SidebarCardFeed.noticeCard(updater, registry: nil), "the found update gave no notice card")
+        #expect(notice.id == SidebarCardFeed.updateCardID)
+        #expect(notice.actions.contains { $0.id == UpdateCardAction.update.rawValue }, "the found update's card has no Update button")
+        #expect(notice.userAsked, "the found update's card hides behind Now Playing")
+        #expect(updater.availableButton == nil, "the found update showed the card and the footer icon")
+        _ = NSApplication.shared
+        let model = SidebarModel()
+        let sidebar = SidebarView(model: model, design: DesignSettings())
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: Metrics.sidebarWidth, height: 640), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = sidebar
+        sidebar.frame = NSRect(x: 0, y: 0, width: Metrics.sidebarWidth, height: 640)
+        defer { window.close() }
+        model.nowPlaying = NowPlayingCardTests.track()
+        model.noticeCard = notice
+        let deadline = ContinuousClock.now + .seconds(5)
+        func noticeShows() -> Bool { !sidebar.noticeCardView.isHidden && !sidebar.noticeCardView.frame.isEmpty }
+        while !noticeShows(), ContinuousClock.now < deadline {
+            await Task.yield()
+            sidebar.needsLayout = true
+            sidebar.layoutSubtreeIfNeeded()
+        }
+        #expect(noticeShows(), "the found update's card did not show in the sidebar")
+    }
 }

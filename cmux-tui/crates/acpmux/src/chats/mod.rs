@@ -667,10 +667,15 @@ pub fn key_text(key: &ChatKey) -> String {
     format!("{}:{}", key.harness.id(), key.session_id)
 }
 
-/// Parses `key_text`.
+/// Parses `key_text`. The acpmux harness id `claude` (what classic cmux recorded and the
+/// classic import passes on) reads as the index's `claude-code`, so a key built from a
+/// session's harness opens its chat instead of refusing it.
 pub fn parse_key(text: &str) -> Option<ChatKey> {
     let (harness, session_id) = text.split_once(':')?;
-    let harness = AdapterKind::from_id(harness)?;
+    let harness = match harness {
+        "claude" => AdapterKind::ClaudeCode,
+        id => AdapterKind::from_id(id)?,
+    };
     (!session_id.is_empty()).then(|| ChatKey { harness, session_id: session_id.to_owned() })
 }
 
@@ -697,12 +702,16 @@ pub fn change_value(numbered: &SeqChange) -> Value {
 }
 
 // What one activity change costs a chat window at 100, 1,000 and 3,000 chats (manual).
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "update_cost_bench.rs"]
 mod update_cost_bench;
 
 // What one appended transcript line costs the chats page's text, god chat and small (manual;
 // it reads Linux's `/proc/self/io`).
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, acpmux_tests_rest, target_os = "linux"))]
 #[path = "follow_bench.rs"]
 mod follow_bench;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "parse_key_tests.rs"]
+mod parse_key_tests;
