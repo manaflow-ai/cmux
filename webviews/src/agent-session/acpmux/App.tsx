@@ -253,7 +253,7 @@ import { droppedPaths } from "./composer/intakeFiles";
 import { pushedDropPaths, uploadDropped } from "./composer/dropPush";
 import { useToolCards } from "./toolCards/toolCardStore";
 import {
-  COMPUTER_USE_PREVIEW_RESERVE,
+  useComputerUsePreviewReserve,
   useComputerUsePreview,
   computerUsePreviewDocked,
   useComputerUsePreviewControls,
@@ -10290,7 +10290,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // terms: Session Info's push pins the column. The transcript keeps it only in a wide enough chat.
   const chatMinimapOn = useChatMinimap();
   const chatMinimapBeside = chatMinimapOn && !quick && !inspectorOpen && !(sessionInfo.shown && sessionInfoPushes);
-  const columnEndReserve = previewBeside ? COMPUTER_USE_PREVIEW_RESERVE : 0;
+  const previewReserve = useComputerUsePreviewReserve();
+  const columnEndReserve = previewBeside ? previewReserve : 0;
   // What the chat waits on the person for: the running turn's line says it, never "Thinking".
   const waiting = chatWaitsOn({
     trust: trustAsk.ask,
