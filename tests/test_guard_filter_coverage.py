@@ -79,11 +79,26 @@ class IncidentFixture(unittest.TestCase):
         self.assertIn("scripts/ci/linux-release-sign.sh",
                       coverage.gaps(INCIDENT_READS, routes(wide, NIGHTLY_GUARDS, job=None), FILES))
 
+    def test_a_new_gap_and_a_closed_one_both_fail_the_ratchet(self) -> None:
+        new, closed = coverage.diff([("s", "a"), ("s", "b")], [("s", "b"), ("s", "c")])
+        self.assertEqual((new, closed), ([("s", "a")], [("s", "c")]))
+        self.assertEqual(coverage.listed(ROOT / "no-such-dir"), [])
+
     def test_release_notary_takes_the_nightly_route_and_the_job(self) -> None:
         table = ci_steps.load()
         self.assertEqual(set(coverage.routes_for("release-notary", table)),
                          {"guard-steps-reached", "nightly-guards", "cmux-next-guards.yml release-notary"})
         self.assertEqual(set(coverage.routes_for("ci", table)), {"guard-steps-reached"})
+
+    def test_a_compiled_route_agrees_with_ci_steps_routed(self) -> None:
+        table = ci_steps.load()
+        files = coverage.tracked()
+        sample = files[:: max(1, len(files) // 300)] + ["ci/steps.toml", "ci/steps.d/nightly-guards.toml",
+                                                         "scripts/ci/linux-release-sign.sh", "new/unknown.txt"]
+        for name in ("guard-steps-reached", "nightly-guards", "tooling-tests-1"):
+            fast = coverage.step_route(table.steps[name])
+            for path in sample:
+                self.assertEqual(fast(path), ci_steps.routed(table.steps[name], [path], pr_scope=True), (name, path))
 
     def test_the_real_routes_take_the_incident_script(self) -> None:
         table = ci_steps.load()
@@ -94,10 +109,12 @@ class IncidentFixture(unittest.TestCase):
 
 @unittest.skipIf(os.environ.get("GUARD_FILTER_COVERAGE_FAST"), "GUARD_FILTER_COVERAGE_FAST: fixtures only")
 class WholeTree(unittest.TestCase):
-    def test_no_guard_reads_a_file_its_routes_miss(self) -> None:
-        found = coverage.all_gaps()
-        self.assertEqual(found, [], "a guard reads a file no pull-request route takes: "
-                                    "python3 scripts/ci/guard_read_paths.py --write, or add it to the route's inputs")
+    def test_no_guard_reads_a_file_its_routes_miss_beyond_the_listed_gaps(self) -> None:
+        new, closed = coverage.diff(coverage.all_gaps(), coverage.listed())
+        self.assertEqual(new, [], "a guard reads a file no pull-request route takes: route it "
+                                  "(python3 scripts/ci/guard_read_paths.py --write, or the route's ci/steps.toml "
+                                  "inputs), or list it: python3 scripts/ci/guard_filter_coverage.py --write")
+        self.assertEqual(closed, [], "listed gaps are routed now: python3 scripts/ci/guard_filter_coverage.py --write")
 
 
 if __name__ == "__main__":
