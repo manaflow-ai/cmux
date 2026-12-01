@@ -84,7 +84,10 @@ jobs:
           SPLIT: ${{ inputs.split || '' }}
           DIVERGENCE: ${{ inputs.divergence || false }}
           # A pull request that touches the Fork first or merge-back path measures it; otherwise the input picks.
-          MODE: ${{ inputs.mode || (contains(github.head_ref, 'risky') && 'risky' || contains(github.head_ref, 'autocloud-fork-7') && 'merge' || 'placement') }}
+          # Merge mode needs `acp fork-merge` in the staging VM image, which ships only after its PR merges
+          # (run 46566491523: "unrecognized subcommand 'fork-merge'"), so a pull request runs placement and
+          # merge mode is a dispatch (mode=merge) once the image carries it.
+          MODE: ${{ inputs.mode || (contains(github.head_ref, 'risky') && 'risky' || 'placement') }}
         run: |
           set -o pipefail
           # Divergence (cmux-platform Divergence.ts): one fork, 1 GiB written, a meter read, a pause; about 16 min.
