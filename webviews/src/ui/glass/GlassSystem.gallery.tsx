@@ -42,7 +42,7 @@ const POPOVER: CSSProperties = {
   "--glass-tint": "color-mix(in srgb, var(--glass-surface) var(--ds-glass-popover-tint), transparent)",
   "--glass-backdrop": "var(--ds-glass-popover-blur)",
   "--glass-elevation": "var(--elevation-2)",
-  borderRadius: "var(--ds-radius-composer)",
+  borderRadius: "var(--grid-composer-corner)",
 } as CSSProperties;
 
 const TEXT_BLOCK: CSSProperties = { position: "absolute", lineHeight: 1.55, overflow: "hidden" };

@@ -81,7 +81,7 @@ const composer = (variant: string, text = placeholder, entry = "agent-pane.compo
     left("text", text, "text", token("composer-text")),
     trail(`${last} svg`, token("composer-trail-center")),
     value("control size", plus, "width", token("composer-control")),
-    value("radius", ":scope", "radius", token("composer-radius")),
+    value("radius", ":scope", "radius", token("composer-corner")),
     ...(variant === "attach-screenshot" ? [] : [value("box height", ":scope", "height", token("composer-box"))]),
     mid(text, plus),
     ...centered(`${plus} svg`, plus),
@@ -96,7 +96,7 @@ const draftLines = scene("composer.box", "agent-pane.composer-row", "grid-draft-
   left("lead", `${plus} svg`, "cx", token("composer-lead-center")),
   left("text", ".acpmux-md p", "text", token("composer-text")),
   trail(".acpmux-mic svg", token("composer-trail-center")),
-  value("radius", ":scope", "radius", token("composer-radius")),
+  value("radius", ":scope", "radius", token("composer-corner")),
   ...centered(`${plus} svg`, plus),
   value("mid: trailing control", ".acpmux-mic", "cy", point(plus, "cy")),
 ]);

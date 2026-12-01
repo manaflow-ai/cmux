@@ -15,7 +15,6 @@
     { "schema": "namedRadii[name=control].var", "read": "fallbackPx", "swift": "CmuxNextDesignTokens/DesignTokens.swift:radiusControl" },
     { "schema": "namedRadii[name=popup].px", "read": "px", "swift": "CmuxNextDesignTokens/DesignTokens.swift:radiusPopup" },
     { "schema": "namedRadii[name=card].px", "read": "px", "swift": "CmuxNextDesignTokens/DesignTokens.swift:radiusCard" },
-    { "schema": "namedRadii[name=composer].px", "read": "px", "swift": "CmuxNextDesignTokens/DesignTokens.swift:radiusComposer" },
     { "schema": "dialog.padding", "read": "px", "swift": "CmuxNextDesignTokens/DesignTokens.swift:dialogPadding", "optional": true },
     { "schema": "glass[name=chrome].tint", "read": "percent", "swift": "CmuxNextDesignTokens/DesignTokens.swift:glassPlainTint" },
     { "schema": "glass[name=chrome].blur", "read": "blurPx", "swift": "CmuxNextDesignTokens/DesignTokens.swift:glassPlainBlur" },

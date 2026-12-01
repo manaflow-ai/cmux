@@ -132,7 +132,7 @@ function WallpaperLightGallery(props: Props) {
           <div
             className="ui-glass ui-glass-floats ui-glass-material acpmux-composer-box"
             style={{
-              borderRadius: "var(--ds-radius-composer)",
+              borderRadius: "var(--grid-composer-corner)",
               padding: "var(--ds-space-3)",
               minHeight: 64,
               color: "var(--cmux-text-secondary)",
