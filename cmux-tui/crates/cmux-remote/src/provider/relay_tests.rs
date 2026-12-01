@@ -282,10 +282,7 @@ async fn relay_dial_bounds_fragmented_messages_and_disables_nagle() {
             Ok(socket) => socket,
             Err(_) => panic!("bounded relay WebSocket dial failed"),
         };
-    let Some(stream) = (match socket.get_ref() {
-        MaybeTlsStream::Plain(io) => io.tcp(),
-        _ => None,
-    }) else {
+    let Some(stream) = relay_io::tcp_of(socket.get_ref()) else {
         panic!("test relay did not use a plain TCP stream");
     };
     assert!(stream.nodelay().unwrap(), "relay dial left Nagle enabled");

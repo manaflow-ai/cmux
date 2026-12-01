@@ -17,14 +17,12 @@ pub(crate) enum RelayIo {
     Mux(DuplexStream),
 }
 
-impl RelayIo {
-    /// The TCP connection, when the socket has one of its own.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn tcp(&self) -> Option<&TcpStream> {
-        match self {
-            Self::Tcp(stream) => Some(stream),
-            Self::Mux(_) => None,
-        }
+/// The TCP connection under a relay socket, when it has one of its own.
+#[cfg(test)]
+pub(crate) fn tcp_of(stream: &tokio_tungstenite::MaybeTlsStream<RelayIo>) -> Option<&TcpStream> {
+    match stream {
+        tokio_tungstenite::MaybeTlsStream::Plain(RelayIo::Tcp(stream)) => Some(stream),
+        _ => None,
     }
 }
 
