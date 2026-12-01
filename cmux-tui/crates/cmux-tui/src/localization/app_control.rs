@@ -516,7 +516,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         unhealthy: "unhealthy: a check failed",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "usage: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --log\nappends the report as one JSON line to ~/Library/Logs/cmux/perf-doctor.jsonl; --log-file to another file.",
+        usage: "usage: cmux app perf doctor [--seconds <1-120>] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --log\nappends the report as one JSON line to ~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file.",
         title: "perf doctor",
         frames: "frames",
         input: "input",

@@ -82,6 +82,11 @@ export interface Env {
   readonly NOTIFY_LIMIT?: RateLimit
   /** Mailbox replies per user (PROTOCOL.md "Reply mailbox"). */
   readonly MAILBOX_LIMIT?: RateLimit
+  /**
+   * Store-and-forward limits per plan (src/mailbox-limits.ts, PROTOCOL.md "Limits per plan"): JSON keyed by plan.
+   * Absent or unreadable: every account gets the free limits.
+   */
+  readonly MAILBOX_PLAN_LIMITS?: string
   /** Team creations per user (they make Stack teams with the server key). */
   readonly TEAM_LIMIT?: RateLimit
   /** Milliseconds before an isolate retries a failed team hub retire (default 10 s; tests set 0). */
