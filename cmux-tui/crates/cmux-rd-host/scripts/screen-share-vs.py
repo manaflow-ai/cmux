@@ -215,6 +215,17 @@ CELLS = 20
 GUARD = (True, False, True, False)
 
 
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
+
+
 def marker_click_at(line):
     """mac-marker's `marker-origin X,Y click-at X,Y` line -> [x, y] of its gray pad, where a click or
     scroll counts and touches no read cell (None: the line names none)."""
@@ -415,7 +426,7 @@ LEDGER_SCHEMA = "cmux.rd-stage-ledger/1"
 # (row, budget p50 ms, from -> to, the breakdown keys summed for it today or None)
 BUDGET_ROWS = (
     ("Input", 3, "viewer key down -> host inject", ("up", "inject")),
-    ("Screen", 12, "inject -> ScreenCaptureKit display time", ("draw",)),
+    ("Screen", 22, "inject -> ScreenCaptureKit display time", ("draw",)),
     # Screen's parts (budget None: inside Screen's), from the marker app's `commit N T_US` line
     # (--verbose): its own draw, and the window server's wait for the vsync it composites at.
     (" Draw", None, "inject -> marker app committed its draw", ("commit",)),
@@ -423,15 +434,15 @@ BUDGET_ROWS = (
      ("composite",)),
     # Below zero when the encoder starts before the host's own glass shows the frame: Screen ends
     # at the vsync ScreenCaptureKit composited the frame for, usually still ahead when it arrives.
-    ("Capture", 8, "display time -> encode start", ("sck", "gate")),
+    ("Capture", 1, "display time -> encode start", ("sck", "gate")),
     # Capture's parts, rows of their own (budget None: inside Capture's). Capture is
     # Gate wait + Readback - Frame lead.
     (" Frame lead", None, "frame handed over -> display time (Capture is this much less)", ("lead",)),
     (" Gate wait", None, "frame ready -> capture start (encode start without it)", ("gate_wait",)),
     (" Readback", None, "capture start -> encode start", ("readback",)),
     ("Encode", 8, "encode start -> bitstream", ("encode",)),
-    ("Send", 8, "bitstream -> last datagram on the wire", ("send",)),
-    ("Network", 2, "wire -> last shard received", ("down",)),
+    ("Send", 6, "bitstream -> last datagram on the wire", ("send",)),
+    ("Network", 1, "wire -> last shard received", ("down",)),
     ("Reassembly", 1, "last shard -> frame released", None),
     ("Decode", 5, "released -> decoded", ("decode",)),
     ("Present", 10, "decoded -> on screen", None),
@@ -1216,7 +1227,7 @@ def cmd_clock_serve(args):
     print(json.dumps({"listening": s.getsockname()[1]}), flush=True)
     end = time.time() + args.seconds
     while time.time() < end:
-        r, _, _ = select.select([s, sys.stdin], [], [], 0.5)
+        r, _, _ = (_readable([s, sys.stdin], 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
             return  # the orchestrator went away
         if s not in r:
@@ -1282,7 +1293,7 @@ def clock_serve_tcp(args):
     end = time.time() + args.seconds
     conns = []
     while time.time() < end:
-        r, _, _ = select.select([s, sys.stdin] + conns, [], [], 0.5)
+        r, _, _ = (_readable([s, sys.stdin] + conns, 0.5), [], [])
         if sys.stdin in r and not os.read(sys.stdin.fileno(), 4096):
             return  # the orchestrator went away
         for c in r:
@@ -1694,7 +1705,7 @@ def bridge(conn, p):
     out = p.stdout.fileno()
     sock = conn.fileno()
     while p.poll() is None:
-        r, _, _ = select.select([sock, out], [], [], 0.5)
+        r, _, _ = (_readable([sock, out], 0.5), [], [])
         if sock in r:
             data = os.read(sock, 65536)
             if not data:
@@ -1729,7 +1740,7 @@ def cmd_rig_call(args):
         return
     inp = sys.stdin.fileno()
     while True:
-        r, _, _ = select.select([inp, s], [], [])
+        r, _, _ = (_readable([inp, s]), [], [])
         if inp in r:
             data = os.read(inp, 65536)
             if not data:
@@ -2168,7 +2179,7 @@ def rfb_next(client, wait_s):
     sock = client.t.sock
     pending = getattr(client, "pending", None)
     if not (pending and pending()):
-        r, _, _ = select.select([sock], [], [], max(wait_s, 0))
+        r, _, _ = (_readable([sock], max(wait_s, 0)), [], [])
         if not r:
             return None
     client.t.set_timeout(RFB_MESSAGE_S)

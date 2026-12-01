@@ -3,9 +3,9 @@
 # manaflow-ai selects a GitHub-hosted runner, so a GitHub billing block or a
 # hosted queue never stops it (tests/test_ci_self_hosted_guard.sh,
 # check_no_github_hosted_runners). Deterministic cases (tests/eval_*.rs) gate;
-# model cases (evals/cases/*.json) run through the team subrouter on the tailnet
+# model cases (evals/cases/*.json) run through the team account gateway on the tailnet
 # and are reported in the job summary. When the model route is down they are
-# skipped with a warning, so a subrouter outage never reads as a Chief failure.
+# skipped with a warning, so an account gateway outage never reads as a Chief failure.
 #
 # CI cut 2026-11-24 (goal ci-runner-min-per-day-50k): pull requests no longer run this advisory check; it gated
 # nothing (no ruleset requires it, land-judge skips "(advisory)" names). Landings on feat-cmux-next and dispatch
@@ -22,6 +22,9 @@ on:
       # A README or notes file alone starts nothing here (tests/test_ci_docs_only_prs.py); no build reads them.
       - "!**/README.md"
       - "!**/COORDINATION.md"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/fleet-client/action.yml"
+      - ".github/actions/runner-cargo-home/action.yml"
   workflow_dispatch:
     inputs:
       repeat:
@@ -215,6 +218,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
+            /.gitmodules
             /.github/actions/fleet-client/
             /scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false

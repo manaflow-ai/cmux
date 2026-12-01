@@ -257,9 +257,12 @@ jobs:
           GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
           # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." A blocking step that went
           # red ends the launching of further steps (253 of 493 runs of this job were red 11-28 17-20Z, 3835 of 6006
-          # runner-min). Off when the base is red in tooling-tests (a base red must not hide a head-only red behind
-          # it: every step runs) and when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0.
-          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
+          # runner-min). Off when vars.CI_PR_PIPELINE_LINUX_FAIL_FAST is set to 0. While the base is red in
+          # tooling-tests it stays on: the run below leaves tooling-tests-1..5 out, so the base's red is not in this
+          # run to hide a head-only red behind it; only when that route cannot be read (every step runs, the base's
+          # red too) the run turns it off. It was off for every base-red run before, so each such linux job ran all
+          # its routed steps to the end.
+          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && '1' || '0' }}
         run: |
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
@@ -277,6 +280,11 @@ jobs:
               echo "No linux step is routed but tooling-tests-1..5, which the base's red skips."
               exit 0
             fi
+          elif [ "${TOOLING_TESTS_BASE_RED:-}" = true ]; then
+            # The route could not be read: every step runs, the base's red tooling-tests too, so fail-fast must
+            # not stop the head's own steps on it.
+            echo "::notice title=Step table::route unreadable on a red base: every step runs, fail-fast off" >&2
+            export CI_RUN_FAIL_FAST=0
           fi
           ci/run run --job linux --tier "$TIER" ${PATHS_FILE:+--paths-file "$PATHS_FILE"} ${only:+--only "$only"} "${scope[@]}"
       # A type check (the `web-typecheck` step) whose every error had one safe language-service fix, and passed with
@@ -1055,8 +1063,12 @@ jobs:
     if: ${{ needs.ios-fast-runner.outputs.run == 'true' && needs.ios-fast-runner.outputs.reused != 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.ios-fast-runner.outputs.retry_runs_on || needs.ios-fast-runner.outputs.runs_on) }}
     # Warm: about 3-4 min. Cold (a new Mac, a changed FFI or Package.resolved): the FFI (the fleet's copy, up to
-    # 10 min, or this Mac builds it) and a full kit build.
-    timeout-minutes: 40
+    # 10 min, or this Mac builds its simulator slice) and a full kit build. 50, not 40: one cold dispatched verdict
+    # (cmux#66704, the FFI built on the Mac) took 23 min on one 6-vCPU Mac (run 46451841043), 39m22s on another
+    # (run 46463896581, 38 s under the limit) and was cancelled at 40 on a third, its tests just started (run
+    # 46454351608). The simulator slice alone saves about 8 min of the slow two's FFI build, which still leaves
+    # the slowest at about 38 min: 40 left it no margin for a runner twice as slow as the fast one.
+    timeout-minutes: 50
     permissions:
       contents: read
       # RFD 0051 route 9's Linux app build by OIDC on a Mac off the tailnet (ios_fast_verdict.sh, fleet_ios_build.py).

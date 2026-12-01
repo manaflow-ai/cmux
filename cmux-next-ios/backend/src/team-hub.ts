@@ -28,6 +28,8 @@ export interface Attachment {
   connectedAt?: number
   /** Where the socket's upgrade entered Cloudflare (set by the Worker from `req.cf`; link_stat log lines). */
   ingress?: Ingress
+  /** The peer relay this Mac socket offers (`peer_relay`, PROTOCOL.md "Peer relays"): in its presence while it is open. */
+  peerRelay?: { url: string; atMs: number }
 }
 
 /** Cloudflare's codes for where a request entered: colo (`SJC`), country (`US`), continent (`NA`). */
@@ -44,11 +46,22 @@ export interface Ingress {
   rtt?: Partial<Record<string, number>>
 }
 
+/** The longest peer relay URL a `peer_relay` frame may name (PROTOCOL.md "Peer relays"). */
+export const MAX_PEER_RELAY_URL = 512
+
+const isHttpsUrl = (url: string) => {
+  try {
+    return new URL(url).protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
 /** The most a `link_stat` frame may be (PROTOCOL.md "Link stats"; the phone's are under 768 bytes). */
 export const MAX_LINK_STAT_FRAME = 2048
 /** A socket's stats closer together than this are dropped silently (the phone sends one a minute). */
 export const LINK_STAT_MIN_GAP_MS = 5000
-const LINK_STAT_TRANSPORTS = new Set(["wireguard", "webrtc"])
+const LINK_STAT_TRANSPORTS = new Set(["wireguard", "webrtc", "tailnet"])
 const LINK_STAT_PATHS = new Set(["direct", "turn", "turn-tls", "hop", "https-relay", "none"])
 const LINK_STAT_REASONS = new Set(["first", "periodic", "path", "end"])
 const LINK_STAT_ENDS = new Set(["app", "keepalive", "transport", "other"])
@@ -241,6 +254,16 @@ export interface MacPresence {
   quietMs?: number
   /** The model kind from the device registration, for per-device glyphs. */
   kind?: string | null
+  /** The peer relay the Mac offers its owner's other devices (PROTOCOL.md "Peer relays"); only while `online`. */
+  peerRelay?: PeerRelayOffer
+}
+
+/** A Mac's peer relay offer as presence carries it (cmux-mobile-link `peer_relay.rs` `PeerRelayOffer`). */
+export interface PeerRelayOffer {
+  deviceId: string
+  userId: string
+  url: string
+  atMs: number
 }
 
 /**
@@ -290,7 +313,7 @@ export interface SeedMac {
 
 // `wg-relay` (0.17.0): a side joined the session's WebSocket relay and asks its peer to join too (PROTOCOL.md
 // "WebSocket relay"); forwarded like any signal of the session, and carrying nothing else.
-const SIGNAL_KINDS = new Set(["webrtc-offer", "webrtc-answer", "webrtc-ice", "wg-init", "wg-resp", "wg-endpoints", "wg-relay", "bye"])
+const SIGNAL_KINDS = new Set(["webrtc-offer", "webrtc-answer", "webrtc-ice", "wg-init", "wg-resp", "wg-endpoints", "wg-relay", "tailnet-init", "tailnet-resp", "bye"])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MEMBER_TTL_MS = 60_000
 const NON_MEMBER_TTL_MS = 15_000
@@ -1012,6 +1035,20 @@ export class TeamHub extends DurableObject<Env> {
     return items.map((r) => r.id)
   }
 
+  /**
+   * `peer_relay` from a Mac socket (RFD 0142 T-d, PROTOCOL.md "Peer relays"): the https relay URL it offers its
+   * owner's other devices, or "" to withdraw it. Held on the socket, so it goes with it; every socket of the team
+   * hears the Mac's presence again. The hub is the user's own, so only that user's devices ever hear it.
+   */
+  private peerRelay(ws: WebSocket, att: Attachment, url: unknown) {
+    if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac offers a peer relay")
+    if (typeof url !== "string" || url.length > MAX_PEER_RELAY_URL || (url !== "" && !isHttpsUrl(url)))
+      return this.error(ws, "bad_request", "url must be an https URL of at most 512 characters, or empty")
+    const { peerRelay: _old, ...rest } = att
+    this.setAttach(ws, url === "" ? rest : { ...rest, peerRelay: { url, atMs: Date.now() } })
+    this.broadcast(att.teamId, JSON.stringify({ type: "presence", mac: this.presenceOf(att.deviceId) }), ws)
+  }
+
   /** `mailbox_ack` from a Mac socket: settles that Mac's own queued items; anything else is ignored or refused. */
   private mailboxAck(ws: WebSocket, att: Attachment, results: unknown) {
     if (att.kind !== "mac") return this.error(ws, "bad_request", "only a Mac acknowledges mailbox items")
@@ -1138,6 +1175,7 @@ export class TeamHub extends DurableObject<Env> {
         return this.error(ws, "bad_request", "invalid JSON")
       }
       if (f.type === "mailbox_ack") return this.mailboxAck(ws, att, f.results)
+      if (f.type === "peer_relay") return this.peerRelay(ws, att, (f as { url?: unknown }).url)
       if (f.type === "link_stat") return message.length > MAX_LINK_STAT_FRAME ? undefined : this.linkStat(ws, att, f as Record<string, unknown>)
       if (f.type !== "signal") return this.error(ws, "bad_request", "unknown frame type")
       if (typeof f.to !== "string" || !UUID.test(f.to)) return this.error(ws, "bad_request", "to must be a deviceId")
@@ -1446,7 +1484,8 @@ export class TeamHub extends DurableObject<Env> {
       ownerUserId: r.owner_user_id,
       machineId: r.machine_id ?? null,
       kind: r.model_kind ?? null,
-      ...(quietMs !== undefined ? { quietMs } : {})
+      ...(quietMs !== undefined ? { quietMs } : {}),
+      ...(ws && this.attach(ws).peerRelay ? { peerRelay: { deviceId, userId: r.owner_user_id, ...this.attach(ws).peerRelay! } } : {})
     }
   }
 
@@ -1460,7 +1499,7 @@ export class TeamHub extends DurableObject<Env> {
     return heard > 0 ? Math.max(0, now - heard) : undefined
   }
 
-  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs}`. */
+  /** The presence frame body: PROTOCOL.md `{deviceId, name, online, lastSeenAt, machineId, kind, quietMs, peerRelay}`. */
   private presenceOf(deviceId: string) {
     const p = this.presence(deviceId)!
     return {
@@ -1470,7 +1509,8 @@ export class TeamHub extends DurableObject<Env> {
       lastSeenAt: p.lastSeenAt,
       ...(p.machineId ? { machineId: p.machineId } : {}),
       ...(p.kind ? { kind: p.kind } : {}),
-      ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {})
+      ...(p.quietMs !== undefined ? { quietMs: p.quietMs } : {}),
+      ...(p.peerRelay ? { peerRelay: p.peerRelay } : {})
     }
   }
 

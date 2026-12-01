@@ -196,3 +196,62 @@ fn the_swap_names_who_asked_in_its_line_and_ledger_row_or_caller_unknown() {
     let why = rows[1]["why"].as_str().unwrap();
     assert!(why.contains("/home/u/.local/bin/acpmux") && why.ends_with("from b1 to b2"), "{why}");
 }
+
+/// The update watch holds a swap while chat starts are in flight, and swaps at the bound.
+#[tokio::test(start_paused = true)]
+async fn a_swap_holds_for_chat_starts_up_to_its_bound() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let none = AtomicUsize::new(0);
+    assert!(hold_for_starts(&none, START_HOLD).await, "no start in flight held the swap");
+
+    let starts = std::sync::Arc::new(AtomicUsize::new(1));
+    let ends = starts.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        ends.fetch_sub(1, Ordering::Relaxed);
+    });
+    let began = tokio::time::Instant::now();
+    assert!(hold_for_starts(&starts, START_HOLD).await, "the start ended but the hold did not");
+    assert!(began.elapsed() < Duration::from_secs(6));
+
+    let stuck = AtomicUsize::new(1);
+    let began = tokio::time::Instant::now();
+    assert!(!hold_for_starts(&stuck, START_HOLD).await, "a stuck start held the swap forever");
+    assert!(began.elapsed() >= START_HOLD && began.elapsed() < START_HOLD + Duration::from_secs(1));
+}
+
+#[test]
+fn a_start_guard_counts_while_it_lives() {
+    let before = STARTS.load(std::sync::atomic::Ordering::Relaxed);
+    let guard = start_in_flight();
+    assert!(STARTS.load(std::sync::atomic::Ordering::Relaxed) >= 1);
+    drop(guard);
+    let _ = before;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_swap_holds_for_a_calm_host_up_to_its_bound() {
+    let look = Duration::from_secs(5);
+    assert!(hold_for_calm(|| false, LOAD_HOLD, look).await, "a calm host held the swap");
+
+    let mut looks = 0;
+    let began = tokio::time::Instant::now();
+    let calm = hold_for_calm(
+        || {
+            looks += 1;
+            looks < 4
+        },
+        LOAD_HOLD,
+        look,
+    )
+    .await;
+    assert!(calm, "the load fell but the hold did not end");
+    assert_eq!(began.elapsed(), look * 3);
+
+    let began = tokio::time::Instant::now();
+    assert!(
+        !hold_for_calm(|| true, LOAD_HOLD, look).await,
+        "a host that never calms held it forever"
+    );
+    assert!(began.elapsed() >= LOAD_HOLD && began.elapsed() < LOAD_HOLD + look);
+}

@@ -33,6 +33,7 @@ pub(super) mod agent_session_link;
 pub(super) mod agent_session_observe;
 #[path = "agent_session_start.rs"]
 pub(super) mod agent_session_start;
+#[cfg(all(test, unix))]
 pub(crate) use agent_session_start::ENDPOINT_HARNESS_CAPABILITIES;
 #[path = "agent_session_trust.rs"]
 mod agent_session_trust;
@@ -84,6 +85,9 @@ pub const AGENT_SESSION_CONTENT_CAPABILITY: &str = "agent-session-content-v1";
 pub const CLOUD_MOBILE_CHAT_CAPABILITY: &str = "cloud-mobile-chat-v1";
 /// `agent-session-fork`: fork the attached chat through its latest completed turn.
 pub const AGENT_SESSION_FORK_CAPABILITY: &str = "agent-session-fork-v1";
+/// `agent-session-fork` takes `live: true` in place of `through_seq`: the attached chat as it is
+/// now, its running turn going on (Fork Conversation of a working chat).
+pub const AGENT_SESSION_FORK_LIVE_CAPABILITY: &str = "agent-session-fork-live-v1";
 /// `agent-session-side`: New side chat and `/side [prompt]` of the attached chat, on this machine
 /// (`agent_session_side.rs`).
 pub const AGENT_SESSION_SIDE_CAPABILITY: &str = "agent-session-side-v1";
@@ -631,7 +635,12 @@ struct SurfaceParams {
 #[derive(Deserialize)]
 struct ForkParams {
     surface: SurfaceId,
-    through_seq: u64,
+    /// The turn the fork goes through; absent with `live`.
+    #[serde(default)]
+    through_seq: Option<u64>,
+    /// The chat as it is now (`agent-session-fork-live-v1`), never with `through_seq`.
+    #[serde(default)]
+    live: bool,
     #[serde(default)]
     name: Option<String>,
 }
@@ -734,8 +743,8 @@ fn login_request(session: Option<&str>, params: LoginParams) -> Option<(String, 
     };
     let (mut body, timeout) = match params.op.as_str() {
         "start" | "recover_start" => (json!({"agent": agent()?}), CALL_TIMEOUT * 6),
-        "status" | "logout" if agent() == Some("claude") => {
-            (json!({"agent": "claude"}), CALL_TIMEOUT * 6)
+        "status" | "logout" if matches!(agent(), Some("claude" | "gemini" | "antigravity")) => {
+            (json!({"agent": agent()?}), CALL_TIMEOUT * 6)
         }
         "finish" | "recover_finish" => {
             let login_id = text(&params.login_id)?;
@@ -1946,20 +1955,17 @@ fn submit_steering_prompt(
     // mobile carrier must retain the Web asking policy for this prompt. This
     // marker is inserted by the typed agent-session path, never accepted from
     // the phone or forwarded as arbitrary ACP metadata.
-    if attachment.cloud_mobile {
-        if let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
-            meta.insert("via".to_owned(), json!("cloud-mobile"));
-            // The phone the Cloud link's owner check admitted (owner_phone.rs): acpmux treats it as
-            // the owner's own phone under D13, never with Full access (RFD 0135 gate 4).
-            #[cfg(unix)]
-            if let Some(device) =
-                attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
-            {
-                meta.insert(
-                    "ownerPhone".to_owned(),
-                    json!({"device": device, "fullAccess": false}),
-                );
-            }
+    if attachment.cloud_mobile
+        && let Some(meta) = params.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+    {
+        meta.insert("via".to_owned(), json!("cloud-mobile"));
+        // The phone the Cloud link's owner check admitted (owner_phone.rs): acpmux treats it as
+        // the owner's own phone under D13, never with Full access (RFD 0135 gate 4).
+        #[cfg(unix)]
+        if let Some(device) =
+            attachment.mux.upgrade().and_then(|mux| mux.owner_phone(attachment.client))
+        {
+            meta.insert("ownerPhone".to_owned(), json!({"device": device, "fullAccess": false}));
         }
     }
     // Only the owner and team members steer. Even a Drive invite submits ordinary prompts.

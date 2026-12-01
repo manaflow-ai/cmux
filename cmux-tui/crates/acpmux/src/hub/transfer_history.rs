@@ -667,10 +667,7 @@ impl Hub {
             let from = last;
             let mut again = Vec::new();
             self.store.scan_raw(&session.id, from, &mut |line: &[u8]| {
-                let head = match serde_json::from_slice::<LoggedLine>(line) {
-                    Ok(head) => Some(head),
-                    Err(_) => None,
-                };
+                let head = serde_json::from_slice::<LoggedLine>(line).ok();
                 let seq = match &head {
                     Some(head) => head.seq,
                     // A line the head does not read (a field it does not know): parsed whole
@@ -919,12 +916,12 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "emit_lines_tests.rs"]
 mod emit_lines_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "pack_through_kept_tests.rs"]
 mod kept_tests;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_history_tests.rs"]
 mod tests;

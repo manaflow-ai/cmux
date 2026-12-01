@@ -198,9 +198,11 @@ public struct LaunchIdentity: Sendable, Equatable {
     /// it survives the launch strip whoever set it, since it only ever turns this one process's updater off. Stripped,
     /// a fresh-home capture of an older NIGHTLY updated itself mid-run and quit between steps.
     public static let disableAutoUpdateKey = "CMUX_DISABLE_AUTO_UPDATE"
-    /// Keeps a tagged DEV build's helpers past its quit (`DevBuildReaper.keepHelpersKey`, which names this
-    /// same variable): it only stops this process from starting its reaper, so it survives the strip always.
-    /// Stripped, the reaper started anyway and ended the daemon a relaunch measurement meant to find running.
+    /// A tagged DEV build's "keep my helpers" switch (`DevBuildReaper.keepHelpersKey` in CmuxNextDaemon, issue 55842):
+    /// with it set to 1 the app starts no `__dev-reaper`, so its terminal owner, holders and shells outlive its exit, as
+    /// a shipped app's do. It survives the launch strip whoever set it, since it only changes this one process's reaper.
+    /// Stripped, the reaper read nil at `DaemonService.prestart` and ended every terminal of the relaunch bench at the
+    /// app's exit (ask-f9684bc5a1: the daemon, its hosts and the counter gone within 3 s, the restore never settling).
     public static let devKeepHelpersKey = "CMUX_DEV_KEEP_HELPERS"
     /// The egress gate's mode (`enforce`, `log`, `off`) for this app and every Rust child
     /// (docs/privacy.md, cmux-egress): a value the launch passed wins; else NIGHTLY, DEV and

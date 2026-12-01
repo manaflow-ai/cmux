@@ -21,8 +21,11 @@ pub mod relay;
 pub(crate) mod turn;
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
+pub mod turn_hold;
 /// Measurement support (cmux-mobile-path-probe).
 pub use turn::{TimedAllocation, TurnTransport, timed_allocation};
+pub mod tailnet;
+pub use turn_hold::{HOLD_MAX_AGE, TurnHold};
 pub use wireguard::EarlyTurn;
 pub mod webrtc;
 pub mod wireguard;
@@ -32,6 +35,10 @@ pub mod wireguard;
 pub enum TransportKind {
     WebRtc,
     WireGuard,
+    /// Tailscale only (PROTOCOL.md "Tailscale-only links"): plain TCP between
+    /// the two sides' tailnet addresses, through the Tailscale app's tunnel;
+    /// nothing of the built-in transport runs.
+    Tailnet,
 }
 
 impl TransportKind {
@@ -45,6 +52,7 @@ impl TransportKind {
             SignalPayload::WgInit { .. }
             | SignalPayload::WgRelay { .. }
             | SignalPayload::WgResumed { .. } => Some(Self::WireGuard),
+            SignalPayload::TailnetInit { .. } => Some(Self::Tailnet),
             _ => None,
         }
     }
@@ -53,6 +61,7 @@ impl TransportKind {
         match self {
             Self::WebRtc => Box::new(webrtc::WebRtcDialer),
             Self::WireGuard => Box::new(wireguard::WireGuardDialer),
+            Self::Tailnet => Box::new(tailnet::TailnetDialer),
         }
     }
 }
@@ -107,11 +116,12 @@ impl LinkPath {
 }
 
 impl TransportKind {
-    /// The transport's wire name (`link_stat`): `webrtc` or `wireguard`.
+    /// The transport's wire name (`link_stat`): `webrtc`, `wireguard` or `tailnet`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::WebRtc => "webrtc",
             Self::WireGuard => "wireguard",
+            Self::Tailnet => "tailnet",
         }
     }
 }
@@ -160,6 +170,13 @@ pub struct DialOptions {
     /// side joins it when neither plain UDP nor TURN reaches the peer.
     /// `None`: no relay (tests, tools, and the dial fails as before).
     pub relay: Option<relay::RelayEndpoint>,
+    /// Which relay a join uses (RFD 0142 T-d, [`crate::peer_relay`]): the
+    /// host picks it with [`crate::peer_relay::choose`] before the dial, and both
+    /// ends of a session pass the same one. A [`crate::peer_relay::RelayChoice::Peer`]
+    /// joins that device's relay URL instead of [`Self::relay`]'s, with the same
+    /// device id, token and egress; only while [`crate::peer_relay::enabled`], so
+    /// with `CMUX_MOBILE_PEER_RELAY` unset every join is where it was.
+    pub relay_choice: crate::peer_relay::RelayChoice,
     /// Debug "Relay via cmux (HTTPS) only" (and the rig's
     /// `CMUX_MOBILE_DEV_FORCE_RELAY`): WireGuard sends no plain UDP, takes no
     /// TURN allocation, and joins the relay at once, so the link rides it
@@ -361,6 +378,7 @@ impl Default for DialOptions {
         Self {
             ice_servers: Vec::new(),
             relay: None,
+            relay_choice: crate::peer_relay::RelayChoice::Pop,
             force_relay: false,
             relay_first: true,
             relay_join_early: true,
@@ -781,6 +799,21 @@ pub async fn connect_with_early_turn(
         .await
 }
 
+/// [`connect_with_early_turn`], a WireGuard dial taking `held`'s allocation
+/// when it has a good one ([`TurnHold`]): no Allocate on the dial's path.
+/// Without one the dial is [`connect`]'s.
+pub async fn connect_held(
+    signaling: &SignalingClient,
+    mac: &str,
+    kind: TransportKind,
+    options: &DialOptions,
+    link_config: LinkConfig,
+    held: Option<&TurnHold>,
+) -> Result<Connected, DialError> {
+    let early = held.filter(|_| kind == TransportKind::WireGuard).and_then(|held| held.take(options));
+    connect_with_early_turn(signaling, mac, kind, options, link_config, early).await
+}
+
 /// Phone side, a redial: `signaling` is the signaling reconnect, and the
 /// dial ([`connect`]) follows it on the client it gives. A WireGuard dial's
 /// TURN allocation starts now, beside the reconnect, instead of after it:
@@ -797,8 +830,26 @@ pub async fn connect_after<E: std::fmt::Display>(
     options: &DialOptions,
     link_config: LinkConfig,
 ) -> Result<(SignalingClient, Connected), DialError> {
+    connect_after_held(signaling, mac, kind, options, link_config, None).await
+}
+
+/// [`connect_after`], a WireGuard redial taking `held`'s allocation when it
+/// has a good one ([`TurnHold`]) instead of starting one beside the
+/// reconnect: no Allocate on the redial's path. Without one it is
+/// [`connect_after`]'s.
+pub async fn connect_after_held<E: std::fmt::Display>(
+    signaling: impl Future<Output = Result<SignalingClient, E>>,
+    mac: &str,
+    kind: TransportKind,
+    options: &DialOptions,
+    link_config: LinkConfig,
+    held: Option<&TurnHold>,
+) -> Result<(SignalingClient, Connected), DialError> {
     refuse_unreachable(kind, options)?;
-    let early = EarlyTurn::for_dial(kind, options);
+    let early = held
+        .filter(|_| kind == TransportKind::WireGuard)
+        .and_then(|held| held.take(options))
+        .or_else(|| EarlyTurn::for_dial(kind, options));
     let signaling = signaling.await.map_err(|error| DialError::Signaling(error.to_string()))?;
     options.timeline.mark("signaling_connected");
     let connected = connect_on(&signaling, mac, kind, options, link_config, early).await?;
