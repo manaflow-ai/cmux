@@ -25,7 +25,7 @@ public final class DeviceHub {
     public private(set) var connection: DeviceHubSocket.State = .disconnected
     public private(set) var me: HubMe?
     public private(set) var devices: [HubDevice] = [] {
-        didSet { if devices != oldValue { deviceNames = Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }) } }
+        didSet { if devices != oldValue { deviceNames = Dictionary(devices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }); updateMacScreenDerived() } }
     }
     /// Each device's name by id, kept with ``devices``: a tab title reads one name in O(1), never a scan of the
     /// device list per tab (hq#22524: `MacScreenPages.deviceName` hung the main thread titling every tab).
@@ -37,10 +37,13 @@ public final class DeviceHub {
     public private(set) var devicesListError: DeviceHubError?
     /// Socket states and device-list reads, so a quiet Your Devices can be read from the log (ask-6a79af928f).
     @ObservationIgnored private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "device-hub")
-    /// Verified Mac destinations for native screen actions, observed with the device list.
-    public var macScreenAvailability: [String: Bool] { HubDevice.macScreenAvailability(in: devices) }
+    /// Verified Mac destinations for native screen actions (online state by lowercased id): written only when it
+    /// changes (``updateMacScreenDerived()``), so a list read that changed only `lastSeenAt` wakes no sidebar pass.
+    public internal(set) var macScreenAvailability: [String: Bool] = [:]
+    /// Whether this device shares its Mac Screen (``thisDevice``'s `macScreenShared`), kept like ``macScreenAvailability``.
+    public internal(set) var sharesMacScreen = false
     /// Permissions by host id (`GET /v1/permissions?host=`); this device's are fetched on every refresh.
-    public private(set) var permissions: [String: [HubPermission]] = [:]
+    public internal(set) var permissions: [String: [HubPermission]] = [:]
     public private(set) var relays: [HubRelay] = []
     /// The account's "My agents can turn screen sharing and control on my machines" (`GET /v1/settings`):
     /// off until read, and off again on sign-out.
@@ -100,7 +103,7 @@ public final class DeviceHub {
     /// Relays this device saved that no listing has shown yet (kept from pruning).
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
-    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private(set) var generation = 0
 
     public init(client: DeviceHubClient, socket: DeviceHubSocket? = nil, secrets: any RelaySecretStore, deviceName: String,
                 platform: DevicePlatform = .macos, machineKey: String? = nil, appId: String? = nil,
@@ -138,6 +141,7 @@ public final class DeviceHub {
 
     public var identity: DeviceIdentity { client.identity }
     public var thisDevice: HubDevice? { devices.first { $0.id == identity.id } }
+
     /// The user's other devices, one per physical device (``DeviceList``): this Mac's other builds and
     /// a Mac's stale records are not listed again (Leo, 2026-11-16: the same Mac listed two and three times).
     public var otherDevices: [HubDevice] {
@@ -244,6 +248,7 @@ public final class DeviceHub {
                 do { fresh = try await Self.loadIdentity(renewIdentity) } catch { throw DeviceHubError.identity("\(error)") }
                 guard run == generation else { return }
                 client.setIdentity(fresh)
+                updateMacScreenDerived() // this device's record is another one now
                 registered = try await client.registerDevice(name: deviceName, platform: platform, kind: kind, machineKey: machineKey, appId: appId)
             }
             guard run == generation else { return }
@@ -449,27 +454,18 @@ public final class DeviceHub {
             let client = self.client
             let value = try await Self.within(listDeadline, what: "the device list") { try await client.devices() }
             guard run == generation else { return }
-            devices = value
-            devicesListed = true
-            devicesListError = nil
+            // An unchanged list writes nothing: each write wakes every observer of `devices`.
+            if devices != value { devices = value }
+            if !devicesListed { devicesListed = true }
+            if devicesListError != nil { devicesListError = nil }
             let listsThis = value.contains { $0.id == identity.id }
             logger.info("device hub list read: \(value.count, privacy: .public) devices, this device listed: \(listsThis, privacy: .public)")
-            forgetPermissions(notListedIn: Set(value.map(\.id)))
+            await forgetPermissions(notListedIn: value.map(\.id), run: run)
         } catch {
             guard run == generation else { return }
             fail(error)
             devicesListError = lastError
             logger.error("device hub list read failed: \(self.lastError?.description ?? "\(error)", privacy: .public)")
-        }
-    }
-
-    /// A device that left the list takes its permissions along, as host and as viewer.
-    private func forgetPermissions(notListedIn listed: Set<String>) {
-        guard !listed.isEmpty else { return }
-        for host in permissions.keys where host != identity.id && !listed.contains(host) { permissions[host] = nil }
-        for (host, list) in permissions {
-            let kept = list.filter { listed.contains($0.viewerId) }
-            if kept.count != list.count { permissions[host] = kept }
         }
     }
 
@@ -522,7 +518,7 @@ public final class DeviceHub {
         }
     }
 
-    private func fail(_ error: any Error) {
+    func fail(_ error: any Error) {
         lastError = (error as? DeviceHubError) ?? .transport("\(error)")
     }
 
@@ -601,11 +597,7 @@ public final class DeviceHub {
     public func removeDevice(_ id: String) async throws {
         try await perform { try await $0.removeDevice(id) }
         devices.removeAll { $0.id == id }
-        // The hub deleted every permission that names it; so does this device.
-        permissions[id] = nil
-        for (host, list) in permissions where list.contains(where: { $0.viewerId == id }) {
-            permissions[host] = list.filter { $0.viewerId != id }
-        }
+        forgetPermissions(of: id) // the hub deleted every permission that names it; so does this device
     }
 
     public func rename(_ id: String, name: String) async throws {

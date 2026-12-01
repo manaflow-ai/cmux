@@ -54,6 +54,8 @@ pub mod exec_conformance;
 pub mod exec_conformance_report;
 pub mod exec_conformance_tree;
 pub mod exec_router;
+pub mod fork_merge;
+pub mod local_share;
 pub(crate) mod move_targets;
 pub mod reach;
 pub mod run_vm;
@@ -65,6 +67,7 @@ pub mod sub_fork;
 pub mod sub_fork_run;
 pub mod sub_fork_wire;
 pub mod work_place;
+pub mod work_vm_login;
 pub mod work_wire;
 
 /// AutoCloud's hidden settings key (RFD 0144), off unless the settings file says `true`.
@@ -84,6 +87,7 @@ pub fn auto_cloud_in(doc: &Value) -> bool {
 }
 
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 /// What the work is: an agent lane, or a lane that builds and runs suites.
@@ -414,6 +418,20 @@ pub(crate) fn machine<'a>(registry: Option<&'a Value>, name: &str) -> Option<&'a
     let machines = registry?.get("machines")?.as_object()?;
     let want = canonical(name);
     machines.iter().find(|(n, m)| machine_names(n, m).contains(&want)).map(|(_, m)| m)
+}
+
+/// [`machine`] for many names: the registry's entries by every `canonical` name, indexed once
+/// (the first machine in the registry's order that answers to a name keeps it, as [`machine`]
+/// finds it).
+pub(crate) fn machines_by_name(registry: Option<&Value>) -> HashMap<String, &Value> {
+    let mut by = HashMap::new();
+    let machines = registry.and_then(|r| r.get("machines")).and_then(Value::as_object);
+    for (n, m) in machines.into_iter().flatten() {
+        for name in machine_names(n, m) {
+            by.entry(name).or_insert(m);
+        }
+    }
+    by
 }
 
 /// Whether a registry machine entry holds `role`.
@@ -803,6 +821,8 @@ struct Weighed {
     /// Its AutoCloud enrollment block from the reading (`autocloud_enroll.rs`), as it said it;
     /// null from a machine on an older build: `place_mode`'s enrolled tier.
     auto_cloud: Value,
+    /// This machine's AutoCloud local share (`local_share.rs`): its row's `share`, a room term.
+    share: Option<local_share::Budget>,
 }
 
 impl Weighed {
@@ -860,6 +880,7 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
         why: String::new(),
         ram_free: None,
         auto_cloud: h.get("autoCloud").cloned().unwrap_or(Value::Null),
+        share: None,
     };
     let Some(lanes) = lanes else {
         w.refused = Some("not a lane host (no lanes entry in fleet-registry.json)".into());
@@ -903,6 +924,12 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     if let Some(free) = reading(h, "/disk/freeBytes") {
         parts.push(format!("{:.0} GB disk free", free / GB));
         rooms.push(("disk", (free / GB - lanes.free_gb_floor) / lanes.disk_per_lane_gb));
+    }
+    // AutoCloud's local share (`local_share.rs`): this machine only, while AutoCloud is on.
+    if let Some(budget) = local_share::of_candidate(c, &lanes, work) {
+        parts.push(budget.line());
+        rooms.extend(budget.room.map(|r| ("share", r)));
+        w.share = Some(budget);
     }
     // Headroom, as lane_admission's `headroom_short` judges it: the reading shows room for a lane
     // in RAM, CPU and disk, within its budget and its swap limit. Past `max_lanes` only it admits
@@ -953,7 +980,11 @@ fn weigh(c: &Candidate, lanes: Option<Lanes>, work: Work) -> Weighed {
     } else if let (Some((what, _)), Some(r)) = (tightest, room)
         && r < 1.0
     {
-        w.refused = Some(format!("no room: {what} is the limit"));
+        w.refused = match (what, &w.share) {
+            ("share", Some(b)) => b.refusal(),
+            _ => None,
+        }
+        .or_else(|| Some(format!("no room: {what} is the limit")));
         w.load = true;
     }
     w
@@ -970,8 +1001,9 @@ pub fn place(candidates: &[Candidate], registry: Option<&Value>, work: Work) -> 
 }
 
 /// `place`, with the hosts `demoted` names (each with its line, `start_refusals::line`) ranked
-/// after the others that stand the same against their lane cap and room: the record is one term
-/// of the pick order, after reach, budget, lane cap and room and before the tier and load. So a
+/// after the others in the same set and the same lane-cap state: the record is one term of the
+/// pick order, after reach, budget, the lane cap and the set a host is weighed in (with room at
+/// all, unread, or passed over for room), and before the tier, the room number and load. So a
 /// recorded host under its cap still goes ahead of any host at its cap, and a record never takes
 /// a host out or makes "no host has room".
 pub fn place_demoting(
@@ -1080,10 +1112,11 @@ pub fn place_demoting(
     let pick = order.first();
     let why = match pick {
         Some(w) if overloaded => format!(
-            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn)",
+            "{}: {} ({}; no host has room, so the one least far past its limits takes it: load and lane caps only warn{})",
             w.name,
             w.why,
-            w.refused.as_deref().unwrap_or_default()
+            w.refused.as_deref().unwrap_or_default(),
+            w.demoted.as_deref().map(|d| format!("; picked although {d}")).unwrap_or_default()
         ),
         Some(w) if w.demoted.is_some() => format!(
             "{}: {} (picked although {}: no host without such a record stands as well against its lane cap and room)",
@@ -1129,6 +1162,8 @@ pub fn place_demoting(
             "cost": cost::host_cost(registry, &w.name, w.local, work),
             // Its remote chain's recent refusal: it goes after every other host (`place_demoting`).
             "demoted": w.demoted,
+            // This machine's AutoCloud local share; null when off or another host.
+            "share": w.share.as_ref().map(local_share::Budget::to_json),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1136,6 +1171,9 @@ pub fn place_demoting(
 #[path = "placement_cost.rs"]
 mod cost;
 
-#[cfg(test)]
+#[path = "placement_sign_in.rs"]
+pub mod sign_in;
+
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "placement_tests.rs"]
 mod tests;

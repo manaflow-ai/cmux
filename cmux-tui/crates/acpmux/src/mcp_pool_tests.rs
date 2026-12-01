@@ -210,7 +210,7 @@ async fn a_burst_of_list_asks_sends_the_server_one() {
     sh.lock().to_server = Some(to_server);
     let mut chats = Vec::new();
     for c in 0..60u64 {
-        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let (tx, rx) = mpsc::unbounded_channel::<Arc<str>>();
         sh.lock().clients.insert(c, tx);
         sh.lock().order.push(c);
         on_client(
@@ -237,4 +237,33 @@ async fn a_burst_of_list_asks_sends_the_server_one() {
     assert!(st.list_waiters.is_empty() && st.pending.is_empty());
     drop(st);
     pool.scope.token().cancel();
+}
+
+/// `cargo test -p acpmux --release --lib broadcast_bench -- --ignored --nocapture`: the time the
+/// pool's lock is held to broadcast one 8 KiB server notification to 32 attached chats, the
+/// median of 2000 broadcasts (each chat's queue drained between them, outside the timing).
+#[test]
+#[ignore = "bench"]
+fn broadcast_bench() {
+    let mut clients = HashMap::new();
+    let mut rxs = Vec::new();
+    for id in 0..32u64 {
+        let (tx, rx) = mpsc::unbounded_channel();
+        clients.insert(id, tx);
+        rxs.push(rx);
+    }
+    let data = "x".repeat(8 * 1024);
+    let m = json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": data}});
+    let mut times = Vec::with_capacity(2000);
+    for _ in 0..2000 {
+        let t = std::time::Instant::now();
+        broadcast(&clients, &m);
+        times.push(t.elapsed());
+        for rx in &mut rxs {
+            while rx.try_recv().is_ok() {}
+        }
+    }
+    times.sort();
+    let median = times.get(times.len() / 2).copied().unwrap_or_default();
+    println!("broadcast 8 KiB to 32 chats: n=2000 median={} ns", median.as_nanos());
 }

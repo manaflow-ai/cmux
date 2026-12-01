@@ -102,7 +102,7 @@ const GROUPS: &[Group] = &[
             ),
             verb(
                 "new-machine",
-                "[--size small|medium|large|xlarge] [--name NAME] [--persistent] [--repo OWNER/NAME[@REF]] [--environment ENV] [--machine-config FILE] [--bootstrap lane] [--bootstrap-script FILE]",
+                "[--size small|medium|large|xlarge|VCPUxGIB] [--name NAME] [--persistent] [--repo OWNER/NAME[@REF]] [--environment ENV] [--machine-config FILE] [--bootstrap lane] [--bootstrap-script FILE]",
                 "Create a machine; answers its machine_id",
                 "マシンを作成し、machine_id を返す",
             ),
@@ -713,9 +713,12 @@ claude は `claude setup-token` を実行し、トークンを表示せずに取
 pub(super) const START_CHAT_USAGE: &str = "\
 usage: cmux cloud start-chat [--prompt TEXT] [--agent AGENT] [--model MODEL]
                              [--effort EFFORT] [--mode MODE]
-                             [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder]
+                             [--cwd DIR | --from-folder PATH [--allow-large] | --no-folder
+                              | --repo OWNER/NAME[@REF] [--ref REF]]
                              [--environment ENV]
+                             [--account ACCOUNT] [--connection CONNECTION]
                              [--provider gcp|own-host|freestyle]
+                             [--size SIZE | --snapshot ID] [--team TEAM]
                              [--name VM | --target vm:VM_ID]
                              [--chat-name NAME [--force]]
                              [--wait] [--timeout SECONDS] [--make-room]
@@ -742,6 +745,10 @@ older name; both run the same start.
                      sets it; set before the first prompt
   --mode MODE        The permission mode it starts in (plan, acceptEdits, ...)
   --cwd DIR          A folder on the machine (default: a new one under ~/chats)
+  --repo OWNER/NAME  Clone it on the machine (~/chats/<chat>/NAME, with the
+                     machine's GitHub access) and start the chat there, before
+                     the prompt is sent; @REF or --ref REF checks out a branch,
+                     tag or commit
   --no-folder        The composer's No folder: a new folder of the chat's own
                      under ~/chats, nothing copied (also what no folder flag
                      means); not with --cwd or --from-folder
@@ -769,9 +776,15 @@ older name; both run the same start.
                      env_ id or its name); not with --target
   --provider NAME    Use gcp, own-host or freestyle for a new machine; omitted keeps
                      the Cloud default
+  --size SIZE        Make the new machine at this size: sm, md, lg, xl or 2xl (up to
+                     the plan's largest); not with --target
+  --snapshot ID      Start on a new machine restored from this snapshot; not with
+                     --target, --name, --environment, --provider or --size
+  --team TEAM        Start only while the app's active team is this team
   --account ACCOUNT  Start and send only while the app is signed in to this
                      account (user:ID|team:ID or user:ID|personal), and only
                      to a machine its list shows
+  --connection ID    The local Cloud model connection used by the agent launch
   --wait             Wait for the turn to end and print the reply (no
                      prompt: the chat is ready, nothing to wait for)
   --timeout SECONDS  How long --wait waits (default 900)
@@ -931,9 +944,14 @@ pub(super) fn overview(japanese: bool) -> String {
         "\nCHAT REPOSITORIES (use --socket for the Cloud machine)\n  repo list --session CHAT [--query NAME]\n  repo add --session CHAT --repo NAME [--ref REF]\n  repo wait-github --session CHAT [--timeout-ms N]\n  repo attached --session CHAT\n  repo local\n  repo sync --repos-json JSON [--recent-json JSON] [--install-url URL] [--complete true|false]\n"
     });
     text.push_str(if japanese {
-        "\nチェック\n  preflight [--agent claude|codex] [--json]  Cloud チャットを今開始できるか、できない理由\n\nクリーンアップ\n  pause-all                                管理する全マシンを一時停止し、自動再開を停止\n  keep-machine --target vm:VM_ID [--off]       自動で削除されないよう保持\n  archive-machine --target vm:VM_ID --yes      一時停止中のマシンをアーカイブして削除 (--yes)\n"
+        "\nプレビュー（Cloud マシン上では target 不要、Mac では --target machine:ID）\n  preview ls\n  preview url --port N [--bootstrap|--open]\n  preview share --port N --link|--team|--user ID\n"
     } else {
-        "\nCHECKS\n  preflight [--agent claude|codex] [--json]  Would a Cloud chat start now, and if not, why\n\nCLEANUP\n  pause-all                                Pause all managed machines; hold automatic wakes\n  keep-machine --target vm:VM_ID [--off]       Keep a machine from automatic deletion\n  archive-machine --target vm:VM_ID --yes      Archive a paused machine's disk, then delete it (--yes)\n"
+        "\nPREVIEWS (on the Mac add --target machine:ID; omit it on the Cloud machine)\n  preview ls\n  preview url --port N [--bootstrap|--open]\n  preview share --port N --link|--team|--user ID\n"
+    });
+    text.push_str(if japanese {
+        "\nチェック\n  preflight [--agent claude|codex] [--json]  Cloud チャットを今開始できるか、できない理由\n  usage [--json]                           今期の使用量 (vCPU・メモリ・ストレージ) と起動中のマシン\n\nクリーンアップ\n  pause-all                                管理する全マシンを一時停止し、自動再開を停止\n  stop --all [--dry-run] [--yes]               全マシンを今すぐ一時停止 (節約額を表示)\n  pin [NAME] [--size CPUxGiB] [--off]          マシンを保持 (サイズ指定で先に拡張)\n  keep-warm [NAME] [--for DUR|forever]         一時停止までのアイドル時間を延長\n  keep-machine --target vm:VM_ID [--off]       自動で削除されないよう保持\n  archive-machine --target vm:VM_ID --yes      一時停止中のマシンをアーカイブして削除 (--yes)\n"
+    } else {
+        "\nCHECKS\n  preflight [--agent claude|codex] [--json]  Would a Cloud chat start now, and if not, why\n  usage [--json]                           This period's usage (vCPU, memory, storage) and machines awake now\n\nCLEANUP\n  pause-all                                Pause all managed machines; hold automatic wakes\n  stop --all [--dry-run] [--yes]               Pause every machine now; prints what it saves\n  pin [NAME] [--size CPUxGiB] [--off]          Keep a machine (grow it first with a size)\n  keep-warm [NAME] [--for DUR|forever]         Let it sit idle that long before it pauses\n  keep-machine --target vm:VM_ID [--off]       Keep a machine from automatic deletion\n  archive-machine --target vm:VM_ID --yes      Archive a paused machine's disk, then delete it (--yes)\n"
     });
     text.push('\n');
     text.push_str(if japanese { OUTRO_JA } else { OUTRO_EN });
@@ -959,6 +977,10 @@ pub(super) fn verb_help(name: &str, japanese: bool) -> Option<String> {
     }
     if name == KEEP {
         return Some(KEEP_USAGE.to_owned());
+    }
+    #[cfg(unix)]
+    if name == "usage" {
+        return Some(super::vm_usage::USAGE.to_owned());
     }
     if name == "pause-all" {
         return Some(PAUSE_ALL_USAGE.to_owned());

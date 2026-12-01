@@ -397,7 +397,7 @@ export function makeFakeUpstream(apiKey: string) {
         if (next.cpu < vm.resources.cpu || next.memory < vm.resources.memory || next.storage < vm.resources.storage) {
           return Response.json({ code: "BAD_REQUEST", message: "grow only" }, { status: 400 });
         }
-        if (booting.has(vm.id) && next.storage > vm.resources.storage) return conflict("the VM is not running");
+        if ((booting.has(vm.id) || vm.state === "paused" || vm.state === "stopped") && next.storage > vm.resources.storage) return conflict("the VM is not running");
         vm.resources = next;
         return resizeReplies.get(vm.id)?.() ?? Response.json(vmBody(vm));
       }

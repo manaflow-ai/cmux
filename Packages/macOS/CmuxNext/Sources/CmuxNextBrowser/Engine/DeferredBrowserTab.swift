@@ -26,13 +26,17 @@ public final class DeferredBrowserTab: BrowserTab {
     @ObservationIgnored public let contentView = NSView()
     /// It stands in for a restored tab's page while the page is made (`handOver(to:)`): not a page to drive yet.
     public let restoresPage: Bool
+    /// The engine's zoom per site, so the chrome's `SiteZoomFollower` gives this stand-in its page's level at once:
+    /// the toolbar's zoom button is in the relaunch's first frame instead of appearing when the page takes over.
+    @ObservationIgnored public let siteZoomLevels: SiteZoomLevels?
     /// The address the user asked for before the page took over (`.some(nil)`: a reload); nil when none.
     @ObservationIgnored public private(set) var startRequest: URL??
     @ObservationIgnored private var started = false
 
     public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID = .default, url: URL?, title: String?,
-                restoresPage: Bool = false) {
+                restoresPage: Bool = false, siteZoom: SiteZoomLevels? = nil) {
         self.restoresPage = restoresPage
+        self.siteZoomLevels = siteZoom
         self.id = id
         self.engineKind = engine
         self.profileID = profile
@@ -69,7 +73,11 @@ public final class DeferredBrowserTab: BrowserTab {
     }
     public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult { .none }
     public func clearFind() {}
-    public func setZoom(_ zoom: Double) {}
+    /// Kept, not applied: no page draws yet; the page that takes over follows the same site level.
+    public func setZoom(_ zoom: Double) {
+        let level = BrowserZoom.clamp(zoom)
+        if state.zoom != level { state.zoom = level }
+    }
     public func exitContentFullscreen() {}
     public func showDevTools() {}
     public func close() { started = true }

@@ -792,6 +792,18 @@ impl Store for ForkView {
         }
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
     }
+    fn scan_adoption_heads(
+        &self,
+        id: &str,
+        raw_from: u64,
+        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
+    ) -> Result<()> {
+        let _held = self.shared();
+        if self.reference(id)?.is_none() {
+            return self.inner.scan_adoption_heads(id, raw_from, visit);
+        }
+        self.scan_heads(id, &mut |head| visit(head, None))
+    }
     fn tail_after(&self, id: &str, after: u64) -> Result<(u64, u64)> {
         let _held = self.shared();
         let Some(r) = self.reference(id)? else { return self.inner.tail_after(id, after) };
@@ -1291,6 +1303,6 @@ impl ForkView {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "fork_view_tests.rs"]
 mod tests;
