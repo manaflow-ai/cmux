@@ -4427,6 +4427,12 @@ export class AcpmuxDirectClient {
     // `hostHidden`: host omits the stream, so a missing record isn't a stall; the page may read shown
     // first, and a reconnect would start hidden again.
     if (this.hostHidden) return done?.(false);
+    // A chat drawn from the row store: its attach is the hold, which streams no transcript record
+    // (rows/holdKinds.ts), so `lastSeq` stays where the attach left it and every record the turn
+    // writes reads as missed. Reconnecting rebuilt the whole chat, again each quiet check, show or
+    // slow send (Leo, 2026-11-30: "keeps bouncing fucking reloading the entire fucking stack ovf
+    // messages above"). The store's own sub says when it ends (`chatRows.fell`).
+    if (this.chatRows.holds(sessionId)) return done?.(false);
     const paneSeq = this.lastSeq;
     if (cause === "send" || cause === "stop") {
       const key = `${sessionId} ${paneSeq} ${cause}`;
