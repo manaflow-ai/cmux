@@ -9,7 +9,7 @@
 //! since). Without either it is `unknown`, never a guess from missing
 //! credential files.
 
-mod agent_files;
+pub(crate) mod agent_files;
 pub mod auto;
 pub mod channel;
 mod codex_provider;
@@ -919,6 +919,6 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "tests.rs"]
 mod tests;

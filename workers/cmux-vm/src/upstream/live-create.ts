@@ -2,6 +2,7 @@
 import { Effect, Either, Fiber, Option, Redacted, Schema } from "effect";
 import { UpstreamId } from "../lib/ids.ts";
 import { logTimedEvent, timedPhase, type TimedPhases } from "../lib/timing.ts";
+import { timedStep } from "./timing.ts";
 import { CREATE_DEADLINE_MARGIN_MS, PROVIDER_CREATE_ANSWER_WAIT_MS, PROVIDER_CREATE_BUDGET_MS, type CreateAdmissionClient } from "../limits/create-admission.ts";
 import { upstreamIdOf } from "../proofs/tenant-owns-resource.ts";
 import { vmImageEvidenceOf } from "../proofs/vm-image.ts";
@@ -46,6 +47,9 @@ const sameIdleTimeout = (reported: number | null | undefined, requested: number)
  * can lag: production 2026-11-26 01:08-01:29Z, 18 such 409s) waits for it, at most this many reads.
  */
 export const GROW_START_POLLS = 30;
+/** A provider state as a fixed log token: the known ones as they are, anything else `other` (no provider text logged). */
+const GROW_STATES: ReadonlySet<string> = new Set(["starting", "running", "pausing", "paused", "stopped"]);
+const vmStateToken = (state: string): string => GROW_STATES.has(state) ? state : "other";
 export const DEFAULT_START_POLL_MS = 2_000;
 export const NON_PRODUCTION_AUTO_DELETE_SECONDS = 24 * 3600;
 const AUTO_DELETED_ENVIRONMENTS: ReadonlySet<Environment> = new Set<Environment>(["staging", "preview"]);
@@ -95,7 +99,10 @@ const providerTimings = (answer: unknown): { readonly providerTotalMs?: number; 
 export const admitSend = (admission: CreateAdmissionClient | undefined, holder: string, phases: TimedPhases | undefined, background: boolean, tenant?: string, deadlineAt?: number, takes?: "create" | "spare" | "start"): Effect.Effect<Effect.Effect<void>, UpstreamError> => {
   if (admission === undefined) return Effect.succeed(Effect.void);
   if (background && phases !== undefined) phases["admitBackground"] = true;
-  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes))).pipe(
+  return timedPhase(phases, "admitWaitMs", Effect.tryPromise(() => admission.admit(holder, background, tenant, deadlineAt, takes)).pipe(
+    // The caller gave up while this create queued: leave the queue (or give back a slot just granted) at once.
+    Effect.onInterrupt(() => Effect.tryPromise(() => admission.release(holder)).pipe(Effect.ignore)),
+  )).pipe(
     Effect.matchEffect({
       onFailure: () => logTimedEvent("vm_create_admission_unavailable", { vmId: holder }).pipe(Effect.flatMap(() => Effect.fail(new UpstreamError({ operation: CREATE_QUEUE_FULL, status: null })))),
       onSuccess: (outcome) => {
@@ -208,6 +215,16 @@ export const createAnswerBy = (sentAt: number, deadlineAt: number | undefined): 
 /** A create the provider is still working on after this long answers 202 and is polled, within the send timeout. */
 export const CREATE_BACKGROUND_AFTER_SECS = 20;
 
+/** CMUX_VM_CUSTOMER_NETWORK: a provider network id; unset, empty or malformed is off. */
+export const parseCustomerNetwork = (value: string | undefined): string | null => {
+  const id = value?.trim() ?? "";
+  return /^[A-Za-z0-9_-]{1,128}$/u.test(id) ? id : null;
+};
+
+/** The network a create outside a mesh joins (RFD 0250): the customer network for a customer, none for an internal tenant or with the flag off. */
+export const customerNetworkFor = (config: UpstreamConfig, tenantId: string): string | null =>
+  config.customerNetwork === undefined || config.customerNetwork.internalTenants.has(tenantId) ? null : config.customerNetwork.id;
+
 export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: SizeRequest | undefined) => string | null): UpstreamClientService["createVm"] => {
   const http = makeUpstreamHttp(config);
   const decode = (body: unknown) => Schema.decodeUnknown(Receipt)(body).pipe(Effect.mapError(() => new UpstreamError({ operation: "createVm", status: null })));
@@ -215,7 +232,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     const journal = spec.journal;
     if (!journal) return yield* Effect.fail(new UpstreamError({ operation: "createVm", status: null }));
     const phases = spec.phases;
-    const networkId = mesh === undefined ? null : upstreamIdOf(mesh.owns);
+    const networkId = mesh !== undefined ? upstreamIdOf(mesh.owns) : customerNetworkFor(config, caller.value.tenantId);
     /** The provider's latest answer describing this creation's VM: the create's own, or an exact-slug read's. */
     let answer: unknown = null;
     const keep = (body: unknown) => Effect.sync(() => { answer = body; });
@@ -254,7 +271,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     // create journaled before it existed still matches, and a recovered VM without it is still this creation's.
     const vault = vaultTenantMetadata(spec.environment, caller.value);
     const tagged = vault === null ? customer : { ...customer, metadata: { ...metadata, [vault[0]]: vault[1] } };
-    // The mesh network to join at create is outside the digests and the receipt check too: a create journaled before
+    // The network to join at create (a mesh's, or the customer network, RFD 0250) is outside the digests and the receipt check too: a create journaled before
     // the field existed still matches, and a recovered VM is this creation's whatever network it is on. The handler's
     // idempotency fingerprint carries the mesh (a key cannot be replayed with another), and whether the VM is on the
     // network is read from the provider's answer (`joined` below), never assumed from what was sent.
@@ -366,7 +383,11 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       yield* journal.checkSend();
       // The slot is taken before the send begins, so a refusal sent nothing and the same key's retry starts clean,
       // like a failed image read above. beginSend still decides in the ledger's transaction (a race since checkSend).
-      const release = yield* admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
+      // The slot wait is named on the answer too (`server-timing: admit`), as a start's is: cmux-platform's start trace
+      // puts it on the create's provider_create span, so a slow create says whether this queue or the provider held it
+      // (cmuxterm-hq goals/rfd0135-first-reply-30s.md: provider_create 46755 ms in stub run 46316599007, unsplit).
+      const admit = admitSend(config.createAdmission, spec.cmuxId, phases, spec.background === true || caller.value.agent !== undefined || caller.value.maxRunSeconds !== undefined, caller.value.tenantId, spec.deadlineAt, spec.background === true ? "spare" : "create");
+      const release = yield* (config.createAdmission === undefined ? admit : timedStep("admit", admit));
       const token = yield* journal.beginSend().pipe(Effect.onError(() => release));
       // Staging, 2026-11-27 05:51-06:01Z: in a burst of creates the provider held POST /v5/vms past the 120 s cut, 13
       // creates failed at createMs 120000 with no VM yet under the slug to recover, and the caller's retries ran a
@@ -437,6 +458,7 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
     // A resize keeps the provider's status (failedStatus on the vm_create line); only an unreadable answer has none.
     const asResizeError = (error: unknown) => error instanceof UpstreamError ? new UpstreamError({ operation: "resizeVm", status: error.status }) : new UpstreamError({ operation: "resizeVm", status: null });
     const readVm = http.json("resizeVm", "GET", path).pipe(Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError));
+    const startVm = http.json("resizeVm", "POST", `${path}/start`, undefined, { timeoutMs: 120_000 }).pipe(Effect.flatMap(Schema.decodeUnknown(UpstreamVm)), Effect.mapError(asResizeError));
     const grow = (size: SizeRequest) => journal.active.pipe(Effect.zipRight(Effect.gen(function* () {
       // A VM found at its slug (a same-key retry's first read, or the read after a cut create) can still be "starting":
       // its create is in flight at the provider, and a disk grow needs a running VM, so the grow was refused and the
@@ -446,8 +468,20 @@ export const makeDurableCreate = (config: UpstreamConfig, baseImageFor: (size: S
       let current: UpstreamVm = created;
       const growsDisk = () => size.diskMib !== undefined && size.diskMib > current.resources.storage;
       const foundAtSlug = Option.isSome(existing) || tookOverAfterSend;
+      // One found paused or stopped is started first, then waited for the same way: staging 2026-11-29 20:56-20:59Z
+      // (bench run 46309074645), creates cut at 114-149 s under a deep create queue recovered their VM at its slug in
+      // neither "starting" nor "running", no read was waited, and each resize answered 409. `growFoundState` names the
+      // state the grow found when it was not running (a fixed token, GROW_STATES), `growStarted` that it sent a start.
       let reads = 0;
-      for (; foundAtSlug && growsDisk() && current.state === "starting" && reads < GROW_START_POLLS; reads += 1) {
+      let started = false;
+      if (phases !== undefined && foundAtSlug && growsDisk() && current.state !== "running") phases["growFoundState"] = vmStateToken(current.state);
+      for (; foundAtSlug && growsDisk() && current.state !== "running" && reads < GROW_START_POLLS; reads += 1) {
+        if (!started && (current.state === "paused" || current.state === "stopped")) {
+          started = true;
+          if (phases !== undefined) phases["growStarted"] = true;
+          current = yield* startVm;
+          continue;
+        }
         yield* Effect.sleep(config.startPollMs ?? DEFAULT_START_POLL_MS);
         current = yield* readVm;
       }

@@ -5,6 +5,69 @@
 use super::*;
 
 wire_errors! {
+    /// The error codes conversation.members declares.
+    ConversationMembersError {
+        Archived = "archived",
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        Forbidden = "forbidden",
+        IdempotencyConflict = "idempotency.conflict",
+        KindForbids = "kind_forbids",
+        NotParticipant = "not_participant",
+        OwnerUnreachable = "owner.unreachable",
+        UnknownConversation = "unknown_conversation",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Change the chief wake policy, agent turn budget or history visibility (conversation owner).
+    ConversationSettingsSetOp {
+        name: "conversation.settings.set",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:ConversationDO",
+        risk: "mutate-shared",
+        principals: [Session, Install],
+        params: ConversationSettingsSetParams,
+        result: HomeConversationCommit,
+        error: ConversationSettingsSetError,
+    }
+}
+
+wire_enum! {
+    ConversationSettingsSetParamsWakePolicy {
+        Auto = "auto",
+        Mentions = "mentions",
+        All = "all",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationSettingsSetParamsAgentBudget {
+    pub turns: i64,
+    pub gap_ms: i64,
+}
+
+wire_enum! {
+    ConversationSettingsSetParamsHistoryVisible {
+        All = "all",
+        SinceJoin = "since_join",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ConversationSettingsSetParams {
+    pub conversation: ConversationId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wake_policy: Option<ConversationSettingsSetParamsWakePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_budget: Option<ConversationSettingsSetParamsAgentBudget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_visible: Option<ConversationSettingsSetParamsHistoryVisible>,
+}
+
+wire_errors! {
     /// The error codes conversation.settings.set declares.
     ConversationSettingsSetError {
         Archived = "archived",
@@ -828,74 +891,4 @@ pub struct FeedPostParams {
 pub struct FeedPostResult {
     pub item: FeedItem,
     pub deduped: bool,
-}
-
-wire_errors! {
-    /// The error codes feed.post declares.
-    FeedPostError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        FeedClosed = "feed.closed",
-        FeedFull = "feed.full",
-        FeedMoving = "feed.moving",
-        FeedRateLimited = "feed.rate_limited",
-        IdempotencyConflict = "idempotency.conflict",
-        OwnerMoved = "owner.moved",
-        RevisionConflict = "revision.conflict",
-        SelectorNotFound = "selector.not_found",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Change the user's synced push rules.
-    FeedPrefsSetOp {
-        name: "feed.prefs.set",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:FeedDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: FeedPrefsSetParams,
-        result: FeedPrefsSetResult,
-        error: FeedPrefsSetError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPrefsSetParamsPushDelay {
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub urgent: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub high: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub normal: Option<Option<i64>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
-    pub low: Option<Option<i64>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPrefsSetParams {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_delay: Option<FeedPrefsSetParamsPushDelay>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub push_skip_when_mac_active: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FeedPrefsSetResult {
-    pub prefs: FeedPrefs,
-}
-
-wire_errors! {
-    /// The error codes feed.prefs.set declares.
-    FeedPrefsSetError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
 }

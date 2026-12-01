@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { guestDiagnosticsFacts, updateFailedStep } from "./cloud-journey-guest-diagnostics";
+import { guestDiagnosticsFacts, guestFailedStep, updateFailedStep } from "./cloud-journey-guest-diagnostics";
 
 const raw = (last: string | undefined) => ({
   updater: { code: 0, stdout: JSON.stringify({ off: null, state: { last, last_at: 1 } }) },
@@ -21,5 +21,22 @@ describe("updateFailedStep", () => {
     const facts = guestDiagnosticsFacts(raw("failed: downloading https://files.cmux.com/cmux-tui/d0/machine/cmux-tui: 403"));
     expect(facts.updater.last_failed_step).toBe("download");
     expect(JSON.stringify(facts)).not.toContain("files.cmux.com");
+  });
+});
+
+describe("the guest's own step code", () => {
+  const facts = (state: object) => guestDiagnosticsFacts({ updater: { code: 0, stdout: JSON.stringify({ off: null, state }) } });
+  test("a failed look's reason and the first-ready reason are kept as codes", () => {
+    const f = facts({ look: { outcome: "failed", reason: "restart-gate", at: 1 },
+      first_ready: { image_behind: true, outcome: "on_image", reason: "lock", started_at: 1, finished_at: 2, check_ms: 1 } });
+    expect(f.updater.look.reason).toBe("restart-gate");
+    expect(f.updater.first_ready.reason).toBe("lock");
+    expect(guestFailedStep(f)).toBe("(restart-gate)");
+  });
+  test("an unknown code is not kept; a guest from before the code has none", () => {
+    const f = facts({ look: { outcome: "failed", reason: "/home/cmux/x", at: 1 }, first_ready: { outcome: "on_image" } });
+    expect(f.updater.look.reason).toBe("unavailable");
+    expect(f.updater.first_ready.reason).toBeNull();
+    expect(guestFailedStep(f)).toBe("");
   });
 });

@@ -103,7 +103,7 @@ fn the_plan_marks_shown_archived_pinned_and_groups_and_reads_group_rules() {
     assert!(is_pinned_group(&list, "g") && !is_pinned_group(&list, "p") && !is_pinned(&list, "a"));
 }
 
-/// The three requests the app's AutoArchiveCoordinator sends, as RustArchiveMarks.swift encodes them.
+/// The three requests the app's AutoArchiveCoordinator sends, as AutoArchiveRules.swift encodes them.
 #[test]
 fn the_app_requests_answer_by_op() {
     let records = json!({

@@ -146,8 +146,8 @@ fn amount(value: f64) -> String {
     if value > 0.0 && value < 10.0 { format!("{value:.2}") } else { format!("{value:.1}") }
 }
 
-fn dollars(value: &Value) -> String {
-    format!("${:.2}", value.as_f64().filter(|v| v.is_finite()).unwrap_or(0.0))
+fn dollars(value: Option<&Value>) -> String {
+    format!("${:.2}", value.and_then(Value::as_f64).filter(|v| v.is_finite()).unwrap_or(0.0))
 }
 
 /// The view as the terminal shows it.
@@ -179,10 +179,10 @@ pub(super) fn render(view: &UsageView) -> String {
     for (label, quoted, seconds, unit, key) in rows {
         out.push_str(&format!(
             "  {label:<8} {quoted:>14}  ({seconds:.0} {unit})  {}\n",
-            dollars(&view.usd[key])
+            dollars(view.usd.get(key))
         ));
     }
-    out.push_str(&format!("  {:<8} {:>14}  {}\n", "Total", "", dollars(&view.usd["total"])));
+    out.push_str(&format!("  {:<8} {:>14}  {}\n", "Total", "", dollars(view.usd.get("total"))));
     if let Some(plan) = &view.plan {
         let minutes = |key: &str| plan.get(key).and_then(Value::as_f64);
         if let (Some(used), Some(included)) = (minutes("used_minutes"), minutes("included_minutes"))
@@ -217,7 +217,7 @@ pub(super) fn render(view: &UsageView) -> String {
 fn check_since(since: Option<&str>, served: &str) -> Result<(), String> {
     let Some(since) = since else { return Ok(()) };
     let well_formed = since.len() == 7
-        && since.as_bytes()[4] == b'-'
+        && since.as_bytes().get(4) == Some(&b'-')
         && since.chars().enumerate().all(|(i, c)| i == 4 || c.is_ascii_digit());
     if !well_formed {
         return Err(format!("--since takes a period as YYYY-MM, not \"{since}\""));
@@ -243,7 +243,9 @@ fn parse(rest: &[String]) -> Result<Option<Request>, String> {
             "--since" => {
                 since = Some(words.next().ok_or("--since needs a period (YYYY-MM)")?.clone())
             }
-            other if other.starts_with("--since=") => since = Some(other[8..].to_owned()),
+            other if other.starts_with("--since=") => {
+                since = other.strip_prefix("--since=").map(str::to_owned);
+            }
             other => return Err(format!("unknown word \"{other}\"; run `cmux vm usage --help`")),
         }
     }
@@ -352,7 +354,9 @@ fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i
     let request =
         AppOp { app: "cmux/cloud".to_owned(), op: op.to_owned(), args, idempotency_key: None };
     match apps_run::execute(global, &request)? {
-        Outcome::Answer(answer) if answer["ok"] == true => Ok(answer["data"].clone()),
+        Outcome::Answer(answer) if answer.get("ok") == Some(&Value::Bool(true)) => {
+            Ok(answer.get("data").cloned().unwrap_or(Value::Null))
+        }
         outcome => {
             let (_, err, code) = apps_run::report(&outcome, global.output);
             if let Some(err) = err {
@@ -372,10 +376,10 @@ fn read_awake(reader: &Reader) -> Option<Awake> {
         let Ok(page) = reader.read("cloud.machine.list", args, true) else {
             return (!machines.is_empty()).then(|| count_awake(&machines, false));
         };
-        if let Some(rows) = page["machines"].as_array() {
+        if let Some(rows) = page.get("machines").and_then(Value::as_array) {
             machines.extend(rows.iter().cloned());
         }
-        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        cursor = page.get("next_cursor").and_then(Value::as_str).map(str::to_owned);
         if cursor.is_none() {
             return Some(count_awake(&machines, true));
         }
@@ -418,7 +422,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         Ok(raw) => raw,
         Err(code) => return Some(code),
     };
-    let served = raw["period"].as_str().unwrap_or_default().to_owned();
+    let served = raw.get("period").and_then(Value::as_str).unwrap_or_default().to_owned();
     if let Err(message) = check_since(request.since.as_deref(), &served) {
         return Some(super::app::failure("usage.invalid", &message, global.output, 2));
     }
