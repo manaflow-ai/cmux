@@ -17,6 +17,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "scripts/ci/fleet_client_fetch.py"
@@ -90,6 +91,31 @@ class Fetch(unittest.TestCase):
         self.assertEqual(r.returncode, 7, r.stderr)
         self.assertIn("no route to the controller", r.stderr)
         self.assertNotIn("127.0.0.1", r.stderr)
+
+    def test_no_route_names_the_controller_when_the_runner_is_on_the_tailnet(self):
+        # 12-01 01:35-02:14Z: every fleet Mac (on the tailnet) failed "this runner is not on the tailnet" while the
+        # controller was the one down. A runner whose route to the controller leaves from a 100.64/10 address blames it.
+        sys.path.insert(0, str(HELPER.parent))
+        try:
+            import fleet_client_fetch as f
+        finally:
+            sys.path.pop(0)
+        url = f"http://127.0.0.1:{closed_port()}"
+        msgs: list[str] = []
+        orig_err, orig_on = f._error, f.runner_on_tailnet
+        f._error = lambda m, q=False: msgs.append(m)
+        try:
+            f.runner_on_tailnet = lambda c: True
+            self.assertEqual(f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url), 8)
+            self.assertIn("controller did not answer", msgs[-1])
+            self.assertNotIn("not on the tailnet", msgs[-1])
+            f.runner_on_tailnet = lambda c: False
+            f.run(1, False, "client fetch", lambda: f._get(url + "/v1/client/manifest", 2), 0, url)
+            self.assertIn("this runner is not on the tailnet", msgs[-1])
+        finally:
+            f._error, f.runner_on_tailnet = orig_err, orig_on
+        # Loopback is no tailnet address, so a local closed port reads as off the tailnet.
+        self.assertFalse(f.runner_on_tailnet(url))
 
     def test_probe(self):
         srv, url = serve({"ci-client.py": b"a"})
