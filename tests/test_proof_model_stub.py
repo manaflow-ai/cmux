@@ -100,6 +100,34 @@ class MatrixCallsNoRealModel(unittest.TestCase):
         self.assertIn("model stub route (no model request)", matrix.verdict(cell, "canary"))
 
 
+class CheckStubStart(unittest.TestCase):
+    """Run 46564607183: the claude check stub failed with its stderr sent to /dev/null ("exited 2", "no port in 15 s")."""
+
+    def test_starts_and_names_its_port(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            proc, base, why = proof_model_stub.start_check_stub(home)
+            try:
+                self.assertEqual(why, "")
+                self.assertTrue(base.startswith("http://127.0.0.1:"))
+            finally:
+                if proc:
+                    proc.kill()
+                    proc.wait()
+
+    def test_a_failed_start_quotes_the_stubs_stderr(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as home:
+            with mock.patch.object(proof_model_stub, "STUB_PY", Path(home, "absent_stub.py")):
+                proc, base, why = proof_model_stub.start_check_stub(home, wait_s=10)
+        self.assertIsNone(proc)
+        self.assertEqual(base, "")
+        self.assertIn("the check stub exited 2", why)
+        self.assertIn("stderr:", why)
+        self.assertIn("absent_stub.py", why)
+
+
 class StubShape(unittest.TestCase):
     def test_codex_login_names_the_codex_client(self):
         token = json.loads(proof_model_stub.codex_login())["tokens"]["id_token"].split(".")[1]

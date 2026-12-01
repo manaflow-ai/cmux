@@ -135,25 +135,42 @@ CHECK_BASE_ENV = "ACPMUX_CI_ANTHROPIC_CHECK_BASE"
 
 
 def start_check_stub(home: str, wait_s: float = 15.0) -> tuple[subprocess.Popen | None, str, str]:
-    """The runner's own stub for the daemon's Claude token check: (process, base URL, why it did not start)."""
+    """The runner's own stub for the daemon's Claude token check: (process, base URL, why it did not start).
+
+    Its stderr goes to check-stub.err in HOME and a failure quotes that file's tail: run 46564607183 failed on
+    "the check stub exited 2" and "wrote no port in 15 s" with the stub's own words sent to /dev/null."""
     ready = Path(home, "check-stub.ready")
+    err_path = Path(home, "check-stub.err")
     try:
-        proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                start_new_session=True)
+        with open(err_path, "wb") as err_file:
+            proc = subprocess.Popen([sys.executable, "-I", str(STUB_PY), "--port", "0", "--ready-file", str(ready)],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err_file,
+                                    start_new_session=True)
     except OSError as err:
         return None, "", f"the check stub did not start: {err}"
-    deadline = time.monotonic() + wait_s
+    started = time.monotonic()
+    deadline = started + wait_s
     while time.monotonic() < deadline:
         if proc.poll() is not None:
-            return None, "", f"the check stub exited {proc.returncode}"
+            return None, "", f"the check stub exited {proc.returncode}{_stub_err_tail(err_path)}"
         try:
             port = int(json.loads(ready.read_text())["port"])
             return proc, f"http://127.0.0.1:{port}", ""
         except (OSError, ValueError, KeyError, TypeError):
             time.sleep(0.2)
     proc.kill()
-    return None, "", f"the check stub wrote no port in {wait_s:.0f} s"
+    proc.wait()
+    return None, "", (f"the check stub wrote no port in {wait_s:.0f} s ({sys.executable}, {STUB_PY}"
+                      f"{', present' if STUB_PY.is_file() else ', missing'}){_stub_err_tail(err_path)}")
+
+
+def _stub_err_tail(path: Path, lines: int = 8) -> str:
+    """'; stderr: LAST LINES' from the stub's stderr file, or '' when it wrote none."""
+    try:
+        text = path.read_text(errors="replace").strip()
+    except OSError:
+        return ""
+    return f"; stderr: {' | '.join(text.splitlines()[-lines:])}" if text else ""
 
 
 def install_command(claude: bool, nonce: str, turn: dict) -> str:
