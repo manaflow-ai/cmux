@@ -316,6 +316,8 @@ cmux-layout-reducer.workspace = true
 cmux-egress = { workspace = true, features = ["capture"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# computer_use_bridge/ (moved from acpmux): the wire types and ToolOutput of the signed helper.
+cmux-computer-use.workspace = true
 # `cmux carrier dial`: the device's Noise key in the login Keychain (carrier/noise_key.rs).
 # All three are already in the graph through rustls-native-certs.
 core-foundation = "0.10"
