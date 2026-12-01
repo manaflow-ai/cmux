@@ -170,8 +170,11 @@ fn one_size(records: u64) {
     let behind = ask("hot", 131072, json!({"afterSeq": last - 800}));
     let behind_small = ask("hot", 32768, json!({"afterSeq": last - 800}));
     let at_end = ask("hot", 131072, json!({"afterSeq": last}));
-    let mid_hot = ask("hot", 131072, json!({"afterSeq": last / 2}));
-    let mid_cold = ask("cold", 131072, json!({"afterSeq": last / 2}));
+    // Mid-log, 3/4 into a segment: half the log falls on a segment's first chunk (segments are
+    // equal), where a read from the start decodes no more than a seek does.
+    let mid = last / 2 + last / (cold + 1) * 3 / 4;
+    let mid_hot = ask("hot", 131072, json!({"afterSeq": mid}));
+    let mid_cold = ask("cold", 131072, json!({"afterSeq": mid}));
     // A peer's read: the reply cache is keyed on the unchanged log; each round of a live chat sees
     // a changed log, so each read here is a distinct ask the cache does not answer.
     let nonce = std::cell::Cell::new(0u64);
