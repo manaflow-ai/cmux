@@ -8,7 +8,15 @@
 // the daemon offers that Mac's screen (`turn_frames.rs` `screen_offer`), the window is a live tile
 // whose Watch live opens the screen in the app's Mac Screen tab (cmux-rd); the frame stays its
 // poster. No offer, or a page or the simulator: frames, as before. The daemon decides; this draws.
-import { useCallback, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  memo,
+} from "react";
 import { useT } from "../i18n";
 import { linkScheme } from "../links";
 import {
@@ -27,7 +35,7 @@ import "./liveFrames.css";
 export type LatestFrame = (sinceSeq: number) => Promise<Latest>;
 const POLL_MS = 1500;
 
-export function FramesDock({
+function FramesDockView({
   pane,
   latest,
   working,
@@ -225,3 +233,7 @@ export function FramesDock({
     </div>
   );
 }
+
+// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
+// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
+export const FramesDock = memo(FramesDockView);
