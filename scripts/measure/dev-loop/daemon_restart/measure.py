@@ -50,9 +50,13 @@ rl = importlib.util.module_from_spec(spec)
 sys.modules["rust_live"] = rl  # its dataclasses look their module up by name
 spec.loader.exec_module(rl)
 
-BIN_FILE = "cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"  # the daemon binary crate's root (link floor)
-# The crate rust-live's edit lands in (crate name, crate type): the cmux-tui binary crate.
-EDITED_CRATE = ("cmux_tui", "bin")
+# rust-live's thin build (CMUX_RUST_LIVE_THIN, rust-live.py THIN): a launcher that loads the daemon from the
+# cmux-tui-live dylib, whose crate compiles the same `identify` file and is then the crate edited and linked.
+THIN = rl.THIN
+# The daemon's linked crate's root (link floor).
+BIN_FILE = "cmux-tui/crates/cmux-tui-live/src/lib.rs" if THIN else "cmux-tui/crates/cmux-tui/src/bin/cmux-tui.rs"
+# The crate rust-live's edit lands in (crate name, crate type): the cmux-tui binary crate, or the thin dylib's.
+EDITED_CRATE = ("cmux_tui_live", "cdylib") if THIN else ("cmux_tui", "bin")
 # The core-edit round (core_edit_s): a field in `ping`'s answer, in cmux-tui-core.
 CORE_FILE = "cmux-tui/crates/cmux-tui-core/src/server/cmd_server.rs"
 CORE_ANCHOR = '        "ok": true,\n'
@@ -139,9 +143,12 @@ def exec_policy_state() -> dict:
 
 def first_exec_probe(binary: Path, folder: Path) -> dict:
     """ms of `BINARY --version` on a fresh copy (first, then second run), and on a `strip -S` copy; sizes in bytes;
-    the Mach-O segment sizes from `size -m` on macOS. Errors are kept in the result, never raised."""
+    the Mach-O segment sizes from `size -m` on macOS. Errors are kept in the result, never raised. A thin build's
+    launcher (THIN) is copied with a fresh copy of its dylib beside it, the file each live build makes new."""
     folder.mkdir(parents=True, exist_ok=True)
     result: dict = {"bytes": binary.stat().st_size}
+    dylib = binary.with_name(rl.THIN_DYLIB)
+    thin = THIN and dylib.is_file()
 
     def timed(path: Path) -> float:
         t0 = time.perf_counter()
@@ -152,8 +159,15 @@ def first_exec_probe(binary: Path, folder: Path) -> dict:
         copy = folder / "copy"
         shutil.copyfile(binary, copy)
         copy.chmod(0o755)
+        if thin:
+            # The launcher loads the dylib beside its own file: a new copy of each, as a live build makes.
+            result["dylib_bytes"] = dylib.stat().st_size
+            shutil.copyfile(dylib, folder / rl.THIN_DYLIB)
         result["copy_first_ms"] = timed(copy)
         result["copy_second_ms"] = timed(copy)
+        if thin:
+            result["thin"] = True
+            return result
         stripped = folder / "stripped"
         res = subprocess.run(["strip", "-S", "-o", str(stripped), str(binary)], capture_output=True, text=True, timeout=300)
         if res.returncode == 0:
@@ -227,7 +241,12 @@ def main() -> int:
     os.environ["DLC_INNER_WRAPPER"] = inner
     os.environ["RUSTC_WRAPPER"] = str(HERE / "rustc_wrap.py")
     os.environ["DLC_LOG_DIR"] = str(rustc_log)
-    notes.append(f"Builds are rust-live.py's command ({' '.join(rl.cargo_args(['cmux-tui'], None))}) with "
+    os.environ["DLC_LINKED_CRATE"], os.environ["DLC_LINKED_KIND"] = EDITED_CRATE
+    report["thin"] = THIN
+    if THIN:
+        notes.append("thin build (CMUX_RUST_LIVE_THIN=1): the daemon is crates/cmux-tui-live's dylib, loaded by an "
+                     "unchanged launcher (crates/cmux-tui-live-launcher); the edited and linked crate is the dylib's.")
+    notes.append(f"Builds are rust-live.py's command ({' '.join(rl.cargo_args(['cmux-tui'], None, THIN))}) with "
                  f"RUSTC_WRAPPER=rustc_wrap.py (inner wrapper: {inner or 'none'}), which only times each rustc "
                  "and the daemon binary's link; its python start (~30 ms per crate) is inside compile.")
 
@@ -439,7 +458,7 @@ def main() -> int:
             links = [r for r in recs if r["kind"] == "link"]
             if links:
                 floors["link"].append(ms(links[-1]["end"] - links[-1]["start"]))
-        notes.append("link floor: the binary crate's root (src/bin/cmux-tui.rs) touched with no content change, "
+        notes.append(f"link floor: the linked crate's root ({BIN_FILE}) touched with no content change, "
                      "then rust-live's build command; the sample is the linker's run alone. Crates rustc ran then: "
                      + ", ".join(sorted(link_crates)))
 
