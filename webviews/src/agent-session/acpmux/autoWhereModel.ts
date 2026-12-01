@@ -9,7 +9,6 @@
 /// says why; never an error.
 
 import type { StringKey } from "./i18n";
-import { parseFork, startOnForkOrFallback } from "./forkFallback";
 
 /// The daemon request (acpmux rpc.rs `MUX_PLACE_CHAT`).
 export const PLACE_CHAT_METHOD = "_acpmux/place_chat";
@@ -61,17 +60,7 @@ export type AutoLanding = {
   code: string;
   /// The daemon's own sentence, for the line's hover.
   why?: string;
-  /// The Cloud machine the chat starts on: the fork of the Cloud chat it was started from
-  /// (RFD 0168 2b). None: the Cloud start takes a machine as usual.
-  machine?: string;
-  /// The daemon's one line for a cold create after a failed fork (acpmux `fork_fallback.rs`),
-  /// shown in place of the arrival sentence.
-  line?: string;
 };
-
-/// The App's fork of a Cloud machine for a new chat (`cloud.forkForChat`, AgentPaneForkForChat):
-/// answers the copy's machine id, or rejects.
-export type ForkForChat = (machine: string, clientKey: string) => Promise<string | undefined>;
 
 /// Reads a reply into a decision; anything else is none.
 export function parseAutoDecision(reply: unknown): AutoDecision | undefined {
@@ -103,31 +92,13 @@ export function landingOf(decision: AutoDecision | undefined): AutoLanding {
 export async function decideAuto(
   request: ((method: string, params: Record<string, unknown>) => Promise<unknown>) | undefined,
   targets: AutoTarget[],
-  forkForChat?: ForkForChat,
-  extra: Record<string, unknown> = {},
 ): Promise<AutoLanding> {
   if (!request) return landingOf(undefined);
-  let reply: unknown;
   try {
-    reply = await request(PLACE_CHAT_METHOD, { ...extra, where: "auto", targets });
+    return landingOf(parseAutoDecision(await request(PLACE_CHAT_METHOD, { where: "auto", targets })));
   } catch {
     return landingOf(undefined);
   }
-  return landingOfReply(reply, forkForChat);
-}
-
-/// The landing a place_chat reply makes, performing its fork (RFD 0168 2b): `fork` starts the chat
-/// on the copy; a refusal, failure or timeout of the fork starts it on the reply's fallback placement
-/// with its line (forkFallback.ts). The daemon decided both; this only carries them out. Never rejects.
-export async function landingOfReply(reply: unknown, forkForChat?: ForkForChat): Promise<AutoLanding> {
-  const decision = parseAutoDecision(reply);
-  if (!decision || !forkForChat || parseFork(reply).fork?.at !== "fork") return landingOf(decision);
-  const start = await startOnForkOrFallback(reply, forkForChat);
-  if (start.on === "fork")
-    return { went: "cloud", code: "fork", machine: start.machine, ...(decision.why ? { why: decision.why } : {}) };
-  const fallen = landingOf(parseAutoDecision({ ...(reply as object), placement: start.placement }) ?? decision);
-  const why = [start.why, fallen.why].filter(Boolean).join("; ");
-  return { ...fallen, ...(why ? { why } : {}), ...(start.line ? { line: start.line } : {}) };
 }
 
 /// The decided send's outcome: `refused` runs if it did not go (refused now, or its promise
@@ -139,7 +110,7 @@ export function whenSendRefused(sent: boolean | void | Promise<unknown>, refused
 
 /// The arrival line's sentence for a landing: one plain sentence, the same words wherever it shows.
 export function landingTextKey(landing: AutoLanding): StringKey {
-  if (landing.went === "cloud") return landing.machine ? "auto.wentFork" : "auto.wentCloud";
+  if (landing.went === "cloud") return "auto.wentCloud";
   switch (landing.code) {
     case "within_budget":
       return "auto.keptHere";

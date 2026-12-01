@@ -160,12 +160,7 @@ export function AutoArrival({
       title={deciding ? undefined : landing.why}
     >
       <AutoIcon look={look} />
-      <span className="acpmux-auto-arrival-text">
-        {deciding
-          ? t("auto.deciding")
-          : // l10n-allow: the daemon's one cold-create line (acpmux fork_fallback.rs).
-            (landing.line ?? t(landingTextKey(landing)))}
-      </span>
+      <span className="acpmux-auto-arrival-text">{deciding ? t("auto.deciding") : t(landingTextKey(landing))}</span>
       {move && onMove && (
         <button type="button" className="acpmux-auto-arrival-move ui-ghost ui-ghost-sm" onClick={() => onMove(move)}>
           {t(move === "bringBack" ? "auto.bringBack" : "composer.moveToCloud")}

@@ -65,26 +65,6 @@ struct CloudHandoffTurnOpener {
         }
     }
 
-    /// A new chat from a Cloud chat (``AgentPaneForkForChat``, RFD 0168 2b): the person's own
-    /// `cloud.machine.fork` of the page's Cloud machine, only while the page is still on it.
-    static func forkForChat(_ tabs: AgentTabStore, services: AppServices) -> @MainActor (AgentPaneView?, AgentPaneForkForChat) async -> [String: Any] {
-        { [weak tabs, weak services] view, fork in
-            guard let services else { return AgentPaneReply.failure(code: "cloud_disabled", message: "cloud_disabled") }
-            if let refusal = refusal(services) { return AgentPaneReply.failure(code: refusal, message: refusal) }
-            return await fork.run(still: { pageMachine(view, tabs, services) == fork.machine }) {
-                try await services.cloud.appServerApprovedCall("cloud.machine.fork", args: .object(["machine": .string(fork.machine), "clientKey": .string(fork.clientKey)]), confirm: { true })["id"]?.stringValue
-            }
-        }
-    }
-
-    /// The Cloud machine `view`'s tab runs on, whatever chat it shows.
-    static func pageMachine(_ view: AgentPaneView?, _ tabs: AgentTabStore?, _ services: AppServices) -> String? {
-        guard let view, let scoped = tabs?.views.entries.first(where: { $0.value === view })?.key,
-              let (tab, _) = services.locateTab(scoped.key, onMachine: scoped.machine),
-              let daemon = try? services.machines.agentDaemon(forTab: tab), !daemon.isLocal else { return nil }
-        return services.machines.session(daemon.machineID)?.machineID
-    }
-
     /// Whether a pane may name hand-off turns for `asked`: only the acpmux session recorded on its
     /// tab (`bind-conversation-tab-session`), so a page cannot open a hand-off for a session it
     /// does not show.
