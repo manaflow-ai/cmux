@@ -148,6 +148,9 @@ jobs:
       - name: Validate build graph health tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_build_graph_health.py
+      - name: Validate moved crates stay private
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: python3 tests/test_algo_stays_private.py
 
       - name: Validate Zig-free fleet step lockfiles
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -1421,10 +1424,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cleanup_stale_runs.py
 
-      - name: Validate dead-label reaper eligibility
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_ci_dead_label_reaper.py
-
       - name: Validate stale agent PR verdicts
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_stale_agent_prs.py
@@ -1787,6 +1786,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_handoff.py
 
+      - name: Validate registered ci tip compile watch
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_tip_compile_watch.py
+
       - name: Validate registered ci fixit cargo dispatch
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fixit_cargo_dispatch.py
@@ -2106,6 +2109,10 @@ jobs:
       - name: Validate registered proof model stub
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_proof_model_stub.py
+
+      - name: Validate Python HTTP servers bind without a reverse lookup
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_python_http_server_no_lookup.py
 
       - name: Validate every workflow guard is wired
         if: ${{ !cancelled() && matrix.group == 'ci' }}
