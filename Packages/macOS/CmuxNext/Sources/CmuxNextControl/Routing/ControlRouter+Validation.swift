@@ -51,7 +51,7 @@ extension ControlRouter {
         request.besideTargetChat = given?["beside_chat"]?.boolValue ?? false
         request.target = ControlRules.target(given?["target"])
         for (name, value) in given?["arguments"]?.objectValue ?? [:] {
-            request.arguments[name] = ControlRules.value(value)
+            if let value = ControlRules.value(value) { request.arguments.updateValue(value, forKey: name) }
         }
         return request
     }

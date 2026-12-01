@@ -40,7 +40,7 @@ enum ControlRules {
     /// A Rust refusal `{id, args, data?, op?}` as the `invalid_params` error Swift sent before the move.
     static func refusal(_ error: [String: JSONValue]) -> ControlError {
         let args = error["args"]?.arrayValue?.compactMap(\.stringValue) ?? []
-        func arg(_ index: Int) -> String { index < args.count ? args[index] : "" }
+        func arg(_ index: Int) -> String { args.dropFirst(index).first ?? "" }
         let message: String
         switch error["id"]?.stringValue ?? "" {
         case "focus_shape": message = ControlStrings.text("control.error.focusShape", "focus must be true or false")
