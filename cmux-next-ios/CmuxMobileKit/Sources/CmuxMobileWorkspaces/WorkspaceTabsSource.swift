@@ -88,7 +88,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored var terminalChatToggleOn: @MainActor () -> Bool = { CmuxMobilePreferences.terminalChatToggle() }
     /// Created with their tabs (never during a view update); each model is
     /// itself observable, so toolbar state follows the page.
+    /// Maximum live local browser tab models held per workspace.
+    static let browserModelCap = 8
     @ObservationIgnored private var browsers: [String: BrowserTabModel] = [:]
+    @ObservationIgnored private var browserUseOrder: [String: UInt64] = [:]
+    @ObservationIgnored private var browserClock: UInt64 = 0
+    @ObservationIgnored nonisolated(unsafe) private var browserMemoryObserver: NSObjectProtocol?
+    var liveBrowserCount: Int { browsers.count }
     @ObservationIgnored private let enqueueMainActor: MainActorEnqueuer
     /// Streamed browser tabs while linked to a Mac.
     @ObservationIgnored let streamed: StreamedBrowserDirectory
@@ -157,6 +163,19 @@ public final class WorkspaceTabsSource: TabsDataSource {
         Task { @MainActor [weak self] in self?.prepareTerminalCards(self?.workspaceSnapshot?.tabs ?? []) }
         terminal.observeOutput(self) { [weak self] tab, macID in self?.terminalOutput(tab, macID: macID) }
         terminal.useCardPictures(snapshots)
+        browserMemoryObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimInactiveBrowsers() }
+        }
+    }
+
+    deinit {
+        if let browserMemoryObserver {
+            NotificationCenter.default.removeObserver(browserMemoryObserver)
+        }
     }
 
     public var workspace: Workspace? { store.workspace(id: workspaceID) }
@@ -393,6 +412,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
             tabGenerations[id] = nil
             preparedCards.remove(id)
         }
+        for id in Array(browsers.keys) where !open.contains(id) {
+            dropLocalBrowser(id)
+        }
         // The phone-side Screen Sharing tab (Open as Tab), after the Mac's tabs.
         if isScreenSharingTabListed { next.append(screenSharingKitTab) }
         if next != listedTabs { listedTabs = next }
@@ -560,7 +582,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 systemImage: tab.isPinned ? "pin.fill" : "sparkle",
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
-                navigation: TabsKitNavigationState(canGoBack: true),
+                navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu]
             )
         case .terminal:
@@ -571,16 +593,19 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
                 systemImage: tab.isPinned ? "pin.fill" : "apple.terminal",
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
-                navigation: TabsKitNavigationState(canGoBack: true),
+                navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
                 statusBarStyle: .lightContent
             )
         case .browser:
-            let model: (any BrowserTabState)? = native.model(tab: tab.id, macID: workspace.macID)
-                ?? streamed.model(tab: tab.id, url: tab.url, macID: workspace.macID) ?? browsers[tab.id]
+            let isNative = native.isNative(tab: tab.id, macID: workspace.macID)
+            let model: (any BrowserTabState)? = isNative
+                ? native.existingModel(tab: tab.id, macID: workspace.macID)
+                : (streamed.model(tab: tab.id, url: tab.url, macID: workspace.macID) ?? browsers[tab.id])
             // A new tab's about:blank is no address: the field reads "Search or enter website",
             // never "about:blank" (VoiceOver read it after a navigation, parity finding 4).
-            let url = (model?.url ?? tab.url).flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
+            let url = (model?.url ?? (isNative ? native.savedURL(tab: tab.id, macID: workspace.macID) : nil) ?? tab.url)
+                .flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
             // Safari's short label: the host, or a local file's name (a file: URL has no host,
             // and its full path overflowed the collapsed pill).
             let host = url.map(TabsKitAddress.displayLabel(for:)) ?? ""
@@ -590,7 +615,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: url == nil ? .placeholder("Search or enter website") : .url(display: host, editingText: url?.absoluteString ?? ""),
                 // Back walks the page history first, then leaves the workspace.
                 navigation: TabsKitNavigationState(canGoBack: true, canGoForward: model?.canGoForward ?? false,
-                                                   isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1),
+                                                   isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1,
+                                                   canGoBackInPage: model?.canGoBack ?? false),
                 features: .web
             )
         case .simulator:
@@ -599,7 +625,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 id: tab.id, kind: .web, title: tab.title, subtitle: "Simulator",
                 systemImage: tab.isPinned ? "pin.fill" : "iphone",
                 address: .title(tab.title, subtitle: "Simulator on \(macName)"),
-                navigation: TabsKitNavigationState(canGoBack: true),
+                navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
                 statusBarStyle: .lightContent
             )
@@ -726,7 +752,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         dropDraft(id)
         surfaces[id] = nil
-        browsers[id] = nil
+        dropLocalBrowser(id)
         if let macID = store.workspace(id: workspaceID)?.macID, let key = snapshots.key(macID: macID, tabID: id) {
             snapshots.remove(key)
         }
@@ -1054,7 +1080,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             store.appendTab(tab, to: workspaceID)
         }
         let id = tab.id
-        if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { browsers[id] = BrowserTabModel(url: tab.url) }
+        if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { _ = storeLocalBrowser(id, url: tab.url) }
         if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: true) }
         refreshTabs()
         // A new chat opens ready to type (SPEC 6.2; ChatGPT, Claude and Grok
@@ -1159,7 +1185,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     @ObservationIgnored private var heldTabRefreshes: Set<String> = []
     @ObservationIgnored private var gridIdle = false
 
-    private func scheduleTabRefresh(_ id: String) {
+    func scheduleTabRefresh(_ id: String) {
         if gridShown, !gridIdle {
             heldTabRefreshes.insert(id)
             return
@@ -1213,7 +1239,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
+            if !streamed.isLive, !request.opensInBackground, browsers[opened.id] == nil { _ = storeLocalBrowser(opened.id, url: opened.url) }
             if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
                 show("Opened in a new tab.")
@@ -1240,12 +1266,52 @@ public final class WorkspaceTabsSource: TabsDataSource {
     func existingBrowser(_ id: String) -> BrowserTabModel? { browsers[id] }
 
     func localBrowser(_ tab: WorkspaceTab) -> BrowserTabModel {
-        if let model = browsers[tab.id] { return model }
-        let model = BrowserTabModel(url: tab.url)
-        browsers[tab.id] = model
+        if let model = browsers[tab.id] {
+            touchBrowser(tab.id)
+            return model
+        }
+        let model = storeLocalBrowser(tab.id, url: tab.url)
         // Its title and progress feed the tab (`kitTab`), which was built without it.
         scheduleTabRefresh(tab.id)
         return model
+    }
+
+    private func touchBrowser(_ id: String) {
+        browserClock &+= 1
+        browserUseOrder[id] = browserClock
+    }
+
+    private func storeLocalBrowser(_ id: String, url: URL?) -> BrowserTabModel {
+        let model = BrowserTabModel(url: url)
+        browsers[id] = model
+        touchBrowser(id)
+        enforceBrowserCap(sparing: id)
+        return model
+    }
+
+    private func dropLocalBrowser(_ id: String) {
+        browsers.removeValue(forKey: id)?.tearDown()
+        browserUseOrder.removeValue(forKey: id)
+    }
+
+    private func enforceBrowserCap(sparing protectedID: String?) {
+        while browsers.count > Self.browserModelCap {
+            let candidates = browsers.keys.filter { $0 != protectedID && $0 != selectedTabID }
+            let pool = candidates.isEmpty ? browsers.keys.filter { $0 != protectedID } : candidates
+            guard let victim = pool.min(by: { lhs, rhs in
+                let lhsOffscreen = browsers[lhs]?.webView.window == nil
+                let rhsOffscreen = browsers[rhs]?.webView.window == nil
+                if lhsOffscreen != rhsOffscreen { return lhsOffscreen }
+                return (browserUseOrder[lhs] ?? 0) < (browserUseOrder[rhs] ?? 0)
+            }) else { break }
+            dropLocalBrowser(victim)
+        }
+    }
+
+    func trimInactiveBrowsers() {
+        for (id, model) in Array(browsers) where id != selectedTabID && model.webView.window == nil {
+            dropLocalBrowser(id)
+        }
     }
 
     // MARK: Content
@@ -1857,6 +1923,31 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).goForward() }
     }
 
+    // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
+
+    /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
+    public func leave(_ id: TabsKitTab.ID) { exit() }
+
+    public func goBackInPage(_ id: TabsKitTab.ID) {
+        if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }
+    }
+
+    /// The history lists feed the dock's long-press menus; the old Back (`today`) has none.
+    public var providesHistoryMenus: Bool { TabsKitHistoryStyle.current() != .today }
+
+    public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] {
+        guard let tab = workspaceTab(id), tab.kind == .browser, let model = browser(tab) as? BrowserTabModel else { return [] }
+        return model.historyEntries(direction).enumerated().map { offset, entry in
+            TabsKitHistoryItem(id: "\(direction == .back ? -(offset + 1) : offset + 1)", title: entry.title, subtitle: entry.subtitle)
+        }
+    }
+
+    public func goToHistoryItem(_ item: TabsKitHistoryItem, in id: TabsKitTab.ID) {
+        guard let steps = Int(item.id), let tab = workspaceTab(id), tab.kind == .browser,
+              let model = browser(tab) as? BrowserTabModel else { return }
+        model.go(steps: steps)
+    }
+
     public func reloadOrStop(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).reloadOrStop() }
     }
@@ -1921,7 +2012,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
-            if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: url) }
+            if !streamed.isLive, browsers[opened.id] == nil { _ = storeLocalBrowser(opened.id, url: url) }
             if streamed.isLive {
                 var typed = opened
                 if typed.url == nil { typed.url = url }
@@ -1955,7 +2046,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == created.id }) != true {
                 store.appendTab(created, to: workspaceID)
             }
-            if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { browsers[created.id] = BrowserTabModel(url: created.url) }
+            if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { _ = storeLocalBrowser(created.id, url: created.url) }
             if created.kind == .browser, streamed.isLive { placeNewBrowserTab(created, announce: true) }
             refreshTabs()
             if created.kind == .agent { surface(created.id).composerFocused = true }
@@ -2241,7 +2332,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
             _ = removeTabHere(id)
             dropDraft(id)
             surfaces[id] = nil
-            browsers[id] = nil
+            dropLocalBrowser(id)
             streamed.drop(tab: id)
             native.drop(tab: id, macID: workspace?.macID)
         }
@@ -3106,11 +3197,14 @@ struct WorkspaceTabCard: View {
                 // A page not shown in this launch has no snapshot of its own: its last-known picture stands in.
                 let snapshot = source.snapshotEntry(tab.id)
                 let lastKnown = snapshot?.image
-                if let model = source.nativeBrowser(tab) {
+                if source.isNativeBrowser(tab) {
+                    // Only reuse an already-instantiated phone web view: a card never makes a web view.
+                    let model = source.existingNativeBrowser(tab)
+                    let url = model?.url ?? source.native.savedURL(tab: tab.id, macID: workspace.macID) ?? tab.url
                     BrowserCard(model: model, insets: insets, lastKnown: lastKnown,
                                 lastKnownPixelWidth: snapshot?.pixelWidth ?? 0,
                                 lastKnownPixelHeight: snapshot?.pixelHeight ?? 0,
-                                tabID: tab.id, host: (model.url ?? tab.url)?.host())
+                                tabID: tab.id, host: url?.host())
                 } else if let model = source.streamedBrowser(tab) {
                     // Site monograms (off by default) stand in for the globe until the first frame.
                     if model.snapshot == nil, lastKnown == nil, snapshot?.hasKnownPicture != true,
