@@ -125,6 +125,7 @@ as a gate. `stress` has a dispatch-only compare workflow (`cmux-next-stress-benc
 |---|---|---|---|
 | `acpmux-watch-bytes` | acpmux daemon | 20 chats | no |
 | `agent-class-duress` | acpmux daemon | full load | no |
+| `ios-pagedlist` | iOS paged list | `PagedListStressUITests` on the simulator | no (cmux-next-ios-pagedlist-stress.yml) |
 | `agent-quota` | CI and agents | one PR | no |
 | `agent-turn` | acpmux daemon | stand-in model | no |
 | `app-stream-bytes` | agent pane transport | 20 chats | no |
@@ -205,6 +206,10 @@ whether it fails on a number.
 |---|---|---|---|
 | `AcpmuxChatRowsBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/AcpmuxChatRowsBench.swift` | none | 100k-row p95 within 1.2× of 100 rows |
 | `AcpmuxPaneInboundScanBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPaneInboundScanBench.swift` | none | no |
+| `LineTransportReaderBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextDaemonTests/LineTransportReaderBench.swift` | `CMUX_LINE_TRANSPORT_BENCH=1` | no |
+| `MacScreenHomeConstraintPassTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MacScreenHomeConstraintPassTests.swift` | none | resize and rebuild pass under 250 ms, quiet pass under 5 ms |
+| `ParkedConstraintEngineCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ParkedConstraintEngineCostTests.swift` | none | no |
+| `HomeChiefNamePassCostTests` | `Packages/macOS/CmuxNext/Tests/CmuxNextHomeEngineTests/HomeChiefNamePassCostTests.swift` | none | 1,000 rows within 4x of 50 |
 | `ActionBudgetMonitorBench` | `Packages/macOS/CmuxNext/Tests/CmuxNextActionsTests/ActionBudgetMonitorBench.swift` | `CMUX_ACTION_BUDGET_BENCH` | no |
 | `AgentCLIHybridBenchCodexUITests` | `cmux-next-ios/UITests/AgentCLIHybridBenchUITests.swift` | UI test plan | no |
 | `AgentCLIHybridBenchHybridOnlyUITests` | `cmux-next-ios/UITests/AgentCLIHybridBenchUITests.swift` | UI test plan | no |
@@ -309,9 +314,11 @@ A row whose path cell reads "pending <branch>" is a suite on an open branch: the
 |---|---|
 | `cmux-tui/crates/acpmux/benches/v2.rs` | cmux-tui-spec checks that it emits its gate rows, without timing; timed after merge in cmux-next-quality-report |
 | `cmux-tui/crates/acpmux/benches/icount.rs` | no (baseline file kept beside it) |
+| `cmux-tui/crates/acpmux/benches/log_volume.rs` | no (by hand: daemon log bytes a minute, repeat limiter off and on) |
 | `cmux-tui/crates/acpmux/benches/stderr_clean.rs` | no (by hand: harness stderr cleaning, ns per line) |
 | `cmux-tui/crates/acpmux/benches/turn_overhead.rs` | no |
 | `cmux-tui/crates/cmux-chat-markdown/benches/parse.rs` | no (by hand: chat transcript parse, median of 2000) |
+| `cmux-tui/crates/cmux-palette-ranker/benches/rank.rs` | no (by hand: palette keystroke at 2,000 commands, median of 400) |
 | `cmux-tui/crates/cmux-api-compat/benches/rex_parity.rs` | no |
 | `cmux-tui/crates/cmux-api-compat/benches/version_pin.rs` | no |
 | `cmux-tui/crates/cmux-launch-record/benches/read.rs` | no |
@@ -328,6 +335,7 @@ and gates nothing. The rest run in the perf cron's web UI suite or by hand.
 | `webviews/bench/chat-*.bench.ts` | agent chat open, switch, scroll, 100k flat | chat-open: report only |
 | `webviews/bench/transcript-*.bench.ts` | transcript scroll, resize, replay, turn end | no |
 | `webviews/bench/million-event-chat.bench.ts` | 1M-event chat | no |
+| `webviews/bench/agent-activity-*.bench.tsx` | Agent Activity scrub render | no |
 | `webviews/bench/degenerate-chat-frames.bench.ts` | degenerate chats | smoke on its own paths, no fail |
 | `webviews/bench/thread-*.bench.ts` | thread rail and minimap | no |
 | `webviews/bench/markdown-*.bench.ts` | markdown | no |
