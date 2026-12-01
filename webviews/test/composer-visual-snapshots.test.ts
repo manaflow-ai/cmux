@@ -33,6 +33,7 @@ type ImageWindow = Window & { __images?: File[] };
 /** What one state shows at one width (font-independent: no text widths, no pixel positions). */
 type Facts = {
   dots: string[];
+  row: string[];
   foot: string[];
   tiles: number;
   spills: string[];
@@ -249,15 +250,27 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
           dots.push(`${name(el)}${pseudo}`);
       }
     }
-    // The foot's controls: buttons and named items, in reading order.
-    const foot = card.querySelector(".acpmux-composer-foot") ?? composer.querySelector(".acpmux-composer-foot");
-    const controls = foot
-      ? [...foot.querySelectorAll<HTMLElement>("button, [role=button], [aria-label]")].filter(
-          (el, index, all) => visible(el) && !all.some((other, j) => j !== index && other !== el && other.contains(el)),
-        )
-      : [];
+    // The controls, outermost named ones in reading order: the card's own row (+, the mic, Send) and
+    // the foot (the model group), which sits under the card unless the row is in the box.
+    const outermost = (root: Element | null) =>
+      root
+        ? [...root.querySelectorAll<HTMLElement>("button, [role=button], [aria-label]")].filter(
+            (el, index, all) => visible(el) && !all.some((other, j) => j !== index && other.contains(el)),
+          )
+        : [];
+    const inner = outermost(card.querySelector(".acpmux-composer-inner"));
+    const footRow = composer.querySelector(".acpmux-composer-foot");
+    const footControls = outermost(footRow).filter((el) => !inner.includes(el));
+    const controls = [...inner, ...footControls];
+    const composerBox = composer.getBoundingClientRect();
     const spills: string[] = [];
-    for (const el of [...controls, ...card.querySelectorAll(".acpmux-attachment")]) {
+    // The foot: inside the composer's width (a control past the card's side is what a narrow pane breaks).
+    for (const el of footControls) {
+      const r = el.getBoundingClientRect();
+      const within = footRow && card.contains(footRow) ? cardBox : composerBox;
+      if (r.left < within.left - 1 || r.right > within.right + 1) spills.push(name(el));
+    }
+    for (const el of [...inner, ...card.querySelectorAll(".acpmux-attachment")]) {
       if (!visible(el)) continue;
       // A tile in a strip that scrolls sideways may sit past the edge; its strip may not.
       if (el.classList.contains("acpmux-attachment")) {
@@ -290,7 +303,8 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
     const tiles = [...card.querySelectorAll(".acpmux-attachment")].filter(visible).length;
     return {
       dots,
-      foot: controls.map(name),
+      row: inner.map(name),
+      foot: footControls.map(name),
       tiles,
       spills,
       overlaps,
@@ -307,7 +321,7 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
     await page.keyboard.insertText(lines);
   }
 
-  const snapshot: Record<string, Record<number, { foot: string[]; tiles: number; dots: string[] }>> = {};
+  const snapshot: Record<string, Record<number, { row: string[]; foot: string[]; tiles: number; dots: string[] }>> = {};
 
   for (const state of STATES) {
     test(`${state.name}: no dot, fits and holds through a live resize`, async () => {
@@ -318,7 +332,7 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
       if (state.images) await attach(page, state.images);
       await settle(page);
       const start = await page.evaluate(read);
-      const seen: Record<number, { foot: string[]; tiles: number; dots: string[] }> = {};
+      const seen: Record<number, { row: string[]; foot: string[]; tiles: number; dots: string[] }> = {};
       // The sidebar drag: the pane narrows step by step, then widens back.
       for (const width of [
         ...WIDTHS.filter((w) => w < START),
@@ -336,7 +350,7 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
         expect({ label, overlaps: facts.overlaps }).toEqual({ label, overlaps: [] });
         expect({ label, fits: facts.fits }).toEqual({ label, fits: true });
         if (state.images) expect(facts.tiles).toBe(state.images);
-        seen[width] = { foot: facts.foot, tiles: facts.tiles, dots: facts.dots };
+        seen[width] = { row: facts.row, foot: facts.foot, tiles: facts.tiles, dots: facts.dots };
         if (shots && width !== START)
           await page
             .locator(".acpmux-composer")
