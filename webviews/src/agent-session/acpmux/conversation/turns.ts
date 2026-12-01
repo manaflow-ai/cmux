@@ -1096,7 +1096,8 @@ const personPrompt = (row: AcpmuxRow) =>
 /// One decision asked again settles as one (Leo, 2026-11-29, on a card he had answered by typing:
 /// why is this card still showing): a typed answer that quotes another asking of it, or
 /// none, still picks its answer (`pickedAnswer`); a person's prompt anywhere after it that names its
-/// decision id answers it; and a later asking of the same decision (`decisionKey`) takes it over,
+/// decision id answers it; a prompt before it that picks one of its answers by its decision id
+/// answers it too (the agent asked an answered decision again); and a later asking of the same decision (`decisionKey`) takes it over,
 /// with the answer that later asking got. Each card's `spoke` records whether the person said
 /// anything before the next card. Returns the first index whose row it changed, `out.length` for
 /// none.
@@ -1138,13 +1139,29 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
     const id = decisionOf(ask);
     if (id) ids.add(id);
   }
+  // Every prompt naming one of those ids, wherever in the chat: before a card, too, since the agent
+  // may ask a decision again after the person answered it (`earlierAnswer`).
   const named = new Map<string, number[]>();
   if (ids.size && from < cards.length)
-    for (let later = cards[from]!.at + 1; later < out.length; later += 1) {
+    for (let later = 0; later < out.length; later += 1) {
       const said = personPrompt(out[later]!);
       if (said === undefined) continue;
       for (const id of decisionIds(said)) if (ids.has(id)) named.set(id, [...(named.get(id) ?? []), later]);
     }
+  // The answer a prompt before card `index` gave its decision: the newest that picks one of its
+  // answers. Leo, 2026-11-29 02:03Z, clicked "Approve ... · d-7ba2b722d3"; the turn that click
+  // started asked d-7ba2b722d3 again ("Still waiting on you: ..."), and that card stayed a waiting
+  // "Needs your input" card: "why the fuck is this showing up still". A prompt that only mentions
+  // the id, picking none of its answers, leaves it waiting.
+  const earlierAnswer = (ask: NextStepAsk, id: string, at: number): string | undefined => {
+    const before = named.get(id) ?? [];
+    for (let k = before.length - 1; k >= 0; k -= 1) {
+      if (before[k]! >= at) continue;
+      const picked = pickedAnswer(ask, personPrompt(out[before[k]!]!)!);
+      if (picked !== undefined) return picked;
+    }
+    return undefined;
+  };
   // Newest first, so a card asked again knows its later asking's answer.
   const answered = new Map<string, string | undefined>();
   for (let index = cards.length - 1; index >= from; index -= 1) {
@@ -1175,6 +1192,8 @@ function settleNextSteps(out: AcpmuxRow[], cards: NextStepAt[], from: number): n
       const by = named.get(id)?.find((later) => later > at && !(claimed.has(later) && claimed.get(later) !== index));
       if (by !== undefined) answer = chosenAnswer(ask, personPrompt(out[by]!)!);
     }
+    // Asked again after the person answered it: already answered.
+    if (answer === undefined && id) answer = earlierAnswer(ask, id, at);
     // Asked again later: the later asking stands for it, with that asking's answer.
     const askedAgain = key !== undefined && answered.has(key);
     if (answer === undefined && askedAgain) answer = answered.get(key!);
@@ -1640,8 +1659,10 @@ function sinceAboveWorked(body: AcpmuxRow[]): AcpmuxRow[] {
   const at = body.findIndex((row) => row.kind === SINCE_DIVIDER);
   if (at < 0) return body;
   let before = at - 1;
+  // ends: `before` falls by one each pass, stopping at a Worked line or below 0.
   while (before >= 0 && body[before]!.kind !== WORKED) before -= 1;
   let after = at + 1;
+  // ends: `after` rises by one each pass, stopping at a Worked line or the body's end.
   while (after < body.length && body[after]!.kind !== WORKED) after += 1;
   const worked =
     before >= 0 && (after >= body.length || at - before <= after - at) ? before : after < body.length ? after : -1;
@@ -1828,7 +1849,7 @@ export function lateSteersLast(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
   // instead of landing after my steer prompt"; carriedSteerOrder.test.ts,
   // transcript-completed-fold.test.ts).
   let from = late;
-  // from walks back to the first row or the preceding change of author
+  // ends: `from` walks back to the first row or the preceding change of author.
   if (answerIndex < late || rows[late]!.steerOverReply) while (from > 0 && isOwnText(rows[from - 1]!)) from -= 1;
   const region = rows.slice(from, end);
   const steers = region.filter(isLateSteer);
@@ -2990,7 +3011,30 @@ function shapeTurn(
     settled.pop();
   shaped.push(...settled);
   const rest = settledEnd === 0 ? answered : answered.slice(settledEnd);
-  if (live && (tail.some((row) => row.kind === "activity") || tail.slice(lastSummary + 1).some(isReply)))
+  // A running background turn (a wake, a task's end) stands under its own line, as its end folds under it
+  // (`foldTailTurn`): "Working for" over its work from the first call, in the row its "Worked for" takes
+  // (one id, `tailWorkedId`). Under the old summary it drew no header (Leo, 2026-11-30: "this isn't
+  // showing a Working for?", over "Running 3 commands").
+  // Inline (backgroundTurnLook.experiment.ts) the line is not drawn, so its rows name it (`inBackground`)
+  // and the anchor is the line `foldTailTurn` keys the fold by.
+  const lineAt = live
+    ? rest.findIndex(
+        (row) =>
+          (row.kind === BACKGROUND_TURN && row.background?.running === true) ||
+          (row.inBackground !== undefined && !endedBackground.has(row.inBackground)),
+      )
+    : -1;
+  const first = lineAt >= 0 ? rest[lineAt]! : undefined;
+  const drawsLine = first?.kind === BACKGROUND_TURN;
+  const anchor: AcpmuxRow | undefined = drawsLine
+    ? first
+    : first && { id: backgroundTurnRowId(first.inBackground!), version: 1, at: first.at, kind: BACKGROUND_TURN };
+  const running = drawsLine ? rest.slice(lineAt + 1) : rest.slice(Math.max(lineAt, 0));
+  if (anchor && running.some((row) => row.kind === "activity")) {
+    shaped.push(...rest.slice(0, drawsLine ? lineAt + 1 : lineAt));
+    const workOpen = expanded.has(turnHeaderId(anchor.id));
+    shaped.push(...liveTurn(anchor, running, clockOffset, trayAgents, turnStartedAtMs, false, workOpen));
+  } else if (live && (tail.some((row) => row.kind === "activity") || tail.slice(lastSummary + 1).some(isReply)))
     shaped.push(...liveTurn({ ...summary, at: since }, rest, clockOffset, trayAgents, turnStartedAtMs));
   else shaped.push(...(live ? rest : endedTail(rest)));
   return shaped;
@@ -3662,8 +3706,8 @@ function notedLiveShape(
 /// (settled-page bench, chat_switch stream: ~0.8 ms cold). Returns those rows for the caller to
 /// measure ahead (App.tsx `shapeAheadFrom`); none without a prompt.
 export function warmLiveTurn(rows: readonly AcpmuxRow[]): readonly AcpmuxRow[] {
-  // `at` falls by one each pass, stopping at the last prompt or below 0
   let at = rows.length - 1;
+  // ends: `at` falls by one each pass, stopping at the last prompt or below 0.
   while (at >= 0 && rows[at]!.kind !== "user") at -= 1;
   if (at < 0) return [];
   return liveTurn(rows[at]!, rows.slice(at + 1), 0);
@@ -4045,6 +4089,7 @@ function steeredLiveTurn(
   const steer = rows[at]!;
   // A compaction that ended under the message stays over its "Working for" (`compactedSteer`).
   let resumes = at + 1;
+  // ends: `resumes` rises by one each pass, to rows.length at most.
   while (resumes < rows.length && rows[resumes]!.kind === "compaction") resumes += 1;
   const sentAt = sentTime(steer, clockOffset);
   const before = rows.slice(0, at);
@@ -4114,7 +4159,7 @@ function steeredLiveTurn(
 /// Whether the running turn draws "Working for" over its work (`shapeLiveRows`). Only once the turn
 /// has work, which its end folds under "Worked for" here: a reply-only turn ends with no fold line, so
 /// a line drawn over it would leave and move the reply up. Work the agent started on its own after an
-/// ended stretch, or in the background, has no prompt to stand under.
+/// ended stretch with no background line has no prompt to stand under; a background turn stands under its line.
 function livesUnderHeader(
   user: AcpmuxRow,
   drawn: readonly AcpmuxRow[],
@@ -4123,6 +4168,8 @@ function livesUnderHeader(
   worked: boolean,
 ): boolean {
   if (experimentArm(liveTurnClock) !== "top") return false;
+  // A running background turn's work stands under its line's "Working for" (the tail in `shapeTurn`).
+  if (user.kind === BACKGROUND_TURN) return drawn.some((row) => row.kind === "activity");
   if (drawn.some((row) => row.kind === "turnSummary" || row.kind === BACKGROUND_TURN)) return false;
   // Another agent's message that started the turn folds under its "Worked for" when it ends
   // (`foldsPrompt`, shapedTurn), so its "Working for" stands from the start, in that place: the line

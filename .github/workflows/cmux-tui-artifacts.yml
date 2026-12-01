@@ -640,7 +640,7 @@ jobs:
         env:
           CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
@@ -1307,9 +1307,29 @@ jobs:
               break
             fi
           done
-      - name: Mint the owner-status read token
-        id: read-token
+      - name: Take a CI pool token over the routing App (read-token)
+        id: read-token-pool
         if: vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
+          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
+          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
+          # expired, is passed over; none left mints the routing App as before (cmux#69728).
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          POOL_FLOOR: "1000"
+        run: |
+          best=""; most=-1
+          for t in $POOL_TOKENS; do
+            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
+              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
+          done
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+      - name: Mint the owner-status read token
+        id: read-token-mint
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1317,6 +1337,13 @@ jobs:
           app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
           private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
+      - name: Routing read token (read-token)
+        id: read-token
+        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        env:
+          POOL: ${{ steps.read-token-pool.outputs.token }}
+          MINT: ${{ steps.read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       # Only the claim script, from this run's commit, for a takeover through
       # the tree-claim authority.
@@ -2018,15 +2045,38 @@ jobs:
           (needs.build-linux.outputs.fixit_nofix == 'true' || needs.build.outputs.fixit_nofix == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
+    # Secrets only: no deployment. The dispatch's spare token (below) is the cmux-bot App's.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     permissions:
       actions: write
     steps:
+      # As request-image-roll: a rate-limited github.token must not drop the handoff, so a refused
+      # dispatch tries the cmux-bot App's token (its own hourly limit) once.
+      - name: Mint the dispatch's spare token
+        id: cmux-bot-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
       - name: Dispatch fixit-handoff on feat-cmux-next
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token }}
           SHA: ${{ github.sha }}
           ORIGIN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: gh workflow run fixit-handoff.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f sha="$SHA" -f check=cargo -f origin="$ORIGIN"
+        run: |
+          set -uo pipefail
+          dispatch() { gh workflow run fixit-handoff.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f sha="$SHA" -f check=cargo -f origin="$ORIGIN"; }
+          dispatch && exit 0
+          [ -n "${GH_TOKEN_SPARE:-}" ] || exit 1
+          echo "::warning title=fixit-handoff::github.token refused the dispatch; trying the cmux-bot token"
+          GH_TOKEN="$GH_TOKEN_SPARE" dispatch
 
   build-windows:
     name: build-windows
@@ -2113,6 +2163,8 @@ jobs:
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      # no wait in any step: a reset is up to an hour away and this job has 5 minutes (the cleanup step too)
+      GH_BUDGET_WAIT_MAX_SECONDS: '0'
     permissions:
       actions: read # this run's artifacts and its legs' conclusions
       contents: read # a branch push's current head (BRANCH_BUILD_SUPERSEDED)
@@ -2178,7 +2230,7 @@ jobs:
         env:
           CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
@@ -6459,13 +6511,23 @@ jobs:
           VERIFY_PUBLISH: ${{ needs.verify-publish.result }}
           PUBLISH_TREE: ${{ needs.publish-tree.result }}
           TREE_KEY: ${{ needs.tree-preflight.outputs.key }}
+          # The staged rollout and its internal-first ring, as cmux-machine-channel.yml's points: unset, no rollout
+          # field (every machine). Set, this fallback signs the same shares, so it never skips the ring.
+          CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
+          CLOUD_MACHINE_INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
+          CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/machine-channel"
           mkdir -p "$dir" && chmod 700 "$dir"
           curl -fsS --retry 3 --max-time 60 -o "$dir/manifest.json" "https://files.cmux.com/cmux-tui/$GITHUB_SHA/manifest.json?machine-channel=$GITHUB_RUN_ID"
+          rollout=()
+          [[ -z "${CLOUD_MACHINE_FIRST_PCT:-}" ]] || rollout=(--rollout-pct "$(scripts/ci/cmux-machine-channel-first-pct.sh "$dir")")
+          [[ -z "${CLOUD_MACHINE_FIRST_PCT:-}" || -z "${CLOUD_MACHINE_INTERNAL_FIRST_PCT:-}" ]] || rollout+=(--internal-pct \
+            "$(CLOUD_MACHINE_FIRST_PCT=$CLOUD_MACHINE_INTERNAL_FIRST_PCT scripts/ci/cmux-machine-channel-first-pct.sh "$dir" internal)")
           python3 scripts/ci/cmux-machine-channel.py payload --manifest "$dir/manifest.json" --commit "$GITHUB_SHA" \
-            --committed-at "$(git show -s --format=%ct HEAD)" --download-dir "$dir/binaries" --out "$dir/payload.json"
+            --committed-at "$(git show -s --format=%ct HEAD)" --download-dir "$dir/binaries" --out "$dir/payload.json" \
+            ${rollout[@]+"${rollout[@]}"}
           rm -rf "$dir/binaries"
           # --same-tree: a channel on a commit of this commit's tree key (the adopted tree, or this
           # commit's own build from cmux-machine-channel.yml) is the same code and stays.
