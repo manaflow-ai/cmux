@@ -95,14 +95,26 @@ CHECK
         self.assertFalse((self.root / ".build/go-1.27.1").exists())
         self.assertFalse(self.capture.exists())
 
-    def test_existing_recent_go_uses_auto_without_downloading(self):
-        self.tool("go", '#!/bin/sh\necho "go version go1.26.10 darwin/arm64"\n')
-        result = self.run_helper()
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse((self.root / "checksum").exists())
-        env = json.loads(self.capture.read_text())
-        self.assertEqual(env["PATH"], str(self.bin))
-        self.assertEqual(env["GOTOOLCHAIN"], "auto")
+    def test_host_go_at_or_past_the_pin_is_used_without_downloading(self):
+        for version in ("go1.27.1", "go1.27.3", "go1.28"):
+            with self.subTest(version=version):
+                self.tool("go", f'#!/bin/sh\necho "go version {version} darwin/arm64"\n')
+                result = self.run_helper()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse((self.root / "checksum").exists())
+                env = json.loads(self.capture.read_text())
+                self.assertEqual(env["PATH"], str(self.bin))
+                self.assertEqual(env["GOTOOLCHAIN"], "auto")
+
+    def test_host_go_older_than_the_pin_takes_the_pinned_release_not_a_toolchain_switch(self):
+        # A GOTOOLCHAIN=auto switch writes golang.org/toolchain read-only into .build/go-path, which broke
+        # the next job's actions/checkout on a reused runner (punch-pair-staging run 46468739474).
+        for version in ("go1.26.10", "go1.27.0", "go1.27"):
+            with self.subTest(version=version):
+                self.tool("go", f'#!/bin/sh\necho "go version {version} darwin/arm64"\n')
+                result = self.run_helper()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((self.root / ".build/go-1.27.1/go/bin/go").is_file())
 
     def test_old_go_without_toolchain_selection_uses_job_install(self):
         self.tool("go", '#!/bin/sh\necho "go version go1.20.1 darwin/arm64"\n')
@@ -110,6 +122,29 @@ CHECK
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.root / ".build/go-1.27.1/go/bin/go").is_file())
 
+
+    def test_the_version_comes_from_cmux_tailnets_go_version(self):
+        """The Go the helper downloads is the one cmux-tui/crates/cmux-tailnet/go-version names (build.rs and
+        the workflows' setup-go read it too), never a second pin: a version with no checksums here is refused."""
+        tree = self.root / "tree"
+        (tree / "scripts/ci").mkdir(parents=True)
+        (tree / "scripts/ci/tailnet-go.sh").write_text(HELPER.read_text())
+        (tree / "cmux-tui/crates/cmux-tailnet").mkdir(parents=True)
+        (tree / "cmux-tui/crates/cmux-tailnet/go-version").write_text("1.99.0\n")
+        env = {**os.environ, "PATH": str(self.bin), "CHECKSUM": str(self.root / "checksum")}
+        result = subprocess.run(["/bin/bash", "-c", 'source "$1"; ensure_tailnet_go "$2"', "tailnet-go",
+                                 str(tree / "scripts/ci/tailnet-go.sh"), str(self.root)],
+                                env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertIn("Go 1.99.0", result.stderr)
+        self.assertIn("go-version", result.stderr)
+        self.assertFalse((self.root / "checksum.url").exists())
+
+    def test_the_download_is_the_go_version_release(self):
+        self.run_helper()
+        want = (ROOT / "cmux-tui/crates/cmux-tailnet/go-version").read_text().strip()
+        self.assertEqual((self.root / "checksum.url").read_text(), f"https://go.dev/dl/go{want}.darwin-arm64.tar.gz")
+        self.assertTrue((self.root / f".build/go-{want}/go/bin/go").is_file())
 
 if __name__ == "__main__":
     unittest.main()
