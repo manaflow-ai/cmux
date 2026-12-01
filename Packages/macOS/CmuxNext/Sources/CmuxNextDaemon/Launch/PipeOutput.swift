@@ -92,8 +92,8 @@ public final class PipeOutput: Sendable {
 
     private func drain() {
         var buffer = [UInt8](repeating: 0, count: 64 * 1024)
-        var watched = pollfd(fd: reader, events: Int16(POLLIN), revents: 0)
-        let graceMs = Int32(Self.exitGrace.components.seconds * 1_000)
+        var watched = pollfd(fd: reader, events: Int16(truncatingIfNeeded: POLLIN), revents: 0)
+        let graceMs = Int32(clamping: Self.exitGrace.components.seconds * 1_000)
         // wakeup-allow: blocks in poll for readable output; ends at EOF, a fatal error, or exitGrace of silence after exit
         while true {
             watched.revents = 0
@@ -104,7 +104,7 @@ public final class PipeOutput: Sendable {
             let count = buffer.withUnsafeMutableBytes { read(reader, $0.baseAddress, $0.count) }
             if count < 0 { if errno == EINTR || errno == EAGAIN { continue } else { break } }
             if count == 0 { break }
-            let lines = append(buffer[0..<count])
+            let lines = append(buffer.prefix(count))
             onWrite?()
             if let onLine { lines.forEach(onLine) }
         }

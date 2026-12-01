@@ -37,13 +37,9 @@ public struct CloudAPISocketCall {
 
     /// The request object and the bytes after its line (a keyed start's key), as the child reads its stdin.
     static func split(_ input: Data) -> (request: [String: JSONValue], tail: Data)? {
-        let line: Data, tail: Data
-        if let newline = input.firstIndex(of: 0x0A) {
-            line = input[input.startIndex..<newline]
-            tail = input[input.index(after: newline)...]
-        } else {
-            (line, tail) = (input, Data())
-        }
+        let parts = input.split(separator: 0x0A, maxSplits: 1, omittingEmptySubsequences: false)
+        let line = parts.first ?? Data()
+        let tail = parts.dropFirst().first ?? Data()
         guard case .object(let request)? = try? JSONDecoder().decode(JSONValue.self, from: line) else { return nil }
         return (request, Data(tail))
     }
