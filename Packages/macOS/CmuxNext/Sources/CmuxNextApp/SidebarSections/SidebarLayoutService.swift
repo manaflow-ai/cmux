@@ -104,15 +104,16 @@ final class SidebarLayoutService {
     /// its reply), or to the DEV prototype. Throws the refusal when edits
     /// are unavailable or the reducer rejects the op against the visible
     /// layout (the owner checks again).
-    func send(_ op: SidebarLayoutOp) throws {
-        guard usesOwner else { return try sendToPrototype(op) }
-        if case .failure(let reject) = SidebarLayoutReducer.reduce(document, op) {
-            throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue))
-        }
-        let key = "sidebar-layout-" + UUID().uuidString.lowercased()
-        pending.append((key, op, false))
-        recompute()
+    func send(_ op: SidebarLayoutOp) throws { try sendAll([op]) }
+
+    /// `send` for each op in order, in one Rust fold over the log (`SidebarLayoutReducer.append`, RFD 0226 row 2).
+    func sendAll(_ ops: [SidebarLayoutOp]) throws {
+        guard usesOwner else { return try ops.forEach(sendToPrototype) }
+        let (visible, accepted, reject) = SidebarLayoutReducer.append(ops, to: pending.map(\.op), over: docLayout ?? mirror)
+        for op in ops.prefix(accepted) { pending.append(("sidebar-layout-" + UUID().uuidString.lowercased(), op, false)) }
+        if let visible { if visible != document { document = visible } } else { recompute() }
         sendNext()
+        if let reject { throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue)) }
     }
 
     private func sendToPrototype(_ op: SidebarLayoutOp) throws {
@@ -209,9 +210,7 @@ final class SidebarLayoutService {
         }
         guard !ops.isEmpty else { return }
         migrationSent = true
-        for op in ops {
-            do { try send(op) } catch { return }
-        }
+        try? sendAll(ops)
     }
 
     /// The mirror only moves forward (a late reply never rolls it back).
@@ -221,11 +220,8 @@ final class SidebarLayoutService {
 
     /// Visible = mirror + pending intents (a pending op the mirror now
     /// rejects shows nothing until its own reply settles it).
-    private func recompute() {
-        var visible = docLayout ?? mirror
-        for entry in pending {
-            if case .success(let next) = SidebarLayoutReducer.reduce(visible, entry.op) { visible = next }
-        }
+    private func recompute() { // one bridge call for the whole log (`reduceAll`)
+        let visible = SidebarLayoutReducer.reduceAll(docLayout ?? mirror, pending.map(\.op)).document
         if visible != document { document = visible }
     }
 }

@@ -12,6 +12,9 @@ if [[ "$1 $2" == "workflow run" ]]; then
   echo "$*" >> "$STUB/dispatched"
   # a successful tree-request starts a publisher when the stub says so
   [[ "$3" == cmux-tui-tree-request.yml && -f "$STUB/request-starts-run" ]] && touch "$STUB/active"
+  # The token named in $STUB/spent answers what a spent rate limit does (NIGHTLY 46565402781).
+  if [[ -f "$STUB/spent" && "${GH_TOKEN:-}" == "$(cat "$STUB/spent")" ]]; then echo "HTTP 403: API rate limit exceeded" >&2; exit 1; fi
+  echo "token=${GH_TOKEN:-}" >> "$STUB/tokens"
   [[ ! -f "$STUB/refuse" ]]; exit
 fi
 echo "unexpected gh $*" >&2; exit 2
@@ -49,6 +52,14 @@ run_case never-ran
   || fail "no publisher after the request: one artifacts dispatch on feat-cmux-next"
 run_case refused refuse
 [[ "$status" == 1 ]] || fail "both dispatches refused: exit 1"
+# A spent GH_TOKEN falls over to the pool's spare and prints gh's real error, not a guess about permissions.
+stub="$TMP/spent"; mkdir -p "$stub"; echo first > "$stub/spent"; touch "$stub/request-starts-run"; status=0
+out=$(PATH="$TMP/bin:$PATH" STUB="$stub" GITHUB_REPOSITORY=o/r CMUX_TUI_PIN_SCRIPT="$TMP/pin.sh" GH_TOKEN=first \
+  GH_TOKEN_SPARES="second third" CMUX_TUI_TREE_REQUEST_GRACE_SECONDS=1 CMUX_TUI_TREE_REQUEST_POLL_SECONDS=1 \
+  bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" "$key" "$commit" 2>&1) || status=$?
+dispatched=$(cat "$stub/dispatched" 2>/dev/null || true)
+[[ "$status" == 0 ]] && grep -qx "token=second" "$stub/tokens" && grep -q "API rate limit exceeded" <<<"$out" \
+  && ! grep -q "needs actions: write" <<<"$out" || fail "a spent GH_TOKEN must fall over to GH_TOKEN_SPARES and say why"
 run_case bad-args
 status=0; bash "$ROOT/scripts/cmux-next/request-tree-publish.sh" nope nope >/dev/null 2>&1 || status=$?
 [[ "$status" == 2 ]] || fail "bad arguments exit 2"
