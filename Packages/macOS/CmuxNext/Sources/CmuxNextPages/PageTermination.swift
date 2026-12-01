@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import WebKit
 
 /// Why a page's web content process ended, and which process it was (cmux issue 28710): what the
@@ -47,11 +48,7 @@ public struct PageTermination: Equatable, Sendable {
     /// the first load, after the process ended, or on a WebKit without the SPI.
     @MainActor
     public static func webContentPid(of webView: WKWebView) -> Int32 {
-        // crash-allow: WebKit private selector, used only after responds(to:) confirms it exists (no unknown-selector exception).
-        let selector = NSSelectorFromString("_webProcessIdentifier")
-        guard webView.responds(to: selector),
-              // crash-allow: KVC read of the WebKit private key above, only after responds(to:) confirmed it.
-              let pid = (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return 0 }
+        guard let pid = (CheckedKVC.get("_webProcessIdentifier", of: webView) as? NSNumber)?.int32Value, pid > 0 else { return 0 }
         return pid
     }
 }
