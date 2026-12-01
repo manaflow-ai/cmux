@@ -1,3 +1,4 @@
+internal import CCmuxAgentPanePolicyFFI
 import Foundation
 import os
 
