@@ -60,10 +60,13 @@ pub enum AdapterKind {
     OpenHands,
     /// Meta Muse Code. Root: `<XDG_DATA_HOME|~/.local/share>/muse` (`session-index.db`).
     Muse,
+    /// Google Antigravity (desktop app and CLI). Root: `~/.gemini/antigravity`
+    /// (`conversation_summaries.db`). Listed only.
+    Antigravity,
 }
 
 impl AdapterKind {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::ClaudeCode,
         Self::Codex,
         Self::OpenCode,
@@ -88,6 +91,7 @@ impl AdapterKind {
         Self::Continue,
         Self::OpenHands,
         Self::Muse,
+        Self::Antigravity,
     ];
 
     pub fn id(self) -> &'static str {
@@ -116,6 +120,7 @@ impl AdapterKind {
             Self::Continue => "continue",
             Self::OpenHands => "openhands",
             Self::Muse => "muse",
+            Self::Antigravity => "antigravity",
         }
     }
 

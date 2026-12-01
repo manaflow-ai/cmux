@@ -441,7 +441,8 @@ fn log_line(lines: &std::sync::mpsc::Receiver<String>, text: &str, what: &str) {
 /// before that reread its setting every 15 s): the idle test above runs with it on. It follows
 /// the setting through the settings watch with no restart: a settings file absent at start and
 /// created later in a folder made later, a file replaced by rename (editors and the settings
-/// writer save that way), and one written in place, each turn it off or on.
+/// writer save that way), and one written in place, each turn it off or on, and so does every
+/// later replace (thirteen changes in all).
 #[test]
 fn acpmux_desktop_bridge_follows_its_setting_with_no_restart() {
     let dir = scratch("bridge");
@@ -455,6 +456,10 @@ fn acpmux_desktop_bridge_follows_its_setting_with_no_restart() {
         .env("ACPMUX_HOME", &dir)
         .env("ACPMUX_SOCKET", &socket)
         .env("ACPMUX_LOGIN_ENV", "0")
+        // Every line: the log keeps five lines a call site (`log_repeats.rs`), and this test
+        // reads that one line once per change. With the limit on, the sixth change read as a
+        // change the watch had missed.
+        .env("ACPMUX_LOG_REPEATS", "off")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::inherit())
@@ -488,8 +493,22 @@ fn acpmux_desktop_bridge_follows_its_setting_with_no_restart() {
     log_line(&lines, "desktop bridge: on", "a settings file replaced by rename");
     fs::write(&settings, bridge(false)).unwrap();
     log_line(&lines, "desktop bridge: off", "a settings file written in place");
-    replace(true);
-    log_line(&lines, "desktop bridge: on", "a second replace by rename");
+    // Listing off, the bridge setting on: listed, as before this setting.
+    fs::write(
+        &settings,
+        r#"{"agents":{"desktopSessions":{"enabled":false},"desktopBridge":{"enabled":true}}}"#,
+    )
+    .unwrap();
+    log_line(&lines, "desktop bridge: on", "the bridge setting with listing off");
+    replace(false);
+    log_line(&lines, "desktop bridge: off", "a second replace by rename");
+    // The watch is on the folder, not the file: it outlives any number of replaced files.
+    for round in 0..4 {
+        replace(true);
+        log_line(&lines, "desktop bridge: on", &format!("replace by rename, round {round}"));
+        replace(false);
+        log_line(&lines, "desktop bridge: off", &format!("replace by rename, round {round}"));
+    }
     let _ = child.kill();
     let _ = child.wait();
     let _ = fs::remove_dir_all(&dir);

@@ -2,6 +2,7 @@
 //! `list` + `read`; database stores implement `read_store`.
 
 mod amp;
+mod antigravity;
 mod auggie;
 mod claude;
 mod claude_desktop;
@@ -70,7 +71,8 @@ pub(crate) fn list_files(kind: AdapterKind, root: &Path) -> io::Result<Vec<PathB
         | AdapterKind::KiloCode
         | AdapterKind::Crush
         | AdapterKind::Continue
-        | AdapterKind::Muse => Ok(Vec::new()),
+        | AdapterKind::Muse
+        | AdapterKind::Antigravity => Ok(Vec::new()),
     }
 }
 
@@ -154,7 +156,8 @@ fn read_uncached(
         | AdapterKind::KiloCode
         | AdapterKind::Crush
         | AdapterKind::Continue
-        | AdapterKind::Muse => {
+        | AdapterKind::Muse
+        | AdapterKind::Antigravity => {
             Err(io::Error::new(io::ErrorKind::InvalidInput, "a database or index store"))
         }
     }
@@ -175,6 +178,7 @@ pub(crate) fn read_store(kind: AdapterKind, root: &Path) -> io::Result<Option<Ve
         AdapterKind::Crush => crush::read_store(root)?,
         AdapterKind::Continue => continue_dev::read_store(root)?,
         AdapterKind::Muse => muse::read_store(root)?,
+        AdapterKind::Antigravity => antigravity::read_store(root)?,
         _ => return Ok(None),
     };
     Ok(Some(entries))
@@ -260,6 +264,7 @@ pub fn classify_path(kind: AdapterKind, root: &Path, path: &Path) -> PathRole {
         AdapterKind::Continue => continue_dev::classify(&parts),
         AdapterKind::OpenHands => openhands::classify(&parts),
         AdapterKind::Muse => muse::classify(&parts),
+        AdapterKind::Antigravity => antigravity::classify(&parts),
     }
 }
 
