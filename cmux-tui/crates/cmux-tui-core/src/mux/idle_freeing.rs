@@ -356,7 +356,7 @@ impl Mux {
                         refused.len()
                     ),
                     Err(error) => {
-                        self.report_internal_diagnostic(format!("idle freeing failed: {error:#}"))
+                        self.report_internal_diagnostic(format!("idle freeing failed: {error:#}"));
                     }
                 }
             }

@@ -3,7 +3,8 @@ import type { ApprovedPlan } from "./approvedPlan";
 import { experimentArm } from "../../experiments/experiment";
 import type { PromptHeads } from "./promptHeads";
 import { nextStepCardHeight, permissionCardHeight } from "./permissions/cardHeight";
-import { ensureMeasureContext, freshMeasureContext } from "./measureContext";
+import { ensureMeasureContext, notePreparedText } from "./measureContext";
+export { notePreparedText, PREPARED_TEXT_CHARS } from "./measureContext";
 import type { SentFrom } from "./conversation/sentFromHarness";
 import type { PeerLinkDetail } from "./linkState";
 import type { ComposerStatus } from "./composerStatusModel";
@@ -51,6 +52,8 @@ import type { NextStepAsk } from "./conversation/nextStepAsk";
 import { webSources } from "./conversation/webSourceList";
 import { isRunPart } from "./conversation/runPartId";
 import { keptPrefix } from "./conversation/prefixFlatMap";
+import { LayoutCarry, layoutWork } from "./conversation/layoutCarry";
+import { disclosureRevision } from "./conversation/disclosureStore";
 import { outputTail, stripAnsi } from "./conversation/toolOutputModel";
 import type { WatchedAsk } from "./needsYou/model";
 import type { PermissionDecision } from "./permissions/record";
@@ -1466,6 +1469,9 @@ export type AcpmuxSnapshot = {
     backgroundsWork?: boolean;
     /// A turn failed: queued prompts wait until the user resumes (acpmux `queuePaused`).
     queuePaused?: boolean;
+    /// The account's rate limit holds every turn until this time (Unix ms): what is sent meanwhile
+    /// queues and goes in as one turn at the reset (acpmux `rateLimitedUntil`, hub/rate_hold.rs).
+    rateLimitedUntil?: number;
     /// Family (`claude`, `codex`) of another app's conversation this chat only shows (acpmux
     /// `watching`): no prompt goes until the user takes over.
     watching?: string;
@@ -1499,6 +1505,8 @@ export type AcpmuxSnapshot = {
       availableModes: { id: string; name?: string; description?: string }[];
       currentModeId?: string;
     };
+    /** Owning daemon's resolved effort while this new session awaits its options. */
+    pendingEffort?: string;
     configOptions?: {
       id: string;
       name?: string;
@@ -1940,12 +1948,14 @@ const isOwnTurnLine = (line: AcpmuxRow | undefined, user: AcpmuxRow): boolean =>
 /// Whether `row` is a notice line ("Background command finished", a task end that woke the agent) right under the
 /// previous turn's footer row: like a status line it opens the woken turn flush under the footer
 /// (transcriptGrid.ts). Another agent's message keeps its own gap (footer-to-received). O(1).
+/// The footer check goes first: `incoming` is read only for a row under a footer row, so the pass stays one
+/// `incoming` read per row (rowLayoutLinearity.test.ts "bookkeeping runs are visited linearly").
 const noticeUnderFooter = (row: AcpmuxRow, prev: AcpmuxRow | undefined): boolean =>
   row.kind === "user" &&
-  !row.received &&
-  row.incoming?.kind === "notice" &&
   prev !== undefined &&
-  rowMark(prev) === MARK_FOOTER_ROW;
+  rowMark(prev) === MARK_FOOTER_ROW &&
+  !row.received &&
+  row.incoming?.kind === "notice";
 /// Whether `row` is the first tool row of a turn the agent ran on its own, right under the previous turn's footer
 /// row: a background task's end woke the agent, and the task's line between draws nothing (backgroundTurns.ts
 /// `drawsBackgroundLine`). O(1).
@@ -1955,6 +1965,15 @@ const wokenUnderFooter = (row: AcpmuxRow, prev: AcpmuxRow | undefined): boolean 
   prev !== undefined &&
   prev.inBackground !== row.inBackground &&
   rowMark(prev) === MARK_FOOTER_ROW;
+/// Every look the page can set that a row's mark, gap or height reads (`<html data-woken-gap>`,
+/// `data-live-gap`, `data-row-gap`, `data-rest-gap`: wokenGapLook, transcriptGrid.ts liveGapLook and
+/// rowGapLook, restRoom), as one string: a layout made under another is not one to take rows from
+/// (conversation/layoutCarry.ts). Once per layout.
+function pageLooks(): string {
+  if (typeof document === "undefined") return "";
+  const set = document.documentElement.dataset;
+  return `${set.wokenGap ?? ""}|${set.liveGap ?? ""}|${set.rowGap ?? ""}|${set.restGap ?? ""}`;
+}
 /// How that row stands under the footer (gallery `agent-pane.woken-turn-gap`, `<html data-woken-gap>`): `block`
 /// (shipped), the block gap any row under a footer stands; `turn`, the earlier turn gap; `tail`, flush like a status
 /// line, in the hidden line's place. Read only for such a row.
@@ -3248,29 +3267,6 @@ function preparedRow(cache: Map<string, PreparedRow>, id: string): PreparedRow {
   return entry;
 }
 
-/// The text layout library keeps every segment it measured for the page's life (per-font segment
-/// cache with grapheme advances). Every new word (id, count, path) is an entry, so it grew with
-/// the chat (~30 MB of a 100k-row chat's heap, under prepare's `getSegmentBreakableFitAdvances`).
-/// Like Blink's ShapeCache (clears whole past a cap), after PREPARED_TEXT_CHARS characters
-/// prepared since the last clear the library's caches restart. Prepared text keeps its widths;
-/// the next prepare re-measures words. Blink's copy of each word goes with the measuring canvas
-/// (measureContext.ts).
-export const PREPARED_TEXT_CHARS = 1_000_000;
-let preparedTextChars = 0;
-const clearMeasureCaches = () => {
-  clearTextCaches();
-  freshMeasureContext();
-};
-
-/// Counts `length` characters prepared; past PREPARED_TEXT_CHARS calls `clear`. True when it cleared.
-export function notePreparedText(length: number, clear: () => void = clearMeasureCaches): boolean {
-  preparedTextChars += length;
-  if (preparedTextChars <= PREPARED_TEXT_CHARS) return false;
-  preparedTextChars = 0;
-  clear();
-  return true;
-}
-
 /// Drops the least recently measured rows' prepared text past PREPARED_ROWS.
 function trimPreparedRows(cache: Map<string, PreparedRow>): void {
   if (cache.size <= PREPARED_ROWS) return;
@@ -3638,7 +3634,8 @@ function measuredRowHeight(
   const entry = preparedRow(cache, row.id);
   const pasted = row.kind === "user" && Boolean(row.pasted?.length);
   // Whether the reader opened the prompt's fold (PromptText.tsx `prompt:${rowId}`); open, a paste draws whole.
-  const promptOpen = row.kind === "user" && disclosureOpen(sessionId, `prompt:${row.id}`);
+  // The bubble draws under no chat's disclosure provider (rows/MessageRow.tsx): its fold is on the shared key.
+  const promptOpen = row.kind === "user" && disclosureOpen(undefined, `prompt:${row.id}`);
   // A huge prompt opens collapsed to its first lines (conversation/PromptText.tsx): height is those lines plus Show more, never a lex of megabytes.
   // A prompt in parts is huge by its typed parts alone (a paste is a chip).
   if (
@@ -4102,6 +4099,8 @@ export class LayoutBuffers {
   private last: { layout?: ConversationLayout; set: number } = { set: -1 };
   private pending?: { set: number; from: number };
   private held?: ArrayBufferLike;
+  /// What the next layout may take from the last one unvisited (conversation/layoutCarry.ts).
+  readonly carry = new LayoutCarry();
 
   // perf-hot: O(changed rows) per streamed token chat-100k-flat
   take(previous: ConversationLayout | undefined, start: number, length: number): LayoutArrays {
@@ -4189,7 +4188,6 @@ export function layoutConversation(
   /// The transcript's own reusable arrays (LayoutBuffers); never shared between transcripts.
   buffers?: LayoutBuffers,
 ): ConversationLayout {
-  const messages = new MessagePlacement(rows, previous?.layout);
   const scale = gridScale();
   chromeScale = scale;
   lineRowPt = transcriptLineRow();
@@ -4214,6 +4212,34 @@ export function layoutConversation(
       start = drawn;
   }
   // Rows before `start` keep the last layout's places. With `buffers`, arrays are reused and only changed entries copied: a delta to the last row writes O(1) and allocates nothing.
+  // The rows this layout may take from the transcript's last one unvisited (layoutCarry.ts): at a new
+  // width (`near.all`) or in a live resize's frame, each row away from the view that the last layout
+  // placed at its one remembered height. The visit below could only answer that height again.
+  const carry = buffers?.carry;
+  const carryLimit = carry
+    ? carry.begin(known, rows, sessionId, `${scale}|${gapFactor}|${pageLooks()}`, disclosureRevision(), drawsNothing)
+    : 0;
+  const carried = carry?.at;
+  const carryWindow = resizing ?? (near?.all ? near : undefined);
+  const carryFrom =
+    carry !== undefined &&
+    carryLimit > 0 &&
+    start === 0 &&
+    carryWindow !== undefined &&
+    carry.layout?.marks !== undefined &&
+    (!resizing || (resizing.layout === carry.layout && resizing.rows === carry.rows))
+      ? carry.layout
+      : undefined;
+  const carryRows = carry?.rows;
+  if (carried && start > 0) {
+    // Kept rows keep their record only from the layout it was made for. The last kept row that draws
+    // has its edge checked above; a kept row after it that draws nothing has not.
+    if (!(previous !== undefined && previous.layout === carry.layout && previous.rows === carry.rows))
+      carried.fill(0, 0, start);
+    else if (carryLimit < start) carried.fill(0, drawsNothing(rows[carryLimit]!) ? carryLimit : carryLimit + 1, start);
+  }
+  // The latest message is known for the layout rows are carried from, by the same rows.
+  const messages = new MessagePlacement(rows, carryFrom ?? previous?.layout);
   const { gaps, marks, tops, heights } = buffers
     ? buffers.take(keeps ? previous.layout : undefined, start, rows.length)
     : freshLayoutArrays(keeps ? previous.layout : undefined, start, rows.length);
@@ -4240,15 +4266,54 @@ export function layoutConversation(
       if (!drawsNothing(row)) below += fallbackRowHeight(row, width);
     }
   }
+  // The last two rows with height above the current one in the layout rows are carried from: a carried
+  // row's mark holds only under the same two.
+  let carryContent = previousContent;
+  let carryBefore = beforeContent;
+  let carriedRows = 0;
+  let afterCarried = false;
   for (let index = start; index < rows.length; index += 1) {
     const row = rows[index]!;
+    if (
+      carryFrom !== undefined &&
+      index < carryLimit &&
+      carried![index] !== 0 &&
+      (index < carryWindow!.from || index >= carryWindow!.to) &&
+      previousContent === carryContent &&
+      beforeContent === carryBefore
+    ) {
+      const height = carryFrom.heights[index]!;
+      marks[index] = carryFrom.marks![index]!;
+      // At another width than its height's, the row keeps a remembered height (the `away` rows below).
+      if (!resizing && carried![index] !== width) remembered = true;
+      if (height > 0) {
+        if (previousContent >= 0) gaps[index] = transcriptGap(marks[previousContent]!, marks[index]!) * gapScale;
+        top += gaps[index]!;
+        carryBefore = beforeContent = previousContent;
+        carryContent = previousContent = index;
+      }
+      tops[index] = top;
+      heights[index] = height;
+      top += height;
+      carriedRows += 1;
+      afterCarried = true;
+      continue;
+    }
+    if (afterCarried) {
+      afterCarried = false;
+      prevDrawn = prevDrawnRow(rows, index);
+    }
     // The mark is taken against the row the gap comes from (`previousContent`, the last row with height), not the last non-bookkeeping row. Otherwise a 0 px run (a thought, a call the live line names, a run split by a steer) between a steer and "Thinking" marked a live step while the gap came from the steer: turn gap 32 where 24 is due.
     marks[index] = gridMark(
       row,
       previousContent >= 0 ? rows[previousContent] : prevDrawn,
       beforeContent >= 0 ? rows[beforeContent] : undefined,
     );
-    messages.visit(row, index, previous?.rows[index]);
+    messages.visit(
+      row,
+      index,
+      carryFrom ? (index < carryLimit ? carryRows![index] : undefined) : previous?.rows[index],
+    );
     if (nextDrawn <= index) {
       nextDrawn = index + 1;
       while (nextDrawn < rows.length && drawsNothing(rows[nextDrawn]!)) nextDrawn += 1;
@@ -4262,6 +4327,8 @@ export function layoutConversation(
     const keptOpen = kept !== undefined && (kept.open ?? "") === open;
     const keptHere = heightAt(kept, width, edge, scale);
     let height: number;
+    // The row's remembered height once this pass is through with it.
+    let entry = keptOpen && kept.edge === edge && (kept.scale ?? 1) === scale ? kept : undefined;
     if (keptOpen && keptHere !== undefined) height = keptHere;
     else if (
       resizing &&
@@ -4303,6 +4370,7 @@ export function layoutConversation(
         if (height > 0) height += statusDelta(row, statusEdge(row, rows[nextDrawn], prev));
         rough = true;
         remembered = true;
+        entry = undefined;
       } else if (away && (near.all || (!custom && row.text && !cache.has(row.id)))) {
         // Away from the view, at a new width or with prepared text gone (PREPARED_ROWS): its last height, not recorded as this width's. The drawn height replaces it on mount; a layout that measures it records this width's.
         height = kept.height;
@@ -4330,8 +4398,16 @@ export function layoutConversation(
         }
         // A row drawing nothing stays 0; a custom renderer's height is its own.
         if (!custom && height > 0) height += statusDelta(row, statusEdge(row, rows[nextDrawn], prev));
-        known?.set(row, withHeight(kept, width, height, edge, scale, open ?? rowOpenState(sessionId, row)));
+        entry = known ? withHeight(kept, width, height, edge, scale, open ?? rowOpenState(sessionId, row)) : undefined;
+        if (entry) known!.set(row, entry);
       }
+    }
+    if (carried)
+      carried[index] =
+        entry !== undefined && entry.height === height && !entry.older?.length && entry.width > 0 ? entry.width : 0;
+    if (carryFrom !== undefined && index < carryFrom.heights.length && carryFrom.heights[index]! > 0) {
+      carryBefore = carryContent;
+      carryContent = index;
     }
     if (height > 0) {
       if (previousContent >= 0) gaps[index] = transcriptGap(marks[previousContent]!, marks[index]!) * gapScale;
@@ -4343,6 +4419,8 @@ export function layoutConversation(
     heights[index] = height;
     top += height;
   }
+  layoutWork.carried += carriedRows;
+  layoutWork.walked += rows.length - start - carriedRows;
   const layout = {
     tops,
     heights,
@@ -4359,6 +4437,7 @@ export function layoutConversation(
   trimPreparedRows(cache);
   messages.finish(rows, layout);
   buffers?.wrote(layout);
+  carry?.finish(rows, layout);
   return layout;
 }
 
@@ -4707,7 +4786,6 @@ import {
   measureNaturalWidth,
   prepare,
   prepareWithSegments,
-  clearCache as clearTextCaches,
   type LayoutCursor,
   type PreparedText,
   type PreparedTextWithSegments,

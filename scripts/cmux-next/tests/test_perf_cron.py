@@ -800,6 +800,18 @@ class FinishTests(OneRunRule):
         self.assertEqual(state["last_good"]["sha"], "d" * 40)
         self.assertEqual(state["regressions"], [])
 
+    def test_a_rows_history_is_dated_when_its_part_ran_not_when_the_tip_was_judged(self):
+        # 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262, the tip was judged at 18:17Z, and NOW kept
+        # that pre-fix 10 ms for 48 h from 18:17Z. A row's history value is dated by its part's store.
+        state = cron.empty_state(T0)
+        self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
+        state["part_rows"] = {"t.e2e": {"p95": 5.1, "sha": "b" * 40, "at": cron.iso(at(1))}}
+        self.measured(state, "b" * 40, {"t.e2e": row(5.1)}, 15)
+        self.assertEqual(state["row_history"]["t.e2e"][-1]["at"], cron.iso(at(1)))
+        # A store of another commit, or none, leaves the judging time.
+        self.measured(state, "c" * 40, {"t.e2e": row(5.0)}, 16)
+        self.assertEqual(state["row_history"]["t.e2e"][-1]["at"], cron.iso(at(16)))
+
     def test_bisect_narrows_the_range(self):
         state = cron.empty_state(T0)
         self.measured(state, "a" * 40, {"t.e2e": row(5.0)}, 0)
@@ -5703,6 +5715,41 @@ class UnreadPartFirstTests(unittest.TestCase):
         d = cron.decide(state, at(t + cron.PART_STALE_HOURS + 1), None, None, self.supported, None)
         self.assertEqual(d["linux_parts"], ["coord-sim"])
 
+    def test_a_goal_linux_part_is_left_to_the_side_ask_at_a_newer_tip(self):
+        # 2026-11-30: tip 1b98b229 (from 11-29) put its Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at
+        # that old commit again, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z,
+        # so the merged fix cmux#69724 (goal idle-cpu-wakeups) went unread at the newer tip.
+        self.assertTrue(cron.side_servable("coord-sim"))
+        state = self.mid_tip(stored=[])
+        cur = state["current"]
+        cur["yield_hours"] = 3 * cron.PART_STALE_HOURS
+        cron.record_part(cur, "coord-sim", {"state": "done", "worker": cron.LEGACY_LINUX_CLASS}, "u", T0)
+        t = cron.PART_STALE_HOURS + 1
+        for name, e in state["part_stored"].items():
+            if name != "coord-sim":
+                e["at"] = cron.iso(at(t - 1))
+        cur.pop("host_asked_since", None)
+        d = cron.decide(state, at(t), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", d["linux_parts"], "the side ask measures it at the newer tip, not the old one")
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        # One put back before the side tip was known leaves the to-do list, so side_linux_pick may ask again.
+        cur["parts_todo"].append("coord-sim")
+        cur["linux_reruns"] = {"coord-sim": cron.iso(at(t))}
+        cur.pop("host_asked_since", None)
+        cron.decide(state, at(t + 0.1), None, None, self.supported, None, side_tip=self.NEW)
+        self.assertNotIn("coord-sim", cur["parts_todo"])
+        self.assertIn("wake", cur["parts_todo"], "the Mac pass keeps its parts")
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "",
+                            "with no Linux part to do, a goal Linux part is asked at the newer tip")
+        # Another Linux part's rerun at the old commit holds no ask back; a Linux part never run there does.
+        self.assertFalse(cron.side_servable("diff-viewer"))
+        cur["parts"]["diff-viewer"] = {"state": "done"}
+        cur["parts_todo"].append("diff-viewer")
+        cur["linux_reruns"]["diff-viewer"] = cron.iso(at(t))
+        self.assertNotEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+        cur["parts"]["diff-viewer"] = {"state": "yielded"}
+        self.assertEqual(cron.side_linux_pick(state, self.NEW, at(t + 0.1), True, True), "")
+
     def test_no_linux_part_runs_again_once_the_mac_parts_are_done(self):
         state = self.mid_tip(stored=[])
         cur = state["current"]
@@ -5954,6 +6001,40 @@ class UnreadPartFirstTests(unittest.TestCase):
         self.assertFalse([n for n in cur["parts_todo"] if not cron.is_linux_part(n)], "its Mac parts gave way")
         self.assertEqual({cur["parts"][n]["state"] for n in ("wake", "power")}, {"superseded"})
 
+    def test_a_goal_part_harness_lists_every_local_module_it_imports(self):
+        # 2026-11-30: hot-swap at tip 1b98b229 failed in bench_memory.py (fixed by cmux#69079), which graceful-swap-fleet.py
+        # imports but the harness list left out, so goal_harness_fixed never gave the Mac to a tip with the fix.
+        import ast
+        root = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
+        lookin = [os.path.join(root, "scripts", "cmux-next"), os.path.join(root, "scripts", "measure")]
+
+        def local(path):
+            with open(path) as f:
+                text = f.read()
+            names = set(re.findall(r'NEXT\s*/\s*"([A-Za-z0-9_.-]+\.py)"', text))
+            for n in ast.walk(ast.parse(text)):
+                if isinstance(n, ast.Import):
+                    names |= {a.name.split(".")[0] + ".py" for a in n.names}
+                elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+                    names.add(n.module.split(".")[0] + ".py")
+            found = set()
+            for name in names:
+                for d in [os.path.dirname(path), *lookin]:
+                    if os.path.exists(os.path.join(d, name)):
+                        found.add(os.path.relpath(os.path.join(d, name), root))
+                        break
+            return found
+
+        for part in cron.PARTS:
+            listed = set(part.get("harness") or [])
+            todo, seen = [p for p in listed if p.endswith(".py")], set()
+            while todo:
+                p = todo.pop()
+                if p not in seen:
+                    seen.add(p)
+                    todo += local(os.path.join(root, p))
+            self.assertEqual(sorted(seen - listed), [], f"{part['name']}: harness misses modules its scripts import")
+
     def test_a_goal_part_keeps_the_rotation_without_a_harness_fix_or_with_its_row(self):
         state = self.goal_tip()
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: False):
@@ -6010,6 +6091,27 @@ class UnreadPartFirstTests(unittest.TestCase):
         self.assertEqual([p for p in cron.part_order(state, nxt["parts_todo"], at(3)) if p != "build"][0], "chat-anim")
         with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
             self.assertEqual(cron.goal_product_fixed(state, nxt, "d" * 40), [], "once in a row: no thrash")
+
+    def test_a_tip_after_a_goal_give_way_of_any_kind_keeps_its_mac_pass(self):
+        # 2026-11-29: tip e21b12629599 gave its Mac parts up at 18:17Z for web-ui-ladder-500 (never produced a
+        # reading); tip ea55962b89f8 then gave its own up at 22:31Z for chat-anim's product change before any Mac part
+        # ran, and NOW's hot_swap_mac_unfocused_pane_p95_ms had no reading for a day more.
+        for prior in (cron.UNREAD_MARK, cron.HARNESS_FIX_MARK, cron.PRODUCT_FIX_MARK):
+            state = self.product_tip()
+            state.setdefault("history", []).append(
+                {"kind": "tip", "sha": "e" * 40, "failed_parts": ["hot-swap"],
+                 "failed_why": {"hot-swap": f"web-ui-ladder-500 {prior} {self.OLD[:12]} has it"}})
+            with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+                self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), [], prior)
+                self.assertEqual(cron.goal_harness_fixed(state, state["current"], self.NEW), [], prior)
+                cron.decide(state, at(1), None, None, lambda sha: ALL, None, newest=self.NEW)
+            self.assertNotIn("superseded", state["current"], f"after a give-way for {prior!r} the tip keeps its Mac")
+        state = self.product_tip()
+        state.setdefault("history", []).append(
+            {"kind": "tip", "sha": "e" * 40, "failed_parts": ["launch"], "failed_why": {"launch": "exit 1"}})
+        with mock.patch.object(cron, "harness_changed", lambda a, b, paths: True):
+            self.assertEqual(cron.goal_product_fixed(state, state["current"], self.NEW), ["chat-anim"],
+                             "a tip that only failed parts gave nothing away: the product fix still takes the Mac")
 
     def test_a_goal_part_keeps_the_rotation_without_a_product_change_or_once_fresh_or_run(self):
         state = self.product_tip()

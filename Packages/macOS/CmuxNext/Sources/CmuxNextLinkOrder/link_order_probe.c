@@ -46,7 +46,8 @@ CMUX_LO_NO_COVERAGE static void cmux_lo_write(void) {
     if (atomic_exchange(&g_written, 1)) return;
     if (!g_out_path[0]) return;
     FILE *out = fopen(g_out_path, "w");
-    if (!out) return;
+    // Said on stderr, which the measure script keeps as app.log: a silent failure here read as "no first calls".
+    if (!out) { perror("cmux link order probe: fopen $CMUX_LINK_ORDER_OUT"); return; }
     size_t count = atomic_load(&g_count);
     if (count > kCapacity) count = kCapacity;
     for (size_t i = 0; i < count; i++) {
@@ -72,6 +73,7 @@ CMUX_LO_NO_COVERAGE static void *cmux_lo_timer(void *unused) {
 CMUX_LO_NO_COVERAGE __attribute__((constructor)) static void cmux_lo_start(void) {
     const char *path = getenv("CMUX_LINK_ORDER_OUT");
     if (!path || !*path || strlen(path) >= sizeof g_out_path) return;
+    fprintf(stderr, "cmux link order probe: first calls go to %s (uid %d)\n", path, (int)getuid());
     memcpy(g_out_path, path, strlen(path) + 1);
     const char *ms = getenv("CMUX_LINK_ORDER_DUMP_MS");
     if (ms && *ms) g_dump_ms = strtol(ms, 0, 10);

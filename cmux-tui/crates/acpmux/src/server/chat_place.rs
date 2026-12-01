@@ -151,6 +151,6 @@ fn answer(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_server))]
 #[path = "chat_place_tests.rs"]
 mod tests;

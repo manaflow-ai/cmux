@@ -1,6 +1,7 @@
 import JavaScriptCore
 @testable import CmuxNextPages
 import CmuxNextPagesTestSupport
+import CmuxNextWakeups
 import Foundation
 import Testing
 
@@ -193,6 +194,7 @@ struct ChromiumPageHostBridgeTests {
     @Test func aSenderThatNeverAnswersIsDroppedNotTakenForASubframe() async {
         let page = FakeChromiumPage()
         let bridge = ChromiumPageHostBridge(page: page, fireAndForget: [PageInputReadiness.handlerName])
+        bridge.fireAndForgetRounds = 0
         page.answer = { method, params in
             method == "Runtime.evaluate" && params["expression"] as? String == "[location.href, window === window.top]"
                 ? #"{"exceptionDetails":{"text":"context gone"}}"# : nil
@@ -220,6 +222,31 @@ struct ChromiumPageHostBridgeTests {
         #expect(checks() == 2 * tries)
         #expect(bridge.unknownSenders == 2)
         #expect(bridge.answered == 0)
+    }
+
+    /// A page busy right after its load failed every sender check of its one first-paint report: the report was
+    /// dropped, the pane counted its document as never drawn and kept a new chat blank for minutes (2026-11-29).
+    /// A fire-and-forget message's sender is asked again in later rounds, and the message arrives.
+    @Test func aFireAndForgetMessageWhoseSenderChecksAllFailIsAskedAgainLater() async {
+        let page = FakeChromiumPage()
+        let bridge = ChromiumPageHostBridge(page: page, fireAndForget: ["cmuxPagePainted"])
+        bridge.fireAndForgetRounds = 2
+        bridge.fireAndForgetBackoff = Backoff(initial: .milliseconds(10), maximum: .milliseconds(10))
+        let tries = ChromiumPageHostBridge.senderTries
+        var checks = 0
+        page.answer = { method, params in
+            guard method == "Runtime.evaluate", params["expression"] as? String == "[location.href, window === window.top]" else { return nil }
+            checks += 1
+            // Every check of the first round fails; the next round's first one answers.
+            return checks <= tries ? #"{"exceptionDetails":{"text":"busy"}}"# : nil
+        }
+        let arrived: String? = await PageTestWait.value("paint report") { done in
+            bridge.onMessage = { name, body in done("\(name) \(body)") }
+            bridge.receive(devToolsMessage: FakeChromiumPage.bindingCall(["name": "cmuxPagePainted", "body": 7]))
+        }
+        #expect(arrived == "cmuxPagePainted 7")
+        #expect(checks == tries + 1)
+        #expect(bridge.unknownSenders == 0)
     }
 
     @Test func aNameTheBridgeDoesNotKnowGetsNoAnswer() async {

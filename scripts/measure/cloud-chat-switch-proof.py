@@ -75,7 +75,7 @@ def chat_info(cli: str, env: dict, sid: str, out: Path, name: str) -> dict:
 
 def step_switch(cli: str, env: dict, pid: int, folder: str, out: Path) -> dict:
     step: dict = {"step": "switch", "model": MODEL, "effort": EFFORT}
-    words = ["chat", "--on", "here", "--top", "--cwd", folder, "--name", "csw-switch", "--model", MODEL,
+    words = ["chat", "--on", "here", "--cwd", folder, "--name", "csw-switch", "--model", MODEL,
              "--effort", EFFORT, "--mode", "bypassPermissions", "--json",
              "--prompt", f"Reply with only the word {REPLY.lower()} in capital letters."]
     code, answer, text = cmv.call(cli, env, words, timeout=300)
@@ -83,7 +83,7 @@ def step_switch(cli: str, env: dict, pid: int, folder: str, out: Path) -> dict:
     body = cmv.payload(answer)
     sid = str(body.get("chat") or body.get("session_id") or body.get("sessionId") or body.get("id") or "")
     if code != 0 or not sid:
-        raise cmr.ProductFailure(f"switch: the local chat did not start (exit {code}): {text[-400:]}")
+        raise cmr.ProductFailure(f"switch: the local chat did not start (exit {code}): {text[:400]}")
     step["sid"] = sid
     seen = lkr.wait_for(lambda: (lambda s: s if cmr.has_text(s, REPLY) else None)(cmr.nodes(pid)), 240, step=1) \
         or cmr.nodes(pid)

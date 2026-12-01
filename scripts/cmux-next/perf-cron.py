@@ -372,7 +372,10 @@ PARTS = [
     # e7e5eceb on 2026-11-25 08:50Z, for 2 days. goal_rows: a store without the plain send_paint row stays due.
     {"name": "chat-snappy", "args": [*MEASURE, "--config=bench", "--suite=chat-snappy"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-snappy",
-     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 1800},
+     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 2700},
+    # 2700 s, as memory-agents and hot-swap: step 5813fce8 (2026-11-30, cmux20-bench, 1b98b229) spent its 1800 s on a
+    # cold bench build (BUILD SUCCEEDED) and was cancelled "ran past its 30m0s cap" before one send, so the row stayed
+    # stale 2 days.
     # Goal hot-swap-fast: a webview .tsx save to the first changed frame of the focused pane, the unfocused pane and a
     # hidden tab's show, on the dev server, with every other region's draft kept (scripts/measure/graceful-swap-cron.py
     # over graceful-swap-fleet.py's latency series, no films; hot_swap.mac.<surface>.p95_ms, bars 150/300/100 ms, plus
@@ -383,10 +386,16 @@ PARTS = [
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "graceful-swap",
      "goal": "hot-swap-fast", "goal_rows": r"hot_swap\.mac\.[a-z_]+\.p95_ms@", "run_seconds": 2700,
      # harness: the files behind its goal rows; a fix to them gives the tip in flight's Mac to a newer tip when the
-     # part stored no goal row there (goal_harness_fixed).
+     # part stored no goal row there (goal_harness_fixed). It lists every local module the scripts import (a test
+     # checks it): tip 1b98b229 ran hot-swap 2026-11-30 21:10Z with bench_memory.py from before cmux#69079 ("the
+     # app's acpmux opened no socket within 90 s"), stored no row, and kept the Mac for 14 other parts.
      "harness": ["scripts/measure/graceful-swap-cron.py", "scripts/measure/graceful-swap-fleet.py",
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
-                 "webviews/dev-server/hotSwapTiming.ts"]},
+                 "webviews/dev-server/hotSwapTiming.ts",
+                 *[f"scripts/cmux-next/{m}" for m in (
+                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
+                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
+                     "thread_wakes.py", "vmmap_regions.py")]]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -1775,6 +1784,8 @@ def goal_harness_fixed(state, cur, newest, changed=None):
     hot-swap-fast had no value for 4 days."""
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
         return []
+    if last_tip_product_superseded(state):
+        return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     out = []
     for name, rec in (cur.get("parts") or {}).items():
@@ -1789,14 +1800,22 @@ def goal_harness_fixed(state, cur, newest, changed=None):
 
 
 PRODUCT_FIX_MARK = "has a product change to its goal's code"
+HARNESS_FIX_MARK = "stored no goal row with a harness"
+UNREAD_MARK = "never produced a reading;"
+GOAL_GIVE_WAY_MARKS = (PRODUCT_FIX_MARK, HARNESS_FIX_MARK, UNREAD_MARK)
 
 
 def last_tip_product_superseded(state):
-    """The newest finished tip measurement gave its Mac parts up for goal_product_fixed (pure): the tip after it, the
-    one with the fix, then runs its goal parts whatever lands after it, or a busy product path would hand every tip's
-    Mac over before the goal part ran."""
+    """The newest finished tip measurement gave its Mac parts up for a goal (goal_product_fixed, goal_harness_fixed or
+    an unread part, GOAL_GIVE_WAY_MARKS) (pure): the tip after it then runs its Mac parts whatever lands after it, or
+    a busy path would hand every tip's Mac over before any goal part ran.
+
+    2026-11-29: tip e21b12629599 gave its 27 Mac parts up at 18:17Z for web-ui-ladder-500 (unread), and the next tip,
+    ea55962b89f8, gave its own up at 22:31Z for chat-anim (a product change at 8c7a42b95081) before any Mac part ran;
+    this guard covered only the product kind, so NOW's hot_swap_mac_unfocused_pane_p95_ms (goal hot-swap-fast) had no
+    reading since 2026-11-28 13:43Z, two Mac passes thrown away in a row."""
     entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
-    return bool(entry) and any(PRODUCT_FIX_MARK in str(v) for v in (entry.get("failed_why") or {}).values())
+    return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
 
 
 def goal_product_fixed(state, cur, newest, changed=None):
@@ -1940,7 +1959,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     if fixed:
         # No hold: the goal's row is what the measurement is for, and it reads nothing until a tip with the fix runs
         # the part. Once per harness fix: the next tip has it (goal_harness_fixed).
-        why = f"{', '.join(fixed)} stored no goal row with a harness {newest[:12]} fixes"
+        why = f"{', '.join(fixed)} {HARNESS_FIX_MARK} {newest[:12]} fixes"
         for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
             cur["parts"][name] = {"state": "superseded", "reason": why}
             cur["parts_todo"].remove(name)
@@ -1961,7 +1980,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
         return why
     missing = unread_missing(state, cur)
-    if not missing or not newest:
+    if not missing or not newest or last_tip_product_superseded(state):
         return None
     # Only a measurement a day old gives way: parts land most days, so giving way at once restarted every Mac pass
     # before it finished (tip 12aa19c2, 2026-11-22: 4 Mac parts done, 17 superseded for tabs and typing 12 h in,
@@ -1990,7 +2009,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         have = [p for p in have if not side_servable(p)]
     if not have:
         return None
-    why = f"{', '.join(have)} never produced a reading; {newest[:12]} has it"
+    why = f"{', '.join(have)} {UNREAD_MARK} {newest[:12]} has it"
     for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
         cur["parts"][name] = {"state": "superseded", "reason": why}
         cur["parts_todo"].remove(name)
@@ -2187,7 +2206,7 @@ def needs_mac(cur):
     return any(not is_linux_part(p) for p in cur.get("parts_todo") or [])
 
 
-def rerun_stale_linux(state, cur, t):
+def rerun_stale_linux(state, cur, t, side_tip=None):
     """Put back to do each Linux part the tip measurement in flight already ran whose newest stored rows
     (state['part_stored']) are older than PART_STALE_HOURS, while the measurement still waits on a Mac part and has no
     Linux part left (pure on state). A Linux part takes no Mac, so it need not wait for the Mac parts to end; each part
@@ -2196,16 +2215,30 @@ def rerun_stale_linux(state, cur, t):
 
     2026-11-25: tip b76703549055 ran web-ui-god on 11-24, when its incomplete report stored no row (cmux#55126 fixed
     that), and then waited on Mac parts until its 48 h bound, so NOW's idle_chat_rest_wakeups_per_s stayed 3 days
-    stale after the fix merged: a one-minute Linux bench waited behind a two-day measurement."""
+    stale after the fix merged: a one-minute Linux bench waited behind a two-day measurement.
+
+    side_tip: a newer tip the plan side-asks goal Linux parts at (side_linux_pick), or None. A goal Linux part
+    (side_servable) is then not run again here, and one put back earlier leaves the to-do list: its rerun would
+    measure the old commit, and while any Linux part is to do side_linux_pick asks nothing. 2026-11-30: tip 1b98b229
+    (from 11-29) put its 25 Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at that commit again at
+    01:28Z, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z, so the merged fix
+    cmux#69724 (idle-cpu-wakeups) went unread while NOW kept reading 4.0 per_s."""
     if cur.get("kind") != "tip" or cur.get("closed_at") or not needs_mac(cur):
         return []
+    side = bool(side_tip) and side_tip != cur.get("sha")
+    if side:
+        reran = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
+        parts = cur.get("parts") or {}
+        for name in [p for p in cur.get("parts_todo") or [] if p in reran and side_servable(p)
+                     and isinstance(parts.get(p), dict) and parts[p].get("state") not in (None, "yielded")]:
+            cur["parts_todo"].remove(name)  # it ran once already; the side ask measures it at the newer tip
     if any(is_linux_part(p) for p in cur.get("parts_todo") or []):
         return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     reruns = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
     back = []
     for name in list(cur.get("parts") or {}):
-        if name not in PART_BY_NAME or not is_linux_part(name):
+        if name not in PART_BY_NAME or not is_linux_part(name) or (side and side_servable(name)):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) and e.get("at") else None
@@ -2444,7 +2477,7 @@ def wait_for_tree(cur, t, tree_ready):
 
 def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable=lambda sha: True, mac_disabled=None,
            controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False,
-           controller_done=frozenset()):
+           controller_done=frozenset(), side_tip=None):
     """The tick's work: {'action': 'part'|'none'|'finish', 'part': a fleet part or '', 'linux_parts': [every Linux
     part still to do]}. The Linux parts run at once, one runner each (the workflow's linux matrix): one at a time, a
     measurement's ten Linux parts took ten ticks, each paying a runner queue wait of up to hours.
@@ -2470,7 +2503,9 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     side_route: the plan side-asks goal Linux parts at a newer tip (side_linux_pick): an unread one of them keeps the
     Mac pass in flight (supersede_for_unread).
     controller_done: the Mac parts the controller finished for the measurement in flight whose results the state has
-    not stored yet (controller_mac_done); supersede_for_unread counts them as headway."""
+    not stored yet (controller_mac_done); supersede_for_unread counts them as headway.
+    side_tip: the newer tip side_linux_pick asks goal Linux parts at, or None (rerun_stale_linux leaves those parts
+    to it)."""
     drop_dead_measurement(state, t, measurable)
     no_host = no_host_for_tip(state, t)
     give_up_host(state, t)
@@ -2493,7 +2528,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     if cur and mac_disabled:
         disable_mac_parts(cur, mac_disabled)
     if cur:
-        rerun_stale_linux(state, cur, t)
+        rerun_stale_linux(state, cur, t, side_tip)
     tree_wait = wait_for_tree(cur, t, tree_ready) if cur else ""
     if not cur:
         return {"action": "none", "reason": "nothing new to measure: the newest measurable feat-cmux-next commit "
@@ -3868,10 +3903,25 @@ def _history_time(entry):
         return None
 
 
+def row_measured_at(state, name, sha, t):
+    """When row NAME was measured at commit SHA: its part's store time (state['part_rows'], written as the part
+    finished) when that store is of SHA and not later than T, else T, the time the measurement is judged.
+    A measurement is judged when its last part ends, which can be 15 h after a part ran: dated at the judging, a row
+    read fresh while its value was half a day old. 2026-11-29: web-ui-orchestrator ran at 03:33Z on e21b1262 and the
+    tip was judged at 18:17Z, so NOW's competitive.orchestrator kept that pre-fix 10 ms for 48 h from 18:17Z while
+    every newer probe read 5.3-6.2 ms."""
+    stored = (state.get("part_rows") or {}).get(name) if isinstance(state.get("part_rows"), dict) else None
+    if isinstance(stored, dict) and stored.get("sha") == sha:
+        at = _history_time(stored)
+        if at and at <= t:
+            return iso(at)
+    return iso(t)
+
+
 def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
     """Append each accepted row's good p95 (and the commit, sha) to state['row_history'] (kept HISTORY_DAYS, at most
-    HISTORY_MAX values a row). A row with no history yet starts from its value in prev_good (a state from before the
-    history existed)."""
+    HISTORY_MAX values a row), dated when the row was measured (row_measured_at), not when it was judged. A row with
+    no history yet starts from its value in prev_good (a state from before the history existed)."""
     hist = state.setdefault("row_history", {})
     since = t - datetime.timedelta(days=HISTORY_DAYS)
     for name, r in rows.items():
@@ -3881,7 +3931,7 @@ def remember_good(state, rows, refresh_ms, t, prev_good=None, sha=None):
         prev = ((prev_good or {}).get("rows") or {}).get(name) or {}
         if not h and isinstance(prev.get("p95"), (int, float)) and prev_good.get("measured_at"):
             h.append({"at": prev_good["measured_at"], "p95": prev["p95"]})
-        h.append({"at": iso(t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
+        h.append({"at": row_measured_at(state, name, sha, t), "p95": r["p95"], **({"sha": sha} if is_sha(sha) else {})})
         hist[name] = [e for e in h if (_history_time(e) or since) >= since][-HISTORY_MAX:]
 
 
@@ -4207,7 +4257,7 @@ def confirm_regressions(state, regs, cur, run_url, t, regression):
         name = r["name"]
         window, aged_ref = baseline_window(state, r, t, regression)
         samples = [e["p95"] for e in window]
-        value = {"sha": cur["sha"], "p95": r["p95"], "at": iso(t), "run_url": run_url}
+        value = {"sha": cur["sha"], "p95": r["p95"], "at": row_measured_at(state, name, cur["sha"], t), "run_url": run_url}
         prior = pending.get(name) if isinstance(pending.get(name), dict) else {}
         streak = [v for v in prior.get("values") or [] if isinstance(v, dict)][-(REF_RUNS - 1):] + [value]
         entry = {"name": name, "p95": r["p95"], "unit": r.get("unit"), "base": r.get("base"),
@@ -4792,7 +4842,8 @@ def plan(o):
     d = decide(state, t, candidate, bisect, supported_parts_at, busy, lambda sha: fleet_runs(sha, tip_version), no_mac,
                controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts,
                side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT),
-               controller_done=controller_done)
+               controller_done=controller_done,
+               side_tip=tip if getattr(o, "linux_controller", False) and tip and commit_has(tip, LINUX_SCRIPT) else None)
     state["mac_off"] = no_mac  # the issue says why no Mac row is measured
     if state.get("current") and isinstance(tip_version, int):
         # The measurement version its Mac rows carry (fleet_runs measures only commits of the tip's version).
@@ -6354,7 +6405,14 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     if not (controller and has_script and tip and isinstance(cur, dict) and cur.get("kind") == "tip"
             and tip != cur.get("sha") and cur.get("parts_todo") and not cur.get("closed_at")):
         return ""
-    if any(p not in PART_BY_NAME or is_linux_part(p) for p in cur["parts_todo"]):
+    # A Linux part the measurement ran once and rerun_stale_linux put back (cur['linux_reruns']) only refreshes rows
+    # at the old commit; it holds no ask back. 2026-12-01: tip 1b98b229's web-ui rerun would have kept every goal part
+    # from the newer tip, as its 25 reruns did from 2026-11-30T22:29Z.
+    reran = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
+    ran = cur.get("parts") if isinstance(cur.get("parts"), dict) else {}
+    if any(p not in PART_BY_NAME or (is_linux_part(p) and not (p in reran and isinstance(ran.get(p), dict)
+                                                               and ran[p].get("state") not in (None, "yielded")))
+           for p in cur["parts_todo"]):
         return ""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
     waiting = set()

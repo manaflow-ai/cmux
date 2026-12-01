@@ -1392,6 +1392,88 @@ async fn a_parked_mac_link_waits_silently_for_the_phone() {
     assert!(!mac.is_closed());
 }
 
+/// The connect-time RTT measurement can run after the app parked the
+/// link (a late task): it sends nothing then, so no ping reaches the Mac
+/// behind the park's open to end its park. Unparked, it is a round trip.
+#[tokio::test(start_paused = true)]
+async fn a_measurement_after_a_park_sends_the_mac_nothing() {
+    let (a, b) = tokio::io::duplex(1024 * 1024);
+    let phone = Link::new(a, Role::Phone, LinkConfig { keepalive: None, ..LinkConfig::default() }, None);
+    let (read, write) = tokio::io::split(b);
+    let mut from_phone = FramedRead::new(read, FrameCodec);
+    let mut to_phone = FramedWrite::new(write, FrameCodec);
+
+    phone.inner.set_parked(Duration::from_secs(600), false);
+    assert!(matches!(phone.ping_unless_parked().await, Ok(None)));
+    let quiet = tokio::time::timeout(Duration::from_secs(2), from_phone.next()).await;
+    assert!(quiet.is_err(), "a parked phone's measurement reached the Mac: {quiet:?}");
+
+    phone.inner.unpark();
+    let measured = tokio::spawn({
+        let phone = phone.clone();
+        async move { phone.ping_unless_parked().await }
+    });
+    let ping = tokio::time::timeout(Duration::from_secs(5), from_phone.next())
+        .await
+        .expect("an unparked measurement pings")
+        .expect("frame")
+        .unwrap();
+    assert_eq!(ping.kind, FrameType::Ping);
+    to_phone.send(Frame::new(0, FrameType::Pong, ping.payload)).await.unwrap();
+    assert!(matches!(measured.await.unwrap(), Ok(Some(_))), "an unparked measurement is a round trip");
+}
+
+/// The input lane's hello ping, sent before the park and arriving after
+/// it on its own stream, does not end the Mac's park: the Mac answers
+/// it and takes the lane, still holding; the phone's next ping on the
+/// main stream ends the park.
+#[tokio::test(start_paused = true)]
+async fn a_late_input_lane_hello_does_not_end_a_mac_park() {
+    let (a, b) = tokio::io::duplex(1024 * 1024);
+    let mac = Link::new(a, Role::Mac, quick_keepalive(), None);
+    let (read, write) = tokio::io::split(b);
+    let mut from_mac = FramedRead::new(read, FrameCodec);
+    let mut to_mac = FramedWrite::new(write, FrameCodec);
+    to_mac
+        .send(Frame::new(1, FrameType::Open, br#"{"service":"_link.park","args":{"hold_ms":5000}}"#.to_vec()))
+        .await
+        .unwrap();
+    let answer = next_from_mac(&mut from_mac).await.expect("the Mac answers the park");
+    assert_eq!((answer.channel, answer.kind), (1, FrameType::Close));
+    assert!(mac.is_parked());
+
+    // The lane opens late: the Mac attaches it, and the phone's hello
+    // (queued before the park) arrives on it now.
+    let (la, lb) = tokio::io::duplex(64 * 1024);
+    mac.expect_input_lane();
+    mac.attach_input_lane(la);
+    let (lane_read, lane_write) = tokio::io::split(lb);
+    let mut lane_from_mac = FramedRead::new(lane_read, FrameCodec);
+    let mut lane_to_mac = FramedWrite::new(lane_write, FrameCodec);
+    lane_to_mac.send(Frame::new(0, FrameType::Ping, 0u64.to_be_bytes().to_vec())).await.unwrap();
+    // The Mac's own hello, then its answer to the phone's.
+    let mut lane_frames = Vec::new();
+    while !lane_frames.contains(&FrameType::Pong) {
+        let frame = tokio::time::timeout(Duration::from_secs(5), lane_from_mac.next())
+            .await
+            .expect("the Mac answers the lane's hello")
+            .expect("lane frame")
+            .unwrap();
+        lane_frames.push(frame.kind);
+        assert!(lane_frames.len() <= 2, "unexpected lane frames: {lane_frames:?}");
+    }
+    assert_eq!(mac.input_lane(), LaneState::Ready, "the hello confirms the lane");
+    assert!(mac.is_parked(), "the lane's hello ended the Mac's park");
+    let quiet = tokio::time::timeout(Duration::from_secs(2), from_mac.next()).await;
+    assert!(quiet.is_err(), "a parked Mac sent its silent phone {quiet:?}");
+
+    // The phone is back: its ping on the main stream ends the park.
+    to_mac.send(Frame::new(0, FrameType::Ping, 7u64.to_be_bytes().to_vec())).await.unwrap();
+    let pong = next_from_mac(&mut from_mac).await.expect("the Mac answers the returning phone");
+    assert_eq!((pong.kind, &pong.payload[..]), (FrameType::Pong, &7u64.to_be_bytes()[..]));
+    assert!(!mac.is_parked());
+}
+
 /// A parked phone that runs a request in the background (a notification
 /// action's permission lookup on a channel it has, or a new channel) is
 /// awake: the Mac answers it with no ping first, and stays unparked.
@@ -2346,13 +2428,49 @@ fn gated_datagrams(
     )
 }
 
+/// The foreground probe's steps: an answer at any step ends it quietly;
+/// a lost probe whose resend is answered is no miss; probe, resend and
+/// confirm all unanswered is suspect since the probe went out.
+#[test]
+fn a_foreground_probe_is_suspect_only_after_a_miss_and_a_confirm() {
+    let wait = Duration::from_millis(600);
+    let start = Instant::now();
+    let before = start - Duration::from_secs(1);
+    // Answered before the resend.
+    let mut probe = ForegroundProbe::sent(start, 7);
+    let due = probe.due(wait).unwrap();
+    assert_eq!(due, start + wait);
+    assert_eq!(probe.step(start + Duration::from_millis(30), due, wait), ProbeStep::Quiet);
+    assert_eq!(probe, ForegroundProbe::Idle);
+    // The resend answered: no miss.
+    let mut probe = ForegroundProbe::sent(start, 7);
+    assert_eq!(probe.step(before, due, wait), ProbeStep::Resend(7));
+    let resend_due = probe.due(wait).unwrap();
+    assert_eq!(resend_due, due + wait);
+    assert_eq!(probe.step(due + Duration::from_millis(40), resend_due, wait), ProbeStep::Quiet);
+    // Dark: resend, confirm, then suspect since the probe.
+    let mut probe = ForegroundProbe::sent(start, 7);
+    assert_eq!(probe.step(before, due, wait), ProbeStep::Resend(7));
+    assert_eq!(probe.step(before, resend_due, wait), ProbeStep::Confirm);
+    assert!(matches!(probe, ForegroundProbe::Confirming { .. }));
+    let confirm_due = probe.due(wait).unwrap();
+    assert_eq!(confirm_due, resend_due + wait.max(FOREGROUND_CONFIRM));
+    assert_eq!(probe.step(before, confirm_due, wait), ProbeStep::Suspect(start));
+    // The confirm answered: alive.
+    let mut probe = ForegroundProbe::sent(start, 7);
+    probe.step(before, due, wait);
+    probe.step(before, resend_due, wait);
+    assert_eq!(probe.step(resend_due + Duration::from_millis(50), confirm_due, wait), ProbeStep::Quiet);
+}
+
 /// In the foreground the phone probes every `FOREGROUND_PROBE` over the
-/// datagram lane and is suspect after `FOREGROUND_PROBE_MISSES` of them
-/// go unanswered: within 3 x 3 s of the network going dark, not the
+/// datagram lane and is suspect after one probe, its resend and a
+/// confirm go unanswered: within one probe interval plus three resend
+/// waits of the network going dark, not the
 /// 15 s keepalive plus `SUSPECT_AFTER`. Backgrounded it is the keepalive
 /// alone again.
 #[tokio::test(start_paused = true)]
-async fn a_foreground_probe_finds_a_dark_link_in_two_misses() {
+async fn a_foreground_probe_finds_a_dark_link_in_one_miss_and_a_confirm() {
     let (phone, mac, dark) = gated_pair(LinkConfig::default(), LinkConfig::default());
     let sent = Arc::new(AtomicU64::new(0));
     let (phone_lane, mac_lane) = gated_datagrams(&dark, Arc::clone(&sent));
@@ -2365,11 +2483,11 @@ async fn a_foreground_probe_finds_a_dark_link_in_two_misses() {
     assert!(!phone.is_suspect() && !mac.is_suspect(), "a false suspect on a live link");
     let began = Instant::now();
     dark.send_replace(true);
-    let bound = FOREGROUND_PROBE * (FOREGROUND_PROBE_MISSES + 1) + Duration::from_millis(10);
+    let bound = FOREGROUND_PROBE + FOREGROUND_RESEND_CAP * 3 + Duration::from_millis(10);
     let at = tokio::time::timeout(bound, suspect_after(&phone, began))
         .await
-        .expect("suspect within three foreground probes");
-    assert!(at >= FOREGROUND_PROBE * FOREGROUND_PROBE_MISSES - FOREGROUND_PROBE, "suspect after {at:?}");
+        .expect("suspect within a probe interval and three resend waits");
+    assert!(at >= DATAGRAM_PING_RESEND * 2 + FOREGROUND_CONFIRM, "suspect after {at:?}");
     dark.send_replace(false);
     let mut state = phone.suspect_state();
     tokio::time::timeout(SUSPECT_PROBE + Duration::from_millis(100), state.wait_for(|suspect| !suspect))

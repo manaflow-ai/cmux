@@ -1,5 +1,15 @@
 use super::*;
 
+/// The tunnel gives only its link ports the 10 minute TCP timeout a
+/// parked phone needs; a phone port left out of that list ends every
+/// link a minute after iOS suspends the app.
+#[test]
+fn the_phone_link_ports_get_the_tunnels_link_timeout() {
+    for port in [LAN_LINK_PORT, LAN_LANE_PORT] {
+        assert!(cmux_wg::LINK_PORTS.contains(&port), "port {port} is missing from cmux_wg::LINK_PORTS");
+    }
+}
+
 #[test]
 fn identity_round_trips_through_its_file() {
     let dir = std::env::temp_dir().join(format!("cmux-lan-{}", uuid::Uuid::new_v4()));

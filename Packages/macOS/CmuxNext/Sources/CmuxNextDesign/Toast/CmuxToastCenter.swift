@@ -65,6 +65,13 @@ public final class CmuxToastCenter {
         didSet { if v2 != oldValue { redrawEveryWindow() } }
     }
 
+    /// Settings > Advanced > Experiments > Quiet Toasts (`experiments.quietToasts`, off by default): a person's
+    /// toast shows only when it has something to do or say back (a real action, an error, a run's progress or its
+    /// result, a prompt, the echo of a change being made); a plain confirmation goes to the log and ``notices``
+    /// only (Leo, 2026-11-28: "i just dont think toasts all the time popping up is really that
+    /// useful/interesting/actionable"). The rule is `toast.route` in cmux-design-core.
+    public var quietToasts = false
+
     /// Who raised a toast that does not say (``CmuxToast/cause`` nil). The app answers from the action run in
     /// progress (a run that is not the person's own: ``CmuxToast/Cause/background``); by default, the person.
     public var causeOfUntagged: @MainActor () -> CmuxToast.Cause = { .person }
@@ -127,30 +134,31 @@ public final class CmuxToastCenter {
             let quiet = isQuieted(toast)
             for (other, entry) in entries where entry.handle.toast.id == toast.id && (quiet || entry.window !== window) { end(other, .replaced) }
         }
-        // Raised by an agent, a script or a background event with nothing for the person to do: it goes to the
-        // log and ``notices`` (parseable), never over what the person is doing.
+        let key = ObjectIdentifier(window)
+        var stack = stacks[key] ?? CmuxToastStack()
+        // A working toast's result takes its slot, wherever it rests: one card turns into its result.
+        let resolves = stack.serials.contains { entries[$0]?.handle.toast.id == toast.id && entries[$0]?.handle.toast.tone == .working }
+        // Raised by an agent, a script or a background event with nothing for the person to do, or (Quiet Toasts) a
+        // plain confirmation: it goes to the log and ``notices`` (parseable), never over what the person is doing.
         let cause = toast.cause ?? causeOfUntagged()
-        if cause == .background && !toast.hasRealAction {
-            record(toast, cause: cause, shown: false)
+        let route = Self.route(toast, cause: cause, quiet: quietToasts, resolvesWorking: resolves)
+        if !route.shows {
+            record(toast, cause: cause, shown: false, why: route.why)
             // A working toast this one would have resolved does not wait on: the run's result went to the log.
             for (other, entry) in entries where entry.handle.toast.id == toast.id { end(other, .replaced) }
             handle.finish(.closed)
             return handle
         }
         // The person closed this notice a moment ago, or hid its kind for good: it does not show.
-        let quiet = isQuieted(toast) || (toast.offersNeverShow && neverShow.isHidden(toast.kind))
-        record(toast, cause: cause, shown: !quiet)
-        if quiet {
+        let quieted = isQuieted(toast) || (toast.offersNeverShow && neverShow.isHidden(toast.kind))
+        record(toast, cause: cause, shown: !quieted, why: quieted ? "closed" : nil)
+        if quieted {
             handle.finish(.closed)
             return handle
         }
-        let key = ObjectIdentifier(window)
-        var stack = stacks[key] ?? CmuxToastStack()
         let newest = stack.serials.last
         // The same toast again while it shows (a repeated refusal): it stays in place and is not announced again.
         let repeats = newest.flatMap { entries[$0]?.handle.toast } == toast
-        // A working toast's result takes its slot, wherever it rests: one card turns into its result.
-        let resolves = stack.serials.contains { entries[$0]?.handle.toast.id == toast.id && entries[$0]?.handle.toast.tone == .working }
         let replaced = stack.push(serial: serial, id: toast.id, undo: toast.action?.isUndo == true, keepsSlot: resolves,
                                   noticeKind: toast.hasRealAction ? nil : toast.kind)
         stacks[key] = stack
@@ -172,9 +180,9 @@ public final class CmuxToastCenter {
     }
 
     /// Logs the toast as one JSON line (`com.cmuxterm.app.next`, category `toast`) and keeps it in ``notices``.
-    private func record(_ toast: CmuxToast, cause: CmuxToast.Cause, shown: Bool) {
+    private func record(_ toast: CmuxToast, cause: CmuxToast.Cause, shown: Bool, why: String?) {
         let notice = CmuxToastNotice(at: Date(), id: toast.id, kind: toast.kind, message: toast.message, detail: toast.detail,
-                                     cause: cause, shown: shown)
+                                     cause: cause, shown: shown, why: why)
         notices.append(notice)
         if notices.count > Self.noticeLimit { notices.removeFirst(notices.count - Self.noticeLimit) }
         let line = notice.jsonLine
