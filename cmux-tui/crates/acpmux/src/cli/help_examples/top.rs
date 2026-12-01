@@ -26,6 +26,23 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "audit-export",
+        &[
+            (
+                "Write the whole audit log as JSON lines, for a bucket or SIEM",
+                "acpmux audit-export",
+            ),
+            (
+                "Check the hash chain, then export what came after the last run",
+                "acpmux audit-export --verify --cursor 4120",
+            ),
+            (
+                "One session's entries since a time (Unix ms)",
+                "acpmux audit-export --session api-review --since 1795800000000",
+            ),
+        ],
+    ),
+    (
         "unarchive",
         &[
             ("Bring a chat back to the lists", "acpmux unarchive api-review"),
@@ -86,6 +103,26 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "gh-content",
+        &[
+            (
+                "Which content write a gh call is",
+                "acpmux gh-content -- pr comment 12 --body-file note.md",
+            ),
+            (
+                "Did the write gh just ran make anything",
+                "acpmux gh-content --empty-out out.json -- api graphql -f query=@m.graphql",
+            ),
+        ],
+    ),
+    (
+        "gh-merged",
+        &[(
+            "The merge line after gh merged a pull request (gh's stdout in out.txt)",
+            "acpmux gh-merged --out out.txt -- pr merge 12 --squash",
+        )],
+    ),
+    (
         "gh-read",
         &[
             (
@@ -140,6 +177,10 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
             (
                 "Remove it, with week-old npm cache entries too",
                 "acpmux care paused-clean ~/src/app --cache ~/.npm/_cacache --apply",
+            ),
+            (
+                "Remove what the plan names, ended worktrees too",
+                "acpmux care paused-clean ~/src/app --ended-worktrees --apply",
             ),
         ],
     ),

@@ -32,9 +32,10 @@ FORK_PR = re.compile(r"(?:github\.event_name == 'pull_request' && )?github\.even
 SWITCHES = {
     "CI_REPAIR_SKIP_FLEET": "cmux-gcp-repair-jit-x64",
     "CI_PR_CONTROL_SKIP_FLEET": "cmux-gcp-pr-control-jit-x64",
-    "CI_GATE_SKIP_FLEET": "cmux-gcp-gate-jit-x64",
 }
-LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue)-jit-x64)' }}")
+# A literal JIT label with no switch: the label's warm floor and the runner_pool reconciler are its fallback. The gate
+# label lost its CI_GATE_SKIP_FLEET switch with goal linux-pickers-gone (no variable picks a Linux runner).
+LITERAL_LEAD = re.compile(r"'(cmux-gcp-(?:secret|pr-control|queue|gate)-jit-x64)' }}")
 QUEUE_LABEL = "cmux-gcp-queue-jit-x64"
 # ci-dead-label-reaper.yml (cmux#68481) cancels runs queued past 24 h on a dead label: queue management too.
 QUEUE_WORKFLOWS = frozenset({"ci-dead-label-reaper.yml", "ci-owned-pool-rescue.yml", "ci-stale-run-janitor.yml"})
@@ -47,6 +48,7 @@ EXCEPTIONS = {
     "machine-vault-e2e.yml": (1, "a macOS job (adds a macOS user as root): no GCP Linux JIT label can run it"),
     "screen-share-remote-commands-timing.yml": (1, "a macOS job (grants Accessibility as root): no GCP Linux JIT label can run it"),
     "relay-tls.yml": (1, "a macOS job (adds a System keychain trust root): no GCP Linux JIT label can run it"),
+    "ios-e2e.yml": (1, "a macOS job (joins the tailnet as a fresh host): no GCP Linux JIT label can run it"),
     "ios-asc-subscription-records.yml": (1, "leads with the one-job nightly JIT label on the first attempt, the Linux pool on a retry; no skip switch"),
 }
 

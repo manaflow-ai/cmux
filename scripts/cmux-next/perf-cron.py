@@ -372,7 +372,10 @@ PARTS = [
     # e7e5eceb on 2026-11-25 08:50Z, for 2 days. goal_rows: a store without the plain send_paint row stays due.
     {"name": "chat-snappy", "args": [*MEASURE, "--config=bench", "--suite=chat-snappy"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "chat-snappy",
-     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 1800},
+     "goal": "snappy-enter-paint", "goal_rows": r"chat_snappy\.none\.send_paint@", "run_seconds": 2700},
+    # 2700 s, as memory-agents and hot-swap: step 5813fce8 (2026-11-30, cmux20-bench, 1b98b229) spent its 1800 s on a
+    # cold bench build (BUILD SUCCEEDED) and was cancelled "ran past its 30m0s cap" before one send, so the row stayed
+    # stale 2 days.
     # Goal hot-swap-fast: a webview .tsx save to the first changed frame of the focused pane, the unfocused pane and a
     # hidden tab's show, on the dev server, with every other region's draft kept (scripts/measure/graceful-swap-cron.py
     # over graceful-swap-fleet.py's latency series, no films; hot_swap.mac.<surface>.p95_ms, bars 150/300/100 ms, plus
@@ -1775,6 +1778,8 @@ def goal_harness_fixed(state, cur, newest, changed=None):
     hot-swap-fast had no value for 4 days."""
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur) or not newest or newest == cur.get("sha"):
         return []
+    if last_tip_product_superseded(state):
+        return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     out = []
     for name, rec in (cur.get("parts") or {}).items():
@@ -1789,14 +1794,22 @@ def goal_harness_fixed(state, cur, newest, changed=None):
 
 
 PRODUCT_FIX_MARK = "has a product change to its goal's code"
+HARNESS_FIX_MARK = "stored no goal row with a harness"
+UNREAD_MARK = "never produced a reading;"
+GOAL_GIVE_WAY_MARKS = (PRODUCT_FIX_MARK, HARNESS_FIX_MARK, UNREAD_MARK)
 
 
 def last_tip_product_superseded(state):
-    """The newest finished tip measurement gave its Mac parts up for goal_product_fixed (pure): the tip after it, the
-    one with the fix, then runs its goal parts whatever lands after it, or a busy product path would hand every tip's
-    Mac over before the goal part ran."""
+    """The newest finished tip measurement gave its Mac parts up for a goal (goal_product_fixed, goal_harness_fixed or
+    an unread part, GOAL_GIVE_WAY_MARKS) (pure): the tip after it then runs its Mac parts whatever lands after it, or
+    a busy path would hand every tip's Mac over before any goal part ran.
+
+    2026-11-29: tip e21b12629599 gave its 27 Mac parts up at 18:17Z for web-ui-ladder-500 (unread), and the next tip,
+    ea55962b89f8, gave its own up at 22:31Z for chat-anim (a product change at 8c7a42b95081) before any Mac part ran;
+    this guard covered only the product kind, so NOW's hot_swap_mac_unfocused_pane_p95_ms (goal hot-swap-fast) had no
+    reading since 2026-11-28 13:43Z, two Mac passes thrown away in a row."""
     entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
-    return bool(entry) and any(PRODUCT_FIX_MARK in str(v) for v in (entry.get("failed_why") or {}).values())
+    return bool(entry) and any(m in str(v) for v in (entry.get("failed_why") or {}).values() for m in GOAL_GIVE_WAY_MARKS)
 
 
 def goal_product_fixed(state, cur, newest, changed=None):
@@ -1940,7 +1953,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     if fixed:
         # No hold: the goal's row is what the measurement is for, and it reads nothing until a tip with the fix runs
         # the part. Once per harness fix: the next tip has it (goal_harness_fixed).
-        why = f"{', '.join(fixed)} stored no goal row with a harness {newest[:12]} fixes"
+        why = f"{', '.join(fixed)} {HARNESS_FIX_MARK} {newest[:12]} fixes"
         for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
             cur["parts"][name] = {"state": "superseded", "reason": why}
             cur["parts_todo"].remove(name)
@@ -1961,7 +1974,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         cur["superseded"] = {"by": newest, "why": why, "at": iso(t)}
         return why
     missing = unread_missing(state, cur)
-    if not missing or not newest:
+    if not missing or not newest or last_tip_product_superseded(state):
         return None
     # Only a measurement a day old gives way: parts land most days, so giving way at once restarted every Mac pass
     # before it finished (tip 12aa19c2, 2026-11-22: 4 Mac parts done, 17 superseded for tabs and typing 12 h in,
@@ -1990,7 +2003,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
         have = [p for p in have if not side_servable(p)]
     if not have:
         return None
-    why = f"{', '.join(have)} never produced a reading; {newest[:12]} has it"
+    why = f"{', '.join(have)} {UNREAD_MARK} {newest[:12]} has it"
     for name in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
         cur["parts"][name] = {"state": "superseded", "reason": why}
         cur["parts_todo"].remove(name)

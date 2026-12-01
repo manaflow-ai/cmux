@@ -931,7 +931,7 @@ impl LocalStore {
                 parsed = false;
             } else if !blank
                 && (scan.strict || stamp.is_some())
-                && let Err(e) = parse_record(&line)
+                && let Err(e) = record_reads(&line)
             {
                 if scan.strict {
                     anyhow::bail!("{}: a record could not be read: {e}", path.display());
@@ -1188,6 +1188,6 @@ impl LocalStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "kind_index_tests.rs"]
 mod tests;

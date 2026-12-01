@@ -25,6 +25,7 @@ pub(super) fn count_wake(conn: &super::Conn) {
 
 /// A stalled fan-out holds two counts however many turns ask it to flush (RFD 0124 R4), and
 /// its one drain answers every ask made before it, none waiting out `FLUSH_BOUND`.
+#[cfg(acpmux_tests_server)]
 #[tokio::test]
 async fn flush_asks_coalesce_while_the_fan_out_is_stalled() {
     let (flush, mut flushes) = super::Flush::channel();
@@ -57,6 +58,7 @@ async fn flush_asks_coalesce_while_the_fan_out_is_stalled() {
 }
 
 /// An ended fan-out answers an ask at once, as a closed channel did.
+#[cfg(acpmux_tests_server)]
 #[tokio::test]
 async fn a_flush_after_the_fan_out_ended_returns_at_once() {
     let (flush, flushes) = super::Flush::channel();
