@@ -275,8 +275,13 @@ class WorkflowShapeTests(unittest.TestCase):
         self.assertIn("review-link|swift-logic|pr-size|ui-review) [ \"$HOLD\" != 1 ] || continue", self.pick["run"])
         self.assertIn(JOB, HOLD_GATED[WORKFLOW.name])
         self.assertIn(JOB, DRAFT_SKIPPED[WORKFLOW.name])
-        self.assertIn(DRAFT, str(job["if"]).split("'edited'", 1)[1], "a draft's edit starts no runner")
-        self.assertIn(GATE, str(job["if"]).split("'edited'", 1)[1], "a held edit starts no runner")
+        # The edit gates live on pr-router.yml's dispatch step now (tests/test_ci_advisory_off_head.py).
+        router = load(ROOT / ".github/workflows/pr-router.yml")
+        dispatch = next(s for s in router["jobs"]["route"]["steps"]
+                        if s.get("name") == "Hand the advisory report to the base tip")
+        edit_part = str(dispatch["if"]).split("'edited'", 1)[1]
+        self.assertIn(DRAFT, edit_part, "a draft's edit starts no runner")
+        self.assertIn(GATE, edit_part, "a held edit starts no runner")
 
     def test_an_edit_runs_it_only_when_it_moves_a_size_line(self) -> None:
         # The `Size:` line is all it reads from the description. Any other edit starts no runner and takes a
