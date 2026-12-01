@@ -459,9 +459,7 @@ public struct CloudDaemon: Sendable {
     /// No bundled cmux is `transport` ("cmux is not available"); there is no HTTP fallback. `timeout` bounds the
     /// child (a child past it is killed: `timedOut`, since the call may have run).
     /// `auth` is the credential's kind as cmux-cloud-api reads it: `owner` (the Stack session) or `worker`
-    /// (this Mac's install token). A misconfigured dev build refuses before anything runs.
-    /// `@concurrent`: the request's and the answer's JSON (a body can be megabytes) are written and read off the main
-    /// actor; on it, `JSONSerialization` held the main thread 2.8-3.2 s (hang-watch ca46ca1acf, cosmic-gray).
+    /// (this Mac's install token). A misconfigured dev build refuses before anything runs. Off main: its JSON held it 3 s (ca46ca1acf).
     @concurrent public nonisolated func daemon(_ call: String, _ args: [String: any Sendable], timeout: Duration, auth: String = "owner", tail: Data? = nil) async throws -> Data {
         try buildSpace.check()
         let run: @Sendable (Data, Duration) async throws -> Data
