@@ -16,7 +16,8 @@ public struct AndroidDebugBridge: Sendable {
         self.serial = serial
     }
 
-    /// Runs `adb -s <serial> <arguments>` and returns stdout.
+    /// Runs `adb -s <serial> <arguments>` and returns stdout. The child is terminated when
+    /// `timeout` elapses or the calling task is cancelled.
     public func run(_ arguments: [String], timeout: Duration = .seconds(30)) async throws -> Data {
         let process = Process()
         process.executableURL = sdk.adbURL
@@ -25,32 +26,32 @@ public struct AndroidDebugBridge: Sendable {
         let stderr = Pipe()
         process.standardOutput = stdout
         process.standardError = stderr
+        let exit = ProcessExit()
+        process.terminationHandler = { _ in exit.signal() }
         try process.run()
 
         let output = AsyncDataCollector(handle: stdout.fileHandleForReading)
         let errors = AsyncDataCollector(handle: stderr.fileHandleForReading)
-        let finished = await withTaskGroup(of: Bool.self) { group in
-            group.addTask {
-                await withCheckedContinuation { continuation in
-                    DispatchQueue.global().async {
-                        process.waitUntilExit()
-                        continuation.resume()
-                    }
+        let finished = await withTaskCancellationHandler {
+            await withTaskGroup(of: Bool.self) { group in
+                group.addTask { await exit.wait(); return true }
+                group.addTask {
+                    try? await Task.sleep(for: timeout)
+                    return false
                 }
-                return true
+                let first = await group.next() ?? false
+                // Unblock the exit waiter before the group drains its children.
+                if !first, process.isRunning { process.terminate() }
+                group.cancelAll()
+                return first
             }
-            group.addTask {
-                try? await Task.sleep(for: timeout)
-                return false
-            }
-            let first = await group.next() ?? false
-            group.cancelAll()
-            return first
+        } onCancel: {
+            if process.isRunning { process.terminate() }
         }
         if !finished {
-            process.terminate()
             throw CommandError(status: -1, output: "timed out after \(timeout)")
         }
+        try Task.checkCancellation()
         let data = await output.finish()
         if process.terminationStatus != 0 {
             let message = String(decoding: await errors.finish(), as: UTF8.self)
@@ -109,6 +110,35 @@ public struct AndroidDebugBridge: Sendable {
             return false
         }
         return process.terminationStatus == 0
+    }
+}
+
+/// One-shot signal for a child process's termination handler.
+final class ProcessExit: @unchecked Sendable {
+    private let lock = NSLock()
+    private var exited = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func signal() {
+        lock.lock()
+        exited = true
+        let pending = waiters
+        waiters = []
+        lock.unlock()
+        pending.forEach { $0.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if exited {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                waiters.append(continuation)
+                lock.unlock()
+            }
+        }
     }
 }
 

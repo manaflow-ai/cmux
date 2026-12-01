@@ -51,7 +51,8 @@ extension CMUXCLI {
         var params = try androidRoutingParams(surface: surface, client: client, windowOverride: windowOverride)
 
         func number(_ index: Int) throws -> Double {
-            guard index < arguments.count, let value = Double(arguments[index]) else {
+            guard index < arguments.count, let value = Double(arguments[index]), value.isFinite,
+                  (0...100_000).contains(value) else {
                 throw CLIError(message: androidSubcommandUsage())
             }
             return value

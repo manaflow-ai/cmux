@@ -95,11 +95,17 @@ public struct AndroidEmulatorLauncher: Sendable {
         options: Options = Options(),
         timeout: Duration = .seconds(90)
     ) async throws -> (process: Process, emulator: RunningEmulator) {
+        // Concurrent launches would otherwise all see the same ports as free: neither has a
+        // discovery file nor a bound socket yet. Reserve the pair until this launch resolves.
         let running = RunningEmulator.discover()
-        let taken = Set(running.flatMap { [$0.consolePort, $0.consolePort + 1, $0.grpcPort] })
-        guard let console = Self.chooseConsolePort(taken: taken, isFree: Self.isPortFree),
-              let grpc = Self.chooseGRPCPort(taken: taken, isFree: Self.isPortFree)
-        else { throw LaunchError.noFreePorts }
+        guard let (console, grpc) = PortReservations.shared.reserve(choosing: { reserved in
+            let taken = reserved.union(running.flatMap { [$0.consolePort, $0.consolePort + 1, $0.grpcPort] })
+            guard let console = Self.chooseConsolePort(taken: taken, isFree: Self.isPortFree),
+                  let grpc = Self.chooseGRPCPort(taken: taken.union([console, console + 1]), isFree: Self.isPortFree)
+            else { return nil }
+            return (console, grpc)
+        }) else { throw LaunchError.noFreePorts }
+        defer { PortReservations.shared.release([console, console + 1, grpc]) }
 
         let process = Process()
         process.executableURL = sdk.emulatorURL
@@ -108,26 +114,37 @@ public struct AndroidEmulatorLauncher: Sendable {
         process.standardOutput = log
         process.standardError = log
         let logBuffer = LogBuffer()
+        // Drains output for the emulator's whole life so it never blocks on a full pipe, and
+        // uninstalls itself at EOF (Foundation keeps firing on a closed pipe otherwise).
         log.fileHandleForReading.readabilityHandler = { handle in
-            logBuffer.append(handle.availableData)
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                logBuffer.append(chunk)
+            }
         }
         try process.run()
 
-        let clock = ContinuousClock()
-        let deadline = clock.now + timeout
-        while clock.now < deadline {
-            if !process.isRunning {
-                log.fileHandleForReading.readabilityHandler = nil
-                throw LaunchError.exitedEarly(status: process.terminationStatus, log: logBuffer.tail())
+        do {
+            let clock = ContinuousClock()
+            let deadline = clock.now + timeout
+            while clock.now < deadline {
+                if !process.isRunning {
+                    throw LaunchError.exitedEarly(status: process.terminationStatus, log: logBuffer.tail())
+                }
+                if let emulator = RunningEmulator.discover().first(where: { $0.grpcPort == grpc && $0.consolePort == console }) {
+                    return (process, emulator)
+                }
+                try await Task.sleep(for: .milliseconds(250))
             }
-            if let emulator = RunningEmulator.discover().first(where: { $0.grpcPort == grpc && $0.consolePort == console }) {
-                // Keep draining output so the emulator never blocks on a full pipe.
-                return (process, emulator)
-            }
-            try await Task.sleep(for: .milliseconds(250))
+            throw LaunchError.timedOut(avd: avdID)
+        } catch {
+            // Cancelled, timed out or failed: never leave an unowned VM behind.
+            log.fileHandleForReading.readabilityHandler = nil
+            if process.isRunning { process.terminate() }
+            throw error
         }
-        process.terminate()
-        throw LaunchError.timedOut(avd: avdID)
     }
 
     static func isPortFree(_ port: Int) -> Bool {
@@ -144,6 +161,28 @@ public struct AndroidEmulatorLauncher: Sendable {
             }
         }
         return result == 0
+    }
+}
+
+/// In-process reservations of console/gRPC ports for launches still in flight.
+final class PortReservations: @unchecked Sendable {
+    static let shared = PortReservations()
+    private let lock = NSLock()
+    private var reserved: Set<Int> = []
+
+    /// Atomically picks ports with `choosing` (given the current reservations) and reserves them.
+    func reserve(choosing: (Set<Int>) -> (Int, Int)?) -> (Int, Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let (console, grpc) = choosing(reserved) else { return nil }
+        reserved.formUnion([console, console + 1, grpc])
+        return (console, grpc)
+    }
+
+    func release(_ ports: [Int]) {
+        lock.lock()
+        reserved.subtract(ports)
+        lock.unlock()
     }
 }
 

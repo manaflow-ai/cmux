@@ -157,16 +157,19 @@ extension Workspace {
         return panel
     }
 
-    /// Opens an Android Emulator beside the focused surface: a right split when something
-    /// is focused, otherwise a tab in the focused pane.
+    /// Opens an Android Emulator in a right split beside `besidePanelId` (default: the focused
+    /// surface), falling back to a tab in the focused pane.
     @discardableResult
-    func openAndroidEmulatorBesideFocusedSurface(avdID: String? = nil) -> AndroidEmulatorPanel? {
-        if let focusedPanelId {
-            if let panel = newAndroidEmulatorSplit(from: focusedPanelId, orientation: .horizontal, avdID: avdID) {
-                return panel
-            }
+    func openAndroidEmulatorBesideFocusedSurface(
+        avdID: String? = nil,
+        besidePanelId: UUID? = nil,
+        focus: Bool = true
+    ) -> AndroidEmulatorPanel? {
+        if let sourceId = besidePanelId ?? focusedPanelId,
+           let panel = newAndroidEmulatorSplit(from: sourceId, orientation: .horizontal, avdID: avdID, focus: focus) {
+            return panel
         }
         guard let paneId = bonsplitController.focusedPaneId ?? bonsplitController.allPaneIds.first else { return nil }
-        return newAndroidEmulatorSurface(inPane: paneId, avdID: avdID, focus: true)
+        return newAndroidEmulatorSurface(inPane: paneId, avdID: avdID, focus: focus)
     }
 }

@@ -192,3 +192,58 @@ actor FrameCounter {
     private(set) var count = 0
     func increment() { count += 1 }
 }
+
+@Suite struct ReviewRegressionTests {
+    /// A fake SDK whose `adb` hangs, to prove the timeout terminates it instead of waiting forever.
+    func hangingSDK() throws -> (AndroidSDK, URL) {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cmux-fake-sdk-\(UUID().uuidString)")
+        let tools = root.appending(path: "platform-tools")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        let adb = tools.appending(path: "adb")
+        try "#!/bin/sh\nexec sleep 30\n".write(to: adb, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: adb.path)
+        return (AndroidSDK(root: root), root)
+    }
+
+    @Test func adbTimeoutTerminatesAHungChild() async throws {
+        let (sdk, root) = try hangingSDK()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let clock = ContinuousClock()
+        let start = clock.now
+        await #expect(throws: AndroidDebugBridge.CommandError.self) {
+            _ = try await AndroidDebugBridge(sdk: sdk, serial: "emulator-5554").run(["shell", "true"], timeout: .milliseconds(300))
+        }
+        #expect(clock.now - start < .seconds(5))
+    }
+
+    @Test func blockingKillGivesUpOnAHungAdb() throws {
+        let (sdk, root) = try hangingSDK()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let start = Date()
+        #expect(AndroidDebugBridge(sdk: sdk, serial: "emulator-5554").killEmulatorBlocking(timeout: 0.3) == false)
+        #expect(Date().timeIntervalSince(start) < 3)
+    }
+
+    @Test func concurrentReservationsNeverShareAPort() async {
+        let reservations = PortReservations()
+        let picks = await withTaskGroup(of: (Int, Int)?.self) { group in
+            for _ in 0..<20 {
+                group.addTask {
+                    reservations.reserve { reserved in
+                        let taken = reserved
+                        guard let console = AndroidEmulatorLauncher.chooseConsolePort(taken: taken, isFree: { _ in true }),
+                              let grpc = AndroidEmulatorLauncher.chooseGRPCPort(taken: taken.union([console, console + 1]), isFree: { _ in true })
+                        else { return nil }
+                        return (console, grpc)
+                    }
+                }
+            }
+            var all: [(Int, Int)] = []
+            for await pick in group { if let pick { all.append(pick) } }
+            return all
+        }
+        #expect(picks.count == 20)
+        let ports = picks.flatMap { [$0.0, $0.0 + 1, $0.1] }
+        #expect(Set(ports).count == ports.count)
+    }
+}

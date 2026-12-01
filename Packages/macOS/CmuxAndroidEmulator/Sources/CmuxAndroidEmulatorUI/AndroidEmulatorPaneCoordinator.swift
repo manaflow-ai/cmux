@@ -1,10 +1,15 @@
 import CmuxAndroidEmulator
 import CoreGraphics
+import Darwin
 import Foundation
 import Observation
 
 /// Main-actor model for one Android Emulator pane: device selection, the gRPC session,
 /// the live frame, and the input/agent operations routed to it.
+///
+/// Ownership rule: the pane may shut down only an emulator it booted itself, identified by
+/// the emulator's process id. Attached emulators (Android Studio's, another pane's) are
+/// only ever detached from.
 @MainActor
 @Observable
 public final class AndroidEmulatorPaneCoordinator {
@@ -34,6 +39,20 @@ public final class AndroidEmulatorPaneCoordinator {
         }
     }
 
+    /// An emulator this pane booted and is therefore responsible for shutting down.
+    private struct OwnedEmulator: @unchecked Sendable {
+        let process: Process
+        let emulator: RunningEmulator
+    }
+
+    /// Pane-UI input, delivered strictly in order by one pump per connection.
+    private enum InputCommand: Sendable {
+        case touch(x: Int, y: Int, pressed: Bool)
+        case type(String)
+        case key(AndroidEmulatorKey)
+        case swipe(from: CGPoint, to: CGPoint, milliseconds: Int)
+    }
+
     public private(set) var status: Status = .choosingDevice
     public private(set) var availableDevices: [AndroidVirtualDevice] = []
     public private(set) var runningEmulators: [RunningEmulator] = []
@@ -42,22 +61,26 @@ public final class AndroidEmulatorPaneCoordinator {
     public private(set) var deviceSize: CGSize = .zero
     public private(set) var frame: CGImage?
     public private(set) var framesPerSecond: Int = 0
-    /// True when this pane booted the emulator and therefore shuts it down on close.
-    public private(set) var ownsEmulator = false
-
     /// The AVD to restore or boot, remembered for session persistence.
     public private(set) var preferredAVDID: String?
+
+    /// True when this pane booted the emulator and therefore shuts it down on close.
+    public var ownsEmulator: Bool { owned != nil }
 
     public var displayName: String {
         emulator?.avdName ?? availableDevices.first { $0.id == preferredAVDID }?.displayName ?? preferredAVDID ?? ""
     }
 
     @ObservationIgnored private let sdk: AndroidSDK?
+    @ObservationIgnored private var owned: OwnedEmulator?
     @ObservationIgnored private var controller: AndroidEmulatorController?
-    @ObservationIgnored private var launchedProcess: Process?
+    /// Bumped by every start/attach/disconnect; async steps from an older generation are dropped.
+    @ObservationIgnored private var generation = 0
     @ObservationIgnored private var connectTask: Task<Void, Never>?
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
+    @ObservationIgnored private var inputPumpTask: Task<Void, Never>?
+    @ObservationIgnored private var inputContinuation: AsyncStream<InputCommand>.Continuation?
     @ObservationIgnored private var requestedStreamSize: CGSize = .zero
     @ObservationIgnored private var frameTimes: [ContinuousClock.Instant] = []
     @ObservationIgnored private var isActive = false
@@ -85,10 +108,15 @@ public final class AndroidEmulatorPaneCoordinator {
         runningEmulators = RunningEmulator.discover()
     }
 
-    /// Attaches to an already-running instance of the AVD, or boots it headless.
+    /// Shows `avdID`: reconnects to this pane's own instance, attaches to someone else's
+    /// running instance, or boots it headless.
     public func start(avdID: String) {
         refreshDevices()
         preferredAVDID = avdID
+        if let owned, owned.emulator.avdID == avdID, isOwnedEmulatorAlive(owned) {
+            connect(to: owned.emulator)
+            return
+        }
         if let running = runningEmulators.first(where: { $0.avdID == avdID }) {
             attach(to: running)
             return
@@ -97,54 +125,68 @@ public final class AndroidEmulatorPaneCoordinator {
             status = .failed(message: OperationError.sdkNotFound.description)
             return
         }
+        shutDownOwnedEmulator()
+        let token = disconnect()
         let name = availableDevices.first { $0.id == avdID }?.displayName ?? avdID
-        disconnect()
         status = .launching(deviceName: name)
         connectTask = Task { [weak self] in
             do {
+                // The launcher terminates its process itself if this task is cancelled.
                 let (process, emulator) = try await AndroidEmulatorLauncher(sdk: sdk).launch(avdID: avdID)
-                guard let self, !Task.isCancelled else {
+                guard let self, self.generation == token, !Task.isCancelled else {
                     process.terminate()
                     return
                 }
-                self.launchedProcess = process
-                self.ownsEmulator = true
-                await self.connect(to: emulator)
+                self.owned = OwnedEmulator(process: process, emulator: emulator)
+                await self.runConnection(to: emulator, generation: token)
+            } catch is CancellationError {
+                return
             } catch {
-                self?.fail(error)
+                guard let self, self.generation == token else { return }
+                self.fail(error)
             }
         }
     }
 
-    /// Mirrors an emulator that is already running (for example Android Studio's).
+    /// Mirrors a running emulator. Ownership is kept only when it is this pane's own instance.
     public func attach(to running: RunningEmulator) {
-        disconnect()
+        if let owned, owned.emulator.pid != running.pid {
+            shutDownOwnedEmulator()
+        }
         preferredAVDID = running.avdID
-        ownsEmulator = false
+        connect(to: running)
+    }
+
+    private func connect(to running: RunningEmulator) {
+        let token = disconnect()
         status = .booting(deviceName: running.avdName)
         connectTask = Task { [weak self] in
-            await self?.connect(to: running)
+            await self?.runConnection(to: running, generation: token)
         }
     }
 
-    private func connect(to running: RunningEmulator) async {
+    private func runConnection(to running: RunningEmulator, generation token: Int) async {
         status = .booting(deviceName: running.avdName)
         do {
             let controller = try await AndroidEmulatorController.connect(to: running)
-            guard !Task.isCancelled else {
+            guard generation == token, !Task.isCancelled else {
                 controller.close()
                 return
             }
             self.controller = controller
             emulator = running
             try await controller.waitUntilBooted()
-            deviceSize = try await controller.displaySize()
+            let size = try await controller.displaySize()
+            guard generation == token, !Task.isCancelled else { return }
+            deviceSize = size
             status = .streaming
             startHeartbeat(controller)
+            startInputPump(controller)
             restartStream()
         } catch is CancellationError {
             return
         } catch {
+            guard generation == token else { return }
             fail(error)
         }
     }
@@ -159,6 +201,29 @@ public final class AndroidEmulatorPaneCoordinator {
                 try? await Task.sleep(for: AndroidEmulatorLauncher.heartbeatInterval)
                 guard !Task.isCancelled else { return }
                 _ = try? await controller.isBooted()
+            }
+        }
+    }
+
+    /// One serial consumer per connection, so a drag's samples, typed characters and
+    /// scroll swipes reach the emulator in the order they happened.
+    private func startInputPump(_ controller: AndroidEmulatorController) {
+        inputContinuation?.finish()
+        inputPumpTask?.cancel()
+        let (stream, continuation) = AsyncStream<InputCommand>.makeStream(bufferingPolicy: .unbounded)
+        inputContinuation = continuation
+        inputPumpTask = Task.detached {
+            for await command in stream {
+                switch command {
+                case let .touch(x, y, pressed):
+                    try? await controller.touch(x: x, y: y, pressed: pressed)
+                case let .type(text):
+                    try? await controller.type(text)
+                case let .key(key):
+                    try? await controller.press(key)
+                case let .swipe(start, end, milliseconds):
+                    try? await controller.swipe(from: start, to: end, durationMilliseconds: milliseconds)
+                }
             }
         }
     }
@@ -199,17 +264,18 @@ public final class AndroidEmulatorPaneCoordinator {
         streamTask?.cancel()
         guard let controller, isVisible else { return }
         let size = requestedStreamSize == .zero ? deviceSize : requestedStreamSize
+        let token = generation
         streamTask = Task { [weak self] in
             while !Task.isCancelled {
                 do {
                     try await controller.streamFrames(fitting: size) { @Sendable [weak self] frame in
-                        await self?.present(frame)
+                        await self?.present(frame, generation: token)
                     }
                 } catch is CancellationError {
                     return
                 } catch {
                     guard controller.isConnected else {
-                        self?.fail(error)
+                        if let self, self.generation == token { self.fail(error) }
                         return
                     }
                 }
@@ -218,7 +284,8 @@ public final class AndroidEmulatorPaneCoordinator {
         }
     }
 
-    private func present(_ newFrame: AndroidEmulatorFrame) {
+    private func present(_ newFrame: AndroidEmulatorFrame, generation token: Int) {
+        guard generation == token else { return }
         frame = newFrame.makeCGImage()
         let now = ContinuousClock.now
         frameTimes.append(now)
@@ -226,26 +293,34 @@ public final class AndroidEmulatorPaneCoordinator {
         framesPerSecond = frameTimes.count
     }
 
-    // MARK: Input (pane UI and agents)
+    // MARK: Input from the pane UI (ordered, fire-and-forget)
+
+    private func enqueue(_ command: InputCommand) {
+        guard status == .streaming else { return }
+        inputContinuation?.yield(command)
+    }
+
+    public func touch(at point: CGPoint, pressed: Bool) {
+        enqueue(.touch(x: Int(point.x), y: Int(point.y), pressed: pressed))
+    }
+
+    public func typeFromKeyboard(_ text: String) {
+        enqueue(.type(text))
+    }
+
+    public func pressFromKeyboard(_ key: AndroidEmulatorKey) {
+        enqueue(.key(key))
+    }
+
+    public func swipeFromScroll(from start: CGPoint, to end: CGPoint, milliseconds: Int) {
+        enqueue(.swipe(from: start, to: end, milliseconds: milliseconds))
+    }
+
+    // MARK: Agent operations (awaited, report errors)
 
     private func requireController() throws -> AndroidEmulatorController {
         guard let controller, status == .streaming else { throw OperationError.notConnected }
         return controller
-    }
-
-    public func touch(at point: CGPoint, pressed: Bool) {
-        guard let controller = try? requireController() else { return }
-        Task { try? await controller.touch(x: Int(point.x), y: Int(point.y), pressed: pressed) }
-    }
-
-    public func typeFromKeyboard(_ text: String) {
-        guard let controller = try? requireController() else { return }
-        Task { try? await controller.type(text) }
-    }
-
-    public func pressFromKeyboard(_ key: AndroidEmulatorKey) {
-        guard let controller = try? requireController() else { return }
-        Task { try? await controller.press(key) }
     }
 
     public func tap(x: Int, y: Int) async throws {
@@ -311,24 +386,36 @@ public final class AndroidEmulatorPaneCoordinator {
     /// nothing can be awaited; emulators the pane only attached to are left running.
     public func shutDownForApplicationTermination() {
         defer { disconnect() }
-        guard ownsEmulator else { return }
-        ownsEmulator = false
-        let process = launchedProcess
-        launchedProcess = nil
-        let delivered: Bool
-        if let sdk, let emulator {
-            delivered = AndroidDebugBridge(sdk: sdk, serial: emulator.adbSerial).killEmulatorBlocking()
-        } else {
-            delivered = false
-        }
-        if !delivered, let process, process.isRunning {
-            process.terminate()
+        guard let owned else { return }
+        self.owned = nil
+        let delivered = canAddressOwnedEmulatorBySerial(owned)
+            ? AndroidDebugBridge(sdk: sdk!, serial: owned.emulator.adbSerial).killEmulatorBlocking()
+            : false
+        if !delivered {
+            Self.terminate(owned)
         }
     }
 
-    private func disconnect() {
+    /// Last-resort stop: the `emulator` launcher and the VM it spawned are separate processes,
+    /// so signal both — the VM only while discovery still maps its pid to our AVD.
+    private nonisolated static func terminate(_ owned: OwnedEmulator) {
+        if owned.process.isRunning { owned.process.terminate() }
+        let pid = owned.emulator.pid
+        if kill(pid, 0) == 0,
+           RunningEmulator.discover().contains(where: { $0.pid == pid && $0.avdID == owned.emulator.avdID }) {
+            kill(pid, SIGTERM)
+        }
+    }
+
+    /// Tears down the connection and returns the new generation for a follow-up connect.
+    @discardableResult
+    private func disconnect() -> Int {
+        generation += 1
         heartbeatTask?.cancel()
         heartbeatTask = nil
+        inputContinuation?.finish()
+        inputContinuation = nil
+        inputPumpTask = nil
         connectTask?.cancel()
         connectTask = nil
         streamTask?.cancel()
@@ -338,22 +425,34 @@ public final class AndroidEmulatorPaneCoordinator {
         emulator = nil
         frame = nil
         framesPerSecond = 0
+        return generation
+    }
+
+    private func isOwnedEmulatorAlive(_ owned: OwnedEmulator) -> Bool {
+        kill(owned.emulator.pid, 0) == 0
+    }
+
+    /// `adb emu kill` addresses a console port, which a different emulator may have taken
+    /// over if ours died. Only use it while that port still belongs to our process.
+    private func canAddressOwnedEmulatorBySerial(_ owned: OwnedEmulator) -> Bool {
+        guard sdk != nil, isOwnedEmulatorAlive(owned) else { return false }
+        return RunningEmulator.discover().contains {
+            $0.pid == owned.emulator.pid && $0.consolePort == owned.emulator.consolePort
+        }
     }
 
     private func shutDownOwnedEmulator() {
-        guard ownsEmulator else { return }
-        ownsEmulator = false
-        let process = launchedProcess
-        launchedProcess = nil
-        if let sdk, let emulator {
-            let bridge = AndroidDebugBridge(sdk: sdk, serial: emulator.adbSerial)
-            Task.detached {
-                if (try? await bridge.killEmulator()) == nil {
-                    process?.terminate()
-                }
+        guard let owned else { return }
+        self.owned = nil
+        guard let sdk, canAddressOwnedEmulatorBySerial(owned) else {
+            Self.terminate(owned)
+            return
+        }
+        let bridge = AndroidDebugBridge(sdk: sdk, serial: owned.emulator.adbSerial)
+        Task.detached {
+            if (try? await bridge.killEmulator()) == nil {
+                Self.terminate(owned)
             }
-        } else {
-            process?.terminate()
         }
     }
 }

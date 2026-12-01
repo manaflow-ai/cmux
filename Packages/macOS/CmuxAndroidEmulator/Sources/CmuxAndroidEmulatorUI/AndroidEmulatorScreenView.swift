@@ -108,16 +108,18 @@ final class AndroidEmulatorScreenNSView: NSView {
 
     override func scrollWheel(with event: NSEvent) {
         // Two-finger scroll becomes a short drag so lists scroll naturally.
-        guard allowsPointerInput, !isTouching, let start = devicePoint(for: event, clamp: false),
+        // Only real finger movement: momentum events would queue a stream of overlapping swipes.
+        guard allowsPointerInput, !isTouching, event.momentumPhase.isEmpty,
+              let start = devicePoint(for: event, clamp: false),
               let coordinator, abs(event.scrollingDeltaY) > 0.5 || abs(event.scrollingDeltaX) > 0.5,
-              event.phase == .began || event.phase == [] else { return }
+              event.phase == .began || event.phase == .changed || event.phase == [] else { return }
         let factor = viewport.scale > 0 ? 1 / viewport.scale : 1
         let distance = CGPoint(x: event.scrollingDeltaX * factor * 6, y: event.scrollingDeltaY * factor * 6)
         let end = CGPoint(
             x: min(max(0, start.x + distance.x), deviceSize.width - 1),
             y: min(max(0, start.y + distance.y), deviceSize.height - 1)
         )
-        Task { try? await coordinator.swipe(from: start, to: end, milliseconds: 120) }
+        coordinator.swipeFromScroll(from: start, to: end, milliseconds: 120)
     }
 
     // MARK: Keyboard

@@ -156,8 +156,9 @@ public final class AndroidEmulatorController: Sendable {
     /// Sends one touch sample. `pressed == false` lifts the finger.
     public func touch(x: Int, y: Int, pressed: Bool, identifier: Int32 = 0) async throws {
         var touch = Android_Emulation_Control_Touch()
-        touch.x = Int32(x)
-        touch.y = Int32(y)
+        // Clamp instead of trapping on out-of-range input from agents.
+        touch.x = Int32(clamping: x)
+        touch.y = Int32(clamping: y)
         touch.identifier = identifier
         touch.pressure = pressed ? 1024 : 0
         var event = Android_Emulation_Control_TouchEvent()

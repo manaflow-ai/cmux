@@ -70,6 +70,8 @@ public final class EmulatorGRPCChannel: Sendable {
             HTTP2Setting(parameter: .maxFrameSize, value: 1 << 20),
         ]
         configuration.stream.targetWindowSize = window
+        configuration.connection.targetWindowSize = window
+        let http2Configuration = configuration
 
         let (channel, multiplexer) = try await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connectTimeout(connectTimeout)
@@ -78,7 +80,7 @@ public final class EmulatorGRPCChannel: Sendable {
                 channel.eventLoop.makeCompletedFuture {
                     let multiplexer = try channel.pipeline.syncOperations.configureAsyncHTTP2Pipeline(
                         mode: .client,
-                        configuration: configuration
+                        configuration: http2Configuration
                     ) { stream in
                         // The emulator never opens streams towards us.
                         stream.eventLoop.makeSucceededVoidFuture()

@@ -46,12 +46,12 @@ extension TerminalController {
             case "android.list":
                 return v2Ok(id: id, result: await androidEmulatorListPayload(params: params))
             case "android.open":
-                return try await androidEmulatorOpen(id: id, params: params)
+                return try await androidEmulatorOpen(id: id, params: params, request: request)
             default:
                 break
             }
 
-            let target = try await resolveAndroidEmulatorTarget(params: params)
+            let target = try await resolveAndroidEmulatorTarget(request: request)
             let coordinator = await MainActor.run { target.panel.coordinator }
             var payload: [String: Any] = [
                 "surface_id": target.surfaceID.uuidString,
@@ -66,14 +66,14 @@ extension TerminalController {
                 try await coordinator.tap(x: x, y: y)
             case "android.long_press":
                 let (x, y) = try androidPoint(params, "x", "y")
-                try await coordinator.longPress(x: x, y: y, milliseconds: v2Int(params, "duration_ms") ?? 800)
+                try await coordinator.longPress(x: x, y: y, milliseconds: try androidDuration(params, default: 800))
             case "android.swipe":
                 let (x1, y1) = try androidPoint(params, "x1", "y1")
                 let (x2, y2) = try androidPoint(params, "x2", "y2")
                 try await coordinator.swipe(
                     from: CGPoint(x: x1, y: y1),
                     to: CGPoint(x: x2, y: y2),
-                    milliseconds: v2Int(params, "duration_ms") ?? 300
+                    milliseconds: try androidDuration(params, default: 300)
                 )
             case "android.type":
                 guard let text = params["text"] as? String, !text.isEmpty else {
@@ -135,56 +135,79 @@ extension TerminalController {
         let message: String
     }
 
+    /// Device-pixel coordinates. Rejects non-finite and out-of-range values instead of
+    /// trapping on the Int/Int32 conversions downstream.
     private nonisolated func androidPoint(_ params: [String: Any], _ xKey: String, _ yKey: String) throws -> (Int, Int) {
-        guard let x = androidNumber(params[xKey]), let y = androidNumber(params[yKey]) else {
-            throw AndroidPointError(message: "\(xKey) and \(yKey) are required device-pixel coordinates")
+        guard let x = androidNumber(params[xKey]), let y = androidNumber(params[yKey]),
+              Self.androidCoordinateRange.contains(x), Self.androidCoordinateRange.contains(y) else {
+            throw AndroidPointError(message: "\(xKey) and \(yKey) are required device-pixel coordinates between 0 and 100000")
         }
         return (Int(x.rounded()), Int(y.rounded()))
     }
 
+    private nonisolated static let androidCoordinateRange: ClosedRange<Double> = 0...100_000
+
+    /// Optional gesture duration in milliseconds, bounded to 1 ms...60 s.
+    private nonisolated func androidDuration(_ params: [String: Any], default fallback: Int) throws -> Int {
+        guard params["duration_ms"] != nil, !(params["duration_ms"] is NSNull) else { return fallback }
+        guard let value = androidNumber(params["duration_ms"]), (1...60_000).contains(value) else {
+            throw AndroidPointError(message: "duration_ms must be between 1 and 60000")
+        }
+        return Int(value.rounded())
+    }
+
     private nonisolated func androidNumber(_ raw: Any?) -> Double? {
-        if let n = raw as? NSNumber { return n.doubleValue }
-        if let s = raw as? String { return Double(s) }
-        return nil
+        let value: Double?
+        if let n = raw as? NSNumber {
+            value = n.doubleValue
+        } else if let s = raw as? String {
+            value = Double(s.trimmingCharacters(in: .whitespaces))
+        } else {
+            value = nil
+        }
+        guard let value, value.isFinite else { return nil }
+        return value
     }
 
     // MARK: Targets
 
-    private nonisolated func resolveAndroidEmulatorTarget(params: [String: Any]) async throws -> AndroidEmulatorTarget {
-        let result: Result<AndroidEmulatorTarget, AndroidEmulatorTargetFailure> = await MainActor.run {
-            let panes = self.androidEmulatorPanes(params: params)
+    /// Picks the pane a command targets: an explicit `surface_id`; else, inside the caller's
+    /// routed workspace, its focused Android pane or its only one; else the only Android pane
+    /// anywhere. Focus in *other* workspaces never decides — several candidates is ambiguous.
+    private nonisolated func resolveAndroidEmulatorTarget(request: ControlRequest) async throws -> AndroidEmulatorTarget {
+        let result: Result<AndroidEmulatorTarget, AndroidEmulatorTargetFailure> = try await v2MainAsync {
+            let params = V2SocketRequest(bridging: request).params
             if let surfaceID = self.v2UUID(params, "surface_id") {
                 guard let workspace = self.androidWorkspace(containing: surfaceID) else { return .failure(.notFound) }
                 guard let panel = workspace.panels[surfaceID] as? AndroidEmulatorPanel else { return .failure(.notAndroid) }
                 return .success(AndroidEmulatorTarget(panel: panel, surfaceID: surfaceID))
             }
-            if let focused = panes.first(where: { $0.isFocused }) {
-                return .success(AndroidEmulatorTarget(panel: focused.panel, surfaceID: focused.panel.id))
+            if let tabManager = self.v2ResolveTabManager(params: params),
+               let workspace = self.v2ResolveWorkspace(params: params, tabManager: tabManager) {
+                let local = Self.androidPanels(in: workspace)
+                if let focused = local.first(where: { workspace.focusedPanelId == $0.id }) {
+                    return .success(AndroidEmulatorTarget(panel: focused, surfaceID: focused.id))
+                }
+                if local.count == 1 {
+                    return .success(AndroidEmulatorTarget(panel: local[0], surfaceID: local[0].id))
+                }
+                if local.count > 1 { return .failure(.ambiguous(local.count)) }
             }
-            switch panes.count {
+            let all = self.allAndroidWorkspaces().flatMap(Self.androidPanels(in:))
+            switch all.count {
             case 0: return .failure(.notFound)
-            case 1: return .success(AndroidEmulatorTarget(panel: panes[0].panel, surfaceID: panes[0].panel.id))
-            default: return .failure(.ambiguous(panes.count))
+            case 1: return .success(AndroidEmulatorTarget(panel: all[0], surfaceID: all[0].id))
+            default: return .failure(.ambiguous(all.count))
             }
         }
         return try result.get()
     }
 
-    /// Android panes in the routed workspace, falling back to every window.
     @MainActor
-    private func androidEmulatorPanes(params: [String: Any]) -> [(panel: AndroidEmulatorPanel, workspace: Workspace, isFocused: Bool)] {
-        func panes(in workspace: Workspace) -> [(panel: AndroidEmulatorPanel, workspace: Workspace, isFocused: Bool)] {
-            workspace.panels.values
-                .compactMap { $0 as? AndroidEmulatorPanel }
-                .sorted { $0.id.uuidString < $1.id.uuidString }
-                .map { ($0, workspace, workspace.focusedPanelId == $0.id) }
-        }
-        if let tabManager = v2ResolveTabManager(params: params),
-           let workspace = v2ResolveWorkspace(params: params, tabManager: tabManager) {
-            let local = panes(in: workspace)
-            if !local.isEmpty { return local }
-        }
-        return allAndroidWorkspaces().flatMap(panes(in:))
+    private static func androidPanels(in workspace: Workspace) -> [AndroidEmulatorPanel] {
+        workspace.panels.values
+            .compactMap { $0 as? AndroidEmulatorPanel }
+            .sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
     @MainActor
@@ -262,23 +285,28 @@ extension TerminalController {
         ]
     }
 
-    private nonisolated func androidEmulatorOpen(id: Any?, params: [String: Any]) async throws -> String {
+    private nonisolated func androidEmulatorOpen(id: Any?, params: [String: Any], request: ControlRequest) async throws -> String {
         let avd = v2String(params, "avd")
         if let avd, !AndroidVirtualDevice.list().contains(where: { $0.id == avd }),
            !RunningEmulator.discover().contains(where: { $0.avdID == avd }) {
             return v2Error(id: id, code: "not_found", message: String(localized: "socket.android.unknownAVD", defaultValue: "No Android Virtual Device named \(avd). Run `cmux android list`."))
         }
-        let opened: UUID? = await MainActor.run {
+        // v2MainAsync carries the socket focus policy onto main, so a pane opened by an agent
+        // does not take focus unless the caller passed --focus.
+        let opened: UUID? = try await v2MainAsync {
+            let params = V2SocketRequest(bridging: request).params
             guard let tabManager = self.v2ResolveTabManager(params: params),
                   let workspace = self.v2ResolveWorkspace(params: params, tabManager: tabManager) else { return nil }
-            let asTab = self.v2Bool(params, "tab") ?? false
+            let focus = self.v2Bool(params, "focus") ?? false
             let panel: AndroidEmulatorPanel?
-            if asTab, let paneId = workspace.bonsplitController.focusedPaneId {
-                panel = workspace.newAndroidEmulatorSurface(inPane: paneId, avdID: avd, focus: self.v2Bool(params, "focus") ?? false)
-            } else if let sourceID = self.v2UUID(params, "surface_id") ?? workspace.focusedPanelId {
-                panel = workspace.newAndroidEmulatorSplit(from: sourceID, orientation: .horizontal, avdID: avd, focus: self.v2Bool(params, "focus") ?? false)
+            if self.v2Bool(params, "tab") ?? false, let paneId = workspace.bonsplitController.focusedPaneId {
+                panel = workspace.newAndroidEmulatorSurface(inPane: paneId, avdID: avd, focus: focus)
             } else {
-                panel = workspace.openAndroidEmulatorBesideFocusedSurface(avdID: avd)
+                panel = workspace.openAndroidEmulatorBesideFocusedSurface(
+                    avdID: avd,
+                    besidePanelId: self.v2UUID(params, "surface_id"),
+                    focus: focus
+                )
             }
             return panel?.id
         }

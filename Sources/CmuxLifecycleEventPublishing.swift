@@ -221,7 +221,7 @@ extension Workspace {
         case .simulator:
             return "simulator"
         case .androidEmulator:
-            return "androidEmulator"
+            return "android_emulator"
         case .agentSession:
             return "agent_session"
         case .project:
