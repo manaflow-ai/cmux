@@ -66,7 +66,7 @@ PRESETS = {
     # The slope: 0.1x, 1x and 3x (3x writes about 7 GB of fixtures).
     "full": {"scales": [0.1, 1.0, 3.0], "loads": ["idle", "cpu", "mem"], "churn": 900, "tps": "50,500"},
     # A check that the harness runs, in minutes.
-    "smoke": {"scales": [0.02], "loads": ["idle"], "churn": 30, "tps": "50"},
+    "smoke": {"scales": [0.02], "loads": ["idle"], "churn": 30, "tps": "50", "one_job": True},
 }
 
 
@@ -543,6 +543,13 @@ def plan(preset: dict) -> list[dict]:
     """The matrix as separate CI jobs, one per part, scale and load (a loaded run's `recovered`
     phase stays in its job). Run serially it was about four hours, and every nightly's one job was
     shut down before it ended (the 2026-11-25 23:18Z run was cut at 83 min, still at 0.1x)."""
+    if preset.get("one_job"):
+        # One job runs every part (`lab.py matrix`): a PR's smoke run took four one-job perf VMs, and 20
+        # PRs' smoke runs at once (2026-12-01 08:4xZ) held 80 of them while cmux-gcp-perf-jit-x64 had 38
+        # jobs queued, oldest 126 min. Its parts are short at 0.02x, and a smoke run is a pass/fail check,
+        # not a bench.
+        return [{"part": "matrix", "scale": preset["scales"][0], "load": preset["loads"][0],
+                 "name": f"matrix-x{preset['scales'][0]:g}-{preset['loads'][0]}"}]
     jobs = [{"part": "fixtures", "scale": s, "load": "idle"} for s in preset["scales"]]
     for part in ("daemon", "chat", "webview"):
         for scale in (preset["scales"] if part != "webview" else preset["scales"][:1]):

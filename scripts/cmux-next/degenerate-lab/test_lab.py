@@ -211,7 +211,8 @@ class Jobs(unittest.TestCase):
         self.assertEqual(sum(j["part"] == "fixtures" for j in jobs), 2)
         self.assertEqual(len(jobs), 2 + 6 + 6 + 3)
         smoke = lab.plan(lab.PRESETS["smoke"])
-        self.assertEqual([j["name"] for j in smoke], ["fixtures-x0.02-idle", "daemon-x0.02-idle", "chat-x0.02-idle", "webview-x0.02-idle"])
+        # A PR's smoke run is one job (one perf VM) running every part; nightly keeps one job per cell.
+        self.assertEqual([(j["name"], j["part"]) for j in smoke], [("matrix-x0.02-idle", "matrix")])
 
     def test_merge_reads_every_jobs_results(self):
         small = {"firstListMs": 100, "peersMs": 200, "attachUs": {"p95": 900}, "sendFirstTokenUs": {"p95": 5000}, "rss": 10}
