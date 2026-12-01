@@ -357,3 +357,48 @@ async fn failing_sources_never_hold_a_worker_from_a_healthy_one() {
     *READ_HOOK.get_or_init(Mutex::default).lock().unwrap() = None;
     hub.shutdown_all().await;
 }
+
+/// A save holds no lock a reader waits on: under the duress bench's bigchat leg each watch
+/// change synced the whole watch file under `inner`, so every read of the watches (a list, the
+/// loop's snapshot, a drain) waited out its fsyncs on a core worker. A change still in its
+/// save leaves the last saved state readable, and installs its own only once it is saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_read_does_not_wait_on_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let watches = Arc::new(Watches::default());
+    watches.open(&dir.path().join("watches.json"));
+    let (entered, entered_rx) = std::sync::mpsc::channel();
+    let (release, release_rx) = std::sync::mpsc::channel::<()>();
+    let saver = {
+        let watches = watches.clone();
+        tokio::spawn(async move {
+            watches.change(|s| {
+                entered.send(()).unwrap();
+                release_rx.recv().unwrap();
+                s.watches.insert("w".into(), Watch { id: "w".into(), ..Default::default() });
+            })
+        })
+    };
+    entered_rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+    let read = {
+        let watches = watches.clone();
+        std::thread::spawn(move || watches.is_empty())
+    };
+    let start = std::time::Instant::now();
+    while !read.is_finished() {
+        assert!(start.elapsed().as_secs() < 10, "a read waited on a change in its save");
+        std::thread::yield_now();
+    }
+    assert!(read.join().unwrap(), "a change showed before it was saved");
+    // The runtime still runs other tasks while a worker waits in a save.
+    tokio::time::timeout(std::time::Duration::from_secs(10), tokio::spawn(async { 1 }))
+        .await
+        .expect("a task waited on the save")
+        .unwrap();
+    release.send(()).unwrap();
+    saver.await.unwrap().unwrap();
+    assert!(!watches.is_empty());
+    let on_disk: Saved =
+        serde_json::from_slice(&std::fs::read(dir.path().join("watches.json")).unwrap()).unwrap();
+    assert!(on_disk.watches.contains_key("w"));
+}

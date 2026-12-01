@@ -29,7 +29,11 @@ fn a_longest_match_across_two_stubbed_chunks_is_found() {
     assert!(c.matched, "the match across the two chunks was lost");
 }
 
-fn long_chat(id: &str, turns: usize, markers: bool) -> (Arc<Hub>, Arc<Session>) {
+fn long_chat(
+    id: &str,
+    turns: usize,
+    markers: bool,
+) -> (std::sync::Arc<Hub>, std::sync::Arc<crate::hub::Session>) {
     let meta: crate::store::SessionMeta = serde_json::from_value(json!({
         "schema": crate::store::META_SCHEMA, "id": id, "name": id,
         "harness": "fake", "cwd": "/tmp", "status": "running", "createdAt": 1, "updatedAt": 1,
