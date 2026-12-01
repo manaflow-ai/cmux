@@ -28,6 +28,8 @@ export type EnvVarsSectionProps = CloudOptionsSectionProps & {
   environments?: readonly CloudEnvironment[];
   /// The host call, for tests; the app's by default.
   post?: Post;
+  /// Omit the redundant section heading when rendered inside the Environment variables submenu.
+  bare?: boolean;
 };
 
 type FolderState =
@@ -45,6 +47,7 @@ export function EnvVarsSection({
   cwd,
   environments,
   post = postNative,
+  bare = false,
 }: EnvVarsSectionProps) {
   const t = useT();
   const id = useId();
@@ -87,10 +90,16 @@ export function EnvVarsSection({
   const allFolder = variables.length > 0 && variables.every((v) => folderPicked(value.envVars, v.name));
 
   return (
-    <section className="acpmux-cloud-env" aria-labelledby={`${id}-title`}>
-      <h3 id={`${id}-title`} className="acpmux-cloud-env-title">
-        {t("cloudOptions.env.title")}
-      </h3>
+    <section
+      className="acpmux-cloud-env"
+      aria-labelledby={bare ? undefined : `${id}-title`}
+      aria-label={bare ? t("cloudOptions.env.title") : undefined}
+    >
+      {!bare && (
+        <h3 id={`${id}-title`} className="acpmux-cloud-env-title">
+          {t("cloudOptions.env.title")}
+        </h3>
+      )}
 
       <div className="acpmux-cloud-env-row">
         <label htmlFor={`${id}-environment`}>{t("composer.environment")}</label>
