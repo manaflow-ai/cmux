@@ -341,6 +341,12 @@
   background: transparent;
   color: var(--agent-muted);
 }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): Skip read 2.5:1, #aaaaaa on the busy picture's green. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-ask .acpmux-question-skip {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
 .acpmux-question-ask .acpmux-question-skip:hover:not(:disabled) {
   background: var(--acpmux-question-hover);
   color: var(--agent-text);
@@ -374,6 +380,15 @@
   color: var(--agent-muted);
 }
 .acpmux-question-nav-button:disabled { color: var(--agent-soft); }
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS
+   OVER A PICTURE): a disabled arrow read 1.56:1. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-nav-button {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .acpmux-question-nav-button:disabled {
+  color: var(--ui-picture-ink-disabled);
+}
 .acpmux-question-nav-button:hover:not(:disabled) { background: var(--acpmux-question-hover); color: var(--agent-text); }
 .acpmux-question-nav-button:active:not(:disabled) { background: var(--acpmux-question-highlight); }
 .acpmux-question-nav-button:focus-visible { outline: 1.5px solid var(--agent-text); outline-offset: 2px; }

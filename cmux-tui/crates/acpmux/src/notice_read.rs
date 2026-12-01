@@ -130,6 +130,6 @@ fn links_of(line: &str) -> Vec<Value> {
         .collect()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "notice_read_tests.rs"]
 mod tests;

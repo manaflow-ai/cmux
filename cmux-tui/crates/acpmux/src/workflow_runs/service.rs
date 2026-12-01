@@ -186,6 +186,6 @@ impl Service {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "service_tests.rs"]
 mod tests;

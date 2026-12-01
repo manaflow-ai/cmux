@@ -135,11 +135,7 @@ if [[ "$mode" == encode-ab ]]; then
   tar -czf "$out/report.tgz" -C "$work" $(cd "$work" && ls encode-gap-ab.jsonl encode-gap-ab.log 2>/dev/null)
   exit "$ab"
 fi
-# A fleet worker name as cmux-ci lists it: some carry a .local suffix and capitals (2026-11-30: a clip half waited
-# 90 min in the queue, then exited 2 here on one). The Mac answers `hostname -s` without the suffix, so matches use
-# partner_short, and the ssh tries add .local only to a name without it.
-[[ "$partner" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
-partner_short=${partner%.local}
+[[ "$partner" =~ ^[a-z0-9-]+$ ]] || { echo "screen-share-vs-pair.sh: partner= is a fleet Mac name" >&2; exit 2; }
 [[ -z "$partner_ip" || "$partner_ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "partner-ip= is an IPv4 address" >&2; exit 2; }
 [[ "$loss" =~ ^[0-9]{1,2}([.][0-9]{1,3})?$ ]] || { echo "loss= is a percentage below 100" >&2; exit 2; }
 [[ "$fps_trials" =~ ^[0-9]{1,2}$ && "$trials" =~ ^[0-9]{1,3}$ && "$samples" =~ ^[0-9]{1,3}$ ]] \
@@ -333,21 +329,21 @@ except urllib.error.HTTPError as e:  # the relay's 502 carries the dial's own er
 print(res["out"].strip() if res.get("rc") == 0 else "rc=%s" % res.get("rc"))
 PY
     )
-    [[ "$got" == "$partner_short"* ]] && break
+    [[ "$got" == "$partner"* ]] && break
     # EHOSTUNREACH a minute running is not a viewer still queued: the dial itself is refused, every try alike.
     if [[ "$got" == *"Errno 65"* ]]; then unreach=$((unreach + 1)); else unreach=0; fi
     [[ "$unreach" -ge 12 ]] && break
     sleep 5
   done
   echo "SSVP peer $url out=${got:0:300}" | tee -a "$work/probe.txt"
-  [[ "$got" == "$partner_short"* ]] && target="$partner" viewer_url="$url" \
+  [[ "$got" == "$partner"* ]] && target="$partner" viewer_url="$url" \
     via_args=(--via peer --peer-url "$url" --peer-token-file "$work/peer-token" --peer-lan-ip "$partner_ip")
 fi
-[[ -n "$peer_token" ]] || for t in "$partner_short" "$partner_short.local" ${partner_ip:+"$partner_ip"}; do
+[[ -n "$peer_token" ]] || for t in "$partner" "$partner.local" ${partner_ip:+"$partner_ip"}; do
   got=$(ssh -o BatchMode=yes -o ConnectTimeout=6 -o StrictHostKeyChecking=accept-new "$t" 'hostname -s' 2>&1 | tail -1)
   rc=$?
   echo "SSVP ssh $t rc=$rc out=${got:0:160}" | tee -a "$work/probe.txt"
-  [[ -z "$target" && "$got" == "$partner_short"* ]] && target="$t"
+  [[ -z "$target" && "$got" == "$partner"* ]] && target="$t"
 done
 if [[ -z "$target" ]]; then
   echo "SSVP unreachable: no ssh route from $self to $partner" | tee -a "$work/probe.txt"

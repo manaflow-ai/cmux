@@ -6,9 +6,8 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { importWithDom } from "../../test/support/importWithDom";
-const { Combobox } = await importWithDom(() => import("./Combobox"));
-const { UiProvider } = await importWithDom(() => import("./UiProvider"));
+import { Combobox } from "./Combobox";
+import { UiProvider } from "./UiProvider";
 import { settleReact } from "../../test/support/domTeardown";
 
 let dom: JSDOM | undefined;

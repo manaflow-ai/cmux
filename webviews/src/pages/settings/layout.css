@@ -125,6 +125,12 @@
     background-color var(--motion-hover);
 }
 
+/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): More read its muted ink on the busy picture. */
+:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .sidebar-more {
+  color: var(--ui-picture-ink);
+  background-image: var(--ui-picture-backing);
+}
+
 .sidebar-more:hover,
 .sidebar-more[aria-expanded="true"] {
   color: var(--text);
@@ -1171,7 +1177,7 @@
   height: var(--ds-space-6);
   padding: 0 var(--page-size-14);
   border: 1px solid var(--border-strong);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   color: var(--text);
 }
 
@@ -1292,7 +1298,7 @@
   align-items: center;
   margin-inline-start: var(--page-size-6);
   padding: 0 var(--page-size-6);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--accent-soft);
   color: var(--ds-color-accent-text);
   font-size: var(--text-caption);
@@ -1497,7 +1503,7 @@
 
 .checklist-chip {
   padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) var(--ds-space-fixed-1) var(--ds-space-fixed-1);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
 }
 
 .checklist-chip[aria-pressed="true"] {

@@ -368,6 +368,6 @@ fn whoami() -> String {
     std::env::var("USER").unwrap_or_default()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "care_machine_tests.rs"]
 mod tests;

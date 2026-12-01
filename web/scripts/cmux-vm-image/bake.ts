@@ -158,7 +158,6 @@ import {
   type LayerName,
   type ListedSnapshot,
 } from "./layers";
-import { PAGE_IN_SCRIPT, PAGE_IN_UNIT, pageInEnableCommand, pageInScript, pageInUnit } from "./page-in";
 import { HOST_CLI, HOST_CONFIG_PATH, HOST_UNIT, SELF_UPDATE_OFF, hostConfig, hostUnit } from "./host-agent";
 import {
   METADATA_GUARD_FILE,
@@ -984,15 +983,6 @@ async function installMetadataGuard(ctx: Ctx): Promise<void> {
 }
 
 /** Loopback sshd that trusts only the CA bind writes (cloud-automation.md 5, D-A4). No key material is baked. */
-/** Agent CLIs read back in after each clone or resume (page-in.ts), started now so the parked snapshot carries it. */
-async function installPageIn(ctx: Ctx): Promise<void> {
-  const { vm, L } = ctx;
-  await writeGuestFile(vm, PAGE_IN_SCRIPT, pageInScript(), 0o755);
-  await L.step(vm, "page-in-script", `bash -n ${PAGE_IN_SCRIPT}`);
-  await writeGuestFile(vm, `/etc/systemd/system/${PAGE_IN_UNIT}`, pageInUnit(), 0o644);
-  ctx.result.pageIn = (await L.step(vm, "page-in", pageInEnableCommand(), 180_000)).trim().split("\n").at(-1);
-}
-
 async function configureSshd(ctx: Ctx): Promise<void> {
   const { vm, L } = ctx;
   await writeGuestFile(vm, SSHD_DROP_IN, sshdDropIn(DEVBOX_WORK_USER), 0o644);
@@ -1529,7 +1519,7 @@ export async function collectInventory(vm: Vm, L: StepLog, options: Pick<BakeOpt
  * and daemon units were already running (rolls 46226656246, 46237335587, 46239711674, 46244589136).
  */
 export function baseStepPlan(options: Pick<BakeOptions, "agentTools" | "teamVm" | "devTree" | "layered">): string[] {
-  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", "installPageIn", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
+  const head = ["checkBase", "installApt", "installStore", "wireCmuxTui", "configureSystem", "installMetadataGuard", "configureSshd", ...(options.teamVm ? ["teamVmDirs"] : []), "configureRoles"];
   if (options.layered) return head;
   return [...head, ...(options.agentTools ? ["installAgentTools", "checkAgentToolsCmux"] : []), "installGraduated", "prefillDepCaches", ...(options.devTree ? ["installDevTree"] : []), "installMachineHealth", "installChiefHost", "installHostConfig", "startDaemon", "writeModelPlane", "finalizeAndCollect"];
 }
@@ -1552,7 +1542,6 @@ async function baseSteps(ctx: Ctx): Promise<void> {
     configureSystem: () => configureSystem(ctx),
     installMetadataGuard: () => installMetadataGuard(ctx),
     configureSshd: () => configureSshd(ctx),
-    installPageIn: () => installPageIn(ctx),
     teamVmDirs: async () => { ctx.result.teamFilesRoot = (await L.step(ctx.vm, "team-files-root", teamVmDirsCommand())).trim(); },
     configureRoles: () => configureRoles(ctx),
     installAgentTools: () => installAgentTools(ctx),

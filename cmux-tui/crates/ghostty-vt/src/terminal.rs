@@ -69,10 +69,6 @@ mod logical_text;
 
 mod clear_history;
 
-mod history_runs;
-#[cfg(test)]
-use history_runs::*;
-
 mod command_output;
 pub use command_output::CommandOutput;
 
@@ -1656,20 +1652,18 @@ impl Terminal {
             return Ok(rows);
         }
 
-        #[cfg(test)]
-        let runs = if FORCE_BISECT_RUNS.with(std::cell::Cell::get) {
-            self.history_row_runs_bisect(start, end)?
-        } else {
-            self.history_row_runs(start, end)?
-        };
-        #[cfg(not(test))]
-        let runs = self.history_row_runs(start, end)?;
-        for run in runs {
+        for run in self.history_row_runs(start, end)? {
             // Every row of a run is on one page, and a page's rows are all
-            // as wide as the page, so the run tells whether each column is
-            // on its row. A page narrower than the terminal (a reflow not
-            // done yet) takes the checked lookup for each cell, as before.
-            let whole_rows = run.wide;
+            // as wide as the page, so the run's first row tells whether each
+            // column is on its row. A page narrower than the terminal (a
+            // reflow not done yet) takes the checked lookup for each cell, as
+            // before.
+            let whole_rows = cols == 1
+                || self.history_grid_ref(cols.saturating_sub(1), run.start).is_ok_and(|last| {
+                    last.node == run.first.node
+                        && last.y == run.first.y
+                        && last.x == cols.saturating_sub(1)
+                });
             for offset in 0..run.len {
                 let y = run.start.saturating_add(u32::from(offset));
                 let first =
@@ -1689,6 +1683,47 @@ impl Terminal {
         Ok(rows)
     }
 
+    /// History rows `start..end` as runs of consecutive rows on one page.
+    ///
+    /// A history lookup walks the page list from the top of the history, so
+    /// a lookup per row made a page of a long history cost a walk per row.
+    /// The rows of one page node are consecutive, in order, so when rows
+    /// `lo` and `hi` resolve to the same node `hi - lo` rows apart, every
+    /// row between them is on that node too, at its offset. The range is
+    /// bisected until each piece passes that check: a page of rows costs
+    /// O(pages x log rows) lookups, not one per row.
+    fn history_row_runs(&self, start: u32, end: u32) -> Result<Vec<HistoryRowRun>> {
+        let mut runs = Vec::new();
+        let Some(last) = end.checked_sub(1).filter(|last| *last >= start) else {
+            return Ok(runs);
+        };
+        // Pieces still to place, newest first so `pop` takes the oldest:
+        // (lo, hi, ref of lo, ref of hi). A piece places rows lo..hi (hi
+        // excluded: it is the next piece's lo); the last row goes on after.
+        let last_ref = self.history_grid_ref(0, last)?;
+        let mut pending = Vec::new();
+        if last > start {
+            pending.push((start, last, self.history_grid_ref(0, start)?, last_ref));
+        }
+        while let Some((lo, hi, lo_ref, hi_ref)) = pending.pop() {
+            let span = hi.saturating_sub(lo);
+            let one_page = lo_ref.node == hi_ref.node
+                && hi_ref.y >= lo_ref.y
+                && u32::from(hi_ref.y.saturating_sub(lo_ref.y)) == span;
+            if one_page || span <= 1 {
+                // A one-page span is a difference of two u16 page rows.
+                push_history_run(&mut runs, lo, lo_ref, u16::try_from(span).unwrap_or(u16::MAX));
+            } else {
+                let mid = lo.saturating_add(span / 2);
+                let mid_ref = self.history_grid_ref(0, mid)?;
+                pending.push((mid, hi, mid_ref, hi_ref));
+                pending.push((lo, mid, lo_ref, mid_ref));
+            }
+        }
+        push_history_run(&mut runs, last, last_ref, 1);
+        Ok(runs)
+    }
+
     /// The grid ref of history cell (`x`, `y`), `y` from the oldest
     /// retained row.
     fn history_grid_ref(&self, x: u16, y: u32) -> Result<sys::GhosttyGridRef> {
@@ -1700,8 +1735,6 @@ impl Terminal {
         #[cfg(test)]
         HISTORY_GRID_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         check(unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut grid_ref) })?;
-        #[cfg(test)]
-        record_lookup_node(&grid_ref);
         Ok(grid_ref)
     }
 
@@ -2693,10 +2726,6 @@ impl Terminal {
         #[cfg(test)]
         GRID_LOOKUPS.with(|lookups| lookups.set(lookups.get() + 1));
         let result = unsafe { sys::ghostty_terminal_grid_ref(self.raw, point, &mut out) };
-        #[cfg(test)]
-        if result == sys::GHOSTTY_SUCCESS {
-            record_lookup_node(&out);
-        }
         (result == sys::GHOSTTY_SUCCESS).then_some(out)
     }
 
@@ -3368,14 +3397,42 @@ impl Drop for Terminal {
     }
 }
 
+/// Appends `len` rows from history row `start` (page ref `first`) to
+/// `runs`, extending the last run when they continue it on the same page.
+fn push_history_run(
+    runs: &mut Vec<HistoryRowRun>,
+    start: u32,
+    first: sys::GhosttyGridRef,
+    len: u16,
+) {
+    if len == 0 {
+        return;
+    }
+    if let Some(run) = runs.last_mut()
+        && run.first.node == first.node
+        && run.start.saturating_add(u32::from(run.len)) == start
+        && run.first.y.checked_add(run.len) == Some(first.y)
+    {
+        run.len = run.len.saturating_add(len);
+        return;
+    }
+    runs.push(HistoryRowRun { start, first, len });
+}
+
+/// Consecutive history rows on one page: row `start` is `first` (column
+/// 0), and row `start + i` is the same page's row `first.y + i`.
+struct HistoryRowRun {
+    start: u32,
+    first: sys::GhosttyGridRef,
+    len: u16,
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests: text layouts (formatter passes) since the thread started.
     static REPLAY_TEXT_LAYOUTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Tests: lay the text out twice, as before the reuse.
     static FORCE_TWO_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Tests: read history by the old bisection, the bench's "before".
-    static FORCE_BISECT_RUNS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Tests: history grid lookups `styled_history_rows` made.
     static HISTORY_GRID_LOOKUPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Tests: grid lookups (`grid_ref`, each a page-list walk) since the thread started.

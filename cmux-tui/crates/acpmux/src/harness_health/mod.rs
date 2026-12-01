@@ -919,6 +919,6 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

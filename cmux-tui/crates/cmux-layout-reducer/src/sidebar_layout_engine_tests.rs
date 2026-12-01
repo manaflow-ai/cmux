@@ -41,7 +41,6 @@ fn layout(sections: Vec<Value>, options: Value) -> Layout {
     .expect("request");
     match respond(&request) {
         Reply::Make(layout) => *layout,
-        other => panic!("not a layout: {other:?}"),
     }
 }
 
@@ -531,41 +530,4 @@ fn same(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
-}
-
-// MARK: - Group by Folder
-
-fn in_folder(id: &str, folder: Option<&str>) -> Value {
-    let mut w = ws(id);
-    if let Some(folder) = folder {
-        w["folder"] = json!(folder);
-    }
-    json!({"workspace": w})
-}
-
-#[test]
-fn folder_headers_then_no_folder_last() {
-    let sections =
-        vec![machine("local", "local", vec![in_folder("a", None), in_folder("b", Some("/src"))])];
-    let l = layout(sections, json!({"grouping": {"by": "folder"}}));
-    assert_eq!(
-        keys(&l),
-        [
-            json!({"folder": [{"machine": "local"}, "/src"]}),
-            w("b"),
-            json!({"folder": [{"machine": "local"}, ""]}),
-            w("a"),
-        ]
-    );
-}
-
-#[test]
-fn folderless_ungrouped_draws_the_no_folder_rows_with_no_header() {
-    let sections =
-        vec![machine("local", "local", vec![in_folder("a", None), in_folder("b", Some("/src"))])];
-    let l = layout(sections, json!({"grouping": {"by": "folder", "folderlessUngrouped": true}}));
-    assert_eq!(keys(&l), [json!({"folder": [{"machine": "local"}, "/src"]}), w("b"), w("a")]);
-    let a = row(&l, &w("a")).expect("a");
-    let b = row(&l, &w("b")).expect("b");
-    assert_eq!(a.y, b.y + b.height + 2.0, "no slot where the header was");
 }

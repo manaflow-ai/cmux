@@ -1161,6 +1161,6 @@ pub async fn join_as(
 #[path = "ssh_join_ledger.rs"]
 pub mod ledger;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ssh_join_tests.rs"]
 mod tests;

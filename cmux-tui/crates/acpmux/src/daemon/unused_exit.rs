@@ -391,6 +391,6 @@ where
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "unused_exit_tests.rs"]
 mod tests;

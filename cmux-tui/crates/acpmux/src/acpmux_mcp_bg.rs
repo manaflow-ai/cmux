@@ -592,7 +592,7 @@ fn truncating_stage(stage: &str) -> Option<String> {
     Some(stage.to_owned())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

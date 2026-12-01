@@ -1662,6 +1662,6 @@ async fn canonical_dir(path: &str) -> Option<String> {
         .then(|| canonical.to_string_lossy().into_owned())
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "remote_guard_cloud_chat_tests.rs"]
 mod cloud_chat_tests;

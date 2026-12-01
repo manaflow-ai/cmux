@@ -53,12 +53,6 @@ struct AgentPaneCloudPlanTests {
         #expect(await racing.read(account: them, now: start) { racing.forget(); return try await get() } == pro && reads == 5)
         #expect(await racing.read(account: them, now: start + .seconds(1), get) == pro && reads == 6)
 
-        // A cold start's kept list carries the kept active plan (no read), so Runs On shows; none kept: still unknown.
-        let shown = AgentPaneCloudMachines.Inventory(signedIn: true, loaded: true, machines: [])
-        #expect(racing.carrying(shown, account: them).plan == pro && reads == 6)
-        #expect(racing.carrying(shown, account: ["nobody", nil]).plan == .unknown)
-        #expect(AgentPaneCloudPlanReads().carrying(shown, account: them).plan == .unknown)
-
         let machines = AgentPaneCloudMachines()
         machines.list = { .init(signedIn: true, loaded: true, machines: [], plan: pro) }
         let value = try #require(await AgentPaneCloudMachineRequest.list.reply(machines, gestures: AgentPaneUserGestures())["value"] as? [String: Any])

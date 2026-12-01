@@ -756,6 +756,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "restart_resume_tests.rs"]
 mod tests;

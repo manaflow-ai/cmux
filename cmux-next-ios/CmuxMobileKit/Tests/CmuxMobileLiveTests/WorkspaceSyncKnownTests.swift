@@ -9,32 +9,18 @@ import Testing
 /// older daemon (whose Mac lane refuses a field it does not know) never gets it.
 @MainActor
 @Suite struct WorkspaceSyncKnownTests {
-    /// test: `bind`/`prepare` read two process-wide words, `WorkspaceSync.heldKnown[macID]` and
-    /// `setupSendsKnown`, that every test bound to a Mac in this process writes, and Swift Testing
-    /// runs suites at once: with one shared "mac" the first `known` sent was whichever test held
-    /// that Mac last (cmux#68439's ios fast verdict, run 46319844443: `knownSent.first` not `{}`,
-    /// `unchangedReplies` off). A Mac of this test's own holds nothing until this test lists it.
-    let macID = "mac-known-\(UUID().uuidString)"
-
     /// The phone's lists at 1,000 workspaces: after the first whole tree with a
     /// revision, each list of the same tree is answered `unchanged` and keeps it.
     @Test func aListOfTheHeldTreeIsAnsweredUnchanged() async throws {
-        // Its own Mac: `WorkspaceSync.heldKnown` is per process and keyed by Mac, so a test that
-        // listed "mac" in parallel made this setup list send that tree's revision, not `{}`
-        // (run 46265531351: `knownSent.first` held a revision).
-        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         var published = 0
         sync.onTree = { _ in published += 1 }
-        await sync.bind(channel, macID: macID)
+        await sync.bind(channel, macID: "mac")
         let first = try await sync.listNow()
         #expect(first.workspaces.count == 1_000)
         let wholeLists = channel.wholeReplies
-        // The bind's own check after its setup joined the first list (it may have listed twice,
-        // by scheduling); counted from here, each list below is exactly one answer.
-        let unchangedBefore = channel.unchangedReplies
         let publishedBefore = published
         // The phone asked with `{}` before it held a revision, then with the revision it got.
         #expect(channel.knownSent.first?.isEmpty == true)
@@ -46,7 +32,7 @@ import Testing
         let elapsed = clock.now - started
         let bytes = channel.listBytes - before
         #expect(channel.wholeReplies == wholeLists, "a list of the held tree read the whole tree again")
-        #expect(channel.unchangedReplies - unchangedBefore == 5)
+        #expect(channel.unchangedReplies == 5)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
         #expect(bytes < 5 * 400, "unchanged answers took \(bytes) bytes")
         #expect(published == publishedBefore, "an unchanged answer republished the tree")
@@ -58,42 +44,40 @@ import Testing
         channel.bumpRevision()
         _ = try await sync.listNow()
         #expect(channel.wholeReplies == wholeLists + 1)
-        await sync.bind(nil, macID: macID)
+        await sync.bind(nil, macID: "mac")
     }
 
     /// The setup list carries `known` on the last daemon's word: its reply holds the tree's
     /// revision, so the check after the list is drawn is answered `unchanged` (one whole tree
     /// per connection, not two).
     @Test func theSetupListHoldsTheRevision() async throws {
-        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: true)
-        await sync.bind(prepared, macID: macID)
+        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: true)
+        await sync.bind(prepared, macID: "mac")
         _ = try await sync.listNow()
         #expect(sync.tree?.workspaces.count == 1_000)
         #expect(channel.wholeReplies == 1, "the check after setup read the whole tree again")
         #expect(channel.unchangedReplies >= 1)
         #expect(channel.knownSent.first?.isEmpty == true)
         #expect(channel.knownSent.last?["tree_revision"] as? String == channel.treeRevision)
-        await sync.bind(nil, macID: macID)
+        await sync.bind(nil, macID: "mac")
     }
 
     /// A Mac that refuses the setup list's `known` (the last Mac took it, this older one does
     /// not) still shows its list: listed again without it, and never sent it after.
     @Test func aRefusedSetupKnownListsAgainWithout() async throws {
-        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: true)
-        await sync.bind(prepared, macID: macID)
+        let prepared = await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: true)
+        await sync.bind(prepared, macID: "mac")
         #expect(sync.tree?.workspaces.count == 3)
         #expect(sync.lastError == nil)
         _ = try await sync.listNow()
         #expect(channel.refusedKnown == 1)
-        await sync.bind(nil, macID: macID)
+        await sync.bind(nil, macID: "mac")
     }
 
     /// A redial to the same Mac (a foreground return, a network change) sends the revision of
@@ -101,7 +85,7 @@ import Testing
     /// phone keeps its 1,000 rows without reading the whole tree again. A Mac whose tree moved
     /// meanwhile still sends it whole.
     @Test func aRedialToTheSameMacKeepsTheHeldTree() async throws {
-        let macID = "mac-\(UUID().uuidString)"
+        let macID = "mac-redial-\(UUID().uuidString)"
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let first = KnownDaemonChannel(workspaces: 1_000, advertisesKnown: true)
         await sync.bind(await WorkspaceSync.prepare(first, deviceID: "test", deviceName: "iPhone",
@@ -143,11 +127,10 @@ import Testing
     /// A daemon that does not advertise the capability gets no `known` (its Mac
     /// lane refuses a field it does not know), and every list is the whole tree.
     @Test func anOlderDaemonNeverGetsKnown() async throws {
-        let macID = "mac-\(UUID().uuidString)"
         let channel = KnownDaemonChannel(workspaces: 3, advertisesKnown: false)
         defer { channel.finish() }
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
-        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", macID: macID, sendsKnown: false), macID: macID)
+        await sync.bind(await WorkspaceSync.prepare(channel, deviceID: "test", deviceName: "iPhone", sendsKnown: false), macID: "mac")
         let lists = channel.wholeReplies
         _ = try await sync.listNow()
         _ = try await sync.listNow()
@@ -155,7 +138,7 @@ import Testing
         #expect(channel.refusedKnown == 0)
         #expect(channel.wholeReplies >= lists + 2)
         #expect(sync.tree?.workspaces.count == 3)
-        await sync.bind(nil, macID: macID)
+        await sync.bind(nil, macID: "mac")
     }
 }
 
@@ -177,9 +160,6 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     private var bytes = 0
     private var lastWholeBytes = 0
     private var sentKnown: [[String: Any]] = []
-    private var holdsList = false
-    private var heldList: Data?
-    private var onListHeld: (@Sendable () -> Void)?
 
     var treeRevision: String { lock.withLock { "boot.\(revision)" } }
     var wholeReplies: Int { lock.withLock { whole } }
@@ -189,45 +169,14 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
     var wholeReplyBytes: Int { lock.withLock { lastWholeBytes } }
     var knownSent: [[String: Any]] { lock.withLock { sentKnown } }
 
-    /// With `chat`, the first workspace also has a chat (surface 100, agent session `sess-1`).
-    init(workspaces: Int, advertisesKnown: Bool, chat: Bool = false) {
+    init(workspaces: Int, advertisesKnown: Bool) {
         self.advertisesKnown = advertisesKnown
         rows = (0..<workspaces).map { index in
-            let chatTab = chat && index == 0 ? "," + Self.chatTab : ""
-            return #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}\#(chatTab)]}]}]}"#
+            #"{"id":\#(index + 1),"key":"ws\#(index)","name":"Workspace \#(index)","screens":[{"id":\#(index + 1),"active":true,"panes":[{"id":\#(index + 1),"tabs":[{"surface":\#(index + 1),"kind":"pty","title":"zsh \#(index)","cwd":"/Users/leo/projects/repo-\#(index)","git_branch":"feature/branch-\#(index)"}]}]}]}"#
         }.joined(separator: ",")
     }
 
-    /// A chat tab (surface 100) bound to the agent session `sess-1`.
-    static let chatTab = #"{"surface":100,"kind":"conversation","title":"","conversation":{"agent_session":{"host":"install:x","session":"sess-1","harness":"claude"}}}"#
-
     func bumpRevision() { lock.withLock { revision += 1 } }
-
-    /// Holds the next `list-workspaces` reply until `releaseList()`: a list in flight. `held` runs
-    /// once the request is in and its reply held.
-    func holdNextList(held: @escaping @Sendable () -> Void) {
-        lock.withLock {
-            holdsList = true
-            onListHeld = held
-        }
-    }
-
-    /// Sends the held list reply, in order after what was sent before it.
-    func releaseList() {
-        lock.withLock {
-            guard !closed, let reply = heldList else { return }
-            heldList = nil
-            deliver(reply)
-        }
-    }
-
-    /// An event line (a title, a tree delta), in order with the replies.
-    func emit(_ line: String) {
-        lock.withLock {
-            guard !closed else { return }
-            deliver(Data((line + "\n").utf8))
-        }
-    }
 
     func send(_ data: Data) async throws {
         for line in data.split(separator: 0x0A) {
@@ -298,31 +247,18 @@ final class KnownDaemonChannel: LinkChannel, @unchecked Sendable {
 
     private func push(id: String, body: String, counted: Bool = false) {
         let data = Data(("{\"id\":\"\(id)\"," + String(body.dropFirst()) + "\n").utf8)
-        let held: (@Sendable () -> Void)? = lock.withLock {
-            guard !closed else { return nil }
+        lock.withLock {
+            guard !closed else { return }
             if counted {
                 bytes += data.count
                 if !body.contains(#""unchanged":true"#) { lastWholeBytes = data.count }
-                if holdsList {
-                    holdsList = false
-                    heldList = data
-                    defer { onListHeld = nil }
-                    return onListHeld
-                }
             }
-            deliver(data)
-            return nil
-        }
-        held?()
-    }
-
-    /// Hands `data` to the waiting read, else queues it. The lock is held.
-    private func deliver(_ data: Data) {
-        if let waiter {
-            self.waiter = nil
-            waiter.resume(returning: data)
-        } else {
-            inbox.append(data)
+            if let waiter {
+                self.waiter = nil
+                waiter.resume(returning: data)
+            } else {
+                inbox.append(data)
+            }
         }
     }
 }

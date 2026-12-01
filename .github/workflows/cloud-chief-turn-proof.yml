@@ -66,7 +66,6 @@ jobs:
       - name: Build optchat-chief and pack it with its driver
         working-directory: Native/OptChat/optchat-chief
         run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --release --locked --bin optchat-chief
           mkdir -p "$RUNNER_TEMP/bundle/bin"
           cp target/release/optchat-chief "$RUNNER_TEMP/bundle/bin/"

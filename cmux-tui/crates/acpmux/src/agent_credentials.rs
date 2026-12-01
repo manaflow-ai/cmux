@@ -198,10 +198,6 @@ impl LaunchEndpoint {
         }
         Some(Self { kind, base_url: byo_endpoint::check_cloud_base_url(base_url).ok()?, models })
     }
-
-    pub(crate) fn harness(&self) -> &'static str {
-        self.kind.harness()
-    }
 }
 
 // Older daemons deny unknown route and profile keys. A reserved first-line comment keeps
@@ -759,6 +755,6 @@ pub fn codex_config_index(argv: &[String]) -> usize {
     argv.iter().skip(1).position(|a| a == "app-server").map_or(1, |i| i + 2).min(argv.len())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "agent_credentials_tests.rs"]
 mod tests;

@@ -682,6 +682,6 @@ pub async fn refresh(home: &Path) -> Result<bool, String> {
     save(home, &body)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "registry_tests.rs"]
 mod tests;

@@ -592,6 +592,6 @@ fn started(
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mesh_control_send_tests.rs"]
 mod tests;

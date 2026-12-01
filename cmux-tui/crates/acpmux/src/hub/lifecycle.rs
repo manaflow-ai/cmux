@@ -520,11 +520,6 @@ impl Hub {
                 meta.tags.insert(crate::subrouter_priority::TAG.to_owned(), tag);
             }
             let session = self.make_session(meta);
-            if adopt.is_none()
-                && let Some(effort) = effort.as_ref()
-            {
-                let _ = session.pending_start_effort.set(effort.clone());
-            }
             *session.codex_answer_asked.lock().unwrap_or_else(|e| e.into_inner()) = asked;
             session.person.store(person, Ordering::SeqCst);
             // A chat that records no creator (an adopt, a move's target) is the person's only
@@ -1482,19 +1477,19 @@ fn refuse_stored_fixed_id(store: &dyn crate::store::Store, id: &str) -> Result<(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fixed_id_tests.rs"]
 mod fixed_id_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stop_fence_tests.rs"]
 mod stop_fence_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "probe_off_tests.rs"]
 mod probe_off_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "taken_name_tests.rs"]
 mod taken_name_tests;
 

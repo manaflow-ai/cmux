@@ -430,9 +430,10 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user or root
-/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe: another account cannot rename this user's entry.
+/// Every namespace owner above an acpmux state directory must be this user
+/// or root, and no other account may replace a child. A root/current-user
+/// sticky temporary directory is safe because another account cannot rename
+/// this user's entry there.
 #[cfg(unix)]
 pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -442,7 +443,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     let check = |path: &Path, metadata: &std::fs::Metadata| -> Result<()> {
         anyhow::ensure!(
-            state_ancestor::owner_trusted(uid, metadata.uid(), metadata.mode()),
+            metadata.uid() == uid || metadata.uid() == 0,
             "{} is a state path ancestor owned by another user",
             path.display()
         );
@@ -782,7 +783,7 @@ fn socket_inputs(
     (configured, absolute(home))
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod autostart_pair_tests {
     use super::*;
 
@@ -821,7 +822,7 @@ mod autostart_pair_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod socket_input_tests {
     use super::*;
 
@@ -2133,7 +2134,6 @@ mod peer;
 pub use peer::PeerConfig;
 mod save_merge;
 mod start_check;
-mod state_ancestor;
 mod store_config;
 pub use store_config::{StoreConfig, StoreMode};
 mod pool;

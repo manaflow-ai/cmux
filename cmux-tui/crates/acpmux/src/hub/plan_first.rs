@@ -185,6 +185,6 @@ impl super::Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "plan_first_tests.rs"]
 mod tests;

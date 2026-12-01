@@ -624,15 +624,7 @@ export function ComposerContext({
     [cloudListsThisMac, selectedComputer, summaryPlace, sessions, savedFolders, projectChoices],
   );
   const thisMacFolders = useSameValue(madeThisMacFolders);
-  // Cloud picked on a page routed to another machine that is not the person's own Cloud machine: its folders are
-  // the route's machine's (`machineFolders`), which no Cloud row lists, so the menu keeps them; dropping them left
-  // "No recent folders" with every folder gone.
-  const routeListsFolders = routeElsewhere && !machineOnCloud;
-  const menuFolders = cloudListsThisMac
-    ? (thisMacFolders ?? folders)
-    : cloudSide && !routeListsFolders
-      ? NO_LOCATIONS
-      : folders;
+  const menuFolders = cloudListsThisMac ? (thisMacFolders ?? folders) : cloudSide ? NO_LOCATIONS : folders;
   const pickedRepo = sourceRepository?.cwd === pickedFolder ? sourceRepository?.name : undefined;
   const currentFolder =
     noProject && !readOnly && !cloudStartOut

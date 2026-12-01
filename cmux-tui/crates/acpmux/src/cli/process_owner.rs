@@ -586,6 +586,6 @@ pub(crate) fn log_kill(entry: &Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "process_owner_tests.rs"]
 mod tests;

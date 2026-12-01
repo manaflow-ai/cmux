@@ -150,6 +150,6 @@ fn fingerprint(params: &Value) -> String {
     out
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "op_once_tests.rs"]
 mod tests;

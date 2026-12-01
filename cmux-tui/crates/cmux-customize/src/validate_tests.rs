@@ -155,30 +155,3 @@ fn the_views_manifest_must_name_a_script_that_is_there() {
     ]);
     assert_eq!(problems(&files), Vec::new());
 }
-
-#[test]
-fn the_agent_pane_layout_is_a_plain_json_object() {
-    let path = AGENT_PANE_LAYOUT;
-    for valid in [
-        "",
-        "{}",
-        "{\"quickActions\": [{\"id\": \"terminal\", \"mode\": \"open\"}, \"browser\"]}",
-        // The page drops what it does not know; the file still loads.
-        "{\"quickActions\": [\"nope\"], \"dictation\": {\"autoSend\": true}}",
-    ] {
-        assert_eq!(check(path, valid), Vec::<String>::new(), "{valid}");
-    }
-    let list = check(path, "[\"terminal\"]");
-    assert_eq!(list.len(), 1, "{list:?}");
-    assert!(list[0].contains("must be a JSON object"), "{list:?}");
-    let broken = check(path, "{\n  \"quickActions\": [\n}\n");
-    assert_eq!(broken.len(), 1, "{broken:?}");
-    assert!(broken[0].starts_with("agent-pane/layout.json:3:"), "{broken:?}");
-    let commented = check(path, "{\n  // mine\n  \"quickActions\": []\n}\n");
-    assert_eq!(commented.len(), 1, "{commented:?}");
-    assert!(commented[0].starts_with("agent-pane/layout.json:2:"), "{commented:?}");
-    assert!(commented[0].contains("plain JSON"), "{commented:?}");
-    let hidden = check(path, "{\"quickActions\": [\"termi\u{202E}nal\"]}");
-    assert_eq!(hidden.len(), 1, "{hidden:?}");
-    assert!(hidden[0].contains("U+202E"), "{hidden:?}");
-}

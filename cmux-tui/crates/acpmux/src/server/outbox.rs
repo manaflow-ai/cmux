@@ -134,10 +134,6 @@ pub(super) async fn queue(
     // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
     let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
-    // One text from a script to the whole fleet is refused before any of it leaves.
-    if !hop_in {
-        super::script_fanout::check(hub, conn, &request, &target)?;
-    }
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
     // validation before posting them.
@@ -1860,41 +1856,41 @@ fn handed_away(d: &Delivery) -> bool {
     d.state == State::Delivered && d.accepted.as_ref().is_some_and(|a| a.get("handedTo").is_some())
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_moved_next_tests.rs"]
 mod moved_next_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_book_follow_tests.rs"]
 mod book_follow_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_no_session_next_tests.rs"]
 mod no_session_next_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_retry_delay_tests.rs"]
 mod retry_delay_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_redeliver_tests.rs"]
 mod redeliver_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_forward_projection_tests.rs"]
 mod forward_projection_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_relay_tests.rs"]
 mod relay_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_hub_queue_tests.rs"]
 mod hub_queue_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_direct_tests.rs"]
 mod direct_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "lost_message_tests.rs"]
 mod lost_message_tests;

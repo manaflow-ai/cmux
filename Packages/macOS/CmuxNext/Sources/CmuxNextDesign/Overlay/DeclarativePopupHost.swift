@@ -157,9 +157,24 @@ final class DeclarativePopupHost {
         _ = show(next, screenAnchor: screenAnchor ?? (parent == nil ? nil : shownAnchor), in: shownParent,
                  sideBySide: sideBySide, preserveKey: preserveKey)
         guard let next = model else { return }
+        let enabled = Self.enabledRows(next.allRows)
         if let child, let childRowID,
-           let submenu = Self.submenu(of: next, root: nil, rowID: childRowID),
+           let row = enabled.first(where: { $0.id == childRowID && $0.opensChildren }),
+           let rows = row.children, !rows.isEmpty,
            let view = content.rowView(id: childRowID) {
+            var submenu = next
+            submenu.rows = rows
+            submenu.rail = nil
+            submenu.railPlacement = nil
+            submenu.footer = nil
+            submenu.columns = nil
+            submenu.columnsHeight = nil
+            submenu.searchAccessory = nil
+            submenu.search = nil
+            submenu.title = row.label
+            submenu.parentId = next.id
+            submenu.align = .start
+            submenu.highlighted = nil
             child.update(submenu, screenAnchor: submenuAnchor(for: view), preserveKey: childWasKey)
         } else {
             child?.hide()
@@ -203,23 +218,46 @@ final class DeclarativePopupHost {
         deliver(event)
     }
 
-    /// The gate (which events reach the page, which edits the root keeps, whether a pick
-    /// closes) is cmux-design-core's `popup.event`.
     private func event(_ type: NativePopupEventType, id: String?, value: String?, reason: String? = nil) {
-        guard let model, popup.isShown, let current = root.model else { return }
-        let request = EventRequest(model: model, root: current, type: type, id: id, value: value, reason: reason,
-                                   lastEditSequence: content.lastEditSequence,
-                                   emittingRevision: content.emittingRevision ?? content.model?.revision)
-        let outcome = DesignCore.value("popup.event", request, as: EventOutcome.self,
-                                       else: EventOutcome(event: nil, recordsEdit: false, dismisses: false))
-        guard let event = outcome.event else { return }
+        guard let model, popup.isShown,
+              let current = root.model, current.id == model.id, current.revision == model.revision else { return }
+        let rows = Self.enabledRows(current.allRows)
+        let row = rows.first { $0.id == id }
+        let actionParent = rows.first { $0.actions?.contains(where: { $0.id == id }) == true }
+        let action = actionParent?.actions?.first { $0.id == id }
+        switch type {
+        case .search:
+            guard let id, model.search?.id == id, model.search?.disabled != true else { return }
+        case .submit:
+            guard let search = model.search, search.submitOnReturn == true, search.disabled != true,
+                  value != nil, id == nil || row != nil else { return }
+        case .complete:
+            guard let search = model.search, search.completeOnTab == true, search.disabled != true,
+                  id != nil, let value, let row, row.kind == .action, row.disabled != true,
+                  row.completion == value else { return }
+        case .pick:
+            guard (row?.kind == .action && row?.disabled != true) ||
+                  (action != nil && action?.disabled != true && actionParent?.disabled != true) else { return }
+        case .change:
+            guard let row, row.disabled != true, [.toggle, .choice, .slider, .textField].contains(row.kind) else { return }
+            if row.kind == .choice, row.options?.contains(where: { $0.id == value && $0.disabled != true }) != true { return }
+        case .highlight:
+            guard let row, row.disabled != true else { return }
+        case .navigate:
+            guard current.rail?.isEmpty == false, id == nil, value == "next" || value == "previous" else { return }
+        case .dismiss: return
+        }
         let opening = root.openingGeneration
-        if outcome.recordsEdit, let editSequence = event.editSequence, let id, let value {
+        let editSequence: Int? = type == .search || (type == .change && row?.kind == .textField) ? content.lastEditSequence : nil
+        if let editSequence, let id, let value {
             root.pendingEdits.record(id: id, value: value, model: current, allocate: { _ in editSequence })
             root.model = root.pendingEdits.preservingLocalEdits(in: current)
         }
-        deliver(event)
-        if outcome.dismisses, root.model?.id == current.id, root.openingGeneration == opening {
+        deliver(NativePopupEvent(type: type, popupId: model.id, revision: content.emittingRevision ?? content.model?.revision ?? model.revision, id: id, value: value,
+                                 reason: type == .submit || type == .highlight ? reason : nil,
+                                 editSequence: editSequence))
+        if type == .pick, (action?.keepOpen ?? row?.keepOpen) != true,
+           root.model?.id == current.id, root.openingGeneration == opening {
             root.dismiss(reason: "pick")
         }
     }
@@ -232,12 +270,30 @@ final class DeclarativePopupHost {
 
     private func open(_ row: NativePopupRow, from view: NSView) {
         guard let model, let current = root.model, let webView,
-              let next = Self.submenu(of: model, root: current, rowID: row.id) else { return }
+              let row = Self.enabledRows(current.allRows)
+                .first(where: { $0.id == row.id && $0.opensChildren }),
+              let rows = row.children, !rows.isEmpty else { return }
         child?.hide()
         let submenu = DeclarativePopupHost(webView: webView, zoom: zoom, send: send, isAppActive: isAppActive)
         submenu.parent = self
         child = submenu
         childRowID = row.id
+        var next = model
+        // Events retain the root popup identity/revision; consumers need no second listener.
+        next.rows = rows
+        next.rail = nil
+        next.railPlacement = nil
+        next.footer = nil
+        next.columns = nil
+        next.columnsHeight = nil
+        next.searchAccessory = nil
+        next.title = row.label
+        next.search = nil
+        next.highlighted = nil
+        next.parentId = model.id
+        // A child is a side-by-side menu. Its placement owns the horizontal side, so the
+        // root's trailing alignment cannot pull it back over its parent row.
+        next.align = .start
         _ = submenu.show(next, screenAnchor: submenuAnchor(for: view), in: panel, sideBySide: true)
     }
 
@@ -258,40 +314,9 @@ final class DeclarativePopupHost {
         return CGRect(x: card.minX, y: rowFrame.minY, width: card.width, height: rowFrame.height)
     }
 
-    /// The model a submenu opens with: `rowID`'s children under the parent's identity, with no
-    /// rail, footer, columns, search or highlight, titled with the row's label and aligned to start
-    /// (its side-by-side placement owns the horizontal side, so the root's trailing alignment cannot
-    /// pull it back over its parent row). Nil when the row is not an enabled row of `root` (else
-    /// `model`) that opens children. cmux-design-core's `popup.submenu`.
-    private static func submenu(of model: NativePopupModel, root: NativePopupModel?, rowID: String) -> NativePopupModel? {
-        DesignCore.value("popup.submenu", SubmenuRequest(model: model, root: root, rowId: rowID),
-                         as: SubmenuReply.self, else: SubmenuReply(model: nil)).model
+    private static func enabledRows(_ rows: [NativePopupRow]) -> [NativePopupRow] {
+        rows.filter { $0.disabled != true }.flatMap { row in
+            [row] + (row.opensChildren ? enabledRows(row.children ?? []) : [])
+        }
     }
-}
-
-private struct EventRequest: Encodable {
-    let model: NativePopupModel
-    let root: NativePopupModel?
-    let type: NativePopupEventType
-    let id: String?
-    let value: String?
-    let reason: String?
-    let lastEditSequence: Int?
-    let emittingRevision: Int?
-}
-
-private struct EventOutcome: Decodable {
-    let event: NativePopupEvent?
-    let recordsEdit: Bool
-    let dismisses: Bool
-}
-
-private struct SubmenuRequest: Encodable {
-    let model: NativePopupModel
-    let root: NativePopupModel?
-    let rowId: String
-}
-
-private struct SubmenuReply: Decodable {
-    let model: NativePopupModel?
 }

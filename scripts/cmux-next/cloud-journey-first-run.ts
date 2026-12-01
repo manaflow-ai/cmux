@@ -131,32 +131,6 @@ export function flowProblem(stdout: string): string | null {
 /** Once: it exits non-zero when the machine is not ok (entry.rs machine_auth_not_ok), which is a reading, not a failure. */
 export const MACHINE_AUTH = `${AGENT_PATH}acpmux --json machine-auth 2>/dev/null; echo; echo "${MARK} exit machine-auth $?"`;
 
-/** One job on a fork, the way a sub-agent's work VM gets one (`acpmux sub-fork-job`, sub_fork_run.rs job_main): a
- *  `Job` (sub_fork_wire.rs) on stdin whose command is `true`, in a throwaway git checkout, its frames on stdout. A
- *  fork's job scrubs harness logins before it runs (cmux#68382), so the fork's machine-auth is read again after it. */
-export const FORK_JOB = `d=$(mktemp -d) && git -C "$d" init -q && git -C "$d" -c user.name=j -c user.email=j@example.invalid commit -q --allow-empty -m j && ` +
-  `printf '{"checkout":"%s","prompt":"","name":"cmux-journey-fork-job","command":"true","cwd":"%s"}' "$d" "$d" | ` +
-  `(${AGENT_PATH}acpmux sub-fork-job) 2>&1 | head -c 4000; echo; echo "${MARK} exit sub-fork-job $?"; rm -rf "$d"`;
-
-/** What the fork's job answered, as frames (`{"done":{"exit":N,…}}`, `{"error":"…"}`). A failed login scrub
- *  (`workload.login_scrub_failed`) or no frame at all is a problem; any other frame is recorded. */
-export function forkJobReading(stdout: string): { problem: string | null; detail: string } {
-  const body = stdout.split(`${MARK} exit`)[0];
-  const frames: string[] = [];
-  for (const line of body.split("\n")) {
-    try {
-      const f = JSON.parse(line.trim());
-      if (f?.done) frames.push(`done exit ${f.done.exit}`);
-      else if (typeof f?.error === "string") frames.push(`error ${f.error.slice(0, 200)}`);
-      else if (f && typeof f === "object" && !Array.isArray(f)) frames.push(Object.keys(f)[0] ?? "?");
-    } catch { /* not a frame */ }
-  }
-  const scrub = frames.find((f) => f.includes("login_scrub_failed"));
-  if (scrub) return { problem: `the fork's job answered: ${scrub}`, detail: frames.join(", ") };
-  if (!frames.length) return { problem: `the fork's job answered no frame: ${body.trim().slice(0, 200) || "(nothing)"}`, detail: "" };
-  return { problem: null, detail: frames.join(", ") };
-}
-
 export type AuthReading = { holds: string[]; login_files: string[]; credential_env: string[]; raw_keys: string[] };
 
 /** Names only from `machine-auth --json`: which agents hold a credential, the login file names and env names. */

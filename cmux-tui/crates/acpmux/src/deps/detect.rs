@@ -316,6 +316,6 @@ pub(crate) fn key_of(
     format!("{}-{digest}", ecosystem.name())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "detect_tests.rs"]
 mod tests;

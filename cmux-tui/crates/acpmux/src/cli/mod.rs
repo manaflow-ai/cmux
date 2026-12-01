@@ -66,7 +66,6 @@ pub mod host_ssh_key;
 pub mod host_steps;
 pub mod host_vault;
 pub mod hosts;
-pub(crate) mod hub_reply;
 pub(crate) mod icon_fit;
 pub(crate) mod icon_input;
 pub mod join_input;
@@ -91,8 +90,6 @@ pub mod mesh_control;
 pub(crate) mod new_relay;
 pub use crate::mesh_node_key;
 pub mod fork_run;
-pub mod gh_content;
-pub mod gh_merged;
 pub mod gh_read;
 pub mod gh_write;
 pub mod notices;
@@ -140,7 +137,7 @@ pub(crate) use crate::slow_notice;
 pub mod care;
 pub mod care_paused;
 pub mod cmux_forward;
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod skill_coverage_tests;
 pub mod ssh_join;
 pub mod stdio;

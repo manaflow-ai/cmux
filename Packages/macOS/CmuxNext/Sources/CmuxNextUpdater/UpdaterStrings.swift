@@ -274,9 +274,6 @@ nonisolated enum UpdaterStrings {
     static var disabledDevelopment: String { text("updater.disabled.development", "Development builds do not install updates.") }
     static var disabledMissingKey: String { text("updater.disabled.missingKey", "This build has no update signing key, so it cannot verify updates.") }
     static var disabledManaged: String { text("updater.disabled.managed", "Your organization manages cmux updates on this Mac.") }
-    static var installNeedsPasswordForCommand: String {
-        text("updater.disabled.needsPasswordForCommand", "Installing this update needs an administrator's password. Click Update in cmux to install it.")
-    }
     static var disabledUnknown: String { text("updater.disabled.unknown", "The updater is not available in this build.") }
     static func cannotSwitch(to target: String, from track: String) -> String {
         format("updater.disabled.cannotSwitch", "A %@ build cannot switch to %@.", track, target)

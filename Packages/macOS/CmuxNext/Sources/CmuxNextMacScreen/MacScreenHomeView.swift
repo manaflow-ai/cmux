@@ -105,18 +105,9 @@ final class MacScreenHomeView: MacScreenThemedView {
 
     /// Frames the scroll view to the page, sets the column's width from it and frames the
     /// document to the column's height (`.frame(maxWidth: 620).padding(32, 36)`, centered).
-    ///
-    /// Field hangs hq#40967 (1a578a5de1, ac5de86357, 871c773b84): `column.fittingSize` here ran a whole second
-    /// constraint solve of the page (`systemLayoutSizeFitting`) on every `layout()` and `resizeSubviews`, 3.2-3.6 s
-    /// a time on a page of many rows, again every few seconds. The column has no bottom constraint, so once laid
-    /// out its frame height is its fitted height: the page reads that, and does nothing when its width, its rows
-    /// and the column's pending layout are all as they were at the last pass.
     func layoutPage() {
         if scroll.frame != bounds { scroll.frame = bounds }
         let width = scroll.contentSize.width
-        let key = PageLayoutKey(width: width, viewport: scroll.contentSize.height, generation: buildGeneration)
-        if key == laidOutFor, !column.needsLayout, !column.needsUpdateConstraints { return }
-        pageMeasures += 1
         let target = max(0, min(620, width - 64))
         if abs(columnWidth.constant - target) > 0.5 { columnWidth.constant = target }
         // Wrapping labels learn their width from one pass and report their height to the next.
@@ -126,28 +117,10 @@ final class MacScreenHomeView: MacScreenThemedView {
             for label in wrappingLabels.labels where label.fitLines() { changed = true }
             if !changed { break }
         }
-        column.layoutSubtreeIfNeeded()
-        // Before the column is in a laid-out engine (no window, zero width) its frame says nothing yet.
-        let columnHeight = column.frame.height > 0 ? column.frame.height : column.fittingSize.height
-        let height = max(scroll.contentSize.height, ceil(columnHeight) + 72)
+        let height = max(scroll.contentSize.height, ceil(column.fittingSize.height) + 72)
         let size = NSSize(width: width, height: height)
         if document.frame.size != size { document.setFrameSize(size) }
-        laidOutFor = column.frame.height > 0 ? key : nil
     }
-
-    /// What one `layoutPage` pass was measured for: a pass with the same one and nothing pending in the column
-    /// would measure the same page.
-    private struct PageLayoutKey: Equatable {
-        var width: CGFloat
-        var viewport: CGFloat
-        var generation: Int
-    }
-
-    private var laidOutFor: PageLayoutKey?
-    /// Bumped by every `build`: the rows changed, so the page measures again.
-    private var buildGeneration = 0
-    /// How many `layoutPage` passes measured the page (tests: a repeated layout of an unchanged page measures nothing).
-    private(set) var pageMeasures = 0
 
     override func colorsChanged() {
         wantsLayer = true
@@ -220,7 +193,6 @@ final class MacScreenHomeView: MacScreenThemedView {
     /// Builds the rows of `snapshot` (the page's own draw; tests and galleries pass a made-up one).
     func build(_ snapshot: MacScreenHomeSnapshot) {
         built = snapshot
-        buildGeneration += 1
         column.arrangedSubviews.forEach { $0.removeFromSuperview() }
         builtWithBorders = colors.borders
         needsLayout = true
@@ -236,8 +208,6 @@ final class MacScreenHomeView: MacScreenThemedView {
         if let keyboard = snapshot.keyboard { MacScreenStack.addFullWidth(keyboardSection(keyboard), to: column) }
         wrappingLabels.endBuild(views(under: column))
         paint(column)
-        // The pass above measured the emptied column: the new rows are measured on the next one.
-        laidOutFor = nil
     }
 
     private func header() -> NSView {

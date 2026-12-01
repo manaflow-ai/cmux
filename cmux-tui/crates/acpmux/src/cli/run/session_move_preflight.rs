@@ -17,6 +17,6 @@ pub(super) fn session_refusal_code(info: &Value, interrupt: bool) -> Option<&'st
         .then_some("running_turn")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "session_move_preflight_tests.rs"]
 mod tests;

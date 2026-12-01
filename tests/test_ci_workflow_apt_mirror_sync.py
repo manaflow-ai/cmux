@@ -50,6 +50,7 @@ LEGACY = {
     ".github/workflows/cmux-next-pr-autofix.yml": 1,
     ".github/workflows/cmux-next-shell-integration.yml": 1,
     ".github/workflows/cmux-next-source-archive.yml": 1,
+    ".github/workflows/cmux-next.yml": 1,
     ".github/workflows/cmux-tui-headless-debug.yml": 1,
     ".github/workflows/cmux-tui-sdks.yml": 4,
     ".github/workflows/cmux-tui-testbox-warmup.yml": 1,
@@ -159,63 +160,6 @@ exit 0
     def test_a_real_failure_is_not_retried(self) -> None:
         rc, updates, _ = self.run_script([], install_error="E: Unable to locate package nonesuch")
         self.assertEqual((rc, updates), (100, 1))
-
-
-
-class AptRetryUnreachableArchive(unittest.TestCase):
-    """2026-11-30 13:02-14:02Z: archive.ubuntu.com stalled ~20 min per `apt-get update` from the runner pools."""
-
-    def run_script(self, update_body: str, mirrors: str = "http://m1.example/ubuntu http://m2.example/ubuntu") -> tuple[int, str, str]:
-        with tempfile.TemporaryDirectory() as tmp:
-            stubs, apt = Path(tmp) / "bin", Path(tmp) / "apt"
-            stubs.mkdir()
-            (apt / "sources.list.d").mkdir(parents=True)
-            sources = apt / "sources.list.d" / "ubuntu.sources"
-            sources.write_text("Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble noble-updates\n"
-                               "Types: deb\nURIs: http://security.ubuntu.com/ubuntu/\nSuites: noble-security\n", encoding="utf-8")
-            (apt / "sources.list").write_text("deb http://ports.ubuntu.com/ubuntu-ports noble main\n", encoding="utf-8")
-            write_stub(stubs, "apt-get", f"""
-src=$(cat {sources})
-if [ "$1" = update ]; then
-  rm -f {tmp}/no-lists
-{update_body}
-  exit 0
-fi
-[ -e {tmp}/no-lists ] && {{ echo "E: Package 'python3' has no installation candidate" >&2; exit 100; }}
-exit 0
-""")
-            write_stub(stubs, "id", "echo 0\n")
-            write_stub(stubs, "sleep", "exit 0\n")
-            env = {**os.environ, "PATH": f"{stubs}:/usr/bin:/bin", "APT_RETRY_PAUSE_S": "0", "APT_RETRY_UPDATE_S": "2",
-                   "APT_RETRY_SOURCES_DIR": str(apt), "APT_RETRY_MIRRORS": mirrors}
-            result = subprocess.run(["bash", str(SCRIPT), "-y", "python3"], env=env, text=True,
-                                    capture_output=True, check=False, timeout=60)
-            ports = (apt / "sources.list").read_text(encoding="utf-8")
-            self.assertIn("http://ports.ubuntu.com/ubuntu-ports", ports, "a non-archive source is left alone")
-            return result.returncode, sources.read_text(encoding="utf-8"), result.stderr
-
-    REFUSED = """  case "$src" in *archive.ubuntu.com*|*m1.example*)
-    echo "W: Failed to fetch http://archive.ubuntu.com/ubuntu/dists/noble/InRelease  Connection failed [IP: 91.189.91.82 80]" >&2
-    echo "W: Some index files failed to download. They have been ignored, or old ones used instead." >&2
-    : > "$(dirname "$0")/../no-lists";;
-  esac"""
-
-    def test_a_refused_archive_moves_to_the_next_mirror(self) -> None:
-        rc, sources, err = self.run_script(self.REFUSED)
-        self.assertEqual(rc, 0, err)
-        self.assertIn("URIs: http://m2.example/ubuntu/", sources)
-        self.assertNotIn("ubuntu.com", sources)
-        self.assertNotIn("m1.example", sources)
-
-    def test_a_stalled_update_is_cut_at_its_deadline(self) -> None:
-        stall = """  case "$src" in *archive.ubuntu.com*) exec /bin/sleep 300;; esac"""
-        rc, sources, err = self.run_script(stall)
-        self.assertEqual(rc, 0, err)
-        self.assertIn("URIs: http://m1.example/ubuntu/", sources)
-
-    def test_no_mirror_answers_stays_red(self) -> None:
-        rc, _, _ = self.run_script(self.REFUSED, mirrors="http://m1.example/ubuntu")
-        self.assertEqual(rc, 100)
 
 
 if __name__ == "__main__":

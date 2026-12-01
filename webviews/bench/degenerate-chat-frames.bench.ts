@@ -389,17 +389,6 @@ async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
       const words = tokens(9000 + turn, Math.ceil(tps * STREAM_S));
       const stop = await ctx.trace?.(`${fixture.name}-${name}`);
       const from = await pageNow(page);
-      const capture = process.env.DEGENERATE_CAPTURE
-        ? page.evaluate(
-            (seconds) =>
-              (
-                window as unknown as {
-                  cmuxAcpmuxBridge?: { perfCapture?(o: { seconds: number }): Promise<Record<string, unknown>> };
-                }
-              ).cmuxAcpmuxBridge?.perfCapture?.({ seconds }) ?? null,
-            STREAM_S,
-          )
-        : null;
       const began = performance.now();
       let sent = 0;
       while (sent < words.length) {
@@ -423,7 +412,6 @@ async function streams(ctx: Ctx, fixture: Fixture): Promise<Phase[]> {
       }
       const seconds = (performance.now() - began) / 1000;
       const to = await pageNow(page);
-      if (capture) console.log(`CAPTURE ${fixture.name} ${name} ${JSON.stringify(await capture)}`);
       await stop?.();
       emit({ mux: "turn_result", msg: { status: "completed" } }, clock());
       statusChanged("idle");
@@ -635,12 +623,7 @@ if (import.meta.main) {
       configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
       // A source map (no change to the code that runs) so a trace maps back to webviews/src; one build for every
       // fixture, so god and small run the same code.
-      build: {
-        outDir: out,
-        emptyOutDir: true,
-        sourcemap: true,
-        ...(process.env.DEGENERATE_MINIFY === "0" ? { minify: false } : {}),
-      },
+      build: { outDir: out, emptyOutDir: true, sourcemap: true },
       logLevel: "error",
     });
     console.log(`degenerate: pane built in ${((performance.now() - builtAt) / 1000).toFixed(0)} s`);

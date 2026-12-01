@@ -377,14 +377,6 @@ pub(super) async fn forward(
     {
         crate::compose_wake::sent(&peer.0.name);
     }
-    // One text from a script to the whole fleet is refused before any of it leaves.
-    if m == method::SESSION_PROMPT
-        && let Ok(key) = session_key(params)
-        && hub.resolve_remote(key).is_some()
-        && let Err(e) = super::script_fanout::check(hub, conn, params, key)
-    {
-        return Some(Err(e));
-    }
     let reply = gated(hub, conn, m, params).await;
     // A message this daemon handed to a peer's session is a cross-host send (`xhost_audit.rs`).
     // A prompt kept for its peer's link (`queue_for_link`) is sent by the outbox, which records it.
@@ -1374,15 +1366,15 @@ pub(super) fn strip_new_meta(p: &mut Value) {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_forward_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_forward_message_identity_tests.rs"]
 mod message_identity_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "row_read_tests.rs"]
 mod row_read_tests;
 
@@ -1397,13 +1389,13 @@ fn peer_feature_unsupported(peer: &crate::peer::Peer, m: &str, features: &[&str]
     .with_data(json!({"reason": "peerFeature.unsupported", "peer": peer.name, "features": features}))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_read_tests.rs"]
 mod peer_read_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "prompt_link_wait_tests.rs"]
 mod prompt_link_wait_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "prompt_held_tests.rs"]
 mod prompt_held_tests;

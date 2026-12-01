@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use super::*;
 
 /// #54378: an agent's stdin writer that panicked while it had a message left that message

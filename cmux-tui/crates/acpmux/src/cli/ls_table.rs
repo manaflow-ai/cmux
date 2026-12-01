@@ -536,7 +536,7 @@ pub fn render_counted(
     out
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "ls_table_tests.rs"]
 mod tests;
 

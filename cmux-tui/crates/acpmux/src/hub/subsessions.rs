@@ -554,7 +554,7 @@ impl Hub {
             if kept.source_decided {
                 self.trust_made_worktree(&kept.made.cwd).await;
             }
-            kept.keep();
+            let _ = kept.keep();
         }
         Ok(reply)
     }
@@ -1330,6 +1330,6 @@ fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subsessions_reply_tests.rs"]
 mod reply_tests;

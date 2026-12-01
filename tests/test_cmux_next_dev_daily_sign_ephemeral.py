@@ -9,7 +9,7 @@ main took this copy. Now:
 1. The pick offers no owned Mac: its step has no ENABLED, OWNED_LABELS or ROUTE_TOKEN, so signing_runner.py's
    `owned` is always empty (owned_pick returns nothing unless ENABLED is 1).
 2. sign's runs-on reads no repository variable and no owned output, and resolves to a Blacksmith macOS label (the
-   pick's, or cmux-mac since #68244) on every attempt, whatever the pick wrote.
+   pick's, or blacksmith-6vcpu-macos-26) on every attempt, whatever the pick wrote.
 """
 from __future__ import annotations
 
@@ -29,8 +29,6 @@ import yaml  # noqa: E402
 WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/cmux-next-dev-daily.yml").read_text(encoding="utf-8"))
 JOBS = WORKFLOW["jobs"]
 BLACKSMITH_MAC = re.compile(r"blacksmith-\d+vcpu-macos-\d+")
-# #68244 moved the fallback onto the owned ephemeral Mac label (live set: .github/live-runner-labels.txt).
-SIGN_LABEL = re.compile(r"blacksmith-\d+vcpu-macos-\d+|cmux-mac")
 REF = re.compile(r"\b(?:needs|vars|github|inputs)\.[A-Za-z0-9_.-]+")
 # What the pick writes: runner and alternate a Blacksmith label (nightly_sign_runner.place) or nothing; owned an owned
 # pin on the side lane's label, or nothing. A repository variable may hold the side lane's label.
@@ -70,7 +68,7 @@ class DevDailySignIsEphemeral(unittest.TestCase):
             value = evaluate(expression, context)
             with self.subTest(context=context):
                 self.assertIsInstance(value, str)
-                self.assertTrue(SIGN_LABEL.fullmatch(value), value)
+                self.assertTrue(BLACKSMITH_MAC.fullmatch(value), value)
 
 
 if __name__ == "__main__":

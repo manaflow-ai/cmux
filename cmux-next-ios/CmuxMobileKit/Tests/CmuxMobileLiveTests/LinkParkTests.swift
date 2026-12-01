@@ -50,17 +50,10 @@ private final class ParkingLink: ParkableMacLink, @unchecked Sendable {
     }
     func ping() async throws -> UInt32 { 1 }
     func probe(timeout: Duration) async throws -> UInt32? {
-        let (holds, silent) = lock.withLock { () -> (Bool, Bool) in
+        let holds = lock.withLock { () -> Bool in
             probes += 1
             probing += 1
-            return (holdsFirstProbe && probes == 1, !accepts && parks > 0)
-        }
-        // An older Mac that refused the park closes the link on silence while the app is away,
-        // so nothing on it answers after the refusal. A probe that answered here let the kept
-        // standby beat the redial at random (run 46250789336: dials=2, first link kept, not closed).
-        if silent {
-            lock.withLock { probing -= 1 }
-            throw LinkError(code: "timeout", message: "the Mac closed the refused park's link on silence")
+            return holdsFirstProbe && probes == 1
         }
         if holds {
             await withCheckedContinuation { (waiting: CheckedContinuation<Void, Never>) in

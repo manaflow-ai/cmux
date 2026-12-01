@@ -111,6 +111,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "asks_below_tests.rs"]
 mod asks_below_tests;

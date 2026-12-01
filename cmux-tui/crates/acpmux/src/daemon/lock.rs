@@ -426,7 +426,7 @@ pub(super) fn fork_a_child_for_tests() {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

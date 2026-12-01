@@ -224,7 +224,6 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
-pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;

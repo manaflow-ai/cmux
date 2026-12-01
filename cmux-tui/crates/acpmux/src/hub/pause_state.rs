@@ -29,9 +29,6 @@ pub(crate) enum PauseState {
 /// (`capacity`, `rate_limit`, `transport`, `agent_exited`, `context`, `disk`),
 /// `auth` (a sign-in failure), `refused` (a bad or refused request), else `error`.
 pub(crate) fn cause(error: &str) -> &'static str {
-    if crate::turn_errors::is_route_account_signed_out(error) {
-        return ROUTE_ACCOUNT_SIGNED_OUT;
-    }
     if let Some(cause) = crate::turn_errors::resume_cause(error, error) {
         return cause;
     }
@@ -49,29 +46,7 @@ pub(crate) fn cause(error: &str) -> &'static str {
 /// tests read it since #55073 (no caller in the daemon).
 #[cfg(test)]
 pub(crate) fn is_outage(cause: &str) -> bool {
-    matches!(
-        cause,
-        "capacity"
-            | "rate_limit"
-            | "transport"
-            | "agent_exited"
-            | "disk"
-            | ROUTE_ACCOUNT_SIGNED_OUT
-    )
-}
-
-/// The reason a row gives when its model route's upstream account needs a sign-in
-/// (`turn_errors::is_route_account_signed_out`): "paused: route account signed out, resumes
-/// 00:41Z", never "paused: capacity" (Leo, 2026-11-30: "you are \"waiting for capacity\" FOR
-/// FUCKING NOTHING").
-pub(crate) const ROUTE_ACCOUNT_SIGNED_OUT: &str = "route_account_signed_out";
-
-/// The row's last turn's error when it says the route's account is signed out.
-fn route_signed_out(row: &Value) -> bool {
-    row["lastTurn"]
-        .get("errorText")
-        .and_then(Value::as_str)
-        .is_some_and(crate::turn_errors::is_route_account_signed_out)
+    matches!(cause, "capacity" | "rate_limit" | "transport" | "agent_exited" | "disk")
 }
 
 /// The row's paused or stranded state ([module docs](self)).
@@ -79,7 +54,6 @@ pub(crate) fn of_row(row: &Value) -> Option<PauseState> {
     let retry = &row["retry"];
     if let Some(reason) = retry.get("reason").and_then(Value::as_str) {
         let resumes_at = retry.get("nextAt").and_then(Value::as_u64);
-        let reason = if route_signed_out(row) { ROUTE_ACCOUNT_SIGNED_OUT } else { reason };
         return Some(PauseState::Paused { reason: reason.to_owned(), resumes_at });
     }
     if let Some(until) = row.get("rateLimitedUntil").and_then(Value::as_u64) {
@@ -88,11 +62,7 @@ pub(crate) fn of_row(row: &Value) -> Option<PauseState> {
     if row.get("retryDeciding").and_then(Value::as_bool) == Some(true) {
         let last = &row["lastTurn"];
         let error = last.get("errorText").and_then(Value::as_str).unwrap_or_default();
-        let reason = if crate::turn_errors::is_route_account_signed_out(error) {
-            ROUTE_ACCOUNT_SIGNED_OUT
-        } else {
-            crate::turn_errors::resume_cause(error, error).unwrap_or("error")
-        };
+        let reason = crate::turn_errors::resume_cause(error, error).unwrap_or("error");
         return Some(PauseState::Paused { reason: reason.into(), resumes_at: None });
     }
     // A turn that runs, or one queued to, is no strand: it is going on now.
@@ -126,6 +96,6 @@ pub(crate) fn short_line(state: &PauseState) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "pause_state_tests.rs"]
 mod tests;

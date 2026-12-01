@@ -311,6 +311,6 @@ fn stubbed(hub: &Hub) -> Option<((String, String), FarStub)> {
         .map(|(_, machine, far)| (machine.clone(), far.clone()))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mesh_direct_tests.rs"]
 mod tests;

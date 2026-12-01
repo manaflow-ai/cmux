@@ -665,7 +665,7 @@ fn a_failed_start_bounces_its_queued_sends_once() {
         d.target = target.into();
         outbox.add(d).unwrap();
     }
-    outbox.update("d-4", |d| d.state = State::Delivered);
+    let _ = outbox.update("d-4", |d| d.state = State::Delivered);
     let mut ids =
         outbox.fail_unsettled_to(|t| t == name, "its session lane-b/x was never started: refused");
     ids.sort();
