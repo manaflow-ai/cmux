@@ -9,6 +9,7 @@
 
 use super::super::*;
 use crate::TreeDelta;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const KEY: &str = "018f6e21-7b70-7e70-8000-0000000000b1";
 const URL: &str = "https://example.com/first";

@@ -5,6 +5,34 @@
 use super::*;
 
 wire_enum! {
+    CloudSessionActivity {
+        Working = "working",
+        NeedsAttention = "needs_attention",
+        Idle = "idle",
+    }
+}
+
+/// The chat's acpmux session id, or the workspace's id on its VM.
+pub type CloudSessionId = String;
+
+wire_enum! {
+    CloudSessionKind {
+        Workspace = "workspace",
+        Chat = "chat",
+    }
+}
+
+wire_enum! {
+    CloudSessionMachineState {
+        Running = "running",
+        Asleep = "asleep",
+        Waking = "waking",
+        Unresponsive = "unresponsive",
+        Gone = "gone",
+    }
+}
+
+wire_enum! {
     CloudSessionScope {
         Mine = "mine",
         Team = "team",
@@ -702,7 +730,7 @@ pub struct HomeChief {
     pub owner_user: String,
     pub display_name: String,
     pub is_default: bool,
-    pub brain: LitCloud,
+    pub brain: HomeChiefBrain,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::value::present")]
     pub brain_place: Option<Option<ChiefBrainPlace>>,
     pub main_conversation: Option<ConversationId>,
@@ -713,6 +741,12 @@ pub struct HomeChief {
     pub archived_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<HomeChiefChannel>,
+}
+
+wire_enum! {
+    HomeChiefBrain {
+        Cloud = "cloud",
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -863,43 +897,5 @@ wire_enum! {
         Video = "video",
         Audio = "audio",
         File = "file",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInboxEntryPreviewAttachments {
-    pub kind: HomeInboxEntryPreviewAttachmentsKind,
-    pub count: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInvite {
-    pub id: InviteId,
-    pub address: AddressId,
-    pub channel: HomeInviteChannel,
-    pub display_name: String,
-    pub invited_by: ParticipantId,
-    pub created_at: Timestamp,
-    pub expires_at: Timestamp,
-    pub status: HomeInviteStatus,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accepted_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub accepted_at: Option<Timestamp>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requested_at: Option<Timestamp>,
-    pub delivery: HomeInviteDelivery,
-    pub copy_variant: String,
-    pub locale: String,
-}
-
-wire_enum! {
-    HomeInviteChannel {
-        Email = "email",
-        Sms = "sms",
     }
 }

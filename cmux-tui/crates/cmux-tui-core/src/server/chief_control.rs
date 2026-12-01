@@ -29,6 +29,7 @@ use super::{
 use crate::chief_registry::DEFAULT_CHIEF;
 use crate::conversation_store::LOCAL_USER;
 use crate::resource_router::ParsedResourceRequest;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// Advertised in identify when this daemon runs Chief brains
 /// (`CMUX_TUI_CHIEF_BRAINS`): `chief.engine.*`, `chief.stop`, `chief.continue`
@@ -348,8 +349,8 @@ pub(super) fn tool_line(
         ResourceOperation::ChiefContinue => json!({"tool": "continue"}),
         ResourceOperation::ChiefRetry => {
             let mut line = json!({"tool": "retry"});
-            if let Some(value) = fields.get("message") {
-                line["message"] = value.clone();
+            if let (Some(value), Some(line)) = (fields.get("message"), line.as_object_mut()) {
+                line.insert("message".into(), value.clone());
             }
             line
         }

@@ -8,7 +8,10 @@ fn args(text: &str) -> Vec<String> {
 #[test]
 fn parse_defaults_writes_no_log() {
     let AppCommand::PerfDoctor(command) = parse(&args("perf doctor")).unwrap() else { panic!() };
-    assert_eq!(command, Command { seconds: DEFAULT_SECONDS, top: DEFAULT_TOP, log: None });
+    assert_eq!(
+        command,
+        Command { seconds: DEFAULT_SECONDS, top: DEFAULT_TOP, log: None, record: false }
+    );
 }
 
 #[test]
@@ -33,6 +36,11 @@ fn parse_refuses_out_of_range_and_other_verbs() {
         "perf doctor --top 0",
         "perf doctor --top 51",
         "perf doctor --wat",
+        "perf doctor --record",
+        "perf doctor --record 0s",
+        "perf doctor --record 121s",
+        "perf doctor --record 60m",
+        "perf doctor --record 60s --seconds 60",
     ] {
         assert!(parse(&args(bad)).is_err(), "{bad}");
     }
@@ -122,20 +130,21 @@ fn processes_give_cpu_over_the_window_and_share_a_page_process() {
 }
 
 #[test]
-fn related_processes_report_wakeups_and_disk_writes_per_second() {
-    // The perf helper on Leo's laptop (2026-11-30): the app at 190% CPU, acpmux at 150%, fseventsd at 105%.
-    // Each is a row, with its wakeups (timers, polling, watchers) and disk writes (store writes, logs) per second.
+fn child_processes_report_wakeups_and_disk_writes_per_second() {
+    // The perf helper on Leo's laptop (2026-11-30): the app at 190% CPU and acpmux at 150%. Each process under
+    // the app or a daemon is a row, with its wakeups (timers, polling, watchers) and disk writes (store writes,
+    // logs) per second.
     let mut measured = Measured {
         wall_ns: 2_000_000_000,
-        handover: Ok(json!({"app_pid": 1, "daemon_pids": []})),
-        related: vec![(7, "child"), (8, "related"), (9, "related")],
+        handover: Ok(json!({"app_pid": 1, "daemon_pids": [2]})),
+        related: vec![(7, "child"), (8, "child")],
         ..Measured::default()
     };
     for (pid, name, cpu1, wake1, disk1) in [
         (1, "cmux NEXT", 3_800_000_000, 20_000, 4_000_000),
-        (7, "cmux-tui", 0, 0, 0),
-        (8, "acpmux", 3_000_000_000, 9_000, 2_000_000),
-        (9, "fseventsd", 2_100_000_000, 4_000, 0),
+        (2, "acpmux", 3_000_000_000, 9_000, 2_000_000),
+        (7, "cmux-tui-host", 100_000_000, 400, 0),
+        (8, "claude", 0, 0, 0),
     ] {
         measured.names.insert(pid, name.into());
         let at = |cpu_ns, wakeups, disk| Sample {
@@ -150,17 +159,17 @@ fn related_processes_report_wakeups_and_disk_writes_per_second() {
     let report = processes(&measured);
     let rows = report["rows"].as_array().unwrap();
     let names: Vec<&str> = rows.iter().map(|row| row["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["cmux NEXT", "acpmux", "fseventsd", "cmux-tui"]);
+    assert_eq!(names, ["cmux NEXT", "acpmux", "cmux-tui-host", "claude"]);
     assert_eq!(rows[0]["cpu_pct"], 190.0);
     assert_eq!(rows[0]["wakeups_per_s"], 10_000.0);
     assert_eq!(rows[0]["disk_write_bytes_per_s"], 2_000_000.0);
-    assert_eq!(rows[1]["role"], "related");
+    assert_eq!(rows[1]["role"], "daemon");
     assert_eq!(rows[1]["cpu_pct"], 150.0);
-    assert_eq!(rows[2]["cpu_pct"], 105.0);
-    assert_eq!(rows[3]["role"], "child");
+    assert_eq!(rows[2]["role"], "child");
+    assert_eq!(rows[2]["wakeups_per_s"], 200.0);
     let text = human(&json!({"processes": report}));
     assert!(
-        text.contains("wakeups/s") && text.contains("written/s") && text.contains("fseventsd"),
+        text.contains("wakeups/s") && text.contains("written/s") && text.contains("cmux-tui-host"),
         "{text}"
     );
 }
@@ -222,4 +231,55 @@ fn log_appends_one_line_per_run() {
     append_line(&path, &json!({"a": 1})).unwrap();
     append_line(&path, &json!({"a": 2})).unwrap();
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}\n{\"a\":2}\n");
+}
+
+#[test]
+fn parse_record_takes_its_window_in_seconds() {
+    for text in ["perf doctor --record 60s", "perf doctor --record 60"] {
+        let AppCommand::PerfDoctor(command) = parse(&args(text)).unwrap() else { panic!() };
+        assert_eq!((command.seconds, command.record, command.log), (60, true, None), "{text}");
+    }
+}
+
+fn recorded() -> Value {
+    json!({
+        "recording": false, "window_ms": 60000.0,
+        "spans": [
+            {"name": "stall.sidebar_rows", "count": 120, "total_ms": 900.0, "max_ms": 40.0, "share_pct": 1.5},
+            {"name": "stall.main_task", "detail": "owner=workspace", "count": 3, "total_ms": 300.0, "max_ms": 250.0, "share_pct": 0.5},
+        ],
+        "stalls_over_100ms": 1,
+        "stalls": [{"duration_ms": 250.0, "cpu_ms": 240.0, "task": "workspace.apply",
+                    "frames": ["0 CmuxNext SidebarListView.layoutRows() + 12", "1 CmuxNext WorkspaceStore.apply(_:) + 40"]}],
+    })
+}
+
+#[test]
+fn record_names_each_pass_share_and_stall_frames() {
+    let measured = Measured { seconds: 60, record: Some(Ok(recorded())), ..Measured::default() };
+    let report = report(&measured);
+    assert_eq!(report["passes"]["spans"][0]["name"], "stall.sidebar_rows");
+    let text = human(&report);
+    assert!(text.contains("passes (60000 ms):"), "{text}");
+    let sidebar = text.lines().find(|line| line.contains("stall.sidebar_rows")).unwrap();
+    assert!(sidebar.contains("1.50%") && sidebar.contains("900 ms"), "{sidebar}");
+    assert!(text.contains("stall.main_task owner=workspace"), "{text}");
+    assert!(text.contains("stalls over 100 ms: 1"), "{text}");
+    assert!(text.contains("250 ms (cpu 240 ms) workspace.apply"), "{text}");
+    assert!(text.contains("      0 CmuxNext SidebarListView.layoutRows() + 12"), "{text}");
+}
+
+#[test]
+fn without_record_there_are_no_passes_and_an_old_app_says_unavailable() {
+    let plain = report(&Measured { seconds: 10, ..Measured::default() });
+    assert!(plain.get("passes").is_none());
+    assert!(!human(&plain).contains("passes"));
+    let old = Measured {
+        seconds: 10,
+        record: Some(Err(json!({"code": "method_not_found"}))),
+        ..Measured::default()
+    };
+    let report = report(&old);
+    assert_eq!(report["passes"]["unavailable"], true);
+    assert!(human(&report).contains("passes: unavailable:"));
 }
