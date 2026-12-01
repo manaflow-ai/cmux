@@ -25,3 +25,12 @@ export function standInRanges(overscan: RowRange, mounted: readonly RowRange[]):
   if (from < overscan.last) out.push({ first: from, last: overscan.last });
   return out;
 }
+
+/// A scroll frame moving more than this many viewports skims (skimRows.experiment.ts): its view is
+/// stand-ins, not full rows, since at that speed nearly every row would be built for one frame.
+export const SKIM_VIEWPORTS = 1;
+
+/// Whether a scroll frame that moved `delta` px in a `height` px scroller skims.
+export function skimFrame(delta: number, height: number): boolean {
+  return height > 0 && Math.abs(delta) > height * SKIM_VIEWPORTS;
+}

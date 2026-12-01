@@ -120,7 +120,8 @@ import { useEndedReplyCheck } from "./conversation/replyJudge";
 import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "./scrollPacer";
 import { transcriptScrollPacer } from "./transcriptScrollPacer.experiment";
 import { FrameGuard } from "./conversation/frameGuard";
-import { STAND_IN_VIEWPORTS, standInRanges } from "./conversation/standIns";
+import { STAND_IN_VIEWPORTS, skimFrame, standInRanges } from "./conversation/standIns";
+import { skimRows } from "./conversation/skimRows.experiment";
 import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
 import { TRAY_GHOST } from "./subagents/trayMotionModel";
@@ -1241,6 +1242,8 @@ function TranscriptView({
   /// Jump up's arm (jumpUp.experiment.ts), read once: `off` (default) draws no Jump up and keeps no
   /// place on scroll.
   const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on");
+  /// Skim rows' arm (skimRows.experiment.ts), read once: `off` (default) mounts full rows every frame.
+  const [skimOn] = useState(() => experimentArm(skimRows) === "on");
   const chasing = followArm !== "eased";
   /// The `send` arm (the product's): only a send's rise chases; a streaming reply, arriving row and
   /// turn end move rows at once, as Claude Code's transcript only appends (Leo, 2026-11-09: "these
@@ -4505,12 +4508,20 @@ function TranscriptView({
   // old offset (Show less on a long prompt) would otherwise drop the row and the hold (foldAnchor.ts).
   const foldAt = Number(foldAnchor.current?.toggle.closest(".acpmux-row")?.getAttribute("aria-posinset")) - 1;
   if (foldAt >= 0 && foldAt < rows.length && !heldIndices.includes(foldAt)) heldIndices.push(foldAt);
+  // A scrolled frame moving more than a viewport (a scrollbar drag or fast fling) skims: only the rows on
+  // screen mount in full; its lead, trail and warm rows are stand-ins at placed boxes (skimRows.experiment.ts,
+  // off by default). At that speed nearly every row was new DOM each frame, most of them off screen. The
+  // full lead and warm rows mount once a frame moves a viewport or less, or the lead resets
+  // (SCROLL_LEAD_IDLE_MS); a stand-in reports no drawn height, so placement holds.
+  const skimming = skimOn && !renderFollowing && !sessionSwitched && !flowing && skimFrame(renderScroll.delta, height);
   // A hidden page's released transcript mounts no row (HIDDEN RELEASE above); its layout stays.
   const mountedRanges = rowsReleased
     ? []
-    : heldIndices.length === 0
-      ? scrolledRanges
-      : mergeRowRanges([...scrolledRanges, ...heldIndices.map((index) => ({ first: index, last: index + 1 }))]);
+    : skimming
+      ? mergeRowRanges([onScreen, ...heldIndices.map((index) => ({ first: index, last: index + 1 }))])
+      : heldIndices.length === 0
+        ? scrolledRanges
+        : mergeRowRanges([...scrolledRanges, ...heldIndices.map((index) => ({ first: index, last: index + 1 }))]);
   // A viewport either side of the view is never bare spacer: unmounted rows there are stand-ins at their
   // placed box (conversation/standIns.ts). Not during a drag flow (rows leave placed tops) or chat load.
   const standIns =
@@ -7660,6 +7671,7 @@ function TranscriptView({
       `${standInRun.first}:${standInRun.last}`,
       anchor,
       outrun,
+      skimOn && !followed && skimFrame(delta, height),
       followed,
       jump,
       top - at > 0.5,
