@@ -2804,6 +2804,7 @@ class ChildPathStubNamesTests(unittest.TestCase):
         patch = mock.patch.object(tempfile, "tempdir", str(self.temp))
         patch.start()
         self.addCleanup(patch.stop)
+        self.resolver["SHARED_TEMP"] = (str(self.temp),)
 
     def path_dir(self, label, *names, mode=0o755):
         directory = self.root / label
@@ -2926,6 +2927,51 @@ class ChildPathStubNamesTests(unittest.TestCase):
         again = self.child_path(entry)
         self.assertIn("exit 127", (again / ".stub" / "not-listed").read_text())
         self.assertEqual(sorted(os.listdir(self.temp)), [first.name])
+
+    def test_sessions_with_their_own_tmpdir_share_one_directory(self):
+        """An acpmux session has its own TMPDIR; a PATH directory kept there was made again by every
+        session: cherry-chi-2, 2026-12-01, 131 of them, 330k inodes, /tmp out of inodes."""
+        entry = self.path_dir("bin", "probe")
+        first = self.child_path(entry)
+        session = self.root / "session-tmp"
+        session.mkdir()
+        with mock.patch.object(tempfile, "tempdir", str(session)):
+            second = self.child_path(entry)
+        self.assertEqual(second, first)
+        self.assertEqual(os.listdir(session), [])
+
+    def test_a_shared_directory_that_refuses_falls_back_to_the_own_one(self):
+        entry = self.path_dir("bin", "probe")
+        shared = self.root / "shared"
+        shared.mkdir()
+        self.resolver["SHARED_TEMP"] = (str(shared),)
+        plan_name = self.child_path(entry).name
+        taken = shared / plan_name
+        os.rename(taken, self.root / "moved")
+        taken.mkdir(mode=0o755)  # not owned_dir: as if another user took the name
+        (taken / "x").write_text("")
+        own = self.child_path(entry)
+        self.assertEqual(own.parent, self.temp)
+        self.assertEqual(own.name, plan_name)
+
+    def test_an_old_unused_plan_is_pruned_and_a_reused_one_kept(self):
+        entry = self.path_dir("bin", "probe")
+        reused = self.child_path(entry)
+        other = self.path_dir("other", "tool")
+        old = self.child_path(other)
+        staging = self.temp / "cmux-pre-commit-path.leftover"
+        staging.mkdir(mode=0o700)
+        day = self.resolver["PRUNE_AFTER_S"] + 60
+        for path in (reused, old, staging):
+            os.utime(path, (time.time() - day, time.time() - day))
+        self.child_path(entry)  # reused: touched, so kept
+        (Path(entry) / "added").write_text("#!/bin/sh\nexit 0\n")
+        (Path(entry) / "added").chmod(0o755)
+        newest = self.child_path(entry)  # a new plan: prunes what no commit touched
+        self.assertTrue(reused.is_dir())
+        self.assertTrue(newest.is_dir())
+        self.assertFalse(old.exists())
+        self.assertFalse(staging.exists())
 
 # Detector: every command the pre-commit hook runs is a shell builtin, a function
 # the hook defines, or a tool the hook's one resolver (resolve_tool) returned.
