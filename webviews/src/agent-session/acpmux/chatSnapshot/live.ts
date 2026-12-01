@@ -554,7 +554,6 @@ export function watchChatSnapshot(
       return;
     }
     const due = Math.max(changedAt + QUIET_MS, wroteAt + WRITE_GAP_MS) - now;
-    ((view as any).__snapDbg ??= []).push(`DBGSNAP t=${Math.round(now)} resting=${slackTimers.resting} idleWrites=${idleWrites.length} due=${Math.round(due)}`);
     // On the page's shared timer, up to a heartbeat late: the quiet write rides a beat instead of
     // waking a chat at rest by itself (slackTimers.ts).
     // On the beat that rests the page (`atRest`) the write goes now, ahead of QUIET_MS and WRITE_GAP_MS:
@@ -564,7 +563,6 @@ export function watchChatSnapshot(
     timer = slackTimers.later(
       (atRest) => {
         timer = undefined;
-        ((view as any).__snapDbg ??= []).push(`DBGSNAP run t=${Math.round(performance.now())} atRest=${atRest}`);
         const late = atRest ? 0 : Math.max(changedAt + QUIET_MS, wroteAt + WRITE_GAP_MS) - performance.now();
         if (late > 1) schedule();
         else write(atRest ? "rest" : "quiet");

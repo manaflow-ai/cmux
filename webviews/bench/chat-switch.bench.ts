@@ -59,6 +59,9 @@ const MAX_WARM = Number(process.env.MAX_WARM ?? 400);
 const CHURN = Number(process.env.CHURN ?? 40);
 const SAMPLE_EVERY = 4;
 const QUIET_MS = 1_000;
+/// After the page's first idle moment past `settled`, this long more (frameBudget's QUIET_FRAMES at 60 Hz is
+/// 200 ms) before the at-rest window: the frames that idle work asked for end first.
+const IDLE_SETTLE_MS = 300;
 if (!Number.isInteger(CHURN) || CHURN <= 5 * SAMPLE_EVERY || CHURN % SAMPLE_EVERY)
   throw new Error(`CHURN must be a multiple of ${SAMPLE_EVERY} over ${5 * SAMPLE_EVERY}`);
 const LATENCY = Number(process.env.LATENCY ?? 0);
@@ -362,6 +365,8 @@ try {
     shifts: { at: number; value: number; moved: string[] }[];
     sent: string[];
     quiet?: Idle;
+    /** ms from settled until the page's first idle moment (the 5 s window starts IDLE_SETTLE_MS after). */
+    drainMs?: number;
     steady?: Idle;
     attach: number;
     reconciled: number;
@@ -676,19 +681,39 @@ try {
         );
       const sent = calls.map((call) => `${call.method}${call.sessionId === B ? " (B)" : ""}`);
       let quiet: Idle | undefined;
+      let drainMs: number | undefined;
       let steady: Idle | undefined;
       if (still) {
         await settledAt(page);
-        if (process.env.DRAIN === "1") await page.evaluate(() => new Promise((r) => requestIdleCallback(() => setTimeout(r, 300))));
+        // `settled` polls the scroller every frame, and that loop leaves the page no idle period: the work
+        // the page put off to its first idle moment (requestIdleCallback, some queued since load) had not
+        // run yet, so it ran in the window's first 150 ms with the frames it asks for (15 to 38 wakeups
+        // at 12 benches at once, 0 with this). The window starts once the page reached an idle moment
+        // and IDLE_SETTLE_MS more passed; how long the first took prints as `idle after` (and posts as
+        // `idle_after_ms`), so work that holds the page awake past `settled` still shows.
+        drainMs = await page.evaluate(
+          (settleMs) =>
+            new Promise<number>((resolve) => {
+              const start = performance.now();
+              requestIdleCallback(
+                () => {
+                  const idleAt = performance.now() - start;
+                  setTimeout(() => resolve(idleAt), settleMs);
+                },
+                { timeout: 5_000 },
+              );
+            }),
+          IDLE_SETTLE_MS,
+        );
         const dbgStart = await page.evaluate(() => Math.round(performance.now()));
         [quiet] = await measureIdle([{ page, cdp }]);
-        if (quiet!.wakeups > 0) console.log(`DBGSNAP window=${dbgStart}\n` + (await page.evaluate(() => ((window as any).__snapDbg ?? []).join("\n"))));
+        if (quiet!.wakeups > 0) console.log(`DBGSNAP window=${dbgStart}\n` + (await page.evaluate(() => ((window as any).__snapDbg ?? []).slice(-40).join("\n"))));
         // Then the chat left alone, past the beat before a page rests (pageHealth.ts) and its slack
         // jobs' windows (slackTimers.ts): with nothing changing, nothing should wake.
         await new Promise((resolve) => setTimeout(resolve, STEADY_AFTER_MS));
         [steady] = await measureIdle([{ page, cdp }], STEADY_MS);
       }
-      return { ...got, sent, ...(quiet ? { quiet } : {}), ...(steady ? { steady } : {}) };
+      return { ...got, sent, ...(quiet ? { quiet, drainMs } : {}), ...(steady ? { steady } : {}) };
     } finally {
       await context.close();
     }
@@ -792,7 +817,7 @@ try {
     perfRow({ name: `chat_switch.${key}.cls`, p50: cls, p95: cls, unit: "score", target: 0, floor: 0.001 });
     const quiet = rounds.at(-1)!.quiet!;
     console.log(
-      `  at rest for 5 s: ${quiet.wakeups} wakeups (${quiet.timeouts} timeouts, ${quiet.intervals} intervals, ` +
+      `  at rest for 5 s (idle after ${rounds.at(-1)!.drainMs?.toFixed(0) ?? "-"} ms): ${quiet.wakeups} wakeups (${quiet.timeouts} timeouts, ${quiet.intervals} intervals, ` +
         `${quiet.frames} frames, ${quiet.idleCallbacks} idle callbacks, ${quiet.animations} animations), ` +
         `${quiet.cpuMs?.toFixed(1) ?? "-"} ms of renderer tasks` +
         (quiet.sources.length ? `; ${quiet.sources.slice(0, 24).join("; ")}` : ""),
@@ -806,6 +831,9 @@ try {
       floor: 0.5,
       ...(quiet.sources.length ? { sources: quiet.sources } : {}),
     });
+    // How long the work put off to idle held the page awake past `settled` (the window starts after it).
+    const drainMs = rounds.at(-1)!.drainMs;
+    if (drainMs !== undefined) perfRow({ name: `chat_switch.${key}.idle_after_ms`, p50: drainMs, p95: drainMs });
     if (quiet.cpuMs !== null)
       perfRow({
         name: `chat_switch.${key}.idle_cpu_ms`,
