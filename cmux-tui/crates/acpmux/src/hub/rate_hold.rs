@@ -367,7 +367,10 @@ impl Hub {
                 (None, None) => return false,
             }
         };
-        let idle = u64::try_from(self.idle_period(session, idle).as_millis()).unwrap_or(u64::MAX);
+        // The chat's period under the daemon's idle policy (`residency.rs`): under `adaptive-v1` a
+        // hold longer than its period hibernates it, as its idle timer does.
+        let idle =
+            u64::try_from(self.idle_period_for(session, idle).as_millis()).unwrap_or(u64::MAX);
         until > now_ms().saturating_add(idle) && self.continuation_waits_on_hold(session)
     }
 
@@ -429,7 +432,7 @@ impl Hub {
             self.park_rate_hold(session, turn, strikes, now);
             return true;
         }
-        let limits = session.meta().usage_limits;
+        let limits = session.read_meta(|m| m.usage_limits.clone());
         let reset = super::auto_resume::reset_hint::reset_at(error, limits.as_ref(), now);
         let until = reset.max(not_before).unwrap_or(now + MIN_HOLD_MS);
         self.hold_for_rate_limit(session, turn, until, false);
@@ -603,7 +606,7 @@ impl Hub {
             .or_else(|| self.spawned_by_session(session))
             .and_then(|p| self.resolve(&p).ok())
             .filter(|p| p.id != session.id);
-        let name = session.meta().name;
+        let name = session.read_meta(|m| m.name.clone());
         let Some(parent) = parent else {
             tracing::warn!(session = %session.id, strikes, "rate limit: parked, no session to tell");
             return;
@@ -970,43 +973,14 @@ pub(crate) fn until_line(until: u64) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "rate_hold_sleep_tests.rs"]
 mod sleep_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "rate_hold_moved_tests.rs"]
 mod moved_tests;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_backoff_doubles_from_its_base_up_to_half_an_hour() {
-        let waits: Vec<u64> = (1..=8).map(|n| backoff_ms(n, MIN_HOLD_MS) / 1000).collect();
-        assert_eq!(waits, [60, 120, 240, 480, 960, 1800, 1800, 1800]);
-        assert_eq!(backoff_ms(0, MIN_HOLD_MS), MIN_HOLD_MS);
-        assert_eq!(backoff_ms(u32::MAX, MIN_HOLD_MS), MAX_HOLD_MS);
-        assert_eq!(backoff_ms(3, 20), 80);
-    }
-
-    #[test]
-    fn the_base_is_the_continuations_minute() {
-        assert_eq!(backoff_base(&[10_000, 60_000, 300_000, 1_200_000]), 60_000);
-        assert_eq!(backoff_base(&[25]), 25);
-        assert_eq!(backoff_base(&[]), MIN_HOLD_MS);
-    }
-
-    #[test]
-    fn the_park_line_says_how_to_go_on() {
-        let line = park_line("claude-sr2-coord", 6, Some(334_751));
-        assert_eq!(
-            line,
-            "acpmux: claude-sr2-coord is waiting out the rate limit: its last 6 turns failed on \
-             it (HTTP 429), context 334K tokens. It is parked with its queue kept and tries \
-             again by itself every half hour (compacted first); `acpmux retry claude-sr2-coord` \
-             or the person's own prompt sends it on now."
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "rate_hold_tests.rs"]
+mod tests;

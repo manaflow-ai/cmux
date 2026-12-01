@@ -16,6 +16,46 @@ use cmux_worktree_care::schedule::Refused;
 /// How often the timer (and the daemon's care worker) looks at the disk.
 pub const TICK_SECS: u64 = 300;
 
+/// The longest one timer tick may run before it ends itself. launchd starts no
+/// tick while one runs and has no run limit of its own, so a tick that never
+/// returns stops care on that machine for good: a CI Mac, 2026-11-28/29, kept
+/// one `care tick` from its first load for over 27 h while its disk filled at
+/// 11 GiB/h ("last pass 1649 min ago", spacing 360 min). The pass lock is a
+/// flock, so ending the process frees it and the next tick runs. A real pass takes
+/// seconds to minutes; this is well past that.
+pub const TICK_DEADLINE_SECS: u64 = 30 * 60;
+
+/// [`tick`] with a run limit: the pass runs on its own thread and, past [`TICK_DEADLINE_SECS`],
+/// this returns an error instead of waiting on it. `care tick` then returns from `main`, which
+/// ends the process and the stuck thread with it, and the kernel frees the pass flock. Only
+/// `care tick` uses it: the daemon's worker runs passes on its own thread.
+pub fn tick_within_deadline(force: bool) -> Result<Tick, String> {
+    run_within(std::time::Duration::from_secs(TICK_DEADLINE_SECS), move || tick(force))
+}
+
+fn run_within<T: Send + 'static>(
+    limit: std::time::Duration,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (done, finished) = std::sync::mpsc::channel();
+    std::thread::Builder::new()
+        .name("care-tick".into())
+        .spawn(move || {
+            let _ = done.send(work());
+        })
+        .map_err(|error| format!("could not start the care tick: {error}"))?;
+    match finished.recv_timeout(limit) {
+        Ok(result) => result,
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(format!(
+            "care tick still running after {} s; ending it so the next tick can run",
+            limit.as_secs()
+        )),
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+            Err("the care tick ended without a result".into())
+        }
+    }
+}
+
 pub const SETTING_CLEAN_BUILD_CACHES: &str = "worktrees.cleanBuildCaches";
 pub const SETTING_AUTO_CLEANUP: &str = "worktrees.autoCleanup";
 pub const FAMILY_SETTING_PREFIX: &str = "care.families.";
@@ -184,9 +224,45 @@ pub const LABEL: &str = "com.cmux.care";
 
 pub fn systemd_service(exe: &Path) -> String {
     format!(
-        "[Unit]\nDescription=cmux care: keep this machine's disk under budget\n\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nExecStart={} care tick\n",
-        exe.display()
+        "[Unit]\nDescription=cmux care: keep this machine's disk under budget\n\n[Service]\nType=oneshot\nNice=10\nIOSchedulingClass=idle\nTimeoutStartSec={t}s\nExecStart={} care tick\n",
+        systemd_quote(&exe.to_string_lossy()),
+        t = TICK_DEADLINE_SECS + 60
     )
+}
+
+/// One `ExecStart=` word: double-quoted, `\` and `"` escaped, `%` doubled
+/// (a specifier otherwise), `$` doubled (a variable otherwise), so a path
+/// with spaces or those characters stays one program path.
+fn systemd_quote(word: &str) -> String {
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push('"');
+    for c in word.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '%' => out.push_str("%%"),
+            '$' => out.push_str("$$"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Text for a plist `<string>`.
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 pub fn systemd_timer() -> String {
@@ -199,19 +275,29 @@ pub fn systemd_timer() -> String {
 pub fn launch_agent(exe: &Path) -> String {
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key><string>{LABEL}</string>\n  <key>ProgramArguments</key>\n  <array><string>{}</string><string>care</string><string>tick</string></array>\n  <key>StartInterval</key><integer>{TICK_SECS}</integer>\n  <key>RunAtLoad</key><true/>\n  <key>ProcessType</key><string>Background</string>\n  <key>LowPriorityIO</key><true/>\n  <key>Nice</key><integer>10</integer>\n</dict>\n</plist>\n",
-        exe.display()
+        xml_escape(&exe.to_string_lossy())
     )
 }
 
 /// Writes `content` to `path` unless it already holds it; whether it wrote.
 fn write_if_changed(path: &Path, content: &str) -> Result<bool, String> {
-    if std::fs::read_to_string(path).is_ok_and(|old| old == content) {
+    let same = crate::home_fs::OpenOptions::new()
+        .read(true)
+        .open(path)
+        .ok()
+        .and_then(|mut file| {
+            use std::io::Read as _;
+            let mut old = String::new();
+            file.read_to_string(&mut old).ok().map(|_| old == content)
+        })
+        .unwrap_or(false);
+    if same {
         return Ok(false);
     }
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        crate::home_fs::create_dirs(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    std::fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))?;
+    crate::home_fs::write(path, content).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(true)
 }
 
@@ -282,29 +368,6 @@ fn whoami() -> String {
     std::env::var("USER").unwrap_or_default()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_timer_files_run_the_tick_every_five_minutes() {
-        let files = timer_files(Path::new("/h"), Path::new("/bin/acpmux"), false);
-        assert_eq!(files.len(), 2);
-        assert!(files[0].0.ends_with(".config/systemd/user/cmux-care.service"));
-        assert!(files[0].1.contains("ExecStart=/bin/acpmux care tick"));
-        assert!(files[1].1.contains("OnUnitActiveSec=5min"));
-        let mac = timer_files(Path::new("/h"), Path::new("/bin/acpmux"), true);
-        assert!(mac[0].1.contains("<integer>300</integer>"));
-        assert!(mac[0].1.contains("<string>care</string><string>tick</string>"));
-    }
-
-    #[test]
-    fn writing_a_file_twice_changes_nothing_the_second_time() {
-        let dir = std::env::temp_dir().join(format!("care-timer-{}", now_ms()));
-        let path = dir.join("a/b.timer");
-        assert!(write_if_changed(&path, "x").unwrap());
-        assert!(!write_if_changed(&path, "x").unwrap());
-        assert!(write_if_changed(&path, "y").unwrap());
-        let _ = std::fs::remove_file(&path);
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "care_machine_tests.rs"]
+mod tests;

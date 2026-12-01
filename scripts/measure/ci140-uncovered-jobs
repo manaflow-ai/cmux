@@ -30,9 +30,10 @@ def tree_inputs() -> list[str]:
 
 
 def steps_inputs(job: str) -> list[str]:
-    data = tomllib.loads((ROOT / "ci/steps.toml").read_text())
+    sys.path.insert(0, str(ROOT / "scripts/ci"))
+    import ci_steps  # the table and its ci/steps.d step files, merged
     globs: list[str] = []
-    for step in data.get("step", {}).values():
+    for step in ci_steps.raw_steps().values():
         if step.get("job") == job:
             globs += step.get("inputs", ["**"])  # a step with no inputs reads everything
     return globs
@@ -71,6 +72,8 @@ def selectors():
          lambda ch: any(glob_hit(p, g) for p in ch for g in tin)),
         ("cmux-next guards", "cmux-next CI guard group", "cmux-next CI guard group", guard),
         ("pr router", "pr pipeline / web-browser", "pr pipeline / web-browser",
+         lambda ch: any(glob_hit(p, g) for p in ch for g in wb)),
+        ("pr router", "pr web pipeline / web-browser", "pr web pipeline / web-browser",
          lambda ch: any(glob_hit(p, g) for p in ch for g in wb)),
         # 16 of its steps scan the whole workspace ("$GITHUB_WORKSPACE"): every path is an input.
         ("cmux-next · <SHA>", "cmux-next checks (god files", "cmux-next checks", lambda ch: bool(ch)),

@@ -388,9 +388,8 @@ fn normalize_line(line: &str) -> String {
 fn normalize_word(word: &str) -> String {
     let trimmed = word.trim_matches(|c: char| "()[],;".contains(c));
     let is_hex = trimmed.len() > 4
-        && trimmed
-            .strip_prefix("0x")
-            .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_hexdigit()));
+        && trimmed.starts_with("0x")
+        && trimmed.get(2..).is_some_and(|h| h.chars().all(|c| c.is_ascii_hexdigit()));
     if is_hex {
         return word.replace(trimmed, "<HEX>");
     }
@@ -467,7 +466,7 @@ pub fn derive_signature(output: &str, root: Option<&str>) -> Vec<String> {
         if MARKS.iter().any(|m| line.contains(m)) && !lines.iter().any(|l| l == line) {
             // A panic line names the test thread; the message after it is the signature.
             let line = match line.find("panicked at ") {
-                Some(at) => line.get(at..).unwrap_or_default().to_owned(),
+                Some(at) => line.get(at..).unwrap_or(line).to_owned(),
                 None => line.to_owned(),
             };
             lines.push(line.chars().take(240).collect());

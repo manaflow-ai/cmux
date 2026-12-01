@@ -110,7 +110,7 @@ pub(super) fn split(command_args: &[String]) -> Option<(Scope, &[String])> {
     scope.owns(rest.first().map(String::as_str)).then_some((scope, rest))
 }
 
-const VERBS: &str = "run, new, show, pause, resume, start, stop, rm, exec, fork, snapshot, access, key, creation, file, tailnet";
+const VERBS: &str = "run, new, show, pause, resume, start, stop, rm, exec, fork, snapshot, access, key, creation, file, logout, tailnet";
 
 /// `cmux vm`'s usage for the VM API verbs; `cmux vm --help` adds the Cloud verbs.
 fn help() -> String {
@@ -761,7 +761,7 @@ pub(super) fn app_present(
 
 /// `cmux vm new --help`: both routes, the app's first.
 const NEW_HELP: &str = "\
-usage: cmux vm new [--name NAME] [--size small|medium|large|xlarge] [--persistent]
+usage: cmux vm new [--name NAME] [--size small|medium|large|xlarge|VCPUxGIB] [--persistent]
                    [--repo OWNER/NAME[@REF]] [--machine-config FILE]
                    [--bootstrap lane --bootstrap-script FILE]
                    [--wait [--timeout SECONDS]] [--timings] [--json]
@@ -775,7 +775,7 @@ running; a few minutes on cmux Cloud) and resumes when you open it again.
 --persistent keeps it running; `cmux vm set-idle-pause` sets the timeout.
 
   cmux vm new
-  cmux vm new --name api-dev --size medium --repo OWNER/NAME
+  cmux vm new --name api-dev --size 6x12 --repo OWNER/NAME   (any VCPUxGIB; 1 vCPU is made at the 2 floor)
   cmux vm new --name api-dev --machine-config .cmux/machine.toml --wait
 
 --wait answers once the VM is ready: running, its machine config applied
@@ -1077,24 +1077,38 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if is_token_create(&plan) && !has_own_credential(&env) {
         return Some(mint_through_app(&global, &plan));
     }
-    Some(run_in_process(plan, scope, &env))
+    let code = run_in_process(plan, scope, &env);
+    if code == 0
+        && let [verb, vm_id, ..] = rest
+        && matches!(verb.as_str(), "resume" | "start")
+        && !vm_id.starts_with('-')
+    {
+        super::vm_tailnet::stand_down_if_moved(vm_id, &env);
+    }
+    Some(code)
 }
 
-/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler (crate cmux-vm-pool). It talks to
-/// Freestyle, GCE and GitHub with their own credentials (`cmux vm pool --help`), not the VM API's.
-fn run_pool(tail: &[String], output: OutputMode, env: &dyn Fn(&str) -> Option<String>) -> i32 {
-    let runtime = match client_runtime() {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("cmux: cannot start the pool client: {error}");
-            return 1;
-        }
-    };
+/// `cmux vm pool …`: the CI runner pool's surge, idle pause and scheduler. The pool tool is private
+/// (manaflow-ai/cmux-platform crates/cmux-vm-pool); this runs its `cmux-vm-pool` binary from PATH with the
+/// same words, and says so when it is not installed.
+fn run_pool(tail: &[String], output: OutputMode, _env: &dyn Fn(&str) -> Option<String>) -> i32 {
     let mut words = tail.to_vec();
     if output == OutputMode::Json {
         words.push("--json".to_owned());
     }
-    runtime.block_on(cmux_vm_pool::cli::run(&words, env, &mut std::io::stdout().lock()))
+    match std::process::Command::new("cmux-vm-pool").args(&words).status() {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "cmux: `cmux vm pool` needs the cmux-vm-pool tool on PATH (built from the private platform repository)"
+            );
+            127
+        }
+        Err(error) => {
+            eprintln!("cmux: cannot start cmux-vm-pool: {error}");
+            1
+        }
+    }
 }
 
 /// Headless `vm new` with a bootstrap, a machine config or `--wait`: the create's plan with
