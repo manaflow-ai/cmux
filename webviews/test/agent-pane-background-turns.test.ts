@@ -446,8 +446,10 @@ test("a subagent done after the next user prompt stays folded with its owner bac
   expect(closed.some((item) => item.id === "prompt-2")).toBe(true);
   expect(closed.some((item) => item.id === "answer-2")).toBe(true);
 
-  // Disclosure of the original background line reveals the late completion in chronology order.
-  const opened = drawn([...tray], [owner]);
+  // Disclosure of the original background line reveals the late completion in chronology order, in
+  // the later turn's "Worked for" fold (#56287: a subagent's end folds under the turn it ended in).
+  expect(drawn([...tray], ["worked-prompt-2"]).some((item) => item.id === done.id)).toBe(false);
+  const opened = drawn([...tray], [owner, "worked-prompt-2"]);
   expect(opened.some((item) => item.id === done.id)).toBe(true);
   expect(opened.indexOf(opened.find((item) => item.id === done.id)!)).toBeGreaterThan(
     opened.findIndex((item) => item.id === "prompt-2"),
@@ -560,11 +562,14 @@ test("a late subagent done line follows its line's toggles across reused turn vi
   const closedSet = new Set<string>();
   const closed = turnViewFrom(tray, closedSet, { now });
   expect(shows(closed)).toBe(false);
-  // Open the original line: the later turn holding the done line draws it.
-  const opened = turnViewFrom(tray, new Set([owner]), { now }, closed);
+  // Open the original line: the later turn holding the done line draws it, under that turn's
+  // "Worked for" (#56287: a subagent's end folds under the turn it ended in).
+  const worked = "worked-prompt-2";
+  expect(shows(turnViewFrom(tray, new Set([worked]), { now }, closed))).toBe(false);
+  const opened = turnViewFrom(tray, new Set([owner, worked]), { now }, closed);
   expect(shows(opened)).toBe(true);
   // Close it again from the open view: hidden again, not a stale open row.
-  const closedAgain = turnViewFrom(tray, new Set<string>(), { now }, opened);
+  const closedAgain = turnViewFrom(tray, new Set([worked]), { now }, opened);
   expect(shows(closedAgain)).toBe(false);
 
   // A row streamed into the last turn reuses the earlier turns and keeps the done line hidden.
@@ -574,7 +579,7 @@ test("a late subagent done line follows its line's toggles across reused turn vi
   expect(shows(next)).toBe(false);
   expect(next.rows.some((item) => item.id === "answer-3b")).toBe(true);
   // ... and shows it while the line is open.
-  const openSet = new Set([owner]);
+  const openSet = new Set([owner, worked]);
   const openBase = turnViewFrom(tray, openSet, { now });
   const openNext = turnViewFrom(streamed, openSet, { now }, openBase);
   expect(openNext.reusedRows).toBeGreaterThan(0);

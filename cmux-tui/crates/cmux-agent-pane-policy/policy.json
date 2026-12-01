@@ -143,7 +143,7 @@
     "_acpmux/bookmark_get": {"params": ["sessionId"], "acpmux": []},
     "_acpmux/turn_shots": {"params": ["sessionId", "turnId"], "acpmux": []},
     "_acpmux/bookmark_set": {"params": ["sessionId", "seq", "bookmarked"], "acpmux": []},
-    "_acpmux/perf": {"params": ["op", "after", "limit", "waitMs", "page", "windowMs", "spans", "renders", "frames", "layoutShifts", "bytes", "bucketMs", "gaps"], "acpmux": []},
+    "_acpmux/perf": {"params": ["op", "after", "limit", "waitMs", "page", "windowMs", "spans", "renders", "frames", "layoutShifts", "bytes", "bucketMs", "gaps", "painter"], "acpmux": []},
     "_acpmux/host_overload": {"params": [], "acpmux": []},
     "_acpmux/trace/spans": {"params": ["process", "pid", "spans"], "acpmux": []},
     "_acpmux/trace/status": {"params": [], "acpmux": []},

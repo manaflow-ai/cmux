@@ -8,6 +8,7 @@ import {
   ShiftSampler,
   startRenderCounts,
 } from "./renderCounts";
+import { settleReact } from "../../../test/support/domTeardown";
 
 // The hook must be in place before react-dom loads, so react-dom is imported after it here, as main.tsx does.
 installRenderHook();
@@ -64,6 +65,7 @@ describe("rerender counts", () => {
       expect(counts.stop().commits).toBe(2);
       await act(async () => root.unmount());
     } finally {
+      await settleReact();
       restore(scope, "document", saved.document);
       restore(scope, "window", saved.window);
       await window.happyDOM.close();
