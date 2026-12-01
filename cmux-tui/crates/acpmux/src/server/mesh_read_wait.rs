@@ -35,16 +35,16 @@ pub(super) fn key(params: &Value) -> Option<&str> {
 
 /// The receiving side: the wait is on this session, keyed by its id, for at most [`SLICE`].
 pub(super) fn receive(params: &mut Value, session: &str) {
-    params["sessions"] = json!([session]);
+    set(params, "sessions", json!([session]));
     let asked = params.get("timeoutMs").and_then(Value::as_u64);
-    params["timeoutMs"] = json!(slice_ms(asked));
+    set(params, "timeoutMs", json!(slice_ms(asked)));
     // One chat is waited on, so whatever key the asker named it by is this one.
     if let Some(seq) = params
         .get("afterSeq")
         .and_then(Value::as_object)
         .and_then(|after| after.values().find_map(Value::as_u64))
     {
-        params["afterSeq"] = json!({session: seq});
+        set(params, "afterSeq", json!({session: seq}));
     }
 }
 
@@ -52,6 +52,14 @@ pub(super) fn receive(params: &mut Value, session: &str) {
 pub(super) fn slice_ms(asked: Option<u64>) -> u64 {
     let most = u64::try_from(SLICE.as_millis()).unwrap_or(u64::MAX);
     asked.map_or(most, |ms| ms.min(most))
+}
+
+/// Sets `key` on an object `params`; anything else is left as it is (a read's params are an
+/// object, `read` builds them so).
+fn set(params: &mut Value, key: &str, value: Value) {
+    if let Some(object) = params.as_object_mut() {
+        object.insert(key.to_owned(), value);
+    }
 }
 
 /// Whether `e` is a far build's refusal of a wait it does not take.
@@ -75,17 +83,17 @@ pub(super) async fn slices(
     if let Some(seq) = params.pointer("/afterSeq").and_then(Value::as_object).and_then(|after| {
         after.get(key).or_else(|| after.get(rest)).or_else(|| after.values().next())
     }) {
-        asked["afterSeq"] = json!({rest: seq});
+        set(&mut asked, "afterSeq", json!({rest: seq}));
     }
     loop {
         let left = total.map(|t| t.saturating_sub(started.elapsed()));
         let slice = slice_ms(left.map(|l| u64::try_from(l.as_millis()).unwrap_or(u64::MAX)));
-        asked["timeoutMs"] = json!(slice);
+        set(&mut asked, "timeoutMs", json!(slice));
         let reply = match read(mesh, host, rest, method::MUX_WAIT, &asked).await {
             Err(e) if unsupported(&e) => return None,
             other => other,
         };
-        let again = reply.as_ref().is_ok_and(|r| r["timedOut"] == json!(true))
+        let again = reply.as_ref().is_ok_and(|r| r.get("timedOut") == Some(&json!(true)))
             && left.is_none_or(|l| l > Duration::from_millis(slice));
         if !again {
             return Some(reply);
