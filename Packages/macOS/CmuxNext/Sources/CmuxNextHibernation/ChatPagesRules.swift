@@ -5,7 +5,7 @@ import Foundation
 /// and when each freezes or goes. A failure (the linked library without the op, a reply that does not
 /// decode) stops a debug build and returns `fallback` in a release one.
 enum ChatPagesRules {
-    static func call<In: Encodable, Out: Decodable>(_ op: String, _ input: In, fallback: @autoclosure () -> Out) -> Out {
+    nonisolated static func call<In: Encodable, Out: Decodable>(_ op: String, _ input: In, fallback: @autoclosure () -> Out) -> Out {
         guard let request = try? JSONEncoder().encode(input) else {
             assertionFailure("chat_pages.\(op): request does not encode")
             return fallback()
@@ -25,7 +25,7 @@ enum ChatPagesRules {
         return reply
     }
 
-    struct Keeps: Encodable {
+    nonisolated struct Keeps: Encodable {
         var settingEnabled = false
         var excessNewTab = false
         var heldAwake = false
@@ -50,7 +50,7 @@ enum ChatPagesRules {
         exemption(call("hidden_keeps_awake", facts, fallback: String?.some("disabled")))
     }
 
-    struct ThresholdRequest: Encodable {
+    nonisolated struct ThresholdRequest: Encodable {
         var idleWait: Double
         var idleReleaseUnderWarning: Double
         var minimumHidden: Double
@@ -58,13 +58,13 @@ enum ChatPagesRules {
         var settingThreshold: Double?
     }
 
-    struct Threshold: Decodable { var idle: Double; var chat: Double }
+    nonisolated struct Threshold: Decodable { var idle: Double; var chat: Double }
 
     static func threshold(_ request: ThresholdRequest) -> Threshold {
         call("hidden_chat_threshold", request, fallback: Threshold(idle: request.idleWait, chat: request.idleWait))
     }
 
-    struct ReleasePage: Encodable {
+    nonisolated struct ReleasePage: Encodable {
         var key: String
         var hiddenFor: Double
         var retryIn: Double?
@@ -74,7 +74,7 @@ enum ChatPagesRules {
         var keptOnScreen: Bool
     }
 
-    struct ReleaseRequest: Encodable {
+    nonisolated struct ReleaseRequest: Encodable {
         var pages: [ReleasePage]
         var chatThreshold: Double
         var minimumHidden: Double
@@ -82,7 +82,7 @@ enum ChatPagesRules {
         var onScreenRecheck: Double
     }
 
-    struct ReleasePlan: Decodable {
+    nonisolated struct ReleasePlan: Decodable {
         var release: [String]
         var clearRetry: [String]
         var next: Double?
@@ -92,7 +92,7 @@ enum ChatPagesRules {
         call("hidden_plan_release", request, fallback: ReleasePlan(release: [], clearRetry: [], next: nil))
     }
 
-    struct BeginRequest: Encodable {
+    nonisolated struct BeginRequest: Encodable {
         var hidden: Double
         var forWorkspace: Bool
         var newTab: Bool
@@ -103,13 +103,13 @@ enum ChatPagesRules {
         var pressure: String
     }
 
-    struct Begun: Decodable { var hiddenFor: Int; var cause: String; var requiresFrame: Bool }
+    nonisolated struct Begun: Decodable { var hiddenFor: Int; var cause: String; var requiresFrame: Bool }
 
     static func beginRelease(_ request: BeginRequest) -> Begun {
         call("hidden_begin_release", request, fallback: Begun(hiddenFor: Int(request.hidden), cause: "timeout", requiresFrame: false))
     }
 
-    struct FreezePage: Encodable {
+    nonisolated struct FreezePage: Encodable {
         var id: String
         var hiddenFor: Double
         var awakeFor: Double?
@@ -117,13 +117,13 @@ enum ChatPagesRules {
         var controlMissing: Bool
     }
 
-    struct FreezeRequest: Encodable {
+    nonisolated struct FreezeRequest: Encodable {
         var pages: [FreezePage]
         var threshold: Double
         var onScreenRecheck: Double
     }
 
-    struct FreezePlan: Decodable { var freeze: [String]; var next: Double? }
+    nonisolated struct FreezePlan: Decodable { var freeze: [String]; var next: Double? }
 
     static func planFreeze(_ request: FreezeRequest) -> FreezePlan {
         call("hidden_plan_freeze", request, fallback: FreezePlan(freeze: [], next: nil))
