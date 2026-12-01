@@ -1,9 +1,9 @@
 import type { Env } from "../env.ts"
 import { meteredOwner } from "../model-gateway/routes.ts"
 import { personalTeamIdFor } from "../domains/user.ts"
-import { freestyleCustomer } from "../providers/freestyle/customer.ts"
+import { freestyleCustomer } from "./customer.ts"
 import { freestyleIdleSeconds } from "../auto-pause.ts"
-import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "../providers/freestyle/background.ts"
+import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "./background.ts"
 
 /** The environment tag in provider machine names (cmuxnp-<tag>-...). */
 const cloudEnvTag = (environment: string | undefined): string | null =>
