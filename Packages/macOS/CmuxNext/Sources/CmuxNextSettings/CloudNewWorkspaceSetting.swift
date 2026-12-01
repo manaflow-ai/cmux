@@ -42,6 +42,19 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         return Self().useMyGitHubLogin(personal: settings.fileRoot, effective: settings.snapshot.root)
     }
 
+    /// Whether an administrator's policy, not the person, turned Use my GitHub login off: the person's file leaves it
+    /// on and `effective` says off. RFD 0241 tells the two apart (`policy_off` versus `off`): both remove a carried
+    /// login, and Settings names which one did.
+    public func useMyGitHubLoginPolicyOff(personal: JSONValue, effective: JSONValue) -> Bool {
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == false
+    }
+
+    @MainActor public static func useMyGitHubLoginPolicyOff(_ settings: SettingsController?) -> Bool {
+        guard let settings else { return false }
+        return Self().useMyGitHubLoginPolicyOff(personal: settings.fileRoot, effective: settings.snapshot.root)
+    }
+
     /// Whether a running Cloud chat takes Mac folders live (`cloud.addFolderLive`): Sources' Add
     /// Folder and an agent's access-request cards in every Cloud chat. A missing or non-boolean
     /// value is on (Leo, 2026-11-25: "it doesnt work if it's not \"on by default\"").
@@ -54,6 +67,24 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
     public func defaultImage(in root: JSONValue) -> String {
         guard let image = root.value(at: Self.defaultImagePath)?.stringValue, !image.isEmpty else { return Self.defaultImageDefault }
         return image
+    }
+
+    /// The default size for new Cloud machines and pre-warmed spares (`cloud.defaultMachineSize`,
+    /// Settings > Cloud > Default Machine Size); a missing or unknown value is `auto`.
+    public func defaultMachineSize(in root: JSONValue) -> CloudDefaultMachineSize {
+        root.value(at: Self.defaultMachineSizePath)?.stringValue.flatMap(CloudDefaultMachineSize.init(rawValue:)) ?? Self.defaultMachineSizeDefault
+    }
+
+    /// The concrete shape for `cloud.defaultMachineSize`, or nil for `auto` (the platform's standard start shape).
+    public func defaultMachineShape(in root: JSONValue) -> (cpu: Int, memoryMb: Int, diskMb: Int)? {
+        switch defaultMachineSize(in: root) {
+        case .auto: nil
+        case .sm: (cpu: 2, memoryMb: 4096, diskMb: 20480)
+        case .md: (cpu: 4, memoryMb: 8192, diskMb: 32768)
+        case .lg: (cpu: 8, memoryMb: 16384, diskMb: 65536)
+        case .xl: (cpu: 16, memoryMb: 32768, diskMb: 131072)
+        case .twoXL: (cpu: 32, memoryMb: 65536, diskMb: 131072)
+        }
     }
 
     /// What a new Cloud workspace starts with; a missing or unknown value inherits.
