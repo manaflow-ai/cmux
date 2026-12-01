@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Menu, MenuButton, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useCloudPlan, useCloudTeams } from "../cloudMachines";
 import type { CloudPlanId } from "../cloudPlans";
@@ -10,6 +10,7 @@ import { cloudOptionsFace, type CloudSnapshotRow } from "./cloudOptionsModel";
 import { EnvVarsSection } from "./EnvVarsSection";
 import { MachineSizeSection } from "./MachineSizeSection";
 import { McpSection } from "./McpSection";
+import { setMcpSettingsOpener } from "./mcpSettingsOpener";
 import { SnapshotSection } from "./SnapshotSection";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick } from "./types";
@@ -36,6 +37,16 @@ export function CloudOptionsMenu({
   const snapshotName = snapshots.find((row) => row.id === value.snapshot)?.name;
   const face = cloudOptionsFace(value, teams, snapshotName) ?? label;
   const section = { value, onChange, disabled };
+  // The MCP section's "Manage" row: Settings > Integrations > Connections, through the host's cmux link path.
+  useEffect(() => {
+    setMcpSettingsOpener(() => {
+      setOpen(false);
+      const link = document.createElement("a");
+      link.href = "cmux://settings/connections";
+      link.click();
+    });
+    return () => setMcpSettingsOpener(undefined);
+  }, []);
   const upgrade = (planId: CloudPlanId) => {
     setOpen(false);
     void call("cloud.plan.subscribe", { plan: planId }).catch(() => undefined);
@@ -65,6 +76,7 @@ export function CloudOptionsMenu({
           <SnapshotSection {...section} load={() => call("cloud.snapshot.list", {})} onLoaded={setSnapshots} />
           <MenuSeparator />
           <EnvVarsSection {...section} cwd={cwd} />
+          <MenuSeparator />
           <McpSection {...section} />
         </MenuPopup>
       </Menu>

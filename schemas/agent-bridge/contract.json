@@ -101,6 +101,7 @@
     "cloudMachine.list": "cloudMachine.list",
     "cloudMachine.open": "cloudMachine.open",
     "cloudMachine.pause": "cloudMachine.pause",
+    "cloudMachine.mcpServers": "cloudMachine.mcpServers",
     "cloudMachine.prewarm": "cloudMachine.prewarm",
     "cloudMachine.recoveryList": "cloudMachine.recoveryList",
     "cloudMachine.resume": "cloudMachine.resume",
