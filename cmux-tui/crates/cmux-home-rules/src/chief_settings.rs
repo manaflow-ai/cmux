@@ -13,12 +13,15 @@
 //! - [`connections`]: the Connections section's rows and visibility (`HomeChiefConnectionsSection.swift`).
 //! - [`picture`]: the picture crop (`HomeChiefPictureCrop.swift`), the registry's media types
 //!   (`HomeChiefAvatars.swift`, `ChiefAvatarPicture.swift`) and the picture file rules (`HomeChiefFiles.swift`).
+//! - [`avatar_uploads`]: the person's own avatar uploads' keys, limits, newest file and race order
+//!   (`ChiefAvatarUploads.swift`).
 //! - [`computer`]: the computer section's and control bar's decisions (`HomeChiefComputerSection.swift`,
 //!   `HomeChiefComputerControlBar.swift`).
 //!
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
 
+pub mod avatar_uploads;
 pub mod card;
 pub mod chief_names;
 pub mod computer;
@@ -82,6 +85,13 @@ pub const OPS: &[&str] = &[
     "pathKey",
     "squareCrop",
     "squaredCacheName",
+    // avatar uploads
+    "uploadKey",
+    "uploadIsKey",
+    "uploadLimits",
+    "uploadNewest",
+    "uploadStamp",
+    "uploadPublish",
     // computer
     "controlLine",
     "computerSection",
@@ -140,6 +150,8 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "cropStep" | "cropRender" | "registryMediaType" | "pictureExtension"
         | "pictureFileName" | "namesPicture" | "avatarShown" | "pathKey" | "squareCrop"
         | "squaredCacheName" => picture::call(name, request),
+        "uploadKey" | "uploadIsKey" | "uploadLimits" | "uploadNewest" | "uploadStamp"
+        | "uploadPublish" => avatar_uploads::call(name, request),
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }

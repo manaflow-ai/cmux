@@ -133,6 +133,16 @@ function namesModel(short: string): boolean {
   return /^\p{L}/u.test(short);
 }
 
+/// A catalog short name that still reads as a model's name, else undefined. The catalog strips a
+/// harness's vendor word from every name (`shortNamePrefix`), which for Claude leaves "Opus 5.5" but
+/// for Gemini leaves a bare number: "Gemini 4 Neon" became "4 Neon" in the picker and the chip
+/// (cmux#68789, "where did the Gemini 4 Neon stuff go.. its now 4 Neon, bad"). One that starts with
+/// a version number is not a name (`namesModel`): the full name stays.
+export function readableShortName(short: string | undefined): string | undefined {
+  const trimmed = short?.trim();
+  return trimmed && namesModel(trimmed) ? trimmed : undefined;
+}
+
 /// The name an alias draws once the release it runs is known: the release's (`release`, "Opus 5.5")
 /// when the alias's own name (`name`) is only that release's family ("Opus"), or the family and a
 /// variant ("Opus · 1M context" while it runs "Opus 5.5 · 1M context"). The alias's variant stays when

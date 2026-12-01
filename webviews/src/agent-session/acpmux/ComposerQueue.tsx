@@ -252,7 +252,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   paused?: boolean;
   /// That turn's error (queuePause.ts), named by the paused note.
   pauseReason?: string;
-  /// The composer status dot says the pause with reason and Resume (ComposerStatusDot.tsx `dotSaysQueuePaused`; RFD 0128): the paused note stays out, prompts stay listed.
+  /// Another surface already says the pause with reason and Resume: the paused note stays out, prompts stay listed. The composer passes none since its status dot was removed (Leo, 2026-11-30).
   pauseSaid?: boolean;
   /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
   /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.

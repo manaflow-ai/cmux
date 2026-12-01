@@ -81,7 +81,9 @@
 #   CMUX_MOBILE_BUILDS_ROOT     output root (default ~/cmux-mobile-builds)
 #   CMUX_MOBILE_SPM_CACHE       Swift package clones, kept between builds (default <root>/.cache/spm)
 #   CMUX_MOBILE_COMPILATION_CACHE=1  Xcode's compilation cache for the archive: the managed fleet CAS on a
-#                       fleet Mac (scripts/ci/fleet-compilation-cache.sh), else <root>/.cache/compilation-cache
+#                       fleet Mac (scripts/ci/fleet-compilation-cache.sh), else CMUX_MOBILE_COMPILATION_CACHE_DIR
+#   CMUX_MOBILE_COMPILATION_CACHE_DIR  the local compilation cache, kept between builds (default
+#                       <root>/.cache/compilation-cache; Xcode caps it at COMPILATION_CACHE_LIMIT_SIZE, 3 GiB)
 #   CMUX_MOBILE_XCFRAMEWORK     use this CmuxMobileLinkFFI.xcframework instead of the cache or a build
 #
 #   CMUX_MOBILE_CI_ASC=1        CI only (.github/workflows/ios-internal-nightly.yml): App Store
@@ -679,9 +681,11 @@ args+=(-disableAutomaticPackageResolution)
 # turns the cache on: content-addressed, so a hit is the output of the same inputs, never a stale incremental state.
 # On a fleet Mac scripts/ci/fleet-compilation-cache.sh hands out the managed fleet CAS (the macOS nightly's Release
 # build reads the same one), with prefix mapping so another checkout root still hits; elsewhere the cache is
-# $cache/compilation-cache. A build that fails on the fleet cache runs once more on the local one
+# CMUX_MOBILE_COMPILATION_CACHE_DIR (INTERNAL keeps it under ~/Library/Caches, since its root is the job's temp).
+# A build that fails on the fleet cache runs once more on the local one
 # (lib/fleet-cache-fallback.sh, the nightly's rule).
 fleet_cache_lib="$repo/scripts/ci/lib/fleet-cache-fallback.sh"
+local_compilation_cache=${CMUX_MOBILE_COMPILATION_CACHE_DIR:-$cache/compilation-cache}
 compilation_cache=0
 if [[ ${CMUX_MOBILE_COMPILATION_CACHE:-0} == 1 && -f "$fleet_cache_lib" && -f "$repo/scripts/ci/fleet-compilation-cache.sh" ]]; then
   compilation_cache=1
@@ -693,14 +697,14 @@ archive_build() {
   if [[ $compilation_cache == 1 ]]; then
     settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
     while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
-    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$cache/compilation-cache")
+    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$local_compilation_cache")
   fi
   xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
 }
 log "xcodebuild archive"
 archive_started=$SECONDS
 if [[ $compilation_cache == 1 ]]; then
-  cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($cache/compilation-cache)"
+  cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($local_compilation_cache)"
   cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" archive_build > /dev/null \
     || { grep -hE "error:|ARCHIVE FAILED" "$out/logs/archive.log"* | sort -u | head -20; die "archive failed (logs/archive.log)"; }
   # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
