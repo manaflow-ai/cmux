@@ -41,21 +41,27 @@ answered by `ready`; later `config` and `approvals` (`forget`, `always`, `never`
 host, which routes it to an attached cmux client and answers `allow_once`,
 `allow_session`, `always`, `deny`, `never` or `unavailable`.
 
-On macOS the worker also sends `activity` lines: which agent session acted
-(its label and the app it acted on, with the time), at most every half second
-per session, and one with `ended` when the session's cursor hides. cmux Remote
-keeps the latest per session as `workers["computer-use"].activity`; the cmux-tui
-daemon sends each change to the app as `computer-use-activity`
+Every worker also sends `activity` lines (`cmux-computer-use/src/activity.rs`,
+and cmux Remote's Swift worker the same): which agent session acted (its label
+and the app it acted on, with the app's pid, and the time), at most every half
+second per session, and one with `ended` when the session's cursor hides. The
+host keeps the latest per session: cmux Remote as
+`workers["computer-use"].activity` in a DEV build, the cmux-tui daemon's own
+host (`computer_use_host/activity.rs`) in Release, NIGHTLY, Linux and Windows.
+Either way the daemon sends each change to the app as `computer-use-activity`
 (cmux-tui/spec/events.md), and the app shows a dot on its menu bar icon while
 an agent acted within the last 2 seconds, and the sessions in the menu's
-Computer Use row.
+Computer Use row. While any session acts, the daemon also watches that
+worker's live preview (`preview/watch`).
 
 ### Stop, Resume, Show Cursor and Show Window
 
 The cmux menu bar's Computer Use row lists each agent session with Stop (or
 Resume), Show Cursor and Show Window. They reach the worker as the daemon's
 `remote-host-call computer_use.session` and the host's `session`,
-`cursor/spotlight` and `window/raise` control lines.
+`cursor/spotlight` and `window/raise` control lines: cmux Remote's worker in a
+DEV build, the daemon's own worker everywhere else (each answered by
+`{"type":"session","id","result"|"error"}`).
 
 - Stop: the engine marks the session stopped (`crate::stop`). Its running call
   ends at its next checkpoint (between batch steps, between paced keys, between
@@ -67,7 +73,8 @@ Resume), Show Cursor and Show Window. They reach the worker as the daemon's
   keeps running; other agents are unaffected. The stop lives in memory (a
   restarted worker forgets it).
 - Resume (the verified app only): the session's calls run again.
-- Show Cursor: rings the agent's cursor where it is, or where it last was.
+- Show Cursor: rings the agent's cursor where it is, or where it last was
+  (the Rust worker shows its kite there for 4 s).
 - Show Window: the worker raises the window the agent last captured within its
   app (`AXRaise`), and the app brings that app to the front, since the person
   asked.
@@ -76,6 +83,20 @@ An agent can tag its cursor with an optional `cursor_tag` argument on any
 acting tool (60 characters at most); the tag stays for the session's later
 calls. Without one, the tag is the agent's cmux workspace name. When the tag
 shows is `computerUse.cursorTag` (`hover`, `always`, `never`).
+
+## Live preview
+
+While an agent acts, the window it drives shows live in its own chat (or
+terminal pane): `cmux-computer-use/src/preview.rs` keeps one card per session,
+the daemon watches the worker (`preview/watch`) and sends each card on as
+`computer-use-preview`. The frames come from the platform: cmux Remote's
+worker streams the cards' windows with ScreenCaptureKit; the Rust worker
+(Release, NIGHTLY, Linux) captures them a few times a second through the
+engine's own window capture (`preview_poll.rs`). Each frame passes the policy
+check: no frame while the app is denied, protected or Never, while Computer
+Use is off, or while the screen is locked. A still window sends no frame, a
+done card's window is only checked for its close, and nothing is captured
+while no agent acts. `computerUse.livePreview` turns it off.
 
 ## Batch
 
@@ -213,7 +234,9 @@ the agent's words.
   person uses the mouse or keyboard, and fails with `person_in_control` if they
   keep on.
 - `computerUse.allowForeground` (default off; on for cloud VMs): whether
-  `delivery: "foreground"` may raise a window and use system-wide input.
+  `delivery: "foreground"` may raise a window and use system-wide input. On
+  macOS pointer gestures still go to the raised app's process, so the person's
+  pointer never moves; only keys use the system-wide queue.
 
 - `computerUse.alerts` (default off, also on cloud VMs): see System alerts below.
 
@@ -299,9 +322,48 @@ grant, lock screen, mode, displays) with a fix line for each failure. It exits 0
 only when capture and input would work. It never shows an OS prompt (grants are
 the preflight reads `status` already does) and needs no app window. `helper`
 names the worker's executable (`status.worker.executable`); on macOS a
-`cmux-screen-sharing` outside the staging root
-(`~/Library/Application Support/cmux-next/screen-sharing/<bundle id>/computer-use/`)
-fails with the staging fix.
+`cmux-screen-sharing` outside the one fixed helper folder
+(`~/Library/Application Support/cmux-next/helper/<bundle id>/`, every build's
+staged copy) fails, and so does an older daemon's copy under the per-build
+`cmux-next/screen-sharing/` layout. For a local worker the doctor also checks
+the folder's `.verified` marker against the copy's own content digest. The fix
+is to turn Computer Use off and on (the worker starts again from the staged
+copy); restarting the app alone does not, because the daemon and its worker
+outlive it.
+
+## Hot upgrade
+
+`cmux computer-use upgrade [--from nightly|PR|SHA|branch] [--dry-run]` replaces only the
+Computer Use engine, the signed helper whose `__computer-use-worker` mode is the worker. The app,
+its daemon and every session keep running. With no `--from` it takes the signed nightly-live
+channel's build.
+
+1. The build's signed `mac-live.json` names its helper zip, sha256, size, bundle id and
+   designated requirement. The zip is fetched, checked and unpacked as `cmux app try` does
+   (`cli/app/try_cmd/helper.rs`). The bundle must pass `codesign --verify --strict --deep`
+   against the installed helper's own designated requirement, and that requirement must be the
+   build's, byte for byte. An ad hoc (cdhash) helper is never replaced.
+2. The installed `Contents/Library/<app> Helper.app` (`<app> Screen Sharing.app` in builds from
+   before the rename) is copied into the try store for undo. The checked bundle is then
+   exchanged with it in one `renamex_np(RENAME_SWAP)`.
+3. The worker's fixed-path copy (`~/Library/Application Support/cmux-next/helper/<bundle id>/`)
+   is staged again from the new bundle, the same way the daemon stages it. If that fails, the
+   app's helper goes back.
+4. At its next call the running worker sees its executable replaced
+   (`cmux_computer_use::replaced`). It finishes the calls already running and exits, and the
+   supervisor starts the new one at once. The command makes that call itself and reports the
+   worker's pid before and after.
+
+`cmux computer-use upgrade --undo` puts the previous helper back once, the same way. It changes
+nothing if the helper changed since then, for example after an app update.
+
+Grants: TCC keys a Screen Recording or Accessibility grant to the helper's bundle id. The
+`csreq` it stores is the designated requirement (identifier, Apple anchor, Developer ID, team),
+not a cdhash. replayd's screen-capture approval is keyed to the executable path. A same-team,
+same-identifier helper at the same path therefore keeps its grants, and the restarted worker
+reads them fresh. A DEV build's ad hoc helper has a cdhash requirement that no other build can
+meet, so the upgrade refuses it. Swapping the nested helper also breaks the app's outer seal,
+as `cmux app try` does.
 
 ## Trust
 
@@ -429,7 +491,10 @@ audit log: `{"kept": true}`, `{"kept": true, "restored_from": "<id>"}`,
 The takeover tap's count of the person's own inputs decides who moved it; any
 input of theirs during the call leaves focus alone. Without the tap, only a
 change to the target app or to cmux Remote is put back. Foreground delivery is
-not guarded: it raises the window because it was asked to.
+not guarded: it raises the window because it was asked to. It still never
+moves the person's pointer on macOS: after the raise, clicks, drags, scrolls and
+hovers are posted to the now-front app's process, addressed to its window, never
+at the HID tap.
 
 ## Platforms and display servers
 

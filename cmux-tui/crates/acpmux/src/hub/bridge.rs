@@ -75,8 +75,10 @@ type Outcome = Option<Result<String, String>>;
 pub(super) struct Pending {
     pub(super) session_id: String,
     pub(super) prompt_id: String,
+    /// What the chat shows as the prompt: the person's words, without a context block.
     pub(super) text: String,
-    /// The text as the app got it (with the reply hint): what a Codex rollout line shows.
+    /// The text as the app got it (context blocks and the reply hint too): what a Codex rollout
+    /// line shows.
     wire: String,
     /// The watch showed its line (known by its text, which another line may repeat).
     shown: bool,
@@ -373,6 +375,15 @@ pub(super) fn content_of(blocks: &[Value]) -> Result<Content, String> {
     Ok(Content { text, images })
 }
 
+/// What the chat shows of a prompt: its content as the app takes it ([`content_of`]) but the
+/// context blocks (`prompt_context::is_context`, a note for the agent such as the `@` tools' or the
+/// workspace one), which the app still gets. A transcript never shows a context.
+fn visible_text(blocks: &[Value]) -> Option<String> {
+    let shown: Vec<Value> =
+        blocks.iter().filter(|b| !crate::prompt_context::is_context(b)).cloned().collect();
+    content_of(&shown).ok().map(|content| content.text)
+}
+
 /// Where a bridged chat's prompt goes: the Claude Code session's inbox, or the Codex thread's
 /// queue.
 enum Target {
@@ -505,12 +516,12 @@ impl Hub {
         client: &str,
         opts: &mut PromptOptions,
     ) -> Option<Result<Value, RpcError>> {
-        let watching = session.meta().watching?;
+        let watching = session.read_meta(|m| m.watching.clone())?;
         let family = watching.family.clone();
         if family != "claude" && family != "codex" {
             return None;
         }
-        let agent_session_id = session.meta().agent_session_id?;
+        let agent_session_id = session.read_meta(|m| m.agent_session_id.clone())?;
         // A chat handed to a cmux terminal (`release_to_watch.rs`) goes into that terminal's
         // harness, bound by its process: the daemon's own record, never a tag.
         // Only while Write to a chat a terminal runs is on (`release_to_watch.rs`); off, the
@@ -524,7 +535,8 @@ impl Hub {
         }
         // Only a chat the bridge listed (`desktop_bridge.rs`) takes prompts; any other watched
         // chat stays read-only, whatever runs its conversation.
-        if terminal.is_none() && session.meta().tags.get("bridge").is_none_or(|t| t.value != family)
+        if terminal.is_none()
+            && session.read_meta(|m| m.tags.clone()).get("bridge").is_none_or(|t| t.value != family)
         {
             return None;
         }
@@ -602,7 +614,7 @@ impl Hub {
             // as a read-only chat's would. A person's own prompt still gets the read-only
             // refusal, with Take Over.
             return (registered && retried_client(client))
-                .then(|| Err(not_running(&session.meta().name)));
+                .then(|| Err(not_running(&session.read_meta(|m| m.name.clone()))));
         };
         let text_only =
             blocks.iter().all(|b| b.get("type").and_then(Value::as_str) == Some("text"))
@@ -627,7 +639,10 @@ impl Hub {
                 "an image reaches the terminal's Claude Code only through its inbox (its cross-session messaging is off); paste it in the terminal",
             )));
         }
-        let text = content.text.clone();
+        // The app reads every block (`delivery`), the chat's transcript (`delivered`,
+        // `user_message`) only the person's own (`text`).
+        let delivery = content.text.clone();
+        let text = visible_text(blocks).unwrap_or_else(|| delivery.clone());
         let prompt_id = opts.prompt_id.clone().unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
         let uuid = uuid::Uuid::now_v7().to_string();
         // The chat shows the prompt as sent (`delivered`); the app also reads how to answer.
@@ -643,7 +658,7 @@ impl Hub {
             .filter(|_| !unverified)
             .map(str::to_owned);
         let wire = with_reply_hint(
-            &text,
+            &delivery,
             name.as_deref(),
             given.as_deref(),
             harness.as_deref(),
@@ -664,6 +679,7 @@ impl Hub {
                 &prompt_id,
                 &uuid,
                 "bridge",
+                opts.provenance.as_ref(),
             )
             .await;
         if let Err(e) = checked {
@@ -773,8 +789,8 @@ impl Hub {
         self: &Arc<Self>,
         session: &Session,
     ) -> Result<Target, Option<Unreached>> {
-        let watching = session.meta().watching.ok_or(None)?;
-        let agent_session_id = session.meta().agent_session_id.ok_or(None)?;
+        let watching = session.read_meta(|m| m.watching.clone()).ok_or(None)?;
+        let agent_session_id = session.read_meta(|m| m.agent_session_id.clone()).ok_or(None)?;
         // A chat handed to a cmux terminal goes into that terminal's harness while Write to a
         // chat a terminal runs is on (`bridged_prompt`).
         if let Some(driver) = watching.terminal.clone().filter(|_| self.terminal_chat_writable()) {
@@ -1147,6 +1163,6 @@ fn forget_delivered_ids(session_id: &str) {
     delivered_ids().remove(session_id);
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "bridge_tests.rs"]
 mod tests;

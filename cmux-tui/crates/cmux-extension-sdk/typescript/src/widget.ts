@@ -5,7 +5,7 @@
 // wiggle); a widget draws only what is inside. The helpers are plain views built on the scene
 // DSL: use them, mix them with VStack and Text, or ignore them.
 
-import { Circle, ForEach, HStack, Icon, Line, ProgressView, Spacer, Text, VStack, ZStack, type View } from "./index.ts"
+import { ForEach, HStack, Icon, ProgressView, Spacer, Text, VStack, type View, Circle, Line, ZStack } from "./index.ts"
 
 /** A widget's size, as Apple's widget families: small is a 1x1 tile, medium 2x1, large 2x2. */
 export type WidgetSize = "small" | "medium" | "large"
@@ -57,7 +57,7 @@ export function bySize(context: Pick<WidgetContext, "size">, views: { small: () 
   return views.small()
 }
 
-export { SPACE, TYPE_ROLES, WIDGET_TYPE, type Space, type TypeRole } from "./tokens.ts"
+export { DURATION, RADIUS, SPACE, TYPE_ROLES, WIDGET_TYPE, type Space, type TypeRole } from "./tokens.ts"
 import { SPACE, TYPE_ROLES, WIDGET_TYPE, type Space, type TypeRole } from "./tokens.ts"
 
 /** Text in a type role: its size and weight, one line unless `lines` says more. */
@@ -78,7 +78,7 @@ export function WidgetFrame(
   options: { place?: WidgetPlace; spacing?: Space; background?: string } = {}
 ): View {
   const inset = options.place === "sidebar" ? WIDGET_INSET.sidebar : WIDGET_INSET.newtab
-  const frame = VStack({ spacing: options.spacing ?? 4, alignment: "leading" }, children)
+  const frame = VStack({ spacing: options.spacing ?? SPACE.xxs, alignment: "leading" }, children)
     .padding(inset)
     .frame({ maxWidth: "infinity", maxHeight: "infinity" })
   return options.background ? frame.background(options.background) : frame
@@ -89,7 +89,7 @@ export function WidgetTitle(text: string | (() => string), options: { symbol?: s
   const tint = options.tint ?? "accent"
   const label = TextIn("label", text).color(tint)
   if (!options.symbol) return label
-  return HStack({ spacing: 4 }, [Icon(options.symbol).size(WIDGET_TYPE.label).color(tint), label])
+  return HStack({ spacing: SPACE.xxs }, [Icon(options.symbol).size(WIDGET_TYPE.label).color(tint), label])
 }
 
 /** The glanceable value: a large, semibold, single-line number or word (a time, a temperature, a count). Its
@@ -148,41 +148,32 @@ export function Gauge(value: number | (() => number), options: { label?: string 
   const bar = ProgressView(value)
   const tinted = options.tint ? bar.color(options.tint) : bar
   if (options.label === undefined) return tinted
-  return VStack({ spacing: 2, alignment: "leading" }, [tinted, Caption(options.label)])
-}
-
-/**
- * A ring gauge, as Apple's activity rings: a full `track` circle and, over it, a round-capped arc
- * from 12 o'clock clockwise to `value` (0 to 1, clamped). A change sweeps to the new value (drawn
- * at once under Reduce Motion). `tint` colors the arc (`accent` by default), `track` the circle
- * under it (`separator` by default), `width` is the stroke (6 points) and
- * `size` the ring's side (44 points). Stack rings of falling `size` in a `ZStack` for nested rings.
- */
-export function Ring(
-  value: number | (() => number),
-  options: { tint?: string; track?: string; width?: number; size?: number } = {}
-): View {
-  const width = options.width ?? 6
-  const size = options.size ?? 44
-  const read = typeof value === "function" ? value : () => value
-  const fraction = () => {
-    const v = read()
-    return Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0
-  }
-  return ZStack([
-    Circle().stroke(options.track ?? "separator").strokeWidth(width).size(size),
-    Circle()
-      .stroke(options.tint ?? "accent")
-      .strokeWidth(width)
-      .size(size)
-      .trim(() => ({ to: fraction(), lineCap: "round" }))
-      .animation("smooth"),
-  ])
+  return VStack({ spacing: SPACE.hairline, alignment: "leading" }, [tinted, Caption(options.label)])
 }
 
 /** One row of a widget list: a tinted bar (as Apple's Calendar widget marks an event), a title and a detail.
- * `done` strikes the title through and dims it (a checked reminder). */
-export type ListItem = { id: string; title: string; detail?: string; trailing?: string; tint?: string; symbol?: string; done?: boolean; onTap?: () => unknown }
+ * `done` strikes the title through and dims it (a checked reminder). `check` leads the row with a round
+ * checkbox instead (Apple's Reminders widget): a ring, filled with `tint` once `done`. `menu` is the
+ * row's right-click menu and `help` its tooltip. */
+export type ListItem = {
+  id: string
+  title: string
+  detail?: string
+  trailing?: string
+  tint?: string
+  symbol?: string
+  done?: boolean
+  check?: boolean
+  onTap?: () => unknown
+  menu?: () => View[]
+  help?: string
+}
+
+/** Reminders' round checkbox, drawn with shapes so every renderer draws it the same. */
+function checkbox(item: () => ListItem): () => View {
+  const side = WIDGET_TYPE.body + 6
+  return () => (item().done ? Circle().fill(item().tint ?? "accent").size(side) : Circle().stroke("tertiary").strokeWidth(1.5).size(side))
+}
 
 /**
  * A compact list for medium and large tiles: at most `max` rows (Apple's widgets show 2 to 4 in a
@@ -191,15 +182,17 @@ export type ListItem = { id: string; title: string; detail?: string; trailing?: 
  */
 export function RowList(items: () => readonly ListItem[], options: { max?: number; spacing?: Space } = {}): View {
   const max = options.max ?? 4
-  return VStack({ spacing: options.spacing ?? 6, alignment: "leading" }, [
+  return VStack({ spacing: options.spacing ?? SPACE.xs, alignment: "leading" }, [
     ForEach({ items: () => (items() ?? []).slice(0, max), key: (item) => item.id }, (item) => {
-      const leading = item().symbol
+      const leading = item().check
+        ? checkbox(item)
+        : item().symbol
         ? Icon(() => item().symbol ?? "").size(WIDGET_TYPE.label).color(() => item().tint ?? "accent")
         : VStack([]).frame({ width: 3, minHeight: 28 }).background(() => item().tint ?? "accent").cornerRadius(1.5)
-      const row = HStack({ spacing: 8 }, [
+      const row = HStack({ spacing: SPACE.s }, [
         leading,
         VStack({ spacing: SPACE.hairline, alignment: "leading" }, [
-          TextIn("label", () => item().title)
+          TextIn(item().check ? "body" : "label", () => item().title)
             .strikethrough(() => item().done === true)
             .color(() => (item().done ? "secondary" : "primary"))
             .animation("smooth"),
@@ -210,15 +203,17 @@ export function RowList(items: () => readonly ListItem[], options: { max?: numbe
       ])
       // Rows slide in when added and out when removed (a crossfade under Reduce Motion).
       row.transition("slide")
-      const tap = item().onTap
-      return tap ? row.onTap(tap) : row
+      const { onTap, menu, help } = item()
+      if (help) row.help(help)
+      if (menu) row.contextMenu(menu)
+      return onTap ? row.cursor("pointer").onTap(onTap) : row
     }),
   ])
 }
 
 /** What a widget shows before it has data, or when it has none: a symbol, a line and a hint. */
 export function WidgetEmpty(title: string, options: { message?: string; symbol?: string } = {}): View {
-  return VStack({ spacing: 4, alignment: "leading" }, [
+  return VStack({ spacing: SPACE.xxs, alignment: "leading" }, [
     options.symbol ? WidgetSymbol(options.symbol, { size: 18, tint: "secondary" }) : null,
     Label(title),
     options.message ? Caption(options.message) : null,
@@ -276,19 +271,21 @@ export function Timeline(options: {
   label?: (hour: number) => string
 }): View {
   const hourHeight = options.hourHeight ?? 32
-  const labelWidth = options.labelWidth ?? 34
+  const labelWidth = options.labelWidth ?? 40
   const gridWidth = Math.max(0, options.width - labelWidth)
   const label = options.label ?? ((hour: number) => `${hour % 12 || 12} ${hour % 24 < 12 ? "AM" : "PM"}`)
   const hours: number[] = []
   for (let hour = options.startHour; hour <= options.endHour; hour++) hours.push(hour)
   const y = (hour: number) => (hour - options.startHour) * hourHeight
   const grid = VStack(
-    { spacing: 0 },
+    { spacing: SPACE.none },
     hours.map((hour) =>
-      HStack({ spacing: 4, alignment: "top" }, [
+      HStack({ spacing: SPACE.xxs, alignment: "top" }, [
         Text(label(hour)).font(WIDGET_TYPE.footnote).color("tertiary").lineLimit(1).frame({ width: labelWidth - 4 }).offset({ y: -6 }),
-        Line({ stroke: "separator" }),
-      ]).frame({ height: hour === options.endHour ? 1 : hourHeight })
+        // The grid's width, not the parent's: a row that only wraps its content would leave a frameless
+        // Line no width and squeeze the hour label out.
+        Line({ stroke: "separator" }).frame({ width: gridWidth }),
+      ]).frame({ width: options.width, height: hour === options.endHour ? 1 : hourHeight })
     )
   )
   const events = ForEach({ items: () => options.events(), key: (event) => event.id }, (event) => {
@@ -298,7 +295,7 @@ export function Timeline(options: {
     return VStack({ alignment: "leading" }, [
       Text(() => event().title).font(WIDGET_TYPE.footnote).weight("semibold").lineLimit(1).color(() => event().tint ?? "accent"),
     ])
-      .padding({ top: 2, leading: 4, trailing: 4 })
+      .padding({ top: SPACE.hairline, leading: SPACE.xxs, trailing: SPACE.xxs })
       .frame(() => ({ width: laneWidth() - 2, height: height() }))
       .background("selected")
       .cornerRadius(4)
