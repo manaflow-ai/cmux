@@ -6244,7 +6244,9 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
         # --tip-branch: the script fetches the tip (the public repository needs
         # no credentials) after listing this commit's window.
-        run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next
+        # --unpromoted-from: also every commit nightly-next does not hold yet, so a commit whose tree was
+        # published late (more than 40 commits behind the tip by then) is marked by the next run.
+        run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
       # Commits that share a published tree and built nothing (their run adopted an earlier commit's tree)
       # get a signed cmux-tui/<sha>/release.json: an alias of tree/<key>/release.json, which the run that
