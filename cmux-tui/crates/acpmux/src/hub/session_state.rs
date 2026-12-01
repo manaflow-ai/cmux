@@ -70,6 +70,7 @@ impl Resolved {
     }
 
     /// One cell: `waiting: permission`, `errored: its agent stopped`, `working`.
+    #[allow(dead_code)] // a one-cell form kept for its listing callers; none reads it today
     pub fn short(&self) -> String {
         match self.state {
             State::Working | State::Done => self.state.as_str().to_owned(),
@@ -157,6 +158,6 @@ pub fn set(summary: &mut Value, now_ms: u64) {
     summary["sessionState"] = state;
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "session_state_tests.rs"]
 mod tests;

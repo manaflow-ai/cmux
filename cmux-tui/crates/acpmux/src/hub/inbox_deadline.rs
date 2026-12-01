@@ -176,7 +176,7 @@ impl Hub {
         }
         tracing::warn!(session = %session.id, expired = expired.len(), why, "inbox messages expired past their deadline");
         for (from, items) in by_sender {
-            self.inbox_bounce(&from, &receiver, why, grace, &items);
+            self.inbox_bounce(&from, receiver, why, grace, &items);
         }
         expired.len()
     }
@@ -193,7 +193,7 @@ impl Hub {
         items: &[&Item],
     ) {
         let Some(sender) = self.session_get(from) else { return };
-        if sender.meta().status == SessionStatus::Closed {
+        if sender.read_meta(|m| m.status) == SessionStatus::Closed {
             return;
         }
         let late = if grace == 0 {
@@ -229,11 +229,13 @@ impl Hub {
                 from: CLIENT.to_owned(),
                 from_session: None,
                 asker: None,
-                sender: sender_identity.clone(),
+                sender: sender_identity.clone().into(),
                 class,
                 report: false,
                 waited: false,
                 gather: false,
+                supersede: None,
+                watch_due: false,
                 at: now_ms(),
                 within: None,
                 text: text.clone(),
@@ -265,7 +267,7 @@ impl Hub {
             if self.shutting_down() {
                 break;
             }
-            if session.meta().status == SessionStatus::Closed {
+            if session.read_meta(|m| m.status) == SessionStatus::Closed {
                 continue;
             }
             self.inbox_review(&session);
@@ -302,6 +304,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_deadline_tests.rs"]
 mod tests;

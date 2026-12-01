@@ -15,28 +15,6 @@ export type FailedSends = {
 };
 export const FailedSendsContext = createContext<FailedSends | undefined>(undefined);
 
-/// The debug text Copy debug info puts on the clipboard: plain lines, for a bug report.
-export function deliveryDebugText(row: Pick<AcpmuxRow, "id" | "text">, delivery: PromptDelivery): string {
-  const at = (ms: number | undefined) => (ms === undefined ? "-" : new Date(ms).toISOString());
-  const after = (ms: number | undefined) => (ms === undefined ? "-" : `${ms - delivery.sentAt} ms`);
-  return [
-    `state: ${delivery.state}`,
-    `hop: ${delivery.hop ?? "-"}`,
-    `code: ${delivery.code ?? "-"}`,
-    `reason: ${delivery.reason ?? "-"}`,
-    `error: ${delivery.error ?? "-"}`,
-    `sent: ${at(delivery.sentAt)}`,
-    `accepted: ${at(delivery.acceptedAt)} (${after(delivery.acceptedAt)})`,
-    `read: ${at(delivery.readAt)} (${after(delivery.readAt)})`,
-    `failed: ${at(delivery.failedAt)} (${after(delivery.failedAt)})`,
-    `session: ${delivery.sessionId}`,
-    `prompt: ${delivery.promptId}`,
-    `row: ${row.id}`,
-    `connection: ${delivery.connection ?? "local"}`,
-    `characters: ${row.text?.length ?? 0}`,
-  ].join("\n");
-}
-
 const PENDING_AFTER_MS = PROMPT_PENDING_AFTER_MS;
 
 /// A prompt that did not get there and goes again by itself: shown as on its way, never as failed.
@@ -68,5 +46,7 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
 
 /// What a prompt still on its way says: the one sentence its footer shows.
 export function pendingLabel(delivery: PromptDelivery): StringKey {
+  // A send that wakes its paused Cloud machine says so at once (cloudWake.ts; lost in #57226's merge, cmux#66354).
+  if (delivery.waitingForMachine) return "composer.heldForWake";
   return delivery.waitingForHost ? "prompt.delivery.whenReady" : "prompt.delivery.sending";
 }
