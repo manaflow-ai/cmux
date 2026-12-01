@@ -178,12 +178,14 @@ extension CloudHandlers {
             context.services.registry.ask("cloudRenameMachine", invocation,
                                           ActionArgumentAsk(argument: "name", initialText: session.machine.displayName ?? ""))
         }
-        // Destructive: the registry confirmed it (sheet, or `confirm: true`).
+        // Destructive: the registry confirmed it (sheet, or `confirm: true`). A delete that outlasts
+        // ``machineAnswerWait`` answers `pending`, `deleting`; one that returns answers `deleted`
+        // (`cloud.machine.delete` answers `{deleted: true}`), so no script polls a finished delete.
         bind("cloudKillMachine", registry, context, reason: reason) { invocation in
             let session = try machine(invocation, context)
-            result("kill machine", context, pendingAfter: machineAnswerWait, pending: machineFields(session.machineID)) {
+            result("kill machine", context, pendingAfter: machineAnswerWait, pending: deletionPending(session.machineID)) {
                 try await cloud.deleteMachine(session.machineID)
-                return deletionPending(session.machineID)
+                return deleted(session.machineID)
             }
         }
         // The run waits for the server (the catalog's `waits_for_result`), and one that outlasts
@@ -372,6 +374,10 @@ extension CloudHandlers {
     /// The `pending` answer of a kill that outlasted ``machineAnswerWait``.
     static func deletionPending(_ machineID: String) -> [String: ActionResultValue] {
         CloudHandlerRules().fields("cloud_handler_deletion_pending", ["machineId": machineID])
+    }
+
+    static func deleted(_ machineID: String) -> [String: ActionResultValue] {
+        CloudHandlerRules().fields("cloud_handler_deleted", ["machineId": machineID])
     }
 
     /// The `pending` answer of a terminal run that outlasted ``terminalAnswerWait``.
