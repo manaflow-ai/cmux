@@ -48,7 +48,7 @@ iOS inputs changes the digest, so the merged tree is built again. Before: in the
 ios fast verdict jobs (405 of 2154 Mac min) rebuilt a head whose verdict had already passed.
 
     python3 scripts/ci/ios_fast_verdict.py plan [--paths-file FILE] [--root DIR]
-    python3 scripts/ci/ios_fast_verdict.py status STATE DESCRIPTION   (env REPO, SHA, TOKENS; never fails the job)
+    python3 scripts/ci/ios_fast_verdict.py status STATE DESCRIPTION   (env REPO, SHA, TOKENS; red only when no post landed)
 
 prints the plan as JSON and, under GitHub Actions, writes `run`, `plan` and `summary` to $GITHUB_OUTPUT. With no
 --paths-file it diffs HEAD^1..HEAD (the merge commit); no merge commit plans nothing, since the full matrix runs.
@@ -113,7 +113,12 @@ def rust_inner(path: str) -> bool:
 def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] = frozenset()) -> bool:
     """Whether rust_inner PATH can change the Swift surface: it names RUST_SWIFT_MARK at the head (ROOT) or the base
     (BASE_MARKED, the paths whose base text does), or the head file is unreadable. A Cargo.lock never does: a uniffi
-    or target change comes with a Cargo.toml or a .rs that names it."""
+    or target change comes with a Cargo.toml or a .rs that names it.
+
+    The head text is the working tree's, else the commit's (head_blob): both CI callers run in a sparse checkout that
+    leaves cmux-tui/ out (pr-router.yml's route job, pr-pipeline.yml's ios-fast-runner), so a disk read failed for
+    every Rust path and each one took the Mac. 2026-11-28 01:58-07:35Z: cmux#61886, a cloud server change whose only
+    routed files were generated cmux-cloud-wire .rs with no FFI mark, ran the ios fast verdict on 5 heads."""
     if path.rsplit("/", 1)[-1] == "Cargo.lock":
         return False
     if path in base_marked:
@@ -121,8 +126,27 @@ def swift_facing(path: str, root: Path, base_marked: set[str] | frozenset[str] =
     try:
         text = (root / path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return True
+        text = head_blob(path, root)
+        if text is None:
+            return True
     return bool(RUST_SWIFT_MARK.search(text))
+
+
+# A blob:none checkout (a fork's pull request) fetches the blob from GitHub on this read.
+HEAD_BLOB_S = 60.0
+
+
+def head_blob(path: str, root: Path, rev: str = "HEAD") -> str | None:
+    """PATH's text at REV in the git repository at ROOT (a path a sparse checkout left off disk); None when ROOT is no
+    repository, REV has no such file (a deletion) or the read fails."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), "cat-file", "blob", f"{rev}:{path}"],
+                             capture_output=True, timeout=HEAD_BLOB_S)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode("utf-8", errors="replace")
 
 
 def base_marked_paths(paths: list[str], base: str = "HEAD^1") -> set[str]:
@@ -230,7 +254,8 @@ def plan(paths: list[str], root: Path = ROOT, step: ci_steps.Step | None = None,
         "app": app,
         # Whether the gate needs an ios-flows proof: some path besides this check's own files changed. A head that
         # changes only SELF builds the kit to test this check, and no flow reads it, so `cmux ios verify` selects
-        # nothing and posts no record (a pass needs a run): requiring one held cmux#62950 pending with no way out.
+        # nothing: requiring one held cmux#62950 pending with no way out. A head whose paths route here but
+        # select no flow gets a no-flows pass from `cmux ios verify` (ios_verify.no_flows_run, cmux#58097).
         "proof": proof,
         # The first reasons only: the plan rides one $GITHUB_OUTPUT line.
         "why": why[:MAX_WHY] + ([f"... {len(why) - MAX_WHY} more"] if len(why) > MAX_WHY else []),
@@ -327,27 +352,70 @@ def summary(p: dict) -> str:
     return tag + "; ".join(parts)
 
 
+LIMIT_WAIT_S = 3900.0  # no job bound: wait out at most one hourly budget window (and a margin)
+DEADLINE_MARGIN_S = 45.0  # the post itself, and the step's exit, after the last wait
+
+
+def _quiet(line: str) -> None:
+    # gh_http names a deadline-cut wait as an ::error; here the round that follows decides, so it is plain log.
+    print(line.replace("::error title=GitHub rate limit::", ""), file=sys.stderr)
+
+
 def post_status(state: str, description: str, repo: str, sha: str, tokens: list[str], target_url: str = "",
-                rounds: int = 3, pause: float = 10.0) -> bool:
-    """POST the STATUS_CONTEXT commit status, each token in turn, ROUNDS times (a spent budget or a 5xx on one is
-    retried on the next). GitHub refuses a description over 140 characters."""
+                rounds: int = 3, pause: float = 10.0, clock=time.monotonic, now=time.time) -> bool:
+    """POST the STATUS_CONTEXT commit status: each token once a round. A round where every token was refused for
+    its rate limit waits for the soonest reset any of them names, as long as the job's bound (gh_http.deadline_left)
+    leaves room, and does not count against ROUNDS; a token answering 401 is dropped; any other refusal (a 5xx, a
+    network error) is ROUNDS rounds.
+
+    Before, each token waited out its own limit inside a 240 s bound, the pool tokens answered 401, and a reset
+    5-25 min out turned the job red ("Post the verdict :: gh_http: POST ... rate-limited until HH:MMZ": 8 of the
+    false reds in the 24 h to 2026-11-30 11Z, jobs 141764218409, 141701361944, 141697724686) though its rerun
+    posted. GitHub refuses a description over 140 characters."""
     body = json.dumps({"state": state, "context": STATUS_CONTEXT, "description": description[:140],
                        **({"target_url": target_url} if target_url else {})}).encode()
-    for attempt in range(rounds):
-        for token in tokens:
+    start, failed, waited = clock(), 0, 0.0
+    tokens = list(tokens)
+    while failed < rounds and tokens:
+        limits: list[float] = []
+        for token in list(tokens):
             req = urllib.request.Request(f"https://api.github.com/repos/{repo}/statuses/{sha}", data=body, method="POST",
                                          headers={"Accept": "application/vnd.github+json",
                                                   "Authorization": f"Bearer {token}",
                                                   "X-GitHub-Api-Version": "2022-11-28"})
             try:
-                status, answer, _ = gh_http.request(req, 20)
-                if status == 201:
-                    return True
-                print(f"{STATUS_CONTEXT}: post refused (HTTP {status}: {answer[:200]!r})", file=sys.stderr)
+                status, answer, headers = gh_http.request(req, 20, log=_quiet)
             except Exception as e:  # noqa: BLE001 - the next token, then the next round
                 print(f"{STATUS_CONTEXT}: post refused ({type(e).__name__}: {e})", file=sys.stderr)
-        if attempt + 1 < rounds:
-            time.sleep(pause * (attempt + 1))
+                continue
+            if status == 201:
+                return True
+            if status == 401:
+                # Bad credentials (an unset or expired pool secret) cannot change: drop it, so a round where the
+                # live tokens are all rate-limited waits for their reset.
+                tokens.remove(token)
+            wait = gh_http.refusal_wait(status, headers, answer, 0, now()) if status in (403, 429) else None
+            if wait is not None:
+                limits.append(gh_http.named_wait(headers, now()) or wait)
+            print(f"{STATUS_CONTEXT}: post refused (HTTP {status}"
+                  + (f", rate-limited until {gh_http.limited_until(headers, now()) or 'unnamed'}" if wait is not None else "")
+                  + f": {answer[:200]!r})", file=sys.stderr)
+        if limits and len(limits) == len(tokens):
+            left = gh_http.deadline_left(clock, now)
+            budget = LIMIT_WAIT_S if left is None else left - DEADLINE_MARGIN_S
+            wait = min(limits) + 2
+            # The waits asked count too: a stubbed sleep that does not move the clock still ends at the bound.
+            if wait > budget or max(clock() - start, waited) + wait > LIMIT_WAIT_S:
+                print(f"{STATUS_CONTEXT}: every token is rate-limited for {wait:.0f} s more; the job's bound leaves "
+                      f"{max(0.0, budget):.0f} s", file=sys.stderr)
+                return False
+            print(f"{STATUS_CONTEXT}: every token is rate-limited; posting again in {wait:.0f} s", file=sys.stderr)
+            time.sleep(wait)
+            waited += wait
+            continue
+        failed += 1
+        if failed < rounds:
+            time.sleep(pause * failed)
     return False
 
 
@@ -378,7 +446,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"::warning::{STATUS_CONTEXT} not posted: REPO, SHA and TOKENS are needed")
             return 0
         if not post_status(args.state, args.description, repo, sha, tokens, os.environ.get("RUN_URL", "")):
-            print(f"::warning::{STATUS_CONTEXT} ({args.state}) was not posted at {sha}: its land waits on the last state")
+            # Red, not a warning: a green job whose post was refused (a spent hourly budget on every token) left
+            # no cmux/ios-fast at the head, and a passed job cannot be rerun, so its land waited for a new head
+            # (cmux#64513: a passed verdict lost at 11:39Z, then an empty push that started no router run).
+            # A failed job is rerun with `gh run rerun RUN --failed` once the budget refills. A rate limit alone no
+            # longer lands here: post_status waits for the reset inside the job's 65 min bound.
+            run = os.environ.get("GITHUB_RUN_ID", "RUN")
+            print(f"::error::{STATUS_CONTEXT} ({args.state}) was not posted at {sha}: its land waits on the last "
+                  f"state posted there (rerun once the rate limit lifts: gh run rerun {run} --failed)")
+            return 1
         return 0
     paths = ci_steps.read_paths(args.paths_file) if args.paths_file else diff_paths()
     if paths is None:
