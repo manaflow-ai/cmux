@@ -49,11 +49,6 @@ public struct HomeGroupActions: Sendable {
                              canAddPeople: rules.canAddPeople, canRename: rules.canRename)
     }
 
-    /// `id` is my Cloud Chief's conversation (people are added and removed there, though it is no group).
-    private func sharesMyChief(_ id: ConversationID) -> Bool {
-        store.rows.first { $0.id == id }.map { HomeGroupActionsRules.info($0, me: store.me?.id).isMyCloudChief } ?? false
-    }
-
     /// The people the user can add to `id`: contacts not already in it.
     public func addable(to id: ConversationID) -> [HomeContact] {
         let row = store.rows.first { $0.id == id }
@@ -82,58 +77,46 @@ public struct HomeGroupActions: Sendable {
 
     // MARK: Changes
 
+    // The checks and outcomes are `compose.group.*` in Rust (``HomeGroupActionsRules``); these run the ops.
+
     /// Renames the group `id` (an empty title goes back to the members' names).
     public func rename(_ id: ConversationID, to title: String) async -> HomeGroupOutcome {
-        await run(on: id, naming: "") { .renameConversation(conversation: id, title: title.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        await run("rename", on: id) { _ in .renameConversation(conversation: id, title: title.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     /// Adds `people` to the group `id`.
     public func add(_ people: [ParticipantID], to id: ConversationID, naming: String = "") async -> HomeGroupOutcome {
-        guard !people.isEmpty else { return .noPeople }
-        return await run(on: id, naming: naming, requiresGroup: !sharesMyChief(id)) { .addParticipants(conversation: id, participants: people) }
+        await run("add", on: id, naming: naming, people: people) { _ in .addParticipants(conversation: id, participants: people) }
     }
 
     /// Adds the people a comma-separated list names (contacts by name or id; an email of a cmux
     /// user the owner resolves). The first name nobody matches is refused before anything is sent.
     public func add(named list: String, to id: ConversationID) async -> HomeGroupOutcome {
-        let names = Self.names(in: list)
-        guard !names.isEmpty else { return .noPeople }
-        guard summary(id) != nil else { return .unknownConversation }
-        var people: [ParticipantID] = []
-        for name in names {
-            if let person = contact(name) {
-                people.append(person)
-            } else if let address = ContactAddress.parse(name), address.isEmail {
-                guard case .member(let person)? = try? await store.resolve(address) else { return .notReachable(name) }
-                people.append(person.id)
-            } else {
-                return .unknownPerson(name)
-            }
-        }
-        return await add(people, to: id, naming: names.joined(separator: ", "))
+        let step = await namedPeople(list, purpose: "add", in: id)
+        guard step.kind == "people" else { return (step.outcome ?? .refused).groupOutcome }
+        return await add((step.people ?? []).map(ParticipantID.init(rawValue:)), to: id, naming: step.naming ?? "")
     }
 
     /// Removes `person` from the group `id`; removing me is leaving (``leave(_:)``).
     public func remove(_ person: ParticipantID, from id: ConversationID) async -> HomeGroupOutcome {
-        if person == store.me?.id { return await leave(id) }
-        let name = summary(id)?.participants.first { $0.id == person }?.visibleName ?? person.rawValue
-        return await run(on: id, naming: name, removing: true, requiresGroup: !sharesMyChief(id)) { .removeParticipant(conversation: id, participant: person) }
+        var request = book(id)
+        request.text = person.rawValue
+        let name = HomeGroupActionsRules.group("removalNaming", request, fallback: person.rawValue)
+        return await run("remove", on: id, naming: name, person: person) { _ in .removeParticipant(conversation: id, participant: person) }
     }
 
     /// Removes the member `text` names (id or name).
     public func remove(named text: String, from id: ConversationID) async -> HomeGroupOutcome {
-        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return .noPeople }
-        guard summary(id) != nil else { return .unknownConversation }
-        guard let person = member(name, in: id) else { return .notAMember(name) }
-        return await remove(person, from: id)
+        var request = book(id)
+        request.text = text
+        let found = HomeGroupActionsRules.group("removeNamed", request, fallback: HomeGroupActionsRules.RemoveNamed(outcome: .refused))
+        guard let person = found.person else { return (found.outcome ?? .refused).groupOutcome }
+        return await remove(ParticipantID(rawValue: person), from: id)
     }
 
     /// I leave the group `id`; it goes from my list once the owner says so.
     public func leave(_ id: ConversationID) async -> HomeGroupOutcome {
-        guard let me = store.me?.id else { return .offline }
-        let outcome = await run(on: id, naming: "") { .removeParticipant(conversation: id, participant: me) }
-        return outcome == .done ? .left : outcome
+        await run("leave", on: id) { _ in .removeParticipant(conversation: id, participant: store.me?.id ?? ParticipantID(rawValue: "")) }
     }
 
     /// Starts a group of the people and Chiefs a comma-separated list names (`cmux chat create
@@ -141,31 +124,21 @@ public struct HomeGroupActions: Sendable {
     /// its Chiefs Reply setting when `replies` asks for one. The first name nobody matches is
     /// refused before anything is sent.
     public func create(named list: String, title: String, replies: ChiefReplyPolicy? = nil) async -> HomeGroupCreation {
-        let names = Self.names(in: list)
-        guard !names.isEmpty else { return .refused(.noPeople) }
-        var people: [ParticipantID] = []
-        for name in names {
-            if let person = contact(name) {
-                if person != store.me?.id, !people.contains(person) { people.append(person) }
-            } else if let address = ContactAddress.parse(name), address.isEmail {
-                guard case .member(let person)? = try? await store.resolve(address) else { return .refused(.notReachable(name)) }
-                if !people.contains(person.id) { people.append(person.id) }
-            } else {
-                return .refused(.unknownPerson(name))
-            }
-        }
-        guard !people.isEmpty else { return .refused(.noPeople) }
+        let step = await namedPeople(list, purpose: "create", in: nil)
+        guard step.kind == "people" else { return .refused((step.outcome ?? .refused).groupOutcome) }
+        let people = (step.people ?? []).map(ParticipantID.init(rawValue:))
         let op = HomeOp.createGroup(title: title.trimmingCharacters(in: .whitespacesAndNewlines), participants: people)
         let id: ConversationID
         do {
             guard let made = try await store.perform(op).conversation else { return .refused(.refused("")) }
             id = made
         } catch let rejection as HomeRejection {
-            return .refused(HomeGroupOutcome(rejection: rejection, naming: names.joined(separator: ", ")))
+            return .refused(HomeGroupOutcome(rejection: rejection, naming: step.naming ?? ""))
         } catch {
             return .refused(.refused(""))
         }
-        if let replies, replies != .default {
+        let asks = HomeGroupActionsRules.Request(rows: [], replies: replies?.rawValue)
+        if let replies, HomeGroupActionsRules.group("createSetsReplies", asks, fallback: replies != .default) {
             let outcome = await setChiefReplies(replies, id, waiting: true)
             guard outcome.succeeded else { return .refused(outcome) }
         }
@@ -175,57 +148,81 @@ public struct HomeGroupActions: Sendable {
     /// Sets when the Chiefs of the group `id` answer (`cmux chat replies`, the group info's
     /// Chiefs Reply row). `waiting`: a group just made may not be listed yet; the op goes anyway.
     public func setChiefReplies(_ policy: ChiefReplyPolicy, _ id: ConversationID, waiting: Bool = false) async -> HomeGroupOutcome {
-        if waiting, summary(id) == nil {
-            do {
-                _ = try await store.perform(.setChiefReplies(conversation: id, policy: policy))
-                return .done
-            } catch let rejection as HomeRejection {
-                return HomeGroupOutcome(rejection: rejection, naming: "")
-            } catch {
-                return .refused("")
-            }
-        }
-        return await run(on: id, naming: "") { .setChiefReplies(conversation: id, policy: policy) }
+        await run("setChiefReplies", on: id, waiting: waiting) { _ in .setChiefReplies(conversation: id, policy: policy) }
     }
 
     /// Hide Alerts (`on`) or Show Alerts for `id`.
     public func setMuted(_ on: Bool, _ id: ConversationID) -> HomeGroupOutcome {
-        guard summary(id) != nil else { return .unknownConversation }
-        guard muting.canMute(id) else { return .cannotMute }
-        muting.setMuted(on, id)
-        return .done
+        var request = book(id)
+        request.canMute = muting.canMute(id)
+        let outcome = HomeGroupActionsRules.group("muteGate", request, fallback: HomeComposeRules.Outcome.refused).groupOutcome
+        if outcome == .done { muting.setMuted(on, id) }
+        return outcome
     }
 
     /// Sends `text` to `id` as me. Offline, it waits for the owner (`queued`).
     public func send(_ text: String, to id: ConversationID) async -> HomeGroupOutcome {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return .emptyText }
-        guard summary(id) != nil else { return .unknownConversation }
-        let outcome = await run(on: id, naming: "", requiresGroup: false) { .sendMessage(conversation: id, parts: [.text(trimmed)]) }
-        return outcome == .offline ? .queued : outcome
+        await run("send", on: id, text: text) { .sendMessage(conversation: id, parts: [.text($0 ?? "")]) }
     }
 
     // MARK: Running one op
 
-    private func summary(_ id: ConversationID) -> ConversationSummary? {
-        store.rows.first { $0.id == id }?.summary
+    /// The rows and me the rules look `id` up in.
+    private func book(_ id: ConversationID?) -> HomeGroupActionsRules.Request {
+        HomeGroupActionsRules.Request(rows: store.rows.map(HomeComposeRules.Row.init), me: store.me?.id.rawValue,
+                                      conversation: id?.rawValue)
     }
 
-    /// Opens `id` for the op (a Cloud op needs its subscription live), runs it, closes again.
-    private func run(on id: ConversationID, naming: String, removing: Bool = false, requiresGroup: Bool = true,
-                     _ op: () -> HomeOp) async -> HomeGroupOutcome {
-        guard let row = store.rows.first(where: { $0.id == id }) else { return .unknownConversation }
-        if requiresGroup, row.kind != .group { return .notAGroup }
-        let op = op()
-        await store.open(id)
-        defer { store.close(id) }
+    /// The people `list` names, asking the owner who each email is (`group.namedPeople`, one name at a time).
+    private func namedPeople(_ list: String, purpose: String, in id: ConversationID?) async -> HomeGroupActionsRules.NamedStep {
+        var request = book(id)
+        request.contacts = contacts().map(HomeComposeRules.Contact.init)
+        request.list = list
+        request.purpose = purpose
+        request.lookups = [:]
+        // Each round looks up an email the list names and no earlier round did, so a list of n characters
+        // takes at most n rounds; past that the rules are asking in a circle and the list is refused.
+        for _ in 0...list.count {
+            let step = HomeGroupActionsRules.group("namedPeople", request, fallback: HomeGroupActionsRules.NamedStep.refused)
+            guard step.kind == "lookup", let email = step.email else { return step }
+            guard request.lookups?[email] == nil else { return .refused }
+            if case .member(let person)? = try? await store.resolve(.email(email)) {
+                request.lookups?[email] = .some(person.id.rawValue)
+            } else {
+                request.lookups?[email] = .some(nil)
+            }
+        }
+        return .refused
+    }
+
+    /// Asks `group.gate` whether `change` may go, then opens `id` for the op (a Cloud op needs its
+    /// subscription live), runs it, closes again, and settles the result (`group.settle`). `op` gets
+    /// a send's trimmed text.
+    private func run(_ change: String, on id: ConversationID, naming: String = "", text: String? = nil,
+                     person: ParticipantID? = nil, people: [ParticipantID]? = nil, waiting: Bool = false,
+                     _ op: (String?) -> HomeOp) async -> HomeGroupOutcome {
+        var request = book(id)
+        request.change = change
+        request.text = text
+        request.person = person?.rawValue
+        request.people = people?.map(\.rawValue)
+        request.waiting = waiting
+        let gate = HomeGroupActionsRules.group("gate", request, fallback: HomeGroupActionsRules.Gate.refused)
+        guard gate.kind == "run" else { return (gate.outcome ?? .refused).groupOutcome }
+        if gate.leave == true { return await leave(id) }
+        let op = op(gate.text)
+        let opens = gate.unlisted != true
+        if opens { await store.open(id) }
+        defer { if opens { store.close(id) } }
+        let outcome: HomeComposeRules.Outcome
         do {
             _ = try await store.perform(op)
-            return .done
+            outcome = .done
         } catch let rejection as HomeRejection {
-            return HomeGroupOutcome(rejection: rejection, naming: naming, removing: removing)
+            outcome = HomeComposeRules().outcome(rejection: rejection, naming: naming, removing: person != nil)
         } catch {
-            return .refused("")
+            outcome = .refused
         }
+        return HomeGroupActionsRules.settle(change, outcome)
     }
 }

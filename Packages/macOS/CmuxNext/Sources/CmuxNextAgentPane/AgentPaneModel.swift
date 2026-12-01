@@ -376,6 +376,12 @@ public final class AgentPaneModel {
     /// of the tab gets it (`subagentPane`), so a page built again while it shows (a crash, a reload)
     /// never comes back as the chat. ``pendingRevealTurn`` is one page's.
     @ObservationIgnored public var shownSubagent: AgentPaneShownSubagent?
+    /// Whether this tab's next page opens on a subagent: the tab was opened on one (``pendingRevealTurn``),
+    /// its last page showed one (``shownSubagent``), or the page it wakes from did (``pendingWake``).
+    public var opensOnSubagent: Bool {
+        AgentPaneShownSubagent(reveal: pendingRevealTurn, session: sessionId) != nil || shownSubagent?.subagent(of: sessionId) != nil
+            || AgentPaneShownSubagent(subagent: pendingWake?.subagentPane, session: sessionId) != nil
+    }
     /// What this chat's last page held when it let go (hibernation); the next handshake
     /// carries it (`wake`) and clears it.
     @ObservationIgnored public var pendingWake: AgentPaneWakeState?
@@ -386,7 +392,7 @@ public final class AgentPaneModel {
     @ObservationIgnored public internal(set) var handedWake: AgentPaneWakeState?
     /// Whether the page has asked for a handshake, so its bridge is up and
     /// a turn can be revealed through it directly.
-    @ObservationIgnored public internal(set) var hasHandshake = false
+    @ObservationIgnored public internal(set) var hasHandshake = false { didSet { if hasHandshake, !oldValue { onHandshake?() } } }; @ObservationIgnored var onHandshake: (() -> Void)? // a kept loading cover's wait (`armPaintGiveUp`)
     /// A tab took this New Tab page before its handshake (``AgentPaneView/adoptNewTab(_:)``): that can be unheard. Read with no page host only.
     @ObservationIgnored var newTabAdoptUnheard = false
     /// The New Tab context came from the spare pool's prepare (the tab a Cmd-T would make), not from a tab: the

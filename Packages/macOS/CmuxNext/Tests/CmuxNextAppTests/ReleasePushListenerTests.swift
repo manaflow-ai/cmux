@@ -427,7 +427,7 @@ import CmuxNextWakeupsTestSupport
         defer { s.updater.stopReleasePush() }
         try #require(await eventually { s.sockets.count == 1 }, "the push waited for the automatic-install opt-in")
         var downloads = 0
-        s.updater.acceptAvailable = { downloads += 1 }
+        s.updater.acceptAvailable = { _ in downloads += 1; return false }
         s.feed.publish(200)
         s.sockets[0].deliver(Self.frame(200))
         try #require(await eventually { s.fake.checks == 1 }, "the pushed build started no check")
