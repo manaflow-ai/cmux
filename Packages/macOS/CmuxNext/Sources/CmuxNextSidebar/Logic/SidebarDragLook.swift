@@ -50,7 +50,9 @@ nonisolated struct SidebarDragLook {
     /// One pass over the sections and the base's rows, once per drag base.
     init(base: SidebarLayout, sections: [SidebarSection], options: SidebarLayoutOptions, moving dragged: [WorkspaceID]) {
         let wanted = Set(dragged)
-        let archive = SidebarLayout.hidesArchived(options)
+        // Archived rows left out, or drawn last out of their model order (`sinksArchived`): a list holding one is laid
+        // out whole, never spliced.
+        let archive = SidebarLayout.hidesArchived(options) || SidebarLayout.sinksArchived(options)
         var seen = Set<WorkspaceID>(), repeats = false
         var moving: [(ws: SidebarWorkspace, section: Int, group: GroupID?)] = []
         var groups: [GroupID: (section: Int, node: Int)] = [:]
