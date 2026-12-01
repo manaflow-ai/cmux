@@ -12,10 +12,10 @@ nonisolated extension CloudHomeSource {
     /// Subscribes once per conversation; the least recently used of 64 makes room.
     func subscribe(_ conversation: ConversationID, commands: any CloudConversationCommands, generation: UInt64) async {
         let sent = state.withLock { state -> Task<Result<CloudSubscription, any Error>, Never>? in
-            let request = SubsSubscribeRequest(state: SubsState(state), conversation: conversation.rawValue, generation: generation,
+            let request = HomeRules.SubsSubscribeRequest(state: Self.subs(state), conversation: conversation.rawValue, generation: generation,
                                                max: CloudConversationSubscribeRequest.maxSubscriptions)
-            guard let reply: SubsSubscribeReply = try? HomeRules.call("cloud.subs_subscribe", request) else { return nil }
-            reply.state.apply(to: &state)
+            guard let reply: HomeRules.SubsSubscribeReply = try? HomeRules.call("cloud.subs_subscribe", request) else { return nil }
+            Self.apply(reply.state, to: &state)
             // Queued with the others, so opening it again at once subscribes after this ends it.
             if !reply.unsubscribe.isEmpty { state.chainUnsubscribes(reply.unsubscribe.map(ConversationID.init(rawValue:)), commands: commands) }
             return reply.subscribe ? state.chainSubscribe(conversation, commands: commands) : nil
@@ -26,19 +26,19 @@ nonisolated extension CloudHomeSource {
             let live = state.withLock { state -> Bool in
                 // A socket on another account's lease is not this account's state; the state
                 // event that follows the reply (or raced it) wins.
-                let request = SubsRepliedRequest(state: SubsState(state), conversation: conversation.rawValue, generation: generation,
+                let request = HomeRules.SubsRepliedRequest(state: Self.subs(state), conversation: conversation.rawValue, generation: generation,
                                                  replyState: reply.state, account: reply.account, identityCloudId: state.identity?.cloudID)
-                guard let replied: SubsRepliedReply = try? HomeRules.call("cloud.subs_replied", request) else { return false }
-                replied.state.apply(to: &state)
+                guard let replied: HomeRules.SubsRepliedReply = try? HomeRules.call("cloud.subs_replied", request) else { return false }
+                Self.apply(replied.state, to: &state)
                 return replied.live
             }
             // Edits refused while it connected go again.
             if live { reached() }
         } catch {
             state.withLock { state in
-                let request = SubsFailedRequest(state: SubsState(state), conversation: conversation.rawValue, generation: generation)
-                guard let subs: SubsState = try? HomeRules.call("cloud.subs_failed", request) else { return }
-                subs.apply(to: &state)
+                let request = HomeRules.SubsFailedRequest(state: Self.subs(state), conversation: conversation.rawValue, generation: generation)
+                guard let subs: HomeRules.SubsState = try? HomeRules.call("cloud.subs_failed", request) else { return }
+                Self.apply(subs, to: &state)
             }
         }
     }
@@ -51,9 +51,9 @@ nonisolated extension CloudHomeSource {
     /// without subscribing again. A conversation without a subscription is
     /// subscribed first, so its socket can go live and its echo can settle the intent.
     func requireEditable(_ conversation: ConversationID, commands: any CloudConversationCommands, generation: UInt64) throws {
-        let editable = state.withLock { state -> SubsEditable? in
-            let request = SubsEditableRequest(target: state.targets[conversation]?.state, closed: state.closed.contains(conversation))
-            guard let editable: SubsEditable = try? HomeRules.call("cloud.subs_editable", request) else { return nil }
+        let editable = state.withLock { state -> HomeRules.SubsEditable? in
+            let request = HomeRules.SubsEditableRequest(target: state.targets[conversation]?.state, closed: state.closed.contains(conversation))
+            guard let editable: HomeRules.SubsEditable = try? HomeRules.call("cloud.subs_editable", request) else { return nil }
             if editable.degraded { state.degraded = true }
             return editable
         }
@@ -70,78 +70,23 @@ nonisolated extension CloudHomeSource {
         }
     }
 
+    /// The subscription part of `CloudHomeState` on the `cloud.subs_*` wire.
+    private static func subs(_ state: CloudHomeState) -> HomeRules.SubsState {
+        HomeRules.SubsState(generation: state.generation, targets: Dictionary(uniqueKeysWithValues: state.targets.map {
+            ($0.key.rawValue, HomeRules.SubsTarget(state: $0.value.state, fromEvent: $0.value.fromEvent))
+        }), recent: state.recent.map(\.rawValue))
+    }
+
+    private static func apply(_ subs: HomeRules.SubsState, to state: inout CloudHomeState) {
+        state.targets = Dictionary(uniqueKeysWithValues: subs.targets.map {
+            (ConversationID(rawValue: $0.key), CloudHomeState.Target(state: $0.value.state, fromEvent: $0.value.fromEvent))
+        })
+        state.recent = subs.recent.map(ConversationID.init(rawValue:))
+    }
+
     /// Ends subscriptions of conversations the inbox no longer lists.
     func unsubscribe(_ ids: [ConversationID], commands: (any CloudConversationCommands)?) {
         guard let commands, !ids.isEmpty else { return }
         state.withLock { $0.chainUnsubscribes(ids, commands: commands) }
     }
-}
-
-/// The subscription part of `CloudHomeState` on the `cloud.subs_*` wire.
-private nonisolated struct SubsState: Codable {
-    struct Target: Codable {
-        var state: String
-        var fromEvent: Bool
-    }
-
-    var generation: UInt64
-    var targets: [String: Target]
-    var recent: [String]
-
-    init(_ state: CloudHomeState) {
-        generation = state.generation
-        targets = Dictionary(uniqueKeysWithValues: state.targets.map { ($0.key.rawValue, Target(state: $0.value.state, fromEvent: $0.value.fromEvent)) })
-        recent = state.recent.map(\.rawValue)
-    }
-
-    func apply(to state: inout CloudHomeState) {
-        state.targets = Dictionary(uniqueKeysWithValues: targets.map {
-            (ConversationID(rawValue: $0.key), CloudHomeState.Target(state: $0.value.state, fromEvent: $0.value.fromEvent))
-        })
-        state.recent = recent.map(ConversationID.init(rawValue:))
-    }
-}
-
-private nonisolated struct SubsSubscribeRequest: Encodable {
-    var state: SubsState
-    var conversation: String
-    var generation: UInt64
-    var max: Int
-}
-
-private nonisolated struct SubsSubscribeReply: Decodable {
-    var state: SubsState
-    var subscribe: Bool
-    var unsubscribe: [String]
-}
-
-private nonisolated struct SubsRepliedRequest: Encodable {
-    var state: SubsState
-    var conversation: String
-    var generation: UInt64
-    var replyState: String
-    var account: String?
-    var identityCloudId: String?
-}
-
-private nonisolated struct SubsRepliedReply: Decodable {
-    var state: SubsState
-    var live: Bool
-}
-
-private nonisolated struct SubsFailedRequest: Encodable {
-    var state: SubsState
-    var conversation: String
-    var generation: UInt64
-}
-
-private nonisolated struct SubsEditableRequest: Encodable {
-    var target: String?
-    var closed: Bool
-}
-
-private nonisolated struct SubsEditable: Decodable {
-    var degraded: Bool
-    var subscribe: Bool
-    var error: String?
 }

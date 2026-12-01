@@ -1266,3 +1266,7 @@ fn finish(j: &Journey, json_out: bool) -> i32 {
 #[cfg(test)]
 #[path = "cloud_journey_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "cloud_journey_seeded_tests.rs"]
+mod seeded_tests;
