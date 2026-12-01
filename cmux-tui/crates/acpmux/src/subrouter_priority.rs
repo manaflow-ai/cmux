@@ -143,6 +143,38 @@ pub fn via_gateway(get: impl Fn(&str) -> Option<String>, launcher: bool) -> bool
     !name.is_empty() && name != "api.anthropic.com"
 }
 
+/// The `ANTHROPIC_BASE_URL` Claude Code takes from a settings file's `env`, which wins over the
+/// launch env: the managed settings, the folder's `.claude/settings.local.json` and
+/// `.claude/settings.json`, then the Claude home's `settings.json` (`CLAUDE_CONFIG_DIR` in `env`,
+/// else `~/.claude`), first that names one. A lane VM routes its Claude Code to the sr2 gateway
+/// there (leo-workspace `tools/lane-vm-bootstrap`), not in any env acpmux sees, so
+/// [`via_gateway`] read no base URL and no chat there carried a priority: a chat tagged
+/// `priority=interactive` reached the pool as lane work and sat unanswered past 60 s once the
+/// pool's background budget was spent (offload round-trip probe seeds, 2026-12-01 08:51Z).
+pub fn settings_base_url(
+    env: &std::collections::BTreeMap<String, String>,
+    cwd: &std::path::Path,
+) -> Option<String> {
+    let managed = if cfg!(target_os = "macos") {
+        "/Library/Application Support/ClaudeCode/managed-settings.json"
+    } else {
+        "/etc/claude-code/managed-settings.json"
+    };
+    let home = crate::harness_config::config_dir("CLAUDE_CONFIG_DIR", ".claude", &[env]);
+    let mut files = vec![std::path::PathBuf::from(managed)];
+    files.push(cwd.join(".claude").join("settings.local.json"));
+    files.push(cwd.join(".claude").join("settings.json"));
+    files.extend(home.map(|h| h.join("settings.json")));
+    files.iter().find_map(|file| base_url_in(&std::fs::read(file).ok()?))
+}
+
+/// `env.ANTHROPIC_BASE_URL` in a settings file's bytes, when it is a non-empty string.
+fn base_url_in(bytes: &[u8]) -> Option<String> {
+    let json: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let url = json.get("env")?.get("ANTHROPIC_BASE_URL")?.as_str()?.trim();
+    (!url.is_empty()).then(|| url.to_owned())
+}
+
 /// The `ANTHROPIC_CUSTOM_HEADERS` value for a process whose final env is
 /// `get`: the existing lines (an older priority line dropped) plus this
 /// one, or `None` when [`ENV`] is unset or not a known priority, or the

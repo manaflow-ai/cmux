@@ -116,3 +116,55 @@ fn a_create_asks_for_its_class_in_its_tags() {
     assert_eq!(asked_tag(Some(&serde_json::json!({"tags": {}}))), None);
     assert_eq!(asked_tag(None), None);
 }
+
+#[test]
+fn a_gateway_named_only_in_claude_settings_is_the_route() {
+    // A lane VM's route lives in the Claude home's settings.json, not the launch env.
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("settings.json"),
+        r#"{"env":{"ANTHROPIC_BASE_URL":"http://sr2-gateway:4016","ANTHROPIC_AUTH_TOKEN":"x"}}"#,
+    )
+    .unwrap();
+    let env: BTreeMap<String, String> =
+        [("CLAUDE_CONFIG_DIR".to_owned(), home.path().display().to_string())].into();
+    let url = settings_base_url(&env, folder.path());
+    assert_eq!(url.as_deref(), Some("http://sr2-gateway:4016"));
+    // So a chat tagged interactive carries it to the gateway.
+    let get = |k: &str| match k {
+        "ANTHROPIC_BASE_URL" => url.clone(),
+        ENV => Some(INTERACTIVE.to_owned()),
+        _ => None,
+    };
+    assert_eq!(custom_headers(get, false).as_deref(), Some("X-Subrouter-Priority: interactive"));
+    // The folder's own settings win over the home's.
+    std::fs::create_dir(folder.path().join(".claude")).unwrap();
+    std::fs::write(
+        folder.path().join(".claude/settings.local.json"),
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://api.anthropic.com"}}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        settings_base_url(&env, folder.path()).as_deref(),
+        Some("https://api.anthropic.com")
+    );
+}
+
+#[test]
+fn settings_without_a_base_url_name_no_route() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let env: BTreeMap<String, String> =
+        [("CLAUDE_CONFIG_DIR".to_owned(), home.path().display().to_string())].into();
+    assert_eq!(settings_base_url(&env, folder.path()), None);
+    for body in [
+        r#"{"env":{"ANTHROPIC_BASE_URL":""}}"#,
+        r#"{"env":{}}"#,
+        "not json",
+        r#"{"env":{"ANTHROPIC_BASE_URL":4}}"#,
+    ] {
+        std::fs::write(home.path().join("settings.json"), body).unwrap();
+        assert_eq!(settings_base_url(&env, folder.path()), None, "{body}");
+    }
+}
