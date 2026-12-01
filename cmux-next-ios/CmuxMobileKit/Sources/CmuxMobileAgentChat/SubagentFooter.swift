@@ -7,7 +7,6 @@ struct SubagentFooter: Equatable, Sendable {
     var state: AgentSubagent.State
     /// Its latest tool call's title (shown while it runs).
     var action: String?
-    /// The Mac can't be reached (past the chat's quiet bound, ``init(_:offline:quiet:)``).
     var offline: Bool
 
     /// The glyph's state: disconnected while offline.
@@ -20,15 +19,17 @@ struct SubagentFooter: Equatable, Sendable {
         return state == .running ? (action ?? "Working") : state.label
     }
 
+    /// The footer `store` draws for `agent`: "Mac offline" only once the Mac has been unreachable
+    /// past ``QuietStatusGate/threshold`` (`store.quietStatus`), so a blip on a phone network keeps
+    /// the subagent's own state (Leo's quiet-connection rule).
+    @MainActor init(_ agent: AgentSubagent, store: AgentChatStore) {
+        let quiet: QuietStatusGate = store.quietStatus
+        self.init(agent, offline: store.isOffline && quiet.isShown)
+    }
+
     init(_ agent: AgentSubagent, offline: Bool) {
         state = agent.state
         action = agent.action
         self.offline = offline
-    }
-
-    /// As ``init(_:offline:)``, with "Mac offline" held for the chat's quiet bound
-    /// (`QuietStatusGate`, 10 s), as the chat's own connection line is: a blip says nothing.
-    @MainActor init(_ agent: AgentSubagent, offline: Bool, quiet: QuietStatusGate) {
-        self.init(agent, offline: offline && quiet.isShown)
     }
 }

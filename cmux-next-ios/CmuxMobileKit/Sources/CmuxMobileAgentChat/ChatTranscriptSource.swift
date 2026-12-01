@@ -39,7 +39,7 @@ struct ChatTranscriptSource {
                              frame: { [unowned store] in
                                  guard let agent = store.subagent(id) else { return nil }
                                  let parent = agent.parent.flatMap { store.subagent($0)?.name } ?? store.summary.name
-                                 return (parent, SubagentFooter(agent, offline: store.isOffline, quiet: store.quietStatus))
+                                 return (parent, SubagentFooter(agent, store: store))
                              },
                              turnRows: { [unowned store] turn in
                                  store.subagent(id).map { memo.rows(for: $0).rows } ?? turn.rows
