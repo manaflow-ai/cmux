@@ -155,6 +155,41 @@ export const IntegrationApprovalGet = def({
   mcp: { expose: "never", group: "integration" }
 })
 
+/**
+ * G8, one call (cmux-next Cloud create): the person's own session approves a Cloud request it confirmed, by the request
+ * instead of a feed item id. The Worker checks what the Mac checked in three calls (integration.approval.get: the op,
+ * pending, exactly these params; feed.list: the open approve item of `team`'s Cloud owner for that request and digest),
+ * answers that item allow once (feed.answer), and waits, bounded, for the approved run so the answer carries its reply
+ * (the create's machine). Behind CLOUD_APPROVE_ONE_CALL (staging); off, `approval.one_call_off` and the caller uses feed.answer.
+ */
+export const IntegrationApprovalApprove = def({
+  name: "integration.approval.approve",
+  owner: "cloud:FeedDO",
+  class: "mutation",
+  risk: "mutate-own",
+  target: "feed_item",
+  principals: ["session"],
+  params: Schema.Struct({
+    request: Schema.String.check(isPattern(/^apr_[a-f0-9]{32}$/)),
+    op: Schema.String,
+    params: Schema.Unknown,
+    team: TeamId
+  }),
+  result: Schema.Struct({
+    request: Schema.String,
+    /** `here`: this call answered it; `elsewhere`: the team's item was already closed (the phone, the dashboard). */
+    answered: Schema.Literals(["here", "elsewhere"]),
+    /** The approval's state after the bounded wait (`pending`, `running`, `done`, `denied`, `expired`), when read. */
+    state: Schema.optionalKey(Schema.String),
+    /** The approved run's own answer once it is done: `{ok, value}` or `{ok: false, error}`. */
+    reply: Schema.optionalKey(Schema.Unknown)
+  }),
+  errors: [...mutationErrors, "selector.not_found", "approval.mismatch", "approval.one_call_off", "feed.closed"],
+  docs: "Approve, allow once, a Cloud request your own session confirmed, by its request id: refused unless it holds exactly that op and params, pending, posted by that team's Cloud. Answers the approved run's reply when it ends within the wait.",
+  cli: { path: "integration approve", visible: false },
+  mcp: { expose: "never", group: "integration" }
+})
+
 export const IntegrationPolicySet = def({
   name: "integration.policy.set",
   owner: "cloud:ConnectionDO",
@@ -361,6 +396,7 @@ export const integrationOps = [
   IntegrationList,
   IntegrationPolicyGet,
   IntegrationApprovalGet,
+  IntegrationApprovalApprove,
   IntegrationPolicySet,
   GitHubIssueComment,
   LinearIssueCreate,
@@ -387,6 +423,20 @@ const internal = (name: string, params: Schema.Top, docs: string): CloudOpDef =>
 
 export const ConnectionActivateParams = Schema.Struct({
   connection: ConnectionId,
+  account: Schema.Struct({ key: Schema.String, name: DisplayName, url: Schema.optionalKey(Schema.String) }),
+  scopes_granted: Schema.Array(Schema.String),
+  resources: Schema.optionalKey(ConnectionResources)
+})
+
+/**
+ * An installation of the cmux GitHub App the person reaches on GitHub (their user-to-server token's
+ * GET /user/installations) that no connection of theirs here links yet (cmux#66109): the ConnectionDO links it for
+ * them, active and private, with what the Connect callback would record. `connection` is the id the ConnectionDO
+ * sealed the credential under; `created_by` the person whose GitHub authorization proved access.
+ */
+export const ConnectionGithubDiscoveredParams = Schema.Struct({
+  connection: ConnectionId,
+  created_by: UserId,
   account: Schema.Struct({ key: Schema.String, name: DisplayName, url: Schema.optionalKey(Schema.String) }),
   scopes_granted: Schema.Array(Schema.String),
   resources: Schema.optionalKey(ConnectionResources)
@@ -478,6 +528,7 @@ export const connectionInternalOps: ReadonlyArray<CloudOpDef> = [
   internal("integration.github.token_minted", GitHubTokenMintedParams, "Internal: a GitHub installation token was minted for a caller (POST /v1/integrations/github/token); its audit record goes to TeamDO."),
   internal("connection.activate", ConnectionActivateParams, "Internal: the provider approved; the credential is stored."),
   internal("connection.status", ConnectionStatusParams, "Internal: a refresh, call or provider event changed the connection's health."),
+  internal("connection.github.discovered", ConnectionGithubDiscoveredParams, "Internal: an installation of the cmux GitHub App the person reaches on GitHub, linked for them (cmux#66109)."),
   internal("connection.github.sync", ConnectionGithubSyncParams, "Internal: a GitHub App webhook changed the installation's permissions or repositories; the status stays."),
   internal(
     "connection.expire",

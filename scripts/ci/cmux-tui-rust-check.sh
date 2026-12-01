@@ -5,6 +5,12 @@
 # --os: fmt, clippy, test, all, terminal, api-compat and panic go to Blacksmith Linux first (as
 # cmux-tui.yml gates them) unless the step asks for macOS; a test behind cfg(target_os = "macos")
 # needs --os macos, or it runs nothing on Linux. The other modes run on macOS only.
+# duress: the manual acpmux baseline + RFD0050 round, including ignored tests, on an exclusive
+# measurement worker (Linux or Mac). Unit checks run first; artifact is
+# .build/artifacts/acpmux-duress/duress-bench.json. Its one argument is LEGS, not a test filter:
+# empty runs baseline,rfd0050 as before; a comma list of legs (cpu,fork,relay) runs those; `default`
+# runs the bench's own default set, every leg the host's OS can run (a full round of RFD 0124's
+# table: `--arg duress --arg default` on --os linux and --os macos). No SCOPE.
 # MODE: fmt (cargo fmt --check), clippy (-D warnings), test [FILTER] (cargo nextest, a
 # failed test reruns once alone: see workspace_tests), or all [FILTER];
 # test FILTER SCOPE: SCOPE names where the filter's tests are, so cargo builds only those test
@@ -92,7 +98,7 @@ MSG
 fi
 mode="${1:-}"
 filter="${2:-}"
-case "$mode" in fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
+case "$mode" in fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel) ;; *) echo "usage: cmux-tui-rust-check.sh fmt|clippy|test|all|terminal|duress|panic|rd-host|rd-bench|rb-testhost|vm-cli|files-host|optchat-chief|screen|acpmux-hot|api-compat|api-compat-write|channel [TEST_FILTER]" >&2; exit 2 ;; esac
 if [[ ( "$mode" == api-compat* || "$mode" == panic || "$mode" == acpmux-hot || "$mode" == channel ) && -n "$filter" ]]; then
   echo "error: $mode takes no TEST_FILTER" >&2
   exit 2
@@ -117,6 +123,21 @@ fi
 # that depends on them; the whole workspace when the change reaches the build, such as
 # Cargo.lock). `cmux-ci test --affected` sends it, sharded or not. An affected set with no
 # crate passes without building. It is a scope, not a TEST_FILTER.
+# duress's one argument is LEGS, not a test filter: read it here, before the filter checks below
+# (a leg list holds commas). Empty keeps the drill's pair; `default` passes no legs= word, so the
+# bench picks every leg this OS runs; else a comma list of leg names, nothing else.
+duress_legs=(legs=baseline,rfd0050)
+if [[ "$mode" == duress && -n "$filter" ]]; then
+  if [[ "$filter" == default ]]; then
+    duress_legs=()
+  elif [[ "$filter" =~ ^[a-z0-9]+(,[a-z0-9]+)*$ ]]; then
+    duress_legs=("legs=$filter")
+  else
+    echo "error: duress takes LEGS (a,b or default), not $filter" >&2
+    exit 2
+  fi
+  filter=""
+fi
 affected_base=""
 doc_exclude=()
 if [[ "$filter" == @affected=* ]]; then
@@ -271,7 +292,7 @@ if [[ -n "$affected_base" ]]; then
   depth=()  # --depth only in a checkout that is already shallow, so a full clone stays full
   [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]] && depth=(--depth=200)
   git -C "$root" cat-file -e "$affected_base^{commit}" 2>/dev/null \
-    || git -C "$root" fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
+    || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} origin "$affected_base" 2>/dev/null \
     || echo "affected: cannot fetch $affected_base"
   if git -C "$root" merge-base "$affected_base" HEAD >/dev/null 2>&1 \
       && affected_args="$(python3 "$root/scripts/ci/cargo_affected.py" --root "$root" --base "$affected_base")"; then
@@ -1067,7 +1088,7 @@ if [[ "$mode" == screen ]]; then
   use_pinned_toolchain
   warm_target_guard
   step "screen go" ensure_go
-  step "screen clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+  step "screen clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
   step "screen test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
   step "screen release build" cargo build --locked --release -p cmux-screen-host
   step "tailnet release build" cargo build --locked --release --manifest-path "$root/cmux-tui/Cargo.toml" -p cmux-tailnet
@@ -1098,7 +1119,7 @@ if [[ "$mode" == vm-cli ]]; then
   export CARGO_TARGET_DIR="$root/.build/cmux-vm-cli-target"
   cd "$root/workers/cmux-vm/cli"
   warm_target_guard
-  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets -- -D warnings
+  step "vm-cli clippy" cargo clippy --locked --workspace --all-targets ${keep_going[@]+"${keep_going[@]}"} -- -D warnings
   step "vm-cli test" cargo test --locked --workspace ${no_fail_fast[@]+"${no_fail_fast[@]}"} ${filter:+"$filter"}
   step "vm-cli release build" cargo build --locked --release -p cmux-vm
   step "vm-cli artifact" copy_vm_cli
@@ -1180,7 +1201,7 @@ if [[ "$mode" == panic ]]; then
 fi
 # clippy, test and all build the whole cmux-tui workspace, cmux-tailnet with it (fmt only
 # formats; the terminal crates, api-compat and acpmux-hot do not depend on cmux-tailnet).
-if [[ "$mode" == clippy || "$mode" == test || "$mode" == all ]]; then
+if [[ "$mode" == clippy || "$mode" == test || "$mode" == all || "$mode" == duress ]]; then
   step go ensure_go
 fi
 if [[ "$mode" == fmt || "$mode" == all ]] && [[ "$shard_i" == 1 ]]; then
@@ -1209,6 +1230,22 @@ if [[ "$mode" == test || "$mode" == all ]]; then
   else
     echo "prune: skipped (a crate scope builds a part of the workspace)"
   fi
+fi
+if [[ "$mode" == duress ]]; then
+  [[ "$first_rc" == 0 ]] || finish
+  duress_out="$root/.build/artifacts/acpmux-duress"
+  mkdir -p "$duress_out"
+  # A skipped bench must never reuse a previous warm checkout's report.
+  FAST_CHECKS_OUT="$(mktemp -d "$duress_out/run.XXXXXXXX")"
+  export FAST_CHECKS_OUT
+  # Compile the exact target once and run its non-load tests before the explicit ignored bench.
+  # Fail directly: a failed native counter check must not proceed to a load measurement.
+  cargo test --locked --release -p acpmux --test duress_daemon
+  ACPMUX_DURESS=1 cargo test --locked --release -p acpmux --test duress_daemon -- \
+    --ignored --nocapture duress_bench ${duress_legs[@]+"${duress_legs[@]}"}
+  test -s "$FAST_CHECKS_OUT/duress-bench.json"
+  # The registered bench caller validates the report before recording measurement rows.
+  cp "$FAST_CHECKS_OUT/duress-bench.json" "$duress_out/duress-bench.json"
 fi
 if [[ "$mode" == terminal ]]; then
   step "base-red list" load_base_red

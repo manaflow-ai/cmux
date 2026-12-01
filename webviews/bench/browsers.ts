@@ -21,30 +21,65 @@ import { useSystemChrome as launchSystemChrome } from "../test/support/systemChr
 /// from the start. `BENCH_SHIPPED_JS_FLAGS=0` launches without them (an A/B of the flag itself).
 export const SHIPPED_JS_FLAGS = ["--min-semi-space-size=32"];
 
-type LaunchOptions = { args?: string[] } & Record<string, unknown>;
+type LaunchOptions = { args?: string[] };
 
 /// OPTIONS with SHIPPED_JS_FLAGS joined into its one `--js-flags` argument (pure). A flag the launch already names
 /// (any value) is the launch's: a bench that sets its own young generation keeps it.
-export function withShippedJsFlags(options: LaunchOptions | undefined, flags = SHIPPED_JS_FLAGS): LaunchOptions {
-  const args = options?.args ?? [];
+export function withShippedJsFlags<T extends object = LaunchOptions>(
+  options: T | undefined,
+  flags = SHIPPED_JS_FLAGS,
+): T & LaunchOptions {
+  const args = (options as LaunchOptions | undefined)?.args ?? [];
   const own = args.filter((arg) => arg.startsWith("--js-flags=")).flatMap((arg) => arg.slice(11).split(/\s+/));
   const named = (flag: string) => own.some((f) => f.split("=")[0] === flag.split("=")[0]);
   const joined = [...own.filter(Boolean), ...flags.filter((flag) => !named(flag))];
   const rest = args.filter((arg) => !arg.startsWith("--js-flags="));
-  return { ...options, args: joined.length ? [...rest, `--js-flags=${joined.join(" ")}`] : rest };
+  return { ...options, args: joined.length ? [...rest, `--js-flags=${joined.join(" ")}`] : rest } as T & LaunchOptions;
+}
+
+/// The V8 flags a launch gets: SHIPPED_JS_FLAGS (none with `BENCH_SHIPPED_JS_FLAGS=0`), then BENCH_JS_FLAGS's own,
+/// space-separated (pure). `BENCH_JS_FLAGS="--max-inlined-bytecode-size=0"` keeps each function its own frame in a
+/// CPU profile, so a hot caller's self time names the callee that was inlined into it.
+export function benchJsFlags(env: Record<string, string | undefined> = process.env): string[] {
+  const extra = (env.BENCH_JS_FLAGS ?? "").split(/\s+/).filter(Boolean);
+  return [...(env.BENCH_SHIPPED_JS_FLAGS === "0" ? [] : SHIPPED_JS_FLAGS), ...extra];
 }
 
 function launchWithShippedJsFlags(env: Record<string, string | undefined> = process.env): void {
-  if (env.BENCH_SHIPPED_JS_FLAGS === "0") return;
+  const flags = benchJsFlags(env);
+  if (flags.length === 0) return;
   const launch = chromium.launch.bind(chromium);
   const launchPersistentContext = chromium.launchPersistentContext.bind(chromium);
   const launchServer = chromium.launchServer.bind(chromium);
-  chromium.launch = (options) => launch(withShippedJsFlags(options));
-  chromium.launchPersistentContext = (dir, options) => launchPersistentContext(dir, withShippedJsFlags(options));
-  chromium.launchServer = (options) => launchServer(withShippedJsFlags(options));
+  chromium.launch = (options) => launch(withShippedJsFlags(options, flags));
+  chromium.launchPersistentContext = (dir, options) => launchPersistentContext(dir, withShippedJsFlags(options, flags));
+  chromium.launchServer = (options) => launchServer(withShippedJsFlags(options, flags));
+}
+
+/// OPTIONS headed when `BENCH_HEADED=1` (pure): the launch draws in a real window on the main display, so its frames
+/// tick at that display's refresh. chrome-headless-shell draws at 60 Hz whatever the screen; on a Mac holding a 120 Hz
+/// virtual main display (scripts/measure/webviews-bench-120hz.sh) a headed launch measures frames at 120 Hz.
+export function withBenchHeaded<T extends object>(
+  options: T | undefined,
+  env: Record<string, string | undefined> = process.env,
+): T {
+  if (env.BENCH_HEADED !== "1") return (options ?? {}) as T;
+  return { ...options, headless: false } as T;
+}
+
+function launchHeadedWhenAsked(env: Record<string, string | undefined> = process.env): void {
+  if (env.BENCH_HEADED !== "1") return;
+  const launch = chromium.launch.bind(chromium);
+  const launchPersistentContext = chromium.launchPersistentContext.bind(chromium);
+  const launchServer = chromium.launchServer.bind(chromium);
+  chromium.launch = (options) => launch(withBenchHeaded(options, env));
+  chromium.launchPersistentContext = (dir, options) => launchPersistentContext(dir, withBenchHeaded(options, env));
+  chromium.launchServer = (options) => launchServer(withBenchHeaded(options, env));
 }
 
 launchSystemChrome(chromium);
 launchWithShippedJsFlags();
+// Last, so the system-Chrome wrapper sees `headless: false` and launches installed Chrome, not the headless shell.
+launchHeadedWhenAsked();
 
 export { chromium, webkit };
