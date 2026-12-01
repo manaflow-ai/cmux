@@ -41,7 +41,7 @@ import base64, json, os, subprocess, sys, tempfile, urllib.request, urllib.error
 platform, targets = sys.argv[1], json.loads(sys.argv[2])
 def say(k, v): print(k + "=" + (v if isinstance(v, str) else json.dumps(v, separators=(",", ":"))), flush=True)
 def post(url, body, bearer=None, timeout=60):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={"content-type": "application/json", **({"authorization": "Bearer " + bearer} if bearer else {})})
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={"content-type": "application/json", "user-agent": "cmux-self-fork-receipt/1", **({"authorization": "Bearer " + bearer} if bearer else {})})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r: return r.status, r.read().decode()
     except urllib.error.HTTPError as e: return e.code, e.read().decode()
