@@ -52,8 +52,7 @@ class SeedMarkerRerun(unittest.TestCase):
         self.assertEqual(self.scope(None), ["-p", "acpmux"])
 
     def test_the_step_keeps_the_marker_for_both_passes_and_drops_it_after(self):
-        # A memory kill ends the first pass's step (killed=true) and the -j1 pass runs in the next step: each step
-        # keeps the marker through its pass and drops it after; the killed first pass leaves it for the -j1 pass.
+        # The -j1 pass is its own step (compile-serial) since 2026-11-30; both steps keep the marker, each drops it.
         text = WORKFLOW.read_text()
 
         def step(name):
@@ -61,21 +60,16 @@ class SeedMarkerRerun(unittest.TestCase):
             return body[:body.index("\n      - name:", 1)]
 
         first = step("Compile the changed cmux-tui crates and their dependents")
-        keep = first.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1")
-        run = first.index("python3 .github/scripts/cmux-tui-clippy-changed.py")
-        killed = first.index('echo "killed=true" >> "$GITHUB_OUTPUT"')
-        drop = first.index(f'rm -f -- "$CLIPPY_SEED_DIR/{self.mod.SEED_MARKER}"')
-        self.assertLess(keep, run)
-        self.assertLess(run, killed)
-        self.assertLess(killed, drop)
-
         serial = step("Finish the compile at -j1 after a memory kill")
-        self.assertIn("steps.compile.outputs.killed == 'true'", serial)
-        keep = serial.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1")
-        rerun = serial.index("CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py")
-        drop = serial.index(f'rm -f -- "$CLIPPY_SEED_DIR/{self.mod.SEED_MARKER}"')
-        self.assertLess(keep, rerun)
-        self.assertLess(rerun, drop)
+        drop = f'rm -f -- "$CLIPPY_SEED_DIR/{self.mod.SEED_MARKER}"'
+        self.assertLess(first.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1"),
+                        first.index("python3 .github/scripts/cmux-tui-clippy-changed.py"))
+        self.assertLess(first.index('echo "killed=true"'), first.index(drop))
+        self.assertLess(serial.index("export CMUX_CLIPPY_SEED_MARKER_KEEP=1"),
+                        serial.index("CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py"))
+        self.assertLess(serial.index("CARGO_BUILD_JOBS=1 python3 .github/scripts/cmux-tui-clippy-changed.py"),
+                        serial.index(drop))
+
 
 if __name__ == "__main__":
     unittest.main()

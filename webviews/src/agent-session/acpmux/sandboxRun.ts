@@ -1,6 +1,7 @@
 import type { AutoLook } from "./autoWhereModel";
 import type { CloudEnvironmentPick } from "./cloudEnvironmentChoice";
 import type { StringKey } from "./i18n";
+import type { CloudOptionsPick } from "./cloudOptions/types";
 
 /// A Sandboxed send (hq#3367, preview): the composer's environment picker runs a new chat's first
 /// message as one task on a throwaway Cloud VM. The host runs it (`sandbox.run`,
@@ -17,6 +18,8 @@ export type RunModeRows = {
   onMode(mode: RunMode): void;
   /// The new chat's Cloud environment (chatCloudEnvironment.ts), held per chat with its mode.
   environment?: CloudEnvironmentPick;
+  /// The new chat's Cloud options (cloudOptions/chatCloudOptions.ts): team, size, snapshot, variables, MCP servers.
+  cloudOptions?: CloudOptionsPick;
   /// false: Cloud alone, no Sandboxed face (the empty local session already opened).
   sandbox?: false;
   /// Auto (autoWhereModel.ts): the Where menu's first row; when picked, Send asks this machine's
