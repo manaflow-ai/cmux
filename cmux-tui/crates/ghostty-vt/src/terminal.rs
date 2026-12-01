@@ -462,11 +462,75 @@ unsafe impl Send for Terminal {}
 impl Terminal {
     pub fn new(cols: u16, rows: u16, max_scrollback: usize, callbacks: Callbacks) -> Result<Self> {
         kitty::install_png_decoder()?;
-        let mouse_mode_probe = MouseModeProbe::new()?;
         let mut raw: sys::GhosttyTerminal = ptr::null_mut();
         check(unsafe {
             sys::ghostty_terminal_new(ptr::null(), &mut raw, cols.max(1), rows.max(1))
         })?;
+        Self::wrap(raw, cols, rows, max_scrollback, callbacks)
+    }
+
+    /// The terminal a GHOSTSNP snapshot's READY prefix describes (a COMPLETE
+    /// snapshot restores its READY part): its grid, screens, styles, modes
+    /// and the program's color overrides. The defaults (palette, colors) are
+    /// this terminal's own, as on any restore: set them after. Used to read
+    /// another terminal's cells, e.g. the phone's surface's
+    /// (`ghostty_surface_encode_snapshot`) in the iOS grid parity check.
+    pub fn restore_snapshot_ready(
+        snapshot: &[u8],
+        max_scrollback: usize,
+        callbacks: Callbacks,
+    ) -> Result<Self> {
+        kitty::install_png_decoder()?;
+        let mut decoder: sys::GhosttySnapshotDecoder = ptr::null_mut();
+        // SAFETY: `snapshot` outlives the decoder, freed below.
+        check(unsafe {
+            sys::ghostty_snapshot_decoder_new_buf(
+                ptr::null(),
+                &mut decoder,
+                snapshot.as_ptr(),
+                snapshot.len(),
+            )
+        })?;
+        let mut raw: sys::GhosttyTerminal = ptr::null_mut();
+        // SAFETY: the decoder is live; on success the terminal is ours.
+        let result = unsafe { sys::ghostty_snapshot_decoder_ready(decoder, &mut raw) };
+        // SAFETY: freeing the decoder leaves the READY terminal usable (snapshot.h).
+        unsafe { sys::ghostty_snapshot_decoder_free(decoder) };
+        check(result)?;
+        let mut cols = 0u16;
+        let mut rows = 0u16;
+        // SAFETY: COLS and ROWS are u16 (terminal.h); the terminal is live.
+        unsafe {
+            sys::ghostty_terminal_get(
+                raw,
+                sys::GHOSTTY_TERMINAL_DATA_COLS,
+                (&mut cols as *mut u16).cast(),
+            );
+            sys::ghostty_terminal_get(
+                raw,
+                sys::GHOSTTY_TERMINAL_DATA_ROWS,
+                (&mut rows as *mut u16).cast(),
+            );
+        }
+        Self::wrap(raw, cols, rows, max_scrollback, callbacks)
+    }
+
+    /// Configures a new or restored terminal and takes ownership of it (it is
+    /// freed on an error).
+    fn wrap(
+        raw: sys::GhosttyTerminal,
+        cols: u16,
+        rows: u16,
+        max_scrollback: usize,
+        callbacks: Callbacks,
+    ) -> Result<Self> {
+        let mouse_mode_probe = match MouseModeProbe::new() {
+            Ok(probe) => probe,
+            Err(error) => {
+                unsafe { sys::ghostty_terminal_free(raw) };
+                return Err(error);
+            }
+        };
         // The scrollback limit is retained storage in bytes (Ghostty's page
         // budget), not a line count. Snapshots need the continuation of an
         // unfinished escape sequence, so tracking is on from the first byte.
