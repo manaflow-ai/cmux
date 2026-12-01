@@ -6,8 +6,16 @@ import QuartzCore
 /// 100 ms of a 120-workspace relaunch and no launch mark splits it). ``LayoutPassGuard/timingFirstPass(_:)`` keeps
 /// `layout.<view class>`, each class's own `layout()` milliseconds (its subviews' layouts taken out), and
 /// `layout.(outside view layout)`, the rest of the pass (constraints, display-cycle work), for
-/// ``LayoutPassGuard/firstPassTimes()`` (any thread) and ``LayoutPassGuard/onFirstPass``. The app's launch-times row
+/// ``LayoutPassGuard/onFirstPass`` (the app hands it a ``LayoutPassTimes``, read from any thread). The app's launch-times row
 /// keeps the slowest beside its binders, so any NIGHTLY's launch-tti run (`TTI-BINDERS`) names them.
+/// The first pass's times, set once on the main thread and read from any (the launch-times row's writer).
+public nonisolated final class LayoutPassTimes: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: [String: Double]())
+    public init() {}
+    public func set(_ times: [String: Double]) { state.withLock { $0 = times } }
+    public func times() -> [String: Double] { state.withLock { $0 } }
+}
+
 struct FirstPassTiming {
     var attributing = false
     var attributed = false
@@ -17,11 +25,6 @@ struct FirstPassTiming {
 }
 
 extension LayoutPassGuard {
-    private nonisolated static let firstPassStore = OSAllocatedUnfairLock(initialState: [String: Double]())
-
-    /// The launch's first window layout pass by view class, in milliseconds (empty until it ran), from any thread.
-    public nonisolated static func firstPassTimes() -> [String: Double] { firstPassStore.withLock { $0 } }
-
     /// Runs `pass` (a window's `layoutIfNeeded`), timing it by view class when it is the launch's first one and the
     /// guard is installed.
     public func timingFirstPass(_ pass: () -> Void) {
@@ -51,7 +54,6 @@ extension LayoutPassGuard {
         }
         times["layout.(outside view layout)"] = max(0, seconds - inViews) * 1_000
         firstPass.seconds.removeAll()
-        Self.firstPassStore.withLock { $0 = times }
         onFirstPass?(times)
     }
 
