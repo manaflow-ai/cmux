@@ -38,3 +38,25 @@ fn many_ptys_opened_in_a_row_all_open() {
     }
     assert_eq!(kept.len(), 32);
 }
+
+/// The infinite-tabs bench: past 255 workspaces each SPAWN failed "open a PTY: Device not
+/// configured (os error 6), 11 tries (527 PTYs open of 511)" as a plain SPAWN_FAILED, which the
+/// daemon could not tell from any other failure, so its PTY reclaim never ran.
+#[test]
+fn a_spawn_refused_for_no_free_pty_says_so() {
+    use crate::holder::error_code::{NO_PTY, SPAWN_FAILED};
+    use crate::link::{spawn_may_have_started, spawn_refusal, spawn_refused_for_no_pty};
+    let typed = io::Error::new(io::ErrorKind::Other, NoFreePty("open a PTY: x".into()));
+    assert!(is_no_free_pty(&typed));
+    assert!(!is_no_free_pty(&io::Error::other("open a PTY: x")));
+    let full = "open a PTY: Device not configured (os error 6), 11 tries (527 PTYs open of 511)";
+    assert!(spawn_refused_for_no_pty(&spawn_refusal(full.into(), NO_PTY)));
+    assert!(spawn_refused_for_no_pty(&spawn_refusal(full.into(), SPAWN_FAILED)), "an older holder");
+    let too_many = "open a PTY: Too many open files (os error 24), 1 tries (3 PTYs open of 511)";
+    assert!(spawn_refused_for_no_pty(&spawn_refusal(too_many.into(), SPAWN_FAILED)));
+    let missing = "open a PTY: No such file or directory (os error 2), 1 tries (3 PTYs open of 511)";
+    assert!(!spawn_refused_for_no_pty(&spawn_refusal(missing.into(), SPAWN_FAILED)));
+    assert!(!spawn_refused_for_no_pty(&spawn_refusal("exec sh: (os error 6)".into(), SPAWN_FAILED)));
+    assert!(!spawn_refused_for_no_pty(&io::Error::other(full)), "not a holder refusal");
+    assert!(!spawn_may_have_started(&spawn_refusal(full.into(), NO_PTY)));
+}

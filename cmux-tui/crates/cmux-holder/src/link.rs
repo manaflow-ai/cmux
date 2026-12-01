@@ -123,6 +123,12 @@ fn legacy_no_pty_message(message: &str) -> bool {
 
 impl std::error::Error for NotStarted {}
 
+/// The error a [`HolderLink::spawn`] returns when the holder refused it with `code` and
+/// `message` (its Error frame): [`spawn_may_have_started`] is false for it.
+pub fn spawn_refusal(message: String, code: u16) -> io::Error {
+    io::Error::other(NotStarted(message, code))
+}
+
 /// Whether a [`HolderLink::spawn`] that failed with `error` may still have
 /// left its terminal on the holder: every failure but a refusal or a link
 /// lost before the SPAWN went out (a timeout, a link that broke after it,
@@ -593,7 +599,7 @@ fn read_loop(
                             acked.remove(&chan);
                         }
                         if let Some(waiter) = waiter {
-                            let _ = waiter.try_send(Err(io::Error::other(NotStarted(message, code))));
+                            let _ = waiter.try_send(Err(spawn_refusal(message, code)));
                         } else {
                             if let Some(adoption) = adoption {
                                 let _ = adoption.try_send(Err(io::Error::other(message.clone())));

@@ -191,3 +191,34 @@ fn a_burst_of_new_workspaces_never_runs_out_of_ptys() {
     assert_eq!(refused, 0, "every new workspace got its shells");
     assert!(most <= MAX, "PTYs in use stay under the machine's cap: {most}");
 }
+
+/// A new shell the holder could not start for want of a PTY forces the reclaim, like a launch
+/// the daemon ran itself.
+#[test]
+fn a_holder_spawn_refused_for_no_pty_is_pty_exhaustion() {
+    use cmux_holder::holder::error_code::{NO_PTY, SPAWN_FAILED};
+    use cmux_holder::link::spawn_refusal;
+    let full = "open a PTY: Device not configured (os error 6), 11 tries (527 PTYs open of 511)";
+    let refused = anyhow::Error::new(spawn_refusal(full.into(), NO_PTY)).context("spawn a shell");
+    assert!(is_pty_exhaustion(&refused));
+    let older = anyhow::Error::new(spawn_refusal(full.into(), SPAWN_FAILED));
+    assert!(is_pty_exhaustion(&older));
+    let other = anyhow::Error::new(spawn_refusal("exec zsh: not found".into(), SPAWN_FAILED));
+    assert!(!is_pty_exhaustion(&other));
+}
+
+/// PTYs low and nothing to park: the reaper looks again on its own until they are not.
+#[test]
+fn while_ptys_stay_low_the_reclaim_looks_again_on_its_own() {
+    let mut clock = ReclaimClock::default();
+    let start = Instant::now();
+    assert_eq!(clock.retry_at(), None);
+    assert!(!clock.still_low());
+    clock.low(start);
+    assert!(clock.still_low());
+    let again = clock.retry_at().expect("a retry while low");
+    assert_eq!(again, start + RECLAIM_RETRY_WHILE_LOW);
+    assert!(clock.due(again, false), "the retry passes the check throttle");
+    clock.settled();
+    assert_eq!(clock.retry_at(), None);
+}
