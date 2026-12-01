@@ -70,8 +70,7 @@ pub fn harness_choice(
 /// The compactor's harness when none is set (Lawrence 2026-10-09: "just
 /// always use haiku for default compactor"): the turns' own when it is a
 /// Claude harness (claude-sr stays claude-sr), else `claude`, the Claude
-/// route acpmux has (the configured CodeRouter route, else the user's own
-/// login).
+/// route acpmux has (the user's own login).
 pub fn default_compactor_harness(turn: &str, family: Family, claude: &str) -> String {
     if family == Family::Claude {
         turn.to_owned()
@@ -111,7 +110,7 @@ pub fn compactor_harness_for(
 /// harnesses the Chief can use, so its model probes never start another
 /// harness's agent (a Claude-only Chief never starts codex-acp). The set
 /// turn, compactor and subagent harnesses and engine.json's, and always the
-/// Claude routes (`DEFAULT_HARNESS`, `CODEROUTER_HARNESS`, `SR2_HARNESS`): the default turn
+/// Claude routes (`DEFAULT_HARNESS`, `SR2_HARNESS`): the default turn
 /// harness, and the compactor of a turn harness that is not Claude.
 pub fn probe_harnesses(
     chief: Option<&str>,
@@ -128,7 +127,7 @@ pub fn probe_harnesses(
     ]
     .into_iter()
     .flatten()
-    .chain([DEFAULT_HARNESS, CODEROUTER_HARNESS, SR2_HARNESS])
+    .chain([DEFAULT_HARNESS, SR2_HARNESS])
     .collect();
     names.into_iter().collect::<Vec<_>>().join(",")
 }
@@ -138,33 +137,19 @@ pub fn probe_harnesses(
 /// is only an explicit choice.
 pub const DEFAULT_HARNESS: &str = "claude";
 
-/// The harness the Chief uses when none is set: the configured CodeRouter
-/// route (`claude-cr`, which acpmux has only when `coderouterClaudeRoute`
-/// names one) whether or not it can run, so an unavailable route is
-/// refused with its reason instead of silently moving to another account;
-/// else the user's own Claude CLI (`DEFAULT_HARNESS`: the `claude` acpmux
-/// finds on the login shell's PATH, run with the user's own
-/// `~/.claude/settings.json` and login; Lawrence 2026-10-19: "make sure
-/// Chief, by default, will talk to the correct Claude, using the user's
-/// Claude CLI"). The subrouter2 route (`claude-sr2`) is an explicit choice
-/// (`chief engine set --harness claude-sr2`), and the default only when
-/// acpmux has no usable `claude` but can run sr2.
-pub fn default_harness(answer: &serde_json::Value) -> &'static str {
-    let harnesses = answer.get("harnesses");
-    if harnesses.and_then(|h| h.get(CODEROUTER_HARNESS)).is_some() {
-        return CODEROUTER_HARNESS;
-    }
-    let runnable_stdio = |name: &str| {
-        harnesses.and_then(|h| h.get(name)).is_some_and(|p| {
-            p.get("kind").and_then(serde_json::Value::as_str) == Some("claude-stdio")
-                && p.get("unavailable").is_none()
-        })
-    };
-    if !runnable_stdio(DEFAULT_HARNESS) && runnable_stdio(SR2_HARNESS) {
-        SR2_HARNESS
-    } else {
-        DEFAULT_HARNESS
-    }
+/// The harness the Chief uses when none is set: the user's own Claude CLI
+/// (`DEFAULT_HARNESS`: the `claude` acpmux finds on the login shell's PATH,
+/// run with the user's own `~/.claude/settings.json` and login; Lawrence
+/// 2026-10-19: "make sure Chief, by default, will talk to the correct
+/// Claude, using the user's Claude CLI"). No other route is ever picked for
+/// the person: not the CodeRouter route (Leo: "For cmux next, just rip it out
+/// for now then"), and the subrouter2 route (`claude-sr2`) only as an
+/// explicit choice (`chief engine set --harness claude-sr2`): a missing
+/// `claude` is refused with its reason, never moved to another route (Leo
+/// 2026-11-26: "identify all the weird opinoinated fleet things we shipped
+/// into the app and remove them").
+pub fn default_harness(_answer: &serde_json::Value) -> &'static str {
+    DEFAULT_HARNESS
 }
 
 /// Records which executable (and its `--version`) the turns, compactor and
@@ -231,9 +216,6 @@ fn trace_codex(paths: &Paths, trace: &crate::trace::Trace, log: &dyn Fn(String))
     }
 }
 
-/// acpmux's profile for a configured CodeRouter Claude route.
-pub const CODEROUTER_HARNESS: &str = "claude-cr";
-
 /// acpmux's profile for Claude Code through the subrouter2 gateway
 /// (`~/.config/cmux/harnesses/claude-sr2.toml`, command `sr2 claude`).
 pub const SR2_HARNESS: &str = "claude-sr2";
@@ -257,7 +239,7 @@ pub fn turn_preset(
         BTreeMap::new()
     };
     if family == Family::Claude {
-        env.extend(session_dir::QUIET_ENV.map(|(k, v)| (k.to_owned(), v.to_owned())));
+        env.extend(session_dir::claude_session_env());
     }
     // Only acpmux's cmux MCP server (cx-4a5w2), as acpmux's built-in turn
     // presets set it for a Chief that sends no env.
@@ -269,6 +251,13 @@ pub fn turn_preset(
     env.insert(
         session_dir::TURN_TOOLS_ENV.to_owned(),
         session_dir::CHIEF_CMUX_TOOLS.join(","),
+    );
+    // The cmux server reads the Chief's attached Cloud computer from its
+    // engine.json at each call: `cloud_computer`'s default machine (acpmux
+    // `agent_tools::CHIEF_ENGINE_ENV`, passed to the `cmux` server only).
+    env.insert(
+        session_dir::CHIEF_ENGINE_ENV.to_owned(),
+        crate::engine::path(home).display().to_string(),
     );
     if family == Family::Codex {
         env.insert(
@@ -392,7 +381,7 @@ pub fn subagent_preset(
     };
     env.insert(session_dir::SUBAGENT_ENV.to_owned(), "1".to_owned());
     if family == Family::Claude {
-        env.extend(session_dir::QUIET_ENV.map(|(k, v)| (k.to_owned(), v.to_owned())));
+        env.extend(session_dir::claude_session_env());
     }
     // Subagents' cmux calls reach the same app daemon as the Chief's.
     env.extend(pinned.clone());
@@ -647,6 +636,19 @@ pub fn run(flags: &Flags, started_ms: u64) -> i32 {
             return 1;
         }
     };
+    // A memory handed to this machine over a projected folder (memory_place.rs) is taken in
+    // before anything opens the memory; a mounted hand-out that is not this machine's refuses.
+    {
+        let capability =
+            crate::memory_place::daemon_capability(Path::new(&daemon_socket)).unwrap_or(false);
+        match crate::memory_place::at_host_start(&home, capability) {
+            Ok(line) => log(line),
+            Err(why) => {
+                log(format!("not starting: {why}"));
+                return crate::migrate::MOVED_EXIT;
+            }
+        }
+    }
     // A status left by a host that crashed mid-wait says nothing true now.
     let settle = crate::settle_status::SettleStatus::new(&paths.settle_status);
     settle.clear();
@@ -702,12 +704,64 @@ fn load_chief_tools(
     })
 }
 
+/// The port to the subagents a move handed to this machine's default acpmux
+/// daemon (placed_agents.rs). Its link runs beside the home daemon's, never
+/// before it: the brain takes their sessions from this link only
+/// (`Brain::set_reported_elsewhere`), so a slow or absent machine daemon
+/// neither delays the host nor ends them. None when this home placed none, or
+/// when its own daemon is the machine's default one.
+fn place_moved_subagents(
+    home: &std::path::Path,
+    acpmux_socket: &std::path::Path,
+    agents: &Arc<Acpmux>,
+    tx: &std::sync::mpsc::Sender<Input>,
+) -> Option<Arc<crate::placed_agents::PlacedPort>> {
+    let placed = crate::placed_agents::placed_sessions(home);
+    let machine = crate::placed_agents::machine_socket();
+    if placed.is_empty() || machine == acpmux_socket {
+        return None;
+    }
+    let here = Acpmux::joining(machine.clone());
+    let port = crate::placed_agents::PlacedPort::new(agents.clone(), here.clone(), placed.clone());
+    {
+        let tx = tx.clone();
+        let port = port.clone();
+        let link_log: crate::brain::Log = Arc::new(|line: &str| log(format!("machine {line}")));
+        here.spawn_link(
+            Arc::new(move |event| {
+                for event in port.here_events(event) {
+                    let _ = tx.send(Input::from(event));
+                }
+            }),
+            link_log,
+        );
+    }
+    log(format!(
+        "{} subagent session(s) a move handed to this machine run on its acpmux at {}",
+        placed.len(),
+        machine.display(),
+    ));
+    Some(port)
+}
+
 fn start(
     paths: &Paths,
     home: &std::path::Path,
     daemon_socket: &str,
     source: Source,
 ) -> Result<String, String> {
+    // The memory files (memory_files.rs): notes, standing rules and open
+    // loops beside the chat. A store that cannot open is kept in memory for
+    // this start, so the tools still answer.
+    let memory_files = Arc::new(
+        crate::memory_files::MemoryFiles::open_in(&paths.root).unwrap_or_else(|e| {
+            log(format!(
+                "{e}; memory files kept in memory until the next start"
+            ));
+            crate::memory_files::MemoryFiles::open(Path::new(":memory:"))
+                .expect("an in-memory SQLite database")
+        }),
+    );
     let exe = std::env::current_exe()
         .and_then(|p| p.canonicalize())
         .map_err(|e| format!("finding this executable: {e}"))?;
@@ -784,7 +838,13 @@ fn start(
     // (and compactions') system text after everything above; subagents keep
     // the text without it (they are not this Chief). Its grant limits the
     // turn's tools (chief_profile.rs).
-    let chief_tools = Arc::new(load_chief_tools(&source, daemon_socket, &membership)?);
+    // `chiefs` create_channel goes through the app's control socket
+    // (chief_channel.rs): the daemon holds no cloud session.
+    let chief_tools = Arc::new(
+        load_chief_tools(&source, daemon_socket, &membership)?.with_channels(
+            crate::chief_channel::ChannelMaker::from_env(&|k: &str| env(k)),
+        ),
+    );
     let sub_instructions = instructions.clone();
     let instructions = chief_tools.instructions(instructions);
     // The optional coordinator contact belongs only to this Chief's turns;
@@ -836,6 +896,61 @@ fn start(
         ),
         Source::Local { .. } => (Some("unknown".to_owned()), None, None),
     };
+    // A panic goes to `<optchat root>/panics.jsonl`; the cmux-next app sends
+    // it to Sentry under the telemetry choice (RustPanicSource.chief).
+    {
+        let mut fields = cmux_panic_log::Fields::new();
+        fields.insert("process".into(), "optchat-chief".into());
+        fields.insert("pid".into(), std::process::id().into());
+        fields.insert("version".into(), env!("CARGO_PKG_VERSION").into());
+        fields.insert("build".into(), BUILD.into());
+        cmux_panic_log::install(paths.root.join("panics.jsonl"), fields, |_| false);
+    }
+    // Product analytics (analytics/mod.rs): content-free events to PostHog
+    // under the telemetry choice, re-read every few minutes.
+    {
+        let cloud = matches!(source, Source::Cloud { .. });
+        let exe = std::env::current_exe().ok();
+        let channel = crate::analytics::channel(
+            if cloud { "cloud" } else { "local" },
+            &|k| std::env::var(k).ok(),
+            exe.as_deref(),
+        );
+        let release = crate::analytics::release_build(&channel);
+        let config = crate::analytics::Config {
+            source: if cloud { "cloud" } else { "local" },
+            person: if cloud {
+                person.clone().filter(|p| p != "unknown")
+            } else {
+                None
+            },
+            team: if cloud { team.clone() } else { None },
+            build: BUILD.to_owned(),
+            channel,
+            app_version: env("CMUX_CHIEF_APP_VERSION"),
+            engine: if engine_choice.as_deref() == Some("native") {
+                "native"
+            } else {
+                "acpmux"
+            },
+            endpoint: env("CMUX_CHIEF_ANALYTICS_ENDPOINT")
+                .filter(|_| cfg!(debug_assertions))
+                .unwrap_or_else(crate::analytics::Config::endpoint),
+        };
+        if let Some(analytics) = crate::analytics::Analytics::open(&paths.root, config, move || {
+            crate::analytics::consent::read(release)
+        }) {
+            log(format!(
+                "analytics: {}",
+                if analytics.is_on() {
+                    "on"
+                } else {
+                    "off (telemetry choice)"
+                }
+            ));
+            trace.set_analytics(analytics);
+        }
+    }
     trace.emit(
         "usage.identity",
         json!({
@@ -843,13 +958,14 @@ fn start(
             "chief": chief.unwrap_or_else(|| crate::paths::home_id(home)),
         }),
     );
-    // Spec 4 (gist 3c190e0): a compaction sends the turns' own system
-    // prompt, so it reads it from the turns' cache entry.
+    // Turns read the full system prompt; compactions have their own small
+    // prompt with the view and compaction contract, without the Chief's turn
+    // and cmux instructions.
     let claude_text =
         crate::prompt::system_text(instructions.as_deref(), &crate::prompt::Tools::Mcp);
     let mut config = Config {
         agent: crate::prompt::AGENT.to_owned(),
-        prompt: optchat_host::CompactPrompt::Custom(claude_text.clone()),
+        prompt: optchat_host::CompactPrompt::Custom(crate::prompt::compactor_system_text()),
         reporter: Arc::new(|r: &Report| log(format!("memory: {r}"))),
         db: Some(paths.memory_db.clone()),
         ..Config::default()
@@ -877,6 +993,9 @@ fn start(
     let uses_acpmux = !(engine_choice.as_deref() == Some("native") && route == CompactRoute::Api);
     let mut families = BTreeMap::new();
     let mut profiles_by_name: BTreeMap<String, String> = BTreeMap::new();
+    // The open-source brains (brain_home.rs): each one's state, and its home written for an
+    // installed one; read from acpmux's answer below.
+    let mut brain_states = crate::brain_home::States::new();
     // Claude only through acpmux's own Claude Code adapter (harness_gate):
     // each harness is found by kind and command, and a refused one leaves
     // the host up with each of its sessions refused in the chat.
@@ -907,8 +1026,22 @@ fn start(
                 profiles_by_name.insert(name.clone(), p.profile.clone());
             }
         }
-        // Nothing set: the configured CodeRouter route when acpmux has one,
-        // else the user's own Claude CLI (default_harness).
+        {
+            let mut setup = crate::brain_home::BrainSetup::from_choice(&engine_choice_file, paths);
+            // OpenClaw takes no per-session MCP servers: cmux's go into its own config.
+            let cmux_cli = pinned
+                .get(crate::cmux_env::BUNDLED_CLI_KEY)
+                .map(std::path::PathBuf::from)
+                .or_else(|| exe.parent().map(|bin| bin.join("cmux")))
+                .filter(|cli| cli.is_file());
+            setup.mcp_servers = crate::brain_home::chief_mcp_servers(
+                paths,
+                &exe.display().to_string(),
+                cmux_cli.as_deref(),
+            );
+            brain_states = crate::brain_home::prepare(paths, &answer, &setup, &|line| log(line));
+        }
+        // Nothing set: the user's own Claude CLI (default_harness).
         if chief_set.is_none() {
             harness = default_harness(&answer).to_owned();
             if sub_set.is_none() {
@@ -980,10 +1113,26 @@ fn start(
         chiefs_tool: chief_tools.grant().allows("chiefs"),
     };
     session_dir::write(paths, &setup).map_err(|e| format!("writing the session directory: {e}"))?;
+    // The open-source brains read the same instructions (brain_home.rs).
+    if let Err(e) = std::fs::read_to_string(paths.session.join("AGENTS.md"))
+        .and_then(|text| crate::brain_home::write_instructions(paths, &brain_states, &text))
+    {
+        log(format!("brains: writing the Chief's instructions: {e}"));
+    }
     // The skills cmux ships, shared by every Chief (skills.rs); a failure
     // costs only the skill, never the host.
     if let Err(e) = crate::skills::install_builtin(&crate::skills::shared_dir(&paths.home)) {
         eprintln!("optchat-chief: installing the shipped Chief skills: {e}");
+    }
+    // The person's Claude Code skills cmux.json names (`chief.claudeSkills`,
+    // default every `emil-*` skill) join the shared Chief skills
+    // (slash_skills.rs).
+    let linked = crate::slash_skills::link_default_claude_skills(&paths.home);
+    if !linked.is_empty() {
+        eprintln!(
+            "optchat-chief: linked Claude skills into the Chief skills: {}",
+            linked.join(", ")
+        );
     }
     // The tool packs cmux ships (toolpacks.rs); their skills reach each
     // Chief through session_dir::write (toolpacks::sync_skills).
@@ -1005,6 +1154,9 @@ fn start(
         .map_err(|e| format!("writing the subagent directory: {e}"))?;
 
     let (base_url, api_key) = (config.base_url.clone(), config.api_key.clone());
+    let direct_base_url = optchat_host::DEFAULT_BASE_URL.to_owned();
+    let direct_api_key = optchat_host::api_key(&direct_base_url, env);
+    let has_direct_credentials = direct_api_key != optchat_host::SUBROUTER_KEY;
     let (payer, provider) = crate::usage::payer_provider("native", Some(&base_url));
     trace.emit(
         "usage.native_route",
@@ -1148,7 +1300,124 @@ fn start(
     if let Some(other) = other_preset {
         required.push(other);
     }
+    // Each installed brain's turn preset: the Chief's own home for it, cmux's Chief tools only.
+    let mut brains = crate::brain_home::BrainTurns {
+        root: Some(paths.root.clone()),
+        model: Some(crate::brain_home::BrainSetup::from_choice(&engine_choice_file, paths).model),
+        ..Default::default()
+    };
+    for brain in &crate::brain_home::BRAINS {
+        let Some(state) = brain_states.get(brain.family) else {
+            continue;
+        };
+        let ready = if state.state == "ready" {
+            Ok(())
+        } else {
+            Err(state.reason.clone().unwrap_or_else(|| state.state.clone()))
+        };
+        let harness = state
+            .harness
+            .clone()
+            .unwrap_or_else(|| brain.family.to_owned());
+        let admitted = families.contains_key(&harness);
+        let preset = (ready.is_ok() && admitted).then(|| {
+            let name = crate::brain_home::turn_preset_name(home, brain);
+            let mut env = session_dir::isolation_env(paths);
+            let (servers_key, servers) = session_dir::TURN_TOOL_SERVERS;
+            env.insert(servers_key.to_owned(), servers.to_owned());
+            env.insert(
+                session_dir::TURN_TOOLS_ENV.to_owned(),
+                session_dir::CHIEF_CMUX_TOOLS.join(","),
+            );
+            env.insert(
+                brain.home_env.to_owned(),
+                crate::brain_home::dir(paths, brain).display().to_string(),
+            );
+            for key in crate::brain_home::PROVIDER_KEYS {
+                env.insert(key.to_owned(), String::new());
+            }
+            env.extend(pinned.clone());
+            required.push(crate::acpmux::Preset {
+                name: name.clone(),
+                harness: profiles_by_name
+                    .get(&harness)
+                    .cloned()
+                    .unwrap_or(harness.clone()),
+                env,
+                args: Vec::new(),
+                system_prompt: None,
+            });
+            name
+        });
+        let ready = match ready {
+            Ok(()) if !admitted => Err(format!("acpmux does not run {harness}")),
+            other => other,
+        };
+        brains.by_harness.insert(
+            harness,
+            crate::brain_home::BrainTurn {
+                brain,
+                preset,
+                ready,
+                retry_at: None,
+                ran: 0,
+            },
+        );
+    }
+    // OpenClaw's `acp` bridge needs its Gateway: one per Chief while this host runs.
+    let _openclaw_gateway = brain_states
+        .get("openclaw")
+        .filter(|s| s.state == "ready")
+        .and_then(|s| s.program.clone())
+        .and_then(|program| {
+            let brain = crate::brain_home::brain("openclaw")?;
+            crate::brain_home_openclaw::start_gateway(
+                std::path::Path::new(&program),
+                &crate::brain_home::dir(paths, brain),
+                &|line| log(line),
+            )
+            .map_err(|e| {
+                log(format!("openclaw: starting its Gateway: {e}"));
+                if let Some(state) = brain_states.get("openclaw").and_then(|s| s.harness.clone()) {
+                    brains.disable(&state, &format!("its Gateway did not start: {e}"));
+                }
+            })
+            .ok()
+        });
+    // Hermes' `acp` is a viewer of a gateway daemon it would otherwise start as a launchd job
+    // outside this host (brain_gateway.rs): this host runs it, one per Chief.
+    let _hermes_gateway = brain_states
+        .get("hermes")
+        .filter(|s| s.state == "ready")
+        .and_then(|s| s.program.clone())
+        .and_then(|program| {
+            let brain = crate::brain_home::brain("hermes")?;
+            crate::brain_gateway::start_hermes(
+                std::path::Path::new(&program),
+                &crate::brain_home::dir(paths, brain),
+                &|line| log(line),
+            )
+            .map_err(|e| {
+                log(format!("hermes: starting its gateway: {e}"));
+                if let Some(state) = brain_states.get("hermes").and_then(|s| s.harness.clone()) {
+                    brains.disable(&state, &format!("its gateway did not start: {e}"));
+                }
+            })
+            .ok()
+        });
     let agents = Acpmux::new(acpmux_socket.clone(), preset, required);
+    // A Chief that moved here reaches the subagents its move handed to this
+    // machine's default acpmux daemon (placed_agents.rs); the brain and the
+    // spawner use that port, the rest the home daemon's.
+    let placed = place_moved_subagents(home, &acpmux_socket, &agents, &tx);
+    let reported_elsewhere = placed
+        .as_ref()
+        .map(|port| port.placed().clone())
+        .unwrap_or_default();
+    let brain_agents: Arc<dyn AgentPort> = match &placed {
+        Some(port) => port.clone(),
+        None => agents.clone(),
+    };
     let first_link = Arc::new((Mutex::new(false), Condvar::new()));
     {
         let tx = tx.clone();
@@ -1156,6 +1425,10 @@ fn start(
         let link_log: crate::brain::Log = Arc::new(|line: &str| log(line));
         agents.spawn_link(
             Arc::new(move |event| {
+                let event = match &placed {
+                    Some(port) => port.home_event(event),
+                    None => event,
+                };
                 if matches!(event, AgentEvent::Up(_) | AgentEvent::Down) {
                     *first_link
                         .0
@@ -1349,6 +1622,15 @@ fn start(
                     .map(|v| v.to_string())
                     .map_err(late)
             }
+            ControlRequest::StartSubagent(name) => {
+                let (reply, answer) = channel();
+                tx.send(Input::StartSubagent { name, reply })
+                    .map_err(stopping)?;
+                answer
+                    .recv_timeout(wait)
+                    .map(|v| v.to_string())
+                    .map_err(late)
+            }
             ControlRequest::StopSubagent(name) => {
                 let (reply, answer) = channel();
                 tx.send(Input::StopSubagent { name, reply })
@@ -1382,9 +1664,27 @@ fn start(
                     .map(|v| v.to_string())
                     .map_err(late)
             }
+            ControlRequest::Redescribe(notes) => {
+                let (reply, answer) = channel();
+                tx.send(Input::Redescribe { notes, reply })
+                    .map_err(stopping)?;
+                answer
+                    .recv_timeout(wait)
+                    .map(|v| v.to_string())
+                    .map_err(late)
+            }
             ControlRequest::StopAll => {
                 let (reply, answer) = channel();
                 tx.send(Input::StopAll { reply }).map_err(stopping)?;
+                answer
+                    .recv_timeout(wait)
+                    .map(|v| v.to_string())
+                    .map_err(late)
+            }
+            ControlRequest::Automations(request) => {
+                let (reply, answer) = channel();
+                tx.send(Input::Automations { request, reply })
+                    .map_err(stopping)?;
                 answer
                     .recv_timeout(wait)
                     .map(|v| v.to_string())
@@ -1494,11 +1794,37 @@ fn start(
     } else {
         "this Chief host could not reach a cmux session to make the workspace in".to_owned()
     };
+    let gateway = uses_acpmux.then(|| {
+        let probe = crate::auto_resume::TcpProbe::from_env(
+            env,
+            std::env::var_os("HOME")
+                .map(std::path::PathBuf::from)
+                .as_deref(),
+        );
+        let endpoint = probe
+            .endpoints
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "api.anthropic.com:443".into());
+        let fallback = if has_direct_credentials {
+            crate::gateway::GatewayFallback::DirectAnthropic
+        } else {
+            crate::gateway::GatewayFallback::Harness("codex".into())
+        };
+        Arc::new(
+            crate::gateway::GatewayHealth::new(
+                endpoint,
+                crate::gateway::DEFAULT_THRESHOLD,
+                fallback,
+            )
+            .with_probe(Arc::new(probe)),
+        )
+    });
     let mut sub_starter = None;
     let orchestrator = uses_acpmux.then(|| {
         let spawner = crate::subagents::Spawner::new(
             chat.clone(),
-            agents.clone(),
+            brain_agents.clone(),
             crate::subagents::SubagentSettings {
                 harness: sub_harness.clone(),
                 policy: env("MUX_POLICY").unwrap_or_else(|| "approve-all".into()),
@@ -1516,9 +1842,14 @@ fn start(
         )
         .with_trace(trace.clone())
         .with_person(paths.person.clone())
+        .with_memory_files(memory_files.clone())
         .with_pinned_harness(sub_set.is_some())
+        // goal.rs: Claude subagents work under /goal on Opus 5.5 until done.
+        .with_goal(true)
+        .with_background_start(std::env::var("OPTCHAT_SPAWN_BACKGROUND").as_deref() == Ok("1"))
         .with_engine_file(Some(crate::engine::path(home)))
         .with_families(families.clone())
+        .with_gateway(gateway.clone())
         .with_harness_grant(chief_tools.clone())
         .with_workspaces(workspaces.clone())
         .with_no_workspace_reason(no_workspace_reason.clone())
@@ -1579,13 +1910,37 @@ fn start(
             Arc::new(|line: &str| log(line)),
         );
     }
+    // The memory's one change book: the inspector's edits and the chat's
+    // deleted messages (brain/inbox.rs) share its journal and rebuild worker.
+    let memory_editor = crate::inspect::edit::Editor::open(chat.clone(), &paths.root);
+    // The MCP hub (mcp_hub): servers the Chief adds itself; a task's result
+    // and a subscribed event reach the brain as a note, as a peer Chief's do.
+    let mcp_hub = crate::mcp_hub::McpHub::new_for(
+        paths.root.join("mcp"),
+        // One store of connections for the machine: every Chief home and
+        // acpmux's connect card (mcp_hub::store).
+        crate::mcp_hub::store::shared_dir(),
+        Some(crate::skills::chief_dir(home)),
+        {
+            let tx = Mutex::new(tx.clone());
+            Arc::new(move |text: String| {
+                let _ = tx
+                    .lock()
+                    .expect("mcp tx")
+                    .send(Input::PeerChiefNote { text });
+            })
+        },
+        // It sees the servers the person's scope on the connect card gives this Chief.
+        crate::mcp_hub::Viewer::Chief(crate::paths::home_id(home)),
+    );
+    mcp_hub.start();
     crate::tools::serve_all(
         &paths.tools_socket,
         crate::tools::Served {
             memory: chat.clone(),
             orchestrator,
             control: Some(control),
-            inspector: start_inspector(paths, &chat, &claude_text),
+            inspector: start_inspector(paths, &chat, &claude_text, &memory_editor),
             chief: Some(chief_tools.clone()),
             // The turn names of `Settings::turn_prefix`, the subagent names
             // of the sub preset (`optchat-sub-<home id>-<id>`).
@@ -1594,6 +1949,19 @@ fn start(
                 &crate::paths::home_id(home),
             )),
             peers,
+            fork: Some(Arc::new(crate::migrate_fork::ForkPeer::new(
+                home.to_path_buf(),
+                {
+                    let tx = Mutex::new(tx.clone());
+                    Arc::new(move |text| {
+                        tx.lock()
+                            .expect("fork tx")
+                            .send(Input::PeerChiefNote { text })
+                            .is_ok()
+                    })
+                },
+            ))),
+            mcp: Some(mcp_hub.clone()),
         },
     )
     .map_err(|e| format!("serving the memory tools: {e}"))?;
@@ -1622,40 +1990,50 @@ fn start(
     {
         log(format!("OPTCHAT_CACHE_TTL={v:?} is not 5m or 1h; ignored"));
     }
+    let build_native_engine = |model_base_url: &str, model_api_key: &str| {
+        let native_config = NativeConfig {
+            model: env("OPTCHAT_CHIEF_MODEL").unwrap_or_else(|| NATIVE_MODEL.into()),
+            effort: Some(crate::effort::native_effort(env("OPTCHAT_CHIEF_EFFORT"))),
+            max_tokens: 64_000,
+            server_fallback: env("OPTCHAT_CHIEF_SERVER_FALLBACK").as_deref() == Some("1"),
+            system: crate::prompt::claude_md(instructions.as_deref()),
+            cwd: paths.session.clone(),
+            env: native_env(&setup, paths),
+            bash_timeout: BASH_TIMEOUT,
+            pwd_file: paths.root.join("bash.pwd"),
+        };
+        log(format!(
+            "turns: native engine, {} at effort {} via {}",
+            native_config.model,
+            native_config.effort.as_deref().unwrap_or("default"),
+            model_base_url
+        ));
+        let model = HttpModel::new(
+            model_base_url,
+            model_api_key.to_owned(),
+            native_config.server_fallback,
+        );
+        // The direct API: 5 minutes unless OPTCHAT_CACHE_TTL or cache.ttl
+        // says otherwise (read at host start).
+        let native_ttl = cache_ttl_env
+            .or(
+                crate::chief_settings::ChiefSettings::load(&paths.root.join("settings.json"))
+                    .cache_ttl,
+            )
+            .unwrap_or(crate::prompt::CacheTtl::FiveMinutes);
+        Engine::Native(Arc::new(
+            Native::new(native_config, Arc::new(model), crate::native::RETRY_BASE)
+                .with_trace(trace.clone())
+                .with_cache_ttl(native_ttl),
+        ))
+    };
+    let fallback_engine = if uses_acpmux && has_direct_credentials {
+        Some(build_native_engine(&direct_base_url, &direct_api_key))
+    } else {
+        None
+    };
     let engine = match engine_choice.as_deref() {
-        Some("native") => {
-            let native_config = NativeConfig {
-                model: env("OPTCHAT_CHIEF_MODEL").unwrap_or_else(|| NATIVE_MODEL.into()),
-                effort: Some(crate::effort::native_effort(env("OPTCHAT_CHIEF_EFFORT"))),
-                max_tokens: 64_000,
-                server_fallback: env("OPTCHAT_CHIEF_SERVER_FALLBACK").as_deref() == Some("1"),
-                system: crate::prompt::claude_md(instructions.as_deref()),
-                cwd: paths.session.clone(),
-                env: native_env(&setup, paths),
-                bash_timeout: BASH_TIMEOUT,
-                pwd_file: paths.root.join("bash.pwd"),
-            };
-            log(format!(
-                "turns: native engine, {} at effort {} via {}",
-                native_config.model,
-                native_config.effort.as_deref().unwrap_or("default"),
-                base_url
-            ));
-            let model = HttpModel::new(&base_url, api_key, native_config.server_fallback);
-            // The direct API: 5 minutes unless OPTCHAT_CACHE_TTL or cache.ttl
-            // says otherwise (read at host start).
-            let native_ttl = cache_ttl_env
-                .or(
-                    crate::chief_settings::ChiefSettings::load(&paths.root.join("settings.json"))
-                        .cache_ttl,
-                )
-                .unwrap_or(crate::prompt::CacheTtl::FiveMinutes);
-            Engine::Native(Arc::new(
-                Native::new(native_config, Arc::new(model), crate::native::RETRY_BASE)
-                    .with_trace(trace.clone())
-                    .with_cache_ttl(native_ttl),
-            ))
-        }
+        Some("native") => build_native_engine(&base_url, &api_key),
         None | Some("acpmux") => {
             log(format!(
                 "turns: {harness} sessions through acpmux ({}); no Messages API",
@@ -1702,6 +2080,7 @@ fn start(
         engine_file: Some(crate::engine::path(home)),
         families,
         codex_preset,
+        brains,
         settings_file: paths.root.join("settings.json"),
         trace_dir: Some(paths.root.join("traces")),
         cache_ttl: cache_ttl_env,
@@ -1710,7 +2089,6 @@ fn start(
         membership: membership.clone(),
         keep_turn_session: env("CHIEF_KEEP_TURN_SESSION").as_deref() != Some("0"),
         chief_inbox,
-        screen_share: Some(paths.screen.clone()),
     };
     let brain_log: crate::brain::Log = Arc::new(|line: &str| log(line));
     // Section 10: persist after each turn.
@@ -1739,7 +2117,7 @@ fn start(
     .map_err(|e| format!("starting the persister: {e}"))?;
     let brain = Brain::new(
         chat.clone(),
-        agents.clone(),
+        brain_agents.clone(),
         settings,
         StateFile::new(&paths.state),
         tx.clone(),
@@ -1747,6 +2125,7 @@ fn start(
     )
     .on_turn_end(Arc::new(move |key: &str| persister.turn_ended(key)))
     .with_trace(trace.clone())
+    .with_memory_editor(Some(memory_editor.clone()))
     .with_settle_status(crate::settle_status::SettleStatus::new(
         &paths.settle_status,
     ))
@@ -1774,6 +2153,9 @@ fn start(
         ))
     };
     let mut brain = brain;
+    brain.set_gateway(gateway.clone());
+    brain.set_fallback_engine(fallback_engine);
+    brain.set_reported_elsewhere(reported_elsewhere);
     brain.set_sub_starter(sub_starter);
     let idle = brain.cloud_auto_pause_idle();
     brain.set_cloud_vms(cloud_vms, idle);
@@ -1790,6 +2172,21 @@ fn start(
     brain.set_max_live(crate::subagents::live_limit(
         env(crate::subagents::MAX_LIVE_ENV).as_deref(),
     ));
+    // The machine's own helper limit (machine_limits.rs): a ceiling from its
+    // cores and memory, and a hold while it is over budget. Queues, never
+    // refuses; OPTCHAT_MACHINE_HELPERS=0 turns it off.
+    let machine = crate::machine_limits::this_machine();
+    if let (Some(m), Some(ceiling)) = (
+        machine,
+        crate::machine_limits::ceiling_with(env(crate::machine_limits::ENV).as_deref(), machine),
+    ) {
+        brain.set_machine_limit(
+            ceiling,
+            Box::new(move || {
+                crate::machine_limits::over_budget(m, crate::machine_limits::load_now())
+            }),
+        );
+    }
     // Finished subagents' workspaces stay, names untouched, unless this says close.
     brain.set_sub_close_on_finish(env("OPTCHAT_SUBAGENT_ON_FINISH").as_deref() == Some("close"));
     // A person's message steered into the running turn and still unread
@@ -1805,6 +2202,34 @@ fn start(
     brain.set_auto_resume(crate::auto_resume::ResumePolicy::from_env(env), None);
     if let Some(describer) = describer {
         brain.set_describer(describer);
+    }
+    brain.set_memory_files(memory_files.clone());
+    // Check-ins (check_in.rs): auto by default, OPTCHAT_CHECK_INS=mornings|off.
+    brain.set_check_ins(crate::check_in::Mode::parse(
+        env("OPTCHAT_CHECK_INS").as_deref(),
+    ));
+    // The nightly memory review (dream.rs) on the same deny-all sessions as
+    // the reaction classifier; the Messages API route has none.
+    // Opus 5.5 on a Claude compactor; another family needs the model named.
+    let review_model = env("OPTCHAT_MEMORY_REVIEW_MODEL")
+        .or_else(|| (compactor_family == Family::Claude).then(|| "claude-opus-5-5".to_owned()));
+    match (&judge, review_model) {
+        (Some(judge), Some(model)) if env("OPTCHAT_MEMORY_REVIEW").as_deref() != Some("0") => {
+            crate::dream::spawn_nightly(
+                Arc::new(crate::dream::JudgeDream {
+                    judge: judge.clone(),
+                    model: model.clone(),
+                }),
+                model,
+                memory_files.clone(),
+                paths.memory_db.clone(),
+                paths.person.clone(),
+                Arc::new(|line: &str| log(line)),
+            );
+        }
+        _ => log(
+            "memory review: off (no deny-all model route, a compactor family with no OPTCHAT_MEMORY_REVIEW_MODEL, or OPTCHAT_MEMORY_REVIEW=0)",
+        ),
     }
     if let Some(judge) = judge {
         brain.set_reaction_judge(judge);
@@ -1861,7 +2286,7 @@ fn start(
                 },
                 Arc::new(crate::cloud::auth::InstallTokens::new(
                     *install,
-                    Arc::new(crate::cloud::auth::UreqHttp),
+                    Arc::new(crate::cloud::auth::UreqHttp::new()),
                 )),
                 sink,
                 brain_log,
@@ -2209,6 +2634,25 @@ pub fn probe_until_ready(
     }
 }
 
+/// Whether `error` is a harness start that ran out of time: acpmux's start
+/// deadline (`agent_start did not finish within 90s; ...`, its
+/// `deadline_exceeded` error) or Chief's own wait on its `session/new`. Any
+/// other request that went unanswered is not a start, and stays a fault.
+/// A harness acpmux saw stop working says "did no work", which is not this:
+/// no wait cures it, though a fresh harness may start (`turn::is_hung_start`:
+/// the reply ledger tries again, with no cuts). A loaded or
+/// memory-starved machine (2026-11-04: swap full, the harness in page-in
+/// waits) is a wait, never a fault to post: the start works when it can.
+pub fn start_stall(error: &str) -> bool {
+    [
+        "did not finish within",
+        "did not start within",
+        "session/new: no answer within",
+    ]
+    .iter()
+    .any(|t| error.contains(t))
+}
+
 /// How long the start-up probe waits before it tries again after `error`
 /// (its `attempt`-th failure, from 0); None: no retry (a real fault).
 pub fn probe_retry_wait(error: &str, attempt: u32) -> Option<std::time::Duration> {
@@ -2216,6 +2660,9 @@ pub fn probe_retry_wait(error: &str, attempt: u32) -> Option<std::time::Duration
     const MAX: Duration = Duration::from_secs(120);
     if let Some(wait) = optchat_host::capacity_wait(error) {
         return Some(wait.min(MAX));
+    }
+    if start_stall(error) {
+        return Some(Duration::from_secs(1u64 << attempt.min(16)).min(MAX));
     }
     let lower = error.to_ascii_lowercase();
     let transient = [
@@ -2270,12 +2717,12 @@ fn start_inspector(
     paths: &Paths,
     chat: &Arc<OptChat>,
     system_text: &str,
+    editor: &Arc<crate::inspect::edit::Editor>,
 ) -> Option<Arc<crate::inspect::Inspector>> {
     let _ = std::fs::remove_file(&paths.inspector);
     if env("OPTCHAT_INSPECTOR").as_deref() == Some("0") {
         return None;
     }
-    let editor = crate::inspect::edit::Editor::open(chat.clone(), &paths.root);
     let inspector = Arc::new(
         crate::inspect::Inspector::new(
             chat.clone(),
@@ -2283,7 +2730,7 @@ fn start_inspector(
             paths.settle_status.clone(),
             system_text.to_owned(),
         )
-        .with_editor(editor),
+        .with_editor(editor.clone()),
     );
     if env("OPTCHAT_INSPECTOR_WEB").as_deref() != Some("1") {
         log("memory inspector: native (through the daemon); web page off");

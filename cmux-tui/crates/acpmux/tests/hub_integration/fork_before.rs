@@ -169,7 +169,7 @@ async fn fork_before_retry_after_lost_reply_and_restart_reuses_configured_child(
         // Keep the spawn request coherent with the model the source actually recorded.
         meta.model_request = meta
             .config_options
-            .as_ref()
+            .as_deref()
             .and_then(Value::as_array)
             .and_then(|options| options.iter().find(|option| option["id"] == "model"))
             .and_then(|model| model["currentValue"].as_str())
@@ -204,9 +204,8 @@ async fn fork_before_retry_after_lost_reply_and_restart_reuses_configured_child(
     assert_eq!(child.permission_policy, parent.permission_policy);
     assert_eq!(child.policy_source, parent.policy_source);
     assert_eq!(child.modes, parent.modes);
-    let selections = |options: &Option<Value>| -> BTreeMap<String, Value> {
+    let selections = |options: Option<&Value>| -> BTreeMap<String, Value> {
         options
-            .as_ref()
             .and_then(Value::as_array)
             .unwrap()
             .iter()
@@ -216,9 +215,15 @@ async fn fork_before_retry_after_lost_reply_and_restart_reuses_configured_child(
             .collect()
     };
     // Catalog labels/options can be refreshed by the new native process; every selection stays.
-    assert_eq!(selections(&child.config_options), selections(&parent.config_options));
+    assert_eq!(
+        selections(child.config_options.as_deref()),
+        selections(parent.config_options.as_deref())
+    );
     assert!(!child.session_env.contains_key("FORK_PARENT_ONLY"));
-    assert!(child.title.is_none());
+    // A fork keeps the name its chat showed (titles.rs `KEPT`): not untitled (#52615), and no fork mark.
+    // The chat's readable name `before-source` named its tab, over its title.
+    assert_eq!(child.title.as_deref(), Some("before-source"));
+    assert_eq!(child.title_source.as_deref(), Some("kept"));
     assert!(child.previous_agent_session_ids.is_empty());
     assert_eq!(hub.sessions().len(), 2);
     hub.shutdown_all().await;
@@ -227,6 +232,9 @@ async fn fork_before_retry_after_lost_reply_and_restart_reuses_configured_child(
     let hub = Hub::new(cfg.clone(), acpmux::store::open(&cfg.store, &root.join("store")).unwrap());
     let mut c = connect(&hub).await;
     assert_eq!(c.request(FORK_OP, params).await.unwrap()["sessionId"], a["sessionId"]);
+    let reopened = hub.resolve(fid).unwrap().meta();
+    assert_eq!(reopened.title, child.title);
+    assert_eq!(reopened.title_source, child.title_source);
     refusal(&mut c, FORK_OP, boundary(&id, "second", "lost-reply"), "fork.request_conflict").await;
     assert_eq!(hub.sessions().len(), 2);
     hub.shutdown_all().await;

@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsWindow.tokens.help" : {
+      "comment" : "Settings > Developer: what API tokens are for",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Call cmux from scripts and CI. No token reads your vault."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "استدعِ cmux من السكربتات وCI. لا يقرأ أي رمز خزنتك."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Pozivajte cmux iz skripti i CI-ja. Token ne čita vaš trezor."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kald cmux fra scripts og CI. Intet token læser din boks."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Rufe cmux aus Skripten und CI auf. Kein Token liest Tresore."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Usa cmux desde scripts y CI. Ningún token lee tu bóveda."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Appelez cmux en script et CI. Un jeton ne lit pas le coffre."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Usa cmux da script e CI. Nessun token legge la cassaforte."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "スクリプトや CI から cmux を呼び出せます。トークンは保管庫を読めません。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "ហៅ cmux ពីស្គ្រីប និង CI។ ថូខឹនមិនអានឃ្លាំងរបស់អ្នកទេ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "스크립트와 CI에서 cmux를 호출하세요. 토큰은 보관함을 읽지 못합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Kall cmux fra skript og CI. Ingen token leser hvelvet ditt."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Wywołuj cmux ze skryptów i CI. Żaden token nie czyta sejfu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Chame o cmux de scripts e CI. Nenhum token lê seu cofre."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Вызывайте cmux из скриптов и CI. Токены не читают хранилище."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "เรียก cmux จากสคริปต์และ CI โทเค็นอ่านห้องนิรภัยไม่ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "cmux’u betik ve CI’dan çağırın. Belirteç kasayı okuyamaz."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Викликайте cmux зі скриптів і CI. Токени не читають сховище."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "Gọi cmux từ script và CI. Token không đọc được kho bảo mật."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "从脚本和 CI 调用 cmux。令牌永远无法读取你的保险库。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "從腳本和 CI 呼叫 cmux。權杖永遠無法讀取你的保險庫。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

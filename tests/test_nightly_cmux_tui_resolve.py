@@ -48,6 +48,17 @@ def expand_step_aliases(source: str) -> str:
 
 
 text = expand_step_aliases(text)
+
+
+def expand_uses_aliases(source: str) -> str:
+    """Inline `uses: *name` with its `uses: &name action@sha` anchor, so a step that reuses the anchored
+    checkout action (nightly.yml's `*a-checkout`) is read as an actions/checkout step."""
+    anchors = dict(re.findall(r"^\s+(?:- )?uses: &([A-Za-z0-9_-]+) (\S+)", source, re.MULTILINE))
+    return re.sub(r"^(\s+(?:- )?uses: )\*([A-Za-z0-9_-]+)\s*$",
+                  lambda m: m.group(1) + anchors.get(m.group(2), "*" + m.group(2)), source, flags=re.MULTILINE)
+
+
+text = expand_uses_aliases(text)
 # The job block: from its key to the next job key (two-space indent), no YAML module needed.
 match = re.search(r"^  resolve-nightly-cmux-tui-client:\n(.*?)(?=^  [A-Za-z0-9_-]+:\n)", text, re.MULTILINE | re.DOTALL)
 job = match.group(1) if match else ""
@@ -65,7 +76,9 @@ outputs = re.search(r"^    outputs:\n((?:^      .*\n)+)", job, re.MULTILINE)
 for name in ("commit", "key", "source_commit"):
     check(bool(outputs) and re.search(rf"^      {name}:", outputs.group(1), re.MULTILINE) is not None,
           f"resolve-nightly-cmux-tui-client must output {name}")
-timeout = re.search(r"^    timeout-minutes: (\d+)", job, re.MULTILINE)
+# With one-mini mode off: the smaller limit (one-mini mode adds room for glaeda's capacity wait before
+# the job starts, tests/test_nightly_mini_gate_timeouts.py).
+timeout = re.search(r"^    timeout-minutes: (?:\$\{\{ vars\.CI_NIGHTLY_MINI != '' && \d+ \|\| )?(\d+)", job, re.MULTILINE)
 # It waits on nothing but GitHub's API budget: 60 of its minutes are the hour gh_budget_wait.sh may
 # wait for a rate-limit reset (tests/test_gh_budget_wait.py); its own work stays within 20.
 budget_wait = 60 if "scripts/ci/gh_budget_wait.sh --install" in job else 0
@@ -103,22 +116,39 @@ blocks = dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z
 # visual-gate-nightly-verdict only the mode script to read the gate's job; the
 # gate itself checks out the resolved build commit.
 # The advisory attester uses workflow controls and the already-built artifact;
-# its checkout contributes no shipped bytes.
-exempt = {"attest-nightly-remote-daemon", "decide", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
+# its checkout contributes no shipped bytes. republish-nightly-next runs this
+# workflow's fetch script against another run's already-verified artifacts.
+# early-nightly-webviews runs the webview checks on the tip before the signer
+# and ships nothing; its red_sha names that tip for the retry loop to skip.
+# build-live-code-variant and sign-live-code-variant run after the feed is
+# written and build nightly-next-one's own build_sha, the commit it published
+# (docs/cmux-next/live-code.md); their checkout is this workflow's tooling.
+exempt = {"early-nightly-webviews", "build-live-code-variant", "sign-live-code-variant","republish-nightly-next", "attest-nightly-remote-daemon", "decide", "runner-preflight", RESOLVE, "route-visual-gate-nightly", "visual-gate-nightly-verdict", "refresh-compilation-cache", "refresh-test-compilation-cache", "probe-nightly-tag-permission",
           "find-nightly-next-recovery", "recover-nightly-next-notarization", "verify-recovered-nightly-next",
           "sign-nightly-identity-legacy", "verify-nightly-identity-legacy", "verify-nightly-identity-legacy-pool",
-          "publish-nightly-identity-legacy", "legacy-identity-target", "promote-nightly-next", "promote-nightly-next-acked"}
+          "publish-nightly-identity-legacy", "legacy-identity-target", "promote-nightly-next", "promote-nightly-next-acked",
+          # Builds the deltas after the feed from nightly-next-one's own build_sha (already the resolved commit).
+          "nightly-next-deltas",
+          # Checks out only scripts/ (the R2 reader); its DMG is nightly-next-one's tested one, by digest.
+          "nightly-next-variant-from-r2"}
 # publish-nightly checks out the build it selected: this run's resolved build
 # commit, or a recovered earlier build's own build commit.
 SELECTED_SHA = "${{ steps.source.outputs.build_sha }}"
+# The jobs after the feed run in the dispatched post-publish run too, which has no resolver: they read the
+# resolver's build_sha (and publish-nightly's selected one) from published-build, which needs the resolver in the
+# run that published and carries the same fields to the dispatched run (scripts/ci/nightly_published_build.py).
+PUBLISHED_BUILD = "published-build"
+TAIL_BUILD_SHA = "${{ needs.published-build.outputs.resolve_build_sha }}"
 # publish-nightly-next-github copies that same selected build to the GitHub release.
-PUBLISHED_SHA = "${{ needs.publish-nightly.outputs.build_sha }}"
+PUBLISHED_SHA = "${{ needs.published-build.outputs.publish_build_sha }}"
 
 def tooling_checkout(body: str) -> "tuple[int, int] | None":
     """The publication-tooling checkout of a job: `ref: github.sha` into .publish-tooling whose
     whole sparse-checkout value names only paths under scripts/, nothing else (a `/*` line would
     be the whole tree at the workflow's commit). Its span, the one stretch to drop before the build-ref check."""
-    match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse-checkout: (.*)\n", body, re.MULTILINE)
+    # `sparse:` is the mirror-checkout action's input (.github/actions/mirror-checkout): the same
+    # scripts-only tree from the host's git mirror, tried before its actions/checkout fallback.
+    match = re.search(r"^( +)ref: \$\{\{ github\.sha \}\}\n\1path: \.publish-tooling\n\1sparse(?:-checkout)?: (.*)\n", body, re.MULTILINE)
     if not match:
         return None
     indent, value = match.group(1), match.group(2).strip()
@@ -137,6 +167,9 @@ def tooling_checkout(body: str) -> "tuple[int, int] | None":
         return None
     else:
         paths = [value]
+    # .gitmodules is listed so actions/checkout's submodule foreach never fetches it lazily
+    # (tests/test_sparse_checkout_keeps_gitmodules.py); it is one metadata file, no source.
+    paths = [path for path in paths if path not in (".gitmodules", "/.gitmodules")]
     if not paths or not all(re.fullmatch(r"scripts(/(?!\.+(/|$))[\w.-]+)*", path) for path in paths):
         return None
     return match.start(), match.end() + len("".join(lines[:end]))
@@ -163,6 +196,9 @@ twice = safe + "      - uses: actions/checkout@v4\n        with:\n" + safe + "  
 start, end = tooling_checkout(twice)
 check("${{ github.sha }}" in twice[:start] + twice[end:],
       "dropping the tooling checkout must leave a second checkout that shares its text but adds `/*`")
+check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publish-tooling\n          sparse: |\n"
+                       "            scripts/ci/x.py\n            /*\n") is None,
+      "a mirror-checkout `sparse:` list with `/*` must not be exempt")
 check(tooling_checkout("          ref: ${{ github.sha }}\n          path: .publish-tooling\n          sparse-checkout: scripts\n") is not None,
       "publish-nightly's `sparse-checkout: scripts` is the tooling checkout")
 
@@ -176,28 +212,60 @@ for name in shipping:
     tooling = tooling_checkout(body)
     if tooling and body.count("actions/checkout@") == 1:
         continue
+    if name == "published-in":
+        # It reads the build commit from published-build, which records the resolver's build_sha from its own
+        # needs in the run that published; a loop run's dispatched tail reads it from the record that run's
+        # dispatch-published-in packed from the same needs.
+        dispatch = blocks.get("dispatch-published-in", "")
+        dispatch_needs = re.search(r"^    needs: (.*)$", dispatch, re.MULTILINE)
+        check(bool(dispatch_needs) and RESOLVE in dispatch_needs.group(1), f"dispatch-published-in must need {RESOLVE}")
+        check("nightly_published_build.py pack" in dispatch and "NEEDS: ${{ toJSON(needs) }}" in dispatch,
+              "dispatch-published-in must record the resolved build commit")
+        source = blocks.get("published-build", "")
+        source_needs = re.search(r"^    needs: (.*)$", source, re.MULTILINE)
+        check(bool(source_needs) and RESOLVE in source_needs.group(1), f"published-build must need {RESOLVE}")
+        packer = (ROOT / "scripts" / "ci" / "nightly_published_build.py").read_text()
+        check("NEEDS: ${{ toJSON(needs) }}" in source
+              and '"resolve-nightly-cmux-tui-client": ("resolve_", ("build_sha",))' in packer,
+              "published-build must record the resolved build commit")
+        for ref in re.findall(r"^\s+ref: (.*)$", body, re.MULTILINE):
+            check(ref.strip() == TAIL_BUILD_SHA, f"published-in checks out {ref.strip()}, not the published build commit")
+        continue
     needs = re.search(r"^    needs: (.*)$", body, re.MULTILINE)
-    check(bool(needs) and RESOLVE in needs.group(1), f"{name} must need {RESOLVE}")
+    tail = bool(needs) and PUBLISHED_BUILD in needs.group(1) and name != PUBLISHED_BUILD
+    check(bool(needs) and (RESOLVE in needs.group(1) or tail), f"{name} must need {RESOLVE}")
+    build_sha = TAIL_BUILD_SHA if tail else BUILD_SHA
     allowed = ({BUILD_SHA, SELECTED_SHA} if name == "publish-nightly"
-               else {BUILD_SHA, PUBLISHED_SHA} if name == "publish-nightly-next-github" else {BUILD_SHA})
+               else {build_sha, PUBLISHED_SHA} if name == "publish-nightly-next-github" else {build_sha})
     # The publication tooling (not shipped source) comes from the workflow's own
     # commit, so a recovered older build runs this workflow's scripts. It is a
     # sparse checkout of scripts into .publish-tooling, never the build tree.
     if name == "publish-nightly":
         check(tooling is not None, "publish-nightly must check out its publication tooling at github.sha into .publish-tooling")
-    if tooling:
+    # A mirror-first job has two (the mirror step, then its gated fallback): drop each one.
+    while tooling:
         body = body[:tooling[0]] + body[tooling[1]:]
+        tooling = tooling_checkout(body)
     if name in {"build-nightly-app", "build-sign-notarize-nightly"}:
         # Unsigned recovery restores bytes instead of compiling them, using
         # this workflow's controls. Its separate source checkout stays pinned.
+        # The signer checks its controls out on every run since d5997935ef7: the whole-Mac claim
+        # (scripts/ci/signing-runner-claim.sh) runs from them before any secret. Only the keychain
+        # controls they carry stay for unsigned recovery.
         control_name = ("Checkout trusted unsigned-resume controls" if name == "build-nightly-app"
-                        else "Checkout trusted signing controls for unsigned resume")
+                        else "Checkout trusted signing controls")
         control = re.search(rf"^      - name: {re.escape(control_name)}\n.*?(?=^      - name:|\Z)",
                             body, re.MULTILINE | re.DOTALL)
         check(control is not None, f"{name} must keep its explicit unsigned-recovery controls checkout")
-        if control:
+        if control and name == "build-nightly-app":
             check("if: inputs.nightly_next_unsigned_run != ''" in control.group(0),
                   f"{name} control checkout must run only during unsigned recovery")
+        if control and name == "build-sign-notarize-nightly":
+            keychain = re.search(r"^      - name: Install the current signing keychain controls\n.*?(?=^      - name:|\Z)",
+                                 body, re.MULTILINE | re.DOTALL)
+            check(keychain is not None and "if: inputs.nightly_next_unsigned_run != ''" in keychain.group(0),
+                  f"{name} must install the trusted keychain controls only during unsigned recovery")
+        if control:
             refs = re.findall(r"^\s+ref: (.*)$", control.group(0), re.MULTILINE)
             check(refs == ["${{ github.sha }}"], f"{name} recovery controls must come from this workflow's commit")
             if name == "build-sign-notarize-nightly":
@@ -206,10 +274,27 @@ for name in shipping:
             body = body.replace(control.group(0), "")
     for ref in re.findall(r"^\s+ref: (.*)$", body, re.MULTILINE):
         check(ref.strip() in allowed, f"{name} checks out {ref.strip()}, not the resolved build commit")
+    # hq#26225's app-input manifest step reads the tip only to compare: app_build_manifest.py writes nothing unless
+    # the published commit (BUILD_SHA) is the one the digest was computed for (HEAD_SHA).
+    manifest = re.search(r"^      - name: Write the build manifest for this app-input digest\n.*?(?=^      - |\Z)",
+                         body, re.MULTILINE | re.DOTALL)
+    if manifest:
+        check("app_build_manifest.py" in manifest.group(0) and "BUILD_SHA: ${{ steps.source.outputs.build_sha }}"
+              in manifest.group(0), f"{name}'s manifest step compares the tip with the built commit")
+        body = body.replace(manifest.group(0), "")
     for line in body.splitlines():
         if "needs.decide.outputs.head_sha" in line or "needs.decide.outputs.short_sha" in line:
             check("|| needs.decide.outputs.head_sha" in line,
                   f"{name} still uses the tip outside a cache key: {line.strip()}")
+published_build_needs = re.search(r"^    needs: (.*)$", blocks.get(PUBLISHED_BUILD, ""), re.MULTILINE)
+check(bool(published_build_needs) and RESOLVE in published_build_needs.group(1),
+      f"{PUBLISHED_BUILD} must need {RESOLVE}: it carries the resolved build commit to the jobs after the feed")
+# published-in exists, checks out source, and pins one ref: the checked record's build commit. The host's
+# git mirror tries it first and actions/checkout is the fallback, so both name that same commit.
+published_refs = re.findall(r"^\s+ref: (.*)$", blocks.get("published-in", ""), re.MULTILINE)
+check(bool(published_refs) and {ref.strip() for ref in published_refs} == {TAIL_BUILD_SHA},
+      f"published-in must check out exactly the published build commit, not {published_refs}")
+check("published-in" in shipping, "published-in must check out the source (guard setup)")
 check(not re.search(r"^    if: .*build_only", blocks.get(RESOLVE, ""), re.MULTILINE),
       "the resolver must run for build_only too, so every app build has a build commit")
 for output in ("build_sha", "build_short_sha", "tip_sha", "behind", "behind_hours"):

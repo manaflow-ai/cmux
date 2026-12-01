@@ -19,6 +19,7 @@ import Testing
         /// The hold was answered elsewhere: this Mac finds its feed item closed, and the op goes on (or not).
         var closedElsewhere = false
         var answersAfterClose = true
+        var sent: [JSONValue] = []
     }
 
     private nonisolated static let machine: JSONValue = .object(["id": .string("vm_00000000000000000009"), "status": .string("provisioning")])
@@ -39,7 +40,7 @@ import Testing
                     // What CloudApprovalAnswer answers when the create's own team's item is closed.
                     throw CloudApprovalAnswer.Failure.answered(request: request)
                 }
-                calls.approved.append(request); calls.pending = false
+                calls.approved.append(request); calls.pending = false; return nil
             },
             pause: { _ in })
     }
@@ -53,11 +54,69 @@ import Testing
         #expect(calls.ops == ["cloud.machine.create", "cloud.machine.create"])
     }
 
+    @Test func aBackendCapabilityRefusalSendsNoCreateOrApproval() async throws {
+        let calls = Calls()
+        var create = flow(calls)
+        create.validateOptions = { _ in
+            throw CloudAppOpFailure(code: "validation.invalid", message: "create option unavailable: create.bootstrap")
+        }
+        do {
+            _ = try await create.create(name: "requested", startedByPerson: true)
+            Issue.record("a refused create must not succeed")
+        } catch let error as CloudAppOpFailure {
+            #expect(error.code == "validation.invalid")
+            #expect(error.message == "create option unavailable: create.bootstrap")
+        }
+        #expect(calls.ops.isEmpty)
+        #expect(calls.approved.isEmpty)
+    }
+
+    /// `--repo`, `--size`, `--persistent` and `--machine-config` are applied by this Mac once the machine exists; the
+    /// create op takes only its name and size, and the backend keeps only those in the approval it holds. So they are
+    /// checked against the backend's capabilities, never sent: an approval of what was sent is the one this Mac answers.
+    @Test func optionsThisMacAppliesAreCheckedButNotSentSoTheHeldApprovalMatches() async throws {
+        let calls = Calls()
+        var checked: [JSONValue] = []
+        var answered: [JSONValue] = []
+        var create = CloudMachineCreateFlow(
+            run: { _, args, _, _ in
+                await MainActor.run { calls.sent.append(args) }
+                if await MainActor.run(body: { calls.pending }) {
+                    throw CloudAppOpFailure(code: CloudAppOpFailure.approvalPending, message: "", details: .object(["request": .string("apr_1")]))
+                }
+                return .object(["machine": Self.machine])
+            },
+            confirm: { _ in true },
+            approve: { _, _, params in answered.append(params); calls.pending = false; return nil },
+            pause: { _ in })
+        create.validateOptions = { checked.append($0) }
+        var request = CloudMachineRequest(name: "box", size: "medium", memoryMb: 8192, persistent: true, repo: CloudMachineRepo(owner: "o", name: "r"))
+        request.script = CloudMachineBootstrap(kind: .plain, contents: CloudMachineBootstrap.noScript, repo: request.repo)
+        _ = try await create.create(name: "box", startedByPerson: true, request: request)
+        let sent = calls.sent
+        guard case .object(let options)? = checked.first else { Issue.record("no options were checked"); return }
+        #expect(options["bootstrap"] != nil && options["size_name"] == .string("medium") && options["idle_seconds"] == .number(0))
+        #expect(sent.count == 2)
+        for args in sent {
+            guard case .object(let fields) = args else { Issue.record("\(args)"); continue }
+            #expect(Set(fields.keys) == ["name", "size"], "\(args)")
+        }
+        #expect(sent.first?["size"]?["memory_mb"] == .number(8192))
+        #expect(answered == [sent[0]], "the approval is answered for exactly what was sent")
+    }
+
     @Test func aCreateNobodyStartedAsksOnceThenAnswersTheHold() async throws {
         let calls = Calls()
         _ = try await flow(calls).create(name: nil, startedByPerson: false, askedBy: "agent-1")
         #expect(calls.prompts.count == 1)
         if case .agentRequest = calls.prompts.first {} else { Issue.record("expected the agent request prompt, got \(calls.prompts)") }
+        #expect(calls.approved == ["apr_1"])
+    }
+
+    @Test func aCreateNobodyStartedMayBypassTheCardWhenPolicyAllows() async throws {
+        let calls = Calls()
+        _ = try await flow(calls).create(name: nil, startedByPerson: false, asksFirst: false)
+        #expect(calls.prompts.isEmpty)
         #expect(calls.approved == ["apr_1"])
     }
 
@@ -90,5 +149,32 @@ import Testing
         }
         #expect(calls.ops.isEmpty)
         #expect(calls.approved.isEmpty)
+    }
+
+    /// The one-call approve (cmux-api `integration.approval.approve`) carries the approved run's machine: the create
+    /// returns it with no same-key retry. A nil answer (an older backend, a run still going) retries as before.
+    @Test func anAnswerCarryingTheRunsMachineSkipsTheSameKeyRetry() async throws {
+        for carried in [true, false] {
+            let calls = Calls()
+            let flow = CloudMachineCreateFlow(
+                run: { op, args, _, _ in
+                    await MainActor.run { calls.ops.append(op); calls.sent.append(args) }
+                    if await MainActor.run(body: { calls.pending }) {
+                        throw CloudAppOpFailure(code: CloudAppOpFailure.approvalPending, message: "", details: .object(["request": .string("apr_1")]))
+                    }
+                    return .object(["machine": Self.machine])
+                },
+                confirm: { _ in true },
+                approve: { request, _, _ in
+                    calls.approved.append(request)
+                    calls.pending = false
+                    return carried ? .object(["machine": Self.machine]) : nil
+                },
+                pause: { _ in })
+            let machine = try await flow.create(name: "box", startedByPerson: true)
+            #expect(machine == Self.machine)
+            #expect(calls.approved == ["apr_1"])
+            #expect(calls.sent.count == (carried ? 1 : 2), "carried \(carried): \(calls.sent.count) creates")
+        }
     }
 }

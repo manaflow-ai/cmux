@@ -6,10 +6,12 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib.util
+import json
 import os
 import re
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -174,10 +176,78 @@ CI_MACOS_TEST_PRODUCT_INPUTS = frozenset({
 # Areas only gate ci.yml and the reusable workflows it calls. A helper no job in
 # that tree can execute cannot change what a pull request's lanes do.
 _LOCAL_WORKFLOW_CALL_RE = re.compile(r"""uses:\s*["']?\./(\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml)""")
-_DOCUMENTATION_SUFFIXES = (".md", ".mdx", ".txt")
-# Data files that name helpers without running them: git attributes and the
-# warm-source table, whose entries describe a source in prose (#28568).
-_NON_RUNNING_FILES = frozenset({".gitattributes", ".github/warm-sources.json"})
+# Text nothing executes: prose, and captured CI logs (#41545's base_red_excuse
+# fixtures quote a run that printed tests/test_cmux_next_route.py, which made
+# every helper that test names route to every area).
+_DOCUMENTATION_SUFFIXES = (".md", ".mdx", ".txt", ".log")
+# Files where `#` starts a comment. Outside scripts/, actions and tests/, one
+# that names a helper only in a comment does not run it (a Cargo.toml's note on
+# the release strip routed that strip script to every lane, #42338).
+_HASH_COMMENT_SUFFIXES = (".toml", ".yml", ".yaml", ".sh", ".bash", ".zsh")
+# Files where `//` and `/* */` start comments. One that names a helper only in
+# a comment does not run it (web/tests/vm-image-cmux-vm-auto-roll.test.ts, #48644,
+# cites scripts/ci/one_linux_label.py and made what that helper reaches every area).
+_SLASH_COMMENT_SUFFIXES = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".swift", ".rs", ".go")
+_SLASH_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+_SLASH_LINE_COMMENT_RE = re.compile(r"(?<![:/\\])//[^\n]*")
+
+
+def _without_slash_comments(text: str) -> str:
+    """`text` without `//` line comments (a URL's `://` stays) and `/* */` blocks."""
+    return _SLASH_LINE_COMMENT_RE.sub("", _SLASH_BLOCK_COMMENT_RE.sub("", text))
+# Data files that name helpers without running them: git attributes, the
+# warm-source table, whose entries describe a source in prose (#28568), the
+# single-host fallback declaration, whose `fallback` lines name the rescue that
+# moves a stuck job (#40880), and every other data file under .github/: tables
+# scripts read, issue templates, code owners, the run-request files whose edit
+# triggers a workflow. A file listed here is a dead end when ci_helper_areas()
+# walks back from a helper. A file under .github/ that is neither here nor a
+# workflow, action, script or documentation fails every helper it names open,
+# so test_every_github_file_is_placed_by_the_helper_walk fails on the pull
+# request that adds it: list it here if nothing executes what it names.
+_NON_RUNNING_FILES = frozenset({
+    ".gitattributes",
+    ".github/CODEOWNERS",
+    ".github/ISSUE_TEMPLATE/bug_report.yml",
+    ".github/ISSUE_TEMPLATE/config.yml",
+    ".github/ISSUE_TEMPLATE/feature_request.yml",
+    ".github/actionlint.yaml",
+    ".github/artifact-retention.json",
+    ".github/change-classes.json",
+    ".github/checkout-lean.json",
+    ".github/cloud-backend-paths.json",
+    ".github/cloud-harness-matrix/request",
+    ".github/cloud-machine-count-probe/request",
+    ".github/cloud-staging-test-sweep/request",
+    ".github/cloud-surge-proof/request",
+    ".github/cloud-vm-image-graduate/request",
+    ".github/cold-tier/cmux-lawrence-cold-recipient.crt",
+    ".github/design-surfaces.json",
+    ".github/gateway-e2e/request",
+    ".github/github-token-budget.json",
+    ".github/golden-inputs.json",
+    ".github/hourly-full-tier.json",
+    ".github/ios-review-gate-devices.json",
+    ".github/labels.json",
+    ".github/language-boundaries.toml",
+    ".github/mobile-worker-prod-deploy/request",
+    ".github/nightly-known-bad.json",
+    ".github/nightly-step-coverage.json",
+    ".github/piece-swap.json",
+    ".github/post-merge-batch.json",
+    ".github/post-merge-checks.json",
+    ".github/release-thanks.json",
+    ".github/review-fabric-policy.json",
+    ".github/runners.json",
+    ".github/rust-workspaces.toml",
+    ".github/single-host-fallbacks.json",
+    ".github/standalone-files.json",
+    ".github/swift-warning-budget.tsv",
+    ".github/warm-sources.json",
+    ".github/workflow-job-bounds.json",
+    # The always-run job list job_inputs.py reads: job names, not commands.
+    "scripts/ci/job-inputs-always.json",
+})
 
 
 def routed_workflows(root: Path) -> Optional[frozenset[str]]:
@@ -204,14 +274,95 @@ def routed_workflows(root: Path) -> Optional[frozenset[str]]:
     return frozenset(seen)
 
 
+LEAN_CHECKOUT_TABLE = ".github/checkout-lean.json"
+
+
+@lru_cache(maxsize=None)
+def _tree_is_complete(root: str) -> bool:
+    """True when the tree at `root` holds every file the helper walk searches.
+
+    ci.yml's `changes` job checks out a narrower sparse set than the table's `sparse_checkout`
+    (.github/checkout-lean.json), which saves the blobs of the paths routing never opens
+    (78-80 s of a cold workspace, 2026-11-23). The helper walk's `git grep` sees only checked-out
+    files, so before its first search it widens the checkout to the table's patterns: the tree
+    the job had before it was narrowed, and the same answer. A checkout that is not sparse is
+    complete already. False when the table or the widening fails, which the walk reads as
+    "could not search" and answers every area.
+    """
+    def git(*args: str, **options) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, **options)
+
+    try:
+        if git("config", "--bool", "core.sparseCheckout").stdout.strip() != "true":
+            return True
+        patterns = json.loads((Path(root) / LEAN_CHECKOUT_TABLE).read_text(encoding="utf-8"))["sparse_checkout"]
+        widened = git("sparse-checkout", "set", "--no-cone", "--stdin", input="\n".join(patterns) + "\n", timeout=240)
+        return widened.returncode == 0
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        return False
+
+
+# One `git grep` of the whole tree takes about 3 s on a runner, and the helper walk runs one per token.
+# cmux#62625 touched 110 scripts: ~165 searches, many of them the same token again, ran past the `changes`
+# job's 5-minute timeout, so every CI run of it ended cancelled. While classify_files() runs, answers are
+# kept per token (the tree does not change under it), and past HELPER_WALK_BUDGET_ENV seconds the walk
+# answers every area, as for a tree it cannot search: the route is wider, never narrower, and it ends.
+HELPER_WALK_BUDGET_ENV = "CMUX_CI_HELPER_WALK_BUDGET_S"
+DEFAULT_HELPER_WALK_BUDGET_S = 150.0
+_naming_cache: Optional[dict[tuple[str, str], Optional[list[str]]]] = None
+_walk_deadline: Optional[float] = None
+
+
+def _helper_walk_budget_s() -> float:
+    try:
+        return max(0.0, float(os.environ.get(HELPER_WALK_BUDGET_ENV) or DEFAULT_HELPER_WALK_BUDGET_S))
+    except ValueError:
+        return DEFAULT_HELPER_WALK_BUDGET_S
+
+
+class _helper_walk_scope:
+    """Keeps _files_naming() answers and one deadline for a classification; nested scopes share the
+    outermost. Outside a scope every call searches the tree and no deadline applies, as before."""
+
+    def __enter__(self) -> None:
+        global _naming_cache, _walk_deadline
+        self._outer = _naming_cache is not None
+        if not self._outer:
+            _naming_cache = {}
+            _walk_deadline = time.monotonic() + _helper_walk_budget_s()
+
+    def __exit__(self, *exc: object) -> None:
+        global _naming_cache, _walk_deadline
+        if not self._outer:
+            _naming_cache = None
+            _walk_deadline = None
+
+
+def _helper_walk_out_of_time() -> bool:
+    return _walk_deadline is not None and time.monotonic() > _walk_deadline
+
+
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     """Tracked files that name `token` as a whole name, not inside a longer one.
 
     `tests/test_foo.py` names the test, not `foo`; the test is its own
     referrer and is judged by its own rule.
     """
+    key = (str(root), token)
+    if _naming_cache is not None and key in _naming_cache:
+        return _naming_cache[key]
+    named = _files_naming_uncached(root, token)
+    if _naming_cache is not None:
+        _naming_cache[key] = named
+    return named
+
+
+def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
+    if not _tree_is_complete(str(root)):
+        return None
     result = subprocess.run(
-        ["git", "-C", str(root), "grep", "-l", "-F", "-e", token],
+        # -I: a binary file (an image, an archive) names no helper.
+        ["git", "-C", str(root), "grep", "-I", "-l", "-F", "-e", token],
         capture_output=True, text=True,
     )
     if result.returncode not in (0, 1):
@@ -228,6 +379,65 @@ def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     return named
 
 
+def searchable_files(root: Path, pathspec: str) -> Optional[frozenset[str]]:
+    """The tracked files under `pathspec` that _files_naming() can return: the
+    non-empty text files. None when git cannot search the tree."""
+    if not _tree_is_complete(str(root)):
+        return None
+    result = subprocess.run(
+        ["git", "-C", str(root), "grep", "-I", "-l", "-e", "", "--", pathspec],
+        capture_output=True, text=True,
+    )
+    if result.returncode not in (0, 1):
+        return None
+    return frozenset(result.stdout.splitlines())
+
+
+def _is_docs_table(path: str) -> bool:
+    """A table under docs/ that local tools read, never CI (#61514's
+    docs/benches/relevance-map.toml lists the tests a path's bench runs, and
+    made every helper those tests reach route to every area)."""
+    return path.startswith("docs/") and path.endswith((".toml", ".json", ".yml", ".yaml"))
+
+
+def referrer_role(path: str) -> Optional[str]:
+    """What ci_helper_areas() makes of a tracked file that names a helper, or
+    None when it cannot place the file and so answers every area.
+
+    "workflow": routed by its jobs, or a dead end outside ci.yml's call tree.
+    "documentation" and "data": a dead end. "action": followed through the jobs
+    that use its directory. "script": followed through whatever names it.
+    "test": placed by where the test runs.
+    """
+    if path.startswith(".github/workflows/"):
+        return "workflow"
+    if path == "ci/steps.toml":
+        # The CI v2 step table: pr-pipeline.yml runs its steps, routed by their
+        # own `inputs`, outside ci.yml's call tree, so a dead end like that
+        # workflow. Its path lists named helpers and made them every area.
+        return "workflow"
+    if path.endswith(_DOCUMENTATION_SUFFIXES) or _is_docs_table(path):
+        return "documentation"
+    if path in _NON_RUNNING_FILES:
+        return "data"
+    if path.startswith("tests/fixtures/") and path.endswith((".yml", ".yaml", ".json")):
+        # A captured workflow or a table a test reads, never run as CI
+        # (#64464's base_red_excuse_step_mapping/cmux-63557-acpmux.yml snapshot
+        # named the warm-target helpers and made them every area).
+        return "data"
+    if path.startswith(".github/actions/") and path.endswith(("/action.yml", "/action.yaml")):
+        return "action"
+    if path.startswith("tests/"):
+        return "test"
+    if path.startswith("scripts/") or (
+        path.startswith(".github/") and path.endswith(_WALKABLE_SCRIPT_SUFFIXES)
+    ):
+        # A script under .github/ (an action's own script, .github/scripts/)
+        # runs wherever the files that name it run, like one under scripts/.
+        return "script"
+    return None
+
+
 def is_unowned_ci_helper(path: str) -> bool:
     return (
         path.startswith("scripts/ci/")
@@ -241,7 +451,8 @@ def is_unowned_ci_helper(path: str) -> bool:
 
 
 # Script sources ci_helper_areas() can trace through the tree by name.
-_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts")
+# .ps1: a Windows job's PowerShell script (#42833 added .github/scripts/cmux-rd-motion.ps1 unplaced).
+_WALKABLE_SCRIPT_SUFFIXES = (".py", ".sh", ".bash", ".zsh", ".js", ".mjs", ".ts", ".ps1")
 
 
 def is_walkable_script(path: str) -> bool:
@@ -262,20 +473,13 @@ _CI_GUARD_PROFILE_MARKER = "scripts/ci/cmux_workload_profile.py run cmux.ci.guar
 _CI_GUARD_ENTRYPOINT = "scripts/ci/workloads/ci-guard.sh"
 
 
-# ci-guards.yml's guard tests take a free mini from portable placement
-# (scripts/ci/portable_job_placement.py) only when cmux-next-guards.yml passes
-# one. That job runs the same Linux guard tests, not the app's macOS lanes, so
-# the term does not make the tests it names macOS-relevant.
-_PORTABLE_RUNNER_TERM = "inputs.guard_tests_runner != '' && inputs.guard_tests_runner ||"
-
-
 def is_plainly_linux_runner(runs_on: str) -> bool:
     # Anything else counts as macOS: a matrix or needs expression, a list or
     # group on the following lines, or a label this does not recognize.
-    value = runs_on.strip().replace(_PORTABLE_RUNNER_TERM, "")
+    value = runs_on.strip()
     if not value or re.search(r"macos|matrix\.|needs\.|inputs\.", value, re.IGNORECASE):
         return False
-    return bool(re.search(r"LINUX_RUNNER|LINUX_ARM64_RUNNER|ubuntu", value))
+    return bool(re.search(r"LINUX_RUNNER|LINUX_ARM64_RUNNER|ubuntu|'cmux-linux'", value))
 
 
 _JOB_SPLIT_RE = re.compile(r"(?m)^  (?=[A-Za-z0-9_-]+:\s*$)")
@@ -531,6 +735,8 @@ _MACOS_DERIVED_OUTPUTS = frozenset({
 _ROUTING_TABLES = frozenset({
     "scripts/ci/detect_ci_change_areas.py",
     "scripts/ci/detect_linux_guard_changes.py",
+    # The cargo fast tier's input list (#49682 put the warm-target helpers in it).
+    "scripts/ci/fast_tier_cargo_route.py",
     "scripts/ci/workflow_guard_groups.py",
 })
 # Files that list test paths without running them: the routing tables,
@@ -547,6 +753,30 @@ _TEST_PATH_LISTS = _ROUTING_TABLES | frozenset({
 # names (macos-shell, macos-cli-no-socket and their fish variants). Only these
 # lanes run no Mac job; a new lane is run until it is added here.
 _TEST_REGISTRY_PATH = "tests/test-execution.toml"
+# The registry's area fragments, which replaced the single file (scripts/ci/test_execution_registry.py).
+_TEST_REGISTRY_FRAGMENTS = "tests/test-execution.d"
+_TEST_REGISTRY_FRAGMENT_RE = re.compile(r"tests/test-execution\.d/[^/]+\.toml")
+
+
+def is_test_registry_path(path: str) -> bool:
+    return path == _TEST_REGISTRY_PATH or _TEST_REGISTRY_FRAGMENT_RE.fullmatch(path) is not None
+
+
+def _test_registry_text(root: Path) -> str:
+    """The merged registry under `root` as one TOML text: the old single file while it is there,
+    then each fragment by name (a fragment holds only [[test]] entries). Raises OSError with neither."""
+    texts = []
+    legacy = root / _TEST_REGISTRY_PATH
+    if legacy.is_file():
+        texts.append(legacy.read_text(encoding="utf-8"))
+    fragments = root / _TEST_REGISTRY_FRAGMENTS
+    if fragments.is_dir():
+        texts += [path.read_text(encoding="utf-8")
+                  for path in sorted(fragments.glob("*.toml"), key=lambda path: path.name)]
+    if not texts:
+        raise FileNotFoundError(f"{root / _TEST_REGISTRY_FRAGMENTS}: no test registry")
+    body = "\n".join(text.rstrip("\n") + "\n" for text in texts)
+    return body if legacy.is_file() else "version = 1\n\n" + body
 _TEST_REGISTRY_INERT_LANES = frozenset({"linux-guard", "legacy", "manual"})
 _COMMENT_RE = re.compile(r"(?m)(?:^[ \t]*#(?![{!]).*$|[ \t]+#(?![{!]).*$)")
 
@@ -604,6 +834,16 @@ def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
     return _python_names(text, test)
 
 
+def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
+    """Whether the shell script `runner` names `test` outside comments, or None
+    when it cannot be read (fail open)."""
+    try:
+        text = (root / runner).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return _names(text, test)
+
+
 def _nothing_imports_test(root: Path, test: str) -> bool:
     """True when no tracked file but the test, its inert registry entry, the
     test path lists and documentation names its module, outside a Python file
@@ -617,9 +857,9 @@ def _nothing_imports_test(root: Path, test: str) -> bool:
     if namers is None:
         return False
     for namer in namers:
-        if namer == test or namer in _TEST_PATH_LISTS or namer.endswith(_DOCUMENTATION_SUFFIXES):
+        if namer == test or namer in _TEST_PATH_LISTS or referrer_role(namer) in ("documentation", "data"):
             continue
-        if namer == _TEST_REGISTRY_PATH and _registry_lane_is_inert(root, test):
+        if is_test_registry_path(namer) and _registry_lane_is_inert(root, test):
             continue
         if namer.endswith(".py"):
             try:
@@ -735,6 +975,8 @@ def ci_helper_areas(
         if token in visited_tokens:
             continue
         visited_tokens.add(token)
+        if _helper_walk_out_of_time():
+            return every_area(f"the helper walk passed its {_helper_walk_budget_s():g} s budget ({HELPER_WALK_BUDGET_ENV})")
         referrers = _files_naming(root, token)
         if referrers is None:
             return every_area(f"could not search for {token}")
@@ -755,11 +997,10 @@ def ci_helper_areas(
                 continue
             visited_files.add(referrer)
             referenced = True
-            if referrer.endswith(_DOCUMENTATION_SUFFIXES) or referrer.startswith(".github/workflows/"):
+            role = referrer_role(referrer)
+            if role in ("workflow", "documentation", "data"):
                 continue
-            if referrer in _NON_RUNNING_FILES:
-                continue
-            if referrer.startswith(("scripts/", ".github/actions/")):
+            if role in ("script", "action") or referrer.startswith(".github/actions/"):
                 try:
                     text = (root / referrer).read_text(encoding="utf-8", errors="replace")
                 except OSError:
@@ -770,13 +1011,35 @@ def ci_helper_areas(
                 )
                 if named is False or (named is None and not _names(text, token)):
                     continue
-            if referrer.startswith(".github/actions/") and referrer.endswith(("/action.yml", "/action.yaml")):
+            elif not referrer.startswith("tests/") and referrer.endswith(_HASH_COMMENT_SUFFIXES):
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                if not _names(text, token):
+                    continue
+            elif referrer.endswith(_SLASH_COMMENT_SUFFIXES):
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                if not _names(_without_slash_comments(text), token):
+                    continue
+            if role == "action":
                 # An action runs in whatever job uses it; its directory is
                 # the token those jobs name.
                 tokens.append(str(Path(referrer).parent))
                 continue
-            if referrer.startswith("tests/"):
+            if role == "test":
                 if is_guard_only_test(referrer, test_references):
+                    continue
+                if (referrer.endswith(".py") and "/" not in referrer[len("tests/"):]
+                        and not Path(referrer).name.startswith("test_")
+                        and is_unrouted_test(referrer, test_references)):
+                    # A helper module tests import (tests/runs_on_labels.py,
+                    # tests/workflow_jobs.py) runs wherever those tests run:
+                    # walk on through its importers, as for a script.
+                    tokens.append(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
                     runners = _files_naming(root, referrer)
@@ -790,17 +1053,38 @@ def ci_helper_areas(
                         runner for runner in runners
                         if runner != referrer
                         and runner not in _TEST_PATH_LISTS
-                        and not runner.endswith(_DOCUMENTATION_SUFFIXES)
-                        and not (runner == _TEST_REGISTRY_PATH and _registry_lane_is_inert(root, referrer))
-                        and not (runner.startswith("tests/") and runner.endswith(".py")
+                        # Nor does a data file or a table under docs/ that lists it
+                        # (.github/runners.json, docs/benches/relevance-map.toml).
+                        and referrer_role(runner) not in ("documentation", "data")
+                        and not (is_test_registry_path(runner) and _registry_lane_is_inert(root, referrer))
+                        # So does a script under scripts/ (scripts/cmux-next/tests/
+                        # test_build_names.py names tests/test_script_module_loads.py
+                        # in a comment; #44759 made that fail open for every helper
+                        # that test reaches).
+                        and not (runner.startswith(("tests/", "scripts/")) and runner.endswith(".py")
                                  and _python_runner_names(root, runner, referrer) is False)
+                        # A shell script that cites the test only in a comment
+                        # (scripts/ci/github-egress-run.sh, whose header names
+                        # tests/test_cmux_next_checks_workflow.py) does not run it.
+                        and not (runner.startswith(("tests/", "scripts/"))
+                                 and runner.endswith((".sh", ".bash", ".zsh"))
+                                 and _shell_runner_names(root, runner, referrer) is False)
+                        # A test that runs this test is judged by the rule for a
+                        # test that names the helper: a Linux guard test, or a
+                        # manual-lane test nothing runs or imports, reaches no
+                        # Mac job (tests/test_script_module_loads.py, #41175,
+                        # runs tests/test_cmux_next_route.py by hand).
+                        and not (runner.startswith("tests/") and (
+                            is_guard_only_test(runner, test_references)
+                            or (is_unrouted_test(runner, test_references)
+                                and _nothing_imports_test(root, runner))))
                     ]
                     if not runners and _nothing_imports_test(root, referrer):
                         # Nothing runs it or imports it: a manual-lane test
                         # people run by hand, which no pull request job reaches.
                         continue
                     if runners and all(
-                        (runner.startswith(".github/workflows/") and runner not in routed)
+                        (referrer_role(runner) == "workflow" and runner not in routed)
                         or runner.startswith("scripts/")
                         for runner in runners
                     ):
@@ -822,7 +1106,7 @@ def ci_helper_areas(
                             tokens.append(Path(runner).stem)
                         continue
                 return every_area(f"{referrer} names {token} and runs outside the Linux guards")
-            if referrer.startswith("scripts/"):
+            if role == "script":
                 tokens.append(Path(referrer).stem)
                 continue
             return every_area(f"{referrer} names {token}")
@@ -920,7 +1204,7 @@ def _registry_lane_is_inert(root: Path, test: str) -> bool:
     entries counts as run (fails open).
     """
     try:
-        entries = _test_registry_entries((root / _TEST_REGISTRY_PATH).read_text(encoding="utf-8"))
+        entries = _test_registry_entries(_test_registry_text(root))
     except (OSError, UnicodeDecodeError, ImportError, ValueError, TypeError, KeyError) as error:
         print(f"Could not read {_TEST_REGISTRY_PATH}: {error}", file=sys.stderr)
         return False
@@ -959,6 +1243,11 @@ SHARED_WEB_WORKFLOW_EXACT = frozenset({
     "scripts/generate-diff-sidecar-types.sh",
     "scripts/install-rust-ci.sh",
     "scripts/run-diff-sidecar-cargo.sh",
+})
+
+RELAY_PARAMS_RULE = frozenset({
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
+    "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
 })
 
 SHARED_WEB_WORKFLOW_PREFIXES = (
@@ -1095,7 +1384,8 @@ def web_bundle_input_matcher(root: str):
         print(f"web bundle inputs unavailable ({error}); web routes on its own list only.", file=sys.stderr)
         return None
     try:
-        return key.pathspec_matcher(key.routed_inputs(root))
+        # checked_inputs: the routed inputs and the paths a webviews file (a test included) reads by name.
+        return key.pathspec_matcher(getattr(key, "checked_inputs", key.routed_inputs)(root))
     except (Exception, SystemExit) as error:  # noqa: BLE001  (fall back, never fail the router)
         print(f"web bundle inputs not derived ({error}); using the key's declared inputs.", file=sys.stderr)
         return key.pathspec_matcher(key.INPUTS)
@@ -1125,6 +1415,16 @@ def is_web_change(path: str) -> bool:
         return True
     if path == "CHANGELOG.md":
         return True
+    # web/tests/next-docs.test.ts compares the generated docs references with
+    # these (web_subareas.UNIT_TESTS_EXACT); #38631 changed the catalog alone,
+    # skipped Web tests and turned them red on base.
+    if path in ("plans/cmux-next/action-surfaces.json", "schemas/settings/settings-schema.json"):
+        return True
+    # webviews/test/agent-pane-relay-params-contract.test.ts checks every key the page sends
+    # against the relay's params rule and its Rust mirror (web_subareas.REACT_EXACT): a PR that
+    # changes only the rule runs it too (cmux#46563 refused every handshake).
+    if path in RELAY_PARAMS_RULE:
+        return True
     if is_web_bundle_input(path):
         return True
     return path in {
@@ -1151,6 +1451,7 @@ def is_web_change(path: str) -> bool:
         # It also runs the test of the PR scoping of ui-rules and gallery coverage.
         "scripts/tests/test_pr_scoped_webviews_checks.py",
         "scripts/check-webviews-bun-version.sh",
+        "scripts/webviews_bun_version.py",
         "scripts/check-webviews-react-compiler.mjs",
         # The generated agent pane page, its build and regenerate scripts, and
         # the merge driver that keeps it mergeable: react-apps-check verifies
@@ -1158,8 +1459,6 @@ def is_web_change(path: str) -> bool:
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/index.html",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Resources/agent-pane/pane.js",
         "scripts/cmux-next/build-agent-pane-web.sh",
-        "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/Resources/palette-ranker.js",
-        "scripts/cmux-next/build-palette-ranker.sh",
         "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-activity/index.html",
         "scripts/cmux-next/build-agent-activity-web.sh",
         "scripts/cmux-next/regenerate-web-bundles.sh",
@@ -1519,7 +1818,7 @@ def is_macos_neutral(
     if re.match(r"Packages/iOS/[^/]+/Tests/", path):
         return True
     # Agent instructions at any depth, and skill documentation. The app bundles
-    # skills/cmux-cua as a folder resource, and skill scripts and manifests are
+    # skills/cmux-computer-use as a folder resource, and skill scripts and manifests are
     # executable inputs, so only Markdown outside that folder is neutral.
     if path.rsplit("/", 1)[-1] in {"CLAUDE.md", "AGENTS.md"}:
         return True
@@ -1571,7 +1870,7 @@ def is_macos_neutral(
         return True
     if path == "README.md" or (path.startswith("README.") and path.endswith(".md")):
         return True
-    return path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-cua/")
+    return path.startswith("skills/") and path.endswith(".md") and not path.startswith("skills/cmux-computer-use/")
 
 
 def is_macos_change(
@@ -1611,7 +1910,7 @@ def is_release_build_neutral(path: str) -> bool:
 
 
 def _test_registry_entries(text: str) -> list[dict]:
-    """tests/test-execution.toml's `[[test]]` entries, read with tomllib.
+    """The test registry's `[[test]]` entries (_test_registry_text), read with tomllib.
 
     Raises ValueError (tomllib.TOMLDecodeError is one) for an unknown schema,
     no entries or a non-table entry, and ImportError without tomllib.
@@ -1633,36 +1932,41 @@ def test_registry_change_is_linux_only(base: str, head: str) -> bool:
     """Ignore only Linux registrations; native execution entries must match."""
     try:
         def native_entries(text: str) -> list[dict]:
+            """The entries a native lane runs, and the linux-guard entries with runtime requirements
+            (which need more than a Linux guard, so they count as native too)."""
             entries = _test_registry_entries(text)
             seen = set()
             native = []
             for entry in entries:
-                if not isinstance(entry, dict) or set(entry) - {"path", "lane", "requirements", "reason"}:
+                # `serial` runs an entry alone in its lane: on a native entry it is compared with the
+                # rest of the entry; on a linux-guard entry it changes only the Linux run.
+                if not isinstance(entry, dict) or set(entry) - {"path", "lane", "requirements", "reason", "serial"}:
                     raise ValueError("unknown test entry")
                 path, lane = entry.get("path"), entry.get("lane")
                 if not isinstance(path, str) or not isinstance(lane, str) or path in seen:
                     raise ValueError("missing or duplicate test identity")
                 seen.add(path)
-                if lane != "linux-guard":
+                if lane != "linux-guard" or entry.get("requirements"):
                     native.append(entry)
-                elif entry.get("requirements"):
-                    raise ValueError("guard entry with runtime requirements")
             return native
 
-        return native_entries(base) == native_entries(head)
+        # By path, not position: the split re-ordered the entries (by area, then path).
+        def by_path(entries: list[dict]) -> list[dict]:
+            return sorted(entries, key=lambda entry: entry["path"])
+
+        return by_path(native_entries(base)) == by_path(native_entries(head))
     except (ImportError, ValueError, TypeError, KeyError):
         return False
 
 
 def test_registry_linux_only(base_path: Optional[Path]) -> bool:
+    """`base_path` is the base's registry: one file, or a directory holding the base's tests/ registry files."""
     if base_path is None:
         return False
     root = Path(os.environ.get("CMUX_CI_HEAD_TEST_REFERENCE_ROOT") or Path.cwd())
     try:
-        return test_registry_change_is_linux_only(
-            base_path.read_text(encoding="utf-8"),
-            (root / "tests/test-execution.toml").read_text(encoding="utf-8"),
-        )
+        base = _test_registry_text(base_path) if base_path.is_dir() else base_path.read_text(encoding="utf-8")
+        return test_registry_change_is_linux_only(base, _test_registry_text(root))
     except OSError:
         return False
 
@@ -1670,7 +1974,12 @@ def test_registry_linux_only(base_path: Optional[Path]) -> bool:
 def classify_files(paths: Iterable[str], *,
                    ci_workflow_areas: Optional[ChangeAreas] = None,
                    macos_workflow_areas: Optional[ChangeAreas] = None,
-                   test_registry_linux_only: bool = False) -> ChangeAreas:
+                   test_registry_linux_only: bool = False,
+                   fallbacks: Optional[list[tuple[str, str]]] = None) -> ChangeAreas:
+    """`fallbacks`, when given, collects (rule, path) for every path a
+    fail-open rule broadened because the planner could not narrow it."""
+    if fallbacks is None:
+        fallbacks = []
     macos = False
     web = False
     agent_session_web = False
@@ -1684,15 +1993,30 @@ def classify_files(paths: Iterable[str], *,
     helper_root = Path(os.environ.get(HEAD_TEST_REFERENCE_ROOT_ENV) or ".")
     macos_ios_packages = load_macos_ios_package_closure()
 
+    with _helper_walk_scope():
+        return _classify_paths(
+            paths, ci_workflow_areas=ci_workflow_areas, macos_workflow_areas=macos_workflow_areas,
+            test_registry_linux_only=test_registry_linux_only, fallbacks=fallbacks,
+            macos=macos, web=web, agent_session_web=agent_session_web, release_build=release_build,
+            swift_package_candidates=swift_package_candidates, test_references=test_references,
+            helper_root=helper_root, macos_ios_packages=macos_ios_packages,
+        )
+
+
+def _classify_paths(paths, *, ci_workflow_areas, macos_workflow_areas, test_registry_linux_only, fallbacks,
+                    macos, web, agent_session_web, release_build, swift_package_candidates,
+                    test_references, helper_root, macos_ios_packages) -> ChangeAreas:
+    """classify_files()'s per-path loop, inside one helper-walk scope."""
     for raw_path in paths:
         path = normalize_path(raw_path)
         if not path:
             continue
-        if path == "tests/test-execution.toml":
+        if is_test_registry_path(path):
             # The guard workflow references this registry too, but native
             # Python lanes consume it indirectly through their lane runner.
             # A Linux reference alone cannot prove native execution unchanged.
             if not test_registry_linux_only:
+                fallbacks.append(("test_registry_not_linux_only", path))
                 macos = True
                 release_build = True
             continue
@@ -1722,6 +2046,7 @@ def classify_files(paths: Iterable[str], *,
                 release_build = release_build or helper_areas.release_build
                 continue
         if forces_all_areas(path):
+            fallbacks.append(("ci_yml_jobs_unreadable" if path == CI_WORKFLOW_PATH else "unowned_ci_helper", path))
             macos = True
             web = True
             agent_session_web = True
@@ -1745,6 +2070,8 @@ def classify_files(paths: Iterable[str], *,
             # only when a Release job or a job feeding it changed; without
             # the comparison, every job body including the Release check.
             macos = True
+            if macos_workflow_areas is None:
+                fallbacks.append(("ci_macos_yml_jobs_unreadable", path))
             if macos_workflow_areas is None or macos_workflow_areas.release_build:
                 release_build = True
             continue
@@ -1777,6 +2104,8 @@ def classify_files(paths: Iterable[str], *,
                 agent_session_web = agent_session_web or script_areas.agent_session_web
                 release_build = release_build or script_areas.release_build
                 continue
+            if is_walkable_script(path):
+                fallbacks.append(("unplaced_script", path))
             macos = True
             if not is_release_build_neutral(path):
                 release_build = True
@@ -1820,6 +2149,36 @@ def load_macos_workflow_areas(base_path: Optional[Path]) -> Optional[ChangeAreas
     return selected
 
 
+def plan_line(reason: str, fallbacks: list[tuple[str, str]]) -> str:
+    """One line naming the plan this run took, for a weekly roll-up of how
+    often PR CI falls back to a broad plan and which rule forced it
+    (docs/reading/2026-11-26-cloudflare-dns-targeted-zone-builds.md in
+    cmuxterm-hq). `full` is the post-merge run, broad by design; `fail_open`
+    is a PR run a fail-open rule broadened; `targeted` is a PR run the
+    planner placed path by path."""
+    if reason == "post_merge_event":
+        plan = "full"
+    elif reason or fallbacks:
+        plan = "fail_open"
+    else:
+        plan = "targeted"
+    rules: dict[str, int] = {}
+    for rule, _ in fallbacks:
+        rules[rule] = rules.get(rule, 0) + 1
+    if not reason:
+        reason = ",".join(f"{rule}:{count}" for rule, count in sorted(rules.items())) or "none"
+    first = f" first={fallbacks[0][1]}" if fallbacks else ""
+    return f"ci-plan v1 class={plan} fallback={reason}{first}"
+
+
+def emit_plan(line: str) -> None:
+    print(line)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # An annotation, so the roll-up reads it from the check run
+        # without downloading the job log.
+        print(f"::notice title=ci-plan::{line}")
+
+
 def run_git(args: list[str]) -> str:
     return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT).strip()
 
@@ -1861,7 +2220,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument(
         "--test-registry-base",
         type=Path,
-        help="Base test registry; Linux-only entry changes do not select native CI.",
+        help="Base test registry (a file, or a directory with the base's tests/ registry files); "
+             "Linux-only entry changes do not select native CI.",
     )
     parser.add_argument(
         "--files-from",
@@ -1879,9 +2239,12 @@ def main(argv: list[str]) -> int:
         print(f"Non-PR event '{args.event_name or 'unknown'}'; running all CI areas.")
         write_outputs(areas, args.github_output)
         print("Resolved areas: " + " ".join(areas.as_output_lines()))
+        emit_plan(plan_line("post_merge_event", []))
         return 0
 
     files: list[str] = []
+    fallbacks: list[tuple[str, str]] = []
+    reason = ""
     try:
         if args.files_from:
             files = args.files_from.read_text(encoding="utf-8").splitlines()
@@ -1895,12 +2258,15 @@ def main(argv: list[str]) -> int:
                 ci_workflow_areas=load_ci_workflow_areas(args.ci_workflow_base),
                 macos_workflow_areas=load_macos_workflow_areas(args.macos_workflow_base),
                 test_registry_linux_only=test_registry_linux_only(args.test_registry_base),
+                fallbacks=fallbacks,
             )
         else:
             areas = ChangeAreas.all()
+            reason = "empty_diff"
             print("PR diff is empty; running all CI areas.")
     except Exception as error:
         areas = ChangeAreas.all()
+        reason = "classify_error"
         print(f"Could not classify diff, running all CI areas: {error}", file=sys.stderr)
 
     if files:
@@ -1912,6 +2278,7 @@ def main(argv: list[str]) -> int:
 
     write_outputs(areas, args.github_output)
     print("Resolved areas: " + " ".join(areas.as_output_lines()))
+    emit_plan(plan_line(reason, fallbacks))
     return 0
 
 

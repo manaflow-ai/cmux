@@ -3,28 +3,33 @@
  * verifier, with in-memory stores, a local JWKS, a fake team directory and a
  * fake upstream provider behind the real upstream client.
  */
+import type { Defer } from "../../src/after-response.ts";
+import type { ApiVersionTable } from "../../src/api-version.ts";
 import { Effect, Layer, Option, Redacted } from "effect";
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { makeWebHandler } from "../../src/app.ts";
+import { CiTrust, GITHUB_ACTIONS_ISSUER, makeCiTrust, parseCiTrust } from "../../src/auth/ci-trust.ts";
 import { generateApiKey, hashApiKey, makeStackSessionVerifier, makeStackTeamMembership, SessionVerifier, TeamMembership } from "../../src/auth/credentials.ts";
 import { makeMemoryMembershipCache } from "../../src/auth/membership-cache.ts";
 import { signWebhookContent } from "../../src/auth/webhook-signature.ts";
 import { makeMemoryWebhookDeliveryStore } from "../../src/db/identity.ts";
-import { ApiKeyStore, AuditStore, OwnershipStore, type ApiKeyRecord, type OwnedResource } from "../../src/db/stores.ts";
+import { ApiKeyStore, AuditStore, identityDifferences, OwnershipConflict, OwnershipStore, type ApiKeyRecord, type OwnedResource } from "../../src/db/stores.ts";
 import type { Scope } from "../../src/domain/scopes.ts";
 import { newApiKeyId, newSnapshotId, newVmId, TenantId, UpstreamId, UserId, type SnapshotId, type VmId } from "../../src/lib/ids.ts";
 import { memoryLimitsLayer, type TenantLimits } from "../../src/limits/service.ts";
+import type { CreateAdmissionClient } from "../../src/limits/create-admission.ts";
+import { memoryReplicaLayer, type ReplicaStore } from "../../src/replica/store.ts";
 import { StoreError } from "../../src/db/sql.ts";
 import { tenantPolicyLayer } from "../../src/policy.ts";
-import { Entitlements } from "../../src/proofs/tenant-may-create.ts";
+import { Entitlements, entitlementsFromPolicyLayer } from "../../src/proofs/tenant-may-create.ts";
 import { UpstreamClient } from "../../src/upstream/client.ts";
-import { makeUpstreamClient } from "../../src/upstream/live.ts";
+import { makeUpstreamClient, upstreamConfigOf } from "../../src/upstream/live.ts";
 import { parseVmImages, VmImages } from "../../src/upstream/live-images.ts";
 import { makeFakeUpstream } from "./fake-upstream.ts";
 import { makeS3aFakes } from "./s3a-fakes.ts";
 import { TeamAdmin } from "../../src/auth/team-admin.ts";
 import { ApiKeyAdminStore } from "../../src/db/api-keys.ts";
-import { applyServiceScopeGrants, parseServiceScopeGrants, ServiceKeys } from "../../src/auth/service-keys.ts";
+import { applyServiceScopeGrants, parseServiceScopeGrants, ServiceKeys, teamKeysOf } from "../../src/auth/service-keys.ts";
 import { makeMeshFakes, type MeshFakeOptions } from "./mesh-fakes.ts";
 import { AgentStore, type ClientSessionRow } from "../../src/db/agents.ts";
 
@@ -34,7 +39,17 @@ const UPSTREAM_URL = "https://upstream.test";
 const UPSTREAM_KEY = "upstream-test-key";
 
 export interface HarnessOptions {
+  /** The Worker's per-request middleware (src/db/sql.ts withRequestConnection); none by default. */
+  readonly perRequest?: <A, E, R>(app: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+  /** What `request` passes as the Worker's waitUntil; none by default, so deferred work runs inline. */
+  readonly defer?: Defer;
+  /** The provider create queue the upstream client asks before each create send (src/limits/create-admission.ts); none by default. */
+  readonly createAdmission?: CreateAdmissionClient;
+  /** The dated-version compat table the API serves (`Cmux-Api-Version`); default the Worker's own. */
+  readonly apiVersions?: ApiVersionTable;
   readonly limits?: Layer.Layer<TenantLimits>;
+  /** The paused-read replica store; an in-process one by default. */
+  readonly replicas?: Layer.Layer<ReplicaStore>;
   /** The CMUX_VM_SERVICE_KEY_SCOPE_GRANTS var, applied to every service key as the Worker does. */
   readonly serviceScopeGrants?: string;
   /** Operator-approved image configuration, as supplied to the Worker. */
@@ -44,18 +59,34 @@ export interface HarnessOptions {
   readonly environment?: "local" | "staging" | "production";
   /** Tenants treated as dev/test in production. */
   readonly devTestTenants?: ReadonlyArray<string>;
+  /**
+   * Use the Worker's own entitlement rules (entitlementsFromPolicyLayer) instead of the setBilling list, with these
+   * MANAFLOW_TEAM_TENANT_IDS and CMUX_VM_ENTITLED_SERVICE_IDS values.
+   */
+  readonly policyEntitlements?: { readonly manaflowTenantIds?: ReadonlyArray<string>; readonly entitledServiceIds?: ReadonlyArray<string> };
   /** Live VMs per tenant. */
   readonly maxVms?: number;
   /** Live snapshots per tenant. */
   readonly maxSnapshots?: number;
   /** Requests per minute per tenant for each limit class. */
-  readonly ratePerMinute?: Partial<Record<"read" | "write" | "exec" | "files", number>>;
+  readonly ratePerMinute?: Partial<Record<"read" | "write" | "create" | "exec" | "files" | "mesh", number>>;
   /** Largest file upload accepted, in bytes. */
   readonly maxUploadBytes?: number;
   /** Mesh experiment (cx-0op): flag, allowlisted tenants (default team_alpha and team_bravo) and budgets. */
   readonly mesh?: MeshFakeOptions;
   /** The Stack webhook signing secret (whsec_...); absent: the webhook answers 503. */
   readonly stackWebhookSecret?: string;
+  /** The CMUX_VM_CI_TRUST var; tokens from `githubToken` are signed by the harness's stand-in for GitHub's key. */
+  readonly ciTrust?: string;
+  /** CMUX_VM_SIZED_IMAGE_SERVICE_IDS and CMUX_VM_CREATE_NO_READS_SERVICE_IDS: service key ids; both off by default. */
+  readonly createSwitches?: CreateSwitches;
+  /** The CMUX_VM_TEAM_KEYS var (src/auth/team-keys.ts), merged with the service keys as the Worker does. */
+  readonly teamKeys?: string;
+}
+
+export interface CreateSwitches {
+  readonly sizedImageServiceIds?: ReadonlyArray<string>;
+  readonly noReadsServiceIds?: ReadonlyArray<string>;
 }
 
 /** One audit row as a test sees it. */
@@ -105,13 +136,16 @@ export async function makeHarness(options: HarnessOptions = {}) {
   const upstream = makeFakeUpstream(UPSTREAM_KEY);
   /** Client sessions (migration 0016), as cmux_vm.vm_client_sessions holds them. */
   const clientSessions: ClientSessionRow[] = [];
-  const upstreamClient = makeUpstreamClient({ baseUrl: UPSTREAM_URL, apiKey: Redacted.make(UPSTREAM_KEY), environment: "local", fetch: (request) => upstream.fetch(request) });
+  // The Worker names its provider resources with the same environment its policy runs in.
+  const upstreamClient = makeUpstreamClient(upstreamConfigOf({ baseUrl: UPSTREAM_URL, apiKey: UPSTREAM_KEY, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }) }));
   const upstreamRequests = upstream.calls;
   const audit: AuditRow[] = [];
   /** Tenants whose plan allows creating VMs. */
   const billed = new Set<string>(["team_alpha", "team_bravo"]);
   /** Public ids marked deleted; their rows stay in `resources` for inspection. */
   const deleted = new Set<string>();
+  /** When each deleted row was marked deleted, for spend estimates over deleted VMs. */
+  const deletedAt = new Map<string, Date>();
   const live = (row: OwnedResource) => !deleted.has(row.cmuxId);
   /** Strictly increasing creation times, so "newest first" is deterministic within a millisecond. */
   let lastCreatedMs = 0;
@@ -139,6 +173,8 @@ export async function makeHarness(options: HarnessOptions = {}) {
   const { publicKey, privateKey } = await generateKeyPair("ES256");
   const jwk = { ...(await exportJWK(publicKey)), kid: "test-key", alg: "ES256" };
   const getKey = createLocalJWKSet({ keys: [jwk] });
+  const github = await generateKeyPair("RS256");
+  const githubKey = createLocalJWKSet({ keys: [{ ...(await exportJWK(github.publicKey)), kid: "github-test-key", alg: "RS256" }] });
 
   const ownership = Layer.succeed(OwnershipStore, {
     findCreation: (tenantId, key) => Effect.sync(() => {
@@ -157,11 +193,17 @@ export async function makeHarness(options: HarnessOptions = {}) {
       Effect.sync(() =>
         Option.fromNullable(resources.find((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId && live(row))),
       ),
+    findMany: (tenantId, kind, cmuxIds) =>
+      Effect.sync(() => {
+        const wanted = new Set(cmuxIds);
+        return new Map(resources.filter((row) => row.tenantId === tenantId && row.kind === kind && wanted.has(row.cmuxId) && live(row)).map((row) => [row.cmuxId, row] as const));
+      }),
     record: (resource) => Effect.gen(function* () {
       if (resource.kind === "mesh" && meshRecordFault.before > 0) { meshRecordFault.before--; return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "injected before commit" })); }
       if (resource.kind === "vm" && recordFault.before > 0) { recordFault.before--; return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "injected before commit" })); }
       const existing = resources.find((r) => r.cmuxId === resource.cmuxId);
-      if (existing && (existing.tenantId !== resource.tenantId || existing.kind !== resource.kind || existing.upstreamId !== resource.upstreamId || existing.createdBy !== resource.createdBy || existing.displayName !== resource.displayName || JSON.stringify(existing.labels) !== JSON.stringify(resource.labels) || JSON.stringify(existing.creation) !== JSON.stringify(resource.creation) || deleted.has(existing.cmuxId))) return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: "allocation identity conflict" }));
+      const differs = existing === undefined ? [] : identityDifferences({ tenantId: existing.tenantId, kind: existing.kind, upstreamId: existing.upstreamId, createdBy: existing.createdBy, displayName: existing.displayName, labels: existing.labels, creationKey: existing.creation?.key ?? null, creationReceipt: existing.creation?.receipt ?? null, deleted: deleted.has(existing.cmuxId) }, resource);
+      if (differs.length > 0) return yield* Effect.fail(new StoreError({ operation: "ownership.record", cause: new OwnershipConflict({ fields: differs }) }));
       if (!existing) resources.push({ ...resource, createdAt: resource.kind === "mesh" ? resource.createdAt : nextCreatedAt(resource.createdAt) });
       // Mirrors the SQL: recording the same allocation again may commit it, never uncommit it.
       else if (existing.committed === false && resource.committed !== false) resources[resources.indexOf(existing)] = { ...existing, committed: true };
@@ -186,9 +228,23 @@ export async function makeHarness(options: HarnessOptions = {}) {
           .slice(0, page.limit),
       ),
     countLive: (tenantId, kind) => Effect.sync(() => resources.filter((row) => row.tenantId === tenantId && row.kind === kind && live(row) && row.committed !== false).length),
-    markDeleted: (tenantId, kind, cmuxId) =>
+    deletedVmSecondsSince: (tenantId, labels, since) =>
+      Effect.sync(() =>
+        resources
+          .filter((row) => row.tenantId === tenantId && row.kind === "vm" && deleted.has(row.cmuxId))
+          .filter((row) => Object.entries(labels).every(([key, value]) => row.labels[key] === value))
+          .reduce((sum, row) => {
+            const at = deletedAt.get(row.cmuxId);
+            if (at === undefined || at.getTime() <= since.getTime()) return sum;
+            return sum + Math.max(0, at.getTime() - Math.max(row.createdAt.getTime(), since.getTime())) / 1000;
+          }, 0),
+      ),
+    markDeleted: (tenantId, kind, cmuxId, at) =>
       Effect.sync(() => {
-        if (resources.some((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId)) deleted.add(cmuxId);
+        if (resources.some((row) => row.tenantId === tenantId && row.kind === kind && row.cmuxId === cmuxId)) {
+          if (!deleted.has(cmuxId)) deletedAt.set(cmuxId, at);
+          deleted.add(cmuxId);
+        }
       }),
     findDeleted: (tenantId, kind, cmuxId) =>
       Effect.sync(() =>
@@ -203,7 +259,11 @@ export async function makeHarness(options: HarnessOptions = {}) {
       }),
   });
 
+  // Read at request time, so a test can turn a switch off between two attempts, as a redeployed var would.
+  let createSwitches: CreateSwitches = options.createSwitches ?? {};
   const policy = tenantPolicyLayer({
+    get sizedImageServiceIds() { return createSwitches.sizedImageServiceIds ?? []; },
+    get createNoReadsServiceIds() { return createSwitches.noReadsServiceIds ?? []; },
     ...(options.httpsProxyOrigins === undefined ? {} : { httpsProxyOrigins: options.httpsProxyOrigins }),
     environment: options.environment ?? "local",
     ...(options.devTestTenants === undefined ? {} : { devTestTenantIds: options.devTestTenants }),
@@ -211,11 +271,14 @@ export async function makeHarness(options: HarnessOptions = {}) {
     ...(options.maxSnapshots === undefined ? {} : { maxSnapshots: options.maxSnapshots }),
     ...(options.ratePerMinute === undefined ? {} : { ratePerMinute: options.ratePerMinute }),
     ...(options.maxUploadBytes === undefined ? {} : { maxUploadBytes: options.maxUploadBytes }),
+    ...options.policyEntitlements,
   });
 
-  const entitlements = Layer.succeed(Entitlements, {
-    mayCreate: (tenantId) => Effect.sync(() => billed.has(tenantId)),
-  });
+  const entitlements = options.policyEntitlements === undefined
+    ? Layer.succeed(Entitlements, {
+      mayCreate: (caller) => Effect.sync(() => billed.has(caller.tenantId)),
+    })
+    : entitlementsFromPolicyLayer.pipe(Layer.provide(policy));
 
   const apiKeys = Layer.succeed(ApiKeyStore, {
     findActiveByHash: (hash, now) =>
@@ -247,7 +310,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
     Layer.succeed(ServiceKeys, {
       find: (sha256) =>
         Effect.sync(() =>
-          Option.map(Option.fromNullable(serviceKeys.find((key) => key.sha256 === sha256)), (key) =>
+          Option.orElse(Option.map(Option.fromNullable(serviceKeys.find((key) => key.sha256 === sha256)), (key) =>
             applyServiceScopeGrants(
               [
                 {
@@ -260,7 +323,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
               ],
               parseServiceScopeGrants(options.serviceScopeGrants).grants,
             )[0]!,
-          ),
+          ), () => Option.fromNullable(teamKeysOf([], options.teamKeys).find((key) => key.sha256 === sha256))),
         ),
     }),
     auditStore,
@@ -268,10 +331,12 @@ export async function makeHarness(options: HarnessOptions = {}) {
     Layer.succeed(VmImages, { get images() { return configuredImages; } }),
     entitlements,
     options.limits ?? memoryLimitsLayer(),
+    options.replicas ?? memoryReplicaLayer(),
     Layer.succeed(
       UpstreamClient,
       upstreamClient,
     ),
+    Layer.succeed(CiTrust, makeCiTrust(parseCiTrust(options.ciTrust).rows, { getKey: githubKey })),
     Layer.succeed(SessionVerifier, makeStackSessionVerifier({ apiUrl: STACK_API_URL, projectId: STACK_PROJECT_ID, getKey })),
     // The real membership client and shared positive cache (mesh M4), over a fake Stack teams API.
     Layer.succeed(
@@ -381,7 +446,11 @@ export async function makeHarness(options: HarnessOptions = {}) {
 
   const { handler, dispose, reap } = makeWebHandler(
     services,
-    options.stackWebhookSecret === undefined ? {} : { stackWebhookSecret: Redacted.make(options.stackWebhookSecret) },
+    {
+      ...(options.stackWebhookSecret === undefined ? {} : { stackWebhookSecret: Redacted.make(options.stackWebhookSecret) }),
+      ...(options.apiVersions === undefined ? {} : { apiVersions: options.apiVersions }),
+      ...(options.perRequest === undefined ? {} : { perRequest: options.perRequest }),
+    },
   );
 
   return {
@@ -393,7 +462,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
     recordFault,
     meshRecordFault,
     setProviderConfig(baseUrl = UPSTREAM_URL, apiKey = UPSTREAM_KEY) {
-      Object.assign(upstreamClient, makeUpstreamClient({ baseUrl, apiKey: Redacted.make(apiKey), environment: "local", fetch: (request) => upstream.fetch(request) }));
+      Object.assign(upstreamClient, makeUpstreamClient(upstreamConfigOf({ baseUrl, apiKey, environment: options.environment ?? "local", fetch: (request) => upstream.fetch(request), backgroundPollMs: 1, backgroundOutageMs: 5_000, startPollMs: 1, ...(options.createAdmission === undefined ? {} : { createAdmission: options.createAdmission }) })));
     },
     /** One agent reaper run, as the Worker's cron does. */
     reap,
@@ -406,12 +475,27 @@ export async function makeHarness(options: HarnessOptions = {}) {
       if (found === undefined) throw new Error("expireKey: no such key");
       keys[index] = { ...found, expiresAt: new Date(Date.now() - 1000) };
     },
+    /** Moves an API key's expiry and revoke `ms` further into the past, as time passing would. */
+    ageKey(id: string, ms: number) {
+      const index = keys.findIndex((key) => key.id === id);
+      const found = keys[index];
+      if (found === undefined) throw new Error("ageKey: no such key");
+      keys[index] = {
+        ...found,
+        expiresAt: found.expiresAt === null ? null : new Date(found.expiresAt.getTime() - ms),
+        ...(found.revokedAt === undefined ? {} : { revokedAt: new Date(found.revokedAt.getTime() - ms) }),
+      };
+    },
     /** Whether the ownership row for `cmuxId` is marked deleted. */
     isDeleted: (cmuxId: string) => deleted.has(cmuxId),
+    /** Tombstones an ownership row without touching the provider, as a sweep elsewhere would. */
+    tombstone: (cmuxId: string) => { deleted.add(cmuxId); },
     audit,
     /** Whether `tenant`'s plan allows creating VMs (team_alpha and team_bravo do by default). */
     /** Simulates a redeployed operator catalog while retaining the tenant ledger. */
     setBootImages(raw: string) { configuredImages = parseVmImages(raw).images; },
+    /** Simulates redeployed create switches while retaining the tenant ledger. */
+    setCreateSwitches(next: CreateSwitches) { createSwitches = next; },
     setBilling(tenant: string, allowed: boolean) {
       if (allowed) billed.add(tenant);
       else billed.delete(tenant);
@@ -425,6 +509,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
       tenant: string,
       state = "running",
       labels: Readonly<Record<string, string>> = {},
+      row: { readonly createdAt?: Date; readonly committed?: boolean } = {},
     ): { readonly vmId: VmId; readonly upstreamId: string } {
       const vmId = newVmId();
       const upstreamId = upstream.addVm(state).id;
@@ -434,9 +519,10 @@ export async function makeHarness(options: HarnessOptions = {}) {
         cmuxId: vmId,
         upstreamId: UpstreamId.make(upstreamId),
         createdBy: "user:test",
-        createdAt: nextCreatedAt(new Date()),
+        createdAt: row.createdAt ?? nextCreatedAt(new Date()),
         displayName: null,
         labels,
+        ...(row.committed === false ? { committed: false } : {}),
       });
       return { vmId, upstreamId };
     },
@@ -487,7 +573,13 @@ export async function makeHarness(options: HarnessOptions = {}) {
     async addKey(
       tenant: string,
       scopes: ReadonlyArray<Scope>,
-      options: { readonly revoked?: boolean; readonly expiresAt?: Date; readonly allowlist?: ReadonlyArray<string> } = {},
+      options: {
+        readonly revoked?: boolean;
+        readonly expiresAt?: Date;
+        readonly allowlist?: ReadonlyArray<string>;
+        /** Store the key as an agent key confined to these labels (its principal's requiredLabels), whatever its scopes. */
+        readonly agentLabels?: Readonly<Record<string, string>>;
+      } = {},
     ): Promise<string> {
       const secret = generateApiKey();
       keys.push({
@@ -498,7 +590,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
         hash: await Effect.runPromise(hashApiKey(secret)),
         revoked: options.revoked ?? false,
         expiresAt: options.expiresAt ?? null,
-        agent: null,
+        agent: options.agentLabels === undefined ? null : { labels: options.agentLabels, maxVms: 1, maxUsdPerHour: 1 },
       });
       return secret;
     },
@@ -571,6 +663,19 @@ export async function makeHarness(options: HarnessOptions = {}) {
         .setExpirationTime(options.expiresIn ?? "1h")
         .sign(options.key ?? privateKey);
     },
+    /** A GitHub Actions OIDC token, signed with the harness's GitHub key unless `key` is given. */
+    async githubToken(
+      claims: Record<string, unknown>,
+      options: { readonly audience?: string; readonly expiresIn?: string; readonly issuedAt?: number; readonly issuer?: string; readonly key?: CryptoKey } = {},
+    ): Promise<string> {
+      const jwt = new SignJWT(claims)
+        .setProtectedHeader({ alg: "RS256", kid: "github-test-key" })
+        .setIssuer(options.issuer ?? GITHUB_ACTIONS_ISSUER)
+        .setAudience(options.audience ?? "https://vm.test")
+        .setExpirationTime(options.expiresIn ?? "5m");
+      jwt.setIssuedAt(options.issuedAt ?? Math.floor(Date.now() / 1000));
+      return jwt.sign(options.key ?? github.privateKey);
+    },
     request(path: string, headers: Record<string, string> = {}, init: { readonly method?: string; readonly body?: unknown } = {}): Promise<Response> {
       const body = init.body === undefined ? null : JSON.stringify(init.body);
       return handler(
@@ -579,6 +684,7 @@ export async function makeHarness(options: HarnessOptions = {}) {
           headers: body === null ? headers : { ...headers, "content-type": "application/json" },
           body,
         }),
+        options.defer,
       );
     },
     /** Sends raw bytes, as a file upload does. */
