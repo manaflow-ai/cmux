@@ -230,6 +230,14 @@ pub(crate) fn git_dirs(folder: &Path) -> Vec<PathBuf> {
     if !gitdir.is_dir() {
         return Vec::new();
     }
+    // Git's own back-link: a linked worktree's git folder names the `.git` file that points at
+    // it. Without it the `.git` file is the checkout's content, not git's, and could name any
+    // other repository's worktree folder as a write root.
+    let Ok(back) = std::fs::read_to_string(gitdir.join("gitdir")) else { return Vec::new() };
+    let back = std::fs::canonicalize(gitdir.join(back.trim()));
+    if back.ok() != std::fs::canonicalize(&dot_git).ok() {
+        return Vec::new();
+    }
     let Some(common_root) = gitdir
         .ancestors()
         .find(|path| path.file_name().is_some_and(|name| name == ".git") && path.is_dir())

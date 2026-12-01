@@ -695,7 +695,12 @@ fn build_harness_command(
     // Derive the local boundary only after login, machine, profile, session and secret env
     // have been applied. The settings and API route must be the ones the child receives.
     // Do this before stdio, process-group and CwdPin setup so no spawn hooks are lost.
-    if claude_session && !remote_environment {
+    // Every local Claude Code launch for a session gets the boundary, a planned command line or
+    // not: `Hub::bg_launch` builds one with none to learn the boundary its chat's background
+    // and workflow tasks run in, and a gate on `claude_session` left those unsandboxed.
+    let sandbox_session =
+        profile.kind == crate::config::HarnessKind::ClaudeStdio && session.is_some();
+    if sandbox_session && !remote_environment {
         let final_env = command_env(&cmd);
         let mut final_env_map: std::collections::BTreeMap<_, _> =
             final_env.iter().cloned().collect();

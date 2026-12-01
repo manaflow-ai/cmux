@@ -107,7 +107,7 @@ impl Hub {
     }
 
     /// `_acpmux/bg/start`: runs `command` in `cwd` (the chat's folder by default), in the
-    /// environment the chat's agent runs with ([`Hub::bg_env`]). With `notify`, the chat gets
+    /// environment the chat's agent runs with ([`Hub::bg_launch`]). With `notify`, the chat gets
     /// one message when it ends ([`Hub::bg_notify`]). With `subagent` (`{id, type}`, plain words:
     /// the Claude Code subagent whose MCP call starts it, `subagent_call.rs`), it runs as that
     /// subagent's Bash would (`cli::sender::SUBAGENT_ENV`), so an `acpmux send` in it names that

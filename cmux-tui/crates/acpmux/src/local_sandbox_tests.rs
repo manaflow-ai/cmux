@@ -156,10 +156,11 @@ fn a_worktree_gets_its_git_folders() {
     let wt = t.path().join("wt");
     std::fs::create_dir_all(wt.join("sub")).unwrap();
     std::fs::write(wt.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    std::fs::write(own.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
     let dirs: Vec<PathBuf> = git_dirs(&wt.join("sub")).iter().map(|d| canonical(d)).collect();
     assert_eq!(dirs, vec![canonical(&own), canonical(&common)]);
     // A subfolder of a repository: its `.git`.
-    assert_eq!(git_dirs(&main.join("x")), vec![common.clone()]);
+    assert_eq!(git_dirs(&main.join("x")), vec![canonical(&common)]);
     assert!(git_dirs(Path::new("/nonexistent-folder-for-a-test")).is_empty());
 }
 
@@ -177,6 +178,13 @@ fn untrusted_worktree_metadata_cannot_add_an_arbitrary_write_root() {
     std::fs::create_dir_all(&own).unwrap();
     std::fs::write(own.join("commondir"), "/\n").unwrap();
     std::fs::write(folder.join(".git"), format!("gitdir: {}\n", own.display())).unwrap();
+    // No back-link from the worktree folder to this checkout: not this checkout's git folder.
+    assert!(git_dirs(&folder).is_empty());
+    // A back-link to another checkout: still not this one's.
+    std::fs::write(own.join("gitdir"), format!("{}\n", t.path().join("other/.git").display()))
+        .unwrap();
+    assert!(git_dirs(&folder).is_empty());
+    std::fs::write(own.join("gitdir"), format!("{}\n", folder.join(".git").display())).unwrap();
     assert_eq!(git_dirs(&folder), vec![canonical(&own)]);
 }
 
