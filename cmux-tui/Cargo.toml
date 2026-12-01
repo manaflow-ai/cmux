@@ -44,6 +44,7 @@ members = [
     "crates/cmux-cloud-cli",
     "crates/cmux-autocloud",
     "crates/cmux-cloud-environment",
+    "crates/cmux-machine-provider",
     "crates/cmux-conversation",
     "crates/cmux-sync",
     "crates/cmux-live-sync",
