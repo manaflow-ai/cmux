@@ -131,6 +131,15 @@ extension CEFTab {
             } else {
                 "granted: another window is key"
             }
+            // The page has Chromium's focus, but no window of it is over its view to take the keys: Chromium orders the
+            // window of a page shown again in after this turn's commit, and a grant before that moved no keys, so the
+            // cmux window kept them with no responder (first-load focus, away arms, cmux12s 2026-12-01: every red row).
+            // The ask is kept until a page window of this window comes in (``CEFRuntime/windowOcclusionChanged(_:)``),
+            // then granted again, once; a later focus change takes it back (``pendingFocus``).
+            if pageWindow == nil, let owner = container.window {
+                pendingFocus = true
+                runtime.asksAwaitingWindow[ObjectIdentifier(self)] = CEFAskAwaitingWindow(tab: self, window: owner, waits: .pageWindow)
+            }
             traceGrant(outcome)
             return
         }
@@ -156,8 +165,17 @@ extension CEFTab {
 /// keys (``CEFTab/grantPendingFocusIfShown()``): the page, which owns the ask (``CEFTab/pendingFocus``), and the window
 /// it waits for.
 struct CEFAskAwaitingWindow {
+    /// What the ask waits for.
+    enum Waits {
+        /// `window` on screen, or its keys back (``CEFRuntime/windowBecameKey(_:)``).
+        case window
+        /// A page window of `window` coming in: the grant found none over the page's view (``CEFTab/grantFocus(_:)``).
+        case pageWindow
+    }
+
     weak var tab: CEFTab?
     weak var window: NSWindow?
+    var waits: Waits = .window
 }
 
 extension CEFRuntime {
@@ -166,7 +184,10 @@ extension CEFRuntime {
     /// the page's ask. Only the pages waiting for this window are told. A change that leaves it off screen tells none,
     /// and a grant that finds it off screen again (it came on screen and left before the commit) keeps the ask for the
     /// next change.
+    /// A page window's own change (ordered in or out, covered or uncovered) tells the asks granted before a page window
+    /// of its cmux window was over their view: the window coming in is the change they wait for.
     func windowOcclusionChanged(_ window: NSWindow) {
+        if let parent = window.parent, WindowOverlayHost.isPageWindow(window) { grantAsks(waitingForAPageWindowOf: parent) }
         guard window.showsOnScreen else { return }
         grantAsks(waitingFor: window)
     }
@@ -181,7 +202,9 @@ extension CEFRuntime {
     /// and its parent becomes key when it closes.
     func windowBecameKey(_ window: NSWindow) {
         grantAsks(waitingFor: window)
-        if let parent = window.parent, WindowOverlayHost.isPageWindow(window) { grantAsks(waitingFor: parent) }
+        guard let parent = window.parent, WindowOverlayHost.isPageWindow(window) else { return }
+        grantAsks(waitingFor: parent)
+        grantAsks(waitingForAPageWindowOf: parent)
     }
 
     /// Grants, after this pass's frame commit, the asks that wait for `window`. Each is told once, then forgotten: a
@@ -190,10 +213,23 @@ extension CEFRuntime {
     /// page or window is gone is dropped on the way (nothing reports a gone window again); a page still asking is
     /// re-asked, and its grant records the window it is in now.
     private func grantAsks(waitingFor window: NSWindow) {
-        for (page, ask) in asksAwaitingWindow where ask.window === window || ask.tab == nil || ask.window == nil {
+        for (page, ask) in asksAwaitingWindow where (ask.window === window && ask.waits == .window) || ask.tab == nil || ask.window == nil {
             asksAwaitingWindow[page] = nil
             guard let tab = ask.tab else { continue }
             AfterFrameCommit().run { [weak tab] in tab?.grantPendingFocusIfShown() }
+        }
+    }
+
+    /// Grants, after this pass's frame commit, the asks that wait for a page window of `window` whose page now has its
+    /// window over its view (``CEFTab/pageWindow``). The others stay kept, with no grant: each grant is a SetFocus, and
+    /// the window's other page windows and panels change on their own. The grant clears the ask (``CEFTab/pendingFocus``).
+    private func grantAsks(waitingForAPageWindowOf window: NSWindow) {
+        for ask in asksAwaitingWindow.values where ask.window === window && ask.waits == .pageWindow {
+            guard let tab = ask.tab else { continue }
+            AfterFrameCommit().run { [weak tab] in
+                guard let tab, tab.pageWindow != nil else { return }
+                tab.grantPendingFocusIfShown()
+            }
         }
     }
 }
