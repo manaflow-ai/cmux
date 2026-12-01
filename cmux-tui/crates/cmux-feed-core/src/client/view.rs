@@ -219,7 +219,8 @@ impl<'a> Entry<'a> {
             Some(thread) => format!("thread:{thread}:{}", head.id),
             None => head.id.clone(),
         };
-        let members: Vec<Value> = self.members.iter().map(|item| context.item_in(item, only)).collect();
+        let members: Vec<Value> =
+            self.members.iter().map(|item| context.item_in(item, only)).collect();
         let unread = std::iter::once(head)
             .chain(self.members.iter().copied())
             .filter(|item| item.is_unread())

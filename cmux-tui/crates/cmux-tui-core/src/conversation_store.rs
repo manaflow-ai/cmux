@@ -275,7 +275,12 @@ impl ConversationStore {
             params![SCHEMA_VERSION.to_string()],
         )?;
         transaction.commit()?;
-        Ok(Self { connection, attachments, summaries: HashMap::new(), home_order_cache: Default::default() })
+        Ok(Self {
+            connection,
+            attachments,
+            summaries: HashMap::new(),
+            home_order_cache: Default::default(),
+        })
     }
 
     /// Mints the credential of `participant` (an agent, or a person other than
