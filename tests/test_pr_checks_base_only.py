@@ -395,10 +395,17 @@ class WorkflowShapeTests(unittest.TestCase):
 
     def test_every_push_group_event_starts_the_job(self):
         # A push-group run can cancel another, and a green one vouches for every answer.
+        # The job runs only as pr-router.yml's dispatch (tests/test_ci_advisory_off_head.py); that dispatch step's
+        # condition is where the events are named now.
+        self.assertEqual(str(JOB["if"]).replace(" ", ""), "${{github.event_name=='workflow_dispatch'}}")
+        router = yaml.safe_load((ROOT / ".github/workflows/pr-router.yml").read_text(encoding="utf-8"))
+        step = next(s for s in router["jobs"]["route"]["steps"] if s.get("name") == "Hand the advisory report to the base tip")
+        cond = str(step["if"])
         for event in ("opened", "synchronize", "reopened", "ready_for_review"):
-            self.assertIn(event, str(JOB["if"]))
-        self.assertNotIn("vars.CI_QUOTA_HOLD != '1' && !github.event.pull_request.draft }}",
-                         str(JOB["if"]).split("||")[0], "a held or draft push still runs split-plan")
+            self.assertIn(event, cond)
+        push_part = cond.split("|| github.event.action == 'edited'")[0]
+        self.assertNotIn("CI_QUOTA_HOLD", push_part, "a held push still runs split-plan")
+        self.assertNotIn("draft", push_part, "a draft push still runs split-plan")
 
     def test_the_check_name_reads_as_advisory(self):
         # Landing tools treat a job whose name ends "(advisory)" as never a pull request's own red.

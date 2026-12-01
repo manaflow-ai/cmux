@@ -413,7 +413,8 @@ class WorkflowShapeTests(unittest.TestCase):
 
     def test_script_comes_from_the_base_commit(self) -> None:
         checkout = next(s for s in self.job["steps"] if s.get("id") == "checkout")
-        self.assertEqual(checkout["with"]["ref"], "${{ github.event.pull_request.base.sha }}")
+        # The dispatched run reads the pull request's base commit from its event step (steps.ev).
+        self.assertEqual(checkout["with"]["ref"], "${{ steps.ev.outputs.base_sha }}")
         self.assertIn("scripts/ci/pr_size.py", checkout["with"]["sparse-checkout"])
         self.assertIn("scripts/ci/pr_size_exclusions.json", checkout["with"]["sparse-checkout"])
 

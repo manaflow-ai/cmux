@@ -473,7 +473,7 @@ jobs:
       # and queued for a runner on the head 13 to 29 min on 2026-12-01 (#70549, #70753, #70885), the last thing on
       # those heads. Now this dispatches it on feat-cmux-next for the events that started it (every push-group event;
       # an edit only when it moved a `Size:` line, the UI review section or its `Verdict:` line, on a non-draft pull
-      # request outside CI_QUOTA_HOLD): its check runs sit on the base tip, and the head gets only its skipped
+      # request outside a quota hold): its check runs sit on the base tip, and the head gets only its skipped
       # pull_request job, complete at once. Its results stay the status comment lines and annotations. Leo,
       # 2026-11-30: "why do we even have those advisory things as part of ci anyways". A fork's read-only token
       # cannot dispatch; its pull request gets no advisory report. CI_ADVISORY_DISPATCH=0 turns the dispatch off.

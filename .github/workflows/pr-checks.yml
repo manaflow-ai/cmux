@@ -527,7 +527,7 @@ jobs:
           fi
           python3 scripts/ci/ci_steps.py run --job advisory --only "$PICKED"
 
-      # The familiar-intent warning, which was main's intent-familiar-review.yml `warn` job: a pull_request_target job
+      # The familiar-intent warning, which was main's intent-familiar-review.yml `warn` job: a base-context job
       # of its own on every head, queued up to 29 min for 0.1 min of work (2026-12-01, #70753). It runs here now, off
       # the head, from the base's copy of the script, and still only comments: never a check, never a red.
       - name: Familiar intent warning
