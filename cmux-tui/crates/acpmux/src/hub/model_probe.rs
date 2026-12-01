@@ -345,19 +345,18 @@ impl Hub {
                 {
                     Ok(Ok(n)) => {
                         tracing::info!(agent = %name, models = n, "model probe done");
-                        hub.clear_probe_error(&name).await;
+                        hub.probe_errors.lock().unwrap().remove(&name);
                     }
                     Ok(Err(e)) => {
                         tracing::warn!(agent = %name, error = %e, "model probe failed");
-                        hub.record_probe_error(&name, format!("{e:#}")).await;
+                        hub.probe_errors.lock().unwrap().insert(name, format!("{e:#}"));
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
-                        hub.record_probe_error(
-                            &name,
-                            "the model probe timed out after 60 s".into(),
-                        )
-                        .await;
+                        hub.probe_errors
+                            .lock()
+                            .unwrap()
+                            .insert(name, "the model probe timed out after 60 s".into());
                     }
                 }
             }));
@@ -366,35 +365,6 @@ impl Hub {
             for h in handles {
                 let _ = h.await;
             }
-        }
-    }
-
-    /// Records a probe or sign-in start failure for `harness` and notifies watchers if the error
-    /// changed so pickers stop routing new chats or forks to a signed-out harness immediately.
-    pub(super) async fn record_probe_error(&self, harness: &str, error: String) {
-        let changed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(harness.to_owned(), error.clone())
-            .as_deref()
-            != Some(error.as_str());
-        if changed {
-            self.announce_harnesses().await;
-        }
-    }
-
-    /// Clears a recorded probe or sign-in failure for `harness` and notifies watchers if one was
-    /// present.
-    pub(super) async fn clear_probe_error(&self, harness: &str) {
-        let removed = self
-            .probe_errors
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(harness)
-            .is_some();
-        if removed {
-            self.announce_harnesses().await;
         }
     }
 

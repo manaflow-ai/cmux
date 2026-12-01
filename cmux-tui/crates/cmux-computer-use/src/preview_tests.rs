@@ -190,27 +190,3 @@ fn a_same_window_handoff_rejects_frames_from_the_previous_stream() {
     hub.frame_for_generation("42", second_generation, b"session two");
     assert_eq!(hub.card("s2").unwrap()["frame"], hub.card("s1").unwrap()["frame"]);
 }
-
-#[test]
-fn sync_window_updates_moved_window_rect_without_restarting_stream() {
-    let (hub, streams, lines) = hub();
-    hub.activate("s1", "Codex");
-    hub.note_window("s1", "Codex", "42", RECT, "Chrome");
-    let gen_before = streams.0.lock().unwrap().last().unwrap().1;
-    hub.frame("42", b"one");
-
-    let moved = Rect { x: 200.0, y: 300.0, width: 400.0, height: 200.0 };
-    hub.sync_window("s1", "Codex", "42", moved, "Chrome");
-    assert_eq!(streams.0.lock().unwrap().last().unwrap().1, gen_before);
-
-    hub.cursor(&CursorEvent::Click {
-        session: "s1".into(),
-        label: "Codex".into(),
-        at: Point { x: 300.0, y: 400.0 },
-        button: "left".into(),
-        count: 1,
-    });
-    let pointer = last(&lines)["card"]["pointer"].clone();
-    assert_eq!(pointer["x"], 0.25);
-    assert_eq!(pointer["y"], 0.5);
-}

@@ -284,32 +284,10 @@ export class OrderedRows extends Map<string, AcpmuxRow> {
     this.current = current;
   }
 
-  /// Rows drawing in `frame` give it up and draw in their own (``adoptFrames``'s rule: two rows never share a frame).
-  private releaseFrame(frame: string): void {
-    for (const [holder, held] of this.frames) {
-      if (held !== frame) continue;
-      this.frames.delete(holder);
-      const row = this.get(holder);
-      if (row?.frame !== frame) continue;
-      // Written outside any event: the row keeps its place and last write.
-      const current = this.current;
-      this.current = undefined;
-      try {
-        this.set(holder, { ...row, frame: undefined }, false);
-      } finally {
-        this.current = current;
-      }
-    }
-  }
-
   // Producers identify stream progress from the event, even when its row retains settled tools.
   override set(id: string, row: AcpmuxRow, summaryChanged = !row.streaming): this {
     const adopted = this.frames.get(id);
     if (adopted !== undefined && row.frame !== adopted) row = { ...row, frame: adopted };
-    // A row coming back under the id another row adopted as its frame (a second load replaying the
-    // original records) takes its frame back: two rows sharing a React key leave orphaned rows
-    // drawn over the transcript.
-    if (this.frames.size > 0 && !this.has(id)) this.releaseFrame(id);
     const read = this.readAtOpen?.get(id);
     if (row.readAtOpen !== read) {
       if (read === undefined) {

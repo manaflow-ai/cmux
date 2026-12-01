@@ -13,7 +13,7 @@
 
 use super::record::{MAX_STANDBY, Record, Standby, live_standby, pending_inbox};
 use super::store::Caller;
-use crate::consts::{ASSIGN_ACK_MS, LEASE_MS, MOVE_MS};
+use crate::consts::{LEASE_MS, MOVE_MS};
 use crate::wire::{
     AssignmentKind, Blocked, CreateRequest, Delivery, ErrorCode, Holder, LeaseRequest,
     MachineSetting, MoveRefusal, MoveTo, PutRequest, Role,
@@ -143,14 +143,13 @@ fn park(r: &Record, from: Option<Holder>) -> Record {
         assignment: None,
         needs_run: false,
         lease_expires_at: 0,
-        assigned_at: 0,
         ..r.clone()
     }
 }
 
 /// The chat goes to a Cloud machine, which has to pick it up (`kind`) before it shows as
 /// running there.
-pub(super) fn assign(r: &Record, m: &MachineSetting, kind: AssignmentKind, now: u64) -> Record {
+pub(super) fn assign(r: &Record, m: &MachineSetting, kind: AssignmentKind) -> Record {
     Record {
         holder: Holder::vm(m.machine.clone()),
         epoch: r.epoch.saturating_add(1),
@@ -164,7 +163,6 @@ pub(super) fn assign(r: &Record, m: &MachineSetting, kind: AssignmentKind, now: 
         wish: None,
         needs_run: true,
         lease_expires_at: 0,
-        assigned_at: now,
         ..r.clone()
     }
 }
@@ -186,12 +184,12 @@ fn takes_back(r: &Record, keep_in_cloud: bool) -> bool {
 
 /// A parked chat with a message waiting goes to the Auto machine, or is marked as waiting for
 /// one. Without a snapshot it stays as it is: the message waits for the laptop.
-fn settle(r: Record, machine: Option<&MachineSetting>, now: u64) -> Record {
+fn settle(r: Record, machine: Option<&MachineSetting>) -> Record {
     if !r.holder.is_parked() || !pending_inbox(&r) || !has_copy(&r) {
         return r;
     }
     match machine {
-        Some(m) => assign(&r, m, AssignmentKind::Takeover, now),
+        Some(m) => assign(&r, m, AssignmentKind::Takeover),
         None => Record { blocked: Some(Blocked::NoMachine), ..r },
     }
 }
@@ -216,7 +214,6 @@ pub(super) fn taken_by(
         owes_import: owes,
         wish: None,
         lease_expires_at: now.saturating_add(LEASE_MS),
-        assigned_at: 0,
         standby: r.standby.iter().filter(|standby| standby.holder != *holder).cloned().collect(),
         ..r.clone()
     }
@@ -300,7 +297,6 @@ pub(super) fn open_record(
         created_at: now,
         updated_at: now,
         lease_expires_at: now.saturating_add(LEASE_MS),
-        assigned_at: 0,
     }
 }
 
@@ -329,7 +325,6 @@ pub(super) fn cloud_record(
         assignment: Some(AssignmentKind::Create),
         inbox: 1,
         lease_expires_at: 0,
-        assigned_at: now,
         ..open_record(id, owner, Some(machine.team.clone()), &made, now)
     }
 }
@@ -565,7 +560,7 @@ pub(super) fn release(
     // parked chat.
     let movable = unread && has_copy(r);
     if let (true, Some(m)) = (movable, machine) {
-        return Ok(Step::loud((), assign(r, m, AssignmentKind::Takeover, now)));
+        return Ok(Step::loud((), assign(r, m, AssignmentKind::Takeover)));
     }
     let parked = park(r, r.holder.is_device().then(|| r.holder.clone()));
     Ok(Step::loud(
@@ -625,7 +620,7 @@ pub(super) fn deliver(r: Record, machine: Option<&MachineSetting>, now: u64) -> 
             (Record { assignment, ..r }, state)
         }
         Holder::Parked => {
-            let rec = settle(r, machine, now);
+            let rec = settle(r, machine);
             let state = if rec.holder.is_vm() { Delivery::Resuming } else { Delivery::Queued };
             (rec, state)
         }
@@ -636,43 +631,19 @@ pub(super) fn lease_due(r: &Record, now: u64) -> bool {
     r.auto && r.holder.is_device() && r.lease_expires_at <= now
 }
 
-/// The machine that holds the chat was given it and was never heard from since: no renewal, no
-/// ack of the chat or of a message (`lease_expires_at` is still 0). It has run none of the chat.
-pub(super) fn unheard(r: &Record) -> bool {
-    r.holder.is_vm() && r.assignment.is_some() && r.lease_expires_at == 0
-}
-
-/// A machine given the chat has had [`ASSIGN_ACK_MS`] to be heard from and was not.
-fn ack_due(r: &Record, now: u64) -> bool {
-    r.auto && unheard(r) && r.assigned_at.saturating_add(ASSIGN_ACK_MS) <= now
-}
-
-/// The chat of a machine that never answered ([`ack_due`]): back to the laptop that stands by,
-/// which imports the Cloud copy, or parked to wait for one; either way blocked `no_machine` and
-/// no longer kept in the Cloud, so the next lease does not send it straight back.
-fn hand_back(r: &Record, now: u64) -> Record {
-    let back = match laptop_for(r, None, now) {
-        Some(home) => taken_by(r, &home, r.needs_run, now, true),
-        None => Record { needs_run: r.needs_run, ..park(r, None) },
-    };
-    Record { keep_in_cloud: false, blocked: Some(Blocked::NoMachine), ..back }
-}
-
 /// The alarm's move: a laptop's lease that ran out gives the chat to the Auto machine when
 /// work waits, parks it otherwise; standbys that stopped renewing are dropped. None when
 /// nothing is due. A message is work for a machine only with a snapshot to import
 /// ([`has_copy`]); without one the chat is parked and the message waits for the laptop. A wish
 /// to move the chat that its holder did not act on for `MOVE_MS` is dropped: the chat stays
-/// where it is. A machine given the chat and not heard from for `ASSIGN_ACK_MS` gives it back
-/// ([`hand_back`]).
+/// where it is.
 pub(super) fn tick(r: &Record, machine: Option<&MachineSetting>, now: u64) -> Option<Record> {
-    let handed = ack_due(r, now);
-    let mut next = if handed { hand_back(r, now) } else { r.clone() };
-    let mut changed = handed;
+    let mut next = r.clone();
+    let mut changed = false;
     if lease_due(r, now) {
         let work = r.needs_run || (pending_inbox(r) && has_copy(r));
         next = match machine {
-            Some(m) if work => assign(r, m, AssignmentKind::Takeover, now),
+            Some(m) if work => assign(r, m, AssignmentKind::Takeover),
             Some(_) | None => Record {
                 needs_run: work,
                 blocked: work.then_some(Blocked::NoMachine),
@@ -699,16 +670,16 @@ pub(super) fn tick(r: &Record, machine: Option<&MachineSetting>, now: u64) -> Op
 /// there: a machine that was deleted or cannot start does not keep the chat for good. A machine
 /// that was heard from keeps it, acked assignment or not: the messages it acked are in its log
 /// alone until its next copy. None when the chat stays as it is.
-pub(super) fn machine_set(r: &Record, machine: &MachineSetting, now: u64) -> Option<Record> {
+pub(super) fn machine_set(r: &Record, machine: &MachineSetting) -> Option<Record> {
     if !r.auto {
         return None;
     }
     match (&r.holder, r.assignment) {
         (Holder::Parked, _) => (r.blocked == Some(Blocked::NoMachine))
-            .then(|| assign(r, machine, AssignmentKind::Takeover, now)),
+            .then(|| assign(r, machine, AssignmentKind::Takeover)),
         (Holder::Vm(held), Some(kind @ (AssignmentKind::Takeover | AssignmentKind::Create))) => {
             let unheard = r.lease_expires_at == 0;
-            (*held != machine.machine && unheard).then(|| assign(r, machine, kind, now))
+            (*held != machine.machine && unheard).then(|| assign(r, machine, kind))
         }
         (Holder::Vm(_) | Holder::Device(_), _) => None,
     }
@@ -719,6 +690,5 @@ pub(super) fn machine_set(r: &Record, machine: &MachineSetting, now: u64) -> Opt
 pub(super) fn next_due(r: &Record) -> Option<u64> {
     let lease = (r.auto && r.holder.is_device()).then_some(r.lease_expires_at);
     let wish = r.wish.as_ref().map(|wish| wish.at.saturating_add(MOVE_MS));
-    let ack = (r.auto && unheard(r)).then(|| r.assigned_at.saturating_add(ASSIGN_ACK_MS));
-    r.standby.iter().map(|standby| standby.expires_at).chain(lease).chain(wish).chain(ack).min()
+    r.standby.iter().map(|standby| standby.expires_at).chain(lease).chain(wish).min()
 }

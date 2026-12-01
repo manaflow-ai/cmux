@@ -2,7 +2,6 @@
 tests/test_web_lint_holder_reap.py)."""
 import importlib.util
 import os
-import signal
 import subprocess
 import sys
 import tempfile
@@ -130,13 +129,6 @@ class CiScratch(unittest.TestCase):
                 self.assertTrue(live.exists())
 
     def test_sigterm_runs_the_finally_blocks(self):
-        self.assert_signal_runs_finally(signal.SIGTERM)
-
-    def test_sighup_runs_the_finally_blocks(self):
-        # A closed session sends SIGHUP; Python's default died with the holder left behind.
-        self.assert_signal_runs_finally(signal.SIGHUP)
-
-    def assert_signal_runs_finally(self, number):
         code = (
             "import sys, os, time, signal\n"
             "sys.path.insert(0, sys.argv[1])\n"
@@ -151,10 +143,10 @@ class CiScratch(unittest.TestCase):
             child = subprocess.Popen([sys.executable, "-c", code, str(SOURCE / "scripts" / "ci"), str(mark)],
                                      stdout=subprocess.PIPE, text=True)
             child.stdout.readline()
-            child.send_signal(number)
+            child.terminate()
             child.wait(timeout=20)
             self.assertEqual(mark.read_text(), "cleaned")
-            self.assertEqual(child.returncode, 128 + number)
+            self.assertEqual(child.returncode, 143)
 
 
 if __name__ == "__main__":

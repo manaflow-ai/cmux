@@ -230,22 +230,13 @@ export function isGone(error: unknown): boolean {
  * (cmuxterm-hq#8205). The backend reads the plan and the spend; the page never computes one.
  */
 export interface PlanRefusal {
-  kind:
-    | "plan_required"
-    | "quota_exceeded"
-    | "size_locked"
-    | "spend_cap"
-    | "member_budget"
-    | "pool_used"
-    | "pool_week_used";
+  kind: "plan_required" | "quota_exceeded" | "size_locked" | "spend_cap" | "member_budget";
   limit?: number;
   used?: number;
   /** Spend refusals: US dollars spent, the team's cap or the member's budget, and when the period resets. */
   spentUsd?: number;
   capUsd?: number;
   periodEnd?: number;
-  /** `pool_week_used`: when the next quarter of the month's hours is released (cmux-platform Plan.ts poolReleaseAt). */
-  nextReleaseAt?: number;
   /**
    * The plan "See plans" checks out: the error's `details.plan`, else `CloudPlan.upgrade_plan`.
    * Absent when neither names one (null = no plan lifts the limit): the sentence shows alone.
@@ -259,8 +250,6 @@ const PLAN_KINDS: Record<string, PlanRefusal["kind"]> = {
   [CloudErrors.sizeLocked]: "size_locked",
   [CloudErrors.spendCapReached]: "spend_cap",
   [CloudErrors.memberBudgetReached]: "member_budget",
-  "cmux.cloud.pool_used": "pool_used",
-  "cmux.cloud.pool_week_used": "pool_week_used",
 };
 
 /**
@@ -270,9 +259,6 @@ const PLAN_KINDS: Record<string, PlanRefusal["kind"]> = {
 const UPSTREAM_SPEND_KINDS: Record<string, PlanRefusal["kind"]> = {
   "cloud.spend_cap.reached": "spend_cap",
   "cloud.member_budget.reached": "member_budget",
-  // A NEXT plan's hours (cmux-platform PoolEnforce.ts POOL_USED / POOL_WEEK_USED): the month's, or this week's release.
-  "cloud.pool.used": "pool_used",
-  "cloud.pool.week_used": "pool_week_used",
 };
 
 const finiteNumber = (value: unknown): number | undefined =>
@@ -301,23 +287,6 @@ export function planRefusal(error: unknown, upgradePlan?: string | null): PlanRe
       ...(spentUsd !== undefined ? { spentUsd } : {}),
       ...(capUsd !== undefined ? { capUsd } : {}),
       ...(periodEnd !== undefined ? { periodEnd } : {}),
-    };
-  }
-  if (kind === "pool_used" || kind === "pool_week_used") {
-    // The plan's hours: a larger plan lifts them (CloudPlan.upgrade_plan; none on NEXT Max, whose admin sets a spend
-    // limit past them instead), or the month resets, or this week's release comes.
-    const periodEnd = finiteNumber(d.period_end);
-    const nextReleaseAt = finiteNumber(d.next_release_at);
-    const plan =
-      (typeof d.plan === "string" && d.plan) ||
-      (typeof d.upgrade_plan === "string" && d.upgrade_plan) ||
-      upgradePlan ||
-      undefined;
-    return {
-      kind,
-      ...(periodEnd !== undefined ? { periodEnd } : {}),
-      ...(kind === "pool_week_used" && nextReleaseAt !== undefined ? { nextReleaseAt } : {}),
-      ...(plan ? { plan } : {}),
     };
   }
   const plan = typeof d.plan === "string" && d.plan ? d.plan : upgradePlan || undefined;
@@ -462,6 +431,9 @@ export interface MachineResult {
   revision: number;
 }
 
+/** A delete's answer; a retry after the delete answers the same. */
+export type DeletedResult = Result<"cloud.machine.delete">;
+
 /** `CloudSnapshot` as the catalog declares it. */
 export type CloudSnapshot = Wire.CloudSnapshot;
 
@@ -485,11 +457,16 @@ export type RetentionOverrides = Wire.CloudRetentionOverrides;
 /** Why the platform deletes a machine at `evict_at`. */
 export type DeleteReason = Wire.CloudDeleteReason;
 
+/** `cloud.billing.checkout {plan}`: the host opens the https URL in the browser. */
+export type CheckoutResult = Result<"cloud.billing.checkout">;
+
 /** `cloud.usage.current`: this month's usage, its price and the payment method on file. */
 export type CloudUsage = Result<"cloud.usage.current">;
 
 /** `cloud.migration.status` (contract 4). */
 export type MigrationStatus = Result<"cloud.migration.status">;
+
+export type MigrationState = MigrationStatus["state"];
 
 /** `cloud.migration.start`: one way, per user. */
 export type MigrationStarted = Result<"cloud.migration.start">;
