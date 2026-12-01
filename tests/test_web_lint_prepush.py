@@ -90,6 +90,15 @@ exit $status
 """
 
 
+# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _process_gone_importlib  # noqa: E402
+from os import path as _process_gone_path  # noqa: E402
+_process_gone_spec = _process_gone_importlib.spec_from_file_location(
+    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
+process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
+_process_gone_spec.loader.exec_module(process_gone)
+
+
 def load_lint(repo):
     import importlib.util
     spec = importlib.util.spec_from_file_location("web_lint_prepush", repo / "scripts/web_lint_prepush.py")
@@ -907,14 +916,7 @@ class WebLintPrePushTests(unittest.TestCase):
                       "started. The push goes on;", result.stderr)
         self.assertLess(took, 60, "the limit must end the step, not the 300 s sleep")
         grandchild = int(pid_file.read_text())
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            try:
-                os.kill(grandchild, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.1)
-        else:
+        if not process_gone.died(grandchild, within=10):
             os.kill(grandchild, 9)
             self.fail("the step's grandchild outlived the limit: the hook must stop the whole process group")
 
