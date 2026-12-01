@@ -549,6 +549,8 @@ fn agents_by_name_and_what_each_signs_in_with() {
     assert!(Agent::Gemini.signs_in_by_link() && Agent::Gemini.takes_api_key());
     assert!(Agent::Antigravity.signs_in_by_link() && Agent::Antigravity.takes_api_key());
     assert!(Agent::Grok.signs_in_by_link() && !Agent::Grok.takes_api_key());
+    // Pi signs in inside its TUI (`/login`): nothing runs here, it is read and signed out.
+    assert!(!Agent::Pi.signs_in_by_link() && !Agent::Pi.takes_api_key());
     assert!(Agent::Claude.signs_in_by_link() && Agent::Codex.takes_api_key());
 }
 
@@ -843,6 +845,46 @@ async fn cursor_sign_in_end_to_end_against_a_stub_cli() {
     assert!(env.lines().any(|l| l == "BROWSER=true"), "{env}");
     assert!(!env.lines().any(|l| l.starts_with("XDG_CONFIG_HOME=")), "{env}");
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Pi's store is `PI_CODING_AGENT_DIR`, else `~/.pi/agent` (`harness_health::agent_files`), and
+/// its `auth.json` signs it in once it holds a provider entry.
+#[test]
+fn pi_names_store_and_sign_in() {
+    assert_eq!(Agent::parse("pi"), Some(Agent::Pi));
+    assert_eq!(Agent::parse("pi-acp"), None);
+    assert_eq!(Agent::Pi.name(), "pi");
+    assert_eq!(Agent::Pi.program(), "pi");
+    assert_eq!(Agent::Pi.home_var(), Some("PI_CODING_AGENT_DIR"));
+    assert_eq!(credential_files(Agent::Pi), &["auth.json"]);
+    let root = dir("pi-store");
+    let mut cli = Cli::default();
+    cli.env.insert("HOME".into(), root.display().to_string());
+    cli.env.insert("PI_CODING_AGENT_DIR".into(), String::new());
+    assert_eq!(cli.store(Agent::Pi), root.join(".pi/agent"));
+    let store = root.join("pi");
+    cli.env.insert("PI_CODING_AGENT_DIR".into(), store.display().to_string());
+    assert_eq!(cli.store(Agent::Pi), store);
+    std::fs::create_dir_all(&store).unwrap();
+    assert!(!signed_in_at(Agent::Pi, &store), "no auth.json");
+    std::fs::write(store.join("auth.json"), "{}").unwrap();
+    assert!(!signed_in_at(Agent::Pi, &store), "an empty auth.json is signed out");
+    std::fs::write(store.join("auth.json"), r#"{"anthropic":{"type":"api_key","key":"k"}}"#)
+        .unwrap();
+    assert!(signed_in_at(Agent::Pi, &store));
+    assert!(cli.has_stored_sign_in(Agent::Pi));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Pi has no link to open: a start says so (its sign-in is `/login` in `pi`), and no key saves.
+#[tokio::test]
+async fn pi_start_and_key_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let machine = Machine { root: root.path().to_owned(), home: root.path().to_owned() };
+    let err = start(&machine, &Cli::default(), Agent::Pi, None).await.unwrap_err();
+    assert_eq!(err.reason, reason::UNSUPPORTED);
+    let err = save_api_key(&machine, &Cli::default(), Agent::Pi, "sk-x").await.unwrap_err();
+    assert_eq!(err.reason, reason::UNSUPPORTED);
 }
 
 #[test]

@@ -13,7 +13,8 @@
 //!    with a sign-in of that provider still running in the store stopped before it;
 //! 2. then the login files it may leave: Claude's `.credentials.json` and the API key a sign-in
 //!    card saved (`settings.json` `env.ANTHROPIC_API_KEY`), Codex's `auth.json`, Gemini's
-//!    `oauth_creds.json`, `google_accounts.json` and `.env`'s `GEMINI_API_KEY` line. Other
+//!    `oauth_creds.json`, `google_accounts.json` and `.env`'s `GEMINI_API_KEY` line, Pi's
+//!    `auth.json` (every provider it signed in; Pi's `/logout` is in its TUI only). Other
 //!    settings and `.env` lines stay;
 //! 3. the readback: [`signed_in_at`] and every one of those files again. Anything left is an
 //!    error (`still_signed_in`), naming the path, never a value.
@@ -34,15 +35,16 @@ use super::{Agent, Cli, LoginError, dotenv_key, lock_table, signed_in_at, write_
 pub const STILL_SIGNED_IN: &str = "still_signed_in";
 
 /// The providers `cmux vm logout --provider` names, in the order `all` signs them out.
-pub const PROVIDERS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Gemini];
+pub const PROVIDERS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Pi];
 
-/// `claude|codex|gemini` as an [`Agent`]; `all` is every one of [`PROVIDERS`].
+/// `claude|codex|gemini|pi` as an [`Agent`]; `all` is every one of [`PROVIDERS`].
 pub fn providers(word: &str) -> Option<Vec<Agent>> {
     match word.trim() {
         "all" => Some(PROVIDERS.to_vec()),
         "claude" => Some(vec![Agent::Claude]),
         "codex" => Some(vec![Agent::Codex]),
         "gemini" => Some(vec![Agent::Gemini]),
+        "pi" => Some(vec![Agent::Pi]),
         _ => None,
     }
 }
@@ -55,7 +57,7 @@ pub enum CliLogout {
     Failed,
     /// The CLI is not on this machine.
     Missing,
-    /// The provider's CLI has no logout (Gemini).
+    /// The provider's CLI has no logout (Gemini; Pi's `/logout` is in its TUI only).
     None,
 }
 
@@ -77,6 +79,8 @@ fn login_files(agent: Agent) -> &'static [&'static str] {
         Agent::Claude => &[".credentials.json"],
         Agent::Codex => &["auth.json"],
         Agent::Gemini => &["oauth_creds.json", "google_accounts.json"],
+        // Pi keeps every provider's key and OAuth token in this one file.
+        Agent::Pi => &["auth.json"],
         _ => &[],
     }
 }

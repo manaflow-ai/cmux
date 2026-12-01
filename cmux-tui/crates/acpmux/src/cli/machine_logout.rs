@@ -1,4 +1,4 @@
-//! `acpmux machine-logout [--provider claude|codex|gemini|all]`: break glass on the person's agent
+//! `acpmux machine-logout [--provider claude|codex|gemini|pi|all]`: break glass on the person's agent
 //! VM (the Mac's `cmux vm logout --machine vm_…` runs it there): sign this machine out of each
 //! provider with the CLI's own logout, take its login files off, and read back that none stays
 //! (`agent_login/machine_sign_out.rs`).

@@ -213,15 +213,20 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
 }
 
 /// An `agent_login` agent whose account is its store alone (no route account home): Gemini
-/// (`$GEMINI_CLI_HOME/.gemini`), Grok (`$GROK_HOME`), Cursor (`$XDG_CONFIG_HOME/cursor`) and
-/// OpenCode (`$XDG_DATA_HOME/opencode`). A sign-in there supersedes the account's old failures,
+/// (`$GEMINI_CLI_HOME/.gemini`), Grok (`$GROK_HOME`), Cursor (`$XDG_CONFIG_HOME/cursor`),
+/// OpenCode (`$XDG_DATA_HOME/opencode`) and Pi (`$PI_CODING_AGENT_DIR`). A sign-in there supersedes the account's old failures,
 /// as for Claude and Codex.
 fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
     use crate::agent_login::Agent;
     Agent::parse(login_family(family)).filter(|a| {
         matches!(
             a,
-            Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode
+            Agent::Gemini
+                | Agent::Antigravity
+                | Agent::Grok
+                | Agent::Cursor
+                | Agent::OpenCode
+                | Agent::Pi
         )
     })
 }

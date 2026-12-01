@@ -330,6 +330,8 @@ fn a_terminal_login_of_a_store_only_harness_counts_as_a_sign_in_since_the_failed
         ("gemini", ".gemini/oauth_creds.json"),
         ("gemini", ".gemini/antigravity-acp/acp_token.json"),
         ("opencode", "data/opencode/auth.json"),
+        // Pi's `/login` in its TUI writes `~/.pi/agent/auth.json` (no PI_CODING_AGENT_DIR here).
+        ("pi", ".pi/agent/auth.json"),
     ] {
         let path = home.path().join(file);
         assert_eq!(credential_file_changed(family, &env, None, before), None, "{family} {file}");

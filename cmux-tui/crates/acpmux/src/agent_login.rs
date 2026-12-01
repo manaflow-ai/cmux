@@ -253,6 +253,10 @@ pub enum Agent {
     Cursor,
     /// OpenCode (Zen and Go): the key from opencode.ai/auth only.
     OpenCode,
+    /// Pi (`pi-acp`, which runs `pi --mode rpc`): its sign-in is `/login` in its own TUI, which
+    /// writes `<PI_CODING_AGENT_DIR or ~/.pi/agent>/auth.json` (`core/auth-storage.ts`), and
+    /// it has no terminal login command. Read, re-login-detected and signed out here; never run.
+    Pi,
     /// The GitHub CLI (`gh auth login --web`, its device flow). Not in [`Agent::ALL`]: the
     /// `_acpmux/agent_login/*` wire still refuses it; `_acpmux/account/sign_in` runs it
     /// (`server/account_sign_in.rs`).
@@ -260,7 +264,7 @@ pub enum Agent {
 }
 
 impl Agent {
-    pub const ALL: [Agent; 7] = [
+    pub const ALL: [Agent; 8] = [
         Agent::Claude,
         Agent::Codex,
         Agent::Gemini,
@@ -268,6 +272,7 @@ impl Agent {
         Agent::Grok,
         Agent::Cursor,
         Agent::OpenCode,
+        Agent::Pi,
     ];
 
     pub fn parse(name: &str) -> Option<Agent> {
@@ -283,22 +288,23 @@ impl Agent {
             Agent::Grok => "grok",
             Agent::Cursor => "cursor",
             Agent::OpenCode => "opencode",
+            Agent::Pi => "pi",
             Agent::Github => "github",
         }
     }
 
     /// `start` runs the CLI's own browser or device sign-in.
     pub fn signs_in_by_link(self) -> bool {
-        !matches!(self, Agent::OpenCode)
+        !matches!(self, Agent::OpenCode | Agent::Pi)
     }
 
     /// `api_key` saves a key for it.
     pub fn takes_api_key(self) -> bool {
-        !matches!(self, Agent::Grok | Agent::Cursor | Agent::Github)
+        !matches!(self, Agent::Grok | Agent::Cursor | Agent::Github | Agent::Pi)
     }
 
     /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Antigravity,
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`, `PI_CODING_AGENT_DIR`. Gemini, Antigravity,
     /// Cursor and OpenCode have none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
@@ -306,6 +312,7 @@ impl Agent {
             Agent::Codex => Some("CODEX_HOME"),
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
+            Agent::Pi => Some("PI_CODING_AGENT_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
             Agent::Gemini | Agent::Antigravity | Agent::Cursor | Agent::OpenCode => None,
         }
@@ -321,6 +328,7 @@ impl Agent {
             Agent::Grok => ".grok",
             Agent::Cursor => ".config/cursor",
             Agent::OpenCode => ".local/share/opencode",
+            Agent::Pi => ".pi/agent",
             Agent::Github => ".config/gh",
         }
     }
@@ -387,6 +395,7 @@ impl Cli {
             Agent::Gemini => own("GEMINI_CLI_HOME").map(|h| h.join(".gemini")),
             Agent::Antigravity => own("GEMINI_HOME"),
             Agent::Grok => own("GROK_HOME"),
+            Agent::Pi => own("PI_CODING_AGENT_DIR"),
             // `cursor-agent` keeps `auth.json` here on Linux (`harness_health/agent_files.rs`).
             Agent::Cursor => Some(
                 own("XDG_CONFIG_HOME")
@@ -783,7 +792,7 @@ pub fn credential_files(agent: Agent) -> &'static [&'static str] {
         Agent::Antigravity => {
             &["antigravity-acp/acp_token.json", "antigravity-cli/antigravity-oauth-token", ".env"]
         }
-        Agent::Grok | Agent::Cursor | Agent::OpenCode => &["auth.json"],
+        Agent::Grok | Agent::Cursor | Agent::OpenCode | Agent::Pi => &["auth.json"],
         Agent::Github => &["hosts.yml"],
     }
 }
@@ -840,6 +849,10 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
         Agent::OpenCode => {
             read("auth.json").is_some_and(|v| v.as_object().is_some_and(|o| !o.is_empty()))
         }
+        // Pi's `auth.json`: one object per provider (`{"type": "api_key" | "oauth", ...}`), as
+        // `harness_health::agent_files` counts them; an empty object is signed out.
+        Agent::Pi => read("auth.json")
+            .is_some_and(|v| v.as_object().is_some_and(|o| o.values().any(Value::is_object))),
         // gh's `hosts.yml` holds its tokens: never read. gh's own exit says it (`finish`), and
         // `github::accounts` asks gh which accounts it has.
         Agent::Github => false,
@@ -1254,7 +1267,7 @@ pub async fn start_in(
         Agent::Cursor => &["login"],
         Agent::Github => &GITHUB_LOGIN_ARGS,
         // Refused above (`signs_in_by_link`).
-        Agent::OpenCode => &[],
+        Agent::OpenCode | Agent::Pi => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
     if agent == Agent::Claude {
@@ -1349,7 +1362,8 @@ pub async fn start_in(
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
-        | Agent::OpenCode => None,
+        | Agent::OpenCode
+        | Agent::Pi => None,
     };
     let id = uuid::Uuid::now_v7().to_string();
     let expires_at_ms = now_ms() + EXPIRY.as_millis() as u64;
@@ -1450,7 +1464,12 @@ pub async fn finish(
             }
         },
         // Device flows finish by themselves.
-        Agent::Codex | Agent::Grok | Agent::Cursor | Agent::Github | Agent::OpenCode => None,
+        Agent::Codex
+        | Agent::Grok
+        | Agent::Cursor
+        | Agent::Github
+        | Agent::OpenCode
+        | Agent::Pi => None,
     };
     if let Some(line) = &code {
         let Ok(mut slot) = stdin.try_lock() else {
@@ -1647,7 +1666,7 @@ pub async fn save_api_key(
                 .map_err(|e| LoginError::new(reason::FAILED, e))
         }
         // Refused above (`takes_api_key`).
-        Agent::Grok | Agent::Cursor | Agent::Github => Err(LoginError::new(
+        Agent::Grok | Agent::Cursor | Agent::Github | Agent::Pi => Err(LoginError::new(
             reason::UNSUPPORTED,
             format!("{} takes no saved key here", agent.name()),
         )),

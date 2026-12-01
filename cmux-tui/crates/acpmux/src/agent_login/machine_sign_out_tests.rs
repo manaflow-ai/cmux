@@ -31,6 +31,8 @@ fn provider_words() {
     assert_eq!(providers("all").unwrap(), PROVIDERS.to_vec());
     assert_eq!(providers("codex").unwrap(), vec![Agent::Codex]);
     assert_eq!(providers("gemini").unwrap(), vec![Agent::Gemini]);
+    assert_eq!(providers("pi").unwrap(), vec![Agent::Pi]);
+    assert!(providers("all").unwrap().contains(&Agent::Pi));
     assert!(providers("grok").is_none());
     assert!(providers("").is_none());
 }
@@ -140,5 +142,30 @@ async fn a_login_that_stays_is_an_error() {
     let cli = cli(&program.display().to_string(), "CODEX_HOME", &store);
     let err = sign_out(&cli, Agent::Codex).await.unwrap_err();
     assert!(matches!(err.reason, super::super::reason::FAILED | STILL_SIGNED_IN), "{err:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Pi: no CLI logout (its `/logout` is in its TUI), its `auth.json` is taken off, the readback is
+/// clean, and the rest of its folder (settings, sessions) stays.
+#[tokio::test]
+async fn pi_removes_its_auth_json_and_reads_back_signed_out() {
+    let root = dir("pi");
+    let store = root.join("agent");
+    std::fs::create_dir_all(store.join("sessions")).unwrap();
+    std::fs::write(store.join("auth.json"), r#"{"anthropic":{"type":"oauth","refresh":"r"}}"#)
+        .unwrap();
+    std::fs::write(store.join("settings.json"), "{}").unwrap();
+    assert!(signed_in_at(Agent::Pi, &store));
+    let cli = cli("pi", "PI_CODING_AGENT_DIR", &store);
+    let out = sign_out(&cli, Agent::Pi).await.expect("signed out");
+    assert_eq!(out.provider, "pi");
+    assert!(!out.signed_in);
+    assert_eq!(out.cli_logout, CliLogout::None);
+    assert_eq!(out.removed, vec![store.join("auth.json").display().to_string()]);
+    assert!(!signed_in_at(Agent::Pi, &store));
+    assert!(remaining(Agent::Pi, &store).is_empty());
+    assert!(store.join("settings.json").is_file() && store.join("sessions").is_dir());
+    // Again: nothing left to take off is still a clean sign-out.
+    assert!(sign_out(&cli, Agent::Pi).await.expect("twice").removed.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
