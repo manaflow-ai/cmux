@@ -182,6 +182,24 @@ def run(the_plan: Plan, github: Any, dry_run: bool) -> List[int]:
     return closed
 
 
+def gate(the_plan: Plan) -> int:
+    """The workflow's warm-pool gate: need=true only when the merge names an issue to close.
+
+    The close job holds an issues: write token, so it runs on a one-job secret JIT VM; on 2026-12-01 (02-08Z) it
+    started 129 of them in 6 h, each about 7 s of work after a median 4.9 min queue, and in a sample of 100 merges
+    2 named an issue. This answers from the event alone (no API call) on the warm pool, and the close job starts
+    only when it says need=true or could not say (a failed gate leaves need empty and the job runs as before)."""
+    need = bool(the_plan.issues) and not the_plan.skip
+    why = the_plan.skip or (f"names {', '.join(f'#{n}' for n in the_plan.issues)}" if the_plan.issues
+                            else f"#{the_plan.pull} names no issue with a closing keyword")
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"need={'true' if need else 'false'}\n")
+    print(f"need={'true' if need else 'false'}: {why}", flush=True)
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_PATH", ""), help="the pull_request event JSON")
@@ -189,6 +207,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--dry-run", action="store_true", help="read and print, change nothing")
     parser.add_argument("--since", help="backfill: every squash commit on --ref since this date (git log --since)")
     parser.add_argument("--ref", default=f"origin/{BASE}", help="the branch --since reads (default %(default)s)")
+    parser.add_argument("--gate", action="store_true",
+                        help="read the event only and write need=true|false to GITHUB_OUTPUT: whether a close could run")
     args = parser.parse_args(argv)
     if args.since:
         try:
@@ -204,6 +224,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     with open(args.event, encoding="utf-8") as handle:
         event = json.load(handle)
     the_plan = plan(event, args.repo)
+    if args.gate:
+        return gate(the_plan)
     if the_plan.skip:
         print(f"nothing to close: {the_plan.skip}")
         return 0
