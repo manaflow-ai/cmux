@@ -238,20 +238,16 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
     });
     let provider = DirectWebSocketProvider::new(MAXIMUM_FRAME_BYTES);
     let session = SessionId([0xa7; 16]);
-    let group = provider
-        .connect(ConnectRequest {
-            // struct-literal-ok: no Default (endpoint and session have none); matches the other e2e tests
-            endpoint,
-            session,
-            lane_policy: LanePolicy::Auto,
-            routing: BTreeMap::new(),
-        })
-        .await
-        .unwrap();
+    let request = ConnectRequest /* struct-literal-ok: no Default; endpoint and session have none */ {
+        endpoint,
+        session,
+        lane_policy: LanePolicy::Auto,
+        routing: BTreeMap::new(),
+    };
+    let group = provider.connect(request).await.unwrap();
     let client = ClientConnection::connect(
         group,
-        ClientConnectionConfig {
-            // struct-literal-ok: no Default (identity, auth have none); matches the other e2e tests
+        ClientConnectionConfig /* struct-literal-ok: no Default; identity and auth have none */ {
             identity: StaticIdentity::generate().unwrap(),
             expected_daemon: Some(auth.identity().public_key()),
             auth: ClientAuthMode::Invitation {
@@ -263,7 +259,6 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
             lane_policy: LanePolicy::Auto,
             limits: SessionLimits::default(),
             reconnect: ReconnectPolicy {
-                // struct-literal-ok: every timing is set on purpose for the paced-link measurement
                 initial_delay: Duration::from_millis(10),
                 maximum_delay: Duration::from_millis(50),
                 attempt_timeout: Duration::from_secs(5),
@@ -271,13 +266,11 @@ async fn run_once(scale: usize, snapshot_resume: bool) -> Run {
                 heartbeat_interval: None,
                 heartbeat_timeout: Duration::from_millis(50),
                 suspect_after: None,
-                maximum_attempts: None,
-                maximum_duration: None,
-                attempts_per_recovery: 3,
                 redial_budget: RedialBudget {
                     capacity: 100_000,
                     refill_interval: Duration::from_millis(1),
                 },
+                ..ReconnectPolicy::default()
             },
         },
     )
