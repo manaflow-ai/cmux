@@ -108,6 +108,21 @@ public nonisolated struct AgentTabRemoteClient: AgentSessionRemoteClient {
 
     public func btw(_ question: String) async throws -> Data { try await mapped { try await client.btw(question) } }
 
+    /// An observation never forks.
+    public func servesFork() async -> Bool {
+        guard mode != .observe else { return false }
+        return await client.servesFork()
+    }
+
+    public func servesLiveFork() async -> Bool {
+        guard mode != .observe else { return false }
+        return await client.servesLiveFork()
+    }
+
+    public func fork(throughSeq: Int?) async throws -> Data {
+        try await mapped { try await client.fork(throughSeq: throughSeq).data }
+    }
+
     /// An observation never opens a side chat.
     public func servesSide() async -> Bool {
         guard mode != .observe else { return false }
