@@ -31,8 +31,6 @@ const expectedPages = new Set([
   "chief-inspector",
   "chief-usage",
   "chief-views",
-  "cloud",
-  "cloud-progress",
   "cookie-import",
   "debug-settings",
   "feed",

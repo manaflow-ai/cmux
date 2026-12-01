@@ -1,6 +1,9 @@
 // The page's requests to the native host: on the shared page host, `cmux.agent.*` calls
-// (pageHost.ts); otherwise Swift's `agentSession` message handler
-// (CmuxNextAgentPane AgentPaneRequest), which answers `{ok: true, value}` or `{ok: false, error}`.
+// (pageHostClient.ts); otherwise Swift's `agentSession` message handler, which answers
+// `{ok: true, value}` or `{ok: false, error}`. The acpmux agent pane that served most of these is gone:
+// a method no host serves rejects with a `NativeError` (never throws synchronously), so the chat
+// components the Home and Chief pages reuse degrade instead of crashing.
+// TODO(engine): route the chat UI's host calls to the cmux engine connection (lane E).
 import { NativeError, type NativeErrorReply } from "./nativeError";
 import { callPageHost, pageHostClient } from "./pageHostClient";
 import { translate } from "./i18n";
