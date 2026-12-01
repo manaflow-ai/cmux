@@ -5172,6 +5172,34 @@ jobs:
           BUILD_SHA: ${{ needs.nightly-next-one.outputs.build_sha || needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
         run: python3 scripts/ci/nightly_fix_forward_issue.py file --repo "$GITHUB_REPOSITORY"
 
+  # Why: docs/ci/nightly-workflow-notes/2026-11-30-shadow-publisher.md
+  shadow-publisher:
+    needs: [decide, nightly-next-one]
+    if: "!cancelled() && needs.nightly-next-one.result == 'success' && needs.decide.outputs.track == 'nightly-next' && vars.NIGHTLY_SHADOW_PUBLISHER != 'off'"
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    environment: ${{ needs.decide.outputs.environment }}
+    continue-on-error: true
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - *github-token-for-git
+      - uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 20
+          filter: blob:none
+      - name: Compare the shadow pointer with the live feed by bundle hash
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        run: python3 scripts/ci/shadow_publisher.py --ref HEAD || true
+
   await-nightly-tree-marker:
     needs: [decide, resolve-nightly-cmux-tui-client, build-nightly-app]
     # A timed-out pick-nightly-build-runner must not skip this job (see build-nightly-app's `if`).
