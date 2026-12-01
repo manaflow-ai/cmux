@@ -128,15 +128,6 @@ extension AgentPaneCloudMachines {
         return kept.plan
     }
 
-    /// `inventory` carrying the kept `active` plan of `account` when it names none: a cold start's kept list answers
-    /// at once, with no plan read to wait for, and still opens the AutoCloud gate (Runs On) when a plan was read before.
-    public func carrying(_ inventory: AgentPaneCloudMachines.Inventory, account: [String?]?) -> AgentPaneCloudMachines.Inventory {
-        guard inventory.plan == .unknown, let plan = kept(account: account) else { return inventory }
-        var inventory = inventory
-        inventory.plan = plan
-        return inventory
-    }
-
     /// Drops the kept read: the next ``read(account:age:now:_:)`` asks the server (a Subscribe, which may change the
     /// plan, or a page that needs the plan as it is now: `cloudMachine.list {fresh: true}`).
     public func forget() {

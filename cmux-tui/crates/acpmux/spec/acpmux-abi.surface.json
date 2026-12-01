@@ -774,9 +774,6 @@
         "ty": "string",
         "required": true
       },
-      "/session/ephemeral": {
-        "ty": "boolean"
-      },
       "/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -35562,9 +35559,6 @@
         "ty": "string",
         "required": true
       },
-      "/data/session/ephemeral": {
-        "ty": "boolean"
-      },
       "/data/session/eventCount": {
         "ty": "uint64",
         "required": true
@@ -38967,9 +38961,6 @@
         "ty": "string",
         "required": true
       },
-      "/data/ephemeral": {
-        "ty": "boolean"
-      },
       "/data/eventCount": {
         "ty": "uint64",
         "required": true
@@ -40845,9 +40836,6 @@
       "/data/sessions/*/enforcement/policy": {
         "ty": "string",
         "required": true
-      },
-      "/data/sessions/*/ephemeral": {
-        "ty": "boolean"
       },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",
@@ -42893,9 +42881,6 @@
       "/data/sessions/*/enforcement/policy": {
         "ty": "string",
         "required": true
-      },
-      "/data/sessions/*/ephemeral": {
-        "ty": "boolean"
       },
       "/data/sessions/*/eventCount": {
         "ty": "uint64",

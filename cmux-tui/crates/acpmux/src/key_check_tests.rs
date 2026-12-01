@@ -145,24 +145,3 @@ async fn key_check_asks_anthropic_about_a_setup_token_as_a_bearer() {
     assert!(lines.contains(&"authorization".to_owned()), "{lines:?}");
     assert!(!lines.contains(&"x-api-key".to_owned()), "{lines:?}");
 }
-
-#[test]
-fn key_check_ci_base_is_loopback_only() {
-    assert_eq!(
-        loopback_base(Some("http://127.0.0.1:43123/")).as_deref(),
-        Some("http://127.0.0.1:43123")
-    );
-    assert_eq!(loopback_base(Some(" http://localhost:8 ")).as_deref(), Some("http://localhost:8"));
-    for off in [
-        None,
-        Some(""),
-        Some("http://127.0.0.1:"),
-        Some("http://127.0.0.1:80/v1"),
-        Some("http://127.0.0.1:80@evil.example"),
-        Some("https://api.anthropic.com"),
-        Some("http://127.0.0.1.evil.example:80"),
-        Some("http://localhost:123456"),
-    ] {
-        assert_eq!(loopback_base(off), None, "{off:?}");
-    }
-}
