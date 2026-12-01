@@ -656,8 +656,10 @@ if os.fork() == 0:
         null = os.open(os.devnull, os.O_RDWR)
         os.dup2(null, 1)
         os.dup2(null, 2)
+        stdin_poll = select.poll()  # poll(), not select.select(): an fd at or above 1024 is refused there
+        stdin_poll.register(0, select.POLLIN)
         while time.monotonic() < deadline:
-            if select.select([0], [], [], min(deadline - time.monotonic(), 0.2))[0] and not os.read(0, 1):
+            if stdin_poll.poll(max(0.0, min(deadline - time.monotonic(), 0.2)) * 1000) and not os.read(0, 1):
                 break
             try:
                 os.killpg(fetch.pid, 0)
