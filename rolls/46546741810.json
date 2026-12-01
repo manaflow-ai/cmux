@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/46546741810",
+  "recorded_at": "2026-12-01T00:54:21Z",
+  "reason": "cmux-tui 5d54eeb13ae8 changes the image's cmux-tui (pinned b5d61929f5c1)",
+  "dry_run": false,
+  "cmux_tui": "5d54eeb13ae88ab477023e6431bb7d0fac9bdbd5",
+  "fixes": [
+    {
+      "sha": "5d54eeb13ae88ab477023e6431bb7d0fac9bdbd5",
+      "mergedAt": "2026-11-30T23:59:57Z",
+      "subject": "acpmux: re-read the address book until held carrier names resolve (RFD 0061 G5) (#69131)"
+    },
+    {
+      "sha": "a246de6d9ccc8e66d2dbccc457b755f21d40e852",
+      "mergedAt": "2026-11-30T23:56:46Z",
+      "subject": "cmux chat: a chat brought back from Cloud is in scope by its tab's workspace key, not id (#69509)"
+    },
+    {
+      "sha": "645e28f537441f9583b574ec423d455e53dbbb09",
+      "mergedAt": "2026-11-30T23:56:40Z",
+      "subject": "cmux-tui: journey test for creating and closing workspaces and tabs (#69751)"
+    },
+    {
+      "sha": "94964a7725bae9953317a2e5f8d00da2d740443d",
+      "mergedAt": "2026-11-30T23:56:33Z",
+      "subject": "acpmux: stamp local prompts on dedicated threads so a saturated blocking pool cannot trip the 5 s send bound (#70384)"
+    },
+    {
+      "sha": "2fcec6ddf4698697c25859b468387b4ab270729b",
+      "mergedAt": "2026-11-30T23:56:27Z",
+      "subject": "cmux-remote: a redial's shared ssh master gets the redial's ConnectTimeout (#68397)"
+    },
+    {
+      "sha": "6a9170517018897b004098bf236f781c643feb1d",
+      "mergedAt": "2026-11-30T23:52:24Z",
+      "subject": "cmux-tui AGENTS: run the panic ratchet before the first push (#56784)"
+    },
+    {
+      "sha": "d6d86711ed08640fec08d39aee056e84913c9839",
+      "mergedAt": "2026-11-30T15:47:01-08:00",
+      "subject": "Move a crate to its own repo (#70395)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-01T00:54:21Z",
+    "snapshot_id": "sh-facb4f07539b4d69874908074ca02696",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 46546741810): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "fed093c6c9a069ce7f68fe7d9c0543182ddd9e87",
+    "image": "cloud-native-auto-5d54eeb1-46546741810-1",
+    "revision": "ci-46546741810-1",
+    "at": "2026-12-01T00:54:21Z"
+  },
+  "rolled_back": false
+}
