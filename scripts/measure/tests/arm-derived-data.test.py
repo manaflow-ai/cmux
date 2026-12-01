@@ -10,7 +10,8 @@ This is the detector for that class. It checks (1) arm-derived-data.sh gives eve
 the checkout's warm default; (2) every scripts/measure script that checks commits out one after the other in its own
 checkout and runs reload.sh sources the helper before the first checkout and gives every reload.sh a per-arm
 CMUX_DERIVED_DATA. A script that builds each commit in its own worktree (reload.sh's default DerivedData is the
-worktree's) is not in the class. Run: python3 -I scripts/measure/tests/arm-derived-data.test.py"""
+worktree's, or app-at-commit.sh's explicit --derived-data that clears its stale
+precompiled modules before each build) is not in the class. Run: python3 -I scripts/measure/tests/arm-derived-data.test.py"""
 import os, re, subprocess, tempfile, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,14 +68,8 @@ class ArmDerivedData(unittest.TestCase):
             for i in reloads:
                 self.assertIn("CMUX_DERIVED_DATA=\"$(measure_arm_derived_data", lines[i],
                               f"{name}: reload.sh without a per-arm DerivedData: {lines[i].strip()[:120]}")
-        for name in ("perf-idle-ab.sh", "nightly-fresh-launch.sh", "update-click-ab.sh"):
+        for name in ("perf-idle-ab.sh", "nightly-fresh-launch.sh", "update-click-ab.sh", "update-idle-e2e.sh"):
             self.assertIn(name, checked, f"the detector no longer sees {name} as a two-arm in-place script")
-
-    def test_build_at_uses_a_derived_data_per_commit(self):
-        with open(os.path.join(MEASURE, "app-at-commit.sh"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertNotIn('cmux-measure-at"', text)
-        self.assertIn('measure_arm_derived_data "at-', text)
 
 
 if __name__ == "__main__":

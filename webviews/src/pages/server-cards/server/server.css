@@ -137,7 +137,7 @@
   flex: none;
   width: 6px;
   aspect-ratio: 1;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-text-3);
 }
 
@@ -227,7 +227,7 @@
   min-height: 32px;
   padding: 0 var(--ds-space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -311,7 +311,7 @@ button.sv-role:focus-visible {
   height: 24px;
   padding: 0 var(--ds-space-2);
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-hover);
   color: var(--page-text);
   font: inherit;
@@ -336,8 +336,8 @@ button.sv-role:focus-visible {
 /* Boxes: the dashboard's roles, the pairing box, Health's summary alerts, the candidate's facts. */
 .sv-box,
 .sv-role {
-  border: 0.5px solid var(--page-separator);
-  border-radius: 8px;
+  border: var(--cmux-hairline, 0.5px) solid var(--page-separator);
+  border-radius: var(--ds-radius-lg);
   background: var(--page-elevated);
 }
 
@@ -394,14 +394,14 @@ button.sv-role:focus-visible {
   display: block;
   height: var(--ds-space-1);
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-hover);
 }
 
 .sv-meter > span {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-text-3);
 }
 
@@ -434,14 +434,14 @@ button.sv-role:focus-visible {
 .sv-qr {
   display: block;
   flex: none;
-  border-radius: 4px;
+  border-radius: var(--ds-radius-sm);
   background: white;
   image-rendering: pixelated;
 }
 
 .sv-qr-tile {
   padding: var(--ds-space-2);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   background: white;
 }
 
@@ -470,7 +470,7 @@ button.sv-role:focus-visible {
   gap: var(--ds-space-2);
   min-width: 0;
   padding: var(--ds-space-1) var(--ds-space-2);
-  border-radius: 8px;
+  border-radius: var(--ds-radius-lg);
   background: var(--page-hover);
 }
 
@@ -554,7 +554,7 @@ button.sv-role:focus-visible {
   aspect-ratio: 1;
   margin-top: var(--ds-space-1);
   border: 1.5px solid var(--cmux-app-success);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
 }
 
 .sv-event[data-open] .sv-event-mark {
@@ -576,8 +576,8 @@ button.sv-role:focus-visible {
   width: 100%;
   height: 28px;
   padding: 0 var(--ds-space-3);
-  border: 0.5px solid var(--page-separator);
-  border-radius: 6px;
+  border: var(--cmux-hairline, 0.5px) solid var(--page-separator);
+  border-radius: var(--ds-radius-md);
   outline: none;
   background: var(--page-elevated);
   color: var(--page-text);

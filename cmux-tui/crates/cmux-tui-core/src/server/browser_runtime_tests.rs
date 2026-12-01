@@ -137,7 +137,7 @@ fn install(root: &Path, version: &str, script: &str) -> PathBuf {
 
 fn daemon(label: &str, root: &Path) -> Arc<Mux> {
     let mux = Mux::new_for_test(label, crate::SurfaceOptions::default());
-    mux.control_clients.browser_runtimes.set_root(root.to_path_buf());
+    mux.control_clients().browser_runtimes.set_root(root.to_path_buf());
     mux
 }
 
