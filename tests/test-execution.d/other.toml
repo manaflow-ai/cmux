@@ -6,6 +6,10 @@ path = "tests/test_accounts_nightly_transport.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_acpmux_skew_matrix.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_acpmux_soak.py"
 lane = "linux-guard"
 
@@ -142,7 +146,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cargo_groups_lead_is_critical_path.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cargo_groups_lead_is_critical_path.py"
 
 [[test]]
 path = "tests/test_cargo_lock_local_versions.py"
@@ -433,6 +438,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_github_spend.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_github_token_pace.py"
 lane = "linux-guard"
 
 [[test]]
@@ -1123,10 +1132,6 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_runner_routing_table.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_acpmux_skew_matrix.py"
 lane = "linux-guard"
 
 [[test]]
