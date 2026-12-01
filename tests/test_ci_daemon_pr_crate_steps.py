@@ -35,7 +35,6 @@ POST_MERGE = {
     "cmux-tui-core": "its lib tests compile ghostty-vt with Zig and most of the workspace; step cmux-next-tui-core",
     "cmux-tui": "its test targets build the daemon binary over cmux-tui-core; step cmux-next-tui",
     "cmux-config": "its published_keys test is the settings-published-keys step's (named settings files)",
-    "cmux-vmd": "no test name of it matches cmux_next_ (the filter runs none of its tests)",
 }
 # Files outside the members that can break their build: the workspace manifest, its lock and the toolchain.
 WORKSPACE_INPUTS = ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml")
