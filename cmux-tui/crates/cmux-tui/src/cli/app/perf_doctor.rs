@@ -20,6 +20,13 @@
 //!   `agent.chat.memory`), read here before and after (`cmux_tui_platform::process_resources`): CPU
 //!   is the process's CPU time over the window, as a percent of one core; memory is the footprint
 //!   at the end. Chats that share one WebContent process share its row (`shared_with`).
+//! - chat rerenders and layout shifts (`chats`): each awake chat tab's own capture (`agent.chat.perf`,
+//!   chat_perf.rs; webviews renderCounts.ts and chatPerfCapture.ts) over the same window (at most 60 s of
+//!   it), each on its own connection so they run at once: React commits, renders and mounts, the most
+//!   re-rendered components, and layout shifts (WebKit: sampled rows that moved; Chromium: its score).
+//!   Totals sum the tabs. A tab asleep while hidden is listed, not woken; no chat open says so
+//!   (`none_open`, `renders: null`). At most [`MAX_CHAT_CAPTURES`] tabs, chats before New Tab pages.
+//!   The pages' observers exist only for the capture, so nothing runs outside the doctor window.
 //! - where the CPU goes, per process: besides the handover's pids, every process under the app and under
 //!   each daemon (terminal hosts, the acpmux daemon's harnesses and helpers), found by walking their trees,
 //!   never by scanning every process. Each row has `wakeups_per_s` (timers, polling, run-loop
@@ -56,6 +63,10 @@ pub(super) const MAX_TOP: usize = 50;
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
 const TTL_MARGIN_S: u64 = 60;
+/// The most chat tabs one window captures at once (each is one page script and one connection).
+pub(super) const MAX_CHAT_CAPTURES: usize = 8;
+/// A chat capture past its window: the app answers within the capture plus 15 s.
+const CHAT_MARGIN: Duration = Duration::from_secs(20);
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::cli) struct Command {
@@ -192,6 +203,50 @@ pub(super) struct Measured {
     pub layout: Option<(Result<Value, Value>, Result<Value, Value>)>,
     /// `perf.record`'s report at the window's end (`--record` only).
     pub record: Option<Result<Value, Value>>,
+    /// Each chat tab's `agent.chat.perf` capture over the window; `None`: no handover to name tabs.
+    pub chats: Option<ChatCaptures>,
+}
+
+/// The chat captures [`run`] made, before [`chats`] sums them.
+#[derive(Debug, Default)]
+pub(super) struct ChatCaptures {
+    /// The capture's length: the window, at most `chat_perf::MAX_SECONDS`.
+    pub seconds: u64,
+    /// Each captured tab (`{tab, machine}`) and the app's answer.
+    pub captured: Vec<(Value, Result<Value, Value>)>,
+    /// Tabs not captured: `{tab, machine, skipped}` (`asleep`, or `over_limit`).
+    pub skipped: Vec<Value>,
+}
+
+/// Which chat tabs to capture (`{tab, machine}`), and which not with why. A page asleep while hidden
+/// runs no script and a capture would only be refused, so it is listed instead; chats come before
+/// New Tab pages; past [`MAX_CHAT_CAPTURES`] the rest are listed `over_limit`.
+pub(super) fn chat_targets(handover: &Value) -> (Vec<Value>, Vec<Value>) {
+    let mut awake = Vec::new();
+    let mut skipped = Vec::new();
+    for chat in handover["chats"].as_array().into_iter().flatten() {
+        let Some(tab) = chat["tab"].as_str().filter(|tab| !tab.is_empty()) else { continue };
+        let row = json!({ "tab": tab, "machine": chat["machine"] });
+        if chat["frozen"] == true {
+            let mut row = row;
+            row["skipped"] = json!("asleep");
+            skipped.push(row);
+        } else {
+            awake.push((chat["new_tab"] == true, row));
+        }
+    }
+    awake.sort_by_key(|(new_tab, _)| *new_tab); // stable: the handover's order within each
+    let mut targets = Vec::new();
+    for (_, row) in awake {
+        if targets.len() < MAX_CHAT_CAPTURES {
+            targets.push(row);
+        } else {
+            let mut row = row;
+            row["skipped"] = json!("over_limit");
+            skipped.push(row);
+        }
+    }
+    (targets, skipped)
 }
 
 impl Default for Measured {
@@ -212,6 +267,7 @@ impl Default for Measured {
             hangs: None,
             layout: None,
             record: None,
+            chats: None,
         }
     }
 }
@@ -302,20 +358,42 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
             let _ = call("perf.record", json!({"action": "start"}));
         }
     }
-    for &pid in &pids {
-        if let Some((name, sample)) = sample(pid) {
-            measured.names.insert(pid, name);
-            measured.before.insert(pid, sample);
+    // Each awake chat tab measures itself over the window, on its own connection, all at once.
+    let (targets, skipped) =
+        measured.handover.as_ref().map(chat_targets).unwrap_or_default();
+    let chat_seconds = command.seconds.min(super::chat_perf::MAX_SECONDS);
+    std::thread::scope(|scope| {
+        let captures: Vec<_> = targets
+            .into_iter()
+            .map(|target| {
+                scope.spawn(move || {
+                    let result = capture_chat(global, &target, chat_seconds);
+                    (target, result)
+                })
+            })
+            .collect();
+        for &pid in &pids {
+            if let Some((name, sample)) = sample(pid) {
+                measured.names.insert(pid, name);
+                measured.before.insert(pid, sample);
+            }
         }
-    }
-    let started = Instant::now();
-    std::thread::sleep(Duration::from_secs(command.seconds));
-    for &pid in &pids {
-        if let Some((_, sample)) = sample(pid) {
-            measured.after.insert(pid, sample);
+        let started = Instant::now();
+        std::thread::sleep(Duration::from_secs(command.seconds));
+        for &pid in &pids {
+            if let Some((_, sample)) = sample(pid) {
+                measured.after.insert(pid, sample);
+            }
         }
-    }
-    measured.wall_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        measured.wall_ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        if measured.handover.is_ok() {
+            let captured = captures
+                .into_iter()
+                .filter_map(|handle| handle.join().ok())
+                .collect();
+            measured.chats = Some(ChatCaptures { seconds: chat_seconds, captured, skipped });
+        }
+    });
     if probes_on {
         measured.frames = Some(answer(call("perf.frames", json!({"action": "stop"}))));
         measured.input = Some(answer(call("perf.input_latency", json!({"action": "stop"}))));
@@ -352,6 +430,15 @@ pub(super) fn run(global: &GlobalArgs, stream: &mut UnixStream, command: &Comman
         }
         _ => super::super::wire::print_local_success(&report, global.output),
     }
+}
+
+/// One tab's `agent.chat.perf` over `seconds`, on a connection of its own (the doctor's is busy).
+fn capture_chat(global: &GlobalArgs, target: &Value, seconds: u64) -> Result<Value, Value> {
+    let mut stream = super::connect_command(global)?;
+    let params = json!({ "tab": target["tab"], "seconds": seconds });
+    let timeout = Duration::from_secs(seconds) + CHAT_MARGIN;
+    super::wait::request(global, &mut stream, super::chat_perf::METHOD, &params, Some(timeout))
+        .unwrap_or_else(Err)
 }
 
 fn append_line(path: &Path, report: &Value) -> std::io::Result<()> {
@@ -404,11 +491,111 @@ pub(super) fn report(measured: &Measured) -> Value {
         "stalls": hangs,
         "layout": layout,
         "processes": processes(measured),
+        "chats": chats(measured),
     });
     if let Some(record) = &measured.record {
         report["passes"] = probe_value(Some(record), None);
     }
     report
+}
+
+/// The chat tabs' rerenders and layout shifts: each tab's, their totals, and the components re-rendered
+/// most across them. `renders` and `layout_shift` are null when no tab was captured (`none_open` when
+/// no chat is open at all), never missing.
+pub(super) fn chats(measured: &Measured) -> Value {
+    let Some(captures) = &measured.chats else {
+        return json!({
+            "unavailable": true,
+            "error": measured.handover.as_ref().err(),
+            "renders": null,
+            "layout_shift": null,
+        });
+    };
+    let top = measured.top;
+    let (mut commits, mut renders, mut mounts) = (0u64, 0u64, 0u64);
+    let (mut shifts, mut shift_max, mut shift_sum) = (0u64, None::<f64>, None::<f64>);
+    let mut components: BTreeMap<String, (u64, u64)> = BTreeMap::new();
+    let mut with_renders = 0usize;
+    let mut with_shifts = 0usize;
+    let mut tabs = Vec::new();
+    for (target, result) in &captures.captured {
+        let mut row = target.clone();
+        match result {
+            Ok(report) => {
+                row["measured"] = report["measured"].clone();
+                row["unmeasured_reason"] = report["unmeasured_reason"].clone();
+                row["frames"] = report.pointer("/frames/count").cloned().unwrap_or(Value::Null);
+                let tab_renders = &report["renders"];
+                if tab_renders.is_object() {
+                    with_renders += 1;
+                    commits += tab_renders["commits"].as_u64().unwrap_or(0);
+                    renders += tab_renders["renders"].as_u64().unwrap_or(0);
+                    mounts += tab_renders["mounts"].as_u64().unwrap_or(0);
+                    for component in tab_renders["top"].as_array().into_iter().flatten() {
+                        let Some(name) = component["component"].as_str() else { continue };
+                        let entry = components.entry(name.to_owned()).or_default();
+                        entry.0 += component["renders"].as_u64().unwrap_or(0);
+                        entry.1 += component["mounts"].as_u64().unwrap_or(0);
+                    }
+                }
+                row["renders"] = truncated(tab_renders, top);
+                let shift = &report["layout_shift"];
+                if let Some(count) = shift["count"].as_u64() {
+                    with_shifts += 1;
+                    shifts += count;
+                    if let Some(max) = shift["max_px"].as_f64() {
+                        shift_max = Some(shift_max.map_or(max, |m: f64| m.max(max)));
+                    }
+                    if let Some(sum) = shift["sum"].as_f64() {
+                        shift_sum = Some(shift_sum.unwrap_or(0.0) + sum);
+                    }
+                }
+                row["layout_shift"] = truncated(shift, top);
+            }
+            Err(error) => {
+                row["error"] = error.clone();
+            }
+        }
+        tabs.push(row);
+    }
+    let mut ranked: Vec<(String, u64, u64)> =
+        components.into_iter().map(|(name, (all, mounts))| (name, all, mounts)).collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let top_components: Vec<Value> = ranked
+        .into_iter()
+        .take(top)
+        .map(|(component, all, mounts)| {
+            json!({ "component": component, "renders": all, "mounts": mounts,
+                    "rerenders": all.saturating_sub(mounts) })
+        })
+        .collect();
+    let none_open = captures.captured.is_empty() && captures.skipped.is_empty();
+    json!({
+        "seconds": captures.seconds,
+        "none_open": none_open,
+        "captured": captures.captured.len(),
+        "renders": if with_renders > 0 {
+            json!({ "commits": commits, "renders": renders, "mounts": mounts, "top": top_components })
+        } else {
+            Value::Null
+        },
+        "layout_shift": if with_shifts > 0 {
+            json!({ "count": shifts, "max_px": shift_max, "sum": shift_sum.map(round2) })
+        } else {
+            Value::Null
+        },
+        "tabs": tabs,
+        "skipped": captures.skipped,
+    })
+}
+
+/// `value` with its `top` list cut to `top` rows (the page sends its top 20).
+fn truncated(value: &Value, top: usize) -> Value {
+    let mut value = value.clone();
+    if let Some(rows) = value.get_mut("top").and_then(Value::as_array_mut) {
+        rows.truncate(top);
+    }
+    value
 }
 
 /// Each numeric counter's change over the window; `keep` fields are copied from `after` as they are.
@@ -685,6 +872,7 @@ pub(super) fn human(report: &Value) -> String {
         let _ =
             writeln!(out, "  {}: {} {}", messages.layout, messages.unavailable, layout["error"]);
     }
+    chats_human(&mut out, &report["chats"], messages);
     passes(&mut out, &report["passes"], messages);
     let processes = &report["processes"];
     if processes["unavailable"] != true {
@@ -742,6 +930,76 @@ pub(super) fn human(report: &Value) -> String {
         }
     }
     out
+}
+
+fn fill(template: &str, pairs: &[(&str, String)]) -> String {
+    pairs.iter().fold(template.to_owned(), |text, (name, value)| {
+        text.replace(&format!("{{{name}}}"), value)
+    })
+}
+
+/// The most re-rendered components the summary prints; `--json` has `--top` of them.
+const COMPONENT_LINES: usize = 5;
+
+/// The chat tabs' lines: one per tab (renders, layout shifts), then the components re-rendered most.
+fn chats_human(out: &mut String, chats: &Value, messages: &crate::localization::PerfDoctorMessages) {
+    if chats["unavailable"] == true {
+        let _ = writeln!(out, "  {}: {} {}", messages.chats, messages.unavailable, chats["error"]);
+        return;
+    }
+    if chats["none_open"] == true {
+        let _ = writeln!(out, "  {}: {}", messages.chats, messages.no_chats);
+        return;
+    }
+    let _ = writeln!(out, "  {} ({}s):", messages.chats, num(&chats["seconds"]));
+    for tab in chats["tabs"].as_array().into_iter().flatten() {
+        let name = tab["tab"].as_str().unwrap_or("");
+        if !tab["error"].is_null() {
+            let error = tab.pointer("/error/message").and_then(Value::as_str).map_or_else(
+                || tab["error"].to_string(),
+                str::to_owned,
+            );
+            let _ = writeln!(out, "    {name}: {} {error}", messages.unavailable);
+            continue;
+        }
+        let renders = &tab["renders"];
+        let shift = &tab["layout_shift"];
+        let mut line = fill(
+            messages.chat_row,
+            &[
+                ("tab", name.to_owned()),
+                ("commits", num(&renders["commits"])),
+                ("renders", num(&renders["renders"])),
+                ("mounts", num(&renders["mounts"])),
+                ("shifts", num(&shift["count"])),
+                ("max", num(&shift["max_px"])),
+            ],
+        );
+        if let Some(reason) = tab["unmeasured_reason"].as_str() {
+            line.push_str(&fill(messages.chat_no_frames, &[("reason", reason.to_owned())]));
+        }
+        let _ = writeln!(out, "    {line}");
+    }
+    for tab in chats["skipped"].as_array().into_iter().flatten() {
+        let why = match tab["skipped"].as_str() {
+            Some("asleep") => messages.chat_asleep,
+            _ => messages.chat_over_limit,
+        };
+        let _ = writeln!(out, "    {}: {why}", tab["tab"].as_str().unwrap_or(""));
+    }
+    let top = chats.pointer("/renders/top").and_then(Value::as_array);
+    if let Some(top) = top.filter(|rows| !rows.is_empty()) {
+        let _ = writeln!(out, "  {}:", messages.top_components);
+        for row in top.iter().take(COMPONENT_LINES) {
+            let _ = writeln!(
+                out,
+                "    {:>6} rerenders {:>4} mounts  {}",
+                num(&row["rerenders"]),
+                num(&row["mounts"]),
+                row["component"].as_str().unwrap_or(""),
+            );
+        }
+    }
 }
 
 /// `--record`'s lines: each pass's share of the window, then each stall over 100 ms with its first frames.

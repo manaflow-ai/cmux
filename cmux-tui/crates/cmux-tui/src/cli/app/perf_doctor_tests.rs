@@ -283,3 +283,96 @@ fn without_record_there_are_no_passes_and_an_old_app_says_unavailable() {
     assert_eq!(report["passes"]["unavailable"], true);
     assert!(human(&report).contains("passes: unavailable:"));
 }
+
+#[test]
+fn chat_targets_skip_asleep_and_put_new_tab_pages_last() {
+    let handover = json!({"chats": [
+        {"tab": "n", "machine": "local", "new_tab": true, "frozen": false},
+        {"tab": "a", "machine": "local", "new_tab": false, "frozen": false},
+        {"tab": "z", "machine": "local", "new_tab": false, "frozen": true},
+        {"tab": "", "machine": "local"},
+    ]});
+    let (targets, skipped) = chat_targets(&handover);
+    assert_eq!(targets, vec![json!({"tab": "a", "machine": "local"}), json!({"tab": "n", "machine": "local"})]);
+    assert_eq!(skipped, vec![json!({"tab": "z", "machine": "local", "skipped": "asleep"})]);
+}
+
+#[test]
+fn chat_targets_list_tabs_past_the_limit() {
+    let chats: Vec<Value> = (0..MAX_CHAT_CAPTURES + 2).map(|i| json!({"tab": format!("t{i}")})).collect();
+    let (targets, skipped) = chat_targets(&json!({ "chats": chats }));
+    assert_eq!(targets.len(), MAX_CHAT_CAPTURES);
+    assert_eq!(skipped.len(), 2);
+    assert_eq!(skipped[0]["skipped"], "over_limit");
+}
+
+#[test]
+fn chats_sum_tabs_and_rank_components_across_them() {
+    let tab = |tab: &str| json!({"tab": tab, "machine": "local"});
+    let measured = Measured {
+        handover: Ok(json!({})),
+        top: 2,
+        chats: Some(ChatCaptures {
+            seconds: 10,
+            captured: vec![
+                (tab("a"), Ok(json!({
+                    "measured": true, "unmeasured_reason": null, "frames": {"count": 600},
+                    "renders": {"commits": 10, "renders": 40, "mounts": 5, "top": [
+                        {"component": "Row", "renders": 30, "mounts": 2},
+                        {"component": "Scroller", "renders": 10, "mounts": 3},
+                    ]},
+                    "layout_shift": {"source": "sampled", "count": 3, "frames": 600, "max_px": 12.5, "top": []},
+                }))),
+                (tab("b"), Ok(json!({
+                    "measured": false, "unmeasured_reason": "page_hidden", "frames": {"count": 0},
+                    "renders": {"commits": 1, "renders": 8, "mounts": 0, "top": [
+                        {"component": "Composer", "renders": 8, "mounts": 0},
+                        {"component": "Row", "renders": 4, "mounts": 0},
+                    ]},
+                    "layout_shift": {"source": "sampled", "count": 1, "frames": 0, "max_px": 20.0, "top": []},
+                }))),
+                (tab("c"), Err(json!({"code": "conflict", "message": "busy"}))),
+            ],
+            skipped: vec![json!({"tab": "z", "skipped": "asleep"})],
+        }),
+        ..Measured::default()
+    };
+    let report = chats(&measured);
+    assert_eq!(report["none_open"], false);
+    assert_eq!(report["captured"], 3);
+    assert_eq!(report["renders"]["commits"], 11);
+    assert_eq!(report["renders"]["renders"], 48);
+    assert_eq!(report["renders"]["mounts"], 5);
+    assert_eq!(
+        report["renders"]["top"],
+        json!([
+            {"component": "Row", "renders": 34, "mounts": 2, "rerenders": 32},
+            {"component": "Scroller", "renders": 10, "mounts": 3, "rerenders": 7},
+        ])
+    );
+    assert_eq!(report["layout_shift"], json!({"count": 4, "max_px": 20.0, "sum": null}));
+    assert_eq!(report["tabs"][1]["unmeasured_reason"], "page_hidden");
+    assert_eq!(report["tabs"][2]["error"]["code"], "conflict");
+    let text = human(&json!({"seconds": 10, "chats": report}));
+    assert!(text.contains("a: 10 commits, 40 renders, 5 mounts; 3 layout shifts (max 12.50 px)"), "{text}");
+    assert!(text.contains("drew no frames: page_hidden"), "{text}");
+    assert!(text.contains("z: asleep while hidden"), "{text}");
+    assert!(text.contains("32 rerenders"), "{text}");
+}
+
+#[test]
+fn chats_say_none_open_instead_of_a_missing_key() {
+    let measured = Measured {
+        handover: Ok(json!({"chats": []})),
+        chats: Some(ChatCaptures { seconds: 10, ..ChatCaptures::default() }),
+        ..Measured::default()
+    };
+    let report = report(&measured);
+    assert_eq!(report["chats"]["none_open"], true);
+    assert!(report["chats"].get("renders").is_some_and(Value::is_null));
+    assert!(human(&report).contains("no chat open"));
+    // No handover: unavailable, the keys still there.
+    let report = chats(&Measured::default());
+    assert_eq!(report["unavailable"], true);
+    assert!(report.get("renders").is_some());
+}

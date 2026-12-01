@@ -135,6 +135,20 @@ pub(crate) struct PerfDoctorMessages {
     pub passes: &'static str,
     /// `--record`: main-thread stalls of 100 ms or more, with stacks.
     pub recorded_stalls: &'static str,
+    /// The chat tabs' own captures: rerenders and layout shifts.
+    pub chats: &'static str,
+    /// No chat is open, so no chat page was measured.
+    pub no_chats: &'static str,
+    /// `{tab}`, `{commits}`, `{renders}`, `{mounts}`, `{shifts}`, `{max}` (px).
+    pub chat_row: &'static str,
+    /// Appended to a row whose page drew no frames: `{reason}` (the capture's `unmeasured_reason`).
+    pub chat_no_frames: &'static str,
+    /// A chat asleep while hidden: not woken to be measured.
+    pub chat_asleep: &'static str,
+    /// A chat past the most one run measures.
+    pub chat_over_limit: &'static str,
+    /// The components re-rendered most across the chat tabs.
+    pub top_components: &'static str,
 }
 
 /// `cmux window record` / `cmux pane record`: a clip of the app's own window or pane, from its own
@@ -547,7 +561,8 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         unhealthy: "unhealthy: a check failed",
     },
     perf_doctor: PerfDoctorMessages {
-        usage: "usage: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess. Turns the app's perf probes on for the window and off after (left on if they were on). --record 60s\nmeasures a 60 s window and adds where the main thread went: each signposted pass (sidebar rows,\nmain-thread tasks per owner) with its share of the window, and each stall of 100 ms or more with its stack,\nnamed in the app (no dSYM step). --log appends the report as one JSON line to\n~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file. Nothing is uploaded.",
+        usage: "usage: cmux app perf doctor [--seconds <1-120> | --record <1-120>s] [--top <1-50>] [--log | --log-file <path>] [--json]\nWhere the running app's frames, CPU and memory go over --seconds (default 10): frame times and main-thread\nwork per frame, key-to-frame latency of keys typed meanwhile, main-thread stalls, layout work (layout passes,\npane snapshots, terminal grid reports, each per frame) with the call sites that ran it most (--top, default\n10), pane counts that flickered back, and CPU and memory of the app, its daemons and each chat page's\nprocess, and each awake chat tab's React commits, renders and mounts, its most re-rendered components and its
+layout shifts (at most 60 s of the window, at most 8 tabs; asleep tabs are listed, not woken). Turns the app's perf probes on for the window and off after (left on if they were on). --record 60s\nmeasures a 60 s window and adds where the main thread went: each signposted pass (sidebar rows,\nmain-thread tasks per owner) with its share of the window, and each stall of 100 ms or more with its stack,\nnamed in the app (no dSYM step). --log appends the report as one JSON line to\n~/Library/Logs/cmux-next/perf-doctor.jsonl; --log-file to another file. Nothing is uploaded.",
         title: "perf doctor",
         frames: "frames",
         input: "input",
@@ -562,6 +577,13 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         log_failed: "could not log to {path}: {error}",
         passes: "passes",
         recorded_stalls: "stalls over 100 ms",
+        chats: "chat rerenders and layout shifts",
+        no_chats: "no chat open; nothing to measure",
+        chat_row: "{tab}: {commits} commits, {renders} renders, {mounts} mounts; {shifts} layout shifts (max {max} px)",
+        chat_no_frames: " (drew no frames: {reason})",
+        chat_asleep: "asleep while hidden; not woken to measure",
+        chat_over_limit: "not measured (over the most one run measures)",
+        top_components: "most re-rendered components",
     },
     launch_times: LaunchTimesMessages {
         usage: "usage: cmux app launch-times [--limit <n>] [--file <path>] [--phases]\nThe app's last launches (at most 50), oldest first: build, commit, pre-main ms (process start to main),\nmain ms (main to the first window frame), first window frame ms, Home's first page ms, Home's reveal ms,\nwhether Home showed by its page or its deadline, ms to the window taking keys (Home's message field), ms to\nthe first shell output, whether the launch had no saved snapshot to show, whether the updater pre-warmed the\nbuild, and whether it was the build's first launch. --phases adds a line under each launch with its phases\n(ms since process start, in order, each with its step from the one before). Read from\n~/Library/Application Support/<bundle id>/launch-times.jsonl; the app need not run.",
