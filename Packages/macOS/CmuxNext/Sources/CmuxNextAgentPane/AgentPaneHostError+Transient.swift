@@ -1,4 +1,5 @@
 internal import CCmuxAgentPanePolicyFFI
+import CmuxNextCompat
 import Foundation
 
 /// ``AgentPaneHostError``'s retry classes and a failed handshake's `error.details`, run by
@@ -52,8 +53,10 @@ nonisolated extension AgentPaneHostError {
         guard let body = try? JSONSerialization.data(withJSONObject: request) else { return nil }
         var out = CmuxAgentPaneBytes(ptr: nil, len: 0)
         defer { cmux_agent_pane_policy_bytes_free(out) }
-        let code = body.withUnsafeBytes { raw in
-            cmux_agent_pane_policy_call(nil, "handshake_reply", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+        let code = bridgeCall("agent_pane_policy.handshake_reply") {
+            body.withUnsafeBytes { raw in
+                cmux_agent_pane_policy_call(nil, "handshake_reply", raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+            }
         }
         guard code == 0, let bytes = out.ptr, out.len > 0 else { return nil }
         return (try? JSONSerialization.jsonObject(with: Data(bytes: bytes, count: out.len))) as? [String: Any]
