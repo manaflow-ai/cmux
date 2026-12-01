@@ -114,15 +114,15 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
         var notices: [String] = []
         if names.contains(AgentUnsentDrafts.fileName) {
             notices.append(String(localized: "agentPane.stateLoss.unsentDraft",
-                                  defaultValue: "Text typed in a new chat just before cmux quit was not saved.", bundle: .module))
+                                  defaultValue: "A new chat's draft was lost when cmux quit.", bundle: .localizedModule))
         }
         if names.contains(pairedPhonesFileName) {
             logger.error("the last quit cut off a paired-phones save (seal cleared at launch: \(pairedSealCleared, privacy: .public))")
         }
         if pairedSealCleared {
             notices.append(String(localized: "agentPane.stateLoss.pairedPhones",
-                                  defaultValue: "A change to your paired iPhones was cut off when cmux quit. Pair your iPhones again.",
-                                  bundle: .module))
+                                  defaultValue: "iPhone pairing changes were lost when cmux quit. Pair again.",
+                                  bundle: .localizedModule))
         }
         return notices
     }
@@ -133,11 +133,11 @@ public nonisolated final class AgentPaneStateLoss: Sendable {
     @MainActor
     public func showNotices(in window: NSWindow, pairedSealCleared: @escaping @MainActor () async -> Bool) async {
         for message in Self.notices(for: await take(), pairedSealCleared: false) {
-            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-draft", message: message, duration: .seconds(12)), in: window)
+            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-draft", message: message, duration: .seconds(12), cause: .background), in: window)
         }
         guard await pairedSealCleared() else { return }
         for message in Self.notices(for: [], pairedSealCleared: true) {
-            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-paired", message: message, duration: .seconds(12)), in: window)
+            _ = CmuxToastCenter.shared.show(CmuxToast(id: "state-lost-paired", message: message, duration: .seconds(12), cause: .background), in: window)
         }
     }
 

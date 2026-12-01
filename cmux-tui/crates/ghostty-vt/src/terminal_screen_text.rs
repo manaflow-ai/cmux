@@ -24,19 +24,138 @@ impl Terminal {
         if cols == 0 {
             return None;
         }
-        let mut cells = Vec::with_capacity(usize::from(cols));
+        // A screen lookup walks the page list from the top of the history, so
+        // the row is looked up once and each cell is the same row's ref at its
+        // column (Cmd-F and copy mode read every row of a long history this
+        // way). Only when both ends resolve to the same page row is every column
+        // in between on it; a row whose page is narrower than the terminal (a
+        // reflow not done yet) takes the checked lookup for each cell.
+        let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
+        let first = self.grid_ref(tag, 0, row)?;
+        let whole_row = cols == 1
+            || self.grid_ref(tag, cols - 1, row).is_some_and(|last| {
+                last.node == first.node && last.y == first.y && last.x == cols - 1
+            });
+        self.screen_row_at(row, first, whole_row, &mut Vec::new())
+    }
+
+    /// Screen rows `first..last`, as [`Self::screen_row_text`] reads each,
+    /// stopping at the first row it would return `None` for (past the last
+    /// retained row).
+    ///
+    /// A whole-history read (Cmd-F's row fetch) row by row walked the page
+    /// list from the top for every row: rows x pages hops. This looks the
+    /// range up as runs of consecutive rows on one page, about two lookups a
+    /// page (RFD 0199, section 10), and reads each row from its run.
+    pub fn screen_rows_text(&self, first: u64, last: u64) -> Vec<ScreenRowText> {
+        let cols = self.cols();
+        let total = (self.scrollback_rows() as u64).saturating_add(u64::from(self.rows()));
+        let last = last.min(total);
+        if cols == 0 || last <= first {
+            return Vec::new();
+        }
+        let per_row = || (first..last).map_while(|row| self.screen_row_text(row)).collect();
+        let (Ok(start), Ok(end)) = (u32::try_from(first), u32::try_from(last)) else {
+            return per_row();
+        };
+        let Ok(runs) = self.row_runs(sys::GHOSTTY_POINT_TAG_SCREEN, start, end) else {
+            return per_row();
+        };
+        let mut rows = Vec::with_capacity(usize::try_from(end.saturating_sub(start)).unwrap_or(0));
         let mut codepoints = Vec::new();
+        for run in runs {
+            for offset in 0..run.len {
+                let row = u64::from(run.start.saturating_add(u32::from(offset)));
+                let first =
+                    sys::GhosttyGridRef { y: run.first.y.saturating_add(offset), ..run.first };
+                let Some(text) = self.screen_row_at(row, first, run.wide, &mut codepoints) else {
+                    return rows;
+                };
+                rows.push(text);
+            }
+        }
+        rows
+    }
+
+    /// Screen row `row` read from its column-0 ref `first`; `whole_row`:
+    /// every column is on `first`'s page row, so no lookup per cell.
+    fn screen_row_at(
+        &self,
+        row: u64,
+        first: sys::GhosttyGridRef,
+        whole_row: bool,
+        codepoints: &mut Vec<u32>,
+    ) -> Option<ScreenRowText> {
+        let cols = self.cols();
+        let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
+        let mut cells = Vec::with_capacity(usize::from(cols));
         for column in 0..cols {
-            let grid_ref = self.grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, column, row)?;
+            let grid_ref = if whole_row {
+                sys::GhosttyGridRef { x: column, ..first }
+            } else {
+                self.grid_ref(tag, column, row)?
+            };
             let mut raw = sys::GhosttyCell::default();
             check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
             let width = crate::render::cell_width(raw);
-            let text = grid_ref_text(&grid_ref, &mut codepoints)?;
+            let text = grid_ref_text(&grid_ref, codepoints)?;
             cells.push(ScreenTextCell { text, width });
         }
-        let wraps = self.row_flag(sys::GHOSTTY_POINT_TAG_SCREEN, row, sys::GHOSTTY_ROW_DATA_WRAP)
-            == Some(true);
+        // The wrap flag is the row's, read from the first cell's ref: no third walk.
+        // A failed read is no wrap, as `row_flag` reads it.
+        let mut grid_row = sys::GhosttyRow::default();
+        let mut wraps = false;
+        let wraps = check(unsafe { sys::ghostty_grid_ref_row(&first, &mut grid_row) }).is_ok()
+            && unsafe {
+                sys::ghostty_row_get(
+                    grid_row,
+                    sys::GHOSTTY_ROW_DATA_WRAP,
+                    (&mut wraps as *mut bool).cast(),
+                )
+            } == sys::GHOSTTY_SUCCESS
+            && wraps;
         Some(ScreenRowText { cells, wraps })
+    }
+
+    /// The styled cells of one screen row (row 0 is the oldest retained
+    /// row), whether each cell carries an OSC 8 hyperlink, and the row's
+    /// soft-wrap flag; `None` past the last retained row. The projection
+    /// parity harness reads the Mac's grid with it.
+    pub fn styled_screen_row(&self, row: u64) -> Option<(Vec<Cell>, Vec<bool>, bool)> {
+        let cols = self.cols();
+        let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
+        let first = self.grid_ref(tag, 0, row)?;
+        let palette = terminal_palette(self.raw, sys::GHOSTTY_TERMINAL_DATA_COLOR_PALETTE).ok()?;
+        // One page-list walk for the row when both ends land on the same
+        // page row (see `styled_history_rows`).
+        let whole_row = cols == 1
+            || self.grid_ref(tag, cols - 1, row).is_some_and(|last| {
+                last.node == first.node && last.y == first.y && last.x == cols - 1
+            });
+        let mut reader = GridCellReader::new(&palette);
+        let mut cells = Vec::with_capacity(usize::from(cols));
+        let mut links = Vec::with_capacity(usize::from(cols));
+        for x in 0..cols {
+            let grid_ref = if whole_row {
+                sys::GhosttyGridRef { x, ..first }
+            } else {
+                self.grid_ref(tag, x, row)?
+            };
+            cells.push(reader.read(&grid_ref).ok()?);
+            let mut raw = sys::GhosttyCell::default();
+            check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
+            let mut link = false;
+            let read = unsafe {
+                sys::ghostty_cell_get(
+                    raw,
+                    sys::GHOSTTY_CELL_DATA_HAS_HYPERLINK,
+                    (&mut link as *mut bool).cast(),
+                )
+            };
+            links.push(read == sys::GHOSTTY_SUCCESS && link);
+        }
+        let wraps = self.row_flag(tag, row, sys::GHOSTTY_ROW_DATA_WRAP) == Some(true);
+        Some((cells, links, wraps))
     }
 
     /// Plain text of the rectangle spanned by two absolute screen points
@@ -50,7 +169,6 @@ impl Terminal {
         let (top, bottom) = (start.1.min(end.1), start.1.max(end.1));
         let tag = sys::GHOSTTY_POINT_TAG_SCREEN;
         let selection = sys::GhosttySelection {
-            size: size_of::<sys::GhosttySelection>(),
             start: self.grid_ref(tag, left, top)?,
             end: self.grid_ref(tag, right, bottom)?,
             rectangle: true,
@@ -134,8 +252,7 @@ fn search_matches(search: &SearchHandle) -> Result<Vec<sys::GhosttySelection>> {
             return Ok(Vec::new());
         }
     };
-    let empty =
-        sys::GhosttySelection { size: size_of::<sys::GhosttySelection>(), ..Default::default() };
+    let empty = sys::GhosttySelection::default();
     let mut selections = vec![empty; needed];
     let mut buffer =
         sys::GhosttySelectionBuffer { ptr: selections.as_mut_ptr(), cap: selections.len(), len: 0 };
@@ -154,16 +271,12 @@ fn plain_selection_options(
     selection: &sys::GhosttySelection,
     unwrap: bool,
     trim: bool,
-) -> sys::GhosttyFormatterTerminalOptions {
-    sys::GhosttyFormatterTerminalOptions {
-        size: size_of::<sys::GhosttyFormatterTerminalOptions>(),
+) -> FormatterTerminalOptions {
+    FormatterTerminalOptions {
         emit: sys::GHOSTTY_FORMATTER_FORMAT_PLAIN,
         unwrap,
         trim,
-        extra: sys::GhosttyFormatterTerminalExtra {
-            size: size_of::<sys::GhosttyFormatterTerminalExtra>(),
-            ..Default::default()
-        },
+        extra: FormatterTerminalExtra { ..Default::default() },
         selection,
     }
 }
@@ -193,79 +306,34 @@ fn grid_ref_text(grid_ref: &sys::GhosttyGridRef, codepoints: &mut Vec<u32>) -> O
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn terminal(cols: u16, rows: u16, text: &str) -> Terminal {
-        let mut term = Terminal::new(cols, rows, 1_000_000, Callbacks::default()).unwrap();
-        term.vt_write(text.as_bytes());
-        term
-    }
-
-    fn row_text(term: &Terminal, row: u64) -> String {
-        term.screen_row_text(row).unwrap().cells.iter().map(|cell| cell.text.as_str()).collect()
-    }
-
-    #[test]
-    fn copy_mode_screen_row_text_reports_wide_cells_and_soft_wraps() {
-        let term = terminal(4, 3, "ABC橋D");
-        let first = term.screen_row_text(0).unwrap();
-        assert!(first.wraps, "a row that overflowed must report its soft wrap");
-        assert_eq!(first.cells[3].width, CellWidth::SpacerHead);
-        let second = term.screen_row_text(1).unwrap();
-        assert!(!second.wraps);
-        assert_eq!(second.cells[0].text, "橋");
-        assert_eq!(second.cells[0].width, CellWidth::Wide);
-        assert_eq!(second.cells[1].width, CellWidth::SpacerTail);
-        assert_eq!(second.cells[2].text, "D");
-        assert_eq!(row_text(&term, 0), "ABC");
-        assert!(term.screen_row_text(999).is_none());
-    }
-
-    #[test]
-    fn copy_mode_search_screen_covers_scrollback_and_filters_case() {
-        let lines: String = (0..40).map(|n| format!("Foo foo {n:02}\r\n")).collect();
-        let mut term = terminal(30, 5, &lines);
-        assert!(term.history_rows() > 0, "the fixture must reach scrollback");
-
-        let insensitive = term.search_screen("foo", false, 1_000).unwrap();
-        assert_eq!(insensitive.matches.len(), 80);
-        assert!(!insensitive.truncated);
-        let first = insensitive.matches[0];
-        assert_eq!((first.start.row, first.start.column), (0, 0));
-        assert_eq!((first.end.row, first.end.column), (0, 2));
-        assert!(insensitive.matches.windows(2).all(|pair| {
-            (pair[0].start.row, pair[0].start.column) < (pair[1].start.row, pair[1].start.column)
-        }));
-
-        let sensitive = term.search_screen("Foo", true, 1_000).unwrap();
-        assert_eq!(sensitive.matches.len(), 40);
-        assert!(sensitive.matches.iter().all(|range| range.start.column == 0));
-
-        let limited = term.search_screen("foo", false, 3).unwrap();
-        assert!(limited.truncated);
-        assert_eq!(limited.matches.len(), 3);
-        assert_eq!(limited.matches[2].start.row, 39, "the limit keeps the newest matches");
-
-        assert!(term.search_screen("absent", false, 10).unwrap().matches.is_empty());
-    }
-
-    #[test]
-    fn copy_mode_search_screen_matches_across_a_soft_wrap() {
-        let mut term = terminal(4, 3, "xxabcdyy");
-        let found = term.search_screen("abcd", false, 10).unwrap();
-        assert_eq!(found.matches.len(), 1);
-        let range = found.matches[0];
-        assert_eq!((range.start.row, range.start.column), (0, 2));
-        assert_eq!((range.end.row, range.end.column), (1, 1));
-    }
-
-    #[test]
-    fn copy_mode_block_selection_text_cuts_columns() {
-        let mut term = terminal(10, 4, "abcdef\r\nghijkl\r\nmnopqr");
-        assert_eq!(
-            term.block_selection_text_absolute((3, 2), (1, 0)).as_deref(),
-            Some("bcd\nhij\nnop")
-        );
+impl Terminal {
+    /// Tests: `screen_row_text` as it was, a page-list walk per cell and one more for the wrap
+    /// flag: the oracle the one-walk-per-row read is checked against, and the bench's "before".
+    pub(crate) fn screen_row_text_per_cell(&self, row: u64) -> Option<ScreenRowText> {
+        let cols = self.cols();
+        if cols == 0 {
+            return None;
+        }
+        let mut cells = Vec::with_capacity(usize::from(cols));
+        let mut codepoints = Vec::new();
+        for column in 0..cols {
+            let grid_ref = self.grid_ref(sys::GHOSTTY_POINT_TAG_SCREEN, column, row)?;
+            let mut raw = sys::GhosttyCell::default();
+            check(unsafe { sys::ghostty_grid_ref_cell(&grid_ref, &mut raw) }).ok()?;
+            let width = crate::render::cell_width(raw);
+            let text = grid_ref_text(&grid_ref, &mut codepoints)?;
+            cells.push(ScreenTextCell { text, width });
+        }
+        let wraps = self.row_flag(sys::GHOSTTY_POINT_TAG_SCREEN, row, sys::GHOSTTY_ROW_DATA_WRAP)
+            == Some(true);
+        Some(ScreenRowText { cells, wraps })
     }
 }
+
+#[cfg(test)]
+#[path = "screen_row_text_tests.rs"]
+mod screen_row_text_tests;
+
+#[cfg(test)]
+#[path = "terminal_screen_text_tests.rs"]
+mod tests;

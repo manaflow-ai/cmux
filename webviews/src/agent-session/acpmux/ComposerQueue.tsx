@@ -9,15 +9,19 @@
 // past the last goes back to the prompt), Return edits it in place, ⌥↑/⌥↓ move it in the queue
 // and Delete removes it. Esc goes back to the prompt.
 //
-// Every row shows ChatGPT's and Codex's actions, in their order, on hover and while focus is in the
-// row (Leo, 2026-10-21: "is this really
-// the right order? ... I thought we had a trash can"): Steer (its word beside its ↪ glyph), a trash
-// can that deletes the prompt, and a ⋯ menu with Edit message, Open in side chat (where the chat
-// can open one) and Turn off queueing (queueing.ts). Steer is the user's override: it steers the
+// Every row shows its actions on hover and while focus is in the row: Steer (its word beside its ↪
+// glyph), a pencil that takes the prompt back into the composer to edit, and a trash can that deletes
+// it (Leo, 2026-10-21: "I thought we had a trash can"). A held prompt (folder trust) shows the same
+// row without Steer. There is no ⋯ menu (2026-11-28): Edit message in place, Open in side chat (where
+// the chat can open one) and Turn off queueing (queueing.ts) are in the row's right-click menu. Steer
+// is the user's override: it steers the
 // prompt into the running turn and stops only its current step, so the agent reads it at once and
-// the turn runs on; to an agent that cannot steer it runs next. It never cancels a turn. Only a
+// the turn runs on. An agent that cannot steer (Antigravity, Gemini) cannot read it mid-turn, so
+// Steer stops the running turn and runs the prompt next (`_acpmux/queue_edit` `steer`): a deliberate Steer
+// reaches the model now, never only after the turn (Lucas, 2026-11-28). Only a
 // click steers, never a key: a held or repeated key once sent row after row (claude-sr2,
-// 2026-10-20). The row's right-click menu has Steer, Edit message, the moves and Delete.
+// 2026-10-20). The row's right-click menu has Steer, Edit message, Open in side chat, Turn off
+// queueing, the moves and Delete.
 //
 // Another agent's message waiting in the queue (`message`, direct.ts `queuedMessage`) is not the
 // person's prompt, and it is no row here (Leo, 2026-10-25: "I don't know why these things are queued
@@ -42,42 +46,42 @@
 // where it stops, its end too. It stays open for its chat until closed (not across reloads);
 // prompts sent now always show.
 import { RESUME_NOTE_DELAY_MS, useAfterDelay } from "./afterDelay";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "./icons/Icon";
 import { QueuedImages } from "./QueuedImages";
 import type { QueuedVideo } from "./queuedImagesModel";
 import { framesNoteVideo } from "./composer/videoPrompt";
 import type { AcpmuxSnapshot, QueueEdit } from "./model";
+import { resumePausedQueue } from "./queuePause";
 import type { ComposerAttachment } from "./attachments";
-import type { Translate } from "./i18n";
+import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
-import { Menu, MenuButton, MenuItem, MenuPopup } from "../../ui/Menu";
+import { KeyHint } from "../../ui/KeyHint";
 
 import { lacksImageBytes, ownQueue, queuedAttachments } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
 import { AuthorChip } from "./multiplayer/Faces";
 import { pickedSkillsOf, withSkillDollars, withoutSkillDollars, type SlashCommand } from "./slashCommands";
-import { useSkillWords } from "./conversation/skillWords";
+import { type SkillWords, useSkillWords } from "./conversation/skillWords";
+import { answerPreview } from "./conversation/nextStepAsk";
 import { withSkillWords } from "./conversation/withSkillWords";
-import { type QueuedEntry, shownText } from "./composerQueueModel";
+import { claimedReply } from "./conversation/waitingAskStore";
+import { type QueuedEntry, shownText, heldReason, uniqueById } from "./composerQueueModel";
 import { acpmuxPerf } from "./perf";
 import { rovingTabStopProps } from "../../ui/listRowKeyboard";
+import { watchPress } from "../../ui/pressRelease";
+import { revealControls } from "../../ui/revealCover";
 import { focusRoute } from "../../ui/focusRoute";
-/** A queue of more queued prompts than this folds; folded, it shows `FOLD_SHOWS` of them. */
+import { intl } from "../../ui/intl";
+import { noteUnpopOrigin } from "./conversation/unpopMorph";
+/** A queue longer than this folds; folded, it shows `FOLD_SHOWS` prompts. */
 const FOLD_AT = 3;
 const FOLD_SHOWS = 2;
-/** The chats whose long queue is open, for this page's life. */
+/** Chats whose long queue is open, for this page's life. */
 const openQueues = new Set<string>();
 
-// The list rests on whole rows (captures of 436917b and f1a737b, 2026-10-15). Its height is the
-// bottom of the last row that fits under its cap: the CSS cap folded, the third row's bottom opened
-// (so opening moves the chat above by about a row, whatever the rows' heights), and opening lands at
-// its top. A row focused from the keyboard scrolls in whole (the paused note with the first);
-// a press never scrolls the list (the row under it moved before the release, so a click on a row the
-// edge cut landed on another or none: Leo, 2026-10-20). A row the edge cuts still draws (a blank
-// slot read as a missing prompt).
+// The list rests on whole rows (captures of 436917b and f1a737b, 2026-10-15). Its height is the bottom of the last row fitting under its cap: the CSS cap folded, the third row's bottom opened; opening lands at the top. A keyboard-focused row scrolls in whole (the paused note with the first). A press never scrolls the list: the row moved before the release, so a click on an edge-cut row hit another or none (Leo, 2026-10-20). An edge-cut row still draws (a blank slot read as a missing prompt).
 
-/** Where `el` sits in the list's content, from its top (not moved by scrolling). */
 function offsets(list: HTMLElement, el: Element) {
   const origin = list.getBoundingClientRect().top - list.scrollTop;
   const rect = el.getBoundingClientRect();
@@ -93,19 +97,17 @@ function fitList(list: HTMLElement) {
   const items = [...list.children].filter((el) => !el.hasAttribute("hidden"));
   const rows = items.filter((el) => el.classList.contains("acpmux-queued"));
   const opened = list.hasAttribute("data-unfolded") && rows.length > 3;
-  // Where the list would end after each part: at its bottom, or after the last one, below the
-  // list's padding (the padding under a row the list cuts off would show the next row's top).
+  // Where the list would end after each part: its bottom, or for the last, below the padding (padding under a cut row would show the next row's top).
   const ends = items.map((el, index) => offsets(list, el).bottom + (index === items.length - 1 ? pad : 0));
   let cap = opened ? offsets(list, rows[2]).bottom : parseFloat(style.getPropertyValue("--acpmux-queue-max")) || 132;
-  // The paused note and the next prompt always show whole, even one opened past the cap.
+  // The paused note and next prompt always show whole, even past the cap.
   if (rows[0]) cap = Math.max(cap, ends[items.indexOf(rows[0])]);
   const fit = ends.filter((end) => end <= cap + 0.5).at(-1) ?? cap;
   const height = `${fit}px`;
   if (list.style.maxHeight !== height) list.style.maxHeight = height;
 }
 
-/// The queue's fit-ready marker is a paint boundary, but a gallery/test DOM may expose a window
-/// without requestAnimationFrame. Keep the marker and its cleanup deterministic there too.
+/// The fit-ready marker is a paint boundary, but a gallery/test DOM may lack requestAnimationFrame; keep marker and cleanup deterministic there.
 function requestFitFrame(document: Document, callback: FrameRequestCallback): number {
   const view = document.defaultView;
   if (typeof view?.requestAnimationFrame === "function") return view.requestAnimationFrame(callback);
@@ -120,7 +122,7 @@ function cancelFitFrame(document: Document, handle: number): void {
   else clearTimeout(handle);
 }
 
-/** Scrolls the list so `row` shows whole, starting at a row's top (the paused note's, for the first). */
+/** Scrolls so `row` shows whole, from its top (the paused note's, for the first). */
 function reveal(list: HTMLElement, row: HTMLElement) {
   const { top, bottom } = offsets(list, row);
   const view = list.clientHeight;
@@ -136,12 +138,10 @@ function reveal(list: HTMLElement, row: HTMLElement) {
   if (Math.abs(to - list.scrollTop) > 0.5) list.scrollTop = to;
 }
 
-/// A prompt's videos in order, as its parts carry them, for their tiles (QueuedImages.tsx): a file
-/// part's `video`, or after a reload, when the parts keep no `video`, the frames note that came after
-/// it (composer/videoPrompt.ts `framesNote`).
+/// A prompt's videos in order for their tiles (QueuedImages.tsx): a file part's `video`, or after a reload the following frames note (composer/videoPrompt.ts `framesNote`).
 function promptVideos(entry: QueuedEntry): QueuedVideo[] | undefined {
   const videos: QueuedVideo[] = [];
-  // The last video a file part described, whose own note comes next and adds nothing.
+  // The last video a file part described; its own note adds nothing.
   let described: string | undefined;
   for (const part of entry.inlineParts ?? []) {
     if (part.kind === "text") {
@@ -156,10 +156,7 @@ function promptVideos(entry: QueuedEntry): QueuedVideo[] | undefined {
   return videos.length ? videos : undefined;
 }
 
-/// The most a held list may grow to: the room the pane leaves the composer's stack, that is the
-/// floating dock's max-height and the pane under its header (44px) less the transcript's least room
-/// (64px, bottomStack.css), whichever is less. Not the list's resting cap (--acpmux-queue-max): a
-/// row opened under the pointer may take the list past it, so nothing under the pointer moves.
+/// The most a held list may grow to: the dock's max-height and the pane under its 44px header less the transcript's least room (64px, bottomStack.css), whichever is less. Not the resting cap (--acpmux-queue-max): a row opened under the pointer may pass it so nothing under the pointer moves.
 function heldCap(list: HTMLElement, now: number): number {
   const view = list.ownerDocument.defaultView;
   let cap = Infinity;
@@ -171,24 +168,50 @@ function heldCap(list: HTMLElement, now: number): number {
   return cap;
 }
 
-/** Row `id` of `list`, matched by its prompt id (no selector escaping: an id may hold any character). */
+/** Row `id` of `list` by prompt id (no selector escaping: an id may hold any character). */
 function rowOf(list: HTMLElement | null | undefined, id: string): HTMLElement | undefined {
   return [...(list?.querySelectorAll<HTMLElement>(":scope > .acpmux-queued") ?? [])].find(
     (row) => row.dataset.promptId === id,
   );
 }
 
-/** Shows the row's whole text as a tooltip only when its one line (the button's inner text) cuts it off. */
+/** Sets the row's whole text as tooltip only when its one line is cut off. */
 function titleWhenTruncated(event: React.PointerEvent<HTMLElement>, prompt: string) {
   const button = event.currentTarget;
   const text = button.firstElementChild ?? button;
-  if (text.scrollWidth > text.clientWidth || text.scrollHeight > text.clientHeight + 1) button.title = prompt;
+  // Hover actions lie over the text's end (`.ui-reveal-text`), cutting it too. A one-line box's scrollWidth never falls under clientWidth, so fitting text is measured by content width.
+  const covered = parseFloat(getComputedStyle(text).getPropertyValue("--ui-reveal-controls-w")) || 0;
+  const cut = text.scrollWidth > text.clientWidth || (covered > 0 && contentWidth(text) > text.clientWidth - covered);
+  if (cut || text.scrollHeight > text.clientHeight + 1) button.title = prompt;
   else button.removeAttribute("title");
 }
 
-/// Bridge failures whose request may already have reached acpmux (it answered late, the socket
-/// closed after sending, or the reply was malformed or lost after the edit applied: `native.failed`);
-/// every other rejection (`native.not_connected`, a typed refusal) means the edit was not applied.
+/// A queued prompt's words in its row. A skill's `/name`, and the command it starts with, draw as in
+/// the prompt's bubble (SkillWord.tsx). An answer to an ask (a card clicked while the turn runs,
+/// nextStepAsk.ts `answerPrompt`) reads as the answer, the question it answers muted after it,
+/// never its raw `> ` quote (Leo, 2026-11-19: "odd looking").
+function QueuedPromptWords({ prompt, skills }: { prompt: string; skills: SkillWords }) {
+  const answered = answerPreview(prompt);
+  const words = (text: string) =>
+    withSkillWords(withoutSkillDollars(text, skills), skills.words, undefined, skills.leading);
+  // A quote the card's claims know reads as its answer alone (`claimedReply`), as before the row's preview.
+  if (!answered) return <>{words(claimedReply(prompt) ?? prompt)}</>;
+  return (
+    <>
+      {words(answered.answer)}
+      <span className="acpmux-queued-quote">{answered.question}</span>
+    </>
+  );
+}
+
+/** The width `el`'s content lays out at, whatever its box cuts. */
+function contentWidth(el: Element): number {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  return range.getBoundingClientRect?.().width ?? 0;
+}
+
+/// Bridge failures whose request may have reached acpmux (late answer, socket closed after sending, or reply malformed or lost after the edit applied: `native.failed`); every other rejection (`native.not_connected`, a typed refusal) means not applied.
 const UNCERTAIN_CODES = new Set([
   "native.timed_out",
   "native.failed",
@@ -200,86 +223,100 @@ const mayHaveReachedAcpmux = (error: unknown) => {
   return typeof code === "string" && UNCERTAIN_CODES.has(code);
 };
 
-/// Memoised: the composer renders on every key (its text is its state); a queue whose props did not
-/// change draws nothing and lays out nothing for it.
+/// Memoised: the composer renders on every key; unchanged props draw and lay out nothing.
 export const ComposerQueue = React.memo(function ComposerQueue({
   queue,
   chat,
   paused,
   pauseReason,
+  pauseSaid = false,
+  heldUntil,
+  running = true,
+  canSteer = true,
+  hasRunningSubagents = false,
   t,
   onRemove,
   onCancelEdit,
   onChange,
   onLost,
   onLeave,
+  onList,
   readImage,
   onSideChat,
   commands,
   wakeNoteDelayMs = RESUME_NOTE_DELAY_MS,
 }: {
-  /// How long a prompt held for a waking Cloud machine waits before its note says so (afterDelay.ts);
-  /// the gallery's settled variants pass 0.
+  /// How long a prompt held for a waking Cloud machine waits before its note says so (afterDelay.ts); gallery settled variants pass 0.
   wakeNoteDelayMs?: number;
   queue: AcpmuxSnapshot["queue"];
   /// The chat the queue belongs to: a long queue opened stays open for it.
   chat?: string;
-  /// A turn failed and the queue waits for Resume (acpmux `queuePaused`).
+  /// A turn failed; the queue waits for Resume (acpmux `queuePaused`).
   paused?: boolean;
-  /// That turn's error (queuePause.ts), which the paused note names.
+  /// That turn's error (queuePause.ts), named by the paused note.
   pauseReason?: string;
+  /// Another surface already says the pause with reason and Resume: the paused note stays out, prompts stay listed. The composer passes none since its status dot was removed (Leo, 2026-11-30).
+  pauseSaid?: boolean;
+  /// The account's rate limit holds every turn until this time (Unix ms, `rateLimitedUntil`): what
+  /// was sent meanwhile waits here, and the note says until when instead of leaving it unsaid.
+  heldUntil?: number;
+  /// Whether a turn is currently running in this chat. While idle (e.g. queue paused after an
+  /// error or stop), the row action sends immediately with no running turn to interrupt or steer,
+  /// so it labels itself "Send now" with no stop-turn tooltip.
+  running?: boolean;
+  /// Whether the running harness takes a mid-turn steer (`summary.steering !== false`). When false
+  /// (Antigravity, Gemini) while a turn runs, clicking the row action cancels the running turn and
+  /// sends next, so the button labels itself "Stop & send" instead of "Steer".
+  canSteer?: boolean;
+  /// Whether subagents are actively running in this chat: on a non-steering harness, stopping the
+  /// turn cancels them too, so the Stop & send tooltip warns about running subagents.
+  hasRunningSubagents?: boolean;
   t: Translate;
-  /// Withdraws a waiting prompt; false when it already started (it then leaves with the turn).
+  /// Withdraws a waiting prompt; false when it already started.
   onRemove?(id: string): Promise<boolean>;
-  /// Pulls a queued prompt into the composer, preserving its text and images.
+  /// Pulls a queued prompt into the composer with its text and images.
   onCancelEdit?(id: string, text: string, attachments: ComposerAttachment[]): Promise<boolean>;
   /// Changes a waiting prompt (`_acpmux/queue_edit`); false when it already started.
   onChange?(id: string, edit: QueueEdit): Promise<boolean>;
-  /// An edit of a prompt that started meanwhile: its text goes back to the prompt, so it is kept.
-  /// `id` is the prompt's row.
+  /// An edit of a prompt that started meanwhile: its text goes back to the prompt. `id` is the row.
   onLost?(text: string, id: string): void;
   /// Focus leaves the queue for the prompt.
   onLeave?(): void;
-  /// Reads an image a queued prompt sends by its acpmux id, as a data URL (`_acpmux/attachment`).
+  /// Hears the list mount (element) and leave (null): the composer marks its form `data-queue` from it, never `:has(> .acpmux-composer-queue)` (transcript-motion-model step 7).
+  onList?(list: HTMLOListElement | null): void;
+  /// Reads a queued prompt's image by acpmux id as a data URL (`_acpmux/attachment`).
   readImage?(id: string): Promise<string | undefined>;
-  /// Opens a side chat that asks this prompt (as `/btw` does) and withdraws it from the queue; false
-  /// when it already started. Absent where the chat opens no side chat.
+  /// Opens a side chat asking this prompt (as `/btw`) and withdraws it; false when it already started. Absent where no side chat opens.
   onSideChat?(id: string, prompt: string): Promise<boolean>;
-  /// The chat's command list: a queued prompt reads its Codex skills `/name` and an edit saves them
-  /// as `/$name` (slashCommands.ts), a skill added in the edit too.
+  /// The chat's commands: queued prompts read Codex skills `/name`; an edit saves them as `/$name` (slashCommands.ts), including skills added in the edit.
   commands?: readonly SlashCommand[];
 }) {
   acpmuxPerf.render("composer:queue");
   const skills = useSkillWords(commands);
-  // A row leaves as soon as it is removed; it comes back only if acpmux kept it waiting.
+  // A row leaves once removed; it returns only if acpmux kept it waiting.
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const leavingNow = useRef(leaving);
   leavingNow.current = leaving;
-  // A successful Send now is reflected by acpmux's next snapshot, but the action must disappear
-  // immediately after the queue_edit reply so a second click cannot resend it.
+  // acpmux's next snapshot reflects a successful Send now, but the action must vanish right after the queue_edit reply so a second click cannot resend.
   const [sentNow, setSentNow] = useState<ReadonlySet<string>>(new Set());
   const queueing = useQueueing();
   const [editing, setEditingId] = useState<string>();
-  // The open edit as the latest render saw it, for a call that settles later.
+  // The open edit as the latest render saw it, for calls settling later.
   const editingNow = useRef<string | undefined>(undefined);
   editingNow.current = editing;
-  // Each row's latest Save: an older one that settles after a newer one began must not reopen its
-  // superseded text (the newer save's editor, or its result, is the one that counts).
+  // Each row's latest Save: an older one settling after a newer began must not reopen superseded text.
   const saveGeneration = useRef(new Map<string, number>());
-  // Saves not yet answered, per row. Cancel and edit waits for them: it hands the composer the text
-  // the row shows, which a Save in flight is about to change, and a Save failing after the row was
-  // taken back would restore its own text beside it.
+  // Unanswered Saves per row. Cancel and edit waits for them: a Save in flight changes the text it hands the composer, and one failing after the row was taken back would restore its text beside it.
   const savesPending = useRef(new Map<string, number>());
   const settleSave = (id: string) => {
     const left = (savesPending.current.get(id) ?? 1) - 1;
     if (left > 0) savesPending.current.set(id, left);
     else savesPending.current.delete(id);
   };
-  // The authoritative queue and the rows hidden while their removal is pending, for calls that settle later.
+  // The authoritative queue and rows hidden pending removal, for calls settling later.
   const queueNow = useRef(queue);
   queueNow.current = queue;
-  // Typed text of Saves that failed before acpmux had them while another editor was open (or a
-  // sibling's recovery was just claimed): each waits, per row, for the editor to be free again.
+  // Typed text of Saves that failed before acpmux had them while another editor was open (or a sibling's recovery was claimed): each waits per row for a free editor.
   const recovered = useRef(new Map<string, { text: string; original: string; generation: number }>());
   // The images the open edit drops from its prompt.
   const [dropped, setDropped] = useState<ReadonlySet<string>>(new Set());
@@ -287,39 +324,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     setDropped(new Set());
     setEditingId(id);
   };
-  // Rows opened to their whole text (a row shows two lines until it is opened).
+  // Rows opened to their whole text (a row shows two lines until opened).
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   // Whether a long queue shows whole (the composer keys this component by chat).
   const [unfolded, setUnfolded] = useState(() => chat !== undefined && openQueues.has(chat));
   // The person's prompts only: another agent's message draws in the transcript.
-  const shown = ownQueue(queue).filter((entry) => !leaving.has(entry.id));
-  // A waking machine stays out of sight at first (cloudWake.ts, afterDelay.ts): the held prompt shows
-  // at once, as a sent one does, and its note's line is there from the same frame, empty, until the
-  // wake has taken longer than the threshold; then "Waking the machine…" fades into it.
+  const shown = uniqueById(ownQueue(queue)).filter((entry) => !leaving.has(entry.id));
+  // A waking machine stays hidden at first (cloudWake.ts, afterDelay.ts): the held prompt shows at once, its note line is there empty from the same frame until the wake exceeds the threshold, then "Waking the machine…" fades in.
   const wakeNoteShown = useAfterDelay(
     shown.some((entry) => entry.waking),
     wakeNoteDelayMs,
   );
-  // The list's fit, hold and refocus layout effects (below) run when something it draws from changes
-  // (its rows and their state, the fold, the open edit, the notes, the skill words and the strings),
-  // never on a render that changed none of them, so such a render reads no row's box. A row's own
-  // change of height (its images read) is the rows' ResizeObserver's.
-  // Opening or closing a row under the pointer never moves what is under the pointer (Leo,
-  // 2026-10-30: "its expansion animation makes the hovered buttons shift layout"). A row's actions
-  // sit on its last line (composerStates.css), and the list sits on the composer, so it grows and
-  // shrinks at its top: the list changes by exactly what the row did, at once and with no
-  // animation, so the row's last line, its actions and every row below stay where they were, and
-  // all of the opened text shows (no scroll). Until the pointer leaves, the list keeps that height
-  // instead of fitting its rows again; then it fits them.
+  // The fit, hold and refocus layout effects run only when something they draw from changes (rows and state, fold, open edit, notes, skill words, strings), so other renders read no row's box. A row's own height change (images read) is the rows' ResizeObserver's.
+  // Opening or closing a row under the pointer never moves what is under it (Leo, 2026-10-30: "its expansion animation makes the hovered buttons shift layout"). Row actions sit on its last line (composerStates.css) and the list sits on the composer, so the list grows and shrinks at its top by exactly the row's change, at once, without animation. Until the pointer leaves, the list keeps that height; then it fits its rows.
   const held = useRef(false);
   // The pointer that pressed a row's text, read by its click.
   const pressedBy = useRef<string>(undefined);
-  // A row the pointer just opened or closed, with its height and the list's before, for the
-  // layout effect that sizes the list once the row draws.
+  // A row the pointer just toggled, with its height and the list's before, for the layout effect that sizes the list.
   const resized = useRef<{ id: string; row: number; list: number }>(undefined);
-  // The row whose pointer toggle holds the list: the hold is that row's, and goes with it.
+  // The row whose pointer toggle holds the list; the hold goes with it.
   const heldId = useRef<string>(undefined);
-  // While a hold lasts: the observers that give room back when the stack around the list grows.
+  // While a hold lasts: observers that give room back when the surrounding stack grows.
   const holding = useRef<{ disconnect(): void }>(undefined);
   /** Ends the hold now: the list fits its rows again. */
   const release = (current: HTMLElement | null) => {
@@ -328,17 +353,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     holding.current?.disconnect();
     holding.current = undefined;
     if (!current) return;
-    // Fit while [data-held] still turns the max-height transition off, and have the browser take
-    // the new height (a style read) before the transition comes back: the list shrinks at once,
-    // never animating down over a blank band (closing takes effect on the click).
+    // Fit while [data-held] still disables the max-height transition, and force a style read before it returns: the list shrinks at once, never animating over a blank band.
     current.style.removeProperty("min-height");
     fitList(current);
     void current.ownerDocument.defaultView?.getComputedStyle(current).maxHeight;
     current.removeAttribute("data-held");
   };
   const toggle = (id: string, hovered: boolean) => {
-    // Only a hovering pointer's click holds it: a key or a touch has no pointer on the list to
-    // leave it, and must never keep the list from fitting.
+    // Only a hovering pointer's click holds: a key or touch has no pointer to leave, and must never block fitting.
     held.current = hovered;
     heldId.current = hovered ? id : undefined;
     const current = list.current;
@@ -357,8 +379,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       return next;
     });
   };
-  // The list follows the row the pointer opened or closed, by exactly its change, before the frame
-  // paints.
+  // The list follows the pointer-toggled row by exactly its change, before paint.
   useLayoutEffect(() => {
     const was = resized.current;
     const current = list.current;
@@ -367,22 +388,19 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const row = rowOf(current, was.id);
     if (!row) return;
     const want = Math.max(0, was.list + row.getBoundingClientRect().height - was.row);
-    // Never past the list's own cap, nor past the room the pane leaves the stack: a very long prompt
-    // in a short pane would otherwise push the composer off the pane. Past it, the list scrolls.
+    // Never past the list's cap or the room the pane leaves the stack, or a long prompt in a short pane pushes the composer off. Past it, the list scrolls.
     const height = Math.min(want, Math.max(was.list, heldCap(current, was.list)));
-    // No max-height transition for this change (composerStates.css [data-held]).
     current.setAttribute("data-held", "");
     current.style.maxHeight = `${height}px`;
     current.style.minHeight = `${height}px`;
-    // Capped, the opened row's end (its error, its last lines) scrolls into view inside the list.
+    // Capped: scroll the opened row's end (error, last lines) into view.
     if (height < want - 0.5) {
       const end = offsets(current, row).bottom - current.clientHeight;
       if (end > current.scrollTop) current.scrollTop = end;
     }
   }, [open]);
-  // A hold outlives nothing it holds for: once its row leaves the queue (deleted, sent, steered,
-  // run), or a row leaving makes the held height more than the rows left need, the list fits its
-  // rows at once instead of keeping a blank band until the pointer leaves.
+  // A hold ends when its row leaves the queue (deleted, sent, steered, run) or the held height exceeds
+  // what the remaining rows need: the list fits at once, no blank band until pointerleave.
   useLayoutEffect(() => {
     const current = list.current;
     if (!held.current || !current) return;
@@ -392,14 +410,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const pad = parseFloat(current.ownerDocument.defaultView?.getComputedStyle(current).paddingBottom ?? "") || 0;
     const need = last ? offsets(current, last).bottom + pad : 0;
     if (need < parseFloat(current.style.minHeight || "0") - 0.5) release(current);
-  }, [queue, leaving, sentNow, editing, dropped, open, unfolded, paused, pauseReason, wakeNoteShown, skills, t]);
-  // A held list gives room back when the stack around it grows (a permission card or a question
-  // arrives under the pointer, the pane shortens): past the room the pane leaves the stack, or by
-  // what a part above it has had to give up since the hold began (bottomStack.css shrinks those
-  // first, so a card would otherwise sit cut to one row over a held queue), it shrinks and scrolls.
-  // While a hold lasts, a ResizeObserver on the dock, the pane, the parts above the list and their
-  // contents, and a MutationObserver for parts that arrive; both disconnect when the hold ends or
-  // the list goes.
+  }, [
+    queue,
+    leaving,
+    sentNow,
+    editing,
+    dropped,
+    open,
+    unfolded,
+    paused,
+    pauseReason,
+    pauseSaid,
+    heldUntil,
+    wakeNoteShown,
+    skills,
+    t,
+  ]);
+  // A held list gives room back when the stack around it grows (card or question arrives, pane
+  // shortens): past the room the pane leaves, or what a part above gave up since the hold began
+  // (bottomStack.css shrinks those first), it shrinks and scrolls. During a hold a ResizeObserver
+  // watches the dock, pane, parts above and their contents, and a MutationObserver watches arrivals;
+  // both disconnect when the hold or list ends.
   useLayoutEffect(() => {
     const current = list.current;
     if (!held.current || !current) {
@@ -411,7 +442,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const view = current.ownerDocument.defaultView;
     const dock = current.closest<HTMLElement>(".acpmux-dock");
     const main = current.closest<HTMLElement>(".acpmux-main");
-    /// The parts of the stack drawn above the list (a question, a permission card, notices).
+    /// Parts of the stack above the list (question, permission card, notices).
     const above = () =>
       dock
         ? [...dock.querySelectorAll<HTMLElement>(":scope > *, :scope > .acpmux-composer > *")].filter(
@@ -421,13 +452,13 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               (part.compareDocumentPosition(current) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
           )
         : [];
-    /// How much of its own height (to its own max-height) the stack has squeezed out of a part.
+    /// How much of its own height (to max-height) the stack has squeezed out of a part.
     const squeezed = (part: HTMLElement) => {
       const max = parseFloat(view?.getComputedStyle(part).maxHeight ?? "");
       return Math.max(0, Math.min(part.scrollHeight, Number.isFinite(max) ? max : Infinity) - part.clientHeight);
     };
-    // What each part had given up when the hold began: only what it gives up after is handed back,
-    // so the hold itself never moves the list under the pointer.
+    // What each part had given up when the hold began: only later shrinkage is handed back, so the
+    // hold never moves the list under the pointer.
     const before = new WeakMap(above().map((part) => [part, squeezed(part)]));
     const shrinkToRoom = () => {
       if (!held.current || !current.isConnected) return;
@@ -446,7 +477,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       for (const box of [dock, main]) if (box) observer.observe(box);
     };
     watch();
-    // A part that arrives later (the card), or a card a part gains, is watched too and measured at once.
+    // Later-arriving parts, or a card a part gains, are watched too and measured at once.
     const arrivals = new (view?.MutationObserver ?? MutationObserver)(() => {
       watch();
       shrinkToRoom();
@@ -466,19 +497,18 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     },
     [],
   );
-  /** Fits the list to its rows, unless a row the pointer opened holds its height. */
+  /** Fits the list to its rows unless a pointer-opened row holds its height. */
   const fit = (current: HTMLElement) => {
     if (!held.current) fitList(current);
   };
-  // What the open edit holds now: a prompt that starts while it is edited hands it to the prompt.
+  // The open edit; a prompt starting mid-edit hands it to the prompt.
   const draft = useRef<{ id: string; original: string; text: string }>(undefined);
-  // Reopens the next waiting recovery once the editor is free; a row that is gone by then hands its
-  // text back to the composer, and one saved again since is dropped (its newer save counts).
+  // Reopens the next waiting recovery once the editor is free; a row gone by then hands its text to
+  // the composer, and one saved again since is dropped (the newer save counts).
   const reopenRecovered = () => {
     for (const [id, waiting] of recovered.current) {
-      // The authoritative queue decides whether a row is gone, never what is drawn: a row hidden
-      // while its removal is still pending is not gone (the removal can be refused and the row
-      // come back), so its text waits for the answer instead of going to the composer too.
+      // The authoritative queue decides if a row is gone, never what is drawn: a row hidden for a pending
+      // removal may come back if refused, so its text waits for the answer.
       const row = queueNow.current.find((entry) => entry.id === id && entry.author === undefined);
       if (row && leavingNow.current.has(id)) continue;
       recovered.current.delete(id);
@@ -491,29 +521,39 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       }
     }
   };
-  // The layout effect below runs on queue changes only, and calls the latest closure.
+  // The layout effect below runs only on queue changes and calls the latest closure.
   const reopenRecoveredRef = useRef(reopenRecovered);
   reopenRecoveredRef.current = reopenRecovered;
-  // A waiting recovery is revisited when the authoritative queue, the rows hidden for a pending
-  // removal, or the open editor change: a refused removal brings the row (and its text) back, an
-  // accepted one hands the text to the composer.
+  // Revisit a waiting recovery when the queue, the pending-removal rows, or the editor change: a
+  // refused removal restores the row and text, an accepted one hands the text to the composer.
   useLayoutEffect(() => {
     if (editing === undefined && recovered.current.size > 0) reopenRecoveredRef.current();
   }, [queue, leaving, editing]);
   // The row a move keeps focus on, once the new order draws.
   const refocus = useRef<string>(undefined);
   const list = useRef<HTMLOListElement>(null);
+  const listHeard = useRef(onList);
+  useLayoutEffect(() => {
+    listHeard.current = onList;
+  });
+  const attachList = useCallback((node: HTMLOListElement | null) => {
+    list.current = node;
+    listHeard.current?.(node);
+  }, []);
   const unfold = (next: boolean) => {
     setUnfolded(next);
     if (chat === undefined) return;
     if (next) openQueues.add(chat);
     else openQueues.delete(chat);
   };
-  // The row that takes focus once it draws: the next one after a row leaves, when it was folded.
+  // Row to focus once drawn: the next after a leaving row when folded.
   const focusNext = useRef<string>(undefined);
   const foldButton = useRef<HTMLButtonElement>(null);
-  // A press in the list, until its release: the focus it gives a row does not scroll the list.
+  // A press in the list until release: the focus it gives a row does not scroll the list.
   const pressing = useRef(false);
+  // The press's watch (pressRelease.ts); a queue gone mid-press leaves no listener.
+  const stopPress = useRef<() => void>(undefined);
+  useEffect(() => () => stopPress.current?.(), []);
   useEffect(() => {
     setSentNow((current) => {
       const next = new Set(
@@ -528,8 +568,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const kept = [...current].filter((id) => queue.some((entry) => entry.id === id));
       return kept.length === current.size ? current : new Set(kept);
     });
-    // The edited prompt left, or turned out to be a teammate's (its authored record came in while
-    // the editor was open): the editor closes, and what was typed goes back to the composer.
+    // The edited prompt left or became a teammate's (authored record arrived): close the editor and
+    // return the typed text to the composer.
     if (editing && !queue.some((entry) => entry.id === editing && entry.author === undefined)) {
       const open = draft.current;
       if (open?.id === editing && open.text.trim() && open.text !== open.original) onLost?.(open.text.trim(), editing);
@@ -540,28 +580,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       reopenRecoveredRef.current();
     }
   }, [queue, editing, onLost]);
-  // Whole rows only: the list's height, after every draw, when its width changes, and when a row's
-  // height does (a prompt opened to its whole text, its images read).
+  // Whole rows only: fit the list height after every draw, on width change, and on row height change
+  // (prompt opened fully, images read).
   const watched = useRef<{ list: HTMLElement; observer: ResizeObserver; rows: ResizeObserver }>(undefined);
   const fitReadyFrame = useRef<number | undefined>(undefined);
   const wasOpen = useRef(unfolded);
-  // The prompts the list drew last: a prompt that arrives or leaves (a send behind the turn, acpmux
-  // taking the next one) changes the list's height in that frame, never eased (composerStates.css
-  // [data-rows-changed]); the reader's own fold, edit and keyboard toggles keep the move token.
+  // Prompts drawn last: one arriving or leaving (send behind the turn, acpmux taking the next)
+  // changes height in that frame, never eased (composerStates.css [data-rows-changed]); the reader's
+  // own fold, edit and keyboard toggles keep the move token.
   const drawnIds = useRef<string>(undefined);
   useLayoutEffect(() => {
     const current = list.current;
-    // A hold belongs to the list the pointer was on: once that list leaves (the queue emptied) no
-    // pointerleave comes, so a list drawn later starts unheld.
+    // A hold belongs to the list the pointer was on: if it leaves (queue emptied) no pointerleave
+    // comes, so a later list starts unheld.
     if (watched.current?.list !== current) {
       held.current = false;
       heldId.current = undefined;
     }
     if (current) {
-      // Clear the collapsed list's scroll offset before measuring the opened rows. A pointer click
-      // can leave focus on a row that the browser keeps anchored while the list grows; measuring
-      // first then resetting lets that stale offset survive the max-height transition and puts a
-      // row above the list's own top edge (the short-pane queue stack regression).
+      // Clear the collapsed list's scrollTop before measuring opened rows. A clicked row keeps browser
+      // scroll anchoring while the list grows; a stale offset would survive the max-height transition
+      // and put a row above the list's top edge (short-pane queue stack regression).
       const opening = unfolded && !wasOpen.current;
       if (opening) current.scrollTop = 0;
       const firstFit = !current.hasAttribute("data-fit-ready");
@@ -571,8 +610,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       const rowsChanged = drawnIds.current !== undefined && drawnIds.current !== ids && unfolded === wasOpen.current;
       drawnIds.current = ids;
       if (rowsChanged) {
-        // Fit with the transition off, and have the browser take the height (a style read) before it
-        // comes back, as `release` does.
+        // Fit with the transition off; force a style read before restoring it, as `release` does.
         current.setAttribute("data-rows-changed", "");
         fit(current);
         void current.ownerDocument.defaultView?.getComputedStyle(current).maxHeight;
@@ -602,13 +640,27 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         watched.current = { list: current, observer, rows };
       }
     }
-    // The rows drawn now; a row gone stops being watched with its element.
+    // Rows drawn now; a gone row stops being watched with its element.
     const rows = watched.current?.rows;
     if (rows && current) {
       rows.disconnect();
       for (const row of current.querySelectorAll(":scope > .acpmux-queued")) rows.observe(row);
     }
-  }, [queue, leaving, sentNow, editing, dropped, open, unfolded, paused, pauseReason, wakeNoteShown, skills, t]);
+  }, [
+    queue,
+    leaving,
+    sentNow,
+    editing,
+    dropped,
+    open,
+    unfolded,
+    paused,
+    pauseReason,
+    pauseSaid,
+    wakeNoteShown,
+    skills,
+    t,
+  ]);
   useEffect(
     () => () => {
       const document = list.current?.ownerDocument;
@@ -623,7 +675,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     const id = refocus.current;
     const row = id ? list.current?.querySelector<HTMLElement>(`[data-prompt-id="${id}"]`) : null;
     if (row && document.activeElement !== row) focusRoute(row, "system", "the queue changed: its row");
-    // Only while focus is still in the queue (or was dropped with the row that left).
+    // Only while focus is still in the queue (or dropped with the leaving row).
     const next = focusNext.current;
     const into = next ? list.current?.querySelector<HTMLElement>(`[data-prompt-id="${next}"]`) : null;
     const active = document.activeElement;
@@ -631,7 +683,21 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       focusNext.current = undefined;
       focusRoute(into, "system", "the queue changed: the composer");
     }
-  }, [queue, leaving, sentNow, editing, dropped, open, unfolded, paused, pauseReason, wakeNoteShown, skills, t]);
+  }, [
+    queue,
+    leaving,
+    sentNow,
+    editing,
+    dropped,
+    open,
+    unfolded,
+    paused,
+    pauseReason,
+    pauseSaid,
+    wakeNoteShown,
+    skills,
+    t,
+  ]);
   const act = (id: string, action: () => Promise<boolean>) => {
     setLeaving((current) => new Set(current).add(id));
     const restore = () =>
@@ -644,9 +710,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       if (!done) restore();
     }, restore);
   };
-  // Who each row belongs to, as last drawn. A native menu keeps the actions it opened with: one
-  // picked after a row turned out to be a teammate's (its authored record came in while the menu
-  // was open) does nothing, as the row now offers nothing.
+  // Who owns each row, as last drawn. A native menu keeps its opening actions: one picked after the
+  // row turned out to be a teammate's does nothing.
   const owners = (rows: readonly QueuedEntry[]) =>
     rows.map((entry) => `${entry.id}\u0000${entry.author?.id ?? ""}`).join("\u0001");
   const drawnOwners = useRef("");
@@ -655,14 +720,18 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     drawnOwners.current = owners(shown);
     drawnRows.current = shown;
   });
-  // Other agents' messages and inbox notices a failed turn held go in again by themselves (acpmux
-  // `goes_in_by_itself`), and acpmux reads that hold as not paused, so no note stands over nothing of
-  // the person's (Leo, 2026-11-05: "don't show these kinds of things"). A Stop's hold of them waits
-  // for Resume (`cancel.rs`): `paused`, so the note and its Resume stay (review of #36821, F1).
-  if (shown.length === 0 && !(paused && queue.length > 0)) return null;
-  // Prompts sent now come first: queued prompts count from after them.
+  // Other agents' messages and inbox notices held by a failed turn go in by themselves (acpmux
+  // `goes_in_by_itself`) and acpmux reads that hold as not paused, so no note shows (Leo, 2026-11-05:
+  // "don't show these kinds of things"). A Stop's hold waits for Resume (`cancel.rs`): `paused`, so
+  // the note and Resume stay (#36821, F1). acpmux's own prompts (surge digest, subagent resume) are
+  // never rows: they list in Session Info's Background tasks (session-info/agentSide.ts; Leo, 2026-11-24).
+  const lang = usePaneLanguage();
+  const note = paused && !pauseSaid;
+  const holdsUntil = heldUntil !== undefined && heldUntil > Date.now() && shown.length > 0;
+  if (shown.length === 0 && !(note && queue.length > 0)) return null;
+  // Prompts sent now come first; queued prompts count after them.
   const steering = shown.filter((entry) => entry.next).length;
-  // A long queue folds to its next prompts; the rows shown are always the first ones, in order.
+  // A long queue folds to its next prompts; shown rows are always the first, in order.
   const foldable = shown.length - steering > FOLD_AT;
   const folded = foldable && !unfolded;
   const visible = folded ? shown.slice(0, steering + FOLD_SHOWS) : shown;
@@ -677,8 +746,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     if (index >= all.length) onLeave?.();
     else all[Math.max(0, index)]?.focus();
   };
-  // Focus after the row at `index` leaves: the prompt after it, which a folded queue shows only
-  // once that row has gone, or the prompt when it was the last.
+  // Focus after the row at `index` leaves: the next prompt (a folded queue shows it only once the
+  // row is gone), or the previous when it was last.
   const focusAfter = (index: number) => {
     const next = shown[index + 1];
     if (!next) return onLeave?.();
@@ -690,7 +759,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     }, 1000);
   };
   const remove = onRemove && ((entry: QueuedEntry) => act(entry.id, () => onRemove(entry.id)));
-  // A teammate's prompt in a shared chat: shown with its author, never changed from here.
+  // A teammate's prompt in a shared chat: shown with its author, never changed here.
   const theirs = (entry: QueuedEntry) => entry.author !== undefined;
   const whileOwnersHold = (items: ContextMenuItem[]): ContextMenuItem[] => {
     const opened = owners(shown);
@@ -704,35 +773,36 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   const cancelEdit =
     onCancelEdit &&
     (async (entry: QueuedEntry) => {
-      // A Save of this row is still out: its answer decides the text (a failed one brings it back
-      // into the row's editor), so the row is taken back once it is answered.
+      // A Save of this row is still out: its answer decides the text (failure returns it to the row's
+      // editor), so the row is taken back after the answer.
       if (savesPending.current.has(entry.id)) return;
       const began = saveGeneration.current.get(entry.id);
       const attachments = await queuedAttachments(entry.images, readImage);
-      // An image that could not be read would be lost with the row: it stays queued.
+      // An unreadable image would be lost with the row: it stays queued.
       if (lacksImageBytes(attachments)) return;
-      // Its images read, the row may have turned out to be a teammate's (or gone): then it is
-      // theirs, and nothing is taken out of the queue.
+      // After images are read the row may be a teammate's or gone: then nothing leaves the queue.
       const now = drawnRows.current.find((row) => row.id === entry.id);
-      // A Save begun while the images were read (answered or not) changed what the row shows or
-      // what its editor holds: the click is not carried out on the text it was made on.
+      // A Save begun while images were read changed the row or its editor: don't act on the old text.
       if (!now || theirs(now) || saveGeneration.current.get(entry.id) !== began) return;
+      // The un-pop: words return to the composer from where the row draws them (unpopMorph.ts).
+      noteUnpopOrigin(rowOf(list.current, entry.id));
       await act(entry.id, () => onCancelEdit(entry.id, entry.prompt, attachments));
     });
-  // A side chat asks the prompt's text alone, so a prompt with images stays in the queue.
+  // A side chat takes only text, so a prompt with images stays queued.
   const sideChat =
     onSideChat &&
     ((entry: QueuedEntry) =>
       entry.images?.length || entry.held ? undefined : () => act(entry.id, () => onSideChat(entry.id, entry.prompt)));
-  // A prompt sent now stays in place: to an agent that cannot steer acpmux marks it next
-  // (`queue_order`), so its row reads Steering until it runs; to an agent that steers it leaves
-  // once acpmux takes it (`dequeued`). Hiding it as leaving showed nothing until it ran (live run
-  // 2026-10-14).
+  // A prompt sent now stays until acpmux takes it: an agent that steers dequeues it once the turn
+  // reads it (`dequeued`); otherwise the turn stops and it runs next (`steer`, decided on the agent's
+  // `steering`). Hiding it as leaving showed nothing until it ran (live run 2026-10-14). An acpmux
+  // older than `steer` refuses: the row sends `send_now`, unless the edit may have applied.
   const sendNow =
     onChange &&
     ((entry: QueuedEntry) => {
       if (entry.next || sentNow.has(entry.id)) return;
-      void onChange(entry.id, { op: "send_now" })
+      void onChange(entry.id, { op: "steer" })
+        .catch((error: unknown) => (mayHaveReachedAcpmux(error) ? false : onChange(entry.id, { op: "send_now" })))
         .then((ok) => {
           if (!ok) return;
           setSentNow((current) => new Set(current).add(entry.id));
@@ -740,19 +810,17 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         .catch(() => undefined);
     });
   const canSendNow = (entry: QueuedEntry) => Boolean(sendNow && !entry.next && !entry.held && !sentNow.has(entry.id));
-  // A move to the place of the row shown at `index` (acpmux counts rows still leaving too); the
-  // moved row keeps focus once acpmux's new order draws. Past the first or last row shown, an
-  // agent's waiting message (drawn in the transcript) may still be its neighbour in the queue: it
-  // moves one place in the whole queue then.
+  // Move to the place of the row shown at `index` (acpmux counts leaving rows too); the moved row
+  // keeps focus once the new order draws. Past the first or last shown row, an agent's waiting
+  // message (in the transcript) may be the queue neighbour: it moves one place in the whole queue.
   const queueIndex = (entry: QueuedEntry) => queue.findIndex((q) => q.id === entry.id);
-  // Where a move to the row shown at `index` lands in the whole queue, or undefined when it cannot:
-  // past either end, or across a teammate's prompt (each row it passes shifts one place, and a
-  // teammate's prompt is theirs to move).
+  // Where a move to shown row `index` lands in the whole queue, or undefined: past either end, or
+  // across a teammate's prompt (theirs to move).
   const moveTarget = (entry: QueuedEntry, index: number): number | undefined => {
     const target = shown[index];
     const from = queueIndex(entry);
     const to = target ? queueIndex(target) : from + (index < shown.indexOf(entry) ? -1 : 1);
-    // A held prompt (trustHeld.ts) is the pane's, not in acpmux's queue: nothing moves to or past it.
+    // A held prompt (trustHeld.ts) is the pane's, not acpmux's: nothing moves to or past it.
     if (from < 0 || to < 0 || to >= queue.length || to === from || entry.held) return undefined;
     const passed = to < from ? queue.slice(to, from) : queue.slice(from + 1, to + 1);
     return passed.some((q) => q.author !== undefined || q.held) ? undefined : to;
@@ -762,7 +830,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     ((entry: QueuedEntry, index: number) => {
       const to = moveTarget(entry, index);
       if (to === undefined) return;
-      // A move into the folded part opens the queue, so the moved row stays in sight.
+      // A move into the folded part opens the queue so the row stays in sight.
       if (folded && index >= visible.length) unfold(true);
       refocus.current = entry.id;
       void onChange(entry.id, { op: "move", index: to })
@@ -773,7 +841,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         )
         .catch(() => undefined);
     });
-  // The open edit ends unsaved, its images all kept; focus goes back to its row.
+  // The open edit ends unsaved, images kept; focus returns to its row.
   const cancel = (index: number) => {
     draft.current = undefined;
     setEditing(undefined);
@@ -788,14 +856,14 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     draft.current = undefined;
     setEditing(undefined);
     editingNow.current = undefined;
-    // A save of this row supersedes any text of its own that waited; the others get the editor next.
+    // A save supersedes this row's own waiting text; the others get the editor next.
     recovered.current.delete(entry.id);
     reopenRecovered();
     focusRow(shown.indexOf(entry));
-    // The editor shows a Codex skill `/name` (withoutSkillDollars): each goes back as `/$name`, a
-    // skill the prompt named keeping that name where a command shares it.
+    // The editor shows a Codex skill as `/name` (withoutSkillDollars): each returns as `/$name`, a
+    // skill the prompt named keeping its name where a command shares it.
     const next = withSkillDollars(text.trim(), skills, pickedSkillsOf(entry.prompt, skills));
-    // Text alone keeps every image; an image removed sends the ones left.
+    // Text alone keeps every image; a removed image sends the rest.
     const removed = kept.length < images.length;
     if (!next || (next === entry.prompt && !removed) || !onChange) return;
     const edit: QueueEdit = removed
@@ -805,23 +873,22 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     saveGeneration.current.set(entry.id, generation);
     const latest = () => saveGeneration.current.get(entry.id) === generation;
     savesPending.current.set(entry.id, (savesPending.current.get(entry.id) ?? 0) + 1);
-    // A refused edit (acpmux answered no: the prompt already started) hands the typed text back to
-    // the composer. A call that failed before acpmux could have it (not connected, a typed
-    // refusal) leaves the row queued, so the text goes back into the row's editor: restoring it to
-    // the composer too would show the prompt twice. If the row is gone by the time the queue next
-    // draws, the open editor hands the text back then. A timeout or a closed bridge may have
-    // reached acpmux already: the next snapshot says, and restoring could duplicate it.
+    // A refused edit (acpmux said no: already started) returns the text to the composer. A call that
+    // failed before reaching acpmux (not connected, typed refusal) leaves the row queued, so text goes
+    // back to the row's editor (the composer too would show it twice). If the row is gone at the next
+    // draw, the editor hands the text back then. A timeout or closed bridge may have reached acpmux:
+    // the next snapshot says, and restoring could duplicate.
     void onChange(entry.id, edit).then(
       (ok) => {
         settleSave(entry.id);
-        // A superseded Save's answer is stale: the newer one's text is the one that counts.
+        // A superseded Save's answer is stale: the newer save's text counts.
         if (!ok && latest()) onLost?.(next, entry.id);
       },
       (error: unknown) => {
         settleSave(entry.id);
         if (mayHaveReachedAcpmux(error) || !latest()) return;
-        // Another edit is open (or a sibling's recovery just claimed the editor in this batch): its
-        // draft is not ours to drop, so this text waits its turn and the row stays queued meanwhile.
+        // Another edit is open (or a sibling recovery just claimed the editor): its draft isn't ours to
+        // drop, so this text waits and the row stays queued.
         if (editingNow.current !== undefined || leavingNow.current.has(entry.id)) {
           recovered.current.set(entry.id, { text: next, original: entry.prompt, generation });
           return;
@@ -841,9 +908,25 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       event.preventDefault();
       event.stopPropagation();
     };
-    if (event.key === "Enter" && event.metaKey) {
-      // ⌘↩ on a row does nothing: Send now is a click (above). It would send the prompt from the
-      // composer otherwise.
+    if ((event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) && mine) {
+      // A row reached by arrows opens its menu from the keyboard like its text button: ContextMenu.tsx
+      // opens on a contextmenu inside its host, at the text's corner.
+      done();
+      const text = event.currentTarget.querySelector<HTMLElement>(".acpmux-queued-text");
+      // The row's own window (a test's DOM has no global one).
+      const view = text?.ownerDocument.defaultView;
+      if (!text || !view) return;
+      const rect = text.getBoundingClientRect();
+      text.dispatchEvent(
+        new view.MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left,
+          clientY: rect.bottom,
+        }),
+      );
+    } else if (event.key === "Enter" && event.metaKey) {
+      // ⌘↩ on a row does nothing (Send now is a click); it would send the composer's prompt.
       done();
     } else if (event.key === "Enter" && plain && onChange && mine) {
       done();
@@ -863,8 +946,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
       onLeave?.();
     }
   };
-  // The fold's own keys: ↑ to the last row shown, ↓ and Esc to the prompt; Return and Space are
-  // the button's.
+  // The fold's keys: ↑ to the last shown row, ↓ and Esc to the prompt; Return and Space are the
+  // button's.
   const foldKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey) return;
     if (event.key !== "ArrowUp" && event.key !== "ArrowDown" && event.key !== "Escape") return;
@@ -880,11 +963,34 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     label: (
       <>
         {label}
-        <span className="ui-menu-shortcut">{key}</span>
+        <span className="ui-menu-shortcut">
+          <KeyHint keys={key} />
+        </span>
       </>
     ),
     onSelect,
   });
+  // The menu keeps its items while open: the pick asks the row as it is then, so a prompt edited
+  // meanwhile goes with its new text, or stays if it gained images.
+  const sideChatItem = (entry: QueuedEntry): ContextMenuItem[] =>
+    sideChat?.(entry)
+      ? [
+          {
+            id: "side-chat",
+            ariaLabel: t("composer.queueSideChat"),
+            label: t("composer.queueSideChat"),
+            onSelect: () => {
+              const now = drawnRows.current.find((row) => row.id === entry.id);
+              if (now && !theirs(now)) sideChat?.(now)?.();
+            },
+          },
+        ]
+      : [];
+  const willStopTurn = running && !canSteer;
+  const sendNowLabel = t(!running ? "steer.sendNow" : canSteer ? "composer.queueSteer" : "composer.queueStopAndSend");
+  const sendNowTitle = willStopTurn
+    ? t(hasRunningSubagents ? "composer.queueStopAndSendSubagentsTooltip" : "composer.queueStopAndSendTooltip")
+    : undefined;
   const menu = (entry: QueuedEntry, index: number): ContextMenuItem[] =>
     theirs(entry)
       ? []
@@ -893,13 +999,20 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             ? [
                 {
                   id: "steer",
-                  ariaLabel: t("composer.queueSteer"),
-                  label: t("composer.queueSteer"),
+                  ariaLabel: sendNowLabel,
+                  label: sendNowLabel,
                   onSelect: () => sendNow?.(entry),
                 },
               ]
             : []),
           ...(onChange ? [item("edit", t("composer.queueEditMessage"), "↩", () => setEditing(entry.id))] : []),
+          ...sideChatItem(entry),
+          {
+            id: "queueing",
+            ariaLabel: t(queueing ? "composer.queueingOff" : "composer.queueingOn"),
+            label: t(queueing ? "composer.queueingOff" : "composer.queueingOn"),
+            onSelect: () => setQueueing(!queueing),
+          },
           ...(move
             ? [
                 {
@@ -923,23 +1036,25 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               ]
             : []),
         ]);
-  // The row's actions, as ChatGPT and Codex show them: Steer (a glyph and its word), the trash can
-  // (an icon named by its tooltip), and the ⋯ menu. Plain glyphs: a soft pill on hover only.
+  // Row actions: Steer (or Stop & send when the harness cannot steer mid-turn), the pencil (take
+  // back into the composer), and the trash, each icon named by tooltip. Plain glyphs, soft pill on
+  // hover. The rest (Edit in place, side chat, Turn off queueing, moves) is in the right-click menu.
   const actions = (entry: QueuedEntry) => {
     if (theirs(entry)) return null;
-    const side = sideChat?.(entry);
     return (
-      <span className="acpmux-queued-actions">
+      <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
           <button
             type="button"
             className="acpmux-queued-action acpmux-queued-steer"
             data-action="steer"
-            aria-label={t("composer.queueSteer")}
+            data-interrupt={willStopTurn || undefined}
+            aria-label={sendNowLabel}
+            title={sendNowTitle}
             onClick={() => sendNow?.(entry)}
           >
             <Icon name="composer.steer" size={14} />
-            <span>{t("composer.queueSteer")}</span>
+            <span>{sendNowLabel}</span>
           </button>
         )}
         {cancelEdit && (
@@ -951,7 +1066,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             title={t("message.edit")}
             onClick={() => void cancelEdit(entry)}
           >
-            <Icon name="action.close" size={14} />
+            <Icon name="action.edit" size={14} />
           </button>
         )}
         {remove && (
@@ -966,47 +1081,20 @@ export const ComposerQueue = React.memo(function ComposerQueue({
             <Icon name="action.delete" size={14} />
           </button>
         )}
-        <Menu>
-          <MenuButton
-            className="acpmux-queued-action"
-            data-menu="queued-more"
-            label={t("composer.queueActions")}
-            title={t("composer.queueActions")}
-            aria-haspopup="menu"
-          >
-            <Icon name="action.more" size={14} />
-          </MenuButton>
-          <MenuPopup
-            side="top"
-            align="end"
-            className="acpmux-quick-menu acpmux-queued-more"
-            label={t("composer.queueActions")}
-          >
-            {onChange && (
-              <MenuItem className="acpmux-quick-item" shortcut="↩" onSelect={() => setEditing(entry.id)}>
-                {t("composer.queueEditMessage")}
-              </MenuItem>
-            )}
-            {side && (
-              <MenuItem className="acpmux-quick-item" onSelect={side}>
-                {t("composer.queueSideChat")}
-              </MenuItem>
-            )}
-            <MenuItem className="acpmux-quick-item" onSelect={() => setQueueing(!queueing)}>
-              {t(queueing ? "composer.queueingOff" : "composer.queueingOn")}
-            </MenuItem>
-          </MenuPopup>
-        </Menu>
       </span>
     );
   };
-  // A row's text (or its edit) and actions. A prompt sent now says "Steering" ahead of its text; a
-  // queued one keeps "Queued" for assistive tech only.
+  // A row's text (or edit) and actions. A prompt sent now but not yet taken is an ordinary queued
+  // row, first in line: no "Steering" state (Leo, 2026-11-27: "this just shouldnt exist tho ... it
+  // should just be steered if steered").
   const cells = (entry: QueuedEntry, index: number) => (
     <>
       {!entry.next && (
         <span className="acpmux-hidden-label">
-          {t(entry.waking ? "composer.heldForWake" : entry.held ? "composer.heldForTrust" : "composer.queued")}
+          {t(
+            { wait: "composer.heldForWake", trust: "composer.heldForTrust" }[heldReason(entry) ?? "queued"] ??
+              "composer.queued",
+          )}
         </span>
       )}
       {editing === entry.id ? (
@@ -1026,20 +1114,15 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           onPointerEnter={(event) => titleWhenTruncated(event, shownText(entry, t, skills))}
           onPointerDown={(event) => (pressedBy.current = event.pointerType)}
           onClick={(event) => {
-            // A mouse or pen press is a hovering pointer; a key (no press) or a touch is none.
+            // A mouse or pen press is a hovering pointer; a key or touch is not.
             const by = pressedBy.current;
             pressedBy.current = undefined;
             toggle(entry.id, event.detail > 0 && (by === "mouse" || by === "pen"));
           }}
         >
           {/* WebKit does not clamp a button's own lines: the clamp is on its text. */}
-          <span className="acpmux-queued-clamp">
+          <span className="acpmux-queued-clamp ui-reveal-text">
             {entry.author && <AuthorChip author={entry.author} inline />}
-            {entry.next && (
-              <span className="acpmux-queued-kind" data-kind="steer">
-                {t("composer.steering")}
-              </span>
-            )}
             {entry.retry ? (
               <>
                 <span className="acpmux-queued-kind" data-kind="retry">
@@ -1051,8 +1134,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 )}
               </>
             ) : (
-              // A skill's `/name`, and the command it starts with, draw as in the prompt's bubble (SkillWord.tsx).
-              withSkillWords(withoutSkillDollars(entry.prompt, skills), skills.words, undefined, skills.leading)
+              <QueuedPromptWords prompt={entry.prompt} skills={skills} />
             )}
           </span>
         </button>
@@ -1078,11 +1160,11 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   return (
     <>
       <ol
-        ref={list}
+        ref={attachList}
         className="ui-glass ui-glass-floats acpmux-composer-queue"
         data-unfolded={foldable && !folded ? "" : undefined}
-        // The prompts the fold hides, still queued: the transcript keeps no room for them as it
-        // does for a card that leaves (VirtualTranscript `noteQueue`).
+        // Prompts the fold hides, still queued: the transcript keeps no room for them as for a leaving
+        // card (VirtualTranscript `noteQueue`).
         data-folded-ids={
           folded
             ? shown
@@ -1091,7 +1173,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
                 .join(" ")
             : undefined
         }
-        // A row that takes focus from the keyboard (keys, a move, ↑ from the prompt) scrolls in whole.
+        // A row focused from the keyboard (keys, move, ↑ from the prompt) scrolls in whole.
         onFocus={(event) => {
           const row = (event.target as HTMLElement).closest("li");
           if (row && list.current && !pressing.current) reveal(list.current, row);
@@ -1101,22 +1183,31 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         }}
         onPointerDown={(event) => {
           pressing.current = true;
-          // Released anywhere, over the list or not; a press that ends outside the page (a
-          // native menu, the window losing focus) or before a key ends there too.
+          // Released anywhere, over the list or not; a press ending outside the page (native menu, window
+          // losing focus, a missed release: watchPress) or before a key ends there too.
           const page = event.currentTarget.ownerDocument;
-          const ended = new AbortController();
+          stopPress.current?.();
           const done = () => {
             pressing.current = false;
-            ended.abort();
+            stopPress.current?.();
+            stopPress.current = undefined;
           };
-          const options = { capture: true, signal: ended.signal };
-          for (const type of ["pointerup", "pointercancel", "keydown"]) page.addEventListener(type, done, options);
-          // Not capturing: a capturing window listener also hears the blur of whatever had focus.
-          page.defaultView?.addEventListener("blur", done, { signal: ended.signal });
+          page.addEventListener("keydown", done, true);
+          const stopWatch = watchPress(page, { pointerId: event.pointerId, end: done });
+          // One stop for both ends, so unmount or the next press removes the key listener too.
+          stopPress.current = () => {
+            page.removeEventListener("keydown", done, true);
+            stopWatch();
+          };
         }}
         aria-label={`${t("composer.queue")} (${shown.length})`}
       >
-        {paused && (
+        {holdsUntil && !note && (
+          <li className="acpmux-queue-paused acpmux-queue-held" data-held-for="rate-limit">
+            <span>{t("composer.queueHeldUntil", { time: heldClock(heldUntil, lang) })}</span>
+          </li>
+        )}
+        {note && (
           <li className="acpmux-queue-paused">
             <span
               // tooltip-allow: a long error is cut to the row; its whole text is the tooltip
@@ -1128,12 +1219,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
               <button
                 type="button"
                 className="acpmux-queue-resume"
-                // acpmux's first prompt: a held one (trustHeld.ts) is not acpmux's to resume.
-                onClick={() =>
-                  void onChange((queue.find((row) => !row.held) ?? queue[0]).id, { op: "resume" }).catch(
-                    () => undefined,
-                  )
-                }
+                // acpmux's first prompt: a held one (trustHeld.ts) isn't acpmux's to resume.
+                onClick={() => resumePausedQueue(queue, onChange)}
               >
                 {t("composer.queueResume")}
               </button>
@@ -1142,16 +1229,16 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         )}
         {/* One flat keyed list: a row keeps its element (and focus) when a row before it leaves. */}
         {visible.flatMap((entry, index) => [
-          // The prompts the folder's trust holds follow one note that says so (trustHeld.ts); those
-          // a waking Cloud machine holds, one that says it wakes (cloudWake.ts).
-          entry.held && (!visible[index - 1]?.held || !visible[index - 1]?.waking !== !entry.waking) && (
+          // Prompts held by folder trust follow one note saying so (trustHeld.ts); those held by a waking
+          // Cloud machine, one saying it wakes (cloudWake.ts).
+          heldReason(entry) && heldReason(entry) !== heldReason(visible[index - 1] ?? {}) && (
             <li
-              key={entry.waking ? "held-for-wake" : "held-for-trust"}
+              key={heldReason(entry) === "wait" ? "held-for-wake" : "held-for-trust"}
               className="acpmux-queue-paused acpmux-queue-held"
-              data-held-for={entry.waking ? "wake" : "trust"}
+              data-held-for={heldReason(entry) === "wait" ? "wake" : "trust"}
               aria-hidden="true"
             >
-              {entry.waking ? (
+              {heldReason(entry) === "wait" ? (
                 wakeNoteShown && <span data-enter="fade">{t("composer.heldForWake")}</span>
               ) : (
                 <span>{t("composer.heldForTrust")}</span>
@@ -1161,6 +1248,7 @@ export const ComposerQueue = React.memo(function ComposerQueue({
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- A row takes focus from ↑ on the prompt and has its keys (edit, move, send now, remove); its buttons do the same by pointer.
           <li
             className="acpmux-queued"
+            data-reveal-host=""
             key={entry.id}
             data-prompt-id={entry.id}
             aria-keyshortcuts={theirs(entry) ? undefined : "Enter Alt+ArrowUp Alt+ArrowDown Delete"}
@@ -1195,8 +1283,8 @@ export const ComposerQueue = React.memo(function ComposerQueue({
   );
 });
 
-/// A queued prompt's text, edited in its row: Return saves (it keeps its place), Shift-Return adds
-/// a line, Esc cancels. A textarea, so a prompt's lines stay lines.
+/// A queued prompt's text edited in its row: Return saves (keeps place), Shift-Return adds a line,
+/// Esc cancels. A textarea, so lines stay lines.
 function QueuedEdit({
   entry,
   label,
@@ -1206,7 +1294,7 @@ function QueuedEdit({
 }: {
   entry: QueuedEntry;
   label: string;
-  /// The text the editor opens with when it comes back after a failed save; the row's own otherwise.
+  /// Text the editor opens with after a failed save; the row's own otherwise.
   initial?: string;
   onInput(text: string): void;
   /// The new text, or undefined when cancelled.
@@ -1219,8 +1307,8 @@ function QueuedEdit({
     finished.current = true;
     onDone(text);
   };
-  // As tall as its lines by CSS (`field-sizing: content`, composerStates.css): no height write and scrollHeight read
-  // (a forced layout) on each key.
+  // Sized to its lines by CSS (`field-sizing: content`, composerStates.css): no per-key height write
+  // or forced-layout scrollHeight read.
   useEffect(() => {
     focusRoute(input.current, "system", "a queued row's editor");
     input.current?.select();
@@ -1235,7 +1323,7 @@ function QueuedEdit({
       onInput={(event) => onInput(event.currentTarget.value)}
       // ui-allow: the edit field's own editing keys (Return saves, Shift-Return adds a line, Esc cancels).
       onKeyDown={(event) => {
-        // Every key belongs to the input method while it composes (WebKit sends its Return as 229).
+        // Every key belongs to the input method while composing (WebKit sends Return as 229).
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if ((event.key === "Enter" && !event.shiftKey) || event.key === "Escape") {
           event.preventDefault();
@@ -1243,8 +1331,8 @@ function QueuedEdit({
           finish(event.key === "Enter" ? event.currentTarget.value : undefined);
         }
       }}
-      // A click elsewhere saves; leaving the window keeps the edit open, and so does Tab to the
-      // prompt's image remove controls (QueuedImages.tsx), which save when focus leaves them.
+      // A click elsewhere saves; leaving the window keeps the edit open, as does Tab to the image
+      // remove controls (QueuedImages.tsx), which save when focus leaves them.
       onBlur={(event) => {
         const to = event.relatedTarget;
         const images = event.currentTarget.parentElement?.querySelector(".acpmux-queued-images");
@@ -1254,3 +1342,8 @@ function QueuedEdit({
     />
   );
 }
+
+/// The reset's clock time in the person's own time zone and language ("3:40 PM"): the note says
+/// when the held messages go in, not a countdown that drifts.
+const heldClock = (at: number, lang: string) =>
+  intl.DateTimeFormat(lang, { hour: "numeric", minute: "2-digit" }).format(new Date(at));

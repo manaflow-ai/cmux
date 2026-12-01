@@ -65,7 +65,7 @@ import Testing
     /// native checkout; a classic plan keeps the native one.
     @Test func aNextPlanOpensItsWebCheckoutPage() async {
         let web = URL(string: "https://cmux.com")!
-        for plan in ["next_pro", "next_max"] {
+        for plan in ["next_plus", "next_pro", "next_max"] {
             let calls = Calls()
             var next = upgrade(calls) { plan, scheme in calls.asked.append((plan, scheme)); return StaticURL.pricing.url }
             next.web = web
@@ -76,15 +76,19 @@ import Testing
         #expect(PaidPlanUpgrade.plan("next_pro") == "next_pro" && PaidPlanUpgrade.plan("next_max") == "next_max")
         #expect(PaidPlanUpgrade.plan("max") == "max" && PaidPlanUpgrade.plan("team") == "pro" && PaidPlanUpgrade.plan(nil) == "pro")
         #expect(BillingStrings.planName("next_pro") == "cmux NEXT Pro" && BillingStrings.planName("next_max") == "cmux NEXT Max")
+        #expect(PaidPlanUpgrade.plan("next_plus") == "next_plus" && BillingStrings.planName("next_plus") == "cmux NEXT Plus")
     }
 
-    @Test func aLiveModeCheckoutIsNeverOpened() async {
-        // Real charges stay off (BillingLivePolicy.shipped): a live session falls back to pricing.
+    @Test func aLiveModeCheckoutOpensWhenLiveCheckoutIsEnabledAndUnknownHostsFallBack() async {
         let calls = Calls()
         let live = URL(string: "https://checkout.stripe.com/c/pay/cs_live_abc")!
         let outcome = await upgrade(calls) { _, _ in live }.start(source: .palette)
-        #expect(outcome == .pricing(StaticURL.pricing.url))
-        #expect(!calls.opened.contains(live))
+        #expect(outcome == .checkout(live))
+        #expect(calls.opened == [live])
+        let unknown = URL(string: "https://evil.example/pay")!
+        let fallback = await upgrade(calls) { _, _ in unknown }.start(source: .palette)
+        #expect(fallback == .pricing(StaticURL.pricing.url))
+        #expect(!calls.opened.contains(unknown))
     }
 
     @Test func checkoutRequestCarriesTheReturnScheme() throws {
