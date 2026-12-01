@@ -15,8 +15,7 @@ import UIKit
     static func field(_ lines: Int) -> ComposerUITextView {
         let view = ComposerUITextView()
         view.font = .preferredFont(forTextStyle: .body)
-        let inset = TerminalDockMetrics.textVerticalInset
-        view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
+        view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.text = (1...lines).map { "echo \($0)" }.joined(separator: "\n")
         view.frame = CGRect(origin: .zero, size: view.fittingSize(proposedWidth: 280))
@@ -41,13 +40,10 @@ import UIKit
         let capped = view.fittingSize(proposedWidth: 280).height
         #expect(capped == Self.field(ComposerTextView.maxLines).bounds.height)
         #if DEBUG
-        // Another finite width is a real question, measured once at that width (#57970: answering it
-        // with the field's own height hung the app); asked again, every width measures nothing.
-        let widths = [0, 120, 280, 1_000, .infinity] as [CGFloat]
-        for width in widths { #expect(view.fittingSize(proposedWidth: width).height == capped) }
         let units = ComposerReturnTextView.measuredUnits
-        for width in widths { #expect(view.fittingSize(proposedWidth: width).height == capped) }
-        #expect(ComposerReturnTextView.measuredUnits == units, "a size asked again measured")
+        for width in [0, 120, 280, 1_000, .infinity] as [CGFloat] {
+            #expect(view.fittingSize(proposedWidth: width).height == capped)
+        }
         view.selectedRange = NSRange(location: (view.text as NSString).length, length: 0)
         for key in "typing more" { view.insertText(String(key)) }
         if delegate.changes > 0 { #expect(ComposerReturnTextView.measuredUnits == units) }
@@ -58,13 +54,12 @@ import UIKit
     }
 
     /// The other side of the cap shortcut: one long line past the cap at the field's width may
-    /// fit a wider width, so that question is still measured (SwiftUI asks the field at several
-    /// widths; the offline-send hang, #57970).
+    /// fit a wider width, so that question is still measured (ComposerRowLayout's one-row or
+    /// two-row choice; the offline-send hang, #57970).
     @Test func aWiderWidthStillMeasuresOneLongLinePastTheCap() {
         let view = ComposerUITextView()
         view.font = .preferredFont(forTextStyle: .body)
-        let inset = TerminalDockMetrics.textVerticalInset
-        view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
+        view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.text = Array(repeating: "word", count: 60).joined(separator: " ")
         view.frame = CGRect(x: 0, y: 0, width: 120, height: 400)
@@ -76,7 +71,8 @@ import UIKit
 
     @Test func growsToMaxLinesThenScrollsWithTheCaretInside() {
         let maxLines = ComposerTextView.maxLines
-        #expect(maxLines == 14)
+        // The agent chat's six (Leo, 2026-11-23: "composer growth in terminal view on ios is most certainly too high").
+        #expect(maxLines == 6)
         let heights = (1...17).map { Self.field($0).bounds.height }
         for index in 1..<maxLines { #expect(heights[index] > heights[index - 1]) }
         for index in maxLines..<heights.count { #expect(heights[index] == heights[maxLines - 1]) }
@@ -91,7 +87,7 @@ import UIKit
         // Typing at the end shows the field's bottom inset under the last
         // line, as at rest, not the line flush against the field's edge.
         #expect(abs(visible.maxY - tall.contentSize.height) < 0.5, "scrolled to the end: \(visible) of \(tall.contentSize)")
-        #expect(tall.textContainerInset.top == TerminalDockMetrics.textVerticalInset)
+        #expect(tall.textContainerInset == .zero)
     }
 
     @Test func terminalKeyInputStaysRaw() {

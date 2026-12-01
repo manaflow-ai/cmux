@@ -12,22 +12,6 @@ tokio::task_local! {
     static ENV: Arc<HashMap<String, String>>;
 }
 
-/// The folder of the chat a gateway request serves (its harness's `Launch::cwd`), set in its
-/// [`scope`]. A child this request starts runs there: the daemon's own folder is its state
-/// directory, and an `acpmux new` with no `--cwd` started a session in it (the trust card asked
-/// to trust `~/.acpmux`, Leo 2026-11-29).
-pub const CALLER_CWD_ENV: &str = "ACPMUX_CALLER_CWD";
-
-/// The folder a child of this request runs in: the [`scope`]'s chat folder while it is a
-/// folder, else none (the process's own, as before).
-pub fn caller_cwd() -> Option<std::path::PathBuf> {
-    ENV.try_with(|env| env.get(CALLER_CWD_ENV).cloned())
-        .ok()
-        .flatten()
-        .map(std::path::PathBuf::from)
-        .filter(|dir| dir.is_absolute() && dir.is_dir())
-}
-
 /// Runs `f` with [`var`] reading `env` before the process env.
 pub async fn scope<F: Future>(env: HashMap<String, String>, f: F) -> F::Output {
     ENV.scope(Arc::new(env), f).await
@@ -50,6 +34,6 @@ pub fn scoped() -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tool_env_tests.rs"]
 mod tests;

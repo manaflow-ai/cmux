@@ -14,23 +14,10 @@
 //! the creator's credential lives with the app, which carries out `fork` with
 //! `cloud.machine.fork` and then starts the chat on the copy.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
-
 use serde_json::{Value, json};
 
 /// The hidden setting that turns fork placement on. Absent, or anything but `true`, is off.
 pub const SETTING: &str = "cloud.autoCloud";
-
-/// RFD 0168 "Fork economics": at most this many concurrent forks per parent machine; past it the
-/// child keeps the warm path (a warm sibling), never a failure.
-pub const MAX_FORKS_PER_PARENT: usize = 8;
-
-/// How long a fork this daemon handed out counts toward its parent's cap without the caller
-/// reporting it: long enough for the copy to start and show up in the caller's own count
-/// (`parent.forks`), so a burst of N starts in one moment is capped before any child is visible.
-const HANDED_OUT_HOLD: Duration = Duration::from_secs(10 * 60);
 
 /// The longest `clientKey` cmux-platform takes for a fork.
 const MAX_CLIENT_KEY: usize = 128;
@@ -55,8 +42,6 @@ pub struct Parent {
     pub machine: String,
     /// The machine's `capabilities.fork` as the platform last answered it.
     pub fork: bool,
-    /// Live forks of this machine the caller sees now (machines whose `origin.parent` is it).
-    pub forks: usize,
 }
 
 /// What fork placement says for one new chat.
@@ -101,67 +86,7 @@ pub fn parent_of(params: &Value) -> Option<Parent> {
     let p = params.get("parent")?;
     let machine = p.get("machine").and_then(Value::as_str)?.to_owned();
     let fork = p.get("fork").and_then(Value::as_bool) == Some(true);
-    let forks = p.get("forks").and_then(Value::as_u64).map_or(0, |n| n as usize);
-    Some(Parent { machine, fork, forks })
-}
-
-/// The forks this daemon handed out lately, per parent machine, by `clientKey`.
-#[derive(Debug, Default)]
-pub struct Ledger {
-    by_parent: HashMap<String, HashMap<String, Instant>>,
-}
-
-impl Ledger {
-    /// Whether a fork of `machine` under `client_key` stays within the per-parent cap now, and
-    /// if so, records it. The count is the larger of the caller's `reported` live forks and
-    /// the forks handed out here in the last `HANDED_OUT_HOLD`. A retry under a key already
-    /// handed out is always admitted: it answers the same copy, never a second one.
-    pub fn admit(
-        &mut self,
-        machine: &str,
-        client_key: &str,
-        reported: usize,
-        now: Instant,
-    ) -> bool {
-        self.by_parent.retain(|_, keys| {
-            keys.retain(|_, at| now.saturating_duration_since(*at) < HANDED_OUT_HOLD);
-            !keys.is_empty()
-        });
-        let keys = self.by_parent.entry(machine.to_owned()).or_default();
-        if keys.contains_key(client_key) {
-            return true;
-        }
-        if keys.len().max(reported) >= MAX_FORKS_PER_PARENT {
-            return false;
-        }
-        keys.insert(client_key.to_owned(), now);
-        true
-    }
-}
-
-static LEDGER: LazyLock<Mutex<Ledger>> = LazyLock::new(Mutex::default);
-
-/// `decide`, then the per-parent cap against this daemon's ledger: a fork past the cap keeps
-/// the warm path and says so.
-pub fn decide_capped(enabled: bool, parent: Option<&Parent>, key: &str) -> Option<ForkPlace> {
-    let place = decide(enabled, parent, key)?;
-    let ForkPlace::Fork { machine, client_key } = &place else { return Some(place) };
-    let reported = parent.map_or(0, |p| p.forks);
-    let admitted = LEDGER.lock().unwrap_or_else(std::sync::PoisonError::into_inner).admit(
-        machine,
-        client_key,
-        reported,
-        Instant::now(),
-    );
-    if admitted {
-        Some(place)
-    } else {
-        Some(ForkPlace::Warm {
-            why: format!(
-                "{machine} already has {MAX_FORKS_PER_PARENT} forks running; this chat starts on a warm sibling"
-            ),
-        })
-    }
+    Some(Parent { machine, fork })
 }
 
 /// The decision as the reply's `fork` field.
@@ -181,6 +106,6 @@ fn valid_machine(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "fork_place_tests.rs"]
 mod tests;

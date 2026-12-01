@@ -44,7 +44,7 @@ extension DebugKey {
         }
         let baseSeconds = Double(stamp.base) / stamp.ticksPerSecond
         player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { cgEvent in
-            if let event = NSEvent(cgEvent: cgEvent) { NSApp.postEvent(stamp.retimed(event, from: cgEvent), atStart: false) }
+            if let event = NSEvent(cgEvent: cgEvent) { NSApp.postEvent(event, atStart: false) }
         }
         return .object(["scheduled": .number(Double(sequence.steps.count)), "base_s": .number(baseSeconds),
                         "duration_ms": .number(sequence.durationSeconds * 1000), "key_window": keyWindow])
@@ -52,7 +52,7 @@ extension DebugKey {
 
     /// Makes the `wanted` window (`shell`, the `page` window of `params["pane"]` or the focused pane, or a window's
     /// identifier such as `cmux.densityPlayground`) of `params["window"]` (default: the active window) the key window without
-    /// activating the app (a never-activated app's `NSApp.keyWindow` can stay nil on macOS 27: the window's own flag counts); returns why not, or nil.
+    /// activating the app; returns why it could not, or nil.
     @MainActor private static func makeKey(_ wanted: String, _ params: [String: JSONValue], services: AppServices) -> String? {
         let windowID = params["window"]?.stringValue
         let controller = windowID.map { id in services.windows.controllers.first { $0.state.id == id } } ?? services.windows.active
@@ -70,7 +70,7 @@ extension DebugKey {
         }
         shell.orderFrontRegardless()
         window.makeKey()
-        return NSApp.keyWindow === window || window.isKeyWindow ? nil : "the \(wanted) window did not become key (app active: \(NSApp.isActive))"
+        return NSApp.keyWindow === window ? nil : "the \(wanted) window did not become key"
     }
 }
 #endif

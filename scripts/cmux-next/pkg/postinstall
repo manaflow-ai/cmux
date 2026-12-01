@@ -10,10 +10,7 @@
 #           dyld and static initializers, nothing more), Contents/Resources/bin/cmux and cmux-tui with
 #           --version, and each Chromium helper app's executable with --version (loads the CEF framework)
 #   wave 2: the app's executable with --cmux-prewarm-chromium (Chromium's first start in a throwaway profile)
-#   wave 3: once Chromium's code-sign clone link of the executable is gone again (its cleanup helper unlinks it
-#           about 1 s after quit, at most 10 s), the app's executable with --cmux-prewarm-launch once more: the next
-#           exec of a file just unlinked waits ~1.4 s before dyld, and this run pays it, not the person's launch
-#   wave 4: every file of Contents/Frameworks read once (the pages the helpers' --version never touched)
+#   wave 3: every file of Contents/Frameworks read once (the pages the helpers' --version never touched)
 # then leaves the build in ~/Library/Application Support/<bundle id>/launch-prewarm, as the updater does, so
 # the first launch records itself as pre-warmed (`cmux app launch-times`).
 #
@@ -39,8 +36,6 @@ ID="${CMUX_PKG_ID:-/usr/bin/id}"
 CHOWN="${CMUX_PKG_CHOWN:-/usr/sbin/chown}"
 
 log() { echo "cmux pkg pre-warm: $*"; }
-# links FILE: its hard-link count (ls is the same on macOS and the Linux test host; stat's flags are not).
-links() { /bin/ls -ld "$1" 2>/dev/null | /usr/bin/awk '{ print $2 }'; }
 
 # pkg.env: APP_NAME, EXECUTABLE, BUNDLE_ID, BUILD, written by build-pkg.sh beside this script.
 APP_NAME="" EXECUTABLE="" BUNDLE_ID="" BUILD=""
@@ -133,18 +128,8 @@ main() {
   [ "${#PIDS[@]}" -gt 0 ] && wave
   [ -n "$EXECUTABLE" ] && [ -x "$exe" ] && launched=1
   if [ "$launched" = 1 ] && [ "$SECONDS" -lt "$TOTAL_S" ]; then
-    local links waited=0
-    links="$(links "$exe")"
     start "$EXECUTABLE --cmux-prewarm-chromium" "$exe" --cmux-prewarm-chromium
     wave
-    while [ "$(links "$exe")" -gt "${links:-1}" ] && [ "$waited" -lt 100 ] && [ "$SECONDS" -lt "$TOTAL_S" ]; do
-      sleep 0.1; waited=$((waited + 1))
-    done
-    log "clone link $([ "$(links "$exe")" -gt "${links:-1}" ] && echo kept || echo gone) after $((waited * 100)) ms"
-    if [ "$SECONDS" -lt "$TOTAL_S" ]; then
-      start "$EXECUTABLE --cmux-prewarm-launch" "$exe" --cmux-prewarm-launch
-      wave
-    fi
   fi
   if [ -d "$APP/Contents/Frameworks" ] && [ "$SECONDS" -lt "$TOTAL_S" ]; then
     # Read as root: the page cache is the system's, not the user's.

@@ -127,7 +127,7 @@ function ProviderOptions({
   ] as const;
   const choices = [
     ...groups.flatMap(({ providers }) => providers.filter((p) => !providerDisabledReason(p)).map((p) => p.id)),
-    custom,
+    ...(!cloud ? [custom] : []),
   ];
   // The column view's arrows: Plans is one column, the keys grid two. Right and Left cross between them on the same
   // row; Down and Up move within a column (a grid row at a time) and past either end reach Add custom provider.
@@ -288,23 +288,25 @@ function ProviderOptions({
             </div>
           )}
         </div>
-        <div className="models-picker-footer" role="presentation">
-          <DrivenRow
-            id={optionId(custom)}
-            kind="option"
-            className="ui-menu-item models-picker-option"
-            data-models-choice={custom}
-            data-highlighted={active === custom ? "" : undefined}
-            aria-selected={active === custom}
-            onPointerEnter={(event) => {
-              if (event.pointerType !== "touch") setHighlight(custom);
-            }}
-            onPick={() => onPick(custom)}
-          >
-            <Icon name="plus" />
-            {t("settingsWindow.models.addCustom")}
-          </DrivenRow>
-        </div>
+        {!cloud && (
+          <div className="models-picker-footer" role="presentation">
+            <DrivenRow
+              id={optionId(custom)}
+              kind="option"
+              className="ui-menu-item models-picker-option"
+              data-models-choice={custom}
+              data-highlighted={active === custom ? "" : undefined}
+              aria-selected={active === custom}
+              onPointerEnter={(event) => {
+                if (event.pointerType !== "touch") setHighlight(custom);
+              }}
+              onPick={() => onPick(custom)}
+            >
+              <Icon name="plus" />
+              {t("settingsWindow.models.addCustom")}
+            </DrivenRow>
+          </div>
+        )}
       </DrivenList>
     </>
   );

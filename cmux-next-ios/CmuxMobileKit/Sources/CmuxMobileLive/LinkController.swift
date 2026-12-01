@@ -21,7 +21,6 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 @Observable
 public final class LinkController {
     public private(set) var phase: LinkMachine.Phase = .idle
-    public private(set) var target: LinkMachine.Target?
     public private(set) var link: (any MacLink)?
     /// This Mac's data is on screen (a terminal, the Feed, a chat). With the
     /// app in front, the Rust link then runs its foreground probe
@@ -172,15 +171,14 @@ public final class LinkController {
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
-        if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
-            machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
-        }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
         self.events = LinkConnectivityEvents(telemetry: telemetry)
         self.accessToken = accessToken
     }
+
+    public var target: LinkMachine.Target? { machine.target }
 
     /// Warms the next dial in `teamID` (signaling socket, ICE servers); logs the steps.
     public func prewarm(baseURL: URL, teamID: String, deviceID: String) {
@@ -256,19 +254,11 @@ public final class LinkController {
         let clock = clock
         networkTask = Task { [weak self] in
             do { try await clock.sleep(for: Self.networkSettle) } catch { return }
-            // A settle whose sleep already ended still waits for the main actor; a newer change that
-            // cancelled it meanwhile owns the roam (kit runs 11-28: four roams, two at once, when the
-            // main actor was busy past the settle).
-            guard !Task.isCancelled else { return }
             await self?.roam(baseURL: baseURL, teamID: teamID, deviceID: deviceID)
         }
     }
 
     private func roam(baseURL: URL, teamID: String, deviceID: String) async {
-        if roaming {
-            roamAgain = (baseURL, teamID, deviceID)
-            return
-        }
         roaming = true
         let dialer = dialer
         let accessToken = accessToken
@@ -318,9 +308,6 @@ public final class LinkController {
             break
         }
         quickProbe = (event == .foreground || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
-        if target != machine.target {
-            target = machine.target
-        }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
             phase = machine.phase

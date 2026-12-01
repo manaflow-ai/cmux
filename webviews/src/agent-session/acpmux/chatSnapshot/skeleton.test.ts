@@ -2,12 +2,10 @@
 // live prompt (Leo, 2026-11-22: "a composer that's TECHNICALLY not wholly interactive as in it'd send data but
 // you can click around on it and type in it, that's enough").
 import { expect, test } from "bun:test";
-import fs from "node:fs";
-import path from "node:path";
 import { JSDOM } from "jsdom";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { handOverSkeleton } from "./live";
-import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "./shared";
+import { SNAPSHOT_SKELETON_ATTRIBUTE } from "./shared";
 import { copyPrompt, drawSkeleton, skeletonField } from "./skeleton";
 
 const PROMPT = (inner: string, cls = "acpmux-composer-prompt") =>
@@ -95,12 +93,13 @@ test("the field waits over the live prompt until its editor is up, then hands ov
   field.textContent = "hello";
   handOverSkeleton(doc);
   expect(skeletonField(doc)).toBe(field);
-  expect(doc.documentElement.hasAttribute(SNAPSHOT_TYPED_ATTRIBUTE)).toBe(true);
+  const livePlaceholder = doc.querySelector<HTMLElement>("#root .acpmux-md-placeholder")!;
+  expect(livePlaceholder.style.visibility).toBe("hidden");
   // The editor comes up.
   doc.querySelector("#root .acpmux-md-root")!.innerHTML = EDITABLE;
   win.dispatchEvent(new win.Event(COMPOSER_READY_EVENT));
   expect(skeletonField(doc)).toBeNull();
-  expect(doc.documentElement.hasAttribute(SNAPSHOT_TYPED_ATTRIBUTE)).toBe(false);
+  expect(livePlaceholder.style.visibility).toBe("");
   expect(typed).toEqual(["hello"]);
 });
 
@@ -126,37 +125,4 @@ test("an empty, unfocused field goes without taking focus", () => {
   expect(skeletonField(doc)).toBeNull();
   expect(typed).toEqual([]);
   expect(doc.activeElement?.id).toBe("other");
-});
-
-// https://github.com/manaflow-ai/cmux/issues/66496: in a Cloud chat the live editor comes seconds after the
-// copy goes. The field, empty at the handover, then took the person's typing over the live placeholder, and
-// both drew at once (the placeholder's words through the typed ones). The live placeholder hides with each
-// word typed while the field waits, through the page's own stylesheet rule, and shows again when it empties.
-test("typing while the field waits over the live prompt hides the live placeholder under it", () => {
-  const { win, doc, copy, typed } = page(PROMPT(EDITABLE), PROMPT(""));
-  const sheet = doc.createElement("style");
-  sheet.textContent = fs.readFileSync(path.resolve(import.meta.dir, "../markdownField.css"), "utf8");
-  doc.head.appendChild(sheet);
-  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
-  handOverSkeleton(doc);
-  expect(skeletonField(doc)).toBe(field);
-  const livePlaceholder = () => doc.querySelector<HTMLElement>("#root .acpmux-md-placeholder")!;
-  const shown = () => win.getComputedStyle(livePlaceholder()).visibility;
-  expect(shown()).toBe("visible");
-  field.textContent = "hello";
-  field.dispatchEvent(new win.Event("input"));
-  expect(shown()).toBe("hidden");
-  // The live composer drawn again (a remount) is hidden as well: nothing is held on the old element.
-  doc.getElementById("root")!.innerHTML = PROMPT("");
-  expect(shown()).toBe("hidden");
-  field.textContent = "";
-  field.dispatchEvent(new win.Event("input"));
-  expect(shown()).toBe("visible");
-  field.textContent = "hello";
-  field.dispatchEvent(new win.Event("input"));
-  doc.querySelector("#root .acpmux-md-root")!.innerHTML = EDITABLE;
-  win.dispatchEvent(new win.Event(COMPOSER_READY_EVENT));
-  expect(skeletonField(doc)).toBeNull();
-  expect(shown()).toBe("visible");
-  expect(typed).toEqual(["hello"]);
 });

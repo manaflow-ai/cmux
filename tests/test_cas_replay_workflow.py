@@ -25,8 +25,6 @@ CAS_PATHS = [
     "cmux-tui/crates/cmux-signed-envelope/**",  # cmux-cas depends on it (a85833e329d / #60110)
     "scripts/cas/**",
     "scripts/cmux-next/web-bundle-archive.py",
-    "scripts/ci/cmux_tui_tree_key.py",  # the cmux-tui tree key the replay build reuses
-    "scripts/cmux-next/cmux-tui-tree-inputs.txt",
     ".github/workflows/cas-replay.yml",
     "scripts/ci/verify_cas_replay_artifact.py",
     "tests/test_cas_web_ota_replay.py",
@@ -35,9 +33,6 @@ CAS_PATHS = [
     "tests/test_cas_acpmux_update_replay.py",
     "tests/test_cas_replay_workflow.py",
     "tests/test_verify_cas_replay_artifact.py",
-    ".github/actions/r2-artifact/download/action.yml",
-    ".github/actions/r2-artifact/upload/action.yml",
-    ".github/actions/setup-cmux-tui-rust/action.yml",
 ]
 
 
@@ -67,8 +62,6 @@ class CasReplayWorkflow(unittest.TestCase):
             "cmux-tui/crates/cmux-signed-envelope/**",
             "scripts/cas/**",
             "scripts/cmux-next/web-bundle-archive.py",
-            "scripts/ci/cmux_tui_tree_key.py",
-            "scripts/cmux-next/cmux-tui-tree-inputs.txt",
             "webviews/**",
             ".github/workflows/cas-replay.yml",
             "scripts/ci/verify_cas_replay_artifact.py",
@@ -78,9 +71,6 @@ class CasReplayWorkflow(unittest.TestCase):
             "tests/test_cas_acpmux_update_replay.py",
             "tests/test_cas_replay_workflow.py",
             "tests/test_verify_cas_replay_artifact.py",
-            ".github/actions/r2-artifact/download/action.yml",
-            ".github/actions/r2-artifact/upload/action.yml",
-            ".github/actions/setup-cmux-tui-rust/action.yml",
         ])
         self.assertEqual(trigger["pull_request"]["paths"], CAS_PATHS)
         self.assertIn("workflow_dispatch", trigger)

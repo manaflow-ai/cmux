@@ -82,70 +82,6 @@ import UiShellShootKit
         #expect(UiShellShootOptions.parse(arguments: ["host", "--sizes", "all"]) == nil)
     }
 
-    @Test func variantAppearanceAndListParse() throws {
-        let themes = URL(fileURLWithPath: "/themes")
-        let options = try UiShellShootOptions.parseOrThrow(
-            arguments: ["host", "--shoot", "/tmp/out", "--scene", "tabs", "--variant", "Pinned Tabs Gap",
-                        "--appearance", "light, Dark"], defaultThemes: themes)
-        #expect(options == UiShellShootOptions(output: URL(fileURLWithPath: "/tmp/out"), scenes: ["tabs"], themes: themes,
-                                               variant: "pinned-tabs-gap", appearances: [.light, .dark]))
-        let list = try UiShellShootOptions.parseOrThrow(arguments: ["host", "--list"], defaultThemes: themes)
-        #expect(list?.list == true)
-        #expect(list?.appearances == [])
-        #expect(throws: UiShellShootError.self) {
-            try UiShellShootOptions.parseOrThrow(arguments: ["host", "--shoot", "/tmp/o", "--appearance", "sepia"])
-        }
-        #expect(UiShellShootOptions.parse(arguments: ["host", "--shoot", "/tmp/o", "--appearance", "sepia"]) == nil)
-    }
-
-    @Test func variantSlugsAndFileNames() {
-        #expect(UiShellVariants.slug("Pinned Tabs Gap") == "pinned-tabs-gap")
-        #expect(UiShellVariants.slug("  Busy + Unread ") == "busy-unread")
-        #expect(UiShellVariants.slug("50") == "50")
-        #expect(UiShellShot.fileName(scene: "tabs", variant: nil, appearance: nil, window: nil) == "tabs.png")
-        #expect(UiShellShot.fileName(scene: "tabs", variant: "hover-close", appearance: .dark, window: nil)
-            == "tabs-hover-close-dark.png")
-        #expect(UiShellShot.fileName(scene: "toasts", variant: nil, appearance: .light, window: 2) == "toasts-light-2.png")
-    }
-
-    @Test func sceneVariantsAreTheScenesOwn() {
-        var opened: [String] = []
-        let scene = UiShellScene(name: "s", module: "M", variants: ["a", "b"]) { opened.append($0) }
-        scene.open()
-        scene.openVariant?("b")
-        #expect(scene.variants == ["a", "b"])
-        #expect(opened == ["a", "b"])
-        #expect(UiShellScene(name: "t", module: "M") {}.variants.isEmpty)
-    }
-
-    @Test func listsEverySceneWithVariants() {
-        guard !NSScreen.screens.isEmpty else { return }
-        _ = NSApplication.shared
-        let listing = UiShellShooter.list(host: "cmux-ui-layer", scenes: UiShellShoot.scenes(themes: UiShellShoot.repoThemes))
-        let names = listing.scenes.map(\.name)
-        for name in ["tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts"] {
-            #expect(names.contains(name), "\(name) missing from --list")
-        }
-        #expect(listing.scenes.first { $0.name == "sidebar" }?.variants == ["rows", "expanded"])
-        #expect(listing.scenes.first { $0.name == "tabs" }?.variants.contains("pinned-tabs-gap") == true)
-    }
-
-    @Test func shootsVariantInBothAppearances() throws {
-        guard !NSScreen.screens.isEmpty else { return }
-        let output = FileManager.default.temporaryDirectory.appending(path: "ui-shell-variant-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: output) }
-        _ = NSApplication.shared
-        let options = UiShellShootOptions(output: output, scenes: ["tabs"], themes: UiShellShoot.repoThemes,
-                                          variant: "pinned-tabs-gap", appearances: [.light, .dark])
-        let receipt = try UiShellShooter.run(options) { UiShellShoot.scenes(themes: UiShellShoot.repoThemes) }
-        #expect(receipt.shots.map(\.files) == [["tabs-pinned-tabs-gap-light.png"], ["tabs-pinned-tabs-gap-dark.png"]])
-        #expect(receipt.shots.allSatisfy { $0.error == nil })
-        let missing = try UiShellShooter.run(UiShellShootOptions(output: output, scenes: ["tabs"],
-                                                                 themes: UiShellShoot.repoThemes, variant: "nope"),
-                                             scenes: UiShellShoot.scenes(themes: UiShellShoot.repoThemes))
-        #expect(missing.shots.first?.error?.contains("unknown variant nope") == true)
-    }
-
     @Test func shootsEveryScene() throws {
         guard !NSScreen.screens.isEmpty else { return } // no window server: nothing to draw into
         let package = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
@@ -153,8 +89,7 @@ import UiShellShootKit
         try? FileManager.default.removeItem(at: output)
         _ = NSApplication.shared
         #expect(!UiShellShoot.themeColors(in: UiShellShoot.repoThemes).isEmpty)
-        let receipt = try UiShellShoot.run(UiShellShootOptions(output: output, themes: UiShellShoot.repoThemes,
-                                                               appearances: [.light, .dark]))
+        let receipt = try UiShellShoot.run(UiShellShootOptions(output: output, themes: UiShellShoot.repoThemes))
         for shot in receipt.shots {
             print("ui-shell: \(shot.scene) \(Int(shot.ms)) ms \(shot.files) \(shot.error ?? "")")
             #expect(shot.error == nil, "\(shot.scene): \(shot.error ?? "")")

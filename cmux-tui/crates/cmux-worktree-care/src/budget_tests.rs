@@ -9,52 +9,46 @@ fn s(at_min: u64, used_gib: u64) -> Sample {
 
 #[test]
 fn a_steady_fill_gives_its_rate_and_the_hours_to_each_line() {
-    // 1 GiB per hour for 12 h from 50 GiB.
-    let samples: Vec<Sample> = (0..13).map(|i| s(i * 60, 50 + i)).collect();
-    let now = 12 * 60 * MIN;
+    // 1 GiB every 10 minutes: 6 GiB/h from 50 GiB.
+    let samples: Vec<Sample> = (0..12).map(|i| s(i * 10, 50 + i)).collect();
+    let now = 110 * MIN;
     let rate = fill_rate(&samples, now).expect("rate");
-    assert!((rate / GIB as f64 - 1.0).abs() < 0.01, "{rate}");
-    let f = forecast(&samples, now, 62 * GIB, 100 * GIB);
+    assert!((rate / GIB as f64 - 6.0).abs() < 0.05, "{rate}");
+    let f = forecast(&samples, now, 61 * GIB, 100 * GIB);
     let to_target = f.hours_to_target.expect("target");
-    assert!((to_target - 13.0).abs() < 0.1, "{to_target}");
+    assert!((to_target - 14.0 / 6.0).abs() < 0.05, "{to_target}");
     assert!(f.hours_to_critical.expect("critical") > to_target);
 }
 
 #[test]
-fn a_disk_the_pressure_pass_keeps_level_is_not_filling() {
-    // Fills 1 GiB per 30 min; every 3 h a pass frees the 6 GiB again.
-    // The running sum of rises read this as 2 GiB/h.
-    let samples: Vec<Sample> = (0..25).map(|i| s(i * 30, 60 + i % 6)).collect();
-    let rate = fill_rate(&samples, 24 * 30 * MIN).unwrap_or(0.0) / GIB as f64;
-    assert!(rate < 0.1, "{rate}");
-}
-
-#[test]
-fn a_disk_flat_for_the_last_hours_has_no_rate() {
-    // Rose 20 GiB in its first 6 h, then flat for 6 h.
-    let mut samples: Vec<Sample> = (0..7).map(|i| s(i * 60, 40 + i * 3)).collect();
-    samples.extend((7..13).map(|i| s(i * 60, 58)));
-    assert_eq!(fill_rate(&samples, 12 * 60 * MIN), None);
+fn a_cleanup_drop_is_not_a_disk_that_stopped_filling() {
+    // Fills 1 GiB per 10 min, a cleanup frees 20 GiB in the middle.
+    let mut samples = Vec::new();
+    let mut used = 40;
+    for i in 0..12u64 {
+        if i == 6 {
+            used -= 20;
+        }
+        samples.push(s(i * 10, used));
+        used += 1;
+    }
+    let rate = fill_rate(&samples, 110 * MIN).expect("rate");
+    assert!((rate / GIB as f64 - 6.0).abs() < 1.0, "{}", rate / GIB as f64);
 }
 
 #[test]
 fn too_few_or_too_short_samples_give_no_rate() {
     assert_eq!(fill_rate(&[s(0, 10), s(10, 11)], 20 * MIN), None);
     assert_eq!(fill_rate(&[s(0, 10), s(5, 11), s(10, 12)], 20 * MIN), None);
-    // Three points 2 h apart, rising: under 6 h of samples, no rate.
-    assert_eq!(fill_rate(&[s(0, 10), s(120, 15), s(240, 20)], 240 * MIN), None);
     assert_eq!(fill_rate(&[], 0), None);
 }
 
 #[test]
 fn samples_older_than_a_day_are_left_out() {
     let mut samples = vec![s(0, 90), s(10, 10), s(20, 10)];
-    samples.extend((0..13).map(|i| s(3000 + i * 30, 20)));
-    assert_eq!(fill_rate(&samples, 3360 * MIN), None);
-    let mut rising = vec![s(0, 90), s(10, 10)];
-    rising.extend((0..13).map(|i| s(3000 + i * 30, 20 + i)));
-    let rate = fill_rate(&rising, 3360 * MIN).expect("rate");
-    assert!((rate / GIB as f64 - 2.0).abs() < 0.01, "{rate}");
+    samples.extend((0..5).map(|i| s(3000 + i * 10, 20)));
+    let rate = fill_rate(&samples, 3040 * MIN).expect("rate");
+    assert_eq!(rate, 0.0);
 }
 
 #[test]

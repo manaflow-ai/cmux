@@ -52,7 +52,7 @@ class HostEarlyExitTests(unittest.TestCase):
                 partner = subprocess.run(['hostname', '-s'], capture_output=True, text=True).stdout.strip()
                 env = dict(os.environ, PATH=f'{stub}:{os.environ["PATH"]}')
                 host = subprocess.run([bash, str(tmp / 'pair.sh'), 'mode=run', f'partner={partner}',
-                                       'partner-ip=127.0.0.1', f'peer-token={TOKEN}', 'source=synthetic'],
+                                       'partner-ip=127.0.0.1', f'peer-token={TOKEN}'],
                                       cwd=tmp, env=env, capture_output=True, text=True, timeout=120)
                 self.assertEqual(host.returncode, 3, host.stdout + host.stderr)
                 self.assertIn('SSVP no LAN address', host.stdout)

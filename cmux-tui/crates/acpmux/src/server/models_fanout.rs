@@ -85,6 +85,6 @@ pub(super) async fn add_peer_harnesses(hub: &Hub, origin: Origin, params: &Value
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "models_fanout_tests.rs"]
 mod tests;

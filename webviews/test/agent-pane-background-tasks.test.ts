@@ -457,8 +457,8 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
 
   /// The Background tasks panel's card of `command`, wherever the panel draws in this page.
   const panelCard = (page: Page, command: string) =>
-    page.locator(".acpmux-bg__command", {
-      has: page.locator(".acpmux-bg__label", { hasText: command }),
+    page.locator(".acpmux-bg-card", {
+      has: page.locator(".acpmux-bg-card__title", { hasText: command }),
     });
 
   // Session Info opens a command rendered, in the chat's Background tasks panel, on its own card:
@@ -485,16 +485,16 @@ await requireBrowserLane("agent-pane-background-tasks.test.ts", async () => {
     ).toBe("true");
     expect(await card.getAttribute("data-open")).toBe("true");
     expect(await card.getAttribute("data-focused")).toBe("true");
-    expect(await card.locator(".acpmux-bg__row-open").getAttribute("aria-expanded")).toBe("true");
+    expect(await card.locator(".acpmux-bg-card__toggle").getAttribute("aria-expanded")).toBe("true");
     // Only that card is the one asked for.
-    expect(await page.locator(".acpmux-bg__command[data-focused]").count()).toBe(1);
+    expect(await page.locator(".acpmux-bg-card[data-focused]").count()).toBe(1);
     // No terminal opened.
     expect(await opened(page)).toEqual([]);
     // The running one: a second click moves the request to its card.
     await section.getByRole("button", { name: /cargo watch -x test/ }).click();
     const running = panelCard(page, "cargo watch -x test");
     await page.waitForFunction(() =>
-      document.querySelector(".acpmux-bg__command[data-focused]")?.textContent?.includes("cargo watch -x test"),
+      document.querySelector(".acpmux-bg-card[data-focused]")?.textContent?.includes("cargo watch -x test"),
     );
     expect(await running.getAttribute("data-open")).toBe("true");
     expect(await opened(page)).toEqual([]);

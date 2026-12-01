@@ -55,10 +55,7 @@ export function reportFrames(
   label: string,
   events: Ev[],
   map: (url: string, line: number, column: number) => string,
-  /// ms the window runs past the last key's paint (the bench's --tail-ms): a stream's turn-end commit lands
-  /// after the keys, and its long task is read with the rest.
-  tailMs = 0,
-): Record<string, number> & { longTasks: { start: number; end: number }[] } {
+): Record<string, number> {
   const out = (line: string) => console.log(`KEY-FRAMES ${label} ${line}`);
   const mains = new Set(
     events
@@ -169,10 +166,7 @@ export function reportFrames(
   }
   const n = rows.length || 1;
   const parts = ["own", "between", "idle", "ahead", "render", "after", "total"] as const;
-  const summary: Record<string, number> & { longTasks: { start: number; end: number }[] } = Object.assign(
-    { keys: rows.length } as Record<string, number>,
-    { longTasks: [] as { start: number; end: number }[] },
-  );
+  const summary: Record<string, number> = { keys: rows.length };
   for (const p of parts) {
     summary[`${p}_p50`] = r2(
       pct(
@@ -188,7 +182,7 @@ export function reportFrames(
     );
     summary[`${p}_mean`] = r2(rows.reduce((s, x) => s + x[p], 0) / n);
   }
-  out(`SUMMARY ${JSON.stringify({ ...summary, longTasks: undefined })}`);
+  out(`SUMMARY ${JSON.stringify(summary)}`);
   const top = (m: Map<string, number>, k = 12) =>
     [...m.entries()]
       .sort((a, b) => b[1] - a[1])
@@ -208,7 +202,7 @@ export function reportFrames(
   out(`WORST ${JSON.stringify(worst)}`);
   // Long-task breakdown over the whole window: every main-thread task by duration, and what the big ones were.
   const first = keydowns[0]?.start ?? 0;
-  const last = (keyPaints[keyPaints.length - 1] ?? Number.POSITIVE_INFINITY) + tailMs * 1000;
+  const last = keyPaints[keyPaints.length - 1] ?? Number.POSITIVE_INFINITY;
   const windowTasks = tasks.filter((t) => t.start >= first && t.end <= last);
   const buckets = [1, 4, 8, 16, 50, Number.POSITIVE_INFINITY];
   const hist: Record<string, { n: number; ms: number }> = {};
@@ -226,41 +220,5 @@ export function reportFrames(
   const bigBy = new Map<string, number>();
   for (const t of windowTasks.filter((t) => t.end - t.start >= 4000)) add(bigBy, whatTask(t), (t.end - t.start) / 1000);
   out(`TASKS >=4ms by what, ms per key: ${top(bigBy, 15)}`);
-  // Each long task (50 ms or more) on its own: what it ran, and its biggest inner spans by name and function, so a
-  // stall reads as its cause rather than as one bucket of the histogram.
-  for (const t of windowTasks.filter((t) => t.end - t.start >= 50000)) {
-    // In the trace's clock (µs), which a CPU profile's sample times share: --profile --frames reads each by its samples.
-    if (!summary.longTasks.some((seen) => seen.start <= t.start && seen.end >= t.end))
-      summary.longTasks.push({ start: t.start, end: t.end });
-    const inner = new Map<string, number>();
-    for (const s of within(t))
-      if (s !== t && s.end - s.start >= 2000)
-        add(
-          inner,
-          s.name === "FunctionCall" || s.name === "TimerFire" ? `${s.name}:${fnOf(s)}` : s.name,
-          (s.end - s.start) / 1000,
-        );
-    out(
-      `LONG ${r2((t.end - t.start) / 1000)}ms at +${r2((t.start - first) / 1000)}ms ${whatTask(t)} | ${[...inner]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10)
-        .map(([k, v]) => `${r2(v)}ms ${k}`)
-        .join(" | ")}`,
-    );
-    // The tasks right after it: a longtask entry can be the task plus the frame it delays.
-    const after = windowTasks.filter((n) => n.start >= t.end && n.start < t.end + 150000 && n.end - n.start >= 4000);
-    out(
-      `LONG-AFTER ${after
-        .map(
-          (n) =>
-            `+${r2((n.start - t.end) / 1000)}ms ${r2((n.end - n.start) / 1000)}ms ${whatTask(n)} [${[...within(n)]
-              .filter((x) => x !== n && x.end - x.start >= 3000)
-              .slice(0, 5)
-              .map((x) => `${x.name}=${r2((x.end - x.start) / 1000)}`)
-              .join(",")}]`,
-        )
-        .join(" ; ")}`,
-    );
-  }
   return summary;
 }

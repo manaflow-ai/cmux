@@ -31,34 +31,36 @@ public nonisolated enum TerminalLinkOpenerTarget: Sendable, Hashable {
         "firefox": "Firefox", "edge": "Microsoft Edge", "brave": "Brave Browser",
     ]
 
-    /// Reads a target from its cmux.json text; nil when it names none (Rust `link_rules.opener_target`).
+    /// Reads a target from its cmux.json text; nil when it names none.
     public init?(_ text: String) {
-        self.init(json: SettingsRust.answer("link_rules.opener_target", ["text": .string(text)])["target"])
-    }
-
-    /// Reads Rust's `{kind, app?, profile?, command?}`; nil for any other value.
-    init?(json value: JSONValue?) {
-        let text = { (key: String) in value?[key]?.stringValue }
-        switch text("kind") {
-        case "cmux": self = .cmux
-        case "system": self = .system
-        case "app":
-            guard let app = text("app") else { return nil }
-            self = .app(app, profile: text("profile"))
-        case "command":
-            guard let command = text("command") else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        switch lower {
+        case "cmux": self = .cmux; return
+        case "system", "default": self = .system; return
+        default: break
+        }
+        if lower.hasPrefix("command:") {
+            let command = trimmed.dropFirst("command:".count).trimmingCharacters(in: .whitespaces)
+            guard !command.isEmpty else { return nil }
             self = .command(command)
-        default: return nil
+            return
         }
-    }
-
-    /// The target as Rust's `{kind, ...}`.
-    var jsonValue: JSONValue {
-        switch self {
-        case .cmux, .system: ["kind": .string(kind)]
-        case .app(let app, let profile): ["kind": "app", "app": .string(app), "profile": profile.map(JSONValue.string) ?? .null]
-        case .command(let command): ["kind": "command", "command": .string(command)]
+        var body = trimmed
+        var profile: String?
+        if let at = body.lastIndex(of: "@") {
+            let name = body[body.index(after: at)...].trimmingCharacters(in: .whitespaces)
+            profile = name.isEmpty ? nil : name
+            body = String(body[..<at])
         }
+        if body.lowercased().hasPrefix("app:") {
+            let app = body.dropFirst("app:".count).trimmingCharacters(in: .whitespaces)
+            guard !app.isEmpty else { return nil }
+            self = .app(app, profile: profile)
+            return
+        }
+        guard let app = Self.presets[body.trimmingCharacters(in: .whitespaces).lowercased()] else { return nil }
+        self = .app(app, profile: profile)
     }
 
     /// The word a control reply names this target by: `cmux`, `system`, `app` or `command`.
@@ -77,9 +79,15 @@ public nonisolated enum TerminalLinkOpenerTarget: Sendable, Hashable {
     /// a plain open: Chromium browsers (`--profile-directory=`, which hands the URL to the running
     /// browser) and Firefox (`-P`). Nil for other targets.
     public func launch(for url: URL) -> TerminalLinkOpenerLaunch? {
-        let launch = SettingsRust.answer("link_rules.launch", ["target": jsonValue, "url": .string(url.absoluteString)])["launch"]
-        guard let app = launch?["app"]?.stringValue else { return nil }
-        return TerminalLinkOpenerLaunch(app: app, arguments: launch?["arguments"]?.arrayValue?.compactMap(\.stringValue) ?? [],
-                                        newInstance: launch?["newInstance"]?.boolValue ?? false)
+        guard case .app(let app, let profile) = self else { return nil }
+        let name = app.lowercased()
+        guard let profile else { return TerminalLinkOpenerLaunch(app: app, arguments: [], newInstance: false) }
+        if ["chrome", "chromium", "edge", "brave", "vivaldi", "opera"].contains(where: name.contains) {
+            return TerminalLinkOpenerLaunch(app: app, arguments: ["--profile-directory=\(profile)", url.absoluteString], newInstance: true)
+        }
+        if ["firefox", "librewolf", "zen"].contains(where: name.contains) {
+            return TerminalLinkOpenerLaunch(app: app, arguments: ["-P", profile, "-new-tab", url.absoluteString], newInstance: true)
+        }
+        return TerminalLinkOpenerLaunch(app: app, arguments: [], newInstance: false)
     }
 }

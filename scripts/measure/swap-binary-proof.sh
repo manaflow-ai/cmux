@@ -94,8 +94,7 @@ launch() {
   local name="$1" sock t0 pid
   sock="$("$side" socket "$name")"
   t0="$(python3 -I -c 'import time; print(int(time.time() * 1000))')"
-  eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
-  "$side" launch "$name" -- --skip-onboarding >"$out/launch-$name.log" 2>&1 || { echo "SB-LAUNCH $name failed"; return 1; }
+  "$side" launch "$name" >"$out/launch-$name.log" 2>&1 || { echo "SB-LAUNCH $name failed"; return 1; }
   pid="$(cat "$CMUX_SIDE_ROOT/$name/pid")"
   python3 -I - "$sock" "$t0" "$name" "$pid" <<'PY'
 import socket, sys, time

@@ -46,21 +46,19 @@ class NotFound(http.server.BaseHTTPRequestHandler):
 
 class FleetClientNoRouteTests(unittest.TestCase):
     def run_step(self, controller: str) -> subprocess.CompletedProcess:
-        """The step's log: since #66719 the fetch is scripts/ci/fleet_client_fetch.py, whose ::error lines go to
-        stderr, so stdout here carries both streams (Actions shows them as one log)."""
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         bin_dir = tmp / "bin"
         bin_dir.mkdir()
         (bin_dir / "sleep").write_text("#!/bin/sh\nexit 0\n")  # the retry backoff, not under test
         (bin_dir / "sleep").chmod(0o755)
         env = dict(os.environ, CONTROLLER=controller, RUNNER_TEMP=str(tmp), GITHUB_ENV=str(tmp / "env"),
-                   RUNNER_NAME="cmux-runner-pool-c1a-0182", GITHUB_ACTION_PATH=str(ACTION.parent), PATH=f"{bin_dir}:{os.environ['PATH']}", HOME=str(tmp))
+                   RUNNER_NAME="cmux-runner-pool-c1a-0182", PATH=f"{bin_dir}:{os.environ['PATH']}", HOME=str(tmp))
         return subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", fetch_step()],
-                              env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+                              env=env, capture_output=True, text=True, timeout=120)
 
     def test_a_runner_with_no_route_is_named(self) -> None:
         out = self.run_step(f"http://127.0.0.1:{closed_port()}")
-        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertIn("runner cmux-runner-pool-c1a-0182 has no route to the controller", out.stdout)
         self.assertIn("the-cmux-linux-pool-is-off-the-tailnet", out.stdout)
         self.assertNotIn("127.0.0.1", out.stdout)  # the controller's address stays out of a public log
@@ -71,9 +69,9 @@ class FleetClientNoRouteTests(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         out = self.run_step(f"http://127.0.0.1:{server.server_address[1]}")
-        self.assertEqual(out.returncode, 1, out.stdout)
+        self.assertEqual(out.returncode, 1, out.stdout + out.stderr)
         self.assertNotIn("no route", out.stdout)
-        self.assertIn("failed after 3 tries", out.stdout)
+        self.assertIn("could not be fetched after 3 tries", out.stdout)
 
 
 if __name__ == "__main__":

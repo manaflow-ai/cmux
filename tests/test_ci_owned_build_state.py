@@ -9,7 +9,6 @@ import json
 import os
 import sys
 import tempfile
-import time
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -215,27 +214,6 @@ class AdoptAndSave(Fixture):
         run(state.save, self.store / "cmux-ci-2", self.packages, self.workspace, self.store)
         self.assertTrue(live.is_dir())
         self.assertFalse(dead.exists())
-
-    def test_saved_and_reused_trees_read_as_just_used(self):
-        # glaeda-disk judges idleness by the tree root's mtime (and two levels below); an R2 restore
-        # unpacks the packages with the archive's old times, which made a fresh save look days idle.
-        old = time.time() - 3 * 86400
-        self.packages.mkdir(parents=True)
-        (self.packages / "checkouts").mkdir()
-        for path in (self.packages, self.packages / "checkouts"):
-            os.utime(path, (old, old))
-        self.assertEqual(run(state.save, self.store, self.packages, self.workspace)["packages"], "true")
-        kept = self.store / state.PACKAGES
-        self.assertGreater(kept.stat().st_mtime, time.time() - 60)
-        # A later job's reuse counts as use too, for the packages and for a warm DerivedData.
-        (self.derived / "Build").mkdir(parents=True)
-        run(state.keep, self.store, self.derived, "fp")
-        for path in (kept, self.store / state.DERIVED):
-            os.utime(path, (old, old))
-        result = run(state.check, self.store, "fp", self.workspace)
-        self.assertEqual((result["warm"], result["packages"]), ("true", "true"))
-        for path in (kept, self.store / state.DERIVED):
-            self.assertGreater(path.stat().st_mtime, time.time() - 60, path.name)
 
     def test_a_package_clone_that_loses_a_race_is_a_miss(self):
         self.keep()

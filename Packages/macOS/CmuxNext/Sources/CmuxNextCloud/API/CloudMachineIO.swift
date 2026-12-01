@@ -65,7 +65,6 @@ public struct CloudMachineIO: Sendable {
         let process = Process()
         process.executableURL = binary
         process.arguments = arguments
-        process.environment = Self.childEnvironment()
         let input = Pipe()
         let reader = input.fileHandleForReading, writer = input.fileHandleForWriting
         // Close-on-exec: no other child this app starts inherits a copy of the request (Process dup2s
@@ -119,19 +118,6 @@ public struct CloudMachineIO: Sendable {
         try Task.checkCancellation()
         guard status != nil else { throw NoAnswer(dispatched: true) }
         return try await work.run(.userVisible, mayBlock: .files) { output.contents() }
-    }
-
-    /// Child environment with standard Homebrew / user tool directories appended to `PATH` when a
-    /// Finder/Dock-launched macOS app lacks them (so `cmux carrier secrets` finds `gh`).
-    static func childEnvironment(_ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        var env = base
-        let home = env["HOME"] ?? NSHomeDirectory()
-        let existing = (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        let extras = ["/opt/homebrew/bin", "/usr/local/bin", home + "/.local/bin"]
-        var seen = Set(existing)
-        let combined = existing + extras.filter { !$0.isEmpty && seen.insert($0).inserted }
-        env["PATH"] = combined.joined(separator: ":")
-        return env
     }
 }
 
@@ -320,10 +306,6 @@ extension CloudDaemon {
         var args = fields
         args["op"] = op
         args["machine"] = id
-        // How long this waits, so Rust's resume of a paused machine (its asks again) ends inside it with the
-        // machine's own answer ("not running"), never this bound's "cmux did not answer" ("Couldn't reach cmux Cloud").
-        let (seconds, attoseconds) = timeout.components
-        args["answer_within_ms"] = Int(clamping: max(seconds, 0)) * 1000 + Int(clamping: max(attoseconds, 0) / 1_000_000_000_000_000)
         let body: Data
         do {
             // The child's own HTTP deadlines end first; this one only bounds a child that hangs.

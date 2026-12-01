@@ -218,9 +218,7 @@ impl Hub {
         super::titles::keep_adopted_title(
             &mut session.meta.lock().unwrap_or_else(|e| e.into_inner()),
         );
-        if session.read_meta(|m| m.agent_session_id.clone()).as_deref()
-            == Some(adopt.agent_session_id.as_str())
-        {
+        if session.meta().agent_session_id.as_deref() == Some(adopt.agent_session_id.as_str()) {
             return Ok(());
         }
         // Another Codex still writing the thread (classic cmux's terminal, a bare `codex` the
@@ -585,7 +583,7 @@ impl Hub {
             m.turn_count += turns.len() as u64;
         }
         self.save_meta(session);
-        let agent_sid = session.read_meta(|m| m.agent_session_id.clone()).unwrap_or_default();
+        let agent_sid = session.meta().agent_session_id.unwrap_or_default();
         for (i, turn) in turns.iter().enumerate() {
             let ids = (format!("adopted-{i}"), format!("adopted-prompt-{i}"));
             // Each record keeps the transcript's time, so a fork through it cuts Claude's
@@ -606,15 +604,15 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "adoption_page_tests.rs"]
 mod page_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "adoption_profile_tests.rs"]
 mod profile_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod unavailable_resume_tests {
     use super::*;
 
@@ -641,7 +639,7 @@ mod unavailable_resume_tests {
 }
 
 // The tests name Unix paths of another machine.
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::process::Command;

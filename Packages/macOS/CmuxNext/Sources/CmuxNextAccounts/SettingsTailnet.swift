@@ -15,7 +15,7 @@ public import Foundation
 @MainActor
 public final class SettingsTailnet: PageProvider {
     public nonisolated static let prefix = "cmux.settings.tailnet."
-    private static let verbs: Set<String> = ["state", "start", "login", "logout", "joinVM", "connectVM", "leaveVM", "acl"]
+    private static let verbs: Set<String> = ["state", "start", "login", "logout", "joinVM", "leaveVM"]
 
     /// This app's acpmux; nil in a showcase or with the mock agent host.
     private let environment: @MainActor () -> AcpmuxEnvironment?
@@ -30,15 +30,11 @@ public final class SettingsTailnet: PageProvider {
     public func call(_ op: String, params: JSONValue, context: PageCallContext) async throws -> JSONValue {
         let verb = String(op.dropFirst(Self.prefix.count))
         guard op.hasPrefix(Self.prefix), Self.verbs.contains(verb) else { throw PageError.unknownOp(op) }
-        // Reading the state or the policy lines changes nothing, so neither needs the person's click.
-        guard verb == "state" || verb == "acl" || (context.page == PageDescriptor.settings.id && context.userGesture) else {
+        guard verb == "state" || (context.page == PageDescriptor.settings.id && context.userGesture) else {
             throw PageError(code: PageNativeOp.userOnlyCode, message: RefusalStrings.personOnlyFromPage)
         }
-        if verb == "joinVM" || verb == "connectVM" || verb == "leaveVM" {
+        if verb == "joinVM" || verb == "leaveVM" {
             return try await runVM(verb: verb, params: params)
-        }
-        if verb == "acl" {
-            return try await runACL(params: params)
         }
         guard let environment = environment(), let line = await AcpmuxPersonLine.open(environment) else { return .null }
         defer { line.close() }
@@ -55,12 +51,9 @@ public final class SettingsTailnet: PageProvider {
         }
         // Ask the bundled CLI for its machine-readable envelope. The global flag is safe for both
         // join and leave, and keeps the page from parsing human-facing progress text.
-        // `connectVM` is RFD 0169's one stable node: `cmux vm tailnet connect` turns Tailscale SSH on,
-        // never makes it ephemeral, names it YOU-cmux unless the sheet names it, and the vault keeps it.
-        let connect = verb == "connectVM"
-        var arguments = ["--json", "vm", "tailnet", connect ? "connect" : verb == "joinVM" ? "join" : "leave", vm]
+        var arguments = ["--json", "vm", "tailnet", verb == "joinVM" ? "join" : "leave", vm]
         var stdin: Data?
-        if verb == "joinVM" || connect {
+        if verb == "joinVM" {
             guard let key = params["key"]?.stringValue, !key.isEmpty else {
                 return ["ok": .bool(false), "errorCode": .string("missing_key")]
             }
@@ -71,14 +64,13 @@ public final class SettingsTailnet: PageProvider {
             if let value = params["loginServer"]?.stringValue, !value.isEmpty, params["allowHttp"]?.boolValue == true {
                 arguments.append("--allow-http")
             }
-            // The setting is a template: {vm} names the Cloud machine being joined. A connect's node
-            // outlives the VM, so only a name typed in its sheet is passed; the CLI's default is YOU-cmux.
-            if let value = params["hostname"]?.stringValue, !value.isEmpty, !connect || !value.contains("{vm}") {
+            // The setting is a template: {vm} names the Cloud machine being joined.
+            if let value = params["hostname"]?.stringValue, !value.isEmpty {
                 arguments += ["--hostname", value.replacingOccurrences(of: "{vm}", with: vm)]
             }
             for tag in params["tags"]?.arrayValue?.compactMap(\.stringValue) ?? [] where !tag.isEmpty { arguments += ["--tag", tag] }
-            if !connect, params["ssh"]?.boolValue == true { arguments.append("--ssh") }
-            if !connect, params["ephemeral"]?.boolValue == true { arguments.append("--ephemeral") }
+            if params["ssh"]?.boolValue == true { arguments.append("--ssh") }
+            if params["ephemeral"]?.boolValue == true { arguments.append("--ephemeral") }
             for port in params["servePorts"]?.arrayValue?.compactMap(\.stringValue) ?? [] where !port.isEmpty { arguments += ["--serve", port] }
             if params["switch"]?.boolValue == true { arguments.append("--switch") }
         }
@@ -97,21 +89,5 @@ public final class SettingsTailnet: PageProvider {
             return nil
         }
         return try? JSONValue.parse(Data(line.utf8))
-    }
-
-    /// The policy lines the Connect sheet shows for the person to paste (`cmux vm tailnet acl`): the
-    /// text is the CLI's, so the sheet and `cmux vm tailnet acl` never differ.
-    private func runACL(params: JSONValue) async throws -> JSONValue {
-        guard let binary = await cli() else {
-            return ["ok": .bool(false), "errorCode": .string("cli_unavailable")]
-        }
-        var arguments = ["--json", "vm", "tailnet", "acl"]
-        if let tag = params["tag"]?.stringValue, !tag.isEmpty { arguments += ["--tag", tag] }
-        let request = ProcessRequest(binary, arguments, input: nil, errorOutput: .separate, timeout: .seconds(30))
-        let result = try await AsyncProcess().run(request)
-        if let answer = await Self.lastJSONLine(result.output) {
-            return answer
-        }
-        return ["ok": .bool(false), "errorCode": .string("acl_unavailable")]
     }
 }

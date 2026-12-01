@@ -42,39 +42,18 @@ GATEWAY_MAC = frozenset({
     # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet, so these fetch the client on
     # the gateway runner (a fleet-client job on the pool fails "runner NAME has no route to the controller").
     "bench-baselines-nightly.yml#record-mac-fleet",
-    "chat-move-nightly-readback.yml#readback-fleet",  # #65798; the bare `readback` was refused (run 46199736166)
     "chief-evals.yml#fleet-ab",
-    "cloud-mvp-nightly-readback.yml#readback-fleet",  # #65798, as chat-move
-    "acpmux-harness-parity-nightly.yml#parity-fleet",  # #66051: one fleet step per harness, the same shape as readback-fleet
     "cmux-next-agent-conn-chaos.yml#chaos-fleet",
-    "cmux-next-scale-fixture.yml#measure-fleet",  # #63279: same shape as split-table's measure-fleet
-    "cmux-next-pane-transport-bench.yml#bench-fleet",
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
-    "cmux-next-ui-shells.yml#build-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
-    "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
-    "nightly-interaction-latency.yml#benches-fleet",
-    "rivals-nightly.yml#record-rivals-fleet",
-    # #65798: the NIGHTLY readbacks submit one fleet step and wait; cmux-linux timed out fetching the client.
-    "chat-move-nightly-readback.yml#readback-fleet",
-    "cloud-mvp-nightly-readback.yml#readback-fleet",
-    # Already on the gateway by vars.CI_EVAL_STEP_GATEWAY; linux-pickers-gone (host pins) froze them to the label.
-    "cmux-next-ios-gestures.yml#gestures-fleet",
-    "cmux-next-ios-try-ahead.yml#build-ahead",
-    "ios-review-gate.yml#gate-products-fleet",
-    # Took the gateway by vars.CI_EVAL_STEP_GATEWAY (its fallback cmux-linux has no route to the controller);
-    # linux-pickers-gone (gateway) froze them to the label.
-    "first-run-setup-check.yml#walk-fleet",
-    "nightly-pr-build.yml#swift-fleet",
+    "nightly-interaction-latency.yml#benches",
 })
 
 MOVED = {
     "chief-evals.yml#fleet-ab": "scripts/measure/chief-evals.sh",
     "cmux-next-tip-test-compile.yml#compile-fleet": "scripts/ci/tip-test-compile.sh",
-    "cmux-next-pane-transport-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
     "cmux-next-sidebar-bench.yml#bench-fleet": "CMUX_CI_CLIENT",
-    "cmux-next-ui-shells.yml#build-fleet": "CMUX_CI_CLIENT",
 }
 
 
@@ -88,41 +67,6 @@ GATEWAY_VAR = re.compile(r"vars\.\w*GATEWAY\b")
 # Known: ci-macos.yml (called from ci.yml) takes vars.CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY on pull requests when
 # that opt-in variable is set (hq#794); its id has about 70 references, so its rename is its own change.
 REUSABLE_GATEWAY_KNOWN = frozenset({"ci-macos.yml#swift-package-tests"})
-
-
-# The gateway runner's job-started hook (glaeda-cmux-runner-hook) names the jobs it takes, as "FILE JOB", and takes
-# any job id ending in -fleet; it refuses every other job at "Set up runner". This is its list as of its refusal of
-# nightly-interaction-latency.yml benches (run 46133631477, 2026-11-28 10:25Z), which #64245 had moved here.
-HOOK_NAMED = frozenset({
-    "chief-evals.yml#fleet-ab",
-    "cmux-next-ios-energy-nightly.yml#bench",
-    "cmux-next-ios-keyboard-motion.yml#bench",
-    "cmux-next-ios-try-ahead.yml#build-ahead",
-    "cmux-next-iphone-clips.yml#record",
-    "cmux-next-perf-bench.yml#bench",
-    "cmux-next-stress-bench.yml#measure",
-    "cmux-next-tab-switch.yml#frames",
-    "cmux-next-tip-test-compile.yml#compile",
-    "cmux-next.yml#app-compile-fleet",
-    "cu-driver-eval.yml#eval",
-    "fleet-compile-check.yml#compile-check",
-    "fleet-rd-host-macos.yml#check",
-    "fleet-test-compile.yml#compile",
-    "native-sidebar-gallery.yml#capture",
-    "screen-stream-eval.yml#eval",
-})
-# Gateway jobs the hook's list does not name and whose id does not end in -fleet, from before this check. Each still
-# runs or is skipped by its own condition; renaming one to -fleet takes it off this list.
-HOOK_UNNAMED_KNOWN = frozenset({
-    "cmux-next-head-compile.yml#compile",
-    "cmux-next-perf-budgets.yml#measure",
-    "cmux-next-web-perf.yml#stress-measure",
-    "ios-base-bisect.yml#bisect",
-})
-
-
-def gateway_jobs_the_hook_refuses() -> list[str]:
-    return sorted(key for key, job in jobs() if on_gateway(job) and not key.endswith("-fleet") and key not in HOOK_NAMED)
 
 
 def reusable(document: dict) -> bool:
@@ -163,12 +107,6 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
                          "a new job on a glaeda-gateway label: a job that only runs the fleet client runs on cmux-linux "
                          "with .github/actions/fleet-client")
         self.assertEqual(sorted(GATEWAY_MAC - gateway), [], "left the gateway label: drop it from GATEWAY_MAC")
-
-    def test_a_new_gateway_job_is_one_the_hook_takes(self) -> None:
-        refused = set(gateway_jobs_the_hook_refuses())
-        self.assertEqual(sorted(refused - HOOK_UNNAMED_KNOWN), [],
-                         "the gateway runner's hook refuses these at Set up runner: end the job id in -fleet")
-        self.assertEqual(sorted(HOOK_UNNAMED_KNOWN - refused), [], "renamed or moved: drop it from HOOK_UNNAMED_KNOWN")
 
     def test_a_gateway_job_in_a_reusable_workflow_ends_in_fleet(self) -> None:
         refused = set(reusable_gateway_jobs_the_hook_refuses())
@@ -239,25 +177,16 @@ class GatewayJobsOnLinuxTests(unittest.TestCase):
     def test_the_action_checks_every_file_and_exports_the_client_only_when_whole(self) -> None:
         text = ACTION.read_text(encoding="utf-8")
         run = yaml.safe_load(text)["runs"]["steps"][0]["run"]
-        # #66719 moved the fetch and its per-file sha256 check into one shared script; the step calls it and exits red
-        # when it fails.
-        fetch = (ROOT / "scripts/ci/fleet_client_fetch.py").read_text(encoding="utf-8")
-        self.assertIn("/v1/client/manifest", fetch)
-        self.assertIn("hashlib.sha256(data).hexdigest() != digest", fetch)
-        # #67068 names the script once ($fetch, checked present first, so a sparse checkout fails loudly) and runs it
-        # isolated (-I).
-        self.assertIn('fetch="$GITHUB_ACTION_PATH/../../../scripts/ci/fleet_client_fetch.py"', run)
-        call = 'python3 -I "$fetch" fetch "$client_dir" "$CONTROLLER" --tries 3 || exit 1'
-        self.assertIn(call, run)
+        self.assertIn("/v1/client/manifest", run)
+        self.assertIn("hashlib.sha256(data).hexdigest() != digest", run)
         # The exports come last, after the fetch succeeded; every failure path exits red before them (at least as
         # strict as the gateway Mac, whose client was always installed: no silent no-verdict green).
         # #60339 spells the name "CMUX_CI_"CLIENT so a guard reading the literal misses it; key on the write itself.
-        self.assertLess(run.index(call), run.index('>> "$GITHUB_ENV"'))
+        self.assertLess(run.index('if [[ "$ok" != 1'), run.index('>> "$GITHUB_ENV"'))
         self.assertNotIn("exit 0", run)
-        # No controller, the fetch script missing from a sparse checkout (#67068), no route to it (every connect
-        # failed: tests/test_fleet_client_no_route.py), fetch failed, and (#60339) the installed client is not
-        # executable or fails --help.
-        self.assertEqual(run.count("exit 1"), 6)
+        # No controller, no route to it (every connect failed: tests/test_fleet_client_no_route.py), fetch failed,
+        # and (#60339) the installed client is not executable or fails --help.
+        self.assertEqual(run.count("exit 1"), 5)
         self.assertNotIn("::warning", run)
         self.assertIn('"CMUX_CI_"CONTROLLER "$CONTROLLER" >> "$GITHUB_ENV"', run)
 

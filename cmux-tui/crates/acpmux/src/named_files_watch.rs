@@ -165,6 +165,6 @@ fn check(state: &Arc<State>) -> bool {
     gone || replaced
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "named_files_watch_tests.rs"]
 mod tests;

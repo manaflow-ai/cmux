@@ -232,8 +232,6 @@ public actor AgentSessionAttachClient {
         var btw = false
         /// `agent-session-page-bytes-v1`.
         var pageBytes = false
-        /// `agent-session-host-call-v1` (cmux#66086).
-        var hostCall = false
     }
 
     /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
@@ -246,9 +244,8 @@ public actor AgentSessionAttachClient {
     /// `surface`: the tab's surface id in the daemon's store.
     /// `reconnect`: asked when a connection fails (``Reconnect``); nil, never tried again.
     /// `requestTimeout`: how long a call may go with no byte moving on its connection (``TransportProgress``),
-    /// not how long it may take: a prompt with a large image keeps going while it uploads. Default 30 s so
-    /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
-    public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
+    /// not how long it may take: a prompt with a large image keeps going while it uploads.
+    public init(surface: UInt64, requestTimeout: Duration = .seconds(10), mode: Mode = .attach,
                 reconnect: Reconnect? = nil, personName: String? = nil, endpoint: @escaping EndpointProvider) {
         self.surface = surface
         self.personName = personName
@@ -394,40 +391,33 @@ public actor AgentSessionAttachClient {
     /// daemon refuses a prewarm without a folder, so none is sent to it.
     public static let prewarmChatFolderCapability = "agent-session-prewarm-chat-folder-v1"
 
-    /// ``prewarm(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:claudeAuth:)`` with the start's Claude auth
-    /// choice, which the machine's acpmux keys the warmed agent by: every Claude Cloud start names one, so a prewarm without it warmed
-    /// an agent that start never took. An older daemon would warm the plain agent instead, so none is sent to it.
-    public static let prewarmClaudeAuthCapability = "agent-session-prewarm-claude-auth-v1"
-
-    /// Warms the agent a coming ``start(...)`` will run on the owner's own Cloud VM, keyed by the same ``startParams`` (a different start runs cold).
-    /// Saved API keys and Claude tokens prewarm only with a connection binding for withdrawal; never sent to a teammate's machine.
+    /// Warms the agent a coming ``start(cwd:harness:homeConfirmed:personKey:ownerLink:model:permissionMode:startMode:credentials:)``
+    /// of this tab will run, on the owner's own Cloud VM. The hint uses the start's launch inputs (``startParams``), so
+    /// the machine's acpmux keys the warmed agent as that start's `session/new`. A start with different inputs starts cold.
+    /// Binds nothing and answers whether acpmux took the hint.
+    /// Saved API keys and Claude setup tokens go only to the bound start so withdrawal can reach them.
+    /// Only over the owner answer of the link (``ownedConnection(_:check:)``), as the start: never to a teammate's machine.
     public func prewarm(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
-                        startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
-                        credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil) async throws -> Bool {
-        let needsBinding = Self.needsKeyWithdrawal(launchEndpoint, credentials) || credentials?["ANTHROPIC_AUTH_TOKEN"] != nil || credentials?["CLAUDE_CODE_OAUTH_TOKEN"] != nil
-        guard mode == .attach, launchEndpoint == nil, !needsBinding || credentialConnection?.contains(":") == true else { return false }
+                        startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil) async throws -> Bool {
+        guard mode == .attach, !Self.needsKeyWithdrawal(launchEndpoint, credentials),
+              credentials?["ANTHROPIC_AUTH_TOKEN"] == nil, credentials?["CLAUDE_CODE_OAUTH_TOKEN"] == nil else { return false }
         let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { served in
             guard served.start, model == nil || served.model else {
                 throw AgentSessionAttachError(code: Self.startUnsupported, message: "the daemon does not serve this start")
             }
         }
-        guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
-              !needsBinding || (served.boundCredentials && served.credentialReattach),
-              claudeAuth == nil || (credentials == nil && served.vmKind) else { return false }
-        let connection = credentialConnection.map { served.boundCredentials ? $0 : String($0.prefix(while: { $0 != ":" })) }
+        guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials else { return false }
         let params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,
                                       servesKeyedReason: served.keyedReason, callerOwnsVM: callerOwnsVM, servesVMKind: served.vmKind,
                                       model: model, servesModel: served.model, servesPermissionMode: served.permissionMode, permissionMode: permissionMode,
                                       startMode: startMode, servesStartMode: served.startMode,
                                       servesCredentials: served.credentials, credentials: credentials, servesBoundCredentials: served.boundCredentials,
-                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint,
-                                      credentialConnection: served.credentialReattach ? connection : nil, claudeAuth: claudeAuth)
+                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint)
         let data = try await call("agent-session-prewarm", params, timeout: requestTimeout, on: transport)
         return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["accepted"] as? Bool == true
     }
 
-    /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` and
-    /// `session_new_warm` (the agent came warm from acpmux's pool; absent when the machine does not say) as 0 or 1.
+    /// `timings_ms`'s known phases as whole milliseconds (``machineTimings(_:)``'s names), `acpmux_started` as 0 or 1.
     static func machinePhases(_ value: Any?) -> [String: Int]? {
         guard let timings = value as? [String: Any] else { return nil }
         var phases: [String: Int] = [:]
@@ -435,10 +425,9 @@ public actor AgentSessionAttachClient {
             if let ms = timings.first(where: { $0.key == name })?.value as? NSNumber { phases[name] = max(0, ms.intValue) }
         }
         if let started = timings.first(where: { $0.key == "acpmux_started" })?.value as? Bool { phases["acpmux_started"] = started ? 1 : 0 }
-        if let warm = timings.first(where: { $0.key == "session_new_warm" })?.value as? Bool { phases["session_new_warm"] = warm ? 1 : 0 }
         return phases.isEmpty ? nil : phases
     }
-    static let machinePhaseNames = ["keyed_gate", "acpmux_connect", "checks", "session_new", "settle", "bind", "total", "agent_home"]
+    static let machinePhaseNames = ["keyed_gate", "acpmux_connect", "checks", "session_new", "settle", "bind", "total"]
 
     /// The `cloud` category the Cloud probe's log stream reads (cmuxterm-hq cloud_chat_app_probe.py APP_LOG_PREDICATE).
     private static let startLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.start")
@@ -450,7 +439,6 @@ public actor AgentSessionAttachClient {
         var parts = machinePhaseNames.compactMap { name in (timings.first { $0.key == name }?.value as? NSNumber).map { "\(name) \($0.int64Value) ms" } }
         guard !parts.isEmpty else { return nil }
         if let started = timings.first(where: { $0.key == "acpmux_started" })?.value as? Bool { parts.append("acpmux_started \(started ? "yes" : "no")") }
-        if let warm = timings.first(where: { $0.key == "session_new_warm" })?.value as? Bool { parts.append("session_new_warm \(warm ? "yes" : "no")") }
         return parts.joined(separator: ", ")
     }
 
@@ -810,20 +798,6 @@ public actor AgentSessionAttachClient {
         return data
     }
 
-    /// `agent-session-host-reply` (`agent-session-host-call-v1`, cmux#66086): this app's answer to call `callID`,
-    /// its JSON `result`, or a refusal's code and message the agent reads.
-    public func hostReply(callID: UInt64, result: Data?, errorCode: String?, errorMessage: String?) async throws {
-        _ = try await liveTransport()
-        guard served.hostCall else { return }
-        var params: [String: any Sendable] = ["call_id": callID]
-        if let errorCode {
-            params["error"] = ["code": errorCode, "message": errorMessage ?? errorCode] as [String: String]
-            _ = try await call("agent-session-host-reply", params)
-        } else {
-            _ = try await call("agent-session-host-reply", params, json: ["result": result ?? Data("{}".utf8)])
-        }
-    }
-
     /// `agent-session-typing` (`agent-session-presence-v1`): the person starts or stops typing in
     /// the attached chat. A daemon without the verb hears nothing (no one else is shown there).
     public func typing(_ on: Bool) async throws {
@@ -959,12 +933,8 @@ public actor AgentSessionAttachClient {
     }
 
     public static func isClaudeSignedIn(endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
-        await isAgentSignedIn("claude", endpoint: endpoint, ownerLink: ownerLink)
-    }
-
-    public static func isAgentSignedIn(_ agent: String, endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
         let client = AgentSessionAttachClient(surface: 0, endpoint: endpoint)
-        let data = try? await client.settingsClaudeLogin("status", ["agent": agent], ownerLink: ownerLink)
+        let data = try? await client.settingsClaudeLogin("status", ["agent": "claude"], ownerLink: ownerLink)
         await client.close()
         guard let data, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
         return reply["signedIn"]?.boolValue == true
@@ -1211,16 +1181,13 @@ public actor AgentSessionAttachClient {
                             steer: identity.supports(DaemonCapability.agentSessionSteer.rawValue),
                             queueDecision: identity.supports(DaemonCapability.agentSessionQueueDecision.rawValue),
                             btw: identity.supports(DaemonCapability.agentSessionBtw.rawValue),
-                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue),
-                            hostCall: mode == .attach && identity.supports(DaemonCapability.agentSessionHostCall.rawValue))
+                            pageBytes: identity.supports(DaemonCapability.agentSessionPageBytes.rawValue))
             _ = try await DaemonConnection.perform(
                 // `agent-session-presence-v1` echoed: the daemon then streams presence (an app
                 // from before it would end its attachment on an event it does not know).
                 // A teammate's team machine names the member by its signed id and shows this name.
                 SetClientInfoRequest(name: mode.clientInfoName, kind: mode.clientInfoKind,
-                                     capabilities: (served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [])
-                                        // The daemon then sends an agent's calls on this chat to this app (cmux#66086).
-                                        + (served.hostCall ? [DaemonCapability.agentSessionHostCall.rawValue] : []),
+                                     capabilities: served.presence ? [DaemonCapability.agentSessionPresence.rawValue] : [],
                                      personName: identity.supports(DaemonCapability.agentSessionMember.rawValue) ? personName : nil),
                 on: transport, timeout: requestTimeout)
         } catch {

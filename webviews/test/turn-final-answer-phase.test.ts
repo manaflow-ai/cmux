@@ -34,13 +34,10 @@ const work = [prompt, commentary, call];
 const options = { agentFamily: "codex", working: true, now: 10_000 };
 const foldId = "worked-prompt";
 const shownIds = (rows: AcpmuxRow[]) => rows.filter((row) => row.kind !== "date").map((row) => row.id);
-/// A turn's header is one WORKED row from its start (#50242): running, it is in its `running` phase
-/// ("Working for"); the fold these tests watch for is that row in its ended phase ("Worked for").
-const endedWorked = (row: AcpmuxRow) => row.kind === WORKED && row.turnPhase !== "running";
 
 test("explicit final answer folds prior work while the turn still runs, then keeps the same fold at completion", () => {
   const before = turnViewFrom(work, new Set(), options);
-  expect(before.rows.some(endedWorked)).toBe(false);
+  expect(before.rows.some((row) => row.kind === WORKED)).toBe(false);
   const final = turnViewFrom([...work, answer], new Set(), options, before);
   expect(shownIds(final.rows)).toEqual(["prompt", foldId, "answer", LIVE_THINKING]);
   expect(final.rows.find((row) => row.kind === WORKED)).toMatchObject({ id: foldId, foldOpen: false });
@@ -94,7 +91,7 @@ test("an empty final phase waits for visible content and unphased turns retain t
     { ...answer, assistantPhase: undefined },
   ]) {
     const live = turnViewFrom([...work, latest], new Set(), options);
-    expect(live.rows.some(endedWorked)).toBe(false);
+    expect(live.rows.some((row) => row.kind === WORKED)).toBe(false);
   }
 });
 
@@ -130,9 +127,7 @@ test("a manual close during the final answer stays closed if that turn is cancel
   expect(cancelled.rows.find((row) => row.id === foldId)?.foldOpen).toBe(false);
 });
 
-// Running, the clock holds at the first final answer; ended, Worked for is the turn's wall span, to its
-// last event (#60596; Leo, 2026-11-27: "but shouldn't the worked for count the timelines of the tool calls").
-test("Working for holds at the first final answer; the ended Worked for reads the turn's whole span", () => {
+test("Worked for freezes at the first final answer while the footer keeps the full turn duration", () => {
   const final = { ...answer, at: prompt.at + 15_000 };
   const live = turnViewFrom([...work, final], new Set(), options);
   const completed = { ...summary, at: prompt.at + 35_000, durationMs: 35_000 };
@@ -145,16 +140,14 @@ test("Working for holds at the first final answer; the ended Worked for reads th
     },
   );
   expect(live.rows.find((row) => row.kind === WORKED)?.durationMs).toBe(15_000);
-  expect(done.rows.find((row) => row.kind === WORKED)?.durationMs).toBe(35_000);
+  expect(done.rows.find((row) => row.kind === WORKED)?.durationMs).toBe(15_000);
   expect(done.rows.find((row) => row.kind === "turnSummary")?.durationMs).toBe(35_000);
   const resumed = turnViewFrom([...work, final, { ...completed, turnStartedAtMs: prompt.at + 5_000 }], new Set(), {
     ...options,
     working: false,
     turnStartedAtMs: 90_000,
   });
-  // A start the turn's end records is the clock's own start, not the live one; nothing moved it, so the
-  // line reads the harness's measure of the turn, as the ended line above (#60596 turnClock).
-  expect(resumed.rows.find((row) => row.kind === WORKED)?.durationMs).toBe(35_000);
+  expect(resumed.rows.find((row) => row.kind === WORKED)?.durationMs).toBe(10_000);
 });
 
 for (const status of ["cancelled", "interrupted"])

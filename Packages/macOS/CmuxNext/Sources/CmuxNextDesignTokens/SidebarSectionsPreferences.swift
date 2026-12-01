@@ -238,6 +238,7 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     }
 
     public static let defaults = SidebarSectionsPreferences()
+    public static let shareRange: ClosedRange<Double> = 0.1...0.9
     /// The two shares together leave at least this much for the list.
     public static let maxShareSum = 0.8
 }
@@ -255,45 +256,16 @@ public nonisolated enum AgentBadgesExperiment: String, Hashable, Sendable, CaseI
 
     /// The arm the two switches pick (`CmuxConfigSnapshot.experimentSwitches`, keyed by the path's last part): the
     /// beam switch does nothing while Agent Badges is off.
-    /// The rule is Rust's (cmux-design-core `tokens.layout_agent_badges`); only the settings applier asks it.
     public init(switches: [String: Bool]) {
-        // Rust names only these three arms (same raw values).
-        self = Self(rawValue: AgentBadgesWire.ask(switches).experiment) ?? .off
+        guard switches["agentBadges"] == true else {
+            self = .off
+            return
+        }
+        self = switches["agentBadgesBeam"] == true ? .beam : .pills
     }
 
     /// Whether tabs and rows draw the pills.
-    public var showsPills: Bool { AgentBadgesWire.looks[self]?.showsPills ?? false }
+    public var showsPills: Bool { self != .off }
     /// Whether a running row draws the edge beam.
-    public var showsBeam: Bool { AgentBadgesWire.looks[self]?.showsBeam ?? false }
-}
-
-/// `tokens.layout_agent_badges` on the wire, and each arm's look, read once (rows read it as they draw).
-private nonisolated struct AgentBadgesWire {
-    init() {}
-
-    struct Request: Encodable {
-        let switches: [String: Bool]
-    }
-
-    struct Reply: Decodable, Sendable {
-        let experiment: String
-        let showsPills: Bool
-        let showsBeam: Bool
-    }
-
-    static func ask(_ switches: [String: Bool]) -> Reply {
-        DesignCore.value("tokens.layout_agent_badges", Request(switches: switches), as: Reply.self,
-                         else: Reply(experiment: AgentBadgesExperiment.off.rawValue, showsPills: false, showsBeam: false))
-    }
-
-    /// The arm's look, from the switches that pick each arm.
-    static let looks: [AgentBadgesExperiment: Reply] = {
-        let picks: [[String: Bool]] = [[:], ["agentBadges": true], ["agentBadges": true, "agentBadgesBeam": true]]
-        var looks: [AgentBadgesExperiment: Reply] = [:]
-        for switches in picks {
-            let reply = ask(switches)
-            if let arm = AgentBadgesExperiment(rawValue: reply.experiment) { looks[arm] = reply }
-        }
-        return looks
-    }()
+    public var showsBeam: Bool { self == .beam }
 }

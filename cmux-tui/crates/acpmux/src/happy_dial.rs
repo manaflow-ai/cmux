@@ -168,21 +168,9 @@ pub async fn connect_ws(request: impl IntoClientRequest) -> Result<(Socket, Resp
         _ => return Err(WsError::Url(UrlError::UnsupportedUrlScheme)),
     };
     let tcp = connect_tcp(&host, port).await.map_err(WsError::Io)?;
-    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, tls_connector()).await
-}
-
-/// The TLS connector for an outbound `wss`: the platform's roots, read once per process, not at
-/// every connect (#64227). `cmux-hub-host` is a unix-only dependency, so Windows keeps
-/// tokio-tungstenite's own default (`None`), as before #64227.
-pub fn tls_connector() -> Option<tokio_tungstenite::Connector> {
-    #[cfg(unix)]
-    {
-        cmux_hub_host::net::native_tls_config().map(tokio_tungstenite::Connector::Rustls)
-    }
-    #[cfg(not(unix))]
-    {
-        None
-    }
+    // The platform's roots, read once per process, not at every connect.
+    let tls = cmux_hub_host::net::native_tls_config().map(tokio_tungstenite::Connector::Rustls);
+    tokio_tungstenite::client_async_tls_with_config(request, tcp, None, tls).await
 }
 
 /// reqwest's resolver for the daemon's HTTP clients: the system lookup, then [`interleave`].
@@ -235,6 +223,6 @@ pub fn http_client() -> reqwest::ClientBuilder {
     cmux_egress::client_builder_with("acpmux::happy_dial::http_client", V6FirstResolver::default())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "happy_dial_tests.rs"]
 mod tests;

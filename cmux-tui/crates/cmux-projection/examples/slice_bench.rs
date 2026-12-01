@@ -326,21 +326,18 @@ fn relay(
 /// Bench only: a [`Fetch`] that times each ask (one `read` or `batch` call of the overlay) and
 /// appends one JSON line per ask: its start and answer times (seconds since the epoch, the clock
 /// the bench script reads), its kind and the paths it asked for.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct Timed {
     link: Arc<cmux_projection::link::Link>,
     manifest: Arc<Manifest>,
     log: std::fs::File,
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn epoch() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |since| since.as_secs_f64())
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl Timed {
     fn record(&self, kind: &str, entries: &[u32], start: f64) {
         let paths: Vec<String> =

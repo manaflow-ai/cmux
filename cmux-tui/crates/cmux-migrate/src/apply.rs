@@ -54,16 +54,6 @@ pub trait Cloud {
     /// Runs `command` on the machine; an exit other than 0 is an `Err` with its output.
     fn exec(&mut self, machine_id: &str, command: &str) -> Result<String, String>;
     fn delete_machine(&mut self, machine_id: &str) -> Result<(), String>;
-    /// Opens the project's first chat on its machine, once every step is done, and answers when
-    /// it is ready: the end of its time to first working chat (RFD 0173, "Measured on every
-    /// apply"). `None` when this route opens none (the headless journey times its own reply).
-    fn open_first_chat(
-        &mut self,
-        _machine_id: &str,
-        _checkout: &str,
-    ) -> Option<Result<(), String>> {
-        None
-    }
     /// Whether this route can write files and run commands on a machine it made. The headless
     /// journey cannot: its carry steps are skipped, said once each, never failed.
     fn carries_files(&self) -> bool {
@@ -284,28 +274,6 @@ pub struct Outcome {
     pub failed: usize,
 }
 
-/// The project a step belongs to, [`MACHINE_WIDE`] for the machine-wide carries.
-fn step_project(step: &Step) -> &str {
-    match step {
-        Step::CreateMachine { project, .. }
-        | Step::CarryWorktree { project, .. }
-        | Step::DeliverSecrets { project, .. }
-        | Step::MoveChats { project, .. } => project,
-        Step::CarryFiles { .. } | Step::CarrySecretFiles { .. } => MACHINE_WIDE,
-    }
-}
-
-/// Whether an apply limited to `only` (every project when empty) runs a step of `project`.
-fn runs(project: &str, only: &[String]) -> bool {
-    project == MACHINE_WIDE || only.is_empty() || only.iter().any(|o| o == project)
-}
-
-/// How many steps an apply of `plan` limited to `only` reports: each one reports exactly one
-/// [`Event`], so events over this is how far the run is.
-pub fn step_count(plan: &Plan, only: &[String]) -> usize {
-    plan.steps().iter().filter(|step| runs(step_project(step), only)).count()
-}
-
 /// A step's ledger name.
 pub fn step_name(step: &Step) -> &'static str {
     match step {
@@ -424,10 +392,17 @@ pub fn apply_saving(
         }
         report(&event);
     };
+    let wanted = |project: &str| only.is_empty() || only.iter().any(|o| o == project);
     for step in plan.steps() {
         let name = step_name(&step).to_owned();
-        let project = step_project(&step).to_owned();
-        if !runs(&project, only) {
+        let project = match &step {
+            Step::CreateMachine { project, .. }
+            | Step::CarryWorktree { project, .. }
+            | Step::DeliverSecrets { project, .. }
+            | Step::MoveChats { project, .. } => project.clone(),
+            Step::CarryFiles { .. } | Step::CarrySecretFiles { .. } => MACHINE_WIDE.to_owned(),
+        };
+        if project != MACHINE_WIDE && !wanted(&project) {
             continue;
         }
         let carries = matches!(
@@ -617,32 +592,6 @@ pub fn apply_saving(
                     ledger.entry_mut(&source, &project).error = Some(error.clone());
                 }
                 emit(Event::Failed { step: name, project, error }, &mut outcome, ledger);
-            }
-        }
-    }
-    for project in plan.projects.iter().filter(|p| p.checked && runs(&p.key, only)) {
-        let key = project.key.clone();
-        let Some(entry) = ledger.entry(&source, &key) else { continue };
-        let (Some(machine), Some(started)) = (entry.machine_id.clone(), entry.started_ms) else {
-            continue;
-        };
-        if entry.stage != Stage::Done || entry.first_chat_ms.is_some() || entry.error.is_some() {
-            continue;
-        }
-        let checkout = checkouts.get(&key).cloned().unwrap_or_default();
-        let name = "first-chat".to_owned();
-        match cloud.open_first_chat(&machine, &checkout) {
-            None => {}
-            Some(Ok(())) => {
-                let now = local.now_ms();
-                ledger.entry_mut(&source, &key).first_chat_ms = Some(now);
-                let secs = now.saturating_sub(started) as f64 / 1000.0;
-                let detail = format!("ready {secs:.1} s after the move started");
-                emit(Event::Done { step: name, project: key, detail }, &mut outcome, ledger);
-            }
-            // Left unmeasured, not failed: the machine is made; a rerun opens the chat again.
-            Some(Err(error)) => {
-                emit(Event::Failed { step: name, project: key, error }, &mut outcome, ledger);
             }
         }
     }

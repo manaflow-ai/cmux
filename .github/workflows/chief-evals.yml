@@ -3,9 +3,9 @@
 # manaflow-ai selects a GitHub-hosted runner, so a GitHub billing block or a
 # hosted queue never stops it (tests/test_ci_self_hosted_guard.sh,
 # check_no_github_hosted_runners). Deterministic cases (tests/eval_*.rs) gate;
-# model cases (evals/cases/*.json) run through the team account gateway on the tailnet
+# model cases (evals/cases/*.json) run through the team subrouter on the tailnet
 # and are reported in the job summary. When the model route is down they are
-# skipped with a warning, so an account gateway outage never reads as a Chief failure.
+# skipped with a warning, so a subrouter outage never reads as a Chief failure.
 #
 # CI cut 2026-11-24 (goal ci-runner-min-per-day-50k): pull requests no longer run this advisory check; it gated
 # nothing (no ruleset requires it, land-judge skips "(advisory)" names). Landings on feat-cmux-next and dispatch
@@ -22,9 +22,6 @@ on:
       # A README or notes file alone starts nothing here (tests/test_ci_docs_only_prs.py); no build reads them.
       - "!**/README.md"
       - "!**/COORDINATION.md"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/fleet-client/action.yml"
-      - ".github/actions/runner-cargo-home/action.yml"
   workflow_dispatch:
     inputs:
       repeat:
@@ -41,8 +38,8 @@ concurrency:
   group: chief-evals-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   evals:
@@ -54,7 +51,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       # fleet-ab runs the model cases on the fleet when this join is refused.
-      tailnet: ${{ steps.host.outputs.existing == 'online' && 'success' || steps.tailnet.outcome }}
+      tailnet: ${{ steps.tailnet.outcome }}
     permissions:
       # gh run download of the baseline run's chief-evals artifact.
       actions: read
@@ -83,7 +80,6 @@ jobs:
       - name: Build the eval runner and cases
         working-directory: Native/OptChat/optchat-chief
         run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked --example chief_eval
           eval_tests=()
           for file in tests/eval_*.rs; do
@@ -96,37 +92,14 @@ jobs:
         # The runner's own tests (case_counts, infra runs, baseline_diff,
         # `chief_eval diff`): no other job runs an example's tests, and they
         # went uncompiled once already.
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked --example chief_eval
+        run: cargo test --locked --example chief_eval
       - name: Deterministic cases (no model call)
         working-directory: Native/OptChat/optchat-chief
         run: evals/run.sh --no-model
-      # A cmux-linux runner on a fleet host that is itself a tailnet node already reaches the model
-      # route. Joining there renames the HOST's node to github-HOST and the action's post-step logout drops the host off
-      # the tailnet (a fleet runner host, 2026-11-29: `Logged out.`, node github-HOST). Use the host's node; join only on a runner
-      # with no Tailscale at all (docs: scripts/e2e/require-fresh-tailnet-host.sh, tests/test_ci_tailscale_action_keeps_host_identity.py).
-      - name: Preserve an existing runner tailnet identity
-        id: host
-        if: github.repository_owner == 'manaflow-ai'
-        run: |
-          set -uo pipefail
-          if ! ./scripts/e2e/require-fresh-tailnet-host.sh >/dev/null 2>&1; then
-            state=$(tailscale status --json 2>/dev/null || true)
-            if printf '%s' "$state" | python3 -c 'import json,sys; s=json.load(sys.stdin); n=s.get("Self") or {}; sys.exit(0 if s.get("BackendState")=="Running" and n.get("Online") and n.get("TailscaleIPs") else 1)' 2>/dev/null; then
-              echo "runner $(hostname) is already on the tailnet: using its own node"
-              echo 'existing=online' >> "$GITHUB_OUTPUT"
-            else
-              echo "::warning::runner $(hostname) runs Tailscale but is not online; leaving its identity alone (no join)"
-              echo 'existing=offline' >> "$GITHUB_OUTPUT"
-            fi
-          else
-            echo 'existing=none' >> "$GITHUB_OUTPUT"
-          fi
       - name: Join tailnet (model route)
         id: tailnet
         continue-on-error: true
-        if: github.repository_owner == 'manaflow-ai' && steps.host.outputs.existing == 'none'
+        if: github.repository_owner == 'manaflow-ai'
         uses: tailscale/github-action@d1b6cd204f8dceda5b3eaad7f1f767be390056cd # v4
         with:
           # Needs a trust credential for this branch (agent-evals-DESIGN.md).
@@ -135,12 +108,12 @@ jobs:
           tags: tag:ci
           use-cache: "true"
       - name: Model cases skipped (no tailnet)
-        if: steps.host.outputs.existing != 'online' && steps.tailnet.outcome != 'success'
+        if: steps.tailnet.outcome != 'success'
         run: |
           echo "::warning::Chief model evals skipped: this runner could not join the tailnet (the model route is tailnet-only)"
           echo "Model cases skipped: no tailnet. Run evals/run.sh on a mini." >> "$GITHUB_STEP_SUMMARY"
       - name: Model cases
-        if: steps.host.outputs.existing == 'online' || steps.tailnet.outcome == 'success'
+        if: steps.tailnet.outcome == 'success'
         working-directory: Native/OptChat/optchat-chief
         env:
           OPTCHAT_ANTHROPIC_BASE_URL: ${{ vars.CHIEF_EVAL_BASE_URL || 'http://100.120.48.119:4016' }}
@@ -192,7 +165,7 @@ jobs:
           if-no-files-found: ignore
           # A later run diffs against it; the baseline is report-only, so a run
           # more than 3 days after the last one just shows no diff.
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
   # The model cases when this runner cannot join the tailnet (refused with a token-exchange 403 on every run from
   # at least 2026-10-30 to 2026-11-23, so no push scored a model case or diffed against a baseline). A fleet
@@ -217,11 +190,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          sparse-checkout: |
-            /.gitmodules
-            /.github/actions/fleet-client/
-            /scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/actions/fleet-client
       - uses: ./.github/actions/fleet-client
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}

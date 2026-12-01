@@ -232,7 +232,7 @@
     "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/Windows.xcstrings": {
       "needs_review": 38
     },
-    "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/Resources/WorkspaceVerbs.xcstrings": {
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Resources/WorkspaceVerbs.xcstrings": {
       "needs_review": 108
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/Localizable.xcstrings": {

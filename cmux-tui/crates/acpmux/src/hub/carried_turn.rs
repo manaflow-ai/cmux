@@ -457,7 +457,7 @@ impl Hub {
             {
                 tokio::time::sleep(std::time::Duration::from_millis(ms.min(60_000))).await;
             }
-            let result = match session.read_meta(|m| m.agent_session_id.clone()) {
+            let result = match session.meta().agent_session_id {
                 Some(sid) => {
                     let params =
                         json!({"sessionId": sid, "prompt": [], "_meta": {"carried": true}});
@@ -587,6 +587,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "carried_turn_tests.rs"]
 mod tests;

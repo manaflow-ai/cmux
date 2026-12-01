@@ -36,6 +36,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "person_prompt_at_tests.rs"]
 mod tests;

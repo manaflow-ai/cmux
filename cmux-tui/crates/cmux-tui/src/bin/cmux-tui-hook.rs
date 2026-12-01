@@ -384,17 +384,8 @@ impl DetachedChildGuard {
         Self(Some(child))
     }
 
-    fn child_mut(&mut self) -> Option<&mut std::process::Child> {
-        self.0.as_mut()
-    }
-
-    /// The child's exit status, if it has exited. An emptied guard (only `release` empties it, and it
-    /// consumes the guard) reads as a status-query error, which the caller settles without waiting.
-    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
-        match self.0.as_mut() {
-            Some(child) => child.try_wait(),
-            None => Err(io::Error::other("detached child guard is empty")),
-        }
+    fn child_mut(&mut self) -> &mut std::process::Child {
+        self.0.as_mut().expect("detached child guard is occupied")
     }
 
     /// Release the process handle without waiting. The detached child owns
@@ -424,7 +415,7 @@ impl Drop for DetachedChildGuard {
 /// ends when the agent's queue is empty or the session is gone; the OS owns
 /// its eventual orphaned lifetime after this process exits.
 fn settle_detached_child(mut child: DetachedChildGuard, reader: std::thread::JoinHandle<()>) {
-    let status = child.try_wait();
+    let status = child.child_mut().try_wait();
     match status {
         Ok(Some(_)) => {
             child.release();
@@ -491,8 +482,8 @@ fn detached_child_from_stdin() -> anyhow::Result<()> {
 fn read_detached_request_id(reader: &mut impl BufRead) -> anyhow::Result<String> {
     // Allow an optional carriage return before the required newline. The
     // delimiter itself is not part of the request id byte limit.
-    const LINE_LIMIT: usize = MAX_REQUEST_ID_BYTES + 2;
-    let line_limit = LINE_LIMIT;
+    let line_limit =
+        MAX_REQUEST_ID_BYTES.checked_add(2).expect("detached request id limit fits usize");
     let mut line = String::new();
     let bytes_read =
         reader.take(line_limit as u64).read_line(&mut line).context("read detached request id")?;
@@ -774,19 +765,15 @@ mod detach {
         }
         let mut child =
             super::DetachedChildGuard::new(command.spawn().context("spawn detached hook child")?);
-        let mut stdin = child
-            .child_mut()
-            .and_then(|child| child.stdin.take())
-            .context("detached hook child has no stdin")?;
+        let mut stdin =
+            child.child_mut().stdin.take().context("detached hook child has no stdin")?;
         stdin.write_all(request_id.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.write_all(encoded)?;
         stdin.flush()?;
         drop(stdin);
-        let mut stdout = child
-            .child_mut()
-            .and_then(|child| child.stdout.take())
-            .context("detached hook child has no stdout")?;
+        let mut stdout =
+            child.child_mut().stdout.take().context("detached hook child has no stdout")?;
         let (sender, receiver) = mpsc::channel();
         let reader = std::thread::spawn(move || {
             let mut byte = [0_u8; 1];
@@ -842,14 +829,10 @@ mod detach {
         configure_detached_command(&mut command);
         let mut child =
             super::DetachedChildGuard::new(command.spawn().context("spawn detached hook child")?);
-        let mut stdin = child
-            .child_mut()
-            .and_then(|child| child.stdin.take())
-            .context("detached hook child has no stdin")?;
-        let mut stdout = child
-            .child_mut()
-            .and_then(|child| child.stdout.take())
-            .context("detached hook child has no stdout")?;
+        let mut stdin =
+            child.child_mut().stdin.take().context("detached hook child has no stdin")?;
+        let mut stdout =
+            child.child_mut().stdout.take().context("detached hook child has no stdout")?;
         stdin.write_all(request_id.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.write_all(encoded)?;
@@ -890,9 +873,8 @@ fn random_identifiers() -> anyhow::Result<(String, String)> {
     let mut suffix = String::with_capacity(32);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for byte in bytes {
-        for nibble in [byte >> 4, byte & 0x0f] {
-            suffix.extend(HEX.get(usize::from(nibble)).map(|digit| char::from(*digit)));
-        }
+        suffix.push(char::from(HEX[usize::from(byte >> 4)]));
+        suffix.push(char::from(HEX[usize::from(byte & 0x0f)]));
     }
     Ok((format!("request_{suffix}"), format!("mutation_{suffix}")))
 }

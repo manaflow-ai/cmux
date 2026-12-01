@@ -458,7 +458,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_defaults_a_killed_run_left_aside_are_put_back_first(self):
         domain = self.defaults_dir / f"{BUNDLE}.plist"
         domain.write_bytes(b"what the killed run's app wrote")
-        aside = self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist"
+        aside = self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist"
         aside.write_bytes(plistlib.dumps({"stored": b"account defaults"}))
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
@@ -470,7 +470,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10")
         self.assertEqual(status, smoke.PASS, output)
         self.assertFalse(domain.exists())
-        self.assertFalse((self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist").exists())
+        self.assertFalse((self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist").exists())
 
     def test_an_export_that_fails_is_cannot_run_and_touches_nothing(self):
         domain = self.defaults_dir / f"{BUNDLE}.plist"
@@ -488,7 +488,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
                                                 env={**self.env, "FAKE_DEFAULTS_FAIL": "delete"})
         self.assertEqual(status, smoke.CANNOT_RUN, output)
         self.assertNotIn("pid", report)
-        aside = self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist"
+        aside = self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist"
         self.assertEqual(plistlib.loads(aside.read_bytes()), {"stored": b"account defaults"})
 
     def test_defaults_that_cannot_be_put_back_fail_closed_and_stay_aside(self):
@@ -497,7 +497,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
         status, output, report = self.run_smoke("healthy", "--seconds", "0", "--startup-timeout", "10",
                                                 env={**self.env, "FAKE_DEFAULTS_FAIL": "import"})
         self.assertEqual(status, smoke.CANNOT_RUN, output)
-        aside = self.dir / f"{smoke.lock_stem(BUNDLE)}.aside.plist"
+        aside = self.dir / f"cmux-fresh-smoke-{BUNDLE}.aside.plist"
         self.assertEqual(plistlib.loads(aside.read_bytes()), {"stored": b"account defaults"})
         self.assert_cleaned_up(report)
 
@@ -510,20 +510,6 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
             self.assertEqual(smoke.UPDATER_OFF_VARIABLE, "CMUX_DISABLE_AUTO_UPDATE")
             self.assertEqual(smoke.fresh_env(root, root / "s.sock", 3)["CMUX_DISABLE_AUTO_UPDATE"], "1")
             self.assertNotIn("CMUX_DISABLE_AUTO_UPDATE", smoke.fresh_env(root, root / "s.sock", 3, updater=True))
-        finally:
-            subprocess.run(["rm", "-rf", str(root)], check=False)
-
-    def test_only_a_warm_launch_asks_for_stage_zero(self):
-        """Stage 0 (the saved image of the last window) runs in a no-activate launch only when the harness asks
-        (CMUX_NEXT_LAUNCH_SHELL, AppEnvironment.launchShellKey): the warm launches do, so the board's saved-image row
-        fills; every other harness's copy keeps the no-activate launch with no stage 0."""
-        root = Path(tempfile.mkdtemp(prefix="cmux-fresh-", dir="/tmp"))
-        try:
-            self.assertEqual(smoke.LAUNCH_SHELL_VARIABLE, "CMUX_NEXT_LAUNCH_SHELL")
-            self.assertNotIn(smoke.LAUNCH_SHELL_VARIABLE, smoke.fresh_env(root, root / "s.sock", 3))
-            asked = smoke.fresh_env(root, root / "s.sock", 3, launch_shell=True)
-            self.assertEqual(asked[smoke.LAUNCH_SHELL_VARIABLE], "1")
-            self.assertEqual(asked["CMUX_NEXT_NO_ACTIVATE"], "1")
         finally:
             subprocess.run(["rm", "-rf", str(root)], check=False)
 
@@ -1854,7 +1840,7 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
     def test_what_an_earlier_cut_off_smoke_of_the_bundle_left_running_is_stopped(self):
         # cmux#48697: a smoke killed before its cleanup left its app's daemon holding the channel's session socket,
         # and every later fresh launch of the build on that Mac failed to render Home
-        lock = os.path.join(str(self.dir), f"{smoke.lock_stem(BUNDLE)}.lock")
+        lock = os.path.join(str(self.dir), f"cmux-fresh-smoke-{BUNDLE}.lock")
         stale, stale_daemon, stale_host = self.earlier_root(BUNDLE, lock)
         _, other_lock_daemon, other_lock_host = self.earlier_root(BUNDLE, lock + ".elsewhere")
         _, other_bundle_daemon, other_bundle_host = self.earlier_root("com.example.another-app", lock)

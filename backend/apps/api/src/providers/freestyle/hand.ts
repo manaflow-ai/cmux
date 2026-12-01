@@ -17,8 +17,6 @@ const freestyle = (env: Env, method: string, path: string, body?: unknown, ms = 
 /** Hand sandboxes on Freestyle (hand-providers.ts): only HAND_FREESTYLE_API_KEY and HAND_SANDBOX_SNAPSHOT. */
 export const freestyleHands: SandboxProvider = {
   id: "freestyle",
-  keyVar: "HAND_FREESTYLE_API_KEY",
-  probe: async (env) => { const res = await freestyle(env, "GET", "/v5/vms?limit=1"); return { ok: Boolean(res?.ok), status: res ? res.status : null } },
   ready: (env) => Boolean(env.HAND_FREESTYLE_API_KEY && env.HAND_SANDBOX_SNAPSHOT),
   canManage: (env) => Boolean(env.HAND_FREESTYLE_API_KEY),
   async create(env, input) {

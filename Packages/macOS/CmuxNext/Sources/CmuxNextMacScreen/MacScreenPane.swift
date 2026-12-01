@@ -63,12 +63,6 @@ public final class MacScreenPaneModel {
     var toolbarBarOverride: MacScreenToolbarBar?
     /// How the floating bar arranges its controls, read live like ``viewerLook``.
     var toolbarBar: MacScreenToolbarBar { toolbarBarOverride ?? MacScreenTunables.toolbarBar.value }
-    /// The gallery's reveal variant; nil reads Debug Settings.
-    var topBarRevealOverride: MacScreenTopBarReveal?
-    /// How look A's bar comes back once it fades, read live like ``viewerLook``.
-    var topBarReveal: MacScreenTopBarReveal { topBarRevealOverride ?? MacScreenTunables.topBarReveal.value }
-    /// The person chose More › Keep Toolbar Shown: the bar stays while live (this tab only).
-    var keepsToolbarShown = false
     /// The toolbar's Record button: this stream copied into an MP4 as it arrives.
     public let recording = MacScreenRecording()
 
@@ -137,8 +131,6 @@ public final class MacScreenPane {
     private var retryFailure: MacScreenRetryCover?
     /// The current transport's clipboard sync (cap `clipboard.text`); nil until a session offers it.
     private var clipboardBridge: RemoteClipboardBridge?
-    /// The recording a replay pane plays (``init(replay:name:preferences:)``); nil for a device's screen.
-    private var replaySource: RemoteMovieReplaySource?
 
     /// One of the user's devices from the device hub. Each stream is one
     /// approved session: `viewer` asks for it and hands its ticket's
@@ -174,20 +166,6 @@ public final class MacScreenPane {
         retry.setInSight(false)
         retry.setAttempt { [weak self] in self?.retryNow() }
         observeRetry()
-    }
-
-    /// A recorded screen share played through this pane's decoder and presenter with no peer
-    /// (`mac_screen.replay`, goal screen-share-viewer-present): `mac_screen.state` reads its
-    /// Decode and Present as it would a live stream's. No hub, no input, nothing reconnects.
-    init(replay source: RemoteMovieReplaySource, name: String, preferences: ScreenPreferences) {
-        let session = MacScreenSession(title: name, preferences: preferences, signaling: { nil })
-        model = MacScreenPaneModel(session: session, name: name, gate: .open)
-        inputSink = nil
-        replaySource = source
-        view = MacScreenPaneView(model: model)
-        wire(session)
-        session.beginReplay(width: source.width, height: source.height)
-        startDecoding(source) { [weak session] in session?.endReplay() }
     }
 
     /// A tab restored on an old pairing-link record: link pairing is no
@@ -281,38 +259,25 @@ public final class MacScreenPane {
             bridge.start()
             clipboardBridge = bridge
         }
-        startDecoding(transport)
-        cursorTask?.cancel()
-        view.cursor.setRemoteCursor(nil)
-        let cursors = transport.cursorUpdates()
-        // task-owner: this transport's cursor feed; ends with its stream or the next session's
-        cursorTask = Task { [weak self] in
-            for await cursor in cursors { self?.view.cursor.setRemoteCursor(cursor) }
-        }
-    }
-
-    /// `source`'s video through the remote view decoder into the presenter, its frames counted on the session.
-    /// `ended` runs on the main actor once the source finishes (a replay's file played out).
-    private func startDecoding(_ source: any RemoteViewStreamSource, ended: (@MainActor () -> Void)? = nil) {
         let presenter = view.presenter
         let counter = MacScreenFrameCounter()
         session?.frameCounter = counter
         let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
-            // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
-            if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
-                counter.sampledLuma(variance)
-            }
             presenter.present(frame)
             // The stats and the first picture, without a main-actor hop per frame.
             guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,
                                      decodedAtNanos: frame.decodedAtNanos) else { return }
             Task { @MainActor [weak self] in self?.framesShown(counter) }
         }
-        let pipeline = RemoteDecodePipeline(source: source, deliver: deliver, presented: { counter.shown($0) })
-        // task-owner: this source's decoder; ends with its stream or the next session's
-        decodeTask = Task.detached(priority: .userInitiated) {
-            await pipeline.run()
-            if let ended, !Task.isCancelled { await ended() }
+        let pipeline = RemoteDecodePipeline(source: transport, deliver: deliver, presented: { counter.shown($0) })
+        // task-owner: this transport's decoder; ends with its stream or the next session's
+        decodeTask = Task.detached(priority: .userInitiated) { await pipeline.run() }
+        cursorTask?.cancel()
+        view.cursor.setRemoteCursor(nil)
+        let cursors = transport.cursorUpdates()
+        // task-owner: this transport's cursor feed; ends with its stream or the next session's
+        cursorTask = Task { [weak self] in
+            for await cursor in cursors { self?.view.cursor.setRemoteCursor(cursor) }
         }
     }
 
@@ -408,7 +373,6 @@ public final class MacScreenPane {
         retry.setInSight(false)
         model.recording.stop()
         decodeTask?.cancel()
-        replaySource?.stop()
         retryWatch?.cancel()
         cursorTask?.cancel()
         visible = false

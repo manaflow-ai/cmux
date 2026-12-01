@@ -50,22 +50,6 @@ pub enum CareCmd {
     },
     /// Install the timer that runs `tick` every five minutes (idempotent).
     InstallTimer,
-    /// A paused agent machine's auto-clean (RFD 0144): build output and week-old caches. Prints
-    /// the plan; removes it only with --apply.
-    PausedClean {
-        /// The checkout to clean (its tracked and untracked files are never touched).
-        root: PathBuf,
-        /// A cache folder whose direct entries unused for a week may go (repeatable).
-        #[arg(long = "cache")]
-        caches: Vec<PathBuf>,
-        /// Remove what the plan names. Off by default: without it nothing is removed.
-        #[arg(long)]
-        apply: bool,
-        /// Also plan the repository's linked worktrees with nothing only in them, unused for a
-        /// week (ended sub-agents'). Off by default.
-        #[arg(long)]
-        ended_worktrees: bool,
-    },
 }
 
 pub fn run(cmd: CareCmd, json_out: bool) -> Result<()> {
@@ -73,37 +57,32 @@ pub fn run(cmd: CareCmd, json_out: bool) -> Result<()> {
         CareCmd::Status => status(json_out),
         CareCmd::Clean { dry_run, families } => pass(!dry_run, families, json_out),
         CareCmd::Why { path } => why(path, json_out),
-        CareCmd::PausedClean { root, caches, apply, ended_worktrees } => {
-            crate::cli::care_paused::run(root, caches, apply, ended_worktrees, json_out)
-        }
-        CareCmd::Tick { force } => {
-            match care_machine::tick_within_deadline(force).map_err(|e| anyhow!(e))? {
-                Tick::Off => {
-                    emit(json_out, json!({"ran": false, "reason": "auto cleanup is off"}), || {
-                        println!("care: auto cleanup is off (worktrees.autoCleanup)");
-                    })
-                }
-                Tick::NotDue { used, next_in_ms } => emit(
-                    json_out,
-                    json!({"ran": false, "reason": "not due", "used": used, "spacingMs": next_in_ms}),
-                    || {
-                        println!(
-                            "care: {:.0}% used, no pass due (spacing {} min)",
-                            used * 100.0,
-                            next_in_ms / 60_000
-                        );
-                    },
-                ),
-                Tick::Ran(report) => {
-                    if json_out {
-                        print_json(&json!({"ran": true, "report": &*report}));
-                    } else {
-                        print_report(&report);
-                    }
-                    Ok(())
-                }
+        CareCmd::Tick { force } => match care_machine::tick(force).map_err(|e| anyhow!(e))? {
+            Tick::Off => {
+                emit(json_out, json!({"ran": false, "reason": "auto cleanup is off"}), || {
+                    println!("care: auto cleanup is off (worktrees.autoCleanup)");
+                })
             }
-        }
+            Tick::NotDue { used, next_in_ms } => emit(
+                json_out,
+                json!({"ran": false, "reason": "not due", "used": used, "spacingMs": next_in_ms}),
+                || {
+                    println!(
+                        "care: {:.0}% used, no pass due (spacing {} min)",
+                        used * 100.0,
+                        next_in_ms / 60_000
+                    );
+                },
+            ),
+            Tick::Ran(report) => {
+                if json_out {
+                    print_json(&json!({"ran": true, "report": &*report}));
+                } else {
+                    print_report(&report);
+                }
+                Ok(())
+            }
+        },
         CareCmd::InstallTimer => {
             let lines = care_machine::install_timer().map_err(|e| anyhow!(e))?;
             emit(json_out, json!({"installed": &lines}), || {

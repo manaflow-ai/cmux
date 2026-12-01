@@ -95,26 +95,6 @@ fn the_glide_starts_at_the_old_point_and_ends_at_the_new_one() {
 }
 
 #[test]
-fn codex_glide_uses_critically_damped_approach_with_no_overshoot() {
-    let (a, b) = (p(0.0, 0.0), p(400.0, 200.0));
-    let (p0, done0) = codex_glide(a, b, Duration::ZERO);
-    assert_eq!(p0, a);
-    assert!(!done0);
-    let (p1, done1) = codex_glide(a, b, Duration::from_millis(80));
-    assert!(!done1);
-    assert!(p1.x > 180.0 && p1.x < 400.0, "{p1:?}");
-    assert!(p1.y > 90.0 && p1.y < 200.0, "{p1:?}");
-    // No overshoot even past settle.
-    let (pend, done_end) = codex_glide(a, b, Duration::from_secs(2));
-    assert_eq!(pend, b);
-    assert!(done_end);
-    // Short hop settles faster than a long hop.
-    let (_, short_done) = codex_glide(p(0.0, 0.0), p(40.0, 0.0), Duration::from_millis(320));
-    let (_, long_done) = codex_glide(p(0.0, 0.0), p(1200.0, 0.0), Duration::from_millis(320));
-    assert!(short_done && !long_done);
-}
-
-#[test]
 fn show_cursor_off_draws_nothing_and_hides_what_is_up() {
     let seen = Arc::new(Seen::default());
     let gate = ShowCursor::new(seen.clone(), true);
@@ -137,23 +117,4 @@ fn show_cursor_off_from_the_start_draws_nothing() {
     gate.show(mv("a", 1.0, 1.0));
     gate.set(false);
     assert!(seen.0.lock().unwrap().is_empty());
-}
-
-// #65900: a cursor whose turn end never reached the worker stayed on screen for good.
-#[test]
-fn a_cursor_with_no_event_for_the_linger_hides_and_the_next_event_shows_it() {
-    assert_eq!(LINGER, Duration::from_secs(20));
-    let mut track = Track::default();
-    assert_eq!(track.expire(), Draw::Nothing, "nothing drawn, nothing to hide");
-    track.apply(&mv("a", 1.0, 2.0));
-    track.apply(&mv("b", 3.0, 4.0));
-    assert!(track.shown());
-    assert_eq!(track.expire(), Draw::Hide);
-    assert!(!track.shown());
-    assert_eq!(track.expire(), Draw::Nothing);
-    // Every session was forgotten: a late hide of one draws nothing.
-    assert_eq!(track.apply(&hide("a")), Draw::Nothing);
-    // The agent acts again: the cursor comes back at its point.
-    assert_eq!(track.apply(&mv("a", 5.0, 6.0)), Draw::Glide(p(5.0, 6.0)));
-    assert_eq!(track.apply(&hide("a")), Draw::Hide);
 }

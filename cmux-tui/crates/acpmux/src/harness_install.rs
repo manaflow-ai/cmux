@@ -20,19 +20,9 @@ use std::time::Duration;
 pub const AGENTS: &[(&str, &str, &str)] = &[
     ("claude", "Claude Code", "https://docs.anthropic.com/en/docs/claude-code/setup"),
     ("codex", "Codex", "https://developers.openai.com/codex/cli"),
-    // Google Antigravity's CLI, `agy` (speaks ACP as `agy acp`), not the Gemini CLI.
-    ("antigravity", "Antigravity CLI", "https://antigravity.google/docs"),
 ];
 
 const CLAUDE_INSTALLER: &str = "https://claude.ai/install.sh";
-/// Every hop [`CLAUDE_INSTALLER`] takes: it redirects to its bootstrap here (2026-11-29), and
-/// the egress gate refuses a redirect to a host docs/privacy.md does not list.
-#[cfg(test)]
-const CLAUDE_INSTALLER_HOPS: &[&str] =
-    &[CLAUDE_INSTALLER, "https://downloads.claude.ai/claude-code-releases/bootstrap.sh"];
-/// Google's own Antigravity CLI installer: it reads a release manifest, checks the build's
-/// sha512, and puts `agy` in `~/.local/bin` (read 2026-11-30). Answers 200 itself, no redirect.
-const ANTIGRAVITY_INSTALLER: &str = "https://antigravity.google/cli/install.sh";
 /// Claude's installer downloads a native build: bounded so a stalled download fails with a reason.
 const CLAUDE_INSTALL_LIMIT: Duration = Duration::from_secs(600);
 
@@ -72,25 +62,6 @@ pub async fn install(id: &str, mut step: impl FnMut(&str, &str, &str)) -> Result
             step("install", "done", &path.display().to_string());
             result_line(id, &path)
         }
-        "antigravity" => {
-            if let Some(path) = local_bin_path("agy") {
-                step(
-                    "check",
-                    "done",
-                    &format!("{name} is already installed at {}", path.display()),
-                );
-                return Ok(result_line(id, &path));
-            }
-            step("download", "running", ANTIGRAVITY_INSTALLER);
-            let script = fetch(ANTIGRAVITY_INSTALLER).await.map_err(|e| fail(format!("{e:#}")))?;
-            step("download", "done", &format!("{} bytes", script.len()));
-            step("install", "running", "the official installer");
-            run_installer(&script).await.map_err(|e| fail(format!("{e:#}")))?;
-            let path = local_bin_path("agy")
-                .ok_or_else(|| fail("the installer finished but no agy was found".into()))?;
-            step("install", "done", &path.display().to_string());
-            result_line(id, &path)
-        }
         "codex" => {
             step("download", "running", "the pinned official Codex release");
             let ready =
@@ -111,14 +82,8 @@ fn result_line(id: &str, path: &Path) -> Value {
 
 /// `claude` on PATH, else the native installer's `~/.local/bin/claude` (`machine-join.sh`'s `find_claude`).
 fn claude_path() -> Option<PathBuf> {
-    local_bin_path("claude")
-}
-
-/// `program` on PATH, else in `~/.local/bin`, where Claude Code's and Antigravity's own
-/// installers put it.
-fn local_bin_path(program: &str) -> Option<PathBuf> {
-    which_on_path(program).or_else(|| {
-        let local = dirs::home_dir()?.join(".local/bin").join(program);
+    which_on_path("claude").or_else(|| {
+        let local = dirs::home_dir()?.join(".local/bin/claude");
         is_executable(&local).then_some(local)
     })
 }
@@ -160,7 +125,7 @@ async fn fetch(url: &str) -> Result<String> {
 /// group (bash and anything the installer started) is killed, so nothing outlives the command.
 #[cfg(not(unix))]
 async fn run_installer(_script: &str) -> Result<()> {
-    bail!("this installer is a shell script for macOS and Linux")
+    bail!("Claude Code's installer is a shell script for macOS and Linux")
 }
 
 #[cfg(unix)]
@@ -210,6 +175,6 @@ fn last_line(stderr: &[u8], stdout: &[u8]) -> String {
         .unwrap_or_else(|| "no output".to_owned())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "harness_install_tests.rs"]
 mod tests;

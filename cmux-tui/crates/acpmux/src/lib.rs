@@ -13,11 +13,7 @@
 // The Windows port lands in steps (src/platform.rs): until the daemon runs
 // there, code only its Unix paths reach is unused on Windows.
 #![cfg_attr(not(unix), allow(dead_code, unused_imports, unused_variables, unused_mut))]
-// A test shard (build.rs `test_shards`) compiles only some test modules: the shared test
-// helpers the other shards use are unused there.
-#![cfg_attr(acpmux_test_shard, allow(dead_code, unused_imports, unused_variables, unused_mut))]
 
-pub mod abi_compat;
 pub mod abi_hello;
 pub mod accept_errors;
 pub(crate) mod acp_key_auth;
@@ -48,13 +44,9 @@ pub mod author;
 /// Auto mode: a chat keeps running in the Cloud when the laptop goes away (`auto_session/`).
 pub mod auto_session;
 pub mod autocloud_enroll;
-/// One budget and background priority for the agent CLIs the daemon starts unasked.
-pub mod background_cli;
 pub mod beads;
 pub mod bg_hook;
 pub mod bg_run;
-#[cfg(unix)]
-pub mod bg_supervisor;
 #[path = "cli/bounded_child.rs"]
 pub(crate) mod bounded_child;
 pub mod build_info;
@@ -68,7 +60,6 @@ pub mod chat_size_fixture;
 pub mod chatgpt;
 pub mod chats;
 pub mod ci_log_cache;
-pub mod cited_memory;
 pub mod class;
 pub mod claude_auth;
 mod claude_cloud_auth;
@@ -79,7 +70,6 @@ pub mod claude_token;
 pub mod cli;
 pub mod cli_caller;
 pub mod client;
-pub(crate) mod client_deadline;
 pub mod clock;
 pub(crate) mod clock_text;
 pub mod close_why;
@@ -101,7 +91,6 @@ mod codex_auth_file;
 pub mod codex_bundle;
 mod codex_cloud_auth;
 pub mod codex_cmux_entry;
-pub mod codex_dedupe;
 pub mod codex_desktop;
 pub mod codex_repo_gate;
 mod codex_signed_out;
@@ -120,7 +109,6 @@ pub mod customize_run;
 pub mod cwd_pin;
 pub mod daemon;
 pub(crate) mod daemon_parts;
-pub(crate) mod daemon_pause;
 pub mod daemon_priority;
 pub mod daemon_skew;
 mod dead_temps;
@@ -151,12 +139,10 @@ pub mod git_state;
 pub mod github_app_token;
 pub mod github_broker;
 pub mod github_budget;
-pub mod github_content;
 #[cfg(unix)]
 pub mod github_lane_mint;
 #[cfg(unix)]
 pub mod github_mcp;
-pub mod github_merged;
 pub mod github_pool;
 pub mod github_rest_op;
 #[cfg(unix)]
@@ -164,14 +150,9 @@ pub mod github_session_env;
 pub mod god_fixture;
 pub mod hypervisor;
 pub mod install_share;
-/// Bounded journal reads reduced once into timestamped replay states.
-pub mod journal_replay;
-pub(crate) mod kept_credential;
 pub mod key_check;
 pub mod memory_follow;
 pub mod model_router;
-pub mod parked_wait;
-pub(crate) mod pause_quiet;
 pub mod spec_exec;
 mod subscription_store;
 mod subscriptions;
@@ -210,16 +191,14 @@ pub mod harness_limits;
 pub(crate) mod harness_secret_ref;
 pub(crate) mod heap_future;
 pub mod heap_profile;
-pub mod heap_return;
-pub mod heap_sample;
 pub mod heavy_precheck;
-pub(crate) mod heavy_tool_env;
 pub(crate) mod home_fs;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod home_writers_by_path_tests;
 pub(crate) mod host_fingerprint;
 pub mod host_load;
 pub mod host_load_watch;
+pub mod host_overload;
 pub mod host_pressure;
 pub mod hosted_mcp;
 pub mod hub;
@@ -229,18 +208,14 @@ pub mod hub_carrier;
 /// The process that holds the far end of each held pipe past a daemon restart (`hub_carrier_pipe_host.rs`).
 #[cfg(all(unix, feature = "hub-carrier"))]
 pub mod hub_carrier_pipe_host;
-#[cfg(all(windows, feature = "hub-carrier"))]
-mod hub_carrier_session_windows;
 pub mod hunk_summary;
 pub mod idempotency;
 #[cfg(windows)]
 mod job;
 mod joined_model_plane;
 pub mod terminal_autocompact;
-pub mod turns_file;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod unbuffered_json_reads_tests;
-pub mod update_pending;
 pub mod working_set;
 /// `cmux github` and the GitHub MCP bridge on a joined machine ask its hub (`joined_model_plane`).
 #[cfg(unix)]
@@ -259,11 +234,8 @@ pub mod link_v2;
 pub(crate) mod linux_sandbox;
 pub mod list_bytes;
 pub mod listener_record;
-/// The TCP ports listening here, numbers only, for the person's other machines (`listening_ports.rs`).
-pub mod listening_ports;
 pub mod live_models;
 pub mod local_stream;
-pub mod lockdown;
 pub mod log_keep;
 pub mod log_sink;
 pub mod login_env;
@@ -327,8 +299,6 @@ pub mod peer;
 pub mod peer_kept_tokens;
 pub mod peer_last_good;
 pub mod peer_link;
-pub mod peer_verbs;
-pub(crate) mod state_read_cache;
 // How good a peer's link is (`quality` in `_acpmux/peers`), and RTT-scaled liveness waits.
 pub mod peer_link_quality;
 pub mod perf_trace;
@@ -359,7 +329,6 @@ pub mod plan_build_records;
 mod platform;
 pub mod pr_poller;
 pub mod pricing;
-mod private_file;
 pub mod probe_cleanup;
 pub mod probe_prompt;
 pub mod proc_exit;
@@ -395,6 +364,7 @@ pub mod review_brief;
 pub mod route_account;
 mod route_probe;
 pub mod route_shadow;
+mod router_socket;
 pub mod routes;
 pub mod rows;
 pub mod rpc;
@@ -457,22 +427,20 @@ pub(crate) mod slow_notice;
 pub mod perf_watch;
 pub mod scorecard;
 pub mod scorecard_replay;
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod single_shot_list_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod source_scan_smoke;
 pub mod sr2_cost_labels;
 pub mod sr2_priority;
 pub mod ssh_config_hosts;
 pub(crate) mod ssh_forward;
 pub(crate) mod ssh_forward_owners;
-pub(crate) mod ssh_master_sockets;
-pub mod start_refusals;
 pub mod stash;
 pub mod stats;
 pub(crate) mod stderr;
 pub mod store;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod stress;
 pub mod subagent_call;
 pub mod subagent_notice;
@@ -493,7 +461,7 @@ pub mod tailnet_carrier;
 pub(crate) mod term_sender;
 #[cfg(test)]
 mod test_exec;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod test_hooks_tree;
 #[cfg(test)]
 mod test_stack;
@@ -516,9 +484,7 @@ pub mod turn_attestation;
 pub(crate) mod turn_errors;
 pub(crate) mod uniichat_endpoint;
 pub(crate) mod unread_records;
-pub(crate) mod update_caller;
 pub mod update_inventory;
-pub mod update_turns;
 pub mod usage_insights;
 pub mod usage_stats;
 pub mod user_settings;
@@ -532,7 +498,6 @@ pub mod workflow_reply;
 pub mod workflow_runs;
 pub mod worktree_sessions;
 pub mod wrap_up_suggestion;
-pub mod write_behind;
 pub mod write_journal;
 pub mod ws_auth;
 pub mod xhost_audit;

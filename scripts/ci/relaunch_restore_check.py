@@ -589,21 +589,6 @@ def fronted(shown: list[dict], which: str, made: dict) -> bool:
     return False
 
 
-def still_running(error) -> bool:
-    """The CLI's own deadline passed while the app was still doing the action ("state": "in_progress", not_run false):
-    the focus is under way, not refused, so the front check after it decides (pure). Nightly 4632039939901 round 10
-    failed here at load 18: `tab focus` past its 1999 ms deadline with the work done and its opens still closing."""
-    text = error if isinstance(error, str) else json.dumps(error, default=str)
-    start = text.find("{")
-    try:
-        answer = json.loads(text[start:]) if start >= 0 else {}
-    except ValueError:
-        return False
-    data = answer.get("data") if isinstance(answer, dict) else None
-    return (isinstance(data, dict) and answer.get("code") == "timeout" and data.get("state") == "in_progress"
-            and data.get("not_run") is False)
-
-
 def put_front(inst: Instance, which: str, made: dict) -> str | None:
     """Puts the round's front in the front window before the quit, as a person leaves it; None, or why it failed."""
     if which == "first-run":
@@ -617,44 +602,11 @@ def put_front(inst: Instance, which: str, made: dict) -> str | None:
         steps = [lambda: inst.cmux("workspace", ws, "focus"), lambda: inst.cmux("tab", tab, "focus")]
     for step in steps:
         answer = step()
-        if isinstance(answer, dict) and answer.get("error") and not still_running(answer["error"]):
+        if isinstance(answer, dict) and answer.get("error"):
             return f"putting {which} in front failed: {answer['error']}"
     if not wait(lambda: fronted(front(inst.topology()), which, made), 0 if which == "first-run" else 10, 0.1):
         return f"{which} never showed in the front window: {json.dumps(front(inst.topology()))[:300]}"
     return None
-
-
-def uptime_ns() -> int:
-    """`CLOCK_UPTIME_RAW` nanoseconds, the clock of the app's stall records (0 off macOS)."""
-    clock = getattr(time, "CLOCK_UPTIME_RAW", None)
-    return time.clock_gettime_ns(clock) if clock is not None else 0
-
-
-# Stalls kept per round, and app frames kept per stall.
-STALLS_KEPT, STALL_FRAMES = 8, 10
-STALL_IMAGES = ("CmuxNext", "Ghostty", "ghostty", "CEF", "cef_", "Chromium")
-
-
-def launch_stalls(inst: "Instance", spawned_ns: int, window_ms: float = 6000) -> list[dict]:
-    """The relaunched app's main-thread stalls (`debug.hangs`, every one past the watchdog's 50 ms threshold) in its
-    first `window_ms`, by start: `at_ms` from the spawn (the launch marks' clock to within the spawn's few ms), length,
-    CPU (close to `ms`: app work; much lower: a wait), the scheduled task it caught, and the app's own frames of its
-    one stack sample. The launch marks say when each step ran but not what held the main thread between two of them
-    (run 2: ~290-370 ms between `cef.step.create_window` and `cef.step.first_window` with little marked in between)."""
-    if not spawned_ns:
-        return []
-    hangs = call(inst.sock, "debug.hangs", {"limit": 32}, timeout=10)
-    out = []
-    for record in hangs.get("records") or []:
-        at_ms = (float(record.get("start_uptime_ns") or 0) - spawned_ns) / 1e6
-        if not 0 <= at_ms <= window_ms:
-            continue
-        frames = [str(f) for f in record.get("frames") or []]
-        ours = [f[:110] for f in frames if any(k in f for k in STALL_IMAGES)][:STALL_FRAMES]
-        out.append({"at_ms": round(at_ms), "ms": round(float(record.get("duration_ms") or 0)),
-                    "cpu_ms": round(float(record.get("cpu_ms") or 0)), "kind": record.get("kind"),
-                    "task": record.get("task_owner"), "frames": ours or [f[:110] for f in frames[:STALL_FRAMES]]})
-    return sorted(out, key=lambda r: r["at_ms"])[:STALLS_KEPT]
 
 
 def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: dict, made: dict, args, out: Path):
@@ -693,7 +645,6 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
         except OSError:
             pass
     # --layout-film: the relaunched app samples its sidebar per display frame from its first window (bench hooks).
-    spawned_ns = uptime_ns()
     process, marks_read, _ = launch(app, {**env, "CMUX_BENCH_LAUNCH_MOTION": "1"} if args.layout_film else env, out / "app-relaunched.log")
     row["pid_after"] = process.pid
     launched = time.monotonic()
@@ -746,15 +697,8 @@ def round_once(n: int, process, inst: Instance, app: Path, env: dict, before: di
             drain()
     os.close(marks_read)
     row["marks"] = marks
-    if process.poll() is None:
-        row["stalls"] = launch_stalls(inst, spawned_ns)
     if which == "chat":
         row["page_painted_ms"] = marks.get(PAGE_PAINTED_MARK)
-        # A round that never got usable still drew its chat: the page's own marks split its paint time (a usable
-        # round reads them after its live turn, below). Every chat round of run 2 failed on "l5 workspaces not
-        # back", so `page.*` never landed and the ~1 s from transport_open to page_painted could not be split.
-        if not ok and process.poll() is None:
-            marks.update(page_marks(inst))
     row["front_after"] = front(inst.topology())
     row["usable"] = ok
     row["quit_to_usable_ms"] = round((done - asked) * 1000) if ok else None

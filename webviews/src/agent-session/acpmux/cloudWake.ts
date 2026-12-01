@@ -39,17 +39,3 @@ export function cloudTypingWakes(
   const chat = cloudSendWakes(state);
   return chat !== state.woke ? chat : undefined;
 }
-
-/// Whether a send still waits on the machine as paused. The recovery's read (`recovery`, cloudChatRecovery.ts)
-/// comes once a second, so after a wake it can still say `paused` while the app's link to the machine is
-/// already back (`link`, machineLink.ts) and the pane's client is connected: then the machine runs, and the
-/// held prompt goes now rather than a read later (cmux#66354). A link the app reads paused (a frozen machine
-/// whose socket still reads up, cmux#57136) or anything short of connected leaves the read in charge.
-export function cloudWakeStillPaused(
-  recovery: string | undefined,
-  link: { link: string } | null,
-  connected: boolean,
-): boolean {
-  if (recovery !== "paused") return false;
-  return !(connected && link?.link === "connected");
-}

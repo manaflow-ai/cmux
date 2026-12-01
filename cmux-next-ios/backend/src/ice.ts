@@ -97,9 +97,6 @@ const coldWaitMs = 4_500
 const coldFallbackTtl = 60
 let isolate: IceScope | undefined
 
-/** Tests: forget this isolate's TURN answer, as a fresh isolate starts. */
-export const forgetIsolateIce = () => { isolate = undefined }
-
 const remainingMs = (entry: CachedIce) => entry.issuedAt + entry.answer.ttl * 1000 - Date.now()
 const storage = (env: Env, scope: IceScope) => env.TEAM_HUB.get(env.TEAM_HUB.idFromName(scope.key))
 
@@ -113,7 +110,6 @@ async function mint(env: Env, scope: IceScope, ctx: ExecutionContext): Promise<I
     ctx.waitUntil(storage(env, scope).writeIce(entry).catch(() => {
       console.log(JSON.stringify({ msg: "TURN cache write failed" }))
     }))
-    if (coloCacheOn(env)) ctx.waitUntil(writeColo(scope, entry))
     return { ...answer, ttl: Math.floor(remainingMs(entry) / 1000) }
   }).finally(() => { scope.mint = undefined })
   return scope.mint
@@ -127,58 +123,11 @@ function serveCached(env: Env, scope: IceScope, ctx: ExecutionContext): IceAnswe
   return { ...entry.answer, ttl: Math.floor(left / 1000) }
 }
 
-/** `ICE_COLO_CACHE=on` (RFD 0142 C3): the TURN answer is also kept in the Cache API of the colo that took the
- * request, so an isolate miss reads it there instead of a round trip to the one shared Durable Object. */
-const coloCacheOn = (env: Env) => env.ICE_COLO_CACHE === "on"
-
-/** The colo cache's key: a synthetic URL never served or routed, named by a hash of the scope key (no key id in it). The
- * Cache API refuses `private`, so the entry is plain `max-age`; only this Worker can read its own colo cache. */
-const coloUrl = async (key: string) => {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key))
-  return `https://ice-colo-cache.invalid/${base64url(digest)}`
-}
-
-/** This colo's cache, or none (a `workers.dev` route or a runtime without the Cache API). */
-const coloCache = (): Cache | undefined => (globalThis as { caches?: { default?: Cache } }).caches?.default
-
-async function readColo(scope: IceScope): Promise<CachedIce | undefined> {
-  const cache = coloCache()
-  if (!cache) return undefined
-  try {
-    const hit = await cache.match(await coloUrl(scope.key))
-    const entry = hit ? ((await hit.json()) as CachedIce) : undefined
-    return entry && Date.now() < entry.usableUntil ? entry : undefined
-  } catch {
-    console.log(JSON.stringify({ msg: "TURN colo cache read failed" }))
-    return undefined
-  }
-}
-
-async function writeColo(scope: IceScope, entry: CachedIce): Promise<void> {
-  const cache = coloCache()
-  const seconds = Math.floor((entry.usableUntil - Date.now()) / 1000)
-  if (!cache || seconds <= 0) return
-  try {
-    await cache.put(await coloUrl(scope.key), new Response(JSON.stringify(entry), {
-      headers: { "content-type": "application/json", "cache-control": `max-age=${seconds}` }
-    }))
-  } catch {
-    console.log(JSON.stringify({ msg: "TURN colo cache write failed" }))
-  }
-}
-
 async function loadShared(env: Env, scope: IceScope, ctx: ExecutionContext): Promise<IceAnswer> {
-  if (coloCacheOn(env)) {
-    const local = await readColo(scope)
-    if (local && (!scope.entry || local.issuedAt > scope.entry.issuedAt)) scope.entry = local
-    const served = local && serveCached(env, scope, ctx)
-    if (served) return served
-  }
   const stored = await storage(env, scope).readIce().catch(() => {
     console.log(JSON.stringify({ msg: "TURN cache read failed" }))
     return undefined
   })
-  if (stored && coloCacheOn(env)) ctx.waitUntil(writeColo(scope, stored))
   if (stored && (!scope.entry || stored.issuedAt > scope.entry.issuedAt)) scope.entry = stored
   return serveCached(env, scope, ctx) ?? mint(env, scope, ctx)
 }

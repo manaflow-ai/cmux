@@ -93,9 +93,8 @@ use zeroize::Zeroizing;
 mod cursor_keychain;
 pub mod github;
 mod hot;
-pub mod machine_sign_out;
 pub mod parse;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 /// Listed in `initialize`'s `_meta.acpmux.features`: this daemon answers
@@ -157,7 +156,7 @@ pub const MODEL_PLANE_ENV: &[&str] = &[
 /// The account-home variables pinned on the CLI's command (`Cli::command`), so it
 /// signs in where [`Cli::store`] looks.
 pub const HOME_ENV: &[&str] =
-    &["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "GEMINI_HOME", "GROK_HOME"];
+    &["HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_HOME", "GROK_HOME"];
 
 /// `error.data.reason` values.
 pub mod reason {
@@ -243,10 +242,8 @@ cmux_agent_team_access "$agent"
 pub enum Agent {
     Claude,
     Codex,
-    /// Gemini CLI: Google OAuth (`NO_BROWSER=true`) or an API key.
+    /// Gemini CLI: an API key only.
     Gemini,
-    /// Antigravity CLI (`agy acp --login`): Google OAuth or a Gemini API key.
-    Antigravity,
     /// The Grok CLI: its device flow only.
     Grok,
     /// `cursor-agent`: its browser sign-in only.
@@ -260,15 +257,8 @@ pub enum Agent {
 }
 
 impl Agent {
-    pub const ALL: [Agent; 7] = [
-        Agent::Claude,
-        Agent::Codex,
-        Agent::Gemini,
-        Agent::Antigravity,
-        Agent::Grok,
-        Agent::Cursor,
-        Agent::OpenCode,
-    ];
+    pub const ALL: [Agent; 6] =
+        [Agent::Claude, Agent::Codex, Agent::Gemini, Agent::Grok, Agent::Cursor, Agent::OpenCode];
 
     pub fn parse(name: &str) -> Option<Agent> {
         Agent::ALL.into_iter().find(|a| a.name() == name)
@@ -279,7 +269,6 @@ impl Agent {
             Agent::Claude => "claude",
             Agent::Codex => "codex",
             Agent::Gemini => "gemini",
-            Agent::Antigravity => "antigravity",
             Agent::Grok => "grok",
             Agent::Cursor => "cursor",
             Agent::OpenCode => "opencode",
@@ -289,7 +278,7 @@ impl Agent {
 
     /// `start` runs the CLI's own browser or device sign-in.
     pub fn signs_in_by_link(self) -> bool {
-        !matches!(self, Agent::OpenCode)
+        !matches!(self, Agent::Gemini | Agent::OpenCode)
     }
 
     /// `api_key` saves a key for it.
@@ -298,8 +287,8 @@ impl Agent {
     }
 
     /// The variable that moves its store to another folder, for [`start_in`]'s account home:
-    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Antigravity,
-    /// Cursor and OpenCode have none that names the store itself.
+    /// `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GROK_HOME`, `GH_CONFIG_DIR`. Gemini, Cursor and OpenCode have
+    /// none that names the store itself.
     pub fn home_var(self) -> Option<&'static str> {
         match self {
             Agent::Claude => Some("CLAUDE_CONFIG_DIR"),
@@ -307,7 +296,7 @@ impl Agent {
             Agent::Grok => Some("GROK_HOME"),
             Agent::Github => Some("GH_CONFIG_DIR"),
             // OpenCode's store follows XDG_DATA_HOME, which names its parent, not the store.
-            Agent::Gemini | Agent::Antigravity | Agent::Cursor | Agent::OpenCode => None,
+            Agent::Gemini | Agent::Cursor | Agent::OpenCode => None,
         }
     }
 
@@ -317,7 +306,7 @@ impl Agent {
         match self {
             Agent::Claude => ".claude",
             Agent::Codex => ".codex",
-            Agent::Gemini | Agent::Antigravity => ".gemini",
+            Agent::Gemini => ".gemini",
             Agent::Grok => ".grok",
             Agent::Cursor => ".config/cursor",
             Agent::OpenCode => ".local/share/opencode",
@@ -328,7 +317,6 @@ impl Agent {
     /// The program on the login PATH when no harness profile names one.
     pub fn program(self) -> &'static str {
         match self {
-            Agent::Antigravity => "agy",
             Agent::Cursor => "cursor-agent",
             Agent::Github => "gh",
             agent => agent.name(),
@@ -385,7 +373,6 @@ impl Cli {
             Agent::Claude => own("CLAUDE_CONFIG_DIR"),
             Agent::Codex => own("CODEX_HOME"),
             Agent::Gemini => own("GEMINI_CLI_HOME").map(|h| h.join(".gemini")),
-            Agent::Antigravity => own("GEMINI_HOME"),
             Agent::Grok => own("GROK_HOME"),
             // `cursor-agent` keeps `auth.json` here on Linux (`harness_health/agent_files.rs`).
             Agent::Cursor => Some(
@@ -457,7 +444,6 @@ impl Cli {
             .env("CMUX_CLAUDE_AUTH", "own")
             .env("CMUX_CODEX_AUTH", "own")
             .env("CMUX_GEMINI_AUTH", "own")
-            .env("CMUX_ANTIGRAVITY_AUTH", "own")
             .env("CMUX_GROK_AUTH", "own");
         // A Cursor key in this daemon's environment (a Cloud secret) would outrank the sign-in.
         for key in ["CURSOR_API_KEY", "CURSOR_AUTH_TOKEN"] {
@@ -784,14 +770,6 @@ pub fn signed_in_at(agent: Agent, store: &Path) -> bool {
                     dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
                 })
         }
-        Agent::Antigravity => {
-            store.join("antigravity-acp/acp_token.json").is_file()
-                || store.join("antigravity-cli/antigravity-oauth-token").is_file()
-                || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
-                    let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
-                    dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
-                })
-        }
         Agent::Grok | Agent::Cursor => {
             use serde_json::value::RawValue;
             type Fields<'a> = BTreeMap<String, &'a RawValue>;
@@ -1083,63 +1061,18 @@ async fn claude_auth_command(cli: &Cli, args: &[&str]) -> Result<std::process::O
     })
 }
 
-/// Google OAuth sign-in status for Gemini CLI or Antigravity on this machine.
-pub(crate) fn google_oauth_status(
-    machine: &Machine,
-    cli: &Cli,
-    agent: Agent,
-) -> Result<Value, LoginError> {
+pub(crate) async fn claude_logout(machine: &Machine, cli: &Cli) -> Result<(), LoginError> {
     machine.refuse_shared()?;
-    let store = cli.store(agent);
-    let has_file =
-        |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
-    let signed_in = match agent {
-        Agent::Antigravity => {
-            has_file(store.join("antigravity-acp/acp_token.json"))
-                || has_file(cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"))
-        }
-        Agent::Gemini => has_file(store.join("oauth_creds.json")),
-        _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
-    };
-    let api_key = cli.var("GEMINI_API_KEY").is_some()
-        || std::fs::read(store.join(".env")).ok().is_some_and(|b| {
-            let text = Zeroizing::new(String::from_utf8_lossy(&b).into_owned());
-            dotenv_value(&text, "GEMINI_API_KEY").is_some_and(|v| !v.is_empty())
-        });
-    Ok(serde_json::json!({
-        "signedIn": signed_in,
-        "apiKey": api_key,
-    }))
-}
-
-/// Removes the Google OAuth token file(s) for Gemini CLI or Antigravity on this machine.
-pub(crate) fn google_oauth_logout(
-    machine: &Machine,
-    cli: &Cli,
-    agent: Agent,
-) -> Result<(), LoginError> {
-    machine.refuse_shared()?;
-    let store = cli.store(agent);
-    let paths: Vec<PathBuf> = match agent {
-        Agent::Antigravity => vec![
-            store.join("antigravity-acp/acp_token.json"),
-            cli.home().join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        ],
-        Agent::Gemini => vec![store.join("oauth_creds.json")],
-        _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
-    };
-    for path in paths {
-        if let Err(e) = crate::home_fs::remove_file(&path)
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            return Err(LoginError::new(
-                reason::FAILED,
-                format!("could not remove {}: {e}", path.display()),
-            ));
-        }
+    let _guard = CLAUDE_ACCOUNT.lock().await;
+    if lock_table().keys().any(|(agent, _)| *agent == Agent::Claude) {
+        return Err(LoginError::new(reason::BUSY, "Claude Code is signing in"));
+    }
+    if !claude_auth_command(cli, &["auth", "logout"]).await?.status.success() {
+        return Err(LoginError::new(reason::FAILED, "Claude Code did not sign out"));
     }
     Ok(())
 }
+
 /// Starts `agent`'s own sign-in with `cli` on `machine` (module docs).
 pub async fn start(
     machine: &Machine,
@@ -1226,12 +1159,10 @@ pub async fn start_in(
     let args: &[&str] = match agent {
         Agent::Claude => &["auth", "login", "--claudeai"],
         Agent::Codex | Agent::Grok => &["login", "--device-auth"],
-        Agent::Antigravity => &["acp", "--login"],
-        Agent::Gemini => &["-p", "ok"],
         Agent::Cursor => &["login"],
         Agent::Github => &GITHUB_LOGIN_ARGS,
         // Refused above (`signs_in_by_link`).
-        Agent::OpenCode => &[],
+        Agent::Gemini | Agent::OpenCode => &[],
     };
     let mut cmd = cli.command(args, &folder.0);
     if agent == Agent::Claude {
@@ -1239,9 +1170,6 @@ pub async fn start_in(
             LoginError::new(reason::FAILED, format!("make the sign-in's browser: {e}"))
         })?;
         cmd.env("BROWSER", shim);
-    }
-    if agent == Agent::Gemini {
-        cmd.env("NO_BROWSER", "true").env("GEMINI_CLI_AUTH_OVERRIDE", "oauth-personal");
     }
     if agent == Agent::Github {
         github::shape(&mut cmd);
@@ -1322,7 +1250,6 @@ pub async fn start_in(
         }
         Agent::Codex
         | Agent::Gemini
-        | Agent::Antigravity
         | Agent::Grok
         | Agent::Cursor
         | Agent::Github
@@ -1363,7 +1290,7 @@ pub async fn start_in(
         url: offer.url,
         auto_url,
         callback_port,
-        needs_code: matches!(agent, Agent::Claude | Agent::Gemini | Agent::Antigravity),
+        needs_code: agent == Agent::Claude,
         user_code: offer.user_code,
         expires_at_ms,
     })
@@ -1415,7 +1342,7 @@ pub async fn finish(
         return Err(LoginError::new(reason::EXPIRED, "the sign-in expired: start again"));
     }
     let code = match agent {
-        Agent::Claude | Agent::Gemini | Agent::Antigravity => match code.map(str::trim) {
+        Agent::Claude => match code.map(str::trim) {
             Some(c) if one_line(c, 4096) => Some(Zeroizing::new(format!("{c}\n"))),
             // No code after an automatic link: wait for the approve.
             None if auto => None,
@@ -1427,7 +1354,12 @@ pub async fn finish(
             }
         },
         // Device flows finish by themselves.
-        Agent::Codex | Agent::Grok | Agent::Cursor | Agent::Github | Agent::OpenCode => None,
+        Agent::Codex
+        | Agent::Gemini
+        | Agent::Grok
+        | Agent::Cursor
+        | Agent::Github
+        | Agent::OpenCode => None,
     };
     if let Some(line) = &code {
         let Ok(mut slot) = stdin.try_lock() else {
@@ -1494,17 +1426,13 @@ pub async fn finish(
             return Err(LoginError::new(reason::EXPIRED, "the sign-in expired: start again"));
         }
         return Err(match (agent, code_sent.load(Ordering::SeqCst)) {
-            (Agent::Claude | Agent::Gemini | Agent::Antigravity, true) => LoginError::new(
+            (Agent::Claude, true) => LoginError::new(
                 reason::BAD_CODE,
-                format!(
-                    "{} did not accept the code: start again and paste the new code",
-                    agent.name()
-                ),
+                "claude did not accept the code: start again and paste the new code",
             ),
-            (Agent::Claude | Agent::Gemini | Agent::Antigravity, false) => LoginError::new(
-                reason::FAILED,
-                format!("{} did not finish signing in: start again", agent.name()),
-            ),
+            (Agent::Claude, false) => {
+                LoginError::new(reason::FAILED, "claude did not finish signing in: start again")
+            }
             (Agent::Cursor, _) => {
                 LoginError::new(reason::FAILED, "cursor-agent did not finish signing in")
             }
@@ -1616,7 +1544,7 @@ pub async fn save_api_key(
         return Err(LoginError::new(reason::BAD_CODE, "that is not an API key"));
     }
     match agent {
-        Agent::Gemini | Agent::Antigravity => {
+        Agent::Gemini => {
             if !gemini_key_shape(key) {
                 return Err(LoginError::new(reason::BAD_CODE, "that is not a Gemini API key"));
             }

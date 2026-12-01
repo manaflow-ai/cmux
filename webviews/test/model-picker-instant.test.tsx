@@ -32,21 +32,6 @@ describe("the model menu before acpmux lists its harnesses", () => {
     ]);
   });
 
-  // cmux#57125: the Gemini tab listed the bundled Gemini CLI list (Gemini 4 Neon, Carbon, Argon) until
-  // acpmux answered, then flipped to the models Antigravity (`agy acp`) reports. Its tab now waits.
-  test("the Gemini tab lists no bundled models before acpmux names its installed route", async () => {
-    const { composerPickerEntries } = await import("../src/agent-session/acpmux/composerPickerEntries");
-    const gemini = { ...harness("gemini", false), models: [{ id: "gemini-4-neon", name: "Gemini 4 Neon" }] };
-    const catalog = { harnesses: [harness("claude", false), gemini], provisional: true };
-    const before = composerPickerEntries({ catalog: [], summary: undefined } as never, catalog as never, false);
-    expect(before.map((entry) => [entry.id, entry.models.map((model) => model.id)])).toEqual([
-      ["claude", ["claude-model"]],
-      ["gemini", []],
-    ]);
-    const after = composerPickerEntries({ catalog: [], summary: undefined } as never, catalog as never, true);
-    expect(after.find((entry) => entry.id === "gemini")?.notInstalled).toBe(true);
-  });
-
   test("the face draws the first catalog harness before the list", async () => {
     const { composerHealthHarness } = await import("../src/agent-session/acpmux/composerPickerEntries");
     const catalog = { harnesses: [harness("claude", false)], provisional: true };

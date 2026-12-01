@@ -72,53 +72,6 @@ pub(crate) fn agent_vm_in(registry: &Value, name: &str, url: &str) -> bool {
         == Some(&Value::Bool(true))
 }
 
-/// The registry's names, indexed once, for a caller that asks [`agent_vm_in`] of many peers
-/// (`Hub::peers`, one call per row): [`machine_named`] walks every machine per word, which at
-/// 191 machines and 293 rows was most of a `peers` call's time on the daemon's workers.
-/// Same answers: the first machine, in the registry's order, that lists the word.
-pub(crate) struct RegistryNames<'r> {
-    registry: &'r Value,
-    names: std::collections::HashMap<String, &'r str>,
-}
-
-impl<'r> RegistryNames<'r> {
-    pub(crate) fn new(registry: &'r Value) -> Self {
-        let mut names = std::collections::HashMap::new();
-        let machines = registry.get("machines").and_then(Value::as_object);
-        for (key, m) in machines.into_iter().flatten() {
-            let origin = registry.pointer(&format!(
-                "/origins/{}/hostnames",
-                key.replace('~', "~0").replace('/', "~1")
-            ));
-            let listed = [m.get("aliases"), origin]
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_array)
-                .flatten()
-                .filter_map(Value::as_str);
-            for word in std::iter::once(key.as_str()).chain(listed) {
-                names.entry(word.to_lowercase()).or_insert(key.as_str());
-            }
-        }
-        Self { registry, names }
-    }
-
-    fn machine_named(&self, word: &str) -> Option<&'r str> {
-        self.names.get(&word.trim().to_lowercase()).copied()
-    }
-
-    /// [`agent_vm_in`] against the indexed registry.
-    pub(crate) fn agent_vm(&self, name: &str, url: &str) -> bool {
-        let Some(host) = ssh_host(url) else { return false };
-        let Some(machine) = self.machine_named(name) else { return false };
-        if self.machine_named(&host) != Some(machine) {
-            return false;
-        }
-        self.registry.get("machines").and_then(|m| m.get(machine)).and_then(|m| m.get("agent_vm"))
-            == Some(&Value::Bool(true))
-    }
-}
-
 /// [`agent_vm_in`] against this machine's fleet registry now (module docs).
 pub(crate) fn registry_agent_vm(name: &str, url: &str) -> bool {
     let (source, set) = super::admission::registry_source();
@@ -130,7 +83,7 @@ pub(crate) fn registry_agent_vm(name: &str, url: &str) -> bool {
 }
 
 /// The fleet registry as read now, for a caller that asks about many peers at once.
-pub(crate) fn registry_now() -> Option<std::sync::Arc<Value>> {
+pub(crate) fn registry_now() -> Option<Value> {
     let (source, set) = super::admission::registry_source();
     if source.as_os_str().is_empty() {
         return None;
@@ -214,10 +167,69 @@ pub(crate) fn one_parent_refusal(
 /// `data.reason` of [`one_parent_refusal`].
 pub const ONE_PARENT_PER_VM: &str = "one_parent_per_vm";
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "agent_vm_group_tests.rs"]
-mod group_tests;
+#[cfg(test)]
+mod group_tests {
+    use super::{GroupFacts, group_of, one_parent_refusal};
+    use serde_json::json;
 
-#[cfg(all(test, acpmux_tests_hub))]
+    fn facts(set: Option<&str>, vm: bool, leased: bool, reg: bool) -> GroupFacts {
+        GroupFacts { set: set.map(str::to_owned), vm_boundary: vm, leased, registry_agent_vm: reg }
+    }
+
+    #[test]
+    fn derives_from_how_the_machine_is_run_never_its_name() {
+        assert_eq!(group_of(&facts(None, false, false, false)), "own");
+        assert_eq!(group_of(&facts(None, true, false, false)), "agent");
+        assert_eq!(group_of(&facts(None, false, true, false)), "agent");
+        assert_eq!(group_of(&facts(None, false, false, true)), "agent");
+    }
+
+    #[test]
+    fn the_persons_own_placing_wins() {
+        assert_eq!(group_of(&facts(Some("own"), true, true, true)), "own");
+        assert_eq!(group_of(&facts(Some("agent"), false, false, false)), "agent");
+        assert_eq!(group_of(&facts(Some("bogus"), false, false, true)), "agent");
+    }
+
+    #[test]
+    fn a_provisioned_vm_holds_one_parent_session() {
+        let root = json!({"name": "lead", "status": "idle"});
+        let child = json!({"name": "kid", "startedBy": {"id": "s1"}});
+        let closed = json!({"name": "old", "status": "closed"});
+        assert!(one_parent_refusal("vm-1", "agent", false, [root.clone()]).is_some());
+        assert!(
+            one_parent_refusal("vm-1", "agent", false, [child, closed]).is_none(),
+            "children and closed rows"
+        );
+        assert!(
+            one_parent_refusal("vm-1", "agent", true, [root.clone()]).is_none(),
+            "a sub-session start"
+        );
+        assert!(one_parent_refusal("my-vm", "own", false, [root]).is_none(), "own machines");
+        assert!(one_parent_refusal("vm-1", "agent", false, []).is_none(), "the first parent");
+    }
+
+    #[test]
+    fn only_a_leased_vm_or_the_persons_agent_placing_is_refused() {
+        use super::refused_group;
+        assert_eq!(refused_group(true, None), "agent", "a Cloud VM the app leased");
+        assert_eq!(refused_group(false, None), "own", "a fleet VM keeps its many lanes");
+        assert_eq!(refused_group(false, Some("agent")), "agent");
+        assert_eq!(refused_group(true, Some("own")), "own");
+    }
+
+    #[test]
+    fn config_round_trips_group() {
+        let pc: crate::config::PeerConfig =
+            serde_json::from_str(r#"{"url":"ssh://a","group":"agent"}"#).unwrap();
+        assert_eq!(pc.group.as_deref(), Some("agent"));
+        let v = serde_json::to_value(&pc).unwrap();
+        assert_eq!(v["group"], "agent");
+        let none: crate::config::PeerConfig = serde_json::from_str(r#"{"url":"ssh://a"}"#).unwrap();
+        assert!(serde_json::to_value(&none).unwrap().get("group").is_none());
+    }
+}
+
+#[cfg(test)]
 #[path = "agent_vm_tests.rs"]
 mod tests;

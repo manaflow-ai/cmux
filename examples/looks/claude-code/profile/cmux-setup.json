@@ -1,8 +1,8 @@
 {
   "cmuxSetup": 1,
   "id": "manaflow-ai/claude-code-profile",
-  "name": "Claude Code",
-  "description": "Like Claude Code.",
+  "name": "Claude Code app profile",
+  "description": "The whole Claude Code app in one install: its look (the whole look) with every Claude Code feature look's settings, actions and keys, Claude's slash commands in the composer, and the app's send pop.",
   "version": "1.0.0",
   "license": "MIT",
   "repository": "https://github.com/manaflow-ai/cmux",
@@ -57,8 +57,6 @@
     "agentPane.display.thinking.jumpButton": "glyph",
     // The live line rotates through short -ing verbs, as the reference app does, instead of staying on Thinking.
     "agentPane.display.statusVerbs.mode": "rotate",
-    // After its time, the live line says the tokens the turn has written so far as one count ("3m 2s · 47.4K tokens"), as the reference app does.
-    "agentPane.display.liveLineTokens": "total",
     "agentPane.display.transcriptView": "normal",
     "agentPane.display.font.size": 14,
     "agentPane.display.font.preset": "system",

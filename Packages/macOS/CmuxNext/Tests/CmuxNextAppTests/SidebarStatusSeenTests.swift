@@ -13,21 +13,13 @@ import Testing
         StatusReport(id: "status:entry", source: .explicit, state: state, label: label)
     }
 
-    @Test(arguments: [StatusIndicatorState.error, .waiting, .success, .busy(progress: nil), .paused(progress: nil)])
+    @Test(arguments: [StatusIndicatorState.error, .waiting, .success, .busy(progress: nil), .paused(progress: nil), .working])
     func everyRowStateClearsAfterItIsSeen(_ state: StatusIndicatorState) {
         let store = SidebarStatusSeenStore()
         let report = Self.report(state)
         #expect(store.visible([report], workspaceID: Self.workspace).count == 1)
         store.markSeen([report], workspaceID: Self.workspace)
         #expect(store.visible([report], workspaceID: Self.workspace).isEmpty)
-    }
-
-    /// cmux#66240: a running agent turn says what the workspace does now; a look never clears its spinner.
-    @Test func aRunningTurnIsNeverSeenAway() {
-        let store = SidebarStatusSeenStore()
-        let report = Self.report(.working)
-        #expect(store.markSeen([report], workspaceID: Self.workspace) == false)
-        #expect(store.visible([report], workspaceID: Self.workspace) == [report])
     }
 
     @Test func aReportThatWentAwayIsForgotten() {

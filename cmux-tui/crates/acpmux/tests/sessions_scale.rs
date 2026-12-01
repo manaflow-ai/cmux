@@ -291,12 +291,7 @@ impl Daemon {
             // A `dhat-heap` build writes its heap profile here when it stops (`heap_profile.rs`).
             .envs(std::env::var_os("ACPMUX_SCALE_DHAT_DIR").map(|dir| {
                 ("ACPMUX_DHAT_OUT", PathBuf::from(dir).join(format!("dhat-{tag}.json")))
-            }))
-            // The link's timing knobs (`LinkTimings::from_env`), so one binary A/Bs its ping.
-            .envs(
-                std::env::vars_os()
-                    .filter(|(k, _)| k.to_str().is_some_and(|k| k.starts_with("ACPMUX_PEER_"))),
-            );
+            }));
         let spawned = Instant::now();
         let mut child = command.spawn().unwrap();
         while UnixStream::connect(&socket).is_err() {

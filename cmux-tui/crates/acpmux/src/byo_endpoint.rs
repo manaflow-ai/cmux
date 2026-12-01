@@ -27,18 +27,6 @@
 //! or workspace route still does), and the doctor names endpoint fixes.
 //! The key is never in the profile, an error, a log or argv: a literal key
 //! (in a parameter, the URL or the item name) is refused.
-//!
-//! **cmux models** (open-weight models cmux hosts: cmux-platform's model
-//! router at `<platform>/v1/inference`): an anthropic-endpoint whose base URL
-//! is one of the three cmux platforms' [`CMUX_MODELS_PATH`]
-//! ([`is_cmux_models_url`]). It takes no key: its Claude Code signs each
-//! request with the person's short-lived cmux access token through an
-//! `apiKeyHelper` that runs `cmux auth token` ([`cmux_models_helper`],
-//! docs/cmux-next/auth-token.md), asked again before it expires
-//! ([`CMUX_HELPER_TTL_MS`]) and after a 401, so no token is on disk, in the
-//! profile or in an env. The add points it at the platform of the API that
-//! issued the app's token (a DEV build's token is staging's), and lists the
-//! router's models from its public `<base>/models` ([`models_url`]).
 
 use std::collections::BTreeMap;
 
@@ -112,117 +100,6 @@ const ANTHROPIC_KEYS: &[&str] = &[
     "ANTHROPIC_BEDROCK_BASE_URL",
     "ANTHROPIC_VERTEX_BASE_URL",
 ];
-
-/// The model router's path on a cmux platform (cmux-platform api/Inference.ts `.prefix`).
-pub const CMUX_MODELS_PATH: &str = "/v1/inference";
-/// How long Claude Code keeps a cmux token from [`cmux_models_helper`] before it asks again:
-/// half the app's ten-minute tokens.
-pub const CMUX_HELPER_TTL_MS: &str = "300000";
-/// Claude Code's env key for that.
-pub const CMUX_HELPER_TTL_ENV: &str = "CLAUDE_CODE_API_KEY_HELPER_TTL_MS";
-
-/// The cmux models base URL on `platform` (one of the three cmux platform origins).
-pub fn cmux_models_base(platform: &str) -> String {
-    format!("{}{CMUX_MODELS_PATH}", platform.trim_end_matches('/'))
-}
-
-/// Whether `base_url` is cmux's own model router: a cmux platform's [`CMUX_MODELS_PATH`].
-pub fn is_cmux_models_url(base_url: &str) -> bool {
-    use cmux_cloud_client::backend::Backend;
-    let base = base_url.trim().trim_end_matches('/');
-    [Backend::Production, Backend::Staging, Backend::Development]
-        .into_iter()
-        .any(|b| cmux_models_base(b.platform()) == base)
-}
-
-/// The `apiKeyHelper` command that gives Claude Code a cmux access token: the `cmux` CLI at
-/// `cmux` (shell-quoted: the app's path has spaces) asking the app for one.
-pub fn cmux_models_helper(cmux: &str) -> String {
-    format!("'{}' auth token", cmux.replace('\'', "'\\''"))
-}
-
-/// The `--settings` value a cmux models harness's Claude Code runs with: only the helper.
-pub fn cmux_models_settings(helper: &str) -> String {
-    serde_json::json!({ "apiKeyHelper": helper }).to_string()
-}
-
-/// Why cmux models cannot be listed or added: each with a reason id (`data.reason` of the add's
-/// refusal) the app turns into a sentence in the person's language, and an English message.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CmuxModels {
-    /// The app cannot sign the add in (not signed in, not reachable).
-    SignedOut,
-    /// This cmux deployment has no model router (`/models` is 404).
-    Off,
-    /// The router lists no models.
-    Empty,
-    /// The router refused for load or a limit (429).
-    Busy,
-    /// The router is not answering (502, 503).
-    Down,
-}
-
-impl CmuxModels {
-    const ALL: [CmuxModels; 4] = [Self::Off, Self::Empty, Self::Busy, Self::Down];
-
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::SignedOut => "harness.cmux_models_signed_out",
-            Self::Off => "harness.cmux_models_off",
-            Self::Empty => "harness.cmux_models_empty",
-            Self::Busy => "harness.cmux_models_busy",
-            Self::Down => "harness.cmux_models_down",
-        }
-    }
-
-    /// The message's opening (a status may follow it).
-    pub fn message(self) -> &'static str {
-        match self {
-            Self::SignedOut => "cmux models need you signed in to cmux",
-            Self::Off => "cmux models are not available on this cmux deployment",
-            Self::Empty => "no cmux models are available here yet: the model router lists none",
-            Self::Busy => "cmux models are busy: try again in a minute",
-            Self::Down => "cmux models are not answering right now: try again in a few minutes",
-        }
-    }
-
-    /// The state a [`fetch_models`] error for a cmux models URL names, if any.
-    pub fn of_message(message: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|state| message.starts_with(state.message()))
-    }
-}
-
-/// The fix for a failed cmux models turn: what the router's refusal means to the person.
-/// `detail` is the turn's (masked) error text, which names the router's own reason.
-pub fn cmux_models_fix(problem: Problem, detail: &str) -> String {
-    let t = detail.to_ascii_lowercase();
-    if t.contains("cannot use the model router") {
-        return "cmux models are not open to this team yet: ask cmux to turn them on for it"
-            .to_owned();
-    }
-    if has_code(&t, "429") || t.contains("rate limit") || t.contains("rate_limited") {
-        return "cmux models are busy or this team reached its limit: wait a minute, then try again"
-            .to_owned();
-    }
-    if has_code(&t, "503") || has_code(&t, "502") || t.contains("unavailable") {
-        return "cmux models are not answering right now: try again in a few minutes".to_owned();
-    }
-    match problem {
-        Problem::Key => {
-            "sign in to cmux in the cmux app (Sign In to cmux), then try again".to_owned()
-        }
-        Problem::Model => {
-            "this model is no longer served: fetch the cmux models again and pick one".to_owned()
-        }
-        Problem::BaseUrl => {
-            "cmux was not reached: check your connection, then try again".to_owned()
-        }
-        Problem::UpdateOpenCode => "Update OpenCode to use this connection.".to_owned(),
-        Problem::Credit | Problem::Other => {
-            "check your cmux sign-in and the model, then try again".to_owned()
-        }
-    }
-}
 
 /// Which endpoint kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -353,8 +230,6 @@ pub fn check_base_url(url: &str) -> Result<String, UrlError> {
     if parsed.fragment().is_some() {
         return bad("baseUrl may not have a #fragment");
     }
-    // The person named this host (a BYO endpoint's baseUrl); a redirect off it is still checked.
-    cmux_egress::allow_named(host);
     Ok(if parsed.query().is_some() { url } else { url.trim_end_matches('/') }.to_owned())
 }
 
@@ -546,9 +421,6 @@ pub struct Endpoint<'a> {
     pub models: &'a [String],
     /// None: the endpoint takes no key, and the profile names no Keychain item.
     pub keychain_item: Option<&'a str>,
-    /// cmux models: the `apiKeyHelper` command ([`cmux_models_helper`]) that signs each request
-    /// with the person's cmux token. Anthropic only; never with a Keychain item.
-    pub cmux_helper: Option<&'a str>,
 }
 
 fn toml_string(s: &str) -> String {
@@ -664,19 +536,10 @@ pub(crate) fn configure_opencode_session(config: &mut String, session: &str) {
 /// The profile file text.
 pub fn profile_text(e: &Endpoint<'_>) -> String {
     let key = e.kind.secret_key();
-    // cmux models store no key: each request is signed with the person's cmux token.
-    let key_note = if e.cmux_helper.is_some() {
-        "# Signed with your cmux sign-in for each request; no key is stored anywhere.\n".to_owned()
-    } else {
-        format!(
-            "# A key is only ever in the Keychain item named below, never in this file. A new key:\n\
-             #   add it again with --key --force (or from Settings > Models), id {}, key {key}\n",
-            e.id
-        )
-    };
     let head = format!(
         "# cmux harness profile: your own {} endpoint. Guide: docs/add-your-harness.md\n\
-         {key_note}\
+         # A key is only ever in the Keychain item named below, never in this file. A new key:\n\
+         #   add it again with --key --force (or from Settings > Models), id {id}, key {key}\n\
          # Check it (one real hello turn) with: cmux harness doctor {id}\n\
          schema = 1\nid = {}\nname = {}\n",
         match e.kind {
@@ -709,22 +572,11 @@ pub fn profile_text(e: &Endpoint<'_>) -> String {
                 .iter()
                 .map(|(k, _)| format!("{k} = {}\n", toml_string(&env[*k])))
                 .collect();
-            // cmux models: Claude Code asks `cmux auth token` for each token (never stored).
-            let (args, helper_ttl) = match e.cmux_helper {
-                Some(helper) => (
-                    format!(
-                        "args = [\"--settings\", {}]\n",
-                        toml_string(&cmux_models_settings(helper))
-                    ),
-                    format!("{CMUX_HELPER_TTL_ENV} = {}\n", toml_string(CMUX_HELPER_TTL_MS)),
-                ),
-                None => (String::new(), String::new()),
-            };
             format!(
-                "{head}icon = \"claude\"\nprotocol = \"claude-stdio\"\ncommand = \"claude\"\n{args}\n\
+                "{head}icon = \"claude\"\nprotocol = \"claude-stdio\"\ncommand = \"claude\"\n\n\
                  [capabilities]\npermission_modes = true\nresume = true\n\n\
                  [defaults]\nmodel = {m}\n\n[models]\nlist = [{list}]\n\n\
-                 [env]\nANTHROPIC_BASE_URL = {}\n{item_line}{helper_ttl}ANTHROPIC_MODEL = {m}\n{slots}{marker}",
+                 [env]\nANTHROPIC_BASE_URL = {}\n{item_line}ANTHROPIC_MODEL = {m}\n{slots}{marker}",
                 toml_string(&env["ANTHROPIC_BASE_URL"]),
             )
         }
@@ -762,8 +614,7 @@ pub fn models_url(kind: Kind, base_url: &str) -> String {
     } else if minimax_plan(base) {
         let host = base.split_once("/anthropic").map(|(host, _)| host).unwrap_or(base);
         format!("{host}/v1/models")
-    // cmux's model router lists its models at `/v1/inference/models` (public, OpenAI's shape).
-    } else if kind == Kind::OpenAi || base.ends_with("/v1") || is_cmux_models_url(base) {
+    } else if kind == Kind::OpenAi || base.ends_with("/v1") {
         format!("{base}/models")
     } else {
         format!("{base}/v1/models")
@@ -901,7 +752,7 @@ pub(crate) async fn fetch_model_list(
     timeout: std::time::Duration,
 ) -> Result<Vec<String>, String> {
     // The person typed this endpoint: the gate lets it through (docs/privacy.md "hosts you name").
-    cmux_egress::allow_named(url);
+    cmux_egress::allow_named(&url);
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .timeout(timeout)
@@ -932,21 +783,7 @@ pub(crate) async fn fetch_model_list(
     let status = response.status().as_u16();
     let provider = reqwest::Url::parse(url).ok();
     let host = provider.as_ref().and_then(reqwest::Url::host_str);
-    // cmux's model router (its list sits at `<base>/models`): its states read as its own.
-    let cmux = url
-        .split('?')
-        .next()
-        .and_then(|path| path.strip_suffix("/models"))
-        .is_some_and(is_cmux_models_url);
     if !(200..=299).contains(&status) {
-        match status {
-            404 if cmux => return Err(format!("{} (HTTP 404)", CmuxModels::Off.message())),
-            429 if cmux => return Err(format!("{} (HTTP 429)", CmuxModels::Busy.message())),
-            502 | 503 if cmux => {
-                return Err(format!("{} (HTTP {status})", CmuxModels::Down.message()));
-            }
-            _ => {}
-        }
         let body = if matches!(status, 400 | 401 | 403 | 429) {
             read_capped(response, 16384).await.ok()
         } else {
@@ -969,9 +806,6 @@ pub(crate) async fn fetch_model_list(
     }
     let bytes = read_capped(response, MAX_LIST_BYTES).await?;
     let models = parse_model_list(&String::from_utf8_lossy(&bytes), host, key)?;
-    if models.is_empty() && cmux {
-        return Err(CmuxModels::Empty.message().into());
-    }
     if models.is_empty() {
         return Err("the endpoint lists no models: type the model ids".into());
     }
@@ -996,10 +830,8 @@ fn certificate_error(error: &reqwest::Error) -> bool {
 /// Cloudflare's compatible gateway has no model list. Probe the selected model
 /// using the same authorization header and a one-token hello.
 pub(crate) async fn check_cloudflare(base: &str, model: &str, key: &str) -> Result<(), String> {
-    // The person typed this gateway: the gate lets it through (docs/privacy.md "hosts you name").
-    cmux_egress::allow_named(base);
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = crate::happy_dial::http_client()
+    let client = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -1268,10 +1100,64 @@ pub(crate) fn clears(name: &str, profile_env: &BTreeMap<String, String>) -> bool
         && (name == OPENAI_KEY_ENV || (kind == Kind::Anthropic && cleared(name)))
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "byo_endpoint_tests.rs"]
 mod tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "byo_endpoint_opencode_config_tests.rs"]
-mod opencode_config_tests;
+#[cfg(test)]
+mod opencode_config_tests {
+    use super::*;
+
+    #[test]
+    fn opencode_go_uses_the_console_model_list_and_stable_session_header() {
+        let base = GO_BASE;
+        assert_eq!(models_url(Kind::OpenAi, base), "https://opencode.ai/inference/go/v1/models");
+        let mut env = opencode_env("OpenCode Go", base, &["kimi-k3".into()], true);
+        let content = env.get_mut("OPENCODE_CONFIG_CONTENT").unwrap();
+        configure_opencode_session(content, "test-chat");
+        let first = content.clone();
+        configure_opencode_session(content, "test-chat");
+        assert_eq!(*content, first);
+        let config: serde_json::Value = serde_json::from_str(content).unwrap();
+        assert_eq!(
+            config["provider"]["byo"]["options"]["headers"]["x-opencode-session"],
+            "ses_test-chat"
+        );
+        configure_opencode_session(content, "another-chat");
+        let config: serde_json::Value = serde_json::from_str(content).unwrap();
+        assert_eq!(
+            config["provider"]["byo"]["options"]["headers"]["x-opencode-session"],
+            "ses_another-chat"
+        );
+        let mut other = "{\"provider\": []}".to_owned();
+        configure_opencode_session(&mut other, "test-chat");
+        assert_eq!(other, "{\"provider\": []}");
+    }
+
+    #[test]
+    fn cloudflare_gateway_uses_the_gateway_header_without_bearer_auth() {
+        let env = opencode_env(
+            "Cloudflare AI Gateway",
+            "https://gateway.ai.cloudflare.com/v1/1234567890abcdef1234567890abcdef/default/compat",
+            &["workers-ai/@cf/meta/model".into()],
+            true,
+        );
+        let config: serde_json::Value =
+            serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+        let options = &config["provider"]["byo"]["options"];
+        assert_eq!(options["headers"]["cf-aig-authorization"], "Bearer {env:CMUX_BYO_API_KEY}");
+        assert!(options.get("apiKey").is_none());
+    }
+
+    #[test]
+    fn minimax_regional_plans_use_the_anthropic_adapter() {
+        for base in ["https://api.minimax.io/anthropic", "https://api.minimaxi.com/anthropic"] {
+            let env = opencode_env("MiniMax", base, &["MiniMax-M3.1-Flash".into()], true);
+            let config: serde_json::Value =
+                serde_json::from_str(&env["OPENCODE_CONFIG_CONTENT"]).unwrap();
+            let provider = &config["provider"]["byo"];
+            assert_eq!(provider["npm"], "@ai-sdk/anthropic");
+            assert_eq!(provider["options"]["baseURL"], format!("{base}/v1"));
+        }
+    }
+}

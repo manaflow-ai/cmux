@@ -40,9 +40,9 @@ pub mod reach;
 pub mod store;
 pub mod wire;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod kept_tests;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 use std::sync::atomic::{AtomicBool, Ordering};

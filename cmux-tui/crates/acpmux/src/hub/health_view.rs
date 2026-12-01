@@ -160,7 +160,7 @@ impl Hub {
     pub async fn auto_update_harnesses(self: &Arc<Self>) -> Vec<String> {
         let ran = self.health.run_auto_updates().await;
         if !ran.is_empty() {
-            let rows = self.health.check_in_background(self.health_subjects().await).await;
+            let rows = self.health.check(self.health_subjects().await, false).await;
             let changed: std::collections::BTreeSet<_> = rows
                 .iter()
                 .filter(|row| {
@@ -173,21 +173,8 @@ impl Hub {
                 .collect();
             if !changed.is_empty() {
                 self.drain_pool();
-                // A between-turn harness can still have unreported descendants. Let the idle
-                // reaper check its gates and census before hibernating it. Its next wake runs
-                // the installed version.
-                for session in self.live_session_handles() {
-                    if session.read_meta(|meta| {
-                        matches!(
-                            meta.status,
-                            SessionStatus::Ready | SessionStatus::Running | SessionStatus::Waiting
-                        ) && changed.contains(&meta.harness)
-                            && !super::route_switch::is_chief(meta)
-                    }) {
-                        self.respawn_when_quiet(&session);
-                    }
-                }
-                self.probe_live_models(false, Some(changed)).await;
+                self.probe_live_models(false, Some(changed.clone())).await;
+                self.restart_harnesses(Some(&changed), None).await;
             }
         }
         ran
@@ -258,8 +245,7 @@ impl Hub {
         every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             every.tick().await;
-            // Nobody waits on it: its CLIs go through the background CLI slots (`background_cli`).
-            self.health.check_in_background(self.health_subjects().await).await;
+            self.health.check(self.health_subjects().await, false).await;
             self.announce_harnesses().await;
             self.auto_update_harnesses().await;
         }

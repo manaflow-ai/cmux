@@ -15,7 +15,7 @@ impl Mux {
 
     pub(crate) fn set_launch_snapshot_flush(
         &self,
-        flush: Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>,
+        flush: Option<Arc<crate::server::LaunchSnapshotFlush>>,
     ) {
         *self.launch_snapshot_flush.lock().unwrap_or_else(PoisonError::into_inner) = flush;
     }

@@ -45,17 +45,21 @@ pub(crate) struct RouteRace {
 }
 
 impl RouteRace {
-    /// The stagger with no connect time to go by (`cmux_braid_path::STAGGER_UNKNOWN`).
-    pub(crate) const UNKNOWN: Duration = cmux_braid_path::race::STAGGER_UNKNOWN;
+    /// The shortest stagger: RFC 8305's recommended connection attempt delay.
+    pub(crate) const FLOOR: Duration = Duration::from_millis(250);
+    /// The longest: a slow route remembered from a bad network never holds the next one back
+    /// longer than this.
+    pub(crate) const CEILING: Duration = Duration::from_secs(2);
 
-    /// The race for a dial whose leading route last connected in `lead` (`None`: not known),
-    /// on Braid's one stagger rule (RFD 0164 A2, `cmux_braid_path::stagger_for`, the same as
-    /// cmux-remote's redial): 1.5 times `lead`, at least the floor, at most
-    /// `cmux_braid_path::race::STAGGER_CEILING` (2 s); [`Self::UNKNOWN`] with no `lead`. A route
-    /// that took 400 ms over a long path last time gets 600 ms before the next one starts beside
-    /// it, one on a LAN gets the floor.
+    /// The race for a dial whose leading route last connected in `lead` (`None`: not known).
+    /// The stagger is `max(250 ms, 1.5 × lead)`, at most [`Self::CEILING`]: a route that took
+    /// 400 ms over a long path last time gets 600 ms before the next one starts beside it,
+    /// one on a LAN gets the floor. A connect takes several round trips, so this is never
+    /// shorter than 1.5 round trips.
     pub(crate) fn after(lead: Option<Duration>) -> Self {
-        Self { stagger: cmux_braid_path::stagger_for(lead) }
+        let stagger =
+            lead.map_or(Self::FLOOR, |lead| lead.mul_f64(1.5).clamp(Self::FLOOR, Self::CEILING));
+        Self { stagger }
     }
 }
 
@@ -68,41 +72,22 @@ pub(crate) struct RouteOrder {
     /// The routes broken on this network (a bit per index): dialed after every other route,
     /// never skipped ([`super::route_last_good::LastGoodRoute::late`]).
     pub(crate) late: u64,
-    /// A route started together with `first`, not a stagger after it (raced passes only): the
-    /// candidates' preferred route when the remembered one is a fallback behind it. A game
-    /// client re-probes the best server while it plays on the backup and moves back once it
-    /// answers; without this a fallback that connects within the stagger wins every launch,
-    /// is remembered again, and the preferred route is never dialed again
-    /// (cmuxterm-hq#37116 F1).
-    pub(crate) beside: Option<usize>,
 }
 
 impl RouteOrder {
     /// One route at a time, `first` before the rest.
     pub(crate) fn serial(first: Option<usize>) -> Self {
-        Self { first, race: None, late: 0, beside: None }
+        Self { first, race: None, late: 0 }
     }
 
     /// Raced, `first` leading.
     pub(crate) fn raced(first: Option<usize>, race: RouteRace) -> Self {
-        Self { first, race: Some(race), late: 0, beside: None }
+        Self { first, race: Some(race), late: 0 }
     }
 
     /// The same order with the routes in `late` dialed last.
     pub(crate) fn with_late(self, late: u64) -> Self {
         Self { late, ..self }
-    }
-
-    /// The same order with `beside` started together with `first`.
-    pub(crate) fn with_beside(self, beside: Option<usize>) -> Self {
-        Self { beside, ..self }
-    }
-
-    /// The route that really starts beside `first` in a pass over `routes` routes: only in a
-    /// raced pass with a leading route, never `first` itself, never under `--upgrade`.
-    fn beside_in(&self, routes: usize, first: Option<usize>, upgrade: bool) -> Option<usize> {
-        let beside = self.beside.filter(|&beside| beside < routes && Some(beside) != first)?;
-        (self.race.is_some() && first.is_some() && !upgrade).then_some(beside)
     }
 }
 
@@ -230,19 +215,12 @@ fn tallied<E>(tally: &Mutex<Tally<E>>, position: usize, failure: String) -> io::
     io::Error::other("route failed")
 }
 
-/// The order of a pass's dials: `first`, then `beside` (started with it), then the rest by
-/// index.
-fn pass_sequence(
-    routes: usize,
-    first: Option<usize>,
-    beside: Option<usize>,
-    late: u64,
-) -> Vec<usize> {
+/// The order of a pass's dials: `first`, then the rest by index.
+fn pass_sequence(routes: usize, first: Option<usize>, late: u64) -> Vec<usize> {
     let is_late = |index: usize| index < 64 && late & (1 << index) != 0;
-    let rest = (0..routes).filter(|&index| Some(index) != first && Some(index) != beside);
+    let rest = (0..routes).filter(|&index| Some(index) != first);
     first
         .into_iter()
-        .chain(beside)
         .chain(rest.clone().filter(|&index| !is_late(index)))
         .chain(rest.filter(|&index| is_late(index)))
         .collect()
@@ -270,90 +248,62 @@ async fn select_routes_braid<T: Send, E: RouteFailure>(
     }
     let first = order.first.filter(|&first| !upgrade && first < routes.len());
     let race = order.race.filter(|_| !upgrade);
-    let beside = order.beside_in(routes.len(), first, upgrade);
-    let sequence = pass_sequence(routes.len(), first, beside, if upgrade { 0 } else { order.late });
-    // The route beside `first` sits at position 1 and is dialed on its own, at once; Braid's
-    // racer runs the rest of the order with the stagger between them.
-    let beside_position = beside.map(|_| 1);
-    let positions: Vec<usize> =
-        (0..sequence.len()).filter(|&position| Some(position) != beside_position).collect();
+    let sequence = pass_sequence(routes.len(), first, if upgrade { 0 } else { order.late });
+    let positions: Vec<usize> = (0..sequence.len()).collect();
     let tally = Tally::new(sequence.len());
     let tally = &tally;
     let sequence = &sequence;
-    let dial_at = |position: usize| async move {
-        let Some((index, candidate)) = route_at(routes, sequence, position) else {
-            return Err(io::Error::other("no route at this place"));
-        };
-        let display = sanitized_route(&candidate.endpoint);
-        if !candidate.supports_client_auth(auth) {
-            let error = ProviderError::UnsupportedClientAuth {
-                scheme: candidate.endpoint.scheme().into(),
-                auth,
+    let outcome = cmux_braid_path::race(
+        &positions,
+        braid_policy(race, positions.len()),
+        |position| async move {
+            let Some((index, candidate)) = route_at(routes, sequence, position) else {
+                return Err(io::Error::other("no route at this place"));
             };
-            return Err(tallied(tally, position, format!("{display}: {error}")));
-        }
-        let request = match connect_request(candidate, session, lane_policy) {
-            Ok(request) => request,
-            Err(error) => return Ok(Decisive::Terminal(E::terminal(format!("{error:#}")))),
-        };
-        let upgrade_candidate = upgrade && index == 0;
-        let Finished { stage, result, .. } =
-            dial(attempt, position, index, display.clone(), request, upgrade_candidate).await;
-        match result {
-            Ok(connected) => Ok(Decisive::Connected(connected)),
-            Err(InitialRouteAttemptError::Route { error, retryable }) => {
-                let summary = error.summary();
-                if upgrade_candidate {
-                    return Ok(Decisive::Terminal(E::terminal(upgrade_failure(
-                        stage, &display, &summary,
-                    ))));
-                }
-                let failure = route_failure(stage, &display, &summary);
-                {
-                    let mut tally = tally.lock().unwrap_or_else(PoisonError::into_inner);
-                    tally.retryable |= retryable;
-                    if tally.last.as_ref().is_none_or(|(at, _)| *at < position) {
-                        tally.last = Some((position, error));
+            let display = sanitized_route(&candidate.endpoint);
+            if !candidate.supports_client_auth(auth) {
+                let error = ProviderError::UnsupportedClientAuth {
+                    scheme: candidate.endpoint.scheme().into(),
+                    auth,
+                };
+                return Err(tallied(tally, position, format!("{display}: {error}")));
+            }
+            let request = match connect_request(candidate, session, lane_policy) {
+                Ok(request) => request,
+                Err(error) => return Ok(Decisive::Terminal(E::terminal(format!("{error:#}")))),
+            };
+            let upgrade_candidate = upgrade && index == 0;
+            let Finished { stage, result, .. } =
+                dial(attempt, position, index, display.clone(), request, upgrade_candidate).await;
+            match result {
+                Ok(connected) => Ok(Decisive::Connected(connected)),
+                Err(InitialRouteAttemptError::Route { error, retryable }) => {
+                    let summary = error.summary();
+                    if upgrade_candidate {
+                        return Ok(Decisive::Terminal(E::terminal(upgrade_failure(
+                            stage, &display, &summary,
+                        ))));
                     }
+                    let failure = route_failure(stage, &display, &summary);
+                    {
+                        let mut tally = tally.lock().unwrap_or_else(PoisonError::into_inner);
+                        tally.retryable |= retryable;
+                        if tally.last.as_ref().is_none_or(|(at, _)| *at < position) {
+                            tally.last = Some((position, error));
+                        }
+                    }
+                    Err(tallied(tally, position, failure))
                 }
-                Err(tallied(tally, position, failure))
+                Err(InitialRouteAttemptError::Fatal(error)) => Ok(Decisive::Terminal(error)),
             }
-            Err(InitialRouteAttemptError::Fatal(error)) => Ok(Decisive::Terminal(error)),
-        }
-    };
-    let lead = async {
-        cmux_braid_path::race(&positions, braid_policy(race, positions.len()), dial_at)
-            .await
-            .map(|won| won.value)
-    };
-    let outcome = match beside_position {
-        None => lead.await,
-        // Whichever answers decisively first ends the pass; a failure waits for the other.
-        Some(position) => {
-            let beside = dial_at(position);
-            tokio::pin!(lead, beside);
-            let (mut lead_failed, mut beside_failed) = (false, false);
-            loop {
-                // Biased: the lead dials first, as the pass's own loop starts it first.
-                tokio::select! {
-                    biased;
-                    result = &mut lead, if !lead_failed => match result {
-                        Ok(decisive) => break Ok(decisive),
-                        Err(error) if beside_failed => break Err(error),
-                        Err(_) => lead_failed = true,
-                    },
-                    result = &mut beside, if !beside_failed => match result {
-                        Ok(decisive) => break Ok(decisive),
-                        Err(error) if lead_failed => break Err(error),
-                        Err(_) => beside_failed = true,
-                    },
-                }
-            }
-        }
-    };
+        },
+    )
+    .await;
     match outcome {
-        Ok(Decisive::Connected(connected)) => Ok(connected),
-        Ok(Decisive::Terminal(error)) => Err(InitialRouteSelectionError::terminal(error)),
+        Ok(Won { value: Decisive::Connected(connected), .. }) => Ok(connected),
+        Ok(Won { value: Decisive::Terminal(error), .. }) => {
+            Err(InitialRouteSelectionError::terminal(error))
+        }
         Err(_) => {
             let Tally { failures, last, retryable } = std::mem::replace(
                 &mut *tally.lock().unwrap_or_else(PoisonError::into_inner),
@@ -408,10 +358,7 @@ async fn select_routes_own<T: Send, E: RouteFailure>(
     }
     let first = order.first.filter(|&first| !upgrade && first < routes.len());
     let race = order.race.filter(|_| !upgrade);
-    let beside = order.beside_in(routes.len(), first, upgrade);
-    let sequence = pass_sequence(routes.len(), first, beside, if upgrade { 0 } else { order.late });
-    // The route beside `first` (position 1) starts with it, not a stagger after.
-    let beside_position = beside.map(|_| 1);
+    let sequence = pass_sequence(routes.len(), first, if upgrade { 0 } else { order.late });
     // Each route's failure at its place in the order, so the error lists them as dialed.
     let mut failures: Vec<Option<String>> = vec![None; sequence.len()];
     let mut last: Option<(usize, E)> = None;
@@ -422,9 +369,7 @@ async fn select_routes_own<T: Send, E: RouteFailure>(
     let mut next_at: Option<Instant> = None;
     loop {
         while cursor < sequence.len()
-            && (in_flight.is_empty()
-                || Some(cursor) == beside_position
-                || next_at.is_some_and(|at| Instant::now() >= at))
+            && (in_flight.is_empty() || next_at.is_some_and(|at| Instant::now() >= at))
         {
             let position = cursor;
             cursor += 1;
@@ -475,9 +420,8 @@ async fn select_routes_own<T: Send, E: RouteFailure>(
                 if last.as_ref().is_none_or(|(at, _)| *at < position) {
                     last = Some((position, error));
                 }
-                // A failed route frees its place in the race: the next one starts at once. The
-                // route beside the lead had no place of its own in the stagger, so it frees none.
-                if race.is_some() && Some(position) != beside_position {
+                // A failed route frees its place in the race: the next one starts at once.
+                if race.is_some() {
                     next_at = Some(Instant::now());
                 }
             }

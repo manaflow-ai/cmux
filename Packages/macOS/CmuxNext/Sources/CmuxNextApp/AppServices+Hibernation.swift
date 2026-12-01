@@ -25,10 +25,10 @@ extension AppServices {
         }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
-        // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
-        if CEFChatRendererRecycle.isEnabledHere { hibernation.agentPages?.startRendererRecycle(services: self) }
-        // The focused chat's own renderer only while a chat streams (memory-per-chat).
-        cache.cef.followChatStreaming { AgentTurnStateStore.shared.hasWorkingSession }
+        // Off by default: the bench turns it on to compare (CEFChatRendererRecycle).
+        if CEFChatRendererRecycle.isEnabledHere {
+            hibernation.agentPages?.startRendererRecycle(services: self)
+        }
         hibernation.follow(settings)
         hibernation.start()
     }

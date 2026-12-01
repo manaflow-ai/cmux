@@ -67,40 +67,6 @@ pub(super) struct CarrierAnswer {
     /// `ssh`: the ssh backup carrier's candidate, when the platform sent a
     /// well-formed one.
     pub ssh: Option<SshCandidate>,
-    /// The platform's own split of the ask, from its `server-timing` header
-    /// (POST /carrier: auth, resume, scope, sign) as `name:ms,...`
-    /// ([`ticket_split`]); `None` for a handed-over answer or a platform
-    /// that sends none. Durations only.
-    pub server_timing: Option<String>,
-}
-
-/// The longest `server-timing` split kept, in steps.
-const SPLIT_MAX_STEPS: usize = 8;
-
-/// A `server-timing` header (`auth;dur=3, scope;dur=1400`) as `auth:3,scope:1400`: each
-/// entry whose name is 1 to 16 lowercase letters or `_` and whose `dur` is a number (its
-/// whole ms), at most [`SPLIT_MAX_STEPS`]; `None` when none is. Nothing else of the header
-/// is kept, so the phases line it goes on stays one token.
-pub(super) fn ticket_split(header: &str) -> Option<String> {
-    let steps: Vec<String> = header
-        .split(',')
-        .filter_map(|entry| {
-            let mut parts = entry.trim().split(';');
-            let name = parts.next()?.trim();
-            if name.is_empty()
-                || name.len() > 16
-                || !name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-            {
-                return None;
-            }
-            let dur = parts.find_map(|p| p.trim().strip_prefix("dur="))?;
-            let whole = dur.trim().split('.').next()?;
-            let ms: u64 = whole.parse().ok()?;
-            Some(format!("{name}:{ms}"))
-        })
-        .take(SPLIT_MAX_STEPS)
-        .collect();
-    (!steps.is_empty()).then(|| steps.join(","))
 }
 
 /// The answer's ssh candidate: the machine's sshd at its team mesh address.
@@ -281,7 +247,6 @@ impl std::fmt::Debug for CarrierAnswer {
             .field("vmk", &self.vmk)
             .field("rd_link", &self.rd_link)
             .field("ssh", &self.ssh)
-            .field("server_timing", &self.server_timing)
             .finish_non_exhaustive()
     }
 }
@@ -301,18 +266,7 @@ impl SourceError {
     pub(super) fn fatal(detail: impl Into<String>) -> Self {
         Self { retryable: false, detail: detail.into() }
     }
-
-    /// ssh-endpoint's 503 `cloud.machine.ssh_mesh_pending` (cmux-platform#2780):
-    /// the VM's mesh access rules do not admit devices yet, so a key would
-    /// time out at the ssh hop; asked again shortly, it is admitted.
-    pub(super) fn is_mesh_pending(&self) -> bool {
-        self.retryable && self.detail.contains(SSH_MESH_PENDING)
-    }
 }
-
-/// cmux-platform's fixed code for a carrier key refused until the mesh's
-/// access rules cover the VM (`SshEndpointRoute.ts` `mesh_pending`).
-pub(super) const SSH_MESH_PENDING: &str = "cloud.machine.ssh_mesh_pending";
 
 /// base64url (no padding) of a 32-byte key, as the platform spells it.
 pub(super) fn key_text(key: &[u8; 32]) -> String {
@@ -399,7 +353,6 @@ pub(super) fn parse_answer(value: &Value) -> Result<CarrierAnswer, String> {
         vmk,
         rd_link,
         ssh,
-        server_timing: None,
     })
 }
 
@@ -624,17 +577,6 @@ impl HttpSource {
         body: &Value,
         timeout: Duration,
     ) -> Result<(u16, Value), SourceError> {
-        let (status, body, _) = self.post_timed(path, body, timeout).await?;
-        Ok((status, body))
-    }
-
-    /// [`Self::post_within`], with the answer's `server-timing` header as [`ticket_split`] reads it.
-    async fn post_timed(
-        &self,
-        path: &str,
-        body: &Value,
-        timeout: Duration,
-    ) -> Result<(u16, Value, Option<String>), SourceError> {
         let credential = self.request_credential().await?;
         // The proxy answer, asked off this thread once; later requests read it cached.
         cmux_proxy::proxy::warm(&self.api).await;
@@ -653,12 +595,7 @@ impl HttpSource {
             .await
             .map_err(|_| SourceError::retry("cmux-platform did not answer"))?;
         let status = response.status().as_u16();
-        let split = response
-            .headers()
-            .get("server-timing")
-            .and_then(|value| value.to_str().ok())
-            .and_then(ticket_split);
-        Ok((status, response.json().await.unwrap_or(Value::Null), split))
+        Ok((status, response.json().await.unwrap_or(Value::Null)))
     }
 
     /// Who the current credential names, read afresh (a stdin token, else
@@ -716,12 +653,9 @@ impl CarrierSource for HttpSource {
             Some(key) => json!({ "noise_key": key_text(key), "bind_grant": true }),
             None => json!({}),
         };
-        let (status, body, split) = self
-            .post_timed(&format!("/v1/cloud/machines/{machine}/carrier"), &body, FETCH_TIMEOUT)
-            .await?;
-        let mut answer = read_reply(status, &body)?;
-        answer.server_timing = split;
-        Ok(answer)
+        let (status, body) =
+            self.post(&format!("/v1/cloud/machines/{machine}/carrier"), &body).await?;
+        read_reply(status, &body)
     }
 
     async fn ssh_endpoint(

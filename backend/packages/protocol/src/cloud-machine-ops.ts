@@ -103,21 +103,6 @@ export const CloudMachine = Schema.Struct({
   /** When the machine last started running (a start or a bind); null unless it is running. Clients show rate x time running as "about $X so far". */
   running_since: Schema.optionalKey(Schema.NullOr(Millis)),
   /**
-   * Which compute backend serves the machine: a short opaque label cmux sets (for example "own-host"), fixed for
-   * the machine's life. For display and diagnostics only (the journey, support); clients never branch on it. Absent
-   * or null when the server does not say.
-   */
-  provider: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  /**
-   * Seconds this machine has run in the current usage period (the UTC month that `cloud.plan.get` usage.period_end
-   * closes), as the platform's VM-hours meter counts it (cmux-platform domain/Meter.ts: a bound machine's `running`
-   * stretches, by the millisecond, the open stretch counted up to the read). Its sum over a team's machines is
-   * usage.vm_hours_used x 3600. Null when the meter cannot say (the month began before the meter did, or a running
-   * machine has no open stretch); absent from an older server. Clients show it as "N min this month" and must not
-   * read null or absent as 0.
-   */
-  running_seconds_period: Schema.optionalKey(Schema.NullOr(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)))),
-  /**
    * The machine serves link service `desktop` (its agent display as cmux.rd/1): a Native machine whose daemon
    * advertises CLOUD_DESKTOP_CAPABILITY in its bind or status report. Clients offer Open Desktop's `rd` viewer on
    * it; the link_token mint stays the authority (the creator only). Absent from an older server: no desktop.
@@ -456,8 +441,6 @@ const CloudAllotmentSetting = Schema.Struct({
   auto_max_micros: Schema.NullOr(AllotmentMicros),
   tiers: Schema.Record(Schema.String, AllotmentTier),
   snoozed_until: Schema.NullOr(Schema.Int),
-  /** How long a person's machine stays running after their chat, seconds; absent: the deployment's own window. */
-  person_hold_seconds: Schema.optionalKey(Schema.Int),
   changed_at: Schema.Int,
   changed_by: Schema.String
 }).annotate({ identifier: "CloudAllotmentSetting" })
@@ -546,29 +529,6 @@ export const CloudAllotmentGet = cloudRead(
   ["cloud.allotment.off"],
   "This team's Cloud allotment and the scheduler's proposal from metered use: scale the pooled monthly commit down, hold it or scale it up, with each member's use this month and over 14 days, and the reasons (unused seats, starts past the allotment, a runaway). A read.",
   "cloud allotment get"
-)
-/**
- * cloud.allotment.set: a team admin's answer to the allotment proposal, the Auto switch, or the team's hold for its
- * people (`person_hold_seconds`). It answers the stored setting (cmux-platform domain/Cloud.ts allotmentSet), not the
- * view. The Cloud app server passes only `person_hold_seconds` through; the keys that move the commit are refused there.
- */
-export const CloudAllotmentSet = cloudMutation(
-  "cloud.allotment.set",
-  "money",
-  Schema.Struct({
-    action: Schema.optionalKey(AllotmentPosition),
-    auto: Schema.optionalKey(Schema.Boolean),
-    auto_max_micros: Schema.optionalKey(
-      Schema.NullOr(Schema.Number.check(Schema.isInt(), Schema.isGreaterThanOrEqualTo(0)))
-    ),
-    person_hold_seconds: Schema.optionalKey(Schema.NullOr(Schema.Literals([300, 900, 1800])))
-  }),
-  Schema.Struct({ allotment: CloudAllotmentSetting }),
-  ["cloud.allotment.off"],
-  "Answer this team's Cloud allotment proposal (a team admin): down or up moves the pooled monthly commit (to the proposal's figure when it is the proposal, one step otherwise), hold keeps it and snoozes proposals. Without action only auto and auto_max_micros change (the commit and any snooze stay). auto: true applies later proposals without asking, up to auto_max_micros of commit (null: up to the spending cap). person_hold_seconds (300, 900 or 1800; null clears it) keeps a person's machine running that long after their chat, so their next message does not wait on a resume; the held time is metered as running time, and an agent's machine pauses as before.",
-  "cloud allotment set",
-  // A money op: a signed-in person only, off MCP and the visible CLI, as the platform's reducer refuses agents.
-  true
 )
 
 export const CloudMachineConnectInfo = cloudRead(
@@ -676,22 +636,6 @@ export const CloudPlanGet = cloudRead("cloud.plan.get", Schema.Struct({}), Cloud
  * `payment_method`: whether the team has a card on file (brand and last four only; no card data enters cmux).
  * `stripe_mode`: "test" while payments run in the processor's test mode.
  */
-export const CloudUsagePlan = Schema.Struct({
-  plan_id: Schema.String,
-  kind: Schema.Literals(["monthly", "pass"]),
-  included_minutes: Schema.Number,
-  released_minutes: Schema.Number,
-  /** When the next weekly release lands; null once all is released. */
-  next_release_at: Schema.NullOr(Millis),
-  used_minutes: Schema.Number,
-  remaining_minutes: Schema.Number,
-  percent: Schema.Number,
-  overage_minutes: Schema.Number,
-  overage_usd: Schema.Number,
-  overage_vcpu_hour_usd: Schema.Number,
-  /** When a pass ends; null for a monthly plan. */
-  ends_at: Schema.NullOr(Millis)
-}).annotate({ identifier: "CloudUsagePlan" })
 export const CloudUsageCurrent = Schema.Struct({
   /** The billing month, "YYYY-MM" (UTC). */
   period: Schema.String.check(isPattern(/^\d{4}-\d{2}$/)),
@@ -713,9 +657,7 @@ export const CloudUsageCurrent = Schema.Struct({
     brand: Schema.optionalKey(Schema.NullOr(Schema.String)),
     last4: Schema.optionalKey(Schema.NullOr(Schema.String.check(isPattern(/^\d{4}$/))))
   }),
-  stripe_mode: Schema.Literals(["test", "live"]),
-  /** The plan's allowance in machine minutes (one awake vCPU for one minute), read from cmux-platform's pool standing: what the plan includes, what is released so far (a quarter a week), used, left, and the minutes and dollars past it as the graduated overage price bills them. A pass (intro, taste) has `kind: "pass"`, an `ends_at` and no overage. Null without a plan; absent from a server that predates it. */
-  plan: Schema.optionalKey(Schema.NullOr(CloudUsagePlan))
+  stripe_mode: Schema.Literals(["test", "live"])
 }).annotate({ identifier: "CloudUsageCurrent" })
 export const CloudUsageCurrentGet = cloudRead(
   "cloud.usage.current",
@@ -835,7 +777,6 @@ export const cloudMachineOps = [
   CloudMachineArchiveDelete,
   CloudRetentionSet,
   CloudAllotmentGet,
-  CloudAllotmentSet,
   CloudMachineConnectInfo,
   CloudMachineLinkToken,
   CloudMachineUpgrade,

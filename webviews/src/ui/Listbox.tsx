@@ -7,10 +7,7 @@
 // same at a thousand rows as at ten thousand; windowed rows carry aria-posinset/aria-setsize. Rows
 // may differ in height (a steer-queue row with its line and last message): each mounted row's height
 // is kept by its key, and a row not yet measured is taken as the measured rows' mean. Each row is a
-// memoized component: a highlight change re-renders the two rows it moved between. The list draws
-// each mounted row's content and attributes itself and a row compares what they draw, not the
-// callbacks' identity: a caller's inline renderItem re-renders no row, and one whose drawn output
-// changed (data its closure reads) re-renders that row.
+// memoized component: a highlight change re-renders the two rows it moved between.
 import {
   memo,
   useCallback,
@@ -29,7 +26,6 @@ import { cx } from "./cx";
 import { useScrollEdges } from "./scrollEdges";
 import type { ListCommand } from "./keyStyle";
 import { useListKeys } from "./useListKeys";
-import { listboxOffsets, listboxSegments, sameDrawn } from "./listboxMath";
 import "./popupSurface.css";
 
 export interface ListboxProps<T> {
@@ -74,6 +70,8 @@ export interface ListboxProps<T> {
 const TYPEAHEAD_RESET_MS = 700;
 /** Up to this many rows all mount (a menu's worth); past it the list windows itself. */
 export const LISTBOX_WINDOW_AFTER = 50;
+/** A row's height before any is measured. */
+const ESTIMATED_ROW_PX = 28;
 
 export function Listbox<T>({
   items,
@@ -327,8 +325,6 @@ export function Listbox<T>({
               setSize={windowed ? items.length : undefined}
               renderItem={renderItem}
               itemAttributes={itemAttributes}
-              content={renderItem(item, index, index === current)}
-              attributes={itemAttributes?.(item, index)}
               onHover={hoverRow}
               onOpen={openRow}
             />
@@ -350,113 +346,108 @@ export function Listbox<T>({
   );
 }
 
-interface ListboxRowProps {
+interface ListboxRowProps<T> {
+  item: T;
   index: number;
   id: string;
   className?: string;
   selected: boolean;
   /** Set when the list is windowed: the full length, for aria-setsize and aria-posinset. */
   setSize?: number;
-  /** The row's item and the callbacks that drew it: unchanged, the row is (a stable callback's
-   * output may hold a new handler or style object each call, which no comparison would match). */
-  item: unknown;
-  renderItem: unknown;
-  itemAttributes: unknown;
-  /** What the row draws, and its attributes: else compared by value, so a new callback identity
-   * alone (a caller's inline arrow) re-renders nothing. */
-  content: ReactNode;
-  attributes?: Record<string, string | undefined>;
+  renderItem(item: T, index: number, selected: boolean): ReactNode;
+  itemAttributes?(item: T, index: number): Record<string, string | undefined>;
   onHover(index: number): void;
   onOpen(index: number): void;
 }
 
-/** The row props compared together, by the item and its callbacks or else by what they draw. */
-const DRAWN_BY: ReadonlySet<keyof ListboxRowProps> = new Set([
-  "item",
-  "renderItem",
-  "itemAttributes",
-  "content",
-  "attributes",
-]);
+const ListboxRow = memo(function ListboxRow<T>({
+  item,
+  index,
+  id,
+  className,
+  selected,
+  setSize,
+  renderItem,
+  itemAttributes,
+  onHover,
+  onOpen,
+}: ListboxRowProps<T>) {
+  return (
+    <div
+      id={id}
+      className={cx("ui-listbox-row", className)}
+      // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- rows of the listbox above.
+      role="option"
+      tabIndex={-1}
+      aria-selected={selected}
+      aria-posinset={setSize === undefined ? undefined : index + 1}
+      aria-setsize={setSize}
+      {...itemAttributes?.(item, index)}
+      onMouseMove={() => onHover(index)}
+      onMouseDown={(event) => {
+        // Secondary/middle press and macOS Control-click keep the system context menu.
+        if (event.button !== 0 || event.ctrlKey) return;
+        event.preventDefault();
+        onOpen(index);
+      }}
+    >
+      {renderItem(item, index, selected)}
+    </div>
+  );
+}) as <T>(props: ListboxRowProps<T> & { key?: string }) => ReactNode;
 
-const ListboxRow = memo(
-  function ListboxRow({
-    index,
-    id,
-    className,
-    selected,
-    setSize,
-    item,
-    renderItem,
-    content,
-    attributes,
-    onHover,
-    onOpen,
-  }: ListboxRowProps) {
-    return (
-      <div
-        id={id}
-        className={cx("ui-listbox-row", className)}
-        // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- rows of the listbox above.
-        role="option"
-        tabIndex={-1}
-        aria-selected={selected}
-        aria-posinset={setSize === undefined ? undefined : index + 1}
-        aria-setsize={setSize}
-        {...attributes}
-        onMouseMove={() => onHover(index)}
-        onMouseDown={(event) => {
-          // Secondary/middle press and macOS Control-click keep the system context menu.
-          if (event.button !== 0 || event.ctrlKey) return;
-          event.preventDefault();
-          onOpen(index);
-        }}
-      >
-        <ListboxRowContent item={item} renderItem={renderItem} selected={selected} content={content} />
-      </div>
-    );
-  },
-  (previous, next) => {
-    for (const key of Object.keys(next) as (keyof ListboxRowProps)[]) {
-      if (DRAWN_BY.has(key)) continue;
-      if (!Object.is(previous[key], next[key])) return false;
-    }
-    const sameItem = Object.is(previous.item, next.item);
-    return (
-      ((sameItem && Object.is(previous.itemAttributes, next.itemAttributes)) ||
-        sameAttributes(previous.attributes, next.attributes)) &&
-      ((sameItem && Object.is(previous.renderItem, next.renderItem)) || sameDrawn(previous.content, next.content))
-    );
-  },
-);
+/** Each row's top in a self-windowed list, and the list's height as the last entry: a row's measured
+ * height by its key, else the measured rows' mean (ESTIMATED_ROW_PX before any is measured). */
+export function listboxOffsets<T>(
+  items: readonly T[],
+  getKey: (item: T) => string,
+  heights: ReadonlyMap<string, number>,
+): Float64Array {
+  let sum = 0;
+  for (const px of heights.values()) sum += px;
+  const estimate = heights.size > 0 ? sum / heights.size : ESTIMATED_ROW_PX;
+  const offsets = new Float64Array(items.length + 1);
+  for (let index = 0; index < items.length; index++)
+    offsets[index + 1] = offsets[index] + (heights.get(getKey(items[index])) ?? estimate);
+  return offsets;
+}
 
-/** The row's content on its own: a highlight change re-renders the row, and its content only when
- * what it draws changed (renderItem takes `selected`, so the same item and callback count as the same
- * content only at the same highlight). */
-const ListboxRowContent = memo(
-  function ListboxRowContent({
-    content,
-  }: {
-    item: unknown;
-    renderItem: unknown;
-    selected: boolean;
-    content: ReactNode;
-  }) {
-    return content;
-  },
-  (previous, next) =>
-    (Object.is(previous.item, next.item) &&
-      Object.is(previous.renderItem, next.renderItem) &&
-      previous.selected === next.selected) ||
-    sameDrawn(previous.content, next.content),
-);
+/** The row whose box holds `px` (the last row past the end), by binary search over the offsets. */
+function rowAt(offsets: Float64Array, px: number): number {
+  const count = offsets.length - 1;
+  let low = 0;
+  let high = count;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (offsets[middle + 1] <= px) low = middle + 1;
+    else high = middle;
+  }
+  return Math.min(low, Math.max(0, count - 1));
+}
 
-function sameAttributes(
-  a: Record<string, string | undefined> | undefined,
-  b: Record<string, string | undefined> | undefined,
-): boolean {
-  if (a === b) return true;
-  if (!a || !b) return false;
-  const keys = Object.keys(a);
-  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && a[key] === b[key]);
+/** The row ranges a self-windowed list mounts, each with the spacer height before it: the rows in
+ * view with one viewport of overscan each side, and the highlighted row when it is outside them (so
+ * aria-activedescendant names a mounted row), in list order. `offsets` is listboxOffsets' (each row's
+ * top, then the total). Before the viewport is measured (no layout yet) a viewport is taken as 400 px. */
+export function listboxSegments(
+  offsets: Float64Array,
+  highlighted: number,
+  scrollTop: number,
+  viewportPx: number,
+): { start: number; end: number; before: number }[] {
+  const count = offsets.length - 1;
+  if (count <= 0) return [{ start: 0, end: 0, before: 0 }];
+  const height = viewportPx > 0 ? viewportPx : 400;
+  const start = rowAt(offsets, Math.max(0, scrollTop - height));
+  const end = Math.min(count, rowAt(offsets, scrollTop + 2 * height) + 1);
+  if (highlighted < 0 || (highlighted >= start && highlighted < end)) return [{ start, end, before: offsets[start] }];
+  if (highlighted < start)
+    return [
+      { start: highlighted, end: highlighted + 1, before: offsets[highlighted] },
+      { start, end, before: offsets[start] - offsets[highlighted + 1] },
+    ];
+  return [
+    { start, end, before: offsets[start] },
+    { start: highlighted, end: highlighted + 1, before: offsets[highlighted] - offsets[end] },
+  ];
 }

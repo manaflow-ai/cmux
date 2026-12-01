@@ -966,8 +966,6 @@ mirror test checks the commands, the resource operations and their params):
 | `set-personal-workspace` (command) | `{session_id, workspace_key, index}` only, and hostd forwards it only when the Mac's own `list-workspaces` (read on a separate connection) has that `registry_id` and that workspace `key` | Move Workspace Up / Down on a Mac with personal order (the Mac's `movePersonalWorkspace`). |
 | `notification.clear` (resource op) | `params {machine: current, session: current}`, an idempotency key | Clear All Notifications (the Mac's `clearAllNotifications`). |
 | `sidebar_layout.get` (resource op, read) | `params {machine: current, session: current}` | Which workspaces the person pinned (tiles in the Mac's pinned section). |
-| `sidebar.get` (resource op, read) | `params {machine: current, session: current}` | The sidebar document (`sidebar-doc-v1`): which workspaces the person pinned, on a Mac whose sidebar draws from it (its old `sidebar_layout` is frozen then). |
-| `sidebar.pin` / `sidebar.unpin` (resource ops) | `params.items` = exactly one workspace item id (`itm_w_<session uuid>_ws_<hex>`), an idempotency key, and hostd forwards it only when the Mac's own `list-workspaces` has that session as `registry_id` and lists that workspace | Pin / Unpin Workspace on a Mac with the sidebar document, as the Mac's own sidebar: moves the item between Pinned and its own machine section. |
 | `sidebar_layout.update` (resource op) | `params.op = {"kind":"item.remove","id":"itm_<16 base32>"}`, an idempotency key, and hostd forwards it only when a fresh `sidebar_layout.get` it reads itself has that item in `sec_pinned` with a `workspace` ref | Unpin Workspace: removes the pinned tile, as the Mac's `unpinOp`. |
 
 A `cmux.protocol/2` line was refused outright before (no `cmd`). Now hostd
@@ -1482,10 +1480,7 @@ Mobile removal work as for any paired phone. Recommendation filed on #13742.
 
 Its other half holds in every build and only removes prompts: a request from a dev iPhone app
 (`dev.cmux.mobile.<tag>`) to any Mac but its own tag's dev build (NIGHTLY, release, another tag)
-shows no prompt, banner or Dock bounce, except an app with no build space (cmux Dev
-`dev.cmux.mobile.dev`, Production `.prod`, Demo `.demo`) on a NIGHTLY, RC or release Mac, which is
-that app's own Mac and shows the usual "Allow … to connect?" prompt (2026-11-28: cmux Dev only waited
-quietly on the person's NIGHTLY, so it never connected). A quiet request waits in Settings > Mobile, where the person can still
+shows no prompt, banner or Dock bounce; it waits in Settings > Mobile, where the person can still
 allow it. Quiet requests have their own few places (`MobileHostPairPrompts.quietLimit`, the oldest
 going first) and never take one of the places that cap real prompts, so dev phones can never block
 the next real phone's prompt. A signed-in phone dials the Macs it lists, which can be another build on the same

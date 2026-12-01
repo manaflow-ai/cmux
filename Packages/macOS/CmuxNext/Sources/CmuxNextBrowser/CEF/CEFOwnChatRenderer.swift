@@ -18,48 +18,18 @@ import Foundation
 /// A document cannot move between renderers, so the choice takes effect on the chat's next load: a new
 /// chat, a restore, a reload or a hibernated chat waking up. Focus moving to a chat already loaded does not
 /// reload it; that chat moves on its next load, and the chat that had the renderer leaves it on its own.
-///
-/// Only while a chat streams (``streaming``, from the App's turn states): with nothing streaming no chat's work
-/// stands in front of the typed-in chat, and the isolated renderer is a whole renderer more in memory, about
-/// a tenth of an empty launch (goal memory-per-chat, chat_memory_vs_empty_ratio <= 1.2). A load while nothing
-/// streams shares; `CMUX_NEXT_OWN_CHAT_RENDERER=always` keeps the renderer whatever streams (A/B).
 @MainActor
 final class CEFOwnChatRenderer {
     /// The page host of agent chats (`PageEnginePolicy.agentPageID`, the shim's `kOwnRendererPageId`).
     static let chatHost = "cmux.agent"
 
     private var owner: ObjectIdentifier?
-    /// The owner's browser once it exists; 0 before.
-    private var ownerBrowser: Int32 = 0
-    /// Whether a chat streams now; the owner is named only then (or always, with the override).
-    private(set) var streaming = false
-    private let always: Bool
     /// The browser last named to the shim; 0 for none.
     private(set) var named: Int32 = 0
     private let name: @MainActor (Int32) -> Void
 
-    init(always: Bool = CEFOwnChatRenderer.alwaysFromEnvironment(), name: @escaping @MainActor (Int32) -> Void) {
-        self.always = always
+    init(name: @escaping @MainActor (Int32) -> Void) {
         self.name = name
-    }
-
-    nonisolated static func alwaysFromEnvironment(_ env: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
-        env["CMUX_NEXT_OWN_CHAT_RENDERER"] == "always"
-    }
-
-    private var streamingLoop: ObservationLoop?
-
-    /// Follows `streaming` (``CEFEngine/followChatStreaming(_:)``); a second call replaces the first.
-    func follow(_ streaming: @escaping @MainActor () -> Bool) {
-        streamingLoop?.cancel()
-        streamingLoop = ObservationLoop { [weak self] in self?.setStreaming(streaming()) }
-    }
-
-    /// A chat started or stopped streaming (any chat of this Mac). Takes effect on the owner's next load.
-    func setStreaming(_ streaming: Bool) {
-        guard streaming != self.streaming else { return }
-        self.streaming = streaming
-        update()
     }
 
     static func isAgentChat(_ url: URL?) -> Bool {
@@ -71,20 +41,17 @@ final class CEFOwnChatRenderer {
     func focused(_ page: ObjectIdentifier, url: URL?, browser: Int32?) {
         guard Self.isAgentChat(url) else { return }
         owner = page
-        ownerBrowser = browser ?? 0
-        update()
+        update(browser ?? 0)
     }
 
     /// A page's browser exists (`CEFTab.attach`), in the turn that created it: the shim decides the chat's
     /// document after that turn, so the owner's first load already gets its renderer.
     func attached(_ page: ObjectIdentifier, browser: Int32) {
         guard page == owner else { return }
-        ownerBrowser = browser
-        update()
+        update(browser)
     }
 
-    private func update() {
-        let browser = always || streaming ? ownerBrowser : 0
+    private func update(_ browser: Int32) {
         guard browser != named else { return }
         named = browser
         name(browser)

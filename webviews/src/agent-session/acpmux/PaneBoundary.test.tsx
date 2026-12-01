@@ -2,8 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { PaneBoundary } from "./PaneBoundary";
-import { paneFailureLine } from "./paneFailureLine";
+import { PaneBoundary, paneFailureLine } from "./PaneBoundary";
 import { settleReact } from "../../../test/support/domTeardown";
 import { actTurn, until } from "../../../test/support/until";
 

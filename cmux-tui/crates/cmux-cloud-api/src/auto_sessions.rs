@@ -94,7 +94,7 @@ impl<S: OwnerSignIn> OwnerAutoCloud<S> {
 
     /// The client for the sign-in as it is now.
     async fn held(&self) -> CloudResult<Arc<Held>> {
-        let signed_in = self.sign_in.sign_in().await.map_err(AutoCloudError::signed_out)?;
+        let signed_in = self.sign_in.sign_in().await.map_err(AutoCloudError::transport)?;
         let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(current) = held.as_ref().filter(|h| h.signed_in == signed_in) {
             return Ok(Arc::clone(current));

@@ -316,10 +316,10 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   # The exact commit first. A remote that refuses a fetch by SHA, or history too shallow to reach the base, gets
   # the base branch's tip and then the whole history (2026-11-20: cmux#46751 and #45681 failed with "base: cannot
   # fetch" and `fatal: bad object`, exit 128, after the single fetch of the SHA).
-  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
-  have_base || git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
+  have_base || git -C "$root" fetch --quiet --no-tags ${depth[@]+"${depth[@]}"} "$remote" "$base" || true
+  have_base || git -C "$root" fetch --quiet --no-tags --depth=1000 "$remote" "refs/heads/$requiredChecksBranch" || true
   if ! have_base && [[ "$shallow" == true ]]; then
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" || true
+    git -C "$root" fetch --quiet --no-tags --unshallow "$remote" || true
   fi
   if ! have_base; then
     # No verdict (exit 3, setup): the pool poster requeues a setup fault on the same head, where exit 1 is the
@@ -335,9 +335,9 @@ required_base() { # BASE: fetch it when the checkout lacks it, then print the me
   head="$(git -C "$root" rev-parse HEAD)"
   merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   if [[ "$(git -C "$root" rev-parse --is-shallow-repository)" == true ]]; then
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --deepen=200 "$remote" "$head" || true
+    git -C "$root" fetch --quiet --no-tags --deepen=200 "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
-    git -C "$root" fetch --no-recurse-submodules --quiet --no-tags --unshallow "$remote" "$head" || true
+    git -C "$root" fetch --quiet --no-tags --unshallow "$remote" "$head" || true
     merged="$(git -C "$root" merge-base "$base" HEAD 2>/dev/null)" && { echo "$merged"; return 0; }
   fi
   echo "base: HEAD and $base share no history here; comparing with $base itself" >&2
@@ -422,10 +422,6 @@ if [[ "$mode" == clippy-changed ]]; then
   # A cold target (a just-created slot or a per-job checkout) starts from the base's build, written only by
   # cmux-tui-clippy-seed.yml on feat-cmux-next; a reused slot is left alone, a miss builds cold as before.
   step "clippy base seed" bash scripts/ci/clippy-base-seed.sh restore "$CARGO_TARGET_DIR"
-  # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml): a member the base already fails to compile and this
-  # change does not touch is not linted (or ratchet-judged) again, so a base red no longer costs the whole run first.
-  step "clippy base verdict" bash scripts/ci/clippy-base-seed.sh verdict "$tools/base-verdict" "$base"
-  if [[ -s "$tools/base-verdict/verdict.json" ]]; then export CMUX_CLIPPY_BASE_VERDICT="$tools/base-verdict/verdict.json"; fi
   # The clippy step writes this when every error it found is in a file the change does not touch (a base red).
   export CMUX_CLIPPY_BASE_RED_FILE="$tools/clippy-base-red"
   step "cargo clippy --all-targets on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base"
@@ -459,7 +455,6 @@ if [[ "$mode" == clippy-changed ]]; then
   else
     step "Rust panic ratchet on changed cmux-tui packages" python3 "$tools/cmux-tui-clippy-changed.py" --repo "$root" --base "$base" --panic-ratchet "$root/.build/panic-clippy.jsonl" --compare-base
   fi
-  unset CMUX_CLIPPY_BASE_VERDICT
   finish
 fi
 if [[ "$mode" == head-check ]]; then

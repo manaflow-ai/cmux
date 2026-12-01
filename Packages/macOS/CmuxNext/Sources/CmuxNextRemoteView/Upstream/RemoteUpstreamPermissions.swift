@@ -1,5 +1,4 @@
 import AVFoundation
-import CmuxNextCompat
 import CoreGraphics
 
 /// Asks macOS for an upstream kind's permission. The pane calls it only from
@@ -17,8 +16,8 @@ public struct SystemUpstreamPermissions: RemoteUpstreamPermissions {
 
     public func request(_ kind: RemoteUpstreamKind) async -> Bool {
         switch kind {
-        case .microphone: await requestCaptureAccess(.audio)
-        case .camera: await requestCaptureAccess(.video)
+        case .microphone: await AVCaptureDevice.requestAccess(for: .audio)
+        case .camera: await AVCaptureDevice.requestAccess(for: .video)
         // This app's own grant: the prompt shows once and the grant takes effect after a relaunch. No
         // capturer sends this Mac's screen upstream yet; one must run in the Screen Sharing helper
         // (plans/cmux-next/screen-sharing-helper.md) and ask the helper here, or it keeps the relaunch.

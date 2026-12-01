@@ -202,7 +202,7 @@ function galleryNativeCalls(document: Document): GalleryNativeCall[] {
 
 async function waitForTabJump(
   ctx: PlayContext,
-  target: "tab" | "closed" | "workspace",
+  target: "tab" | "here" | "closed" | "workspace",
   id: string,
 ): Promise<void> {
   await ctx.waitFor(() =>
@@ -427,6 +427,7 @@ export default agentPaneEntry({
     "agent-session/acpmux/NewTabPage.tsx#FolderIcon",
     "agent-session/acpmux/newtab/AllChatsList.tsx#AllChatsList",
     "agent-session/acpmux/newtab/ChatFilterMenu.tsx#ChatFilterMenu",
+    "agent-session/acpmux/newtab/OpenTabsList.tsx#OpenTabsList",
     "agent-session/acpmux/newtab/ClosedList.tsx#ClosedList",
     "agent-session/acpmux/newtab/RowGlyph.tsx#RowGlyph",
     "agent-session/acpmux/newtab/StyleSwitch.tsx#StyleSwitch",
@@ -440,47 +441,6 @@ export default agentPaneEntry({
     "ui/VirtualList.tsx#VirtualList",
   ],
   variants: withAllChats({
-    // Leo 2026-11-27: "on creating a new tab tapping/holding command in the new tab page when you have
-    // environments open it weirdly expands for no reason". The app reads its lists again at a page's first
-    // input (`newTab.touched`, AgentPaneNewTabLists.readAtFirstUse) and sends them as a places event: here
-    // that read brings more open tabs. A tap and a hold of Command are not input, so nothing moves.
-    "modifier-tap-hold-steady": {
-      note: "Tapping and holding Command on a fresh New Tab does not start the first-use refresh.",
-      ready: newTab({ omnibar: RELEASE_OMNIBAR }),
-      snapshot: noChat(manySessions(3)),
-      native: {
-        "newTab.touched": () => {
-          // gallery-capture: runs only after a first input (newTab.touched); a Command tap or hold is not one,
-          // so no capture of this scenario sees it.
-          setTimeout(() =>
-            window.dispatchEvent(
-              new CustomEvent("acpmux-newtab-places", {
-                detail: {
-                  tabs: [
-                    ...RELEASE_OMNIBAR.tabs,
-                    ...["staging", "prod", "dev box", "gpu", "review"].map((name, index) => ({
-                      id: `tab-env-${index}`,
-                      kind: "terminal",
-                      title: `${name} environment`,
-                      detail: `~/env/${name}`,
-                    })),
-                  ],
-                  workspaces: RELEASE_OMNIBAR.workspaces,
-                },
-              }),
-            ),
-          );
-          return null;
-        },
-      },
-      play: async (ctx: PlayContext) => {
-        await ctx.waitFor(() => ctx.document.querySelector(".nt-field"));
-        await ctx.focus({ selector: ".nt-field [contenteditable=true]" });
-        await ctx.press("Meta");
-        await ctx.press("Meta");
-        await ctx.waitFor(() => true, { capMs: 400 });
-      },
-    },
     ...Object.fromEntries(
       (["terminal", "browser", "chat"] as const).map((kind) => [
         `create-command-${kind}`,
@@ -983,6 +943,37 @@ export default agentPaneEntry({
       note: "Opened from a web tab: the field holds its address.",
       ready: newTab({ location: "https://github.com/manaflow-ai/cmux/pull/17516" }),
       snapshot: noChat(manySessions(4)),
+    },
+    "split-open-tabs": {
+      note: "Opened by Split Right from a browser tab (cx-jfo7): clicking a workspace tab moves it into this pane.",
+      ready: newTab({
+        openTabs: [
+          { id: "t1", kind: "terminal", title: "zsh", detail: "~/src/cmux" },
+          { id: "t2", kind: "browser", title: "PR #17516", detail: "github.com/manaflow-ai/cmux", icon: SITE_ICON },
+          { id: "t3", kind: "agent", title: "cmux-next chief" },
+        ],
+      }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await ctx.click({ role: "button", name: /PR #17516/ });
+        await waitForTabJump(ctx, "here", "t2");
+      },
+    },
+    "split-open-tabs-context-menu": {
+      note: "The same split-open tabs can be moved with the row context menu's Move Here action.",
+      ready: newTab({
+        openTabs: [
+          { id: "t1", kind: "terminal", title: "zsh", detail: "~/src/cmux" },
+          { id: "t2", kind: "browser", title: "PR #17516", detail: "github.com/manaflow-ai/cmux", icon: SITE_ICON },
+          { id: "t3", kind: "agent", title: "cmux-next chief" },
+        ],
+      }),
+      snapshot: noChat(manySessions(3)),
+      play: async (ctx) => {
+        await ctx.contextMenu({ role: "button", name: /PR #17516/ });
+        await ctx.click({ role: "menuitem", name: "Move Here" });
+        await waitForTabJump(ctx, "here", "t2");
+      },
     },
     "now-playing": {
       note: "Now Playing, playing: what plays on this Mac (Spotify here) in one soft card under the create actions: rounded artwork, the title in the primary color and the artist in the secondary one, quiet level bars, a thin progress line, and compact Previous, Pause (the one filled control) and Next. The controls ask the host, and a pause stills the bars.",

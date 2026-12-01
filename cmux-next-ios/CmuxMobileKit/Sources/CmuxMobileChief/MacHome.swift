@@ -1,5 +1,4 @@
 import CmuxConversationCore
-import enum CmuxMobileModel.MacPresence
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
 import Foundation
@@ -292,8 +291,6 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     public let kind: Kind
     /// A retry runs: Retry shows its spinner and the toast says it reconnects.
     public let isRetrying: Bool
-    /// The status in words after the Mac's name (Workspaces' words), for VoiceOver.
-    public let detail: String
     /// What Home shows when no rows show (nil for ``Kind/connecting``: Workspaces' spinner).
     public let empty: Empty?
 
@@ -302,33 +299,18 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     /// `failed`: the last read failed. `retrying`: a retry runs.
     public static func make(linkDown: Bool, macOnline: Bool?, failed: Bool, retrying: Bool,
                             macName: String?) -> HomeConnectionStatus? {
-        make(presence: linkDown ? .down(listedOnline: macOnline) : .up, failed: failed, retrying: retrying,
-             macName: macName)
-    }
-
-    /// Home's status from the Mac's shared ``MacPresence`` (``AppStore/macPresence(_:)``), the one
-    /// answer every screen reads: "offline" only where that says the Mac is offline.
-    public static func make(presence: MacPresence, failed: Bool, retrying: Bool,
-                            macName: String?) -> HomeConnectionStatus? {
         // The Mac's name, or "your Mac" ("Your Mac" where it starts a sentence).
         let mac = macName ?? String(localized: "your Mac")
         let macAtStart = macName ?? String(localized: "Your Mac")
         let kind: Kind
-        if presence.isDown {
-            kind = presence.isMacOffline ? .macOffline : .unreachable
+        if linkDown {
+            kind = macOnline == false ? .macOffline : .unreachable
         } else if failed {
             kind = .failed
         } else if retrying {
             kind = .connecting
         } else {
             return nil
-        }
-        let detail: String = if retrying {
-            String(localized: "Updating…")
-        } else if kind == .failed {
-            String(localized: "Couldn't refresh · last known")
-        } else {
-            String(localized: "Offline · last known")
         }
         let empty: Empty? = switch kind {
         case .macOffline:
@@ -343,12 +325,7 @@ public struct HomeConnectionStatus: Equatable, Sendable {
         case .connecting:
             nil
         }
-        return HomeConnectionStatus(kind: kind, isRetrying: retrying, detail: detail, empty: empty)
-    }
-
-    /// The connecting line when no rows show and no empty state applies.
-    public static func connectingTitle(macName: String?) -> String {
-        String(localized: "Connecting to \(macName ?? String(localized: "your Mac"))…")
+        return HomeConnectionStatus(kind: kind, isRetrying: retrying, empty: empty)
     }
 }
 
@@ -659,7 +636,9 @@ public final class MacHomeFeed {
     /// The open session when there is one; nil when nothing can be kept (no account or Mac),
     /// unless `orEmpty`: then an empty one (its title and composer) for a conversation whose
     /// first open failed, so its screen never falls back to a full-screen error.
-    /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``).
+    /// Its screen shows it only once it has a message (``ChiefSession/lastMessage``), with no bar:
+    /// a normal reconnect says nothing, and its loader marks it only past the quiet bound
+    /// (``MacConversationLoader``; Leo, 2026-11-16).
     public func keptSession(for route: MacConversationRoute, orEmpty: Bool = false) -> ChiefSession? {
         if let session = sessions[route.conversationID] ?? keptSessions[route.conversationID] { return session }
         let key = transcripts == nil ? nil : transcriptKey(route.conversationID)
@@ -669,15 +648,12 @@ public final class MacHomeFeed {
                                     participants: [identity.me, identity.chief])
         let session = ChiefSession(backend: ChiefOfflineBackend(reason: Self.keptReason, info: info), identity: identity,
                                    transcripts: key == nil ? nil : transcripts, transcriptKey: key)
-        session.unavailableTitle = Self.keptTitle
-        session.status = Self.keptReason
         session.macID = macID
         keptSessions[route.conversationID] = session
         return session
     }
 
-    /// The bar over a conversation shown from what the phone kept while its channel opens.
-    static var keptTitle: String { String(localized: "Connecting to your Mac…") }
+    /// Why a conversation shown from what the phone kept is not live (its offline backend's reason).
     static var keptReason: String { String(localized: "Showing the last messages. New ones load when it connects.") }
 
     /// Bumped each time the opened conversations close (a new link or another Mac):

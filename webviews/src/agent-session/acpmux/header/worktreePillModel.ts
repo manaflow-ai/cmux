@@ -34,11 +34,6 @@ function subscribeShown(changed: () => void): () => void {
 
 /// Whether someone can see the page: false behind another tab or in a workspace that does not show.
 const pageShown = () => document.visibilityState !== "hidden";
-/// `requestIdleCallback`, or a timeout where it is missing (Safari, the test DOM).
-const whenIdle = (run: () => void): number =>
-  typeof requestIdleCallback === "function" ? requestIdleCallback(run, { timeout: 500 }) : window.setTimeout(run, 0);
-const cancelIdle = (id: number): void =>
-  typeof cancelIdleCallback === "function" ? cancelIdleCallback(id) : window.clearTimeout(id);
 
 /// The worktree of the chat's folder (a new chat's picked folder too), read again when the folder
 /// changes and when `refresh` does (the chat starts or ends a turn, which may switch its branch). A
@@ -77,16 +72,10 @@ export function useWorktree(
         },
       );
     };
-    // A folder already read shows its pill from that read (`knownWorktrees`): its read again (a chat
-    // switched to whose turn runs or ended, `refresh`) waits for an idle slot, out of the switch's commit
-    // (settled-page bench, chat_switch stream: ~0.6 ms of `git.status` call on the switch).
-    let idle: number | undefined;
-    if (!askedFolders.has(folder)) read();
-    else if (!pageShown()) owed.current = read;
-    else idle = whenIdle(read);
+    if (pageShown() || !askedFolders.has(folder)) read();
+    else owed.current = read;
     return () => {
       current = false;
-      if (idle !== undefined) cancelIdle(idle);
       // The chat left this folder or this turn: the next effect owes its own read, if any.
       owed.current = undefined;
     };

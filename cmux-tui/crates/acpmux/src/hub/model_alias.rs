@@ -91,7 +91,7 @@ impl Hub {
         model: &str,
         at: &str,
     ) -> Result<String, RpcError> {
-        let harness = session.read_meta(|m| m.harness.clone());
+        let harness = session.meta().harness.clone();
         let profile = self.config.read().await.profile(&harness).cloned();
         match profile {
             Some(profile) => self.rewrite_model(Some(session), &harness, &profile, model, at),

@@ -33,16 +33,11 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
     var installsInBackground = false
     /// With background installs: whether a found update downloads without a click.
     var downloadsInBackground = true
-    /// Whether installing an update needs an administrator's password (``UpdateInstallAuthorization``,
-    /// for the host bundle; ``UpdateController`` sets it). Such an update never downloads by itself.
-    var installNeedsPassword: @MainActor () -> Bool = { false }
     /// The automatic install whose app quits for it (``UpdateActionDelegate/updaterQuitsForAutomaticInstall(build:)``):
     /// Sparkle's held reply, kept until the app ends so a refused quit can stage it again.
     var quitInstall: (item: SUAppcastItem, install: () -> Void, cancel: (() -> Void)?)?
     /// The host's helper is quitting the app for ``quitInstall`` (``commitQuitInstall()``).
-    var quitInstallCommitted = false { didSet { clicksWhileQuitCommitted = 0 } }
-    /// Install clicks since ``quitInstallCommitted`` was set: a repeat one escalates (``UpdateController/installStagedUpdate()``).
-    var clicksWhileQuitCommitted = 0
+    var quitInstallCommitted = false
     /// Replaces the baked feed when set (``UpdateController/feedOverride``).
     var feedOverride: String?
     /// The release ring whose `sparkle:channel` tags are accepted (``UpdateController/ring``).
@@ -198,14 +193,7 @@ final class UpdateDriver: NSObject, @preconcurrency SPUUserDriver {
         }
         // On a build the person picked (a rollback or Install this version) a newer build waits for
         // their click, never installs by itself: they chose this build, so forward is theirs too.
-        if installsInBackground && downloadsInBackground && !asksBeforeInstalling {
-            // Background mode never asks anything: Sparkle's password dialog would hold the main thread with
-            // nobody to answer it (``UpdateInstallAuthorization``). A click's install may ask; a person is there.
-            // A check the person started waits for that click too: a check can come from a script, and the
-            // dialog comes when the download ends, so the click is the moment someone is known to be there.
-            guard installNeedsPassword() else { return acceptInBackground(available) }
-            log.append("not downloading \(appcastItem.versionString) by itself: installing it needs an administrator's password; it waits for a click")
-        }
+        if installsInBackground && downloadsInBackground && !asksBeforeInstalling { return acceptInBackground(available) }
         setState(.updateAvailable(available))
     }
 

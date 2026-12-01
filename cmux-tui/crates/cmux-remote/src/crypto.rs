@@ -561,15 +561,7 @@ impl FrameLink for SecureLink {
 
     async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
         if self.welcome_pending.swap(false, Ordering::AcqRel) {
-            // The daemon ends a link it will not serve (a stale generation,
-            // a grant no longer current, a full pending table) without a
-            // word: say which step it ended in, so a resume names it
-            // (`no_welcome`) instead of the plain `link_closed`.
-            let Some(encoded) = self.receive_record().await? else {
-                return Err(LinkError::Transport(
-                    "the daemon closed the link before its welcome".into(),
-                ));
-            };
+            let Some(encoded) = self.receive_record().await? else { return Ok(None) };
             let welcome: ServerWelcome = serde_json::from_slice(&encoded)
                 .map_err(|error| LinkError::Protocol(format!("handshake JSON failed: {error}")))?;
             self.note_welcome(&welcome);
@@ -819,11 +811,9 @@ pub(crate) async fn verify_secure_link(
     if prelude.name != HANDSHAKE_NAME {
         return Err(CryptoError::BadPrelude("unexpected handshake name".into()));
     }
-    // hq RFD 0224: a client inside this build's range is served; one outside it gets the typed
-    // `version.incompatible`, naming the side to update, never a bare "bad prelude".
-    cmux_remote_protocol::ProtocolRange::ours()
-        .negotiate(cmux_remote_protocol::ProtocolRange::exactly(prelude.protocol))
-        .map_err(CryptoError::VersionIncompatible)?;
+    if prelude.protocol != REMOTE_PROTOCOL_VERSION {
+        return Err(CryptoError::BadPrelude(format!("unsupported protocol {}", prelude.protocol)));
+    }
     validate_lanes(prelude.lane, &prelude.lanes)?;
 
     let invitation_secret =
@@ -1130,8 +1120,6 @@ pub enum CryptoError {
     HandshakeTimeout {
         timeout: Duration,
     },
-    /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
-    VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
 }
 
 impl fmt::Display for CryptoError {
@@ -1166,21 +1154,26 @@ impl fmt::Display for CryptoError {
                  connection but never completed the cmux remote handshake",
                 timeout.as_millis()
             ),
-            Self::VersionIncompatible(refusal) => write!(
-                formatter,
-                "{}: {}",
-                refusal.code(),
-                refusal.message("the client", "the daemon")
-            ),
         }
     }
 }
 
-impl std::error::Error for CryptoError {}
+/// What a person does next after the host refused this device, from the host's words.
+fn unauthorized_next_step(message: &str) -> Option<&'static str> {
+    if message.contains("revoked") {
+        Some(
+            "the host's owner removed this device; ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
+        )
+    } else if message.contains("expired") || message.contains("already claimed") {
+        Some(
+            "ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
+        )
+    } else {
+        None
+    }
+}
 
-#[path = "crypto_next_step.rs"]
-mod next_step;
-use next_step::unauthorized_next_step;
+impl std::error::Error for CryptoError {}
 
 #[cfg(test)]
 #[path = "crypto_next_step_tests.rs"]

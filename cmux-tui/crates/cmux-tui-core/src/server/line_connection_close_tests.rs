@@ -64,11 +64,11 @@ fn serve(label: &str) -> Served {
     let mut reply = String::new();
     BufReader::new(&peer).read_line(&mut reply).unwrap();
     assert!(reply.contains("\"ok\":true"), "{reply}");
-    let ids = mux.control_clients().client_ids();
+    let ids = mux.control_clients.client_ids();
     assert_eq!(ids.len(), 1, "{ids:?}");
     let client = ids[0];
     let held_writer = mux
-        .control_clients()
+        .control_clients
         .state
         .lock()
         .recover_poison()
@@ -82,7 +82,7 @@ fn serve(label: &str) -> Served {
 #[test]
 fn an_aborted_connection_closes_its_socket_while_its_writer_is_still_held() {
     let served = serve("abort");
-    served.mux.control_clients().abort_connection(served.client);
+    served.mux.control_clients.abort_connection(served.client);
     served.server.join().unwrap();
     assert!(
         !other_end_open(&served.peer),

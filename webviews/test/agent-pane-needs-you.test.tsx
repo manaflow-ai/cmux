@@ -484,8 +484,7 @@ test("the pill's count and its press see only this chat's asks", async () => {
 test("the pill reads Needs your input, and how many when several are open", () => {
   const one = renderToStaticMarkup(<NeedsYouPill count={1} shown lift={0} onJump={() => undefined} />);
   expect(one).toContain(translate("needsYou.pill"));
-  expect(one).toContain("acpmux-needs-you-mark");
-  expect(one).not.toContain("acpmux-needs-you-dot");
+  expect(one).toContain("acpmux-needs-you-dot");
   expect(one).toContain("acpmux-jump-latest");
   const three = renderToStaticMarkup(<NeedsYouPill count={3} shown lift={0} onJump={() => undefined} />);
   expect(three).toContain(translate("needsYou.pillCount", { n: 3 }));

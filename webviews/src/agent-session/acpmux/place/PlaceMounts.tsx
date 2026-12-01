@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState, memo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
 import { MoveProgress, type MoveProgressLook } from "./MoveProgress";
 import { PlaceControl, type PlaceControlLook } from "./PlaceControl";
-import type { PlaceState } from "./placeModel";
 import { placeActions, type PlaceClaims } from "./usePlace";
 import { useHeaderState } from "../header/headerState";
 import { AutoStatusLine } from "../auto/AutoStatusLine";
@@ -18,13 +17,6 @@ import { errorMessage } from "../transportErrors";
 const SHIPPED_CONTROL: PlaceControlLook = "menu";
 const SHIPPED_MOVE: MoveProgressLook = "card";
 
-/// Whether the place controls draw: Cloud Toggle's switch, or a `place` whose app offers choices
-/// (`place.modes`: AutoCloud on lets each chat turn AutoCloud on or off, without the experiment).
-function useOffered(place: PlaceState | undefined): boolean {
-  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
-  return on || (place?.modes?.length ?? 0) > 0;
-}
-
 /// The chat's place control, reading `pane.tabState`'s `place`; nothing while the app reports none.
 export function PlaceChip({
   session,
@@ -38,15 +30,15 @@ export function PlaceChip({
   claims?: () => PlaceClaims;
   look?: PlaceControlLook;
 }) {
+  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const { place } = useHeaderState();
-  const on = useOffered(place);
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
   if (!on || !place || !actions) return null;
   return <PlaceControl place={place} look={look} onMode={actions.setMode} />;
 }
 
 /// The chat's move over its composer; nothing while it has none. A move for another chat draws nothing.
-function MoveDockView({
+export function MoveDock({
   session,
   say,
   claims,
@@ -60,7 +52,7 @@ function MoveDockView({
 }) {
   const { place } = useHeaderState();
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
-  const on = useOffered(place);
+  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const move = place?.move;
   if (!on || !move || !actions || (move.session && session && move.session !== session)) return null;
   return <MoveProgress move={move} look={look} onCancel={actions.cancel} onRetry={actions.retry} />;
@@ -83,8 +75,8 @@ export function ComputerStatusLine({
   /// The queue and draft the page holds, read at a Retry or a Run on This Mac.
   claims?: () => PlaceClaims;
 }) {
+  const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const { place } = useHeaderState();
-  const on = useOffered(place);
   const actions = useMemo(() => (session ? placeActions(session, say, claims) : undefined), [session, say, claims]);
   const status = place?.status;
   const ticking = on && status !== undefined && statusTicks(status);
@@ -108,7 +100,7 @@ export function ComputerStatusLine({
 /// drawn and the rest folded behind "N earlier". A held row's Upgrade asks for the plan (`cloud.plan.subscribe`, the
 /// pricing card's call; the app opens checkout) and says a refusal in `say`. Nothing while Settings > Experiments'
 /// Cloud Toggle is off or there is no row.
-function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
+export function AutoSizeDock({ say }: { say?: (text: string) => void }) {
   const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const { place } = useHeaderState();
   const rows = place?.autosize;
@@ -124,11 +116,3 @@ function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
     </div>
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const AutoSizeDock = memo(AutoSizeDockView);
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const MoveDock = memo(MoveDockView);

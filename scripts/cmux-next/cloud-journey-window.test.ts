@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice, createServerMs, createServerLine, probeRow } from "./cloud-journey";
+import { CHAT_START_SIZE, COLD_CREATE_SIZE, COLD_CREATE_STEP, createWithRoom, DEFAULT_SIZE_STEP, defaultSizeProblem, defaultSizeVerdict, sizeReadingProblem, JOURNEY_ONLY_STEPS, publicError, publicMachineFacts, spareFields, spareNotice } from "./cloud-journey";
 import { runJourney } from "./cloud-journey-fake";
 
 const journeyOnly = (name: string) => (JOURNEY_ONLY_STEPS as readonly string[]).includes(name);
@@ -93,38 +93,6 @@ describe("probe.json says whether the row was a spare hit", () => {
     expect(spareFields({ spare_fallback: null, spare_skips: {}, claim: { id: "vm_x" } }).claimed_behind).toBe(false);
     expect(spareNotice("staging", "after", behind)).toBe('::notice title=Cloud journey spare::backend=staging phase=after fallback=null behind=true skips={"image":1}');
     expect(spareNotice("prod", "", spareFields({ spare_fallback: "all_skipped", spare_skips: { image: 2 } }))).toBe('::notice title=Cloud journey spare::backend=prod phase=- fallback=all_skipped behind=null skips={"image":2}');
-  });
-
-  test("the create answer's server split reaches probe.json and the step detail (claimed spare's create -> created)", () => {
-    const answer = { machine: { id: "vm_x" }, timings: { path: "spare", total_ms: 8700, steps: { capability: 12, plan_read: 900, spare_claim: 8100, "vm_abc host": 5, adopt: 8650, bad: "x" } } };
-    const split = createServerMs(answer);
-    expect(split).toEqual({ path: "spare", total_ms: 8700, steps: { capability: 12, plan_read: 900, spare_claim: 8100, adopt: 8650 } });
-    expect(createServerLine(split)).toBe("server spare 8700 ms: capability 12, plan_read 888, spare_claim 7200, adopt 550");
-    expect(createServerMs({ machine: { id: "vm_x" } })).toBeNull();
-    expect(createServerLine(null)).toBe("server split: none answered");
-    const probe = probeRow("cloud-journey-first-text-production", [], undefined, new Date(0), undefined, { create_server_ms: split });
-    expect(probe.create_server_ms).toEqual(split);
-  });
-
-  test("the create's wait splits around the server's entry and answer (rfd0135)", () => {
-    const answer = { machine: { id: "vm_x" }, timings: { path: "spare", total_ms: 1632, steps: { scaler: 1632 }, entered_at: 1_000_034_000, answered_at: 1_000_035_632 } };
-    const split = createServerMs(answer, 1_000_000_000, 1_000_035_812);
-    expect(split).toEqual({ path: "spare", total_ms: 1632, steps: { scaler: 1632 }, before_entry_ms: 34000, after_answer_ms: 180 });
-    expect(createServerLine(split)).toBe("server spare 1632 ms: scaler 1632; before entry 34000 ms, after answer 180 ms");
-    // An older server answers no epochs: both read null, the line says so, the split itself still reads.
-    const old = createServerMs({ machine: {}, timings: { path: "spare", total_ms: 10, steps: { scaler: 10 } } }, 1, 2);
-    expect(old).toEqual({ path: "spare", total_ms: 10, steps: { scaler: 10 }, before_entry_ms: null, after_answer_ms: null });
-    expect(createServerLine(old)).toBe("server spare 10 ms: scaler 10");
-  });
-
-  test("the before-entry wait splits into route, worker, call and cold start (cmux-platform#2700)", () => {
-    const answer = { machine: {}, timings: { path: "spare", total_ms: 185, steps: { scaler: 185 }, received_at: 1_000_000_300, sent_at: 1_000_000_900, object_started_at: 1_000_020_000, entered_at: 1_000_022_608, answered_at: 1_000_022_793 } };
-    const split = createServerMs(answer, 1_000_000_000, 1_000_023_012);
-    expect(split?.before_entry_ms).toBe(22608);
-    expect(split?.pre_entry).toEqual({ route_ms: 300, worker_ms: 600, call_ms: 21708, cold_start_ms: 19100 });
-    expect(createServerLine(split)).toBe("server spare 185 ms: scaler 185; before entry 22608 ms, after answer 219 ms (route 300, worker 600, call 21708, cold start 19100 ms)");
-    // A warm object constructed long before the call reads cold start 0.
-    expect(createServerMs({ ...answer, timings: { ...answer.timings, object_started_at: 1 } }, 1_000_000_000, 1_000_023_012)?.pre_entry?.cold_start_ms).toBe(0);
   });
 
   test("only counts and reason tokens get through", () => {

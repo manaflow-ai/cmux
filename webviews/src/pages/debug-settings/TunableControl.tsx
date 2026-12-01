@@ -4,7 +4,6 @@
 import { useState, type KeyboardEvent } from "react";
 import { Select } from "../../ui/Select";
 import type { NumberLimits, SpringValue, TunableControl, TunableRow, TunableUnit, TunableValue } from "./types";
-import { rangeDrag } from "../../ui/rangeRelease";
 
 const UNIT_SUFFIX: Record<TunableUnit, string> = {
   points: "pt",
@@ -69,8 +68,6 @@ function NumberField({
     <span className="ds-number">
       <input
         type="range"
-        // Ends a drag whose release the page never hears (rangeRelease.ts).
-        {...rangeDrag()}
         className="ds-slider"
         aria-label={label}
         min={min}

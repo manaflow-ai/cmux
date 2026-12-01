@@ -36,25 +36,6 @@ Needs GH_TOKEN with statuses: write, actions: read and checks: read.
 """
 
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import json
@@ -84,13 +65,8 @@ LOST_RUNNER = re.compile(r"lost communication|runner .*(?:shut ?down|was deprovi
                          r"operation was canceled", re.I)
 # The tested jobs of each tier, by job id, and the check names GitHub lists them under.
 TESTED = {"daemon": ("daemon-test",), "scheme": ("cmux-scheme-compile", "crash-ends-app")}
-# A job that stands in for a tested one: when it gave a verdict (outputs.verdict pass or fail), the tested job
-# skips and the stand-in's result decides (#67655: the fleet step runs the daemon tests, the Mac job is the
-# fallback). Every reporter `needs:` the stand-in too.
-STAND_IN = {"daemon-test": "daemon-test-fleet"}
 DISPLAY = {
     "daemon-test": "cmux-next daemon tests",
-    "daemon-test-fleet": "cmux-next daemon tests (build fleet)",
     "cmux-scheme-compile": "cmux app scheme compile (Debug)",
     "crash-ends-app": "cmux-next crash ends the app",
 }
@@ -166,13 +142,7 @@ def verdict(args: argparse.Namespace, needs: dict, jobs: Jobs | None,
             log("same-tree-cmux-tui passed: the tree was published or taken over since, and it said so; nothing to post")
             return None
         return "failure", short(f"same-tree cmux-tui unavailable: {args.reason or 'no reason given'}")
-    def decider(job: str) -> str:
-        """JOB, or its stand-in when the stand-in gave a verdict."""
-        stand_in = STAND_IN.get(job)
-        gave = stand_in and str(((needs.get(stand_in) or {}).get("outputs") or {}).get("verdict") or "")
-        return stand_in if gave in ("pass", "fail") else job
-
-    names = tuple(decider(job) for job in tested_jobs(args.tier, args.dev_daily))
+    names = tested_jobs(args.tier, args.dev_daily)
     state, reds, unjudged = nv.judge({job: result(job) for job in names})
     if state == nv.PASS:
         return "success", "same-tree cmux-tui run: success"
@@ -267,7 +237,7 @@ def post(api: notify.Api, args: argparse.Namespace, state: str, description: str
                 return False
             log(f"::warning::the {context} status post was refused on a rate limit ({error_text}); {why}; "
                 f"trying again in {int(wait)} s")
-            job_deadline.sleep(wait, "status post (rate limit)", sleep=sleep)
+            sleep(wait)
             backoffs += 1
             continue
         if code == 403:

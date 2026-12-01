@@ -53,10 +53,6 @@ fn kind(o: &Owned, daemon: Option<u32>, hosts: &[HostRow]) -> &'static str {
     if has(crate::bg_run::RUN_ARG) {
         return "task-runner";
     }
-    #[cfg(unix)]
-    if has(crate::bg_supervisor::SUPERVISE_ARG) {
-        return "task-supervisor";
-    }
     if o.marks.as_ref().is_some_and(|m| m.task_mark.is_some()) {
         return "task";
     }
@@ -785,6 +781,6 @@ fn log_state_removal(path: &Path) {
     );
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "process_census_tests.rs"]
 mod tests;

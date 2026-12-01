@@ -15,6 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::distribution::{DISTRIBUTION_VERSION, NPM_BOOTSTRAP_VERSION};
 use anyhow::{Context, anyhow};
 use base64::Engine;
+use cmux_build_identity::BUILD_IDENTITY;
 use cmux_json::JsonSet as _;
 #[cfg(test)]
 use cmux_remote::admin::UnixPeerAuthError;
@@ -1626,8 +1627,8 @@ impl RepoSeed {
 
     /// The seed's answer line: `link seed push`'s JSON, a delta when this machine
     /// pushed this folder to that place before, else a full seed.
-    fn seed(&self, socket: &Path) -> Value {
-        let started = Instant::now();
+    fn seed(&self, socket: &std::path::Path) -> serde_json::Value {
+        let started = std::time::Instant::now();
         let mut line = crate::link::seed_repo(socket, &self.local, &self.remote);
         if let Some(object) = line.as_object_mut() {
             object.insert("remote".into(), serde_json::json!(self.remote));
@@ -1672,7 +1673,7 @@ fn remote_home(flags: &ConnectFlags) -> anyhow::Result<String> {
         .filter(|route| route.starts_with("ssh://"))
         .ok_or_else(|| anyhow!("--repo: REMOTE must be an absolute path on this route"))?;
     let (destination, port) =
-        crate::remote_runtime::ssh_bootstrap_destination(&Url::parse(route)?)?;
+        crate::remote_runtime::ssh_bootstrap_destination(&url::Url::parse(route)?)?;
     let mut command = cmux_process::Command::new(&flags.ssh_binary);
     command.args(&flags.ssh_args);
     if let Some(port) = port {

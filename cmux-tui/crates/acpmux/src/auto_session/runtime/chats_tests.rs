@@ -114,19 +114,3 @@ fn a_standby_chat_reads_where_the_store_says_it_is() {
     let home = chat(State::ComingHome { epoch: 4, failed: false });
     assert_eq!(read(&home, None).unwrap().state, wire::State::ComingBack);
 }
-
-#[test]
-fn the_record_names_the_cloud_machine_while_one_holds_the_chat() {
-    let mut away = chat(State::Standby { epoch: 2 });
-    away.view = Some(view("vm:vm_1", json!({})));
-    let held = read(&away, None).unwrap();
-    assert_eq!(held.machine.as_deref(), Some("vm_1"));
-    assert_eq!(held.row()["machine"], json!("vm_1"));
-    // No view (a daemon that just started): as the record had it.
-    away.view = None;
-    assert_eq!(read(&away, Some(held.clone())).unwrap().machine.as_deref(), Some("vm_1"));
-    // Home on this laptop: no machine.
-    let mut home = chat(State::Holding { epoch: 3 });
-    home.view = Some(view(ME, json!({})));
-    assert_eq!(read(&home, Some(held)).unwrap().machine, None);
-}

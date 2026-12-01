@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers"
 import { importJWK, SignJWT, type JWK } from "jose"
-import { expect, TestRunner } from "vitest"
+import { expect } from "vitest"
 
 const testEnv = env as unknown as { STACK_PROJECTS: string; STACK_TEST_PRIVATE_JWK: string }
 const projects = JSON.parse(testEnv.STACK_PROJECTS) as Array<{ id: string; label: string }>
@@ -8,19 +8,6 @@ const projects = JSON.parse(testEnv.STACK_PROJECTS) as Array<{ id: string; label
 export const DEV_PROJECT = projects.find((p) => p.label === "dev")!.id
 export const PROD_PROJECT = projects.find((p) => p.label === "prod")!.id
 export const worker = (exports as unknown as { default: Fetcher }).default
-
-/**
- * When a wait for something the test expects gives up: 1 s before the running test's own timeout, so the wait fails
- * with its own message (the frames it saw) rather than vitest's bare timeout, and a real hang still fails. Not a fixed
- * few seconds: a fixed 3 s failed four link-relay tests on a host that ran the suite ~5x slower (run 46199832123, an
- * `fsr` runner, tests 392 s against 83 s on the next run) while the relay was still answering. The test's timeout is
- * vitest's (5 s by default, --testTimeout in CI, or the test's own), so a slow pool gets the time CI gives the test.
- */
-export const waitDeadline = () => {
-  const test = TestRunner.getCurrentTest()
-  const start = test?.result?.startTime ?? Date.now()
-  return Math.max(Date.now() + 1000, start + (test?.timeout ?? 5000) - 1000)
-}
 
 /** A Stack access token signed by the test key; `project` picks the issuer (default the dev project). */
 export const token = async (sub: string, opts: { audience?: string; anonymous?: boolean; restricted?: boolean; project?: string } = {}) =>
@@ -78,9 +65,9 @@ export const sockOf = (ws: WebSocket): Sock => {
     binary: [],
     closed: false,
     until: async (pred) => {
-      const deadline = waitDeadline()
+      const deadline = Date.now() + 3000
       while (!pred(s)) {
-        if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}; binary frames (bytes): ${JSON.stringify(s.binary.map((b) => b.length))}`)
+        if (Date.now() > deadline) throw new Error(`timed out; frames: ${JSON.stringify(s.frames)}`)
         await new Promise<void>((r) => {
           waiters.push(r)
           setTimeout(r, 50)
