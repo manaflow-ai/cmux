@@ -2664,6 +2664,61 @@ def test_the_helper_walk_searches_each_token_once_and_ends_by_its_budget() -> No
             os.environ[module.HELPER_WALK_BUDGET_ENV] = previous
 
 
+def test_the_name_index_answers_every_token_as_git_grep_does() -> None:
+    """The walk answers from a name index built once per tree, not a `git grep` per walk level; for
+    every token it must name the same files, in the same order: whole names only, binary files and
+    links skipped, a path token matched as one string, a non-ASCII or name-less token searched."""
+    head = _helper_repo({
+        "scripts/ci/run-thing.sh": "bash scripts/ci/run-thing.sh\n",
+        "a.txt": "my-run-thing and run-thing_x and run-things\n",
+        "b.txt": "call run-thing now\n",
+        "d.txt": "see scripts/ci/run-thing for it\n",
+        "e.txt": "xrun-thing\nthen (run-thing)\n",
+        "f.txt": "scripts and ci and run-thing, apart\n",
+        "g.txt": "naïve run-thing ü.sh\n",
+        "z/ü.sh": "echo\n",
+    })
+    (head / "c.bin").write_bytes(b"\0run-thing\n")
+    (head / "link").symlink_to("b.txt")
+    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
+    tokens = ["run-thing", "scripts/ci/run-thing", "scripts/ci", "ci", "scripts", "run-things", "ü", "ü.sh",
+              "z/ü.sh", "..", "absent", "thing"]
+
+    def answers(indexed: bool) -> dict[str, object]:
+        module._name_indexes.clear()
+        with patch.object(module, "NAME_INDEX_MIN_FILES", 0 if indexed else 10**9), module._helper_walk_scope():
+            index = module._name_index(str(head))
+            assert (index is not None) == indexed
+            return {token: module._files_naming_uncached(head, token) for token in tokens}
+
+    grepped, indexed = answers(False), answers(True)
+    assert indexed == grepped, {t: (indexed[t], grepped[t]) for t in tokens if indexed[t] != grepped[t]}
+    assert grepped["run-thing"] == ["b.txt", "d.txt", "e.txt", "f.txt", "g.txt", "scripts/ci/run-thing.sh"], grepped["run-thing"]
+
+
+def test_a_sparse_tree_is_never_answered_from_the_name_index() -> None:
+    """`git grep` reads a skip-worktree entry from its blob; the index reads only files on disk. On a
+    sparse tree (ci.yml's `changes` job stays sparse after widening) the index must not be built, and
+    the walk answers as `git grep` does."""
+    head = _helper_repo({"scripts/ci/run-thing.sh": "echo\n", "a.txt": "run-thing\n", "b.txt": "run-thing\n"})
+    subprocess.run(["git", "add", "-A"], cwd=head, check=True)
+    subprocess.run(["git", "update-index", "--skip-worktree", "b.txt"], cwd=head, check=True)
+    (head / "b.txt").unlink()
+    module._name_indexes.clear()
+    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), module._helper_walk_scope():
+        assert module._name_index(str(head)) is None
+        grepped = subprocess.run(["git", "grep", "-I", "-l", "-F", "-e", "run-thing"], cwd=head,
+                                 capture_output=True, text=True).stdout.splitlines()
+        assert module._files_naming_uncached(head, "run-thing") == grepped
+    subprocess.run(["git", "update-index", "--no-skip-worktree", "b.txt"], cwd=head, check=True)
+    subprocess.run(["git", "checkout", "--", "b.txt"], cwd=head, check=True)
+    subprocess.run(["git", "config", "core.sparseCheckout", "true"], cwd=head, check=True)
+    module._name_indexes.clear()
+    with patch.object(module, "NAME_INDEX_MIN_FILES", 0), patch.object(module, "_tree_is_complete", lambda root: True), \
+            module._helper_walk_scope():
+        assert module._name_index(str(head)) is None
+
+
 def test_a_search_started_inside_the_budget_ends_at_it() -> None:
     """The deadline was checked only between searches: under the 32-worker suite one search took
     50-100 s, so a search started at 140 s ran the walk to ~300 s against its 150 s budget. Each
@@ -6270,10 +6325,16 @@ def test_trusted_router_reads_new_guard_tests_from_the_pr_head() -> None:
 def _run_named_test(name: str) -> tuple[str, str | None]:
     import traceback
 
+    import time as _t
+    _s = _t.monotonic()
     try:
         globals()[name]()
     except BaseException:
         return name, traceback.format_exc()
+    finally:
+        if os.environ.get("VGAP_TIMES"):
+            with open(os.environ["VGAP_TIMES"], "a") as _f:
+                _f.write(f"{_t.monotonic() - _s:.1f} {name}\n")
     return name, None
 
 
