@@ -135,16 +135,17 @@ public nonisolated struct SidebarBridgeRules: Sendable {
     // MARK: Machine headers (SidebarBridge, Remote/SidebarBridge+SSH)
 
     /// A header from its daemon's connection (`connecting`, `connected`, `disconnected`, `failed`) and
-    /// capability level (`current`, `limited`, `incompatible`); `compatibilityDetail`: the detail names it.
+    /// capability level (`current`, `limited`, `incompatible`); `compatibilityDetail`: the detail names it. `headers`: the
+    /// registry's cache, so an unchanged machine asks Rust nothing (nil asks each time).
     public func machineStatus(kind: SidebarMachine.Kind, connection: String, live: Bool, compatibility: String?,
-                              startupUnavailable: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        header("machine_status", ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
+                              startupUnavailable: Bool, headers: SidebarMachineHeaders? = nil) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
+        header("machine_status", headers, ["kind": .string(kind.rawValue), "connection": .string(connection), "live": .bool(live),
                                   "compatibility": RuleJSON(compatibility), "startup_unavailable": .bool(startupUnavailable)])
     }
 
     /// An SSH header: its link's status, except a connected machine offered an update says Update Available.
     public func sshStatus(link: SidebarMachine.Status, updateOffered: Bool, compatibilityKnown: Bool) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
-        header("ssh_status", ["link": .string(link.rawValue), "update_offered": .bool(updateOffered), "compatibility": .bool(compatibilityKnown)])
+        header("ssh_status", nil, ["link": .string(link.rawValue), "update_offered": .bool(updateOffered), "compatibility": .bool(compatibilityKnown)])
     }
 
     /// What a chat that needs a machine finds its link doing: `up`, `coming`, `down` (reconnect it) or `stuck`.
@@ -226,14 +227,10 @@ public nonisolated struct SidebarBridgeRules: Sendable {
         object.map { .int(Int(bitPattern: UInt(bitPattern: ObjectIdentifier($0)))) } ?? .null
     }
 
-    /// The header rules' replies: pure in their fields, and the sidebar pass asks one per machine per pass, so each distinct
-    /// header crosses once (RFD 0226 "derived"; 14 of 303 main-thread samples in Leo's NIGHTLY 1e406d1, ask-c57a1d836e).
-    static let headers = RustReplyCache<RuleJSON, HeaderReply>()
-
-    private func header(_ rule: String, _ fields: [String: RuleJSON]) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
+    private func header(_ rule: String, _ headers: SidebarMachineHeaders?, _ fields: [String: RuleJSON]) -> (status: SidebarMachine.Status, compatibilityDetail: Bool)? {
         var key = fields
         key["rule"] = .string(rule)
-        guard let reply = Self.headers.reply(.object(key), call: { ask(rule, fields, as: HeaderReply.self) }),
+        guard let reply = headers.map({ $0.replies.reply(.object(key)) { ask(rule, fields, as: HeaderReply.self) } }) ?? ask(rule, fields, as: HeaderReply.self),
               let status = SidebarMachine.Status(rawValue: reply.status) else { return nil }
         return (status, reply.compatibilityDetail)
     }
@@ -319,4 +316,11 @@ private nonisolated struct LinkReply: Decodable {
     let link: String, reconnectsOnUse: Bool
 
     enum CodingKeys: String, CodingKey { case link, reconnectsOnUse = "reconnects_on_use" }
+}
+
+/// The header rules' replies: pure in their fields, and the sidebar pass asks one per machine per pass, so each distinct
+/// header crosses once (RFD 0226 "derived"; the per-machine FFI was 14 of 303 main-thread samples in a NIGHTLY under load).
+public nonisolated final class SidebarMachineHeaders: Sendable {
+    let replies = RustReplyCache<RuleJSON, HeaderReply>()
+    public init() {}
 }

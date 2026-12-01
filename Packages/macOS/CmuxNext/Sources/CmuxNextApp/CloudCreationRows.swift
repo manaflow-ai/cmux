@@ -45,9 +45,8 @@ enum CloudCreationRows {
     /// the tooltip, so it keeps its header in the one list instead of
     /// "connecting" for ever.
     static func machine(_ session: CloudMachineSession, compatibility: DaemonCompatibility?, limits: CloudMachineLimits? = nil,
-                        updates: DaemonUpdateBoard) -> SidebarMachine {
-        var header = SidebarBridge.machine(for: session.daemon, name: session.machine.title, kind: .cloud, live: session.machine.status.isLive,
-                             compatibility: compatibility)
+                        updates: DaemonUpdateBoard, headers: SidebarMachineHeaders? = nil) -> SidebarMachine {
+        var header = SidebarBridge.machine(for: session.daemon, name: session.machine.title, kind: .cloud, live: session.machine.status.isLive, compatibility: compatibility, headers: headers)
         header.cost = cost(session.machine, limits: limits)
         let stage = session.stage
         if let changing = changeStatus(stage) {

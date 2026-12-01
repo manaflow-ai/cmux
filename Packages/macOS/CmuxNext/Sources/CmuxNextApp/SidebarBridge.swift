@@ -409,14 +409,13 @@ final class SidebarBridge {
         let localHolds = { (id: String) in machines.local.store.workspace(id: id) != nil }
         let rowPages = { (restored: Bool) in rowNewTabPages.map { tabs in { RestoredNewTabPages.shows($1, of: $0, in: tabs, restored: restored) } as (WorkspaceModel, TabModel) -> Bool } }
         var sections = SidebarMapping.shared.sections(PersonalSidebar.sections(of: machines.local, room: profile, machines: machines, doc: doc),
-                                               machine: machine(for: machines.local, name: Strings.localMachine, kind: .local),
+                                               machine: machine(for: machines.local, name: Strings.localMachine, kind: .local, headers: machines.headers),
                                                hidesHomeWorkspace: hidesHome, showsUnread: showsUnread, muted: muted, selectedTab: selectedTab, focusedPane: { selection().focusedPane(in: $0.id) },
                                                newTabPages: newTabPages, isNewTabPage: rowPages(true), newTabTitle: Strings.untitledBrowser, pageFace: pageFace,
                                                tabTitle: tabTitle, notificationText: machines.local.store.notificationText(for:),
                                                iconAsset: groupIcon, rowSource: rows, listing: listing, workspaceFilter: workspaceFilter,
                                                harnessIcons: harnessIcons, faces: faces)
-        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.cloud.map { ($0.daemon, CloudCreationRows.machine($0, compatibility: machines.compatibility(of: $0.daemon), limits: machines.cloudLimits,
-                                                                                 updates: machines.updates), showsUnread, Strings.untitledTerminal) }
+        let remotes: [(DaemonService, SidebarMachine, Bool, String?)] = machines.cloud.map { ($0.daemon, CloudCreationRows.machine($0, compatibility: machines.compatibility(of: $0.daemon), limits: machines.cloudLimits, updates: machines.updates, headers: machines.headers), showsUnread, Strings.untitledTerminal) }
             + machines.ssh.map { ($0.daemon, sshMachine($0, machines: machines), true, String?.none) }
         for (daemon, header, unread, terminalTitle) in remotes {
             sections += SidebarMapping.shared.sections(PersonalSidebar.sections(of: daemon, room: profile, machines: machines, doc: doc),
@@ -438,7 +437,7 @@ final class SidebarBridge {
     }
 
     static func machine(for daemon: DaemonService, name: String, kind: SidebarMachine.Kind, live: Bool = true,
-                        compatibility: DaemonCompatibility? = nil) -> SidebarMachine {
+                        compatibility: DaemonCompatibility? = nil, headers: SidebarMachineHeaders? = nil) -> SidebarMachine {
         // Connected, else connecting while live; a remote machine's cmux-tui too old to connect (or limited) says Update
         // Required (Available) instead (`SidebarBridgeRules.machineStatus`).
         let connection = switch daemon.store.connectionState {
@@ -448,7 +447,7 @@ final class SidebarBridge {
         case .failed: "failed"
         }
         let compat = compatibility ?? daemon.compatibility, header = SidebarBridgeRules().machineStatus(
-            kind: kind, connection: connection, live: live, compatibility: compat?.level.rawValue, startupUnavailable: daemon.startup.isUnavailable)
+            kind: kind, connection: connection, live: live, compatibility: compat?.level.rawValue, startupUnavailable: daemon.startup.isUnavailable, headers: headers)
         return SidebarMachine(id: MachineID(daemon.machineID), name: name, kind: kind, status: header?.status ?? (live ? .connecting : .offline),
                               detail: header?.compatibilityDetail == true ? compat.map(CloudStrings.compatibility) : nil)
     }

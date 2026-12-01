@@ -11,11 +11,11 @@ import Testing
     private static let connections = ["connected", "connecting", "disconnected", "failed"]
 
     /// One pass's header asks for `count` machines, as `SidebarBridge.machine(for:)` makes them.
-    private static func pass(_ count: Int) -> [SidebarMachine.Status?] {
+    private static func pass(_ count: Int, _ headers: SidebarMachineHeaders) -> [SidebarMachine.Status?] {
         (0..<count).map { index in
             SidebarBridgeRules().machineStatus(kind: index.isMultiple(of: 3) ? .ssh : .cloud, connection: connections[index % 4],
                                                live: index % 5 != 0, compatibility: index.isMultiple(of: 7) ? "limited" : "current",
-                                               startupUnavailable: false)?.status
+                                               startupUnavailable: false, headers: headers)?.status
         }
     }
 
@@ -26,11 +26,13 @@ import Testing
     }
 
     @Test func anUnchangedMachineAsksRustNothingAfterItsFirstPass() {
+        let headers = SidebarMachineHeaders()
         var first: [SidebarMachine.Status?] = []
-        _ = Self.calls { first = Self.pass(50) }
+        let firstAsked = Self.calls { first = Self.pass(50, headers) }
         #expect(first.allSatisfy { $0 != nil }, "the library did not answer a header")
+        #expect(firstAsked > 0 && firstAsked < 50, "the first pass asks once per distinct header (\(firstAsked))")
         var again: [SidebarMachine.Status?] = []
-        let asked = Self.calls { again = Self.pass(50) }
+        let asked = Self.calls { again = Self.pass(50, headers) }
         #expect(asked == 0, "a pass over 50 unchanged machines made \(asked) sidebar_bridge calls")
         #expect(again == first)
         // A cached answer is the one Rust gives: the uncached call agrees for every header.
@@ -47,11 +49,12 @@ import Testing
 
     /// The duress number: one pass's headers at 1, 10 and 50 machines, the old path (a Rust call each) against the cache.
     @Test func aPassAtFiftyMachinesCostsLookupsNotCalls() {
-        _ = Self.pass(50)
+        let headers = SidebarMachineHeaders()
+        _ = Self.pass(50, headers)
         for count in [1, 10, 50] {
             let rounds = 200
             let before = Self.nanoseconds(rounds) { for index in 0..<count { _ = Self.uncached(index) } }
-            let after = Self.nanoseconds(rounds) { _ = Self.pass(count) }
+            let after = Self.nanoseconds(rounds) { _ = Self.pass(count, headers) }
             print("SIDEBAR-HEADER-DURESS machines=\(count) before_us_per_pass=\(before / 1_000) after_us_per_pass=\(after / 1_000)")
             if count == 50 { #expect(after < before, "the cached pass (\(after) ns) is no cheaper than \(count) Rust calls (\(before) ns)") }
         }
