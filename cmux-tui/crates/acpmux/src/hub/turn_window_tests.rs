@@ -178,3 +178,117 @@ fn a_window_read_costs_the_window_not_the_chat() {
         "a window of a 2000-turn chat parsed {large} lines, of a 50-turn chat {small}"
     );
 }
+
+/// Opening a generated long chat today (a newest page of 400 records under 128 KiB, then older
+/// pages until 20 turns show) against windows of its newest turns, at the hub, one thread:
+/// `ACPMUX_WINDOW_BENCH_SESSIONS=<acpmux-home>/sessions cargo test -p acpmux --lib
+/// turn_window_bench -- --ignored --nocapture --test-threads=1` (`scripts/measure/turn-window-bench.sh`
+/// makes the chat with coord-sim and runs it). Prints `WINDOW` lines: wall ms, bytes sent, CPU ms.
+#[test]
+#[ignore = "bench: needs a generated chat (scripts/measure/turn-window-bench.sh)"]
+fn turn_window_bench() {
+    let Some(sessions) =
+        std::env::var_os("ACPMUX_WINDOW_BENCH_SESSIONS").map(std::path::PathBuf::from)
+    else {
+        eprintln!("ACPMUX_WINDOW_BENCH_SESSIONS unset");
+        return;
+    };
+    let id = std::fs::read_dir(&sessions)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .max_by_key(|e| dir_bytes(&e.path()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .expect("a chat in the sessions folder");
+    let open = || hub(Box::new(LocalStore::new(sessions.clone(), 8 << 20).unwrap()));
+    let want = 20usize;
+    let opens_turn = |r: &EventRecord| {
+        r.dir == "mux" && r.kind == "user_message" && r.msg.get("steer") != Some(&Value::Bool(true))
+    };
+    let bytes = |events: &[EventRecord]| serde_json::to_vec(events).unwrap().len();
+    // Today: the open page, then older pages until `want` turns show.
+    let today = |hub: &Hub, through: bool| {
+        let (mut sent, mut reads, mut turns, mut records) = (0usize, 0usize, 0usize, 0usize);
+        let mut before = None;
+        loop {
+            let page =
+                hub.events_page(&id, 0, before, 400, Some(128 << 10), true, &transcript()).unwrap();
+            reads += 1;
+            sent += bytes(&page.events);
+            records += page.events.len();
+            turns += page.events.iter().filter(|r| opens_turn(r)).count();
+            before = page.events.first().map(|r| r.seq);
+            if !through || !page.has_more || turns >= want || reads >= 5000 {
+                return (sent, reads, turns, records);
+            }
+        }
+    };
+    // Windows: one read of the newest turns, then the cursor until `want` turns show.
+    let windows = |hub: &Hub, through: bool| {
+        let (mut sent, mut reads, mut turns, mut records) = (0usize, 0usize, 0usize, 0usize);
+        let mut cursor = None;
+        loop {
+            let w = hub
+                .turn_window(
+                    &id,
+                    cursor,
+                    want - turns.min(want - 1),
+                    5000,
+                    Some(1 << 20),
+                    &transcript(),
+                )
+                .unwrap();
+            reads += 1;
+            sent += bytes(&w.page.events);
+            records += w.page.events.len();
+            turns += w.page.events.iter().filter(|r| opens_turn(r)).count();
+            cursor = w.before;
+            if !through || cursor.is_none() || turns >= want || reads >= 5000 {
+                return (sent, reads, turns, records);
+            }
+        }
+    };
+    let measure = |name: &str, run: &dyn Fn(&Hub) -> (usize, usize, usize, usize)| {
+        let hub = open();
+        let (cpu0, t0, p0) = (cpu_ms(), std::time::Instant::now(), PARSED_LINES.with(|n| n.get()));
+        let (sent, reads, turns, records) = run(&hub);
+        let (wall, cpu, parsed) = (
+            t0.elapsed().as_secs_f64() * 1e3,
+            cpu_ms() - cpu0,
+            PARSED_LINES.with(|n| n.get()) - p0,
+        );
+        println!(
+            "WINDOW {name} wall_ms {wall:.1} cpu_ms {cpu:.1} bytes {sent} reads {reads} turns {turns} records {records} parsed_lines {parsed}"
+        );
+    };
+    println!("WINDOW chat {id} bytes {}", dir_bytes(&sessions.join(&id)));
+    // The first read of a chat whose prompt copies are not on disk yet makes them (a live
+    // daemon's appends already have, `store/kind_index.rs`).
+    measure("cold_window_open", &|h| windows(h, false));
+    for round in 1..=3 {
+        measure(&format!("today_open_page.r{round}"), &|h| today(h, false));
+        measure(&format!("today_open_{want}_turns.r{round}"), &|h| today(h, true));
+        measure(&format!("window_open.r{round}"), &|h| windows(h, false));
+        measure(&format!("window_open_{want}_turns.r{round}"), &|h| windows(h, true));
+    }
+}
+
+fn dir_bytes(dir: &std::path::Path) -> u64 {
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .map(|e| {
+            let path = e.path();
+            if path.is_dir() { dir_bytes(&path) } else { e.metadata().map_or(0, |m| m.len()) }
+        })
+        .sum()
+}
+
+fn cpu_ms() -> f64 {
+    // SAFETY: getrusage writes the struct it is given.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
+    let ms = |t: libc::timeval| t.tv_sec as f64 * 1e3 + t.tv_usec as f64 / 1e3;
+    ms(usage.ru_utime) + ms(usage.ru_stime)
+}
