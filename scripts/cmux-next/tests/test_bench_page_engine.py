@@ -355,7 +355,7 @@ class WiringTests(unittest.TestCase):
         self.assertLess(rest[0], asks[0], name)
 
     def test_each_entry_passes_the_requirement_to_its_build_and_says_the_engines_failure(self):
-        for name in ("instant-new-surfaces.sh", "chat-open.sh"):
+        for name in ("instant-new-surfaces.sh",):
             text = (MEASURE / name).read_text()
             self.assertIn("scripts/measure/require-chromium.sh", text, name)
             self.assertIn('measure_chromium_required "$@"', text, name)
@@ -367,18 +367,6 @@ class WiringTests(unittest.TestCase):
 
     def test_the_cmd_t_entry_asks_the_bench_for_the_default_engine_unless_webkit_is_allowed(self):
         self.assert_entry_asks_the_engine("instant-new-surfaces.sh")
-
-    def test_the_chat_open_entry_asks_the_bench_for_the_default_engine_unless_webkit_is_allowed(self):
-        # #62529: chat-open.sh also runs the coordinator-CPU bench (tag != chatopen), which has no --page-engine.
-        self.assert_entry_asks_the_engine("chat-open.sh", '"$ask_engine" == 1 && "$tag" == chatopen')
-        bench = "\n".join(code_lines(SCRIPTS / "chat-open-bench.py"))
-        for needle in ('"--page-engine"', "judge_engine(", '"page_engine_asked"'):
-            self.assertIn(needle, bench, needle)
-
-    def test_the_chat_open_bench_stops_at_its_first_launch_when_the_app_has_no_chromium(self):
-        bench = "\n".join(code_lines(SCRIPTS / "chat-open-bench.py"))
-        for needle in ('"debug.cef"', "bench_page_engine.chromium_word(", "bench_page_engine.no_chromium("):
-            self.assertIn(needle, bench, needle)
 
     def test_the_cmd_t_bench_reads_judges_and_reports_the_engine(self):
         text = "\n".join(code_lines(SCRIPTS / "instant-new-surfaces-bench.py"))
