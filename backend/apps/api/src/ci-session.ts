@@ -24,7 +24,10 @@ import { stackServer, type StackServer } from "./stack-server.ts"
  * workflow (a fork, a branch's copy of the file, a reusable workflow called from elsewhere) matches
  * nothing. Each token signs in once: its jti is recorded until it expires, and a second use is refused.
  * The answer is a Stack session for the row's one user that Stack ends after `ttlSeconds`
- * (at most an hour), so it dies with the run; only the access token is returned, never the refresh token.
+ * (at most an hour), so it dies with the run. Only the access token is returned, unless the row sets
+ * `refreshable: true`: then `refresh_token` comes too, for a client that refreshes on its own (the cmux DEV app a
+ * synthetic probe drives keeps its session across a run longer than one access token). Stack ends that session
+ * after the same `ttlSeconds`, so the refresh token cannot outlive the row's ttl either.
  * Every refusal is the same 401: a caller learns nothing about the rows.
  *
  * This is not the cmux-vm `ci-product-smoke` principal (workers/cmux-vm/src/auth/ci-trust.ts): that one is
@@ -50,6 +53,8 @@ export interface CiSessionRow {
   readonly subject: string
   readonly stackUser: string
   readonly ttlSeconds: number
+  /** The answer also carries the session's refresh_token (Stack still ends the session after ttlSeconds). */
+  readonly refreshable?: boolean
 }
 
 const ID = /^ci-[a-z0-9-]{1,37}$/
@@ -64,7 +69,7 @@ const TRUSTABLE_EVENTS = new Set(["schedule", "workflow_dispatch", "push"])
 const validRow = (value: unknown): value is CiSessionRow => {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false
   const r = value as Record<string, unknown>
-  const known = new Set(["id", "audience", "repository", "repositoryId", "ref", "workflowRef", "events", "subject", "stackUser", "ttlSeconds"])
+  const known = new Set(["id", "audience", "repository", "repositoryId", "ref", "workflowRef", "events", "subject", "stackUser", "ttlSeconds", "refreshable"])
   if (Object.keys(r).some((k) => !known.has(k))) return false
   const str = (k: string, re: RegExp) => typeof r[k] === "string" && re.test(r[k] as string)
   if (!str("id", ID) || !str("audience", AUDIENCE) || !str("repository", REPOSITORY) || !str("ref", REF) || !str("stackUser", STACK_USER)) return false
@@ -75,6 +80,7 @@ const validRow = (value: unknown): value is CiSessionRow => {
   // The workflow file must live in the row's repository and run from the row's ref.
   const wf = typeof r.workflowRef === "string" ? WORKFLOW_REF.exec(r.workflowRef) : null
   if (!wf || wf[1] !== r.repository || wf[2] !== r.ref) return false
+  if (r.refreshable !== undefined && typeof r.refreshable !== "boolean") return false
   return typeof r.ttlSeconds === "number" && Number.isInteger(r.ttlSeconds) && r.ttlSeconds >= 60 && r.ttlSeconds <= MAX_TTL_SECONDS
 }
 
@@ -214,6 +220,7 @@ export const handleCiSession = async (request: Request, env: Env, deps: CiSessio
   console.log(JSON.stringify({ event: "ci_session.opened", row: match.row.id, run_id: match.runId ?? null, ttl_s: match.row.ttlSeconds }))
   return json({
     access_token: session.access_token,
+    ...(match.row.refreshable === true ? { refresh_token: session.refresh_token } : {}),
     user: match.row.stackUser,
     expires_at: new Date(Math.min(sessionEnds, accessExp ? accessExp * 1000 : sessionEnds)).toISOString(),
     session_expires_at: new Date(sessionEnds).toISOString()
