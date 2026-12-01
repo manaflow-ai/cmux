@@ -4,16 +4,18 @@
 //! `ladder[min(n - 1, len - 1)]`, and after it the model waits
 //! `backoff[min(n - 1, len - 1)]` for the part's signal before the next step.
 //! At most [`MAX_REPAIRS`] attempts per part in [`REPAIR_WINDOW_MS`]; the
-//! next one due past the cap makes the part `failed` instead, until the
-//! window lets its oldest attempt go and the part tries again by itself.
+//! next one due past the cap makes the part `failed` once the episode has
+//! lasted at least [`FAILURE_MIN_MS`], until the window lets its oldest attempt go and the
+//! part tries again by itself.
 
 use crate::RepairAction;
 
 /// Pages beat every 2 s while visible and active (the page's own timer; informational here).
 pub const PAGE_BEAT_MS: u64 = 2_000;
 /// A visible page with no input, scroll, edit or host call for this long sends a `rest` beat and
-/// stops beating (the page's own clock; informational here): an idle app wakes for no page.
-pub const PAGE_REST_AFTER_MS: u64 = 10_000;
+/// stops beating (the page's own clock; informational here): an idle app wakes for no page. One beat:
+/// a quiet page's silence proves nothing a beat would, and input sent to a resting page is still timed.
+pub const PAGE_REST_AFTER_MS: u64 = 2_000;
 /// A visible page silent this long is `slow`.
 pub const PAGE_SLOW_SILENT_MS: u64 = 5_000;
 /// Input sent but not handled this long is `slow`.
@@ -21,6 +23,20 @@ pub const PAGE_SLOW_INPUT_MS: u64 = 3_000;
 /// Silent (or input pending) this long is `stuck`.
 pub const PAGE_STUCK_MS: u64 = 10_000;
 pub const PAGE_LADDER: &[RepairAction] = &[RepairAction::ReloadPage, RepairAction::RestartRenderer];
+/// How long a page stuck by silence or by unhandled input has to answer its probe
+/// ([`RepairAction::ProbePage`]) before the ladder's first step reloads it. A page that answers was
+/// throttled or slow, not hung (Leo's NIGHTLY, 2026-11-29 06:29:19Z: a visible chat drawing 1 s frames
+/// was reloaded for "Has not handled your clicks or typing for 10 s").
+pub const PAGE_PROBE_MS: u64 = 2_000;
+/// How long a visible page whose WebContent process is alive may show no progress (no beat, no
+/// `busy` line: the page's own long frames) after its probe went unanswered, before the ladder
+/// reloads it. A busy page is not a dead page: with the host under load the probe itself goes
+/// unanswered, and the chat was reloaded under the person 2 s after it (2026-11-30 02:21:42Z, "Not answering for 10 s"; 22 visible reloads in 10.9 h before #67249).
+/// 60 s is six times the stuck bound and over ten times the longest stall seen on a live page (a
+/// 4.7 s long frame, 2026-11-29 23:26:48Z), so load does not reach it, and half of
+/// [`PAGE_SHARED_STALL_MS`], so a hung page alone is still reloaded before a stall is. A page whose
+/// process ended (`crashed`) is not held: it reloads at once.
+pub const PAGE_HUNG_MS: u64 = 60_000;
 
 /// Several visible pages silent together are one stall of what they share (their Chromium renderer,
 /// or the whole Mac), not one hung page each. A page stuck by silence while another visible,
@@ -45,6 +61,11 @@ pub const PAGE_SHARED_STALL_LADDER: &[RepairAction] = &[RepairAction::RestartRen
 /// How often a page waiting on a shared stall looks again (a sibling that beats again leaves it a
 /// hung page of its own). Only while a stall lasts.
 pub const PAGE_SHARED_RECHECK_MS: u64 = 5_000;
+
+/// The host's timer firing this late past its deadline means the host (its main thread, the Mac)
+/// ran nothing for that long: no beat could reach the model, so the lateness is moved off every
+/// part's silence clock instead of read as the parts' silence (`Health::forgive`). Two beats.
+pub const OBSERVER_LATE_MS: u64 = 2 * PAGE_BEAT_MS;
 
 /// A renderer reported unresponsive this long is `stuck`.
 pub const RENDERER_STUCK_MS: u64 = 5_000;
@@ -101,6 +122,9 @@ pub const PAGE_BOOT_MS: u64 = 30_000;
 pub const PAGE_LOAD_MS: u64 = PAGE_SHARED_STALL_MS;
 pub const MAX_REPAIRS: u32 = 3;
 pub const REPAIR_WINDOW_MS: u64 = 600_000;
+/// Minimum stuck episode before exhausted automatic repairs ask for user action.
+/// Fast failed attempts still run immediately; brief recovery remains quiet.
+pub const FAILURE_MIN_MS: u64 = 10_000;
 
 /// Receipts the snapshot keeps (newest first).
 pub const RECEIPTS: usize = 64;

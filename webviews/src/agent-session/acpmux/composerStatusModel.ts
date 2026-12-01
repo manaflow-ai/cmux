@@ -89,10 +89,41 @@ const WORDS: Record<string, StringKey> = {
   "status.stuck.spawnFailed": "status.stuck.spawnFailed",
   "status.harnessSandbox.failing": "status.harnessSandbox.failing",
   "status.queuePaused.paused": "status.queuePaused.paused",
+  "status.queuePaused.why": "status.queuePaused.why",
   "status.agentService.reconnecting": "status.agentService.reconnecting",
   "status.restoringSessions.restoring": "status.restoringSessions.restoring",
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
+
+/// The words key a machine's concrete offline reason draws, for the chat-unavailable state's title
+/// (ChatUnavailableState): the dot's words stay named here, in the dot's own files (RFD 0128).
+export function offlineWhyWordsKey(
+  why:
+    | "authFailed"
+    | "updateRequired"
+    | "credentialUnavailable"
+    | "machineStopped"
+    | "loginNeeded"
+    | "restartBudgetExceeded"
+    | "diskFull",
+): StringKey {
+  switch (why) {
+    case "authFailed":
+      return "status.machineLink.authFailed";
+    case "updateRequired":
+      return "status.machineLink.updateRequired";
+    case "credentialUnavailable":
+      return "status.machineLink.offline.credentialUnavailable";
+    case "machineStopped":
+      return "status.machineLink.offline.machineStopped";
+    case "loginNeeded":
+      return "status.machineLink.offline.loginNeeded";
+    case "restartBudgetExceeded":
+      return "status.machineLink.offline.restartBudgetExceeded";
+    case "diskFull":
+      return "status.machineLink.offline.diskFull";
+  }
+}
 
 /// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
 /// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of
@@ -177,6 +208,18 @@ export function readComposerStatus(value: unknown): ComposerStatus | undefined {
   };
 }
 
+/// A paused queue's item names why: the error its failed turn ended with (queuePause.ts), the pane's
+/// to know (the turn's row carries it). The queue's own paused note said it before it moved into the
+/// dot (RFD 0128), so the dot says no less. No reason: the item as acpmux sent it.
+export function withPauseReason(items: readonly StatusItem[], reason: string | undefined): StatusItem[] {
+  if (!reason) return [...items];
+  return items.map((item) =>
+    item.kind === "queuePaused" && item.words === "status.queuePaused.paused"
+      ? { ...item, words: "status.queuePaused.why", subject: reason }
+      : item,
+  );
+}
+
 const RANK: Record<StatusLevel, number> = { info: 0, attention: 1, problem: 2 };
 
 /// Worst level first, then the oldest `since` (an unknown one last): acpmux's own order.
@@ -206,6 +249,14 @@ export function nextWake(times: readonly (number | undefined)[], now: number): n
   let next: number | undefined;
   for (const at of times) if (at !== undefined && at > now && (next === undefined || at < next)) next = at;
   return next;
+}
+
+/// Whether an item lights and tints the dot. A provider's own state (its rate limit, its "over
+/// capacity") does not: it is the provider's, not the chat's or the machine's, and it passes on its own
+/// (Leo, 2026-11-29, of the lone pink dot it lit: "dont have that dot"). The card still lists it
+/// whenever something else shows the dot.
+export function lightsDot(item: Pick<StatusItem, "kind" | "words">): boolean {
+  return item.kind !== "rateLimited" && item.words !== "status.stuck.capacity";
 }
 
 /// The worst level among `items`, or undefined for none.
