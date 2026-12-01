@@ -24,7 +24,9 @@ const workspaces: BrowserWorkspaces = {
       id: "w-1",
       name: "payments",
       title: "Payments service checkout rewrite",
-      chats: [{ tabId: "t-1", local: false, title: "Review the checkout flow", host: "cmux-lawrence-3", harness: "codex" }],
+      chats: [
+        { tabId: "t-1", local: false, title: "Review the checkout flow", host: "cmux-lawrence-3", harness: "codex" },
+      ],
     },
   ],
 };
@@ -36,9 +38,7 @@ afterEach(async () => {
 });
 
 async function sidebar(): Promise<HTMLElement> {
-  const page = await renderInDom(
-    <BrowserSidebar sessions={[session]} workspaces={workspaces} onSelect={() => {}} />,
-  );
+  const page = await renderInDom(<BrowserSidebar sessions={[session]} workspaces={workspaces} onSelect={() => {}} />);
   close = page.close;
   return page.container;
 }
@@ -66,4 +66,23 @@ test("a workspace heading shows its whole title and its name on its hover card, 
   expect(summary.textContent).toBe("Payments service checkout rewrite");
   expect(summary.hasAttribute("title")).toBe(false);
   expect(await factsCardText(summary)).toBe("Payments service checkout rewritepayments");
+});
+
+test("typing in the search shows the field at once and the matching rows after the transition", async () => {
+  const container = await sidebar();
+  const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+  const { act } = await import("react");
+  const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!;
+  await act(async () => {
+    setValue.call(input, "nothing like this");
+    input.dispatchEvent(new input.ownerDocument.defaultView!.Event("input", { bubbles: true }));
+  });
+  expect(input.value).toBe("nothing like this");
+  expect(container.querySelector('button[data-chat="s-1"]')).toBeNull();
+  expect(container.textContent).toContain("No matching chats");
+  await act(async () => {
+    setValue.call(input, "retry banner");
+    input.dispatchEvent(new input.ownerDocument.defaultView!.Event("input", { bubbles: true }));
+  });
+  expect(container.querySelector('button[data-chat="s-1"]')).not.toBeNull();
 });
