@@ -384,6 +384,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &verifier-sparse |
             /scripts/ci/ci_receipt.py
+            /scripts/ci/ci_scratch.py
             /scripts/ci/github_refusal.py
             /scripts/ci/deadline_http.py
             /scripts/ci/cmux_next_fast_gates.py
@@ -545,6 +546,10 @@ jobs:
           for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do
             git show "$BASE:scripts/ci/$file" > "$verifier/$file"
           done
+          # ci_scratch.py (#71187): ci_receipt.py and cmux_next_fast_gates.py import it; a base from before it does not.
+          if git cat-file -e "$BASE:scripts/ci/ci_scratch.py" 2>/dev/null; then
+            git show "$BASE:scripts/ci/ci_scratch.py" > "$verifier/ci_scratch.py"
+          fi
           # gh_http.py (the verifier's retried GitHub read) is copied when the base has it; a base from before it
           # has a verifier that does not import it.
           if git cat-file -e "$BASE:scripts/ci/gh_http.py" 2>/dev/null; then
@@ -659,7 +664,11 @@ jobs:
             /tests/test_outbound_hosts.py
             /tests/guard_delta.py
             /tests/test_classic_cloud_routes.py
+            /tests/test_cmux_next_static_capability_runtime_only.py
             /tests/guard_delta.py
+            # The static capabilities gate runs this test (#70786); without it the gate failed on every merge, the base's
+            # too (fast-gates run 46603838286, tests/test_fast_gates_sparse_covers_check_inputs.py).
+            /tests/test_cmux_next_static_capability_runtime_only.py
             /docs/mdm/
             /docs/ci/cmux-next-workflow-notes.md
             /docs/ci/nightly-workflow-notes.md
@@ -673,6 +682,16 @@ jobs:
             /agent-chat/public/app.css
             /backend/bun.lock
             /backend/apps/api/
+            # The verify-local and static capabilities gates (#70786) run these files, or the checks they select read
+            # them; without them every CmuxNext Swift pull request went red on FileNotFoundError while BASE (no Swift
+            # change, so neither check selected) stayed green: cmux#71052, run 46610782492. The detector is
+            # tests/test_fast_gates_sparse_covers_check_inputs.py (verify-local inputs, gate scripts).
+            /cmux.xcworkspace/contents.xcworkspacedata
+            /tests/test_cmux_next_static_capability_runtime_only.py
+            /tests/test_normalize_pbxproj.py
+            /tests/test_ci_pbxproj_test_wiring.sh
+            /agent-chat/adapters/claude-environment-policy.generated.ts
+            /backend/db/migrations/
             *.xcstrings
 
       - name: "Pool mirror: checkout"
@@ -925,7 +944,7 @@ jobs:
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
-            grep -qE '^Packages/macOS/.+(\.swift|/Package\.resolved)$' <<<"$changed" && swift=true
+            grep -qE '^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
             # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what
