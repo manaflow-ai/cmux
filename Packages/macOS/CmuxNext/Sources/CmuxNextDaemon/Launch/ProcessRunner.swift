@@ -37,7 +37,9 @@ public struct ProcessRunner {
         // Each stderr line as the child writes it (a CLI's progress lines), on a queue of its own;
         // the last one once the child exits. Nil reads stderr only after exit, as before.
         stderrLine: (@Sendable (String) -> Void)? = nil,
-        // Each stdout or stderr write while `progressIdle` watches them (a progress event), on the watch's queue.
+        // Each stdout write while `progressIdle` watches it (a restore progress event), on the watch's queue.
+        // Stderr writes still hold the idle bound but are not reported here: a refused replace's JSON
+        // error on stderr read as the new owner's restore (ReplaceHealthTests, after #55157).
         progressed: (@Sendable () -> Void)? = nil,
         // Each stdout line the same way (`server ensure --restore-progress`'s progress lines). The
         // reply is still in the result's `stdout`; the progress count above is unchanged.
@@ -50,11 +52,12 @@ public struct ProcessRunner {
         try Task.checkCancellation()
         // Each stdout or stderr read is a progress event for `progressIdle`.
         let progress: ProgressCount? = progressIdle == nil ? nil : ProgressCount(onWrite: progressed)
-        let noteWrite: (@Sendable () -> Void)? = progress.map { counter in { @Sendable in counter.note() } }
+        let noteStdout: (@Sendable () -> Void)? = progress.map { counter in { @Sendable in counter.note(reported: true) } }
+        let noteStderr: (@Sendable () -> Void)? = progress.map { counter in { @Sendable in counter.note(reported: false) } }
         let stdoutPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stdout", onLine: stdoutLine,
-                                        onWrite: noteWrite)
+                                        onWrite: noteStdout)
         let stderrPipe = try PipeOutput(tailBytes: outputTailBytes, label: "cmux.process.stderr", onLine: stderrLine,
-                                        onWrite: noteWrite)
+                                        onWrite: noteStderr)
         let readCount: (@Sendable () -> Int)? = progress.map { counter in { @Sendable in counter.count } }
         let process = Process()
         process.executableURL = executable
@@ -225,9 +228,11 @@ final class ProgressCount: Sendable {
 
     init(onWrite: (@Sendable () -> Void)? = nil) { self.onWrite = onWrite }
 
-    func note() {
+    /// One read. `reported`: stdout's reads reach `onWrite` (a restore progress event); stderr's only hold the idle
+    /// bound (a refused replace's JSON error on stderr read as the new owner's restore, ReplaceHealthTests).
+    func note(reported: Bool) {
         writes.withLock { $0 += 1 }
-        onWrite?()
+        if reported { onWrite?() }
     }
 
     var count: Int { writes.withLock { $0 } }
