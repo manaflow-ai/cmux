@@ -132,7 +132,7 @@ pub(super) async fn open(
                 socket
             }
             Err(no_mux) => {
-                tracing::debug!(relay = %key, error = %no_mux.detail, "relay mux unavailable; a socket of its own");
+                let _ = (&key, &no_mux.detail); // why it fell back: a socket of its own carries on
                 slot.socket = None;
                 slot.no_mux_until = Some(Instant::now() + no_mux.retry_after);
                 return None;
