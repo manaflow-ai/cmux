@@ -266,6 +266,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
                     'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
     'pr-media.yml': {'plan', 'publish', 'tour'},
+    'pr-media-ready.yml': {'dispatch'},
     'pr-status.yml': {'line'},
     'presence.yml': {'deploy'},
     'published-in.yml': {'published-in'},
