@@ -367,12 +367,6 @@ impl Peer {
         vias
     }
 
-    /// The path this peer's link is on now (`ssh`, `hub`, `tailnet`, ...), when one is serving:
-    /// what a relayed open's line names (`server/peer_forward/relayed_open.rs`).
-    pub(crate) fn serving_via(&self) -> Option<&'static str> {
-        self.with_paths(|paths| paths.active()).map(Via::as_str)
-    }
-
     /// Run `f` on this peer's paths, made on first use with the path remembered from an
     /// earlier run.
     pub(super) fn with_paths<T>(&self, f: impl FnOnce(&mut Paths) -> T) -> T {

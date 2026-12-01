@@ -16,7 +16,7 @@
 use super::*;
 
 /// A client's `_acpmux/attach` of a peer's chat, from when it was asked.
-pub(super) struct Opening {
+struct Opening {
     peer: Arc<crate::peer::Peer>,
     started: std::time::Instant,
     /// The peer's link was open when the client asked: `false` is an open that waited for a dial.
@@ -25,10 +25,25 @@ pub(super) struct Opening {
     hold: bool,
 }
 
+/// [`gated`], with the line for an open of a peer's chat.
+pub(in crate::server) async fn gated_timed(
+    hub: &Arc<Hub>,
+    conn: &Arc<Conn>,
+    m: &str,
+    params: &Value,
+) -> Option<Result<Value, RpcError>> {
+    let opening = Opening::begin(hub, conn, m, params);
+    let reply = gated(hub, conn, m, params).await;
+    if let Some(opening) = opening {
+        opening.answered(reply.as_ref());
+    }
+    reply
+}
+
 impl Opening {
     /// `Some` for an attach of a peer's chat from a client of this daemon, not one a peer
     /// forwarded here (that daemon's own line counts it).
-    pub(super) fn begin(hub: &Hub, conn: &Conn, m: &str, params: &Value) -> Option<Self> {
+    fn begin(hub: &Hub, conn: &Conn, m: &str, params: &Value) -> Option<Self> {
         if m != method::MUX_ATTACH || conn.origin == Origin::Peer {
             return None;
         }
@@ -42,7 +57,7 @@ impl Opening {
     }
 
     /// The open's answer came (`None`: the request was not a peer's after all, and no line).
-    pub(super) fn answered(self, reply: Option<&Result<Value, RpcError>>) {
+    fn answered(self, reply: Option<&Result<Value, RpcError>>) {
         let Some(reply) = reply else { return };
         let (records, bytes) = match reply {
             Ok(page) => measured(page),

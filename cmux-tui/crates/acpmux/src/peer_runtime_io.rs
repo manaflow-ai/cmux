@@ -373,15 +373,13 @@ impl Peer {
         // out within the send budget, is dropped and reconnected; one interval
         // of silence only marks it degraded.
         let timings = self.timings;
-        let (was, silence, held) = self.with_silence(|b| {
+        let (was, silence) = self.with_silence(|b| {
             let was = b.current();
-            let now = tokio::time::Instant::now();
-            b.opened(now);
-            (was, b.current(), b.held(now))
+            b.opened(tokio::time::Instant::now());
+            (was, b.current())
         });
         if silence > was {
-            // `kept_s`: how long the steps down stop at this budget (`SilenceBudget::keep`).
-            tracing::info!(peer = %self.name, kept_s = held.map(|(_, left)| left.as_secs()), "silence budget {}s (was {}s; a link dropped for silence opened again: the peer is slow, not gone)", silence.as_secs(), was.as_secs());
+            tracing::info!(peer = %self.name, "silence budget {}s (was {}s; a link dropped for silence opened again: the peer is slow, not gone)", silence.as_secs(), was.as_secs());
         } else if silence < was {
             tracing::info!(peer = %self.name, "silence budget {}s (was {}s; the redial failed first and no other link heard a frame: the network was gone, not the peer slow)", silence.as_secs(), was.as_secs());
         }
