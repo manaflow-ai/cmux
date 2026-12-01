@@ -3,10 +3,10 @@ import { pageHostClient } from "../../agent-session/acpmux/pageHostClient";
 import { SessionInfoSection } from "../../agent-session/acpmux/session-info/SessionInfoSection";
 import type { SessionInfoSectionId } from "../../agent-session/acpmux/session-info/sessionInfoState";
 import type { PageClient } from "../../pages/shared/pageClient";
-import { SceneFailure } from "./SceneFailure";
+import { SceneFailure, SceneReloadMarker } from "./SceneFailure";
 import { SceneRenderer } from "./SceneRenderer";
 import { appSceneIcon } from "./SceneSymbol";
-import { AppPanelsClient, appPanelsDevClient, panelId, type MountContext, type MountedPanel } from "./panelsClient";
+import { AppPanelsClient, appPanelsDevClient, panelId, type MountContext, type MountedScene } from "./panelsClient";
 export type { AppPanel, MountContext } from "./panelsClient";
 export type AppPanelSection = { id: SessionInfoSectionId; title: string; symbol?: string; node: ReactNode };
 
@@ -65,16 +65,23 @@ const noSlice = () => null;
 const noSliceStream = () => () => {};
 
 /** One mounted scene as the host's model draws it: nothing while loading, the scene once ready, and
- * the failure row (Reload, Copy Error, Details) or the disconnected line in its place. Reports its
- * drawn height to the host (`layout`) whenever it changes. The host scrolls the panel outside the page,
- * so the scene draws whole; a long LazyVStack windows against the host's visible slice once it sends one. */
-export function SceneMount({ mounted }: { mounted: MountedPanel }) {
-  const { store, dispatch, reload, layout, resolveAsset, visibleSlice } = mounted;
+ * the failure row (Reload, Copy Error, Details) or the disconnected line in its place. A ready scene
+ * whose app's last save did not load keeps drawing and says so in the marker line under it. Reports
+ * its drawn height to the host (`layout`) whenever it changes. The host scrolls the panel outside the
+ * page, so the scene draws whole; a long LazyVStack windows against the host's visible slice once it
+ * sends one. */
+export function SceneMount({ mounted }: { mounted: MountedScene }) {
+  const { store, dispatch, reload, layout, resolveAsset, resolveSymbol, visibleSlice } = mounted;
   const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
   const slice = useSyncExternalStore(
     visibleSlice?.subscribe ?? noSliceStream,
     visibleSlice?.get ?? noSlice,
     visibleSlice?.get ?? noSlice,
+  );
+  const reloadFailure = useSyncExternalStore(
+    store.subscribeReloadFailure,
+    store.getReloadFailure,
+    store.getReloadFailure,
   );
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -95,13 +102,17 @@ export function SceneMount({ mounted }: { mounted: MountedPanel }) {
         // retry-prompt-ok: Reload runs the app's script again, only from the person's click.
         <SceneFailure status={status} onReload={reload} />
       ) : (
-        <SceneRenderer
-          store={store}
-          dispatch={dispatch}
-          resolveAsset={resolveAsset}
-          hostScrolled
-          visibleSlice={slice}
-        />
+        <>
+          <SceneRenderer
+            store={store}
+            dispatch={dispatch}
+            resolveAsset={resolveAsset}
+            resolveSymbol={resolveSymbol}
+            hostScrolled
+            visibleSlice={slice}
+          />
+          {status.state === "ready" && reloadFailure ? <SceneReloadMarker reason={reloadFailure} /> : null}
+        </>
       )}
     </div>
   );
