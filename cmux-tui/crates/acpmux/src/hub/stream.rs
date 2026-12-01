@@ -96,7 +96,8 @@ fn is_antigravity_meta(meta: &crate::store::SessionMeta) -> bool {
 /// Strips Antigravity ACP Server's synthetic error framing (`"\n⚠ <error>\n"` or
 /// `"\n⚠️ <error>\n"`) and returns the trimmed error message.
 pub(super) fn strip_antigravity_warning(raw: &str) -> Option<&str> {
-    let rest = raw.strip_prefix("\n\u{26a0}\u{fe0f} ").or_else(|| raw.strip_prefix("\n\u{26a0} "))?;
+    let rest =
+        raw.strip_prefix("\n\u{26a0}\u{fe0f} ").or_else(|| raw.strip_prefix("\n\u{26a0} "))?;
     let body = rest.strip_suffix('\n')?.trim();
     (!body.is_empty()).then_some(body)
 }

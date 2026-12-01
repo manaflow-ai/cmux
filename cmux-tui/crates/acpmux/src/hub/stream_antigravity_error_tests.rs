@@ -31,7 +31,6 @@ fn session_with(
 
 fn chunk_record(session_id: &str, seq: u64, text: &str) -> EventRecord {
     EventRecord {
-        session_id: session_id.to_owned(),
         seq,
         at: seq,
         dir: "in".to_owned(),
@@ -47,6 +46,7 @@ fn chunk_record(session_id: &str, seq: u64, text: &str) -> EventRecord {
                 }
             }
         }),
+        host_seq: None,
     }
 }
 

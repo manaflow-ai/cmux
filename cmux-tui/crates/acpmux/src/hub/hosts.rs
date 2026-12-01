@@ -1171,15 +1171,19 @@ impl Hub {
                         if let Some(c) = carried.as_mut().filter(|_| next_raised) {
                             c.next.control = Control::Web;
                         }
-                        let next = carried.as_deref();
-                        // A cut turn goes on by itself as a live one does (`auto_resume.rs`):
-                        // census 2026-11-24, 22 chats a 503/529/502 cut while their daemon
-                        // restarted sat idle 12 to 366 min because this end continued nothing.
+                        // A cut turn goes on by itself as a live one does (`auto_resume.rs`).
                         let agent_error = result.as_ref().err().map(|e| e.message.clone());
                         let mut result = hub
                             .finish_turn(
-                                &s, &c, result, &prompt_id, &turn_id, turn_seq, None,
-                                work.turn_trigger, next,
+                                &s,
+                                &c,
+                                result,
+                                &prompt_id,
+                                &turn_id,
+                                turn_seq,
+                                None,
+                                work.turn_trigger,
+                                carried.as_deref(),
                             )
                             .await;
                         let cut_by = match &result {
