@@ -1,1 +1,4 @@
 cmux-ci: step 7b40be43337a903dd371a029 (light, key local-scw-1-29935025-1-9b6bb6701787)
+cmux-ci: step 7b40be43337a903dd371a029 still queued after 10 min (class light); this class's p90 queue wait is 98 min over the last 24 h; no worker has taken it yet (queue time, not a run or source download); it keeps its place
+cmux-ci: step 7b40be43337a903dd371a029 still queued after 20 min (class light); this class's p90 queue wait is 92 min over the last 24 h; no worker has taken it yet (queue time, not a run or source download); it keeps its place
+cmux-ci: step 7b40be43337a903dd371a029 still queued after 31 min (class light); this class's p90 queue wait is 97 min over the last 24 h; no worker has taken it yet (queue time, not a run or source download); it keeps its place
