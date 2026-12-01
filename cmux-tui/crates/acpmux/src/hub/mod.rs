@@ -406,6 +406,7 @@ mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
 mod shared;
+mod turn_window;
 mod turns_file;
 pub use shared::Shared;
 #[cfg(test)]
@@ -658,8 +659,7 @@ pub use new_request::{
     suffixed_name, terminal_harness_refusal,
 };
 pub use paging::{
-    DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, MAX_WINDOW_TURNS, TurnWindow,
-    fit_reply, page_bytes,
+    DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };
 pub use peer_lease::PeerLease;
 pub(super) use session::{newest_first, prompt_text, short_text};
@@ -668,6 +668,7 @@ pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
 };
 pub use spawn::expand_env_value;
+pub use turn_window::{MAX_WINDOW_TURNS, TurnWindow};
 /// Debug builds only: the next `n` reads of whether a copy of `peer` is ahead fail, as a timed
 /// out or dead store would (`peer_snapshot/restore.rs`).
 #[cfg(debug_assertions)]
