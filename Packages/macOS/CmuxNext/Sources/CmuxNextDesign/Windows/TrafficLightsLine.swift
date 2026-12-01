@@ -26,7 +26,14 @@ public struct TrafficLightsLine {
     /// (``TopRowLineLook/concentric``) at `scale`: where the red light's ink starts. The sidebar's rows sit so Home's
     /// house centers under the light (Lucas 2026-11-24), and every row's first glyph and text-only title start where
     /// the house does. Pure in the density, so a row layout reads it without a window.
-    public static func defaultLeadingX(scale: CGFloat = 2) -> CGFloat { uncachedDefaultLeadingX(scale: scale) }
+    ///
+    /// Kept at the 2x grid until the pane chrome changes (``TokenMemo``): every sidebar row frame, rail and trailing
+    /// column reads it through the row inset, and each derivation asks the design core twice (a136: 6 % of the main
+    /// thread switching workspaces at 400 workspaces, 17 % while 15 of them ticked in two windows).
+    public static func defaultLeadingX(scale: CGFloat = 2) -> CGFloat {
+        guard scale == 2 else { return uncachedDefaultLeadingX(scale: scale) }
+        return Metrics.memo.trafficLightsLeadingX.value { uncachedDefaultLeadingX(scale: 2) }
+    }
 
     /// ``defaultLeadingX(scale:)`` derived again from the pane chrome (two design core calls).
     static func uncachedDefaultLeadingX(scale: CGFloat) -> CGFloat {
