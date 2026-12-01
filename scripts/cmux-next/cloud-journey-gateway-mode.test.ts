@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { gatewayModeAction, gatewayModeRestore, strandedGatewayMode } from "./cloud-journey";
+import { GATEWAY_RUN_ROUTE_MS, gatewayModeAction, gatewayModeRestore, gatewayOnlineAge, strandedGatewayMode } from "./cloud-journey";
 
 describe("strandedGatewayMode", () => {
   test("gateway mode with no gateway online is stranded", () => {
@@ -47,8 +47,22 @@ describe("gatewayModeRestore", () => {
     expect(gatewayModeRestore({ gateway: { mode: "gateway", online: false } }, "off", true)).toBeNull();
     expect(gatewayModeRestore({ gateway: { mode: "gateway" } }, "off", true)).toBeNull();
   });
-  test("a stub run puts gateway back only while a gateway is online", () => {
-    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true)).toBe("gateway");
+  test("a stub run puts gateway back only while another run's gateway is online (connected within GATEWAY_RUN_ROUTE_MS)", () => {
+    const now = 1_800_000_000_000;
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true, connected_at: now - 10 * 60_000 } }, "off", true, now)).toBe("gateway");
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true, connected_at: now - GATEWAY_RUN_ROUTE_MS } }, "off", true, now)).toBe("gateway");
+  });
+  test("a standing gateway does not hold the team in gateway mode (stub runs 2026-12-01 03:23-07:25Z: no spare claimed)", () => {
+    const now = 1_800_000_000_000;
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true, connected_at: now - GATEWAY_RUN_ROUTE_MS - 1 } }, "off", true, now)).toBeNull();
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true, connected_at: now - 5 * 3_600_000 } }, "off", true, now)).toBeNull();
+    expect(gatewayModeRestore({ gateway: { mode: "gateway", online: true } }, "off", true, now)).toBeNull();
+  });
+  test("gatewayOnlineAge names the socket's age", () => {
+    const now = 1_800_000_000_000;
+    expect(gatewayOnlineAge({ gateway: { connected_at: now - 5 * 60_000 } }, now)).toBe(" 5m");
+    expect(gatewayOnlineAge({ gateway: { connected_at: now - 312 * 60_000 } }, now)).toBe(" 5h12m");
+    expect(gatewayOnlineAge({ gateway: {} }, now)).toBe("");
   });
   test("keep, offline and a login run's stranded heal restore nothing", () => {
     expect(gatewayModeRestore({ gateway: { mode: "off" } }, "keep", true)).toBeNull();

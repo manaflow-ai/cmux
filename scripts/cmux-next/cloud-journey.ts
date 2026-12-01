@@ -5830,15 +5830,31 @@ export function gatewayModeAction(body: unknown, gatewayOnly: boolean, stub = fa
  * claim could take. All 10 stub runs 46444054979..46484461974 read "was gateway; set to off ... restored at cleanup",
  * none claimed a spare (`gateway_rule`, `fill_stuck`), and each paid a cold create (6-130 s) after a 165-176 s warm.
  * - A run that set gateway mode itself (its only model route is the gateway) puts back what it found.
- * - A model stub run that set it off puts gateway back only when a gateway was online (another run's route in use);
- *   gateway mode with none online is a leftover, and a run that needs gateway mode sets it itself (gatewayModeAction).
+ * - A model stub run that set it off puts gateway back only when a gateway came online within GATEWAY_RUN_ROUTE_MS
+ *   (another run's route in use: a job runs at most 60 min). Gateway mode with none online, or with a gateway online
+ *   since before that, is a leftover, and a run that needs gateway mode sets it itself (gatewayModeAction). A standing
+ *   gateway socket kept the flip-flop going: stub runs 46598240768 and the eight 03:23-07:12Z 2026-12-01 read "was
+ *   gateway (gateway online) ... gateway restored at cleanup", each warm gave up at 168-196 s on "spares 1; skips
+ *   gateway_rule 1", and each paid a cold create (create_to_first_text p95 183 s over the newest 20).
  */
-export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", stub = false): string | null {
-  const g = (body as { gateway?: { mode?: unknown; online?: unknown } } | null)?.gateway;
+export const GATEWAY_RUN_ROUTE_MS = 90 * 60_000;
+
+export function gatewayModeRestore(body: unknown, action: "keep" | "off" | "gateway" | "offline", stub = false, nowMs = Date.now()): string | null {
+  const g = (body as { gateway?: { mode?: unknown; online?: unknown; connected_at?: unknown } } | null)?.gateway;
   const mode = g && typeof g === "object" && typeof g.mode === "string" ? g.mode : "off";
   if (action === "gateway") return mode;
-  if (action === "off" && stub && mode === "gateway" && g?.online === true) return "gateway";
+  const at = typeof g?.connected_at === "number" ? g.connected_at : null;
+  const runRoute = g?.online === true && at !== null && nowMs - at <= GATEWAY_RUN_ROUTE_MS;
+  if (action === "off" && stub && mode === "gateway" && runRoute) return "gateway";
   return null;
+}
+
+/** The gateway's socket age for the step's detail ("gateway online 5h12m"), so a row tells a run's route from a standing one. */
+export function gatewayOnlineAge(body: unknown, nowMs = Date.now()): string {
+  const at = (body as { gateway?: { connected_at?: unknown } } | null)?.gateway?.connected_at;
+  if (typeof at !== "number") return "";
+  const m = Math.max(0, Math.round((nowMs - at) / 60_000));
+  return m >= 60 ? ` ${Math.floor(m / 60)}h${m % 60}m` : ` ${m}m`;
 }
 
 export function staleJourneyMachines(rows: any[], nowMs: number, maxAgeMs = STALE_JOURNEY_MS, longMs = LONG_JOURNEY_MS, shortMs = SHORT_JOURNEY_MS, dayMs = DAY_JOURNEY_MS): StaleMachine[] {
@@ -7345,7 +7361,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
         }
         const back = restore !== null ? `; ${restore} restored at cleanup` : "; left off at cleanup (the team rests off)";
         if (stubLeg && mode === "gateway") {
-          return { value: null, detail: `was gateway${online ? " (gateway online)" : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub${back}` };
+          return { value: null, detail: `was gateway${online ? ` (gateway online${gatewayOnlineAge(g.body)})` : ""}; set to off for this run: in gateway mode the chat's Claude takes the team's route, not the model stub${back}` };
         }
         return { value: null, detail: to === "gateway"
           ? `was ${mode}; set to gateway: this run's agent has no login of its own, so the team's gateway is its model route${online ? " (gateway online)" : ""}${back}`
