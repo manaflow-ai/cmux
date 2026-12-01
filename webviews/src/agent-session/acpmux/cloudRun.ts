@@ -13,6 +13,7 @@ import { pickFolder } from "./startFolderModel";
 import type { ComposerAttachment } from "./attachments";
 import { currentCloudPlan } from "./cloudMachines";
 import type { CloudSize } from "./cloudPlans";
+import type { CloudEnvVar } from "./cloudOptions/types";
 
 /// What the page hands the host. `home`: the chat has no project folder on this Mac, so nothing is
 /// copied and it starts in the machine's home (cloudStartFolder).
@@ -48,6 +49,14 @@ export type CloudStart = {
   /** Largest size the plan gives; none: the plan last read (`cloudMachine.list`), when active. The host
    *  asks it, disk grown, for a folder past it that the plan's disk holds (AgentPaneCloudStart `planMax`). */
   planMax?: CloudSize;
+  /** The Cloud options' machine size (cloudOptions/); none: Settings > Cloud > Default Machine Size. */
+  size?: CloudSize;
+  /** The Cloud options' snapshot id the machine boots from; none: a fresh machine. */
+  snapshot?: string;
+  /** The Cloud options' variables, each for the folder or its dependencies (a value or a vault secret's name). */
+  envVars?: CloudEnvVar[];
+  /** The Cloud options' hosted MCP server ids; none: every server the account has. */
+  mcpServers?: string[];
 };
 
 /// Folder a Cloud chat starts in: the chat's Mac project, copied over, else the machine's home with
@@ -351,6 +360,10 @@ export async function startCloudChat(
   const plan = currentCloudPlan();
   const planMax = start.planMax ?? (plan.state === "active" ? plan.maxSize : null);
   if (planMax) params.planMax = planMax;
+  if (start.size) params.size = start.size;
+  if (start.snapshot) params.snapshot = start.snapshot;
+  if (start.envVars?.length) params.envVars = start.envVars;
+  if (start.mcpServers) params.mcpServers = start.mcpServers;
   if (start.autoLanding) {
     keepCloudLanding(start.autoLanding, key);
     params.autoPlaced = true;
@@ -423,6 +436,11 @@ export function cloudStartFingerprint(start: CloudStart): string {
     ...(start.mode ? [`mode:${start.mode}`] : []),
     // Same for effort and account: naming neither keeps the key.
     ...(start.effort || start.account ? [start.effort ?? null, start.account ?? null] : []),
+    // The Cloud options: another size, snapshot, variables or servers is another start; none keeps the key.
+    ...(start.size ? [`size:${start.size}`] : []),
+    ...(start.snapshot ? [`snapshot:${start.snapshot}`] : []),
+    ...(start.envVars?.length ? [`env:${JSON.stringify(start.envVars)}`] : []),
+    ...(start.mcpServers ? [`mcp:${start.mcpServers.join(",")}`] : []),
   ]);
   // FNV-1a over two 32-bit lanes: a short stable name for the entry, never the prompt.
   let a = 0x811c9dc5;

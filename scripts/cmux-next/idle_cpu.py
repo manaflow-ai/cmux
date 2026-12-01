@@ -690,6 +690,109 @@ def rows_of(procs: dict, spans: list) -> list[dict]:
     return rows
 
 
+def listening_sockets(lsof_out: str) -> list[str]:
+    """The unix socket paths in `lsof -F n` output (a connected end shows as `->0x...`, not a path)."""
+    return [line[1:] for line in lsof_out.splitlines() if line.startswith("n/")]
+
+
+def lsof_sockets(pid: int) -> list[str]:
+    try:
+        out = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-F", "n"], capture_output=True, text=True,
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return listening_sockets(out)
+
+
+def ask_socket(path: str, method: str, params: dict, timeout: float = 30) -> dict:
+    """One JSON-RPC request on a daemon's unix socket, its reply's `result` (or {"error": ...})."""
+    import socket as socketlib
+    try:
+        with socketlib.socket(socketlib.AF_UNIX, socketlib.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(path)
+            conn.sendall((json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}) + "\n").encode())
+            data = b""
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+                for line in data.split(b"\n")[:-1]:
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue
+                    if reply.get("id") == 1:
+                        return reply["result"] if "result" in reply else {"error": reply.get("error")}
+    except OSError as error:
+        return {"error": f"{path}: {error}"}
+    return {"error": f"{path}: closed with no reply"}
+
+
+def socket_candidates(named: list[str]) -> list[str]:
+    """Where a daemon's listening socket may be, from the names lsof gives its unix sockets: once each, the
+    home's `acpmux.sock` first. A daemon binds at a short temporary name and renames it into place (lsof keeps
+    the bound name: `<home>/.bea0e0/s`, gone by the time anyone reads it, cmux20-bench 2026-12-01), so the
+    socket's own folder and the one above are asked for `acpmux.sock` too."""
+    out: list[str] = []
+    for path in named:
+        folder = os.path.dirname(path)
+        for candidate in (os.path.join(os.path.dirname(folder), "acpmux.sock"), os.path.join(folder, "acpmux.sock"), path):
+            if candidate not in out:
+                out.append(candidate)
+    return out
+
+
+def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dict]:
+    """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers` on that daemon's
+    own socket): an idle daemon that wakes because a client asks (both of an idle app's daemons woke in a burst
+    every 30 s, cmux20-bench 2026-12-01) is named by its callers, which no thread trace of the daemon shows."""
+    since = int(math.ceil(minutes * 60)) + 60
+    out = []
+    for row in rows:
+        if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
+            continue
+        entry: dict = {"pid": row["pid"]}
+        sockets = socket_candidates(lsof_sockets(row["pid"]))
+        errors = []
+        for path in sockets:
+            got = ask(path, "_acpmux/callers", {"sinceSecs": since, "top": 30, "by": "requests"})
+            if "error" in got:
+                errors.append(str(got["error"])[:200])
+                continue
+            entry["callers"] = got
+            entry["socket"] = path
+            break
+        if "callers" not in entry:
+            entry["error"] = {"sockets": sockets, "errors": errors}
+        out.append(entry)
+    return out
+
+
+# An idle app's clients reconnect to or reread from its daemon at most this often (per minute, per client and method).
+# Leo, 2026-12-01: "but the rendering shouldn't affect them". Hidden chat pages whose link dropped asked again
+# every few seconds, each time a full host lookup, a person-key enroll and a reread of their chat: 12 to 34 asks a
+# minute per method, hundreds of MB of answers per 10 minutes, while every chat waited on capacity.
+IDLE_REASK_PER_MIN = 1.0
+IDLE_REASK_METHODS = frozenset({"initialize", "_acpmux/status", "_acpmux/person_enroll", "_acpmux/connections",
+                                "_acpmux/events", "_acpmux/watch", "_acpmux/sessions"})
+
+
+def idle_reasks(entries: list[dict], budget: float = IDLE_REASK_PER_MIN) -> list[dict]:
+    """The (client, method) pairs of `daemon_callers` that asked an idle daemon more than `budget` times a minute:
+    reconnects (`initialize`), host lookups, enrolls and rereads. An idle app asks none of them on a timer."""
+    over = []
+    for entry in entries:
+        for caller in (entry.get("callers") or {}).get("callers") or []:
+            for method in caller.get("methods") or []:
+                rate = method.get("perMinute") or 0
+                if method.get("method") in IDLE_REASK_METHODS and rate > budget:
+                    over.append({"pid": entry.get("pid"), "client": caller.get("client"), "origin": caller.get("origin"),
+                                 "method": method["method"], "per_minute": rate})
+    return sorted(over, key=lambda row: -row["per_minute"])
+
+
 def top_lines(pids: list[int]) -> str:
     """`top` idle wakeups (idlew) and CPU of PIDS over one 5 s sample, as a cross-check."""
     if not pids:
@@ -911,6 +1014,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="after each window: one IDLE-CPU-WINDOW line per daemon and `sample` of the busiest process")
     parser.add_argument("--budget-cpu", type=float, default=1.0, help="CPU %% of one core per daemon process")
     parser.add_argument("--budget-wakeups", type=float, default=1.0, help="wakeups per second per daemon process")
+    parser.add_argument("--budget-reasks", type=float, default=IDLE_REASK_PER_MIN,
+                        help="reconnects, host lookups, enrolls and rereads per minute per client and method "
+                             "(idle_reasks)")
     parser.add_argument("--cef-switches", default=BENCH_CEF_SWITCHES,
                         help="extra Chromium switches, colon-separated (CMUX_NEXT_CEF_EXTRA_SWITCHES; development "
                              f"bundles of DEBUG builds); default {BENCH_CEF_SWITCHES} (see BENCH_CEF_SWITCHES), "
@@ -1099,6 +1205,12 @@ def main(argv: list[str] | None = None) -> int:
         except Exception as error:  # noqa: BLE001 - an older app or a closed socket: the run goes on
             result["health"] = {"error": str(error)}
         log("IDLE-CPU-HEALTH " + json.dumps(result["health"], sort_keys=True)[:4000])
+        result["daemon_callers"] = daemon_callers(rows, args.minutes)
+        for entry in result["daemon_callers"]:
+            log("IDLE-CPU-DAEMON-CALLERS " + json.dumps(entry, sort_keys=True)[:6000])
+        result["idle_reasks"] = idle_reasks(result["daemon_callers"], args.budget_reasks)
+        for row in result["idle_reasks"]:
+            log("IDLE-CPU-REASK " + json.dumps(row, sort_keys=True))
         result["chromium_dirs"] = chromium_dirs(Path(env["HOME"]))
         log("IDLE-CPU-CHROMIUM-DIRS " + json.dumps(result["chromium_dirs"][:24]))
         for index, groups in enumerate(threads):
@@ -1143,7 +1255,9 @@ def main(argv: list[str] | None = None) -> int:
         over = [row for row in rows if DAEMON_KINDS.match(row["kind"])
                 and (row["cpu_pct"] > args.budget_cpu or row["wakeups_per_s"] > args.budget_wakeups)]
         result["over_budget"] = [{k: row[k] for k in ("kind", "pid", "cpu_pct", "wakeups_per_s")} for row in over]
-        verdict["status"] = 1 if over else 0
+        # A client that keeps reconnecting or rereading fails too, whatever the CPU it cost on this Mac.
+        result["over_budget"] += [dict(row, kind="reask") for row in result.get("idle_reasks") or []]
+        verdict["status"] = 1 if result["over_budget"] else 0
         writers = state.get("writers")
         if writers is not None:
             result["writers"]["writes"] = writer_writes(writer_dir)
