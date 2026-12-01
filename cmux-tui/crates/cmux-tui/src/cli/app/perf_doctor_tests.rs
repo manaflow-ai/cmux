@@ -262,7 +262,7 @@ fn record_names_each_pass_share_and_stall_frames() {
     let text = human(&report);
     assert!(text.contains("passes (60000 ms):"), "{text}");
     let sidebar = text.lines().find(|line| line.contains("stall.sidebar_rows")).unwrap();
-    assert!(sidebar.contains("1.5%") && sidebar.contains("900 ms"), "{sidebar}");
+    assert!(sidebar.contains("1.50%") && sidebar.contains("900 ms"), "{sidebar}");
     assert!(text.contains("stall.main_task owner=workspace"), "{text}");
     assert!(text.contains("stalls over 100 ms: 1"), "{text}");
     assert!(text.contains("250 ms (cpu 240 ms) workspace.apply"), "{text}");
