@@ -340,6 +340,19 @@ pub(super) const EXAMPLES: &[(&str, &[Example])] = &[
         ],
     ),
     (
+        "machine drain",
+        &[
+            (
+                "Say what emptying mini-3 would carry, wait for and leave",
+                "acpmux machine drain mini-3 --dry-run",
+            ),
+            (
+                "Plan it onto one machine, within two hours",
+                "acpmux machine drain mini-3 --to mini-4 --deadline 2h --dry-run",
+            ),
+        ],
+    ),
+    (
         "machine hold",
         &[
             (
