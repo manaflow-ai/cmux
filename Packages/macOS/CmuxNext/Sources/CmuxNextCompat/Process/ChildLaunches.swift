@@ -1,6 +1,7 @@
 import Foundation
 
-/// Every child process this app started, counted by what it runs (`cmux cloud api`, `ssh`, ...).
+/// The child processes this app started at the launch sites that note them (every `cmux` CLI path:
+/// ProcessRunner, CloudMachineIO, ChildProcess), counted by what they run (`cmux cloud api`, `ssh`, ...).
 ///
 /// The NIGHTLY spawned `cmux cloud api` about 13 times a second while it sat idle (2026-11-30): each
 /// child a process launch and a temp file, enough to keep fseventsd at 92 % CPU. `children.launches` (Release too)

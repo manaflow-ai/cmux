@@ -427,7 +427,8 @@ class ChildWatch:
                 self._pids.add(pid)
                 # ps prints argv joined by spaces: an executable path with a space ("cmux DEV x.app") splits early.
                 argv = line.split()
-                exe = next((i for i, w in enumerate(argv) if os.path.basename(w) in ("cmux", "cmux-dev")), 0)
+                # The last `cmux` word is the executable: "/Applications/cmux NIGHTLY.app/.../bin/cmux" splits into two.
+                exe = max((i for i, w in enumerate(argv) if os.path.basename(w) in ("cmux", "cmux-dev")), default=0)
                 key = self.key(argv[exe:])
                 self.seen[key] = self.seen.get(key, 0) + 1
             self._stop.wait(self.interval)
@@ -1117,15 +1118,19 @@ class Gate:
     def idle(self):
         """The app at rest starts no `cmux cloud api` child (a NIGHTLY spawned 13 a second, 2026-11-30)."""
         app = self.app
-        if "error" in (app.rpc("children.launches") or {"error": 1}):
-            return check(False, "children.launches did not answer (an app without the launch count)", "idle")
+        first = app.rpc("children.launches")
+        if not isinstance(first, dict) or "error" in first:
+            return check(False, f"children.launches did not answer (an app without the launch count): {first}", "idle")
         app.settle()
         app.rpc("children.launches", {"reset": True})
         seen = ChildWatch(app.process.pid)
         seen.start()
         time.sleep(IDLE_SECONDS)  # sleep-ok: the measured idle window
         seen.stop()
-        counted = {k: int(v) for k, v in (app.rpc("children.launches") or {}).items() if k != "error"}
+        read = app.rpc("children.launches")
+        if not isinstance(read, dict) or "error" in read:
+            return check(False, f"children.launches did not answer after the idle window: {read}", "idle")
+        counted = {k: int(v) for k, v in read.items()}
         report["phases"]["idle"] = {"seconds": IDLE_SECONDS, "child_launches": counted, "ps_seen": seen.seen}
         per_minute = 60.0 / IDLE_SECONDS
         for key, budget in IDLE_FORBIDDEN_CHILDREN.items():

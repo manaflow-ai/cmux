@@ -2,7 +2,7 @@ import CmuxNextCompat
 public import CmuxNextSettings
 
 /// `children.launches`: the child processes this app started, by what they run (`cmux cloud api`), since launch or
-/// the last `{"reset": true}` (``ChildLaunches``). Release too, read-only counts: two reads 10 s apart are a
+/// the last `{"reset": true}` (``ChildLaunches``). Release too, counts only (`reset` the one write): two reads 10 s apart are a
 /// NIGHTLY's idle spawn count; scripts/cmux-next/perf-gate.py's `idle` scenario gates `cmux cloud api` at 0.
 public struct ChildLaunchesControl {
     public init() {}
