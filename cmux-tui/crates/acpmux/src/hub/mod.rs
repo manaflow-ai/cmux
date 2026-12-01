@@ -607,6 +607,7 @@ pub use native_history::FEATURE as NATIVE_HISTORY_FEATURE;
 pub use peer_row::PeerRow;
 pub use person_hold::PromptTriager;
 pub(crate) use policy_mode::SetRequest;
+pub(crate) mod ask_ledger;
 pub(crate) use pool::{SESSION_NEW_BUDGET, breaker_status_line};
 pub use prompt_coach::CoachRewriter;
 pub use retention::RetentionRequest;
@@ -683,12 +684,15 @@ pub fn peer_snapshot_bound(n: usize) {
     peer_snapshot::BOUND_EVENTS.store(n, std::sync::atomic::Ordering::SeqCst);
 }
 pub(crate) use crate::questions;
+mod question_ask;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub(crate) use peers::{
     PEER_LAGGED, PEER_PERMISSION_PENDING, PEER_ROWS_CHANGED, PEER_SETTLE_BUDGET, is_permission_ask,
 };
 pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
 pub(crate) use permissions::drop_display_lines;
+pub(crate) use question_ask::is_question;
+pub(crate) use questions::question_prompt;
 pub(crate) use start_gate::host_label;
 pub use subsession_send::Delivery;
 pub use vm_boundary::vm_boundary_peer_approves;
@@ -766,15 +770,6 @@ impl WaitReason {
         if is_question(request) { Self::Question } else { Self::Permission }
     }
 }
-
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
-pub(crate) fn is_question(request: &Value) -> bool {
-    questions::needs_person(request)
-}
-
-pub(crate) use questions::question_prompt;
-
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -1302,6 +1297,8 @@ pub struct Hub {
     pub(crate) review_index: review_queue::Index,
     /// The approvals audit trail (`audit_log.rs`).
     pub(crate) audit: audit_log::AuditLog,
+    /// Opt-in human asks, bounded (`ask_ledger.rs`).
+    pub(crate) ask_ledger: ask_ledger::AskLedger,
     pub shutdown: Notify,
     /// The owner of the hub's own tasks (`cmux_scope`). Every task that lives off the hub (the
     /// idle reaper, each chat's inbound loop, pool starts, carried turns, retries, message
@@ -1988,6 +1985,7 @@ impl Hub {
             models_fanouts: std::sync::atomic::AtomicUsize::new(0),
             review_index: Default::default(),
             audit,
+            ask_ledger: ask_ledger::AskLedger::default(),
             shutdown: Notify::new(),
             scope: cmux_scope::Scope::new("acpmux hub"),
             ws_shutdown: Default::default(),
