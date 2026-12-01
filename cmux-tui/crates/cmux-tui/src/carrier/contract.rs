@@ -117,6 +117,29 @@ impl Failure {
     }
 }
 
+/// Classify a failed `OpenedMuxControl::open` on a newly dialed session.
+/// `mux_control.role_unavailable` means the VM's session daemon was momentarily
+/// busy or restarting when the role stamp ran, so retrying within the dial
+/// deadline recovers instead of wedging the machine in `stage: failed`.
+/// `mux_control.role_not_taken` and grant refusals stay fatal.
+pub(super) fn mux_open_failure(error: &cmux_remote::bridge::BridgeError, gone: bool) -> Failure {
+    let detail = format!("the daemon did not open its mux control stream: {error}");
+    if gone {
+        return Failure::session_gone(Step::Handshake, detail);
+    }
+    let role_unavailable = match error {
+        cmux_remote::bridge::BridgeError::Rejected(why) => {
+            why.starts_with("mux_control.role_unavailable")
+        }
+        _ => false,
+    };
+    if role_unavailable {
+        Failure::retry(Step::Handshake, detail)
+    } else {
+        Failure::fatal(Step::Handshake, detail)
+    }
+}
+
 /// The person's role on the machine, as the carrier grant's `vmk` claim
 /// says it: `owner` for the machine's creator, `team` for a teammate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,6 +372,11 @@ const WG_HOPS: [(&str, &str); 2] = [
     ("tcp connect timed out after the wireguard", "wg_connect_timeout"),
 ];
 
+/// A carrier key the platform refused until the VM's mesh access rules
+/// admit devices (cmux-platform#2780), and its code: not a bare 503, nor the
+/// WireGuard hop's timeout a key handed out early would end in.
+const MESH_PENDING: (&str, &str) = (super::answer::SSH_MESH_PENDING, "ssh_mesh_pending");
+
 /// Why an attempt failed, as one short code of `[a-z0-9_]` (at most
 /// [`MAX_DETAIL_CODE`]): the relay's WebSocket close code (`1013`), an HTTP
 /// status (`http_503`), the relay's error code (`slot_busy`), or a fixed
@@ -368,6 +396,9 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
     };
     if let Some(code) = digits_after("(close ") {
         return Some(code);
+    }
+    if lower.contains(MESH_PENDING.0) {
+        return Some(MESH_PENDING.1.into());
     }
     // ssh exits 255 for any failure of its own; when `cmux wg dial` (its
     // ProxyCommand) said which tunnel hop failed (`provider::socks::
@@ -531,6 +562,17 @@ pub(super) fn phases_line_on(
     )
 }
 
+/// The local mux payload byte counts for one `carrier serve` socket connection.
+/// These are measured at the Unix-socket boundary, after the caller's
+/// `cmux.protocol/2` framing has been assembled and before the carrier's
+/// encrypted transport framing.  They intentionally do not include relay,
+/// Noise, TLS, WebSocket or IP overhead.
+pub(super) fn bytes_line(machine: &str, sent: u64, received: u64) -> String {
+    format!(
+        "carrier.bytes machine={machine} phase=stream sent_bytes={sent} received_bytes={received}\n"
+    )
+}
+
 /// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
 /// platform split the ticket, so readers that take the earlier fields by key read it as before.
 pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {
@@ -634,6 +676,7 @@ pub(super) fn why_codes_on(detail: &str, tried: Option<&'static str>) -> Option<
     for part in text.split("; ") {
         let lower = part.to_ascii_lowercase();
         let code = [
+            MESH_PENDING,
             ("carrier ssh route dropped", "ssh_refused"),
             ("carrier ssh key: no authorization within", "ssh_key_timeout"),
             ("carrier ssh key:", "ssh_key"),
@@ -642,8 +685,8 @@ pub(super) fn why_codes_on(detail: &str, tried: Option<&'static str>) -> Option<
         .into_iter()
         .find(|(marker, _)| lower.contains(marker))
         .map(|(_, code)| match platform_refusal(&lower) {
-            Some(refusal) => format!("{code}_{refusal}"),
-            None => code.to_string(),
+            Some(refusal) if code != MESH_PENDING.1 => format!("{code}_{refusal}"),
+            _ => code.to_string(),
         })
         .or_else(|| {
             detail_code(part).map(|code| match route_of(&lower).or(tried) {

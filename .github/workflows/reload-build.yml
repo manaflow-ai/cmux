@@ -79,7 +79,7 @@ on:
           - ios
       runner:
         description: >-
-          macOS runner label to build on. Blacksmith (blacksmith-6vcpu-macos-26),
+          macOS runner label to build on. Blacksmith (cmux-mac),
           our self-hosted fleet (cmux-macos-26 / cmux-aws-macos-15), or Warp.
           This is the dev-build offload path (reload-cloud), not required CI, so
           targeting the fleet for a build is intentional.
@@ -140,8 +140,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resolve-ref:
@@ -159,7 +159,7 @@ jobs:
     # re-run), then Blacksmith. iOS builds stay on Blacksmith: the side runners
     # do not carry the glaeda-ios-sim capability (an iOS Simulator runtime).
     # Any other label is honored.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","blacksmith-6vcpu-macos-26"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || needs.resolve-ref.outputs.trusted_ref != 'true' && fromJSON(vars.RUNNER_POOLS).macos_26 || (inputs.platform == 'macos' || vars.CI_BLACKSMITH_MACOS != 'on') && (vars.CI_OVERFLOW_MAC || 'cmux-mac') || fromJSON(vars.RUNNER_POOLS).macos_26) || inputs.runner }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (contains(fromJSON('["","auto","cmux-mac"]'), inputs.runner) || startsWith(inputs.runner, 'depot-')) && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || needs.resolve-ref.outputs.trusted_ref != 'true' && fromJSON(vars.RUNNER_POOLS).macos_26 || (inputs.platform == 'macos' || vars.CI_BLACKSMITH_MACOS != 'on') && (vars.CI_OVERFLOW_MAC || 'cmux-mac') || fromJSON(vars.RUNNER_POOLS).macos_26) || inputs.runner }}
     timeout-minutes: 60
     env:
       # The ghostty CLI helper zig build is skipped; GhosttyKit comes prebuilt.
@@ -233,17 +233,29 @@ jobs:
 
       # The webviews app's `vp build` must run on node: on bun it emits
       # different bytes (build-web-bundles.sh).
-      - name: Restore pinned Node 24.22.1 from the CI cache bucket
+      # setup-node reads node-version-file from the workspace, whose root is another commit
+      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
+      - name: Check out the Node pins
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          path: .build/node-pin
+          sparse-checkout: |
+            /.node-version*
+            /.gitmodules
+          sparse-checkout-cone-mode: false
+      - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
         env:
           TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
 
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "24.22.1"
+          node-version-file: .build/node-pin/.node-version
 
       # reload.sh builds the cmux-next web bundles (build-web-bundles.sh) with
       # the bun webviews/package.json devEngines pins; check-webviews-bun-version.sh
@@ -294,6 +306,22 @@ jobs:
             export CARGO_PROFILE_RELEASE_INCREMENTAL=true
           fi
           acpmux_started=$SECONDS
+          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
+          # A release-profile acpmux is the binary cmux-tui-artifacts.yml already publishes, attested, for this
+          # commit's cmux-tui tree (the one the nightly bundles: app-fetch-tree-companions.sh). Take it when it is
+          # published and build only on a miss. A frame-pacing build runs on a fresh-cloned VM, where the warm
+          # target dir above is always empty, and compiled about 613 crates for 54.8 min until the 60-minute limit
+          # cut it (job 141712616271, 2026-11-30; 8 of 23 runs). Only HEAD's own tree counts (CMUX_TUI_TREE_KEY
+          # unset): build-acpmux.sh refuses another commit's tree. Look once, never wait for a tree to publish.
+          if [[ "$ACPMUX_PROFILE" == release && -x scripts/cmux-next/pin-cmux-tui.sh ]]; then
+            if env -u CMUX_TUI_TREE_KEY CMUX_TUI_TREE_WAIT_SECONDS=0 timeout 300 scripts/cmux-next/pin-cmux-tui.sh fetch-acpmux \
+                && env -u CMUX_TUI_TREE_KEY scripts/cmux-next/build-acpmux.sh --cached-only --output "$acpmux_bin"; then
+              echo "::notice::acpmux: this tree's published release acpmux, no Cargo build; step $((SECONDS - acpmux_started)) s"
+              echo "CMUX_NEXT_ACPMUX_BIN=$acpmux_bin" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            echo "::notice::acpmux: this tree's release acpmux is not published yet; building it"
+          fi
           ./scripts/install-rust-ci.sh
           # ghostty-vt-sys runs `zig build` in ghostty-next with ghostty-next's
           # own Zig (as cloud-chat-proof.yml does); without it the build stops at
@@ -304,7 +332,6 @@ jobs:
             [[ -x "$vt_zig" ]] || { echo "::error::ghostty-next Zig not installed" >&2; exit 1; }
             export ZIG="$vt_zig"
           fi
-          acpmux_bin="$RUNNER_TEMP/cmux-next-acpmux/acpmux"
           build_started=$SECONDS
           scripts/cmux-next/build-acpmux.sh --output "$acpmux_bin"
           echo "::notice::acpmux ($ACPMUX_PROFILE profile) built in $((SECONDS - build_started)) s; step $((SECONDS - acpmux_started)) s"
@@ -389,7 +416,7 @@ jobs:
           identity="$(printf '%s' "$probe" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("build_identity") or "")')"
           expected_identity="$client_commit"
           if [[ "$identity" != "$client_commit" && "$identity" =~ ^[0-9a-f]{40}$ ]]; then
-            git cat-file -e "$identity^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$identity" || true
+            git cat-file -e "$identity^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q --depth=1 origin "$identity" || true
             if git cat-file -e "$identity^{commit}" 2>/dev/null \
               && git diff --quiet "$identity" "$tree_rev" -- cmux-tui ghostty ghostty-next; then
               echo "The cmux-tui client published for $client_commit was built at $identity, with the same cmux-tui and Ghostty trees."
@@ -1207,7 +1234,7 @@ jobs:
         with:
           name: reload-${{ inputs.tag }}-${{ inputs.platform }}
           path: artifact/
-          retention-days: 1
+          retention-days: 1  # retention-class: handoff
           if-no-files-found: error
 
   # `cmux app try <PR|branch|sha>` installs this build in place on anyone's NIGHTLY with no GitHub token
@@ -1226,7 +1253,7 @@ jobs:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.event_name != 'pull_request' && inputs.platform == 'macos' && inputs.release == true && inputs.publish == true }}
     environment:
       name: artifacts
-      deployment: false
+      deployment: ${{ contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     permissions:
