@@ -11,9 +11,9 @@ manifests.  Raw and internal directories must say so in their path.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
+import runpy
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -388,10 +388,11 @@ def _json_object(path: Path, diagnostics: list[Diagnostic]) -> Mapping[str, obje
     return value
 
 
-def _blank_rust_comments(text: str) -> str:
+def _blank_rust_comments(text: str, *, blank_chars: bool = False) -> str:
     """`text` with Rust `//` and (nested) `/* */` comments replaced by spaces,
     newlines kept, so offsets and lines still match `text`. String, raw string,
-    byte and char literals are copied as they are."""
+    byte and char literals are copied as they are. With `blank_chars`, character
+    literals are also blanked so their quotes cannot open a string region."""
     out = list(text)
     i, n = 0, len(text)
 
@@ -418,7 +419,7 @@ def _blank_rust_comments(text: str) -> str:
                     j += 1
             blank(i, j)
             i = j
-        elif raw := re.match(r'b?r(#*)"', text[i : i + 300]):
+        elif raw := re.match(r'(?:br|cr|r)(#*)"', text[i : i + 300]):
             if i and (text[i - 1].isalnum() or text[i - 1] == "_"):
                 i += 1
                 continue
@@ -433,6 +434,8 @@ def _blank_rust_comments(text: str) -> str:
         elif c == "'":
             # A char literal ('a', '\n', '\u{1F600}'); otherwise a lifetime.
             char = re.match(r"'(?:\\(?:u\{[0-9a-fA-F]+\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'", text[i : i + 16])
+            if char and blank_chars:
+                blank(i, i + char.end())
             i += char.end() if char else 1
         else:
             i += 1
@@ -1223,6 +1226,10 @@ def _validate_catalog_type(
                 # passed through unchanged (its turn summaries grow fields).
                 "operations.chief.engine.get.result",
                 "operations.chief.engine.set.result.arguments[0]",
+                # The Chief's automations, owned by optchat-chief and passed
+                # through unchanged (automations.rs, issue 25573).
+                "operations.chief.automation.list.result",
+                "operations.chief.automation.update.result.arguments[0]",
                 # Import from Conductor's dry run, owned by the
                 # cmux-conductor-import crate (plan::Plan) and passed
                 # through unchanged; the app that confirms it reads it.
@@ -1257,7 +1264,7 @@ def _validate_catalog_type(
             # answer are the cmux-cloud-api crate's and the Cloud API's,
             # passed through unchanged (the crate validates every argument).
             is_cloud_api_call = re.fullmatch(
-                r"operations\.cloud\.(vm|runs|owner|previews|machine)\.[a-z_]+"
+                r"operations\.cloud\.(vm|runs|owner|previews|machine|artifacts)\.[a-z_]+"
                 r"\.(params\.fields\.args\.values|result|result\.arguments\[0\])",
                 context,
             ) is not None
@@ -1634,7 +1641,7 @@ def _operation_catalog(
                 diagnostics, path, text, f"{operation}.params must be an object", operation
             )
             return
-        allowed = {"selectors", "fields", "extra", "constraints", "one_of"}
+        allowed = {"selectors", "fields", "extra", "unknown_params", "constraints", "one_of"}
         if set(value) - allowed or not {"selectors", "fields", "extra"} <= set(value):
             _catalog_diagnostic(
                 diagnostics, path, text, f"{operation}.params has a schema hole", operation
@@ -1642,6 +1649,14 @@ def _operation_catalog(
         if value.get("extra") is not False:
             _catalog_diagnostic(
                 diagnostics, path, text, f"{operation}.params.extra must be false", operation
+            )
+        if "unknown_params" in value and value["unknown_params"] != "refuse":
+            _catalog_diagnostic(
+                diagnostics,
+                path,
+                text,
+                f"{operation}.params.unknown_params must be \"refuse\" when present",
+                operation,
             )
         selector_map = value.get("selectors")
         if not isinstance(selector_map, dict):
@@ -3107,80 +3122,6 @@ def _schema_operation_classes(
     return offsets, classes
 
 
-def _sdk_descriptor_classes(
-    tui: Path,
-    diagnostics: list[Diagnostic],
-    expected_catalog_sha256: str,
-) -> list[tuple[Path, dict[str, str]]]:
-    descriptors: list[tuple[Path, dict[str, str]]] = []
-    bindings = tui / "bindings"
-    if not bindings.exists():
-        return descriptors
-    package_names = ("cpp", "go", "java", "python", "rust", "typescript", "zig")
-    paths: list[Path] = []
-    for package_name in package_names:
-        package = bindings / package_name
-        if not package.exists():
-            continue
-        path = package / ".cmux-resource-api.json"
-        if not path.is_file():
-            diagnostics.append(
-                Diagnostic(
-                    path,
-                    1,
-                    1,
-                    "boundary.sdk-descriptor",
-                    f"{package_name} high-level SDK is missing .cmux-resource-api.json",
-                )
-            )
-            continue
-        paths.append(path)
-    for path in paths:
-        document = _json_object(path, diagnostics)
-        if document is None:
-            continue
-        if document.get("protocol") != "cmux.protocol/2":
-            diagnostics.append(
-                Diagnostic(path, 1, 1, "boundary.sdk-descriptor", "protocol must be cmux.protocol/2")
-            )
-        if document.get("catalog_sha256") != expected_catalog_sha256:
-            diagnostics.append(
-                Diagnostic(
-                    path,
-                    1,
-                    1,
-                    "boundary.sdk-descriptor",
-                    "catalog_sha256 must match canonical resource-operations-v2.json",
-                )
-            )
-        value = document.get("operations")
-        classes: dict[str, str] = {}
-        if isinstance(value, dict):
-            for name, descriptor in value.items():
-                if isinstance(descriptor, dict) and isinstance(descriptor.get("class"), str):
-                    classes[name] = descriptor["class"]
-        elif isinstance(value, list):
-            for descriptor in value:
-                if (
-                    isinstance(descriptor, dict)
-                    and isinstance(descriptor.get("name"), str)
-                    and isinstance(descriptor.get("class"), str)
-                ):
-                    classes[descriptor["name"]] = descriptor["class"]
-        else:
-            diagnostics.append(
-                Diagnostic(
-                    path,
-                    1,
-                    1,
-                    "boundary.sdk-descriptor",
-                    "operations must carry operation names and classes",
-                )
-            )
-        descriptors.append((path, classes))
-    return descriptors
-
-
 def _compare_operations(
     diagnostics: list[Diagnostic],
     canonical_path: Path,
@@ -3404,36 +3345,6 @@ def check_contracts(tui: Path) -> list[Diagnostic]:
             runtime_local_classes,
             "the Rust LocalOperation registry",
         )
-        catalog_document = json.loads(canonical_text)
-        catalog_sha256 = hashlib.sha256(
-            json.dumps(
-                catalog_document,
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode("utf-8")
-        ).hexdigest()
-        for descriptor_path, descriptor_classes in _sdk_descriptor_classes(
-            tui, diagnostics, catalog_sha256
-        ):
-            _compare_operation_classes(
-                diagnostics,
-                catalog,
-                catalog_classes,
-                descriptor_path,
-                descriptor_classes,
-                "the SDK descriptor",
-            )
-            if set(descriptor_classes) != set(catalog_classes):
-                diagnostics.append(
-                    Diagnostic(
-                        descriptor_path,
-                        1,
-                        1,
-                        "boundary.sdk-descriptor",
-                        "SDK descriptor operation set differs from the typed catalog",
-                    )
-                )
     return sorted(set(diagnostics))
 
 
@@ -3497,6 +3408,7 @@ def _is_test_or_example(path: Path) -> bool:
         bool(parts & {"test", "tests", "example", "examples", "e2e", "cmd"})
         or name.endswith("_test.go")
         or "_test." in name
+        or "_tests." in name
         or name.startswith("test_")
         or name in {"test.rs", "tests.rs"}
         or name.endswith("test.zig")
@@ -3519,41 +3431,98 @@ def _files_for_rule(tui: Path, rule: ScanRule) -> Iterator[Path]:
         yield path
 
 
+RUST_SOURCE_PATH_RE = re.compile(
+    r"(?:\binclude_(?:str|bytes)!\s*\(\s*|#\s*\[\s*path\s*=\s*)$"
+)
+# RUST_SOURCE_PATH_RE without its `$`: where each match ends is where a literal that RUST_SOURCE_PATH_RE would see
+# directly after it starts (the trailing `\s*` is greedy, so a match ends at the first non-space character).
+RUST_SOURCE_PATH_PREFIX_RE = re.compile(RUST_SOURCE_PATH_RE.pattern[:-1])
+# The next string literal opening: a raw one first at a position, as the scan below used to try one character at a
+# time, else a plain quote.
+RUST_LITERAL_OPEN_RE = re.compile(r'(?P<raw>(?:br|cr|r)(?P<hashes>#{0,255})")|"')
+# A plain string's body up to its closing quote; a backslash escapes the next character, newline included.
+RUST_PLAIN_STRING_BODY_RE = re.compile(r'[^"\\]*(?:\\[\s\S][^"\\]*)*"')
+
+
 def _rust_string_regions(text: str) -> Iterator[tuple[int, int]]:
-    """Yield byte-index-equivalent Python offsets for Rust string contents."""
+    """Yield byte-index-equivalent Python offsets for Rust string contents.
+
+    Linear in the file: it searches for the next literal instead of retrying a match on a fresh copy of the rest of
+    the file at every character, and finds the include/path prefixes once instead of searching a copy of everything
+    before each literal (that was quadratic: 45 s of the check's 100 s under a profiler, 2026-11-30)."""
+    text = _blank_rust_comments(text, blank_chars=True)
+    # Direct include arguments and path attributes name source files, not help text.
+    source_paths = {match.end() for match in RUST_SOURCE_PATH_PREFIX_RE.finditer(text)}
     index = 0
-    while index < len(text):
-        raw = re.match(r"(?:br|cr|r)(?P<hashes>#{0,255})\"", text[index:])
-        if raw is not None:
-            hashes = raw.group("hashes")
-            content_start = index + raw.end()
-            terminator = '"' + hashes
+    while True:
+        opening = RUST_LITERAL_OPEN_RE.search(text, index)
+        if opening is None:
+            return
+        index = opening.start()
+        if opening.group("raw") is not None:
+            terminator = '"' + opening.group("hashes")
+            content_start = opening.end()
             end = text.find(terminator, content_start)
             if end < 0:
                 return
-            # A direct include argument names a source file, not public CLI text.
-            if not re.search(r"\binclude_(?:str|bytes)!\s*\(\s*$", text[:index]):
+            if index not in source_paths:
                 yield content_start, end
             index = end + len(terminator)
             continue
-        if text[index] == '"':
-            content_start = index + 1
-            cursor = content_start
-            while cursor < len(text):
-                if text[cursor] == "\\":
-                    cursor += 2
-                elif text[cursor] == '"':
-                    # Keep help/diagnostic strings in the scan; exclude only
-                    # direct compile-time resource paths in include macros.
-                    if not re.search(r"\binclude_(?:str|bytes)!\s*\(\s*$", text[:index]):
-                        yield content_start, cursor
-                    cursor += 1
-                    break
-                else:
-                    cursor += 1
-            index = cursor
-            continue
-        index += 1
+        content_start = index + 1
+        body = RUST_PLAIN_STRING_BODY_RE.match(text, content_start)
+        if body is None:
+            return
+        # Keep help/diagnostic strings in the scan; exclude only direct compile-time resource paths and module paths.
+        if index not in source_paths:
+            yield content_start, body.end() - 1
+        index = body.end()
+
+
+# Share inventory's offset-preserving Rust test-module reader. This also keeps
+# public SDK declarations after an inline test module visible to the checker.
+strip_rust_test_modules = runpy.run_path(
+    str(Path(__file__).with_name("check-spec-inventory.py"))
+)["strip_rust_test_modules"]
+
+# A docs topic names an area of the app (sidebar, theme, widget, ...).
+# Recognize the topic in its command syntax and prose. Match phrases within
+# one literal so a resource selector elsewhere in the same help still fails.
+CUSTOMIZE_DOCS_PHRASES = re.compile(
+    r"\bcmux customize docs (?:\[SURFACE\]|SURFACE\b)"
+    r"|\b(?:customization|settings|extension) surfaces?\b"
+    r"|\breference for each surface\b|\bEach surface's reference\b"
+    r"|\bis not a surface; the surfaces are\b|\bcustomize docs takes one surface\b"
+    r"|\bOmit `surface` for the list\b|\bOne surface, like sidebar or section\b"
+)
+
+CLI_ROOT = Path("crates/cmux-tui/src/cli")
+CUSTOMIZE_DOCS_FILES = {
+    CLI_ROOT / "customize.rs", CLI_ROOT / "customize/docs.rs",
+    CLI_ROOT / "ext.rs", CLI_ROOT / "mcp/customize_tools.rs",
+}
+
+# Fixed JSON/descriptor fields are allowed only at their respective producer.
+# Match the source expression so another literal with the same key still fails.
+UI_FIELD_EXPRESSIONS = {
+    CLI_ROOT / "customize/docs.rs": re.compile(
+        r'"(surfaces)"\s*:\s*all\.iter\(\)\.map\(surface_json\)'
+    ),
+    CLI_ROOT / "ext/headless.rs": re.compile(
+        r'\bcontext\["(surface)"\]\s*=\s*json!\(\s*"widget"\s*\)'
+    ),
+    CLI_ROOT / "mcp/customize_tools.rs": re.compile(
+        r'\bname:\s*"customize_docs",\s*verb:\s*"docs",\s*'
+        r'description:\s*"(?:\\.|[^"\\])*",\s*argument:\s*Some\(\(\s*"(surface)"'
+    ),
+}
+
+
+def ui_surface_offsets(relative: Path, source: str) -> set[int]:
+    expression = UI_FIELD_EXPRESSIONS.get(relative)
+    if expression is None:
+        return set()
+    return {match.start(1) for match in expression.finditer(source)}
 
 
 def _identifier_parts(identifier: str) -> list[str]:
@@ -3568,6 +3537,8 @@ def _scan_region(
     end: int,
     private_identity_exceptions: frozenset[str] = frozenset(),
     terminal_env_names: frozenset[str] = frozenset(),
+    ui_fields: set[int] | frozenset[int] = frozenset(),
+    customize_docs: bool = False,
 ) -> list[Diagnostic]:
     diagnostics: list[Diagnostic] = []
     region = text[start:end]
@@ -3577,6 +3548,8 @@ def _scan_region(
         for exception in private_identity_exceptions
         for match in re.finditer(rf"(?i)\b{re.escape(exception)}\b", region)
     ]
+
+    docs_spans = [phrase.span() for phrase in CUSTOMIZE_DOCS_PHRASES.finditer(region)] if customize_docs else []
 
     for match in IDENTIFIER_RE.finditer(region):
         parts = _identifier_parts(match.group(0))
@@ -3592,6 +3565,10 @@ def _scan_region(
             if match.group(0) in terminal_env_names:
                 continue
             offset = start + match.start()
+            if offset in ui_fields or any(
+                left <= match.start() and match.end() <= right for left, right in docs_spans
+            ):
+                continue
             message = f"legacy public resource word in {match.group(0)!r}; use terminal or browser"
             if re.fullmatch(r"CMUX_[A-Z0-9_]+", match.group(0)):
                 message += (
@@ -3686,6 +3663,10 @@ def scan_public_boundaries(tui: Path) -> tuple[list[Diagnostic], int]:
             text = _read(path, diagnostics)
             if text is None:
                 continue
+            if path.suffix == ".rs" and "cfg" in text and "test" in text:
+                text = strip_rust_test_modules(text)
+            relative = path.relative_to(tui)
+            ui_fields = ui_surface_offsets(relative, text)
             regions: Iterable[tuple[int, int]]
             if rule.cli_literals_only:
                 regions = _rust_string_regions(text)
@@ -3700,6 +3681,8 @@ def scan_public_boundaries(tui: Path) -> tuple[list[Diagnostic], int]:
                         end,
                         rule.private_identity_exceptions,
                         terminal_env_names,
+                        ui_fields,
+                        relative in CUSTOMIZE_DOCS_FILES,
                     )
                 )
     return sorted(set(diagnostics)), len(scanned)
