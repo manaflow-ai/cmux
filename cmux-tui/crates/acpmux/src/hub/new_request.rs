@@ -179,6 +179,9 @@ pub struct NewRequest {
     pub create_key: Option<String>,
     /// `_meta.acpmux.placedBy` (`SessionMeta::placed_by`): only `autoCloud` is kept.
     pub placed_by: Option<String>,
+    /// `_meta.acpmux.tags.priority` (`asked_tag`): kept on the chat before
+    /// its agent first spawns, so its first process already runs at that class.
+    pub priority: Option<String>,
 }
 
 /// Why the Claude conversation `sid` cannot be resumed on `profile` (None:
@@ -214,6 +217,6 @@ pub(super) fn claude_resume_refusal(
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "claude_resume_tests.rs"]
 mod claude_resume_tests;

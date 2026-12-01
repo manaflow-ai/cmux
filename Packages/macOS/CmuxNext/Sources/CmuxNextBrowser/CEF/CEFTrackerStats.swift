@@ -38,10 +38,19 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
     /// Full page geometries worked out (`CEFHostGeometry`: ancestor walks for the rect, the visible rect and the clip
     /// inputs, and the window's occluders), by page update requests and fork reads together.
     public var geometryBuilds = 0
+    /// Placement keys worked out (``CEFHostView/PlacementKey``: the host's rect in its window and the window's occluders
+    /// over it) by motion frames' page update requests; a page hidden then and still hidden works out none.
+    public var placementKeys = 0
     /// Detached hosting (fork API 30): pages detached for a resize motion and attached again at its landing
     /// (``CEFLayerHosting/resizeMotion(active:)``).
     public var detaches = 0
     public var attaches = 0
+    /// Main-thread seconds of the fork's detached-hosting calls (``CEFLayerHosting``'s `setDetached`: the page window's
+    /// order-out or order-in and Chromium's observers), detaches and attaches apart. Goal instant-splits: nightly
+    /// 59518be6c s9-browser-w30 divider_drag showed a 341 ms first frame while its 9 pages detached; this says how much
+    /// of it the calls themselves take.
+    public var detachSeconds = 0.0
+    public var attachSeconds = 0.0
     /// Window frame sync (fork API 32, ``CEFResizeFence``): window fences made, pages that joined one, pages whose frame
     /// at the new size carried it, pages that missed the GPU's deadline, and fences this app dropped at its own deadline
     /// with a page still out.
@@ -101,6 +110,7 @@ public nonisolated struct CEFTrackerStats: Equatable, Sendable {
          "clip_hits": Double(clipHits), "clip_ms": clipSeconds * 1_000, "geometry_posts": Double(geometryPosts),
          "hosted_pages": Double(hostedPages), "hosting_refused": Double(hostingRefused), "geometry_skips": Double(geometrySkips),
          "detaches": Double(detaches), "attaches": Double(attaches),
+         "detach_ms": detachSeconds * 1_000, "attach_ms": attachSeconds * 1_000,
          "fences": Double(resizeFences), "fence_joined": Double(resizeFenceJoined),
          "fence_presented": Double(resizeFencePresented), "fence_missed": Double(resizeFenceMissed),
          "fences_expired": Double(resizeFencesExpired), "fence_join_ms": resizeFenceJoinSeconds * 1_000,

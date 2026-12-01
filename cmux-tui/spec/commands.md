@@ -970,6 +970,52 @@ line follows. A host whose intent line cannot be written is not ended; log
 failures and a sightings file gc could not save are listed in the report's
 `errors`.
 
+### live-auto
+
+| Field | Value |
+| --- | --- |
+| name | `live-auto` |
+| status | implemented |
+| since | protocol 12, capability `live-auto-v1` |
+
+Starts, stops or reads the save router (`cmux live auto`,
+`crates/cmux-tui-core/src/live_auto.rs`). The daemon watches a cmux checkout,
+classifies each save with the rules `scripts/cmux-next/live_apply.py` uses
+(one source: `docs/benches/relevance-map.toml`'s `[[live_rule]]` table,
+`scripts/cmux-next/live-apply-rules.json` and `.github/change-classes.json`), routes it to the fastest layer that takes it
+into the running app and publishes one `swap.done` event per layer on
+`subscribe` ([events](events.md#swapdone)). Saves are coalesced while they
+keep coming (8 ms quiet, 40 ms at most). The watched checkouts survive a
+daemon swap: a daemon that starts on the same socket watches them again and
+reports the rust-live receipts that came while none ran. No prompt, toast or
+focus change. Trusted local connections only (a remote or relayed connection
+gets `bad request`).
+
+Params: `{op: "start" | "stop" | "status", worktree?: string}`. `start` needs
+`worktree`; `stop` without it stops every checkout.
+
+Result:
+
+```text
+object{
+  trees: [object{
+    worktree: string,
+    started_at: float64,              // unix seconds
+    live: object{web: bool, rust: bool, swift: bool},
+    bursts: uint64, saves: uint64, no_app: uint64,
+    trigger_ms: object{p50: float64, p95: float64, samples: uint32},
+    error: string | null,
+  }],
+  pending: [object{worktree, layer, paths, saved_at, dispatched_at, trigger_ms}],
+  recent: [swap.done],                // the last 32 events
+  debounce_ms: object{quiet: uint32, max: uint32},
+  stopped?: [string],                 // stop only
+}
+```
+
+CLI mapping: `cmux live auto [start|stop|status] [--worktree <path>]`
+(`--json` prints this object).
+
 ### browser-host-provider
 
 | Field | Value |
@@ -6854,6 +6900,36 @@ first console ack or client read the store records. The window is the retained
 ledger (`window.since_ms`, the oldest agent notice in it), so a restart keeps
 the numbers and the cost stays constant.
 
+Each row also carries `delivery`: `null` until the app reports what it did
+with that notification's desktop banner (see `record-notification-delivery`),
+then `object{desktop:"shown"|"suppressed", reason:string|null, at_ms:uint64}`.
+It is memory only, for notifications posted this daemon run.
+
+### record-notification-delivery
+
+| Field | Value |
+| --- | --- |
+| name | `record-notification-delivery` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `notification-ack-v1` |
+
+The app's report of what it did with a notification's desktop banner, so a
+poster can later read whether its notice was shown. Memory only; the record
+goes with the notification when the ledger evicts or clears it. Not on the
+agent or remote allowlists, so an agent cannot write its own receipt.
+
+Params: `notification` (uint64, required: the event number from `notify`);
+`desktop` (`"shown"` or `"suppressed"`, required); `reason` (optional, one of
+`viewed`, `typing`, `muted`, `quiet-hours`, `desktop-never`, `app-active`,
+`poster-no-banner`, `permission-denied`, `incognito`, `digest`). An unknown
+`desktop` or `reason`, or a notification not posted this run, is an error.
+
+Result:
+
+```text
+object{id:string, notification:uint64, desktop:"shown"|"suppressed", reason:string|null}
+```
+
 ### set-tab-pinned
 
 | Field | Value |
@@ -9111,6 +9187,50 @@ refusals preserve their code; invalid fields fail before an HTTP call. Neither
 this command nor its reads change focus. CLI/MCP use requires the person's own
 API authorization, the token the caller brings; this command never grants one.
 
+### vault-env
+
+| Field | Value |
+| --- | --- |
+| name | `vault-env` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `vault-env-v1` |
+
+Settings › Environment reads and edits the person's own vault (RFD 0222 (c)1), the
+store `cmux machine vault` edits from the CLI, on the same off-loop worker, admission,
+origin check and install token as `cloud-environment`: the verified app or a process of
+this machine's user on the local Unix socket; a link peer, a WebSocket or remote
+connection and an in-process app are refused (`forbidden`). Redirects are disabled.
+
+Required fields: `platform_origin`, `access_token`, `action` and `params` (object).
+Actions and their params:
+
+- `list`, `{}`: `GET /v1/vault/env`, answers `{entries: [{name, revision, updatedAt,
+  delivery, allowedHosts, keyShaped}]}`. `delivery` is `env` (a variable written to the
+  machine) or `proxy` (a secret the egress proxy adds for `allowedHosts`); a hub that
+  sends none predates the proxy and reads `env`.
+- `set`, `{name, value, delivery?, allowedHosts?}`: `PUT /v1/vault/env/{name}` with
+  `{valueBase64, fingerprint, delivery?, allowedHosts?}`; the daemon base64s the value,
+  computes its SHA-256 fingerprint and wipes every copy once sent. Answers `{name,
+  revision, warning?}`.
+- `policy`, `{name, delivery?, allowedHosts?}` (at least one): `PUT
+  /v1/vault/env/{name}/policy`, answers `{name, revision, delivery, allowedHosts, warning?}`.
+- `rm`, `{name}`: `DELETE /v1/vault/env/{name}`, answers `{name, revision}`.
+- `grants`, `{}`: `GET /v1/vault/grants`, answers `{grants: [{kind, id, entries?,
+  expiresAt, grantedAt}]}`; `kind` is `joined` or `cloud`, `expiresAt` 0 is revoked.
+
+A name is `[A-Za-z_][A-Za-z0-9_]*`, at most 128 bytes, and not one the machine owns
+(`PATH`, `HOME`, `LD_*`, `CMUX_*` and the rest of cmux-platform `RESERVED_ENV_NAMES`);
+`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `OPENAI_API_KEY` are allowed but proxy
+only. A value is 1 to 16384 bytes with no NUL. Hosts are at most 16 lowercase DNS
+names, optionally `*.` and `:port`. Refusals before any HTTP call answer
+`cloud_conversation_rejected` with `reason`: `vault.invalid_name`,
+`vault.key_shaped_variable` (`env` delivery for a name ending in `TOKEN`, `API_KEY`,
+`SECRET`, `PASSWORD` and the like, or a model key), `vault.invalid_hosts`,
+`vault.invalid_value` or `vault.invalid`. A platform `vault.*` code reaches `reason`
+unchanged; any other refusal is `http_<status>`. Upstream messages are never
+forwarded. No reply carries a value or a fingerprint; diagnostics redact params and the
+install token. Neither this command nor its reads change focus.
+
 ### cloud-conversation-thread
 
 | Field | Value |
@@ -11143,6 +11263,38 @@ The side question approves reads on this machine, so only the chat's owner asks
 one: an observation attachment gets `agent_session.read_only`, and a teammate's
 or link guest's attachment, or the Cloud mobile carrier's, `agent_session.not_trusted`.
 
+### agent-session-host-call
+
+`agent-session-host-call-v1` (advertised with `agent-session-attach-v1`,
+cmux#66086): an agent in a chat whose acpmux runs on this machine asks the app
+that shows the chat for one v2 operation on the chat's own place there (a Cloud
+chat renaming the Mac workspace that shows it). This daemon only carries the
+call; the app decides with its own allowlist (`CloudCallerPolicy`) and refuses
+everything else.
+
+- `{id, cmd:"agent-session-host-call", agent_session, operation, params}` from a
+  process on this machine (a local unix connection; a remote link, a WebSocket
+  or a teammate's proxied link is `agent_session.not_trusted`) goes, as the
+  stream event `agent-session-host-call {surface, call:{callId, operation,
+  params}}`, to the owner's live, writable attachment of that session whose
+  connection echoed `agent-session-host-call-v1` in `set-client-info`. It answers
+  `{result}` once the app replied, or `{refused:{code, message}}`: the app's
+  refusal as worded, `host_call.no_app` when no such attachment exists, or
+  `host_call.timeout` after 15 seconds. `operation` is lowercase words, `.` and
+  `_` (at most 64 bytes) and `params` an object of at most 16 KiB, else
+  `agent_session.bad_request`; at most 64 calls wait at once (`agent_session.limit`).
+- `{id, cmd:"agent-session-host-reply", surface, call_id, result | error:{code,
+  message}}` is the app's answer, accepted only from the connection and tab the
+  call went to and only once (else `agent_session.not_attached`). The Native
+  owner carrier admits it; the call verb is never remote.
+
+The cmux CLI and MCP server on a machine no app owns carry the chat's own-place
+calls this way (`cmux-tui` `cli/cloud_host_call.rs`): an agent session
+(`CMUX_AGENT_SESSION`) with no terminal here, calling `workspace.rename`,
+`tab.rename`, `notification.create`, `workspace_status.*`,
+`workspace_progress.*`, `workspace_log.append`, `workspace.get` or `tab.get` with
+no id. With `host_call.no_app` the call runs on this machine as before.
+
 ### agent-session-context
 
 `agent-session-context-v1` (advertised with `agent-session-attach-v1`): the
@@ -11778,7 +11930,7 @@ acpmux, or `transfer.incomplete`) also forgets the receive.
 
 ### agent-transfer-begin
 
-`{id, cmd:"agent-transfer-begin", surface, interrupt?, ask_first?, begin_token?}` freezes the chat of
+`{id, cmd:"agent-transfer-begin", surface, interrupt?, at_tool_boundary?, ask_first?, begin_token?}` freezes the chat of
 an agent tab of this store (the session comes from the tab's store record,
 as `agent-session-attach`; any other surface is `agent_transfer.unknown_tab`)
 and answers `{transfer_id, source_session, manifest}` (`source_session` as
@@ -11803,6 +11955,16 @@ mode of the table's list that the chat offers. A chat already in a move is
 not narrowed, so its begin is refused as without `ask_first`. The receiving
 daemon's guard is unchanged. A step acpmux refuses fails the begin with that
 refusal, and the chat stays, unmoved, keeping what was narrowed so far.
+
+`at_tool_boundary: true` (`agent-transfer-tool-boundary-v1`) asks acpmux to
+cut a running turn only between its tool calls (`atToolBoundary`): while a
+call runs (a build, a test) the begin is `agent_transfer.refused` with
+acpmux's `transfer.tool_in_flight`, the chat left running and unfrozen, and a
+pump asks again; at the boundary the chat freezes with every tool result in
+its transcript and the turn continues where it lands. `cmux link agent move
+--tool-wait SECS` (or `CMUX_MOVE_TOOL_WAIT`) asks again every 500 ms up to
+SECS, then begins as without it. A daemon without the capability ignores the
+field.
 
 A begin of a chat that is already in a move is `agent_transfer.refused`
 (acpmux's `transfer.moving`) with `error_details: {transfer_id}`, the id of
