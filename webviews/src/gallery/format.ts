@@ -34,7 +34,6 @@ import type {
   HostLists,
   IntegrationsState,
   KeysState,
-  McpServersState,
   SharesState,
   TailnetState,
   ModelsState,
@@ -93,8 +92,6 @@ export type SettingsPageVariant = VariantBase & {
   /** An in-place sign-in's finish never answers, so the card stays on its code. */
   signInHold?: boolean;
   integrations?: IntegrationsState;
-  /** Settings > MCP Servers as the app serves it (`SettingsMcpServers.state`). */
-  mcpServers?: McpServersState;
   backdropImages?: Record<string, string>;
   loading?: boolean;
   steps?: PageFixtureStep[];

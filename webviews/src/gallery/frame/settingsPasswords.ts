@@ -143,7 +143,6 @@ export async function mountSettingsPage(state: SettingsPageVariant, context: Sta
   if (state.switchRefusal !== undefined) mock.provider.switchRefusal = state.switchRefusal;
   if (state.signInHold) mock.provider.signInHold = new Promise<void>(() => {});
   if (state.integrations) mock.provider.integrations = structuredClone(state.integrations);
-  if (state.mcpServers) mock.provider.mcpServers = structuredClone(state.mcpServers);
   window.addEventListener("pagehide", mock.close, { once: true });
   const client: SettingsClient = {
     call: (op, params) =>
