@@ -101,6 +101,34 @@ pub(crate) async fn hold_for_starts(
     }
 }
 
+/// How long a swap the update watch started waits for the host to stop being overloaded (1-minute
+/// load at or over its cores). A swap hands the home to a new process that reloads all state, and
+/// on a loaded host that cold reload piles onto the load that is already there (a fleet host at
+/// load 540: two swaps in four minutes, then the app, `cmux-tui` and `fseventsd` at 100%). The old
+/// daemon keeps serving meanwhile. A client's swap request is not held.
+// timeout: hazard is a host that never calms; fallback is the swap, as before this hold.
+pub(crate) const LOAD_HOLD: Duration = Duration::from_secs(600);
+const LOAD_LOOK: Duration = Duration::from_secs(5);
+
+/// Wait while `overloaded` says so, looking every `look`, at most `bound`; whether the host was
+/// calm at the end.
+pub(crate) async fn hold_for_calm(
+    mut overloaded: impl FnMut() -> bool,
+    bound: Duration,
+    look: Duration,
+) -> bool {
+    let deadline = tokio::time::Instant::now() + bound;
+    loop {
+        if !overloaded() {
+            return true;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(look).await;
+    }
+}
+
 /// The installed path and its identity when the watch started, for [`replaced`] and a client's
 /// swap request ([`request_swap`]).
 static WATCHED: std::sync::OnceLock<(PathBuf, super::home_watch::Owned)> =
@@ -206,6 +234,18 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                             START_HOLD.as_secs()
                         );
                     }
+                }
+            }
+            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
+                tracing::info!(
+                    "update: the host is overloaded; holding the swap up to {}s",
+                    LOAD_HOLD.as_secs()
+                );
+                if !hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK).await {
+                    tracing::warn!(
+                        "update: host still overloaded after {}s; swapping anyway",
+                        LOAD_HOLD.as_secs()
+                    );
                 }
             }
             match wake {
