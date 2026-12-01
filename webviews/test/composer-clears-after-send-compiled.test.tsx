@@ -18,6 +18,7 @@ import { plugin } from "bun";
 import { readFileSync } from "node:fs";
 import { REACT_COMPILER_TARGET } from "../reactCompiler.mjs";
 import { actTurn, until } from "./support/until";
+import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
 
 // Composer.tsx loads as the app ships it: through the React Compiler (scripts/agent-pane/bundle.mjs,
 // reactCompiler.mjs), which memoizes what the frame computes. Without it this file would pass on the
@@ -199,7 +200,7 @@ async function typeKeys(editable: HTMLElement, words: string) {
 for (const working of [false, true])
   test(`${working ? "mid-turn" : "idle"}: each sent prompt leaves the composer empty`, async () => {
     const { field, sent } = await composer(chat(working));
-    const editable = host.querySelector<HTMLElement>(".acpmux-composer-prompt [contenteditable=true]") ?? field;
+    const editable = host.querySelector<HTMLElement>(COMPOSER_EDITOR) ?? field;
     for (const words of ["whats the status of this pr", "and the checks"]) {
       await typeKeys(editable, words);
       expect(editable.textContent).toBe(words);
