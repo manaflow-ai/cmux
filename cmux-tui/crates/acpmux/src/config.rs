@@ -430,10 +430,9 @@ fn writable_refusal(path: &Path, mode: u32, owner_only: &str) -> String {
     )
 }
 
-/// Every namespace owner above an acpmux state directory must be this user
-/// or root, and no other account may replace a child. A root/current-user
-/// sticky temporary directory is safe because another account cannot rename
-/// this user's entry there.
+/// Every namespace owner above an acpmux state directory must be this user or root
+/// ([`state_ancestor`]), and no other account may replace a child. A root/current-user
+/// sticky temporary directory is safe: another account cannot rename this user's entry.
 #[cfg(unix)]
 pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     use std::os::unix::fs::MetadataExt;
@@ -443,7 +442,7 @@ pub(crate) fn validate_private_state_ancestors(dir: &Path) -> Result<()> {
     let uid = unsafe { libc::getuid() };
     let check = |path: &Path, metadata: &std::fs::Metadata| -> Result<()> {
         anyhow::ensure!(
-            metadata.uid() == uid || metadata.uid() == 0,
+            state_ancestor::owner_trusted(uid, metadata.uid(), metadata.mode()),
             "{} is a state path ancestor owned by another user",
             path.display()
         );
@@ -783,7 +782,7 @@ fn socket_inputs(
     (configured, absolute(home))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod autostart_pair_tests {
     use super::*;
 
@@ -822,7 +821,7 @@ mod autostart_pair_tests {
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod socket_input_tests {
     use super::*;
 
@@ -1833,6 +1832,14 @@ pub struct Config {
     /// `acpmux config --set iroh_direct=true|false|none`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh_direct: Option<bool>,
+    /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`
+    /// entry a fleet tool wrote) also takes the hub carrier to the machine the hub lists under
+    /// the same name, relay first, its `ssh://` URL kept as the fallback that idles once the
+    /// hub path is alive (docs/design/autocloud-hub.md). Off unless `true`: a new default for
+    /// the person's links, so it stays behind this switch until tested on their Mac and phone.
+    /// Set with `acpmux config --set hub_by_name=true|false`; peers take it at the daemon's start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hub_by_name: bool,
     /// `sendRelay`: `{"argv": [...]}`, the command `acpmux send` hands a message to when its
     /// target names no session here and no peer lists it (`cli/send_relay.rs`). Unset (the
     /// default): such a send is refused as before.
@@ -2134,6 +2141,7 @@ mod peer;
 pub use peer::PeerConfig;
 mod save_merge;
 mod start_check;
+mod state_ancestor;
 mod store_config;
 pub use store_config::{StoreConfig, StoreMode};
 mod pool;

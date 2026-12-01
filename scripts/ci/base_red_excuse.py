@@ -85,6 +85,7 @@ CHROMIUM_CURRENCY_STEP = "Pinned Chromium against Chrome stable"
 
 import argparse
 import bisect
+import contextlib
 import contextvars
 import copy
 import functools
@@ -803,11 +804,18 @@ class GitHub(_evidence.GitHub):
     def artifact_file_whole(self, repo: str, artifact: int, member: str) -> str | None:
         """MEMBER's text in Actions ARTIFACT's zip, downloaded whole through gh. Refused when the download fails,
         passes ARTIFACT_SECONDS, or the zip or the file passes ARTIFACT_MAX_BYTES."""
-        with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
-            # gh in a group of its own: a gh wrapper's child holds stdout too, and only killing the whole group
-            # ends the read.
-            process = subprocess.Popen(["gh", "api", f"repos/{repo}/actions/artifacts/{int(artifact)}/zip"],
-                                       stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+        with contextlib.ExitStack() as stack:
+            # The temp files and gh's start are setup: one that fails is a Refused, never a traceback (cmux#41386
+            # review). gh in a group of its own: a gh wrapper's child holds stdout too, and only killing the whole
+            # group ends the read.
+            try:
+                output = stack.enter_context(tempfile.TemporaryFile())
+                errors = stack.enter_context(tempfile.TemporaryFile())
+                process = subprocess.Popen(["gh", "api", f"repos/{repo}/actions/artifacts/{int(artifact)}/zip"],
+                                           stdout=subprocess.PIPE, stderr=errors, start_new_session=True)
+            except SETUP_ERRORS as error:
+                raise Refused(f"artifact {artifact} could not be downloaded: {type(error).__name__}: {error}"[:300]) \
+                    from None
 
             def kill() -> None:
                 try:
@@ -983,15 +991,33 @@ def _past_deadline(signum, frame):
     raise Deadline()
 
 
+class NoHome(OSError):
+    """Path.home() could not name a home directory (no HOME, no passwd entry): an OSError, so SETUP_ERRORS has it."""
+
+
+def home_dir() -> Path:
+    """Path.home(), with its RuntimeError for a host that has no home turned into NoHome (an OSError)."""
+    try:
+        return Path.home()
+    except RuntimeError as error:
+        raise NoHome(str(error)) from None
+
+
 def source_cache() -> Path:
     named = os.environ.get(SOURCE_CACHE_ENV)
     if named:
         return Path(named)
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "base-red-excuse" / "src"
+    return Path(os.environ.get("XDG_CACHE_HOME") or home_dir() / ".cache") / "base-red-excuse" / "src"
 
 
 def git_remote(repo: str) -> str:
     return f"https://github.com/{repo}.git"
+
+
+# What a setup step (a cache's place, a directory, a temp file, a git or gh start) raises when the host cannot give it:
+# an OS error (no home directory included: home_dir) or a git that does not start or answer. Caught where the step
+# runs. Never RuntimeError: Refused is one, and a guard that caught it would rewrite or swallow a refusal.
+SETUP_ERRORS = (OSError, subprocess.SubprocessError)
 
 
 # The source cache's bound. Every object a fetch brings lands in a promisor pack, which `git gc` keeps whatever is
@@ -1074,33 +1100,37 @@ def source_cache_hold(where: Path) -> bool:
 
 def git_cache(repo: str) -> Callable[..., subprocess.CompletedProcess] | None:
     """`git` in REPO's bare repo under source_cache(), made and pointed at REPO's remote (blob-less) on first use; None
-    when it cannot be."""
+    when it cannot be. Every setup step (the cache's place, its directory, `git init`, its config) is inside the one
+    guard, so an unwritable or unplaceable cache is None to every caller, never a traceback (cmux#41386 review)."""
     if not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
         return None
-    where = source_cache() / (repo.replace("/", "__") + ".git")
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
-
-    def git(*args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
-                              timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
-
     try:
-        source_cache_hold(where)
-    except OSError:
-        pass  # an unlockable cache is still read, only never rebuilt
-    if not (where / "HEAD").is_file():
-        where.mkdir(parents=True, exist_ok=True)
-        if subprocess.run(["git", "init", "-q", "--bare", str(where)], capture_output=True,
-                          timeout=GIT_SECONDS).returncode:
-            return None
+        where = source_cache() / (repo.replace("/", "__") + ".git")
+
+        def git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", "--git-dir", str(where), *args], capture_output=True, env=env,
+                                  timeout=GIT_SECONDS, stdin=subprocess.DEVNULL)
+
         try:
-            (where / SOURCE_CACHE_STAMP).touch()
+            source_cache_hold(where)
         except OSError:
-            pass
-    for key, value in (("remote.origin.url", git_remote(repo)), ("remote.origin.promisor", "true"),
-                       ("remote.origin.partialclonefilter", "blob:none")):
-        if git("config", key, value).returncode:
-            return None
+            pass  # an unlockable cache is still read, only never rebuilt
+        if not (where / "HEAD").is_file():
+            where.mkdir(parents=True, exist_ok=True)
+            if subprocess.run(["git", "init", "-q", "--bare", str(where)], capture_output=True,
+                              timeout=GIT_SECONDS, stdin=subprocess.DEVNULL).returncode:
+                return None
+            try:
+                (where / SOURCE_CACHE_STAMP).touch()
+            except OSError:
+                pass
+        for key, value in (("remote.origin.url", git_remote(repo)), ("remote.origin.promisor", "true"),
+                           ("remote.origin.partialclonefilter", "blob:none")):
+            if git("config", key, value).returncode:
+                return None
+    except SETUP_ERRORS:
+        return None
     return git
 
 
@@ -1122,7 +1152,7 @@ def git_commit(repo: str, ref: str) -> str | None:
         named = git("rev-parse", "--verify", f"{mine}^{{commit}}")
         commit = named.stdout.decode().strip() if not named.returncode else ""
         return commit if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit) else None
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+    except (*SETUP_ERRORS, UnicodeDecodeError):
         return None
     finally:
         if git is not None:
@@ -1552,8 +1582,12 @@ SHELL_FAIL = re.compile(r"^FAIL: (?!\w+ \([\w.]+\)$)\S")
 # The parenthesized diagnostic is expected output, not a failed check; only
 # error annotations outside a successful `ok:` wrapper are evidence.
 SUCCESS_DIAGNOSTIC = re.compile(r"^\s*ok:\s+.*\berror:", re.IGNORECASE)
-# Summaries carry counts, and a test's own lines already name it.
-GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$")
+# Summaries carry counts, and a test's own lines already name it. Cargo's own `error: test failed, to rerun pass
+# `-p CRATE --test BIN`` after a binary's failed tests, and .github/scripts/rust-workspaces.py's
+# `\`cargo test ...\` failed in ROOT` after the run, are summaries of the `test NAME ... FAILED` lines above them:
+# compared as errors, every quarantined Rust flake read as an unrelated error too (hq#12066, cmux run 43865211609).
+GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$|"
+                     r"\berror: test failed, to rerun pass `[^`]+`$|`cargo test\b[^`]*` failed in \S+$")
 # A line a known-benign emitter printed from a step that did not fail. Every error line in a log is charged to the
 # side that printed it, so such a line refuses a red the base is failing too, and the first one in the log pre-empts
 # the failure a parser can name. 2026-11-22, cmuxterm-hq eb73df0c's 'go vet + go test' (job 137452468531):
@@ -1975,8 +2009,14 @@ def normalise_error(text: str) -> str:
     said = FILE_NAME.sub(keep_path, said)
     said = re.sub(r"\d+", "#", said)
     # Each marker back to its id in one pass (a replace per id read the whole line once per path on it: a PR's line
-    # of N paths took N^2, PrLogReadersScale).
+    # of N paths took N^2, PrLogReadersScale). A marker longer than the largest one written here is the log's own
+    # text, left as it is and never decoded: decoding a forged one (a NUL, many letters, a NUL) built an integer as
+    # long as it, N^2 in its letters (160,000 took 5 CPU s; #41220's follow-up, AdversarialInputsScale).
+    longest = len(_marker(len(kept) - 1)) - 2 if kept else 0
+
     def restore(match: re.Match[str]) -> str:
+        if len(match[1]) > longest:
+            return match[0]
         index = _marker_index(match[1])
         return kept[index] if index < len(kept) else match[0]
     return MARKER.sub(restore, said) if kept else said
@@ -5564,7 +5604,10 @@ def jobs_cache() -> Path | None:
         return None
     if named:
         return Path(named)
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "base-red-excuse" / "jobs"
+    try:
+        return Path(os.environ.get("XDG_CACHE_HOME") or home_dir() / ".cache") / "base-red-excuse" / "jobs"
+    except NoHome:  # no home directory: no cache, the jobs are read (cmux#41386 review)
+        return None
 
 
 def base_run_jobs(repo: str, run: dict, github) -> list[dict]:
@@ -6656,20 +6699,17 @@ GUARD_WORKFLOWS = {
         "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
                                  "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
-        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
-                            "parent (egress_new_sites.py), not a declared tree read",
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
                       "checks nothing itself",
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
-        "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
-                               "(workflow_start_lint.py), not a declared tree read",
-        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
-                            "(egress_new_sites.py), not a declared tree read",
+        # Its egress-new-sites step (#67012, a job of its own until 2026-11-30): every pull request head's new
+        # outbound sites, against the merge commit's first parent.
+        "workflow-start-lint": "judges the workflow findings and the outbound sites the change's own diff adds "
+                               "against the base (workflow_start_lint.py, egress_new_sites.py), not a declared tree "
+                               "read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6681,16 +6721,17 @@ GUARD_WORKFLOWS = {
         "guard-status": "a routed rollup (ROUTED_ROLLUPS), judged by the jobs under it",
     },
     "cmux-next.yml": {
-        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait",
+        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait", "same-tree-refill",
                          "macos-placement", "app-compile-placement",
                          "fast-tier-rerun-placement", "fast-tier-handback-placement", "dev-daily-place",
                          "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff"), _PLACE),
         **dict.fromkeys(("web-bundles", "same-tree-cmux-tui", "swift-canary-fleet", "app-compile-fleet",
                          "cmux-scheme-compile-fleet", "swift-canary", "fast-tier-fleet", "fast-tier", "fast-tier-cargo",
                          "swift-test", "swift-test-fleet", "fast-tier-fleet-mac",
-                         "daemon-test", "generated-files", "generated-verdict", "release-compile-fast",
-                         "release-compile", "swift-exports-cache", "cmux-scheme-compile", "crash-ends-app",
-                         "dev-landing-compile", "release-compile-revert", "compile-status",
+                         "daemon-test", "daemon-test-fleet", "generated-files", "generated-verdict",
+                         "release-compile-fast", "release-compile", "release-compile-fleet", "swift-exports-cache", "cmux-scheme-compile",
+                         "crash-ends-app", "dev-landing-compile", "dev-release-fleet", "release-compile-revert",
+                         "compile-status",
                          "generated-files-linux"), _PRODUCT),
         **dict.fromkeys(("app-compile-fleet-fail-fast", "fast-tier-fail-fast", "fast-tier-cargo-fail-fast",
                          "web-bundles-fail-fast", "generated-files-fail-fast"), _FAIL_FAST),
@@ -6799,6 +6840,10 @@ PACKAGE_JOBS = {
                   # which reads the bundle rule from cmux-agent-pane-policy; its `testing` feature adds cmux-scope
                   "cmux-tui/crates/cmux-build-space/", "cmux-tui/crates/cmux-agent-pane-policy/",
                   "cmux-tui/crates/cmux-scope/", "cmux-tui/crates/cmux-unix-socket/",
+                  # cmux-mobile-link depends on cmux-wire-lockstep (#54206); its tests read the committed wire
+                  # manifests and the backend relay sources they are checked against
+                  "cmux-tui/crates/cmux-wire-lockstep/", "cmux-tui/spec/wire/",
+                  "cmux-next-ios/backend/src/link-relay.ts", "cmux-next-ios/backend/src/team-hub.ts",
                   # cmux-next-ios/rust names the phone's message preview words (cmux-message-preview, d1024754)
                   "cmux-tui/crates/cmux-message-preview/",
                   # cmux-agent-pane-policy's bundle rule tests read the shared build-identity vectors
@@ -6826,6 +6871,8 @@ PACKAGE_JOBS = {
                   "cmux-tui/crates/cmux-relay-snapshot/", "cmux-tui/crates/cmux-remote-protocol/",
                   "cmux-tui/crates/cmux-share-approval/", "cmux-tui/crates/cmux-tab-snapshots/",
                   "cmux-tui/crates/cmux-tailnet-join/", "cmux-tui/crates/cmux-tailnet/",
+                  # cmux-mobile-host reads tailscaled's path for a peer (direct-only, #68094)
+                  "cmux-tui/crates/cmux-tailnet-local/",
                   "cmux-tui/crates/cmux-terminal-sizing/", "cmux-tui/crates/ghostty-vt-sys/",
                   "cmux-tui/crates/ghostty-vt/",
                   # cmux-remote reaches cmux-proxy (#53785); ghostty-vt-sys and cmux-tui-core reach
@@ -8661,9 +8708,12 @@ def ws_check_fleet_lines(where: str, run_id: str, run: dict, job: dict, fleet_id
 def ws_check_mirror(repo: str) -> Path | None:
     """This host's mirror of REPO (GH_MIRROR_ROOT, else ~/Projects/.wt-mirrors: wt's and gh_mirror_reads'), or None."""
     owner, _, name = repo.partition("/")
-    root = Path(os.environ.get("GH_MIRROR_ROOT") or Path.home() / "Projects" / ".wt-mirrors")
-    mirror = root / owner / f"{name}.git"
-    return mirror if (mirror / "HEAD").is_file() and (mirror / "objects").is_dir() else None
+    try:
+        root = Path(os.environ.get("GH_MIRROR_ROOT") or home_dir() / "Projects" / ".wt-mirrors")
+        mirror = root / owner / f"{name}.git"
+        return mirror if (mirror / "HEAD").is_file() and (mirror / "objects").is_dir() else None
+    except SETUP_ERRORS:  # no home, or a mirror root this user cannot read: no mirror, the cache fetches instead
+        return None
 
 
 # A commit neither this host's mirror nor the cache has is fetched into the mirror before it is refused unread. A host
@@ -8724,12 +8774,18 @@ def ws_check_squash_tree(repo: str, head: str, tip: str, branches: Callable[[], 
     else `git merge-tree --write-tree TIP HEAD`). Read from git only: git_cache(REPO) over this host's mirror's objects
     (ws_check_mirror), fetching a commit neither has. Refused when git cannot answer, the merge conflicts or the merged
     tree names no paths: never guessed."""
-    git = git_cache(repo)
-    if git is None or not (HEX40.fullmatch(head) and HEX40.fullmatch(tip)):
-        raise Refused(f"no git repository for {repo} to merge {head[:12]} with {tip[:12]} in")
-    where = source_cache() / (repo.replace("/", "__") + ".git")
+    nowhere = f"no git repository for {repo} to merge {head[:12]} with {tip[:12]} in"
+    if not (HEX40.fullmatch(head) and HEX40.fullmatch(tip)):
+        raise Refused(nowhere)
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
-    mirror = ws_check_mirror(repo)
+    try:  # the setup too: an unwritable cache or a missing home is a Refused, never a traceback (cmux#41386 review)
+        git = git_cache(repo)
+        where = source_cache() / (repo.replace("/", "__") + ".git")
+        mirror = ws_check_mirror(repo)
+    except SETUP_ERRORS as error:
+        raise Refused(f"{nowhere}: {type(error).__name__}: {error}"[:300]) from None
+    if git is None:
+        raise Refused(nowhere)
     if mirror is not None:  # read through, never written: every object made here goes to the cache
         env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = str(mirror / "objects")
 
@@ -8839,6 +8895,56 @@ def ws_check_tested_tree(repo: str, base: str, sha: str, snapshot: dict, tips, g
     raise Refused(f"{where} tested tree {tested[:12]}, not {sha[:12]} merged with any of {base}'s {len(window)} newest "
                   f"commits (tip {made[0]}, oldest tried {made[-1]}): it tested another base or head. Run ws-check "
                   f"again at this head")
+
+
+# A moved run (2026-11-18, WS_CHECK_MOVE_S). A cmux-ci run that sits queued with no runner on its label is moved: its
+# dispatcher (the lane-gh broker's ci_reroute, or cmux-ci test's reroute, hq scripts/lib/testbox_test.py finish_move)
+# dispatches the same body again on another label (the build fleet's, or Blacksmith's), then cancels the stuck run.
+# ws-check run 44334431026 was moved so, its `ws-check` status still linked it, and it read "cancelled: no result to
+# read", so no red judged there could be excused as a base red. The replacement carries the stuck run's run-name
+# (WS_CHECK_RUN_NAME: the snapshot commit, made once per dispatching call, and the broker's job id when the broker
+# dispatched it; the runner is not in it), so it is the later fast-checks.yml workflow_dispatch run of exactly that
+# name, made after the stuck run and before WS_CHECK_MOVE_S past its cancel. A replacement cancelled in turn (moved
+# again) is passed over; the one left decides, and is then held to every check a linked run is (its WS_CHECK_RESULT,
+# the receipt's run id, the status's counts, the tested tree). Two left (a verdict beside another verdict or a run
+# still going) are refused, since which one the status meant is unknown; one still running is no result yet; and a
+# cancelled run with no replacement, or one with no cmux-ci run-name (fleet-reconciler's, one run for many heads),
+# stays no result. A move to the build-fleet controller (hq fast_checks_fleet.run_on_fleet) leaves no Actions run to
+# follow, but it takes manaflow-ai/cmux dispatches only, never a ws-check run (WS_CHECK_REPOS' host).
+WS_CHECK_WORKFLOW = "fast-checks.yml"
+WS_CHECK_MOVE_S = 900
+
+
+def ws_check_moved_run(host: str, run: dict, github) -> tuple[dict | None, str]:
+    """(the run cancelled RUN was moved to, "") by the rule above; (None, why none) when RUN has a cmux-ci run-name
+    and no replacement was made; (None, "") when RUN is not a run that is moved. Refused when two runs could be it."""
+    title = str(run.get("display_title") or "")
+    start, cancelled = created(run), created({"created_at": run.get("updated_at")})
+    path = run.get("path")
+    if (not re.fullmatch(WS_CHECK_RUN_NAME.format("[0-9a-f]{40}"), title) or start is None or cancelled is None
+            or run.get("event") not in (None, "workflow_dispatch")
+            or (path is not None and not str(path).endswith(f"/{WS_CHECK_WORKFLOW}"))):
+        return None, ""
+    until = cancelled + timedelta(seconds=WS_CHECK_MOVE_S)
+    stamp = "%Y-%m-%dT%H:%M:%SZ"
+    listed = github.json(f"repos/{host}/actions/workflows/{WS_CHECK_WORKFLOW}/runs?event=workflow_dispatch"
+                         f"&created={start.strftime(stamp)}..{until.strftime(stamp)}&per_page=100", paginate=True)
+    pages = listed if isinstance(listed, list) else [listed]
+    later = sorted((found for page in pages if isinstance(page, dict) for found in page.get("workflow_runs") or []
+                    if isinstance(found, dict) and found.get("display_title") == title
+                    and isinstance(found.get("id"), int) and found["id"] > int(run.get("id") or 0)
+                    and (when := created(found)) is not None and start <= when <= until
+                    and (path is None or found.get("path") in (None, path))), key=lambda found: found["id"])
+    # Every candidate that is not a cancel (moved on in turn): a verdict, or a run still going that may give one.
+    live = [found for found in later if found.get("status") != "completed"
+            or found.get("conclusion") in ("success", "failure")]
+    if len(live) > 1:
+        raise Refused(f"run {run.get('id')} was moved, but {len(live)} runs carry its run-name after it "
+                      f"({', '.join(str(found['id']) for found in live)}): which one holds its verdict is unknown")
+    if live:
+        return live[0], ""
+    return None, (f"no run took its run-name after it (no move to another label within {WS_CHECK_MOVE_S} s of its "
+                  "cancel)")
 
 
 def ws_check_status(repo: str, sha: str, github) -> dict | None:
@@ -9100,6 +9206,7 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
     link = re.fullmatch(r"https://github\.com/" + re.escape(host) + r"/actions/runs/(\d+)(?:/job/\d+)?/?"
                         + WS_CHECK_FLEET_JOB, found["url"])
     fleet = kept = local = None
+    moved = unmoved = ""
     if not link:
         # No Actions run: the lane-gh broker ran it on its own host (local_kept_run), and kept its log there.
         local = local_kept_run(repo, sha, state, found["url"])
@@ -9123,12 +9230,29 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
         run, lines = {}, lines_of(local["log"])
     else:
         run = github.json(f"repos/{host}/actions/runs/{link[1]}")
-        jobs = last_real_jobs(host, int(link[1]), github)
-        # fleet-reconciler-ws-check.yml runs one check job per head, named for it; fast-checks.yml runs one, `checks`.
-        picked = ([job for job in jobs if sha in (job.get("name") or "")]
-                  or [job for job in jobs if job.get("name") == "checks"])
+
+        def checks(run_id: str) -> list[dict]:
+            jobs = last_real_jobs(host, int(run_id), github)
+            # fleet-reconciler-ws-check.yml runs one check job per head, named for it; fast-checks.yml runs one,
+            # `checks`.
+            return ([job for job in jobs if sha in (job.get("name") or "")]
+                    or [job for job in jobs if job.get("name") == "checks"])
+
+        picked = checks(link[1])
+        if (not link[2] and isinstance(run, dict) and run.get("status") == "completed"
+                and run.get("conclusion") == "cancelled"
+                and not any(job.get("status") == "completed" and job.get("conclusion") in ("success", "failure")
+                            for job in picked)):
+            # A cancelled run its dispatcher moved to another label: the replacement holds the verdict (WS_CHECK_MOVE_S).
+            successor, unmoved = ws_check_moved_run(host, run, github)
+            if successor is not None:
+                moved = f"run {link[1]} moved to run {successor['id']}; "
+                found["url"] = f"https://github.com/{host}/actions/runs/{successor['id']}, moved from run {link[1]}"
+                link = (found["url"], str(successor["id"]), None)
+                run = successor
+                picked = checks(link[1])
         if len(picked) != 1:
-            raise Refused(f"{where}: run {link[1]} has {len(picked)} ws-check jobs for it, not one")
+            raise Refused(f"{where}: {moved}run {link[1]} has {len(picked)} ws-check jobs for it, not one")
         job = picked[0]
     if local is not None:
         pass  # the broker's own receipt is held below, with the run's WS_CHECK_RESULT
@@ -9141,10 +9265,11 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
             kept = fleet_kept_log(repo, host, link[1], sha, state)
         if kept is None and (job.get("status") != "completed" or job.get("conclusion") not in ("success", "failure")):
             # No verdict (startup_failure, cancelled, still running): no result, skipped on the base (cmux#36219 F2).
-            return "none", dict(found, why=f"job '{job.get('name')}' in run {link[1]} is {job.get('status')}/"
+            return "none", dict(found, why=f"{moved}job '{job.get('name')}' in run {link[1]} is {job.get('status')}/"
                                            f"{job.get('conclusion')}: no result to read"
                                            + (" (and this host keeps no build-fleet log for that run)"
-                                              if job.get("conclusion") == "cancelled" else ""))
+                                              if job.get("conclusion") == "cancelled" else "")
+                                           + (f"; {unmoved}" if unmoved else ""))
         lines = lines_of(kept) if kept is not None else lines_of(github.log(host, job))
         if kept is not None:
             # A log read off this host, not off GitHub: its receipt must name this run, whatever head it tested.
@@ -9155,8 +9280,8 @@ def ws_check_verdict(repo: str, sha: str, github) -> tuple[str, dict]:
                 receipt = {}
             if not (isinstance(receipt, dict) and str(receipt.get("run_id")) == link[1]
                     and receipt.get("ran_on") == "build-fleet"):
-                raise Refused(f"{where}: the build-fleet log kept for run {link[1]} has no FAST_CHECKS_RECEIPT naming "
-                              "that run")
+                raise Refused(f"{where}: {moved}the build-fleet log kept for run {link[1]} has no FAST_CHECKS_RECEIPT "
+                              "naming that run")
     at = next((n for n in range(len(lines) - 1, -1, -1) if lines[n].startswith("WS_CHECK_RESULT=")), None)
     try:
         result = json.loads(lines[at].split("=", 1)[1]) if at is not None else None

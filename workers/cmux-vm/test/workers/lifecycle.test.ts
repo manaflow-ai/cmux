@@ -66,6 +66,21 @@ describe("createVm", () => {
     expect(await json(read)).toMatchObject({ id, displayName: "build box" });
   });
 
+  it("names the create's queue slot wait on its answer beside the provider's time", async () => {
+    const createAdmission = {
+      admit: async () => ({ admitted: true as const, waitedMs: 0, inFlight: 1, queued: 0 }),
+      release: async () => {},
+    };
+    const t = await harness({ perRequest: withRequestConnection, createAdmission });
+    const key = await t.addKey(TENANT_A, ["vm:read", "vm:write"]);
+
+    const response = await createVm(t, key, { displayName: "build box" });
+
+    expect(response.status).toBe(201);
+    // cmux-platform's start trace reads it (CloudProvider createCallTiming): a slow create says queue or provider.
+    expect(response.headers.get("server-timing")).toMatch(/^upstream;dur=\d+;desc="\d+ calls?".*, admit;dur=\d+$/);
+  });
+
   it("audits the create with tenant, key and cmux id", async () => {
     const t = await harness();
     const key = await t.addKey(TENANT_A, ["vm:write"]);
