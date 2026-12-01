@@ -49,7 +49,7 @@
 .long-command-gallery__row summary:focus-visible { outline: 2px solid var(--long-accent); outline-offset: -2px; }
 .long-command-gallery__dot { width: var(--long-space-8); height: var(--long-space-8); border-radius: 50%; background: var(--long-success); box-shadow: 0 0 0 3px color-mix(in srgb, var(--long-success) 16%, transparent); }
 .long-command-gallery__description { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.long-command-gallery__badge { padding: var(--long-space-4) var(--long-space-8); border-radius: 999px; background: var(--long-accent-soft); color: var(--long-accent); font-size: var(--long-text-caption); font-weight: 650; white-space: nowrap; }
+.long-command-gallery__badge { padding: var(--long-space-4) var(--long-space-8); border-radius: var(--ds-radius-full, 999px); background: var(--long-accent-soft); color: var(--long-accent); font-size: var(--long-text-caption); font-weight: 650; white-space: nowrap; }
 .long-command-gallery__chevron { color: var(--long-muted); }
 .long-command-gallery__expanded { display: grid; gap: var(--long-space-4); padding: var(--long-space-10) var(--long-space-12); border-top: 1px solid var(--long-line); background: color-mix(in srgb, var(--long-bg) 72%, var(--long-surface)); }
 .long-command-gallery__expanded code { overflow-wrap: anywhere; color: var(--long-ink); font: var(--long-text-caption) / 1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }

@@ -158,6 +158,9 @@ OTHER_LINES = (
     re.compile(rf'^\s+"{TARGET}",?$'),  # an element of a multi-line dependencies list
     re.compile(r"^\s+appFFI,?$"),  # the target in the package's target list
     re.compile(r"^\s+\] \+ \[appFFI\],?$"),  # the target list's end, the target appended
+    # The target list's end with the target and the build-tool plugin appended (DeviceGlyphGeneratorPlugin).
+    re.compile(r'^\s+\] \+ \[appFFI, \.plugin\(name: "[A-Za-z0-9_]+", capability: \.buildTool\(\), '
+               r'path: "[A-Za-z0-9_/]+"\)\],?$'),
     re.compile(rf"^\s+dependencies: \[{ELEMENT}(?:, {ELEMENT})*\],?$"),  # a one-line dependencies list
     # The Linux shape (#59026): CCmuxAppFFI's targets name it through appFFIDependency, which the Linux package jobs
     # point at a system library (no url, no checksum), and the Linux target list drops the binary target by its name.
@@ -294,6 +297,9 @@ TEMPLATE_OTHER_LINES = (
     re.compile(rf'^\s+"{TARGET}",?$'),  # an element of a multi-line dependencies list
     re.compile(r"^\s+appFFI,?$"),  # the target in the package's target list
     re.compile(r"^\s+\] \+ \[appFFI\],?$"),  # the target list's end, the target appended
+    # The target list's end with the target and the build-tool plugin appended (DeviceGlyphGeneratorPlugin).
+    re.compile(r'^\s+\] \+ \[appFFI, \.plugin\(name: "[A-Za-z0-9_]+", capability: \.buildTool\(\), '
+               r'path: "[A-Za-z0-9_/]+"\)\],?$'),
     re.compile(rf"^\s+dependencies: \[{ELEMENT}(?:, {ELEMENT})*\],?$"),  # a one-line dependencies list
 )
 
