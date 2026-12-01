@@ -185,7 +185,9 @@ final class WorkspacesCollectionView: UICollectionView {
 /// Each item's height as SwiftUI measured it, for its value, the list's
 /// width and the text size: a cell that comes on screen with a value it was
 /// measured at before takes that height without a SwiftUI sizing pass (it
-/// cost most of the main thread while scrolling). Bounded by the list's items.
+/// cost most of the main thread while scrolling). One cache per text size, so a
+/// size the person switches back to keeps its heights (WS-18). Bounded by the
+/// list's items at each size the person used (`prune`).
 @MainActor
 final class WorkspacesHeightCache {
     struct Key {
@@ -199,46 +201,64 @@ final class WorkspacesHeightCache {
         var height: CGFloat
     }
 
-    private var entries: [String: Entry] = [:]
-    /// Row heights by shape: below the accessibility sizes a row is two
-    /// single-line texts, so its height depends on its icon, not its words.
-    private var shapes: [String: (width: CGFloat, height: CGFloat)] = [:]
-    var textSize: UIContentSizeCategory = .large {
-        didSet {
-            guard textSize != oldValue else { return }
-            entries.removeAll()
-            shapes.removeAll()
-        }
+    /// The heights measured at one text size.
+    private struct Sized {
+        var entries: [String: Entry] = [:]
+        /// Row heights by shape: below the accessibility sizes a row is two
+        /// single-line texts, so its height depends on its icon, not its words.
+        var shapes: [String: (width: CGFloat, height: CGFloat)] = [:]
     }
+
+    private var sizes: [UIContentSizeCategory: Sized] = [:]
+    /// The list's text size, for a caller that names none (a cell names its own: its traits
+    /// change with the person's text size before the list applies its next model).
+    var textSize: UIContentSizeCategory = .large
     private(set) var hits = 0
 
-    func height(_ key: Key, width: CGFloat) -> CGFloat? {
+    func height(_ key: Key, width: CGFloat, size: UIContentSizeCategory? = nil) -> CGFloat? {
         // A Mac line's "Last seen 4m ago" moves on in its own view (`OnMinute`) with no new
         // value, so its height is measured each time, never cached (a few lines, one per Mac).
         if case .fold = key.item { return nil }
-        if let shape = shape(key.item), let known = shapes[shape], known.width == width {
+        let size = size ?? textSize
+        guard let sized = sizes[size] else { return nil }
+        if let shape = shape(key.item, size: size), let known = sized.shapes[shape], known.width == width {
             hits += 1
             return known.height
         }
-        guard let entry = entries[key.id], entry.width == width, entry.item == key.item else { return nil }
+        guard let entry = sized.entries[key.id], entry.width == width, entry.item == key.item else { return nil }
         hits += 1
         return entry.height
     }
 
-    func store(_ key: Key, width: CGFloat, height: CGFloat) {
+    func store(_ key: Key, width: CGFloat, height: CGFloat, size: UIContentSizeCategory? = nil) {
         if case .fold = key.item { return }
-        if let shape = shape(key.item) {
-            shapes[shape] = (width, height)
+        let size = size ?? textSize
+        if let shape = shape(key.item, size: size) {
+            sizes[size, default: Sized()].shapes[shape] = (width, height)
         } else {
-            entries[key.id] = Entry(item: key.item, width: width, height: height)
+            sizes[size, default: Sized()].entries[key.id] = Entry(item: key.item, width: width, height: height)
         }
+    }
+
+    /// Drops the heights of items the list no longer has, at every text size: a closed
+    /// workspace's height never stays for the session.
+    func prune(keeping ids: Set<String>) {
+        for size in Array(sizes.keys) {
+            sizes[size]?.entries = sizes[size]?.entries.filter { ids.contains($0.key) } ?? [:]
+        }
+    }
+
+    /// The items with a height of their own at `size` (tests).
+    func entryIDs(at size: UIContentSizeCategory) -> Set<String> {
+        guard let entries = sizes[size]?.entries else { return [] }
+        return Set(entries.keys)
     }
 
     /// A row's shape: what its height depends on below the accessibility sizes
     /// (one line each for the name and the status, or the name alone). Nil at accessibility sizes,
     /// where the name and the status wrap to two lines: measured per row.
-    private func shape(_ item: WorkspacesListItem) -> String? {
-        guard case let .row(model) = item, !textSize.isAccessibilityCategory else { return nil }
+    private func shape(_ item: WorkspacesListItem, size: UIContentSizeCategory) -> String? {
+        guard case let .row(model) = item, !size.isAccessibilityCategory else { return nil }
         let icon = model.workspace.icon ?? ""
         let iconKind = icon.isEmpty ? "none" : (WorkspaceSwatch.isSymbol(icon) ? "symbol" : "emoji")
         // One line (compact, or a blank status line that the row leaves out) or two.
@@ -291,7 +311,9 @@ final class WorkspacesListCell: UICollectionViewCell {
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.fit")
         #endif
-        if let key, let heights, let height = heights.height(key, width: width) {
+        // The cell's own text size: its traits follow the person's text size at once.
+        let size = traitCollection.preferredContentSizeCategory
+        if let key, let heights, let height = heights.height(key, width: width, size: size) {
             let fitted = attributes.copy() as? UICollectionViewLayoutAttributes ?? attributes
             fitted.size = CGSize(width: width, height: height)
             return fitted
@@ -300,7 +322,7 @@ final class WorkspacesListCell: UICollectionViewCell {
         #if DEBUG
         ListApplyProbe.shared.count("ws.cell.measure")
         #endif
-        if let key, let heights { heights.store(key, width: width, height: fitted.size.height) }
+        if let key, let heights { heights.store(key, width: width, height: fitted.size.height, size: size) }
         return fitted
     }
 }
@@ -433,6 +455,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Each item's measured height for its value, width and text size.
     private let heights = WorkspacesHeightCache()
+    /// The measured heights (tests).
+    var heightCache: WorkspacesHeightCache { heights }
 
     /// What each cell was last filled with: a prepared cell that missed a
     /// change is filled again when it comes on screen.
@@ -539,6 +563,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         items = next.items
         lastReconfigured = plan.reconfigure
+        // Rows came or went: the heights of rows the list no longer has go, at every text size.
+        if plan.membershipChanged { heights.prune(keeping: Set(next.items.keys)) }
         let now = CACurrentMediaTime()
         // A live reorder while the person scrolls (finger down or coasting) waits for the scroll
         // to rest: the rows update in place, and the order catches up in one apply at rest
