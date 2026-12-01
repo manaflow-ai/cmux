@@ -116,9 +116,9 @@ mod selftest;
 mod serve;
 #[cfg(all(feature = "link", any(target_os = "linux", target_os = "macos")))]
 mod serve_wish;
-// `cmux-screen-sharing __shortcut-tap`: Send System Shortcuts under the helper's Accessibility.
 #[cfg(target_os = "linux")]
 mod shm;
+// `cmux-screen-sharing __shortcut-tap`: Send System Shortcuts under the helper's Accessibility.
 pub mod shortcut_tap;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod stream;
