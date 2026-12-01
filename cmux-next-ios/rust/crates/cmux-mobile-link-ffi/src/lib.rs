@@ -40,6 +40,7 @@ mod mac_screen;
 mod mailbox_client;
 mod pair_requests;
 mod pane_filter;
+mod peer_window;
 mod read_store;
 mod relay_hold;
 mod row_layout;
@@ -104,6 +105,10 @@ pub use mac_screen::{MacScreenAnswer, MacScreenDisplay, MacScreenIceServer, MacS
 pub use pane_filter::{
     PaneFilter, PaneFilterResult, PaneKind, PaneScope, pane_filter_apply, pane_filter_decode,
     pane_filter_default, pane_filter_encode, pane_filter_shows,
+};
+pub use peer_window::{
+    PHONE_LINK_MAX, PHONE_LINK_MIN, PeerUpdateSide, PeerWindowInput, PeerWindowState, peer_window_line,
+    peer_window_resolve,
 };
 pub use read_store::{PhoneReadKey, PhoneReadStore, PhoneReadStoreError};
 pub use row_spill::{RowSpillPages, row_spill_folder_name, row_spill_purge_runs};

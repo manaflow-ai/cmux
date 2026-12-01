@@ -110,6 +110,8 @@ final class MacSession {
     var fedData = false
     /// The Mac's host predates the `version` service (link protocol 1).
     var outdated = false
+    /// "Update available" or "Reconnecting" from the last `version` probe (`MacPeerWindow`, off by default).
+    var peerWindowLine: String?
 
     struct WeakTerminal {
         weak var session: DaemonTerminalSession?

@@ -758,7 +758,7 @@ extension LiveCoordinator {
             timeout: .seconds(15),
             operation: { try await link.openChannel(service: "version", args: [:]) },
             onDiscard: { await $0.close(code: "eof", reason: "version expired") }
-        ) else { return }
+        ) else { return peerWindowChanged(session, MacPeerWindow.line(reply: nil, answered: false, noService: false)) }
         defer { Task { await channel.close(code: "eof", reason: "") } }
         let reply: Data?
         do {
@@ -768,7 +768,7 @@ extension LiveCoordinator {
                 operation: { try await channel.receive() },
                 onCancel: { await channel.close(code: "eof", reason: "version expired") }
             )
-        } catch { return }
+        } catch { return peerWindowChanged(session, MacPeerWindow.line(reply: nil, answered: false, noService: false)) }
         // Only a host without the service is old; another refusal (`unpaired` while pairing
         // fails) says nothing about its protocol.
         if reply == nil, let closed = channel.closedBy, closed.code != "unknown_service" { return }
@@ -783,10 +783,20 @@ extension LiveCoordinator {
         // The Mac is up and said what it serves: Chief info's Computer card reads its Cloud directory again.
         ChiefComputer.shared.macChanged()
         log.info("Mac host: \(object?["hostd"] as? String ?? "before 0.2", privacy: .public), link protocol \(protocolVersion, privacy: .public)")
+        peerWindowChanged(session, MacPeerWindow.line(reply: object, answered: reply != nil,
+                                                     noService: reply == nil && channel.closedBy?.code == "unknown_service"))
         let outdated = protocolVersion < 2
         guard outdated != session.outdated else { return }
         session.outdated = outdated
         phaseChanged(session)
+    }
+
+    /// Keeps `line` as the Mac's version-window state and shows it in the status line.
+    private func peerWindowChanged(_ session: MacSession, _ line: String?) {
+        guard session.peerWindowLine != line else { return }
+        session.peerWindowLine = line
+        let status = statusLines()
+        if status != store.macLinkStatus { store.macLinkStatus = status }
     }
 
     /// Opens `auth` on `link` (no round trip); nil without pairing keys.
@@ -1526,12 +1536,18 @@ extension LiveCoordinator {
     private func statusLines() -> [String: String] {
         var status: [String: String] = [:]
         for session in sessions.values {
-            guard let target = session.link.target,
-                  let line = session.link.phase.statusLine(macName: target.name, media: session.link.media,
-                                                           block: session.link.networkBlock) else { continue }
+            guard let target = session.link.target else { continue }
+            // A version-skew line shows even when the link phase has no line of its own.
+            let line = session.link.phase.statusLine(macName: target.name, media: session.link.media,
+                                                     block: session.link.networkBlock)
             // Keep the section header actionable and calm. Raw acpmux/daemon
             // failures belong in diagnostics, never in the normal status line.
-            status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
+            if let skew = session.peerWindowLine {
+                status[target.macID] = line.map { "\($0) · \(skew)" } ?? skew
+            } else if let line {
+                // With the setting off this is the line from before MacPeerWindow, unchanged.
+                status[target.macID] = session.outdated ? "\(line) · Update cmux on this Mac" : line
+            }
         }
         return status
     }
