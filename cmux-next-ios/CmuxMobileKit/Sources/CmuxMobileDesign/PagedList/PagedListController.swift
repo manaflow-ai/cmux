@@ -300,7 +300,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var newerEdge: PagedListEdge = .end
     private var showsEdge = false
     private var showsNewerEdge = false
-    private var heights: [Item.ID: (width: CGFloat, height: CGFloat)] = [:]
+    /// Each row's height as its cell measured it, with the value and width it was measured for: only
+    /// that value at that width reads it back. A cell still drawing a row's old value can measure
+    /// after the value changed (UIKit sizes the visible cells around the reconfigure); keyed by the
+    /// row alone, that old height then sized the new value, and a row that grew on screen stayed
+    /// at its old height for good (kit units 0ed39f9c: row 10 laid out at 60 pt, its content 82).
+    private var heights: [Item.ID: KnownHeight] = [:]
+    private struct KnownHeight {
+        let width: CGFloat
+        let height: CGFloat
+        let item: Item
+    }
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
     private(set) var followsNewest = true
@@ -319,6 +329,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A snapshot is being applied and the reader put back: its layout passes are not frames anyone
     /// sees (the frame-shift measure samples once, after it).
     private var updating = false
+    /// An update is putting the reader back with its own anchor: the layout passes inside it (the
+    /// snapshot's, the restore's) place nothing themselves.
+    private var placing = false
     /// Rows are landing at the newest end of an `.up` list (the spring takes it there, not a jump).
     private var arriving = false
     /// The status bar's scroll to top is running: it moves the list on purpose.
@@ -457,10 +470,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         cell.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         guard cachesHeights else { return }
         cell.knownHeight = { [weak self] width in
-            guard let known = self?.heights[id], known.width == width else { return nil }
+            guard let known = self?.heights[id], known.width == width, known.item == item else { return nil }
             return known.height
         }
-        cell.measured = { [weak self] width, height in self?.heights[id] = (width, height) }
+        // The value this cell draws: a measure is of it, whatever the row's value is by then.
+        cell.measured = { [weak self] width, height in self?.heights[id] = KnownHeight(width: width, height: height, item: item) }
     }
 
     /// A row's cell gave the layout its size: one that differs from what the layout had, for a row
@@ -570,6 +584,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         stillQuerying = false
         querying -= 1
         updating = true
+        // With an anchor this update alone places the reader. A pass inside it that kept the reader too
+        // fought the restore: with no place taken before the update it took one with the rows already
+        // moved, and the keepReader below put them back there, undoing the restore (kit units 0ed39f9c,
+        // PagedListCutRowAnchorTests: restore `r'+22`, then keepReader `r'-22`, the rows under a cut
+        // row that grew moved 22 pt). The stack's 450e7e4f, same rule.
+        placing = anchor != nil
         // No diff animation: a page lands out of view, or under a reader who stays put; rows that
         // arrive at the newest end slide in on the list's spring below.
         dataSource.apply(snapshot, animatingDifferences: false)
@@ -578,6 +598,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
         let used = anchor.flatMap { restore($0) }
+        placing = false
         keepReader()
         if !loaded, direction == .up { scrollToNewest() }
         updating = false
@@ -883,7 +904,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         laying = true
         defer { laying = false }
-        holdAcrossPass()
+        // Inside an update that keeps the reader with its own anchor, the update places them once its
+        // layout is done; this pass only sizes (the bottom gap below). The bottom edge's move waits for
+        // the next pass, which answers it.
+        let places = !placing
+        if places { holdAcrossPass() } else { passHold = nil }
         let width = collectionView.bounds.width
         let edgeNow = collectionView.window == nil ? nil : bottomEdge
         let edgeMove: CGFloat? = {
@@ -891,8 +916,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return edgeNow - lastBottomEdge
         }()
         defer {
-            lastBoundsWidth = width
-            lastBottomEdge = edgeNow
+            if places {
+                lastBoundsWidth = width
+                lastBottomEdge = edgeNow
+            }
             sampleShift(from: "layout")
         }
         if direction == .up {
@@ -906,6 +933,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 collectionView.contentInset.top += change
             }
         }
+        guard places else { return }
         guard loaded, !collectionView.isTracking else {
             keepReader()
             return
