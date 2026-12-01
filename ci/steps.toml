@@ -3718,6 +3718,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/share_host/*",
   "cmux-tui/crates/acpmux/src/stats/*",
   "cmux-tui/crates/acpmux/src/store/*",
+  "cmux-tui/crates/acpmux/src/store/cold_segments/*",
   "cmux-tui/crates/acpmux/src/store/journal_store/*",
   "cmux-tui/crates/acpmux/src/stress/*",
   "cmux-tui/crates/acpmux/src/subscription_store/*",
