@@ -235,3 +235,37 @@ async fn a_stable_chief_session_names_its_chief_by_participant_id() {
         assert_eq!(reason(&reply), "env.value_refused", "{bad}: {reply}");
     }
 }
+
+/// A Cloud chat's hosted MCP pick (hosted_mcp_select.rs): the unix socket sets it (cmux-tui's
+/// `agent-session-start`), empty included, only a comma list of ids passes, and no other origin may.
+#[tokio::test]
+async fn a_cloud_chat_names_its_hosted_mcp_servers_by_id() {
+    let hub = hub();
+    let mut local = client(&hub, Origin::Local);
+    let env = json!({"env": {"CMUX_HOSTED_MCP_SERVERS": "cmux-hosted,mcps_linear0000000000"}});
+    let reply = local.call("session/new", new_params(env)).await;
+    assert!(reply.get("error").is_none(), "{reply}");
+    let id = reply["result"]["sessionId"].as_str().unwrap().to_owned();
+    assert_eq!(
+        local.env_of(&id, "CMUX_HOSTED_MCP_SERVERS").await,
+        "CMUX_HOSTED_MCP_SERVERS=cmux-hosted,mcps_linear0000000000"
+    );
+    let longest = vec!["m".repeat(128); 64].join(",");
+    for good in ["", longest.as_str()] {
+        let env = json!({"env": {"CMUX_HOSTED_MCP_SERVERS": good}});
+        let reply = local.call("session/new", new_params(env)).await;
+        assert!(reply.get("error").is_none(), "{good:?}: {reply}");
+    }
+    let too_many = vec!["m"; 65].join(",");
+    for bad in ["a b", "a,,b", ",a", "a/b", too_many.as_str()] {
+        let env = json!({"env": {"CMUX_HOSTED_MCP_SERVERS": bad}});
+        let reply = local.call("session/new", new_params(env)).await;
+        assert_eq!(reason(&reply), "env.value_refused", "{bad}: {reply}");
+    }
+    for origin in [Origin::LocalApp, Origin::Web, Origin::Peer] {
+        let mut other = client(&hub, origin);
+        let env = json!({"env": {"CMUX_HOSTED_MCP_SERVERS": "cmux-hosted"}});
+        let reply = other.call("session/new", new_params(env)).await;
+        assert_eq!(reason(&reply), "env.origin_refused", "{origin:?}: {reply}");
+    }
+}
