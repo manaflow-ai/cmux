@@ -19,9 +19,8 @@
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 /// The most updates one child's load keeps; the rest are left out.
 pub const MAX_UPDATES: usize = 4_000;
@@ -39,6 +38,8 @@ const LEFT_OUT: &[&str] = &[
     "current_mode_update",
     "session_info_update",
     "user_message_chunk",
+    // Its to-do list: the chat's tap drops a plan's own rows too (`hub/tap.rs`).
+    "plan",
 ];
 
 /// agy's conversation store under `home`.
@@ -47,8 +48,10 @@ pub fn conversations_dir(home: &Path) -> PathBuf {
 }
 
 /// The child conversation agy's `invoke_subagent` call `call` of conversation `parent` started,
-/// read from the parent's store file in `dir`; None when the file, its step or the id is not
-/// there (yet), or `parent` is not a conversation id.
+/// read from the parent's store file in `dir`: the call's result step, the one that holds the
+/// call's id (whole, not as part of a longer id) and agy's "Created the following subagent" line.
+/// None when the file, that step or the id is not there (yet), `parent` is not a conversation id,
+/// or the id read is `parent` itself.
 pub fn child_conversation(dir: &Path, parent: &str, call: &str) -> Option<String> {
     if !is_conversation_id(parent) || call.is_empty() {
         return None;
@@ -62,14 +65,39 @@ pub fn child_conversation(dir: &Path, parent: &str, call: &str) -> Option<String
         .prepare("SELECT step_payload FROM steps WHERE instr(step_payload, ?1) > 0 ORDER BY idx")
         .ok()?;
     let payloads = steps.query_map([call.as_bytes()], |row| row.get::<_, Vec<u8>>(0)).ok()?;
-    payloads.flatten().find_map(|payload| conversation_id_in(&payload))
+    payloads
+        .flatten()
+        .filter(|payload| names_call(payload, call.as_bytes()))
+        .find_map(|payload| created_child(&payload))
+        .filter(|child| child != parent)
 }
 
-/// The id after the first `"conversationId":` in `payload` (agy's JSON in a protobuf string).
-fn conversation_id_in(payload: &[u8]) -> Option<String> {
+/// Whether `payload` holds `call` whole: not followed by another character of an id.
+fn names_call(payload: &[u8], call: &[u8]) -> bool {
+    let mut from = 0usize;
+    while let Some(rest) = payload.get(from..) {
+        let Some(at) = rest.windows(call.len()).position(|w| w == call) else { return false };
+        let Some(end) = from.checked_add(at).and_then(|start| start.checked_add(call.len())) else {
+            return false;
+        };
+        if !payload.get(end).is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+        {
+            return true;
+        }
+        from = end;
+    }
+    false
+}
+
+/// The child id agy's result step names: the first `"conversationId":` after its "Created the
+/// following subagent" line, never one the call's prompt quotes.
+fn created_child(payload: &[u8]) -> Option<String> {
+    const CREATED: &[u8] = b"Created the following subagent";
     const KEY: &[u8] = b"\"conversationId\":";
-    let at = payload.windows(KEY.len()).position(|w| w == KEY)?;
-    let rest = payload.get(at.checked_add(KEY.len())?..)?;
+    let created = payload.windows(CREATED.len()).position(|w| w == CREATED)?;
+    let after = payload.get(created..)?;
+    let at = after.windows(KEY.len()).position(|w| w == KEY)?;
+    let rest = after.get(at.checked_add(KEY.len())?..)?;
     let rest = rest.get(rest.iter().position(|b| !b.is_ascii_whitespace())?..)?;
     let quoted = rest.strip_prefix(b"\"")?;
     let id = std::str::from_utf8(quoted.get(..36)?).ok()?;
@@ -89,59 +117,88 @@ pub fn is_conversation_id(id: &str) -> bool {
 }
 
 /// Child conversation `id`'s history as `agy acp` replays it: the `update`s of its
-/// `session/update`s, but those its pane draws nothing of ([`LEFT_OUT`]). `program` and `args`
-/// start agy's ACP agent (the chat's harness command), in `cwd`.
+/// `session/update`s, but those its pane draws nothing of ([`LEFT_OUT`]). `command` starts agy's
+/// ACP agent (its program, arguments, whole env and folder) as the chat's own spawn builds it (`Hub::spawn_profile_for`,
+/// `agent::harness_command_ready`: its env, sign-in and policy); `authenticate` gives the
+/// `authenticate` params a launch on a key sends after `initialize` (`acp_key_auth.rs`), from its
+/// answer. `cwd` is the chat's folder.
 pub async fn load_conversation(
-    program: &str,
-    args: &[String],
+    command: cmux_process::Command,
+    authenticate: impl Fn(&Value) -> Option<Value>,
     cwd: &Path,
     id: &str,
 ) -> Result<Vec<Value>> {
     if !is_conversation_id(id) {
         bail!("{id:?} is not an Antigravity conversation id");
     }
-    tokio::time::timeout(LOAD_TIMEOUT, load(program, args, cwd, id)).await.map_err(|_| {
-        anyhow!("agy took longer than {}s to load conversation {id}", LOAD_TIMEOUT.as_secs())
-    })?
+    tokio::time::timeout(LOAD_TIMEOUT, load(command, authenticate, cwd, id)).await.map_err(
+        |_| anyhow!("agy took longer than {}s to load conversation {id}", LOAD_TIMEOUT.as_secs()),
+    )?
 }
 
-async fn load(program: &str, args: &[String], cwd: &Path, id: &str) -> Result<Vec<Value>> {
-    let mut child = tokio::process::Command::new(program)
-        .args(args)
-        .current_dir(cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
+async fn load(
+    mut command: cmux_process::Command,
+    authenticate: impl Fn(&Value) -> Option<Value>,
+    cwd: &Path,
+    id: &str,
+) -> Result<Vec<Value>> {
+    // Its `Child` owns the process: dropped (the load done, failed or timed out), it ends agy's
+    // process group and reaps it.
+    let mut child = command
+        .stdin(cmux_process::Stdio::piped())
+        .stdout(cmux_process::Stdio::piped())
+        .stderr(cmux_process::Stdio::null())
         .spawn()
-        .with_context(|| format!("starting {program}"))?;
-    let mut stdin = child.stdin.take().context("agy's stdin")?;
-    let mut lines = BufReader::new(child.stdout.take().context("agy's stdout")?).lines();
+        .context("starting agy")?;
+    let stdin = child.stdin.take().context("agy's stdin")?;
+    let stdout = child.stdout.take().context("agy's stdout")?;
+    let mut stdin = tokio::process::ChildStdin::from_std(stdin).context("agy's stdin")?;
+    let mut out =
+        BufReader::new(tokio::process::ChildStdout::from_std(stdout).context("agy's stdout")?);
     let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": 1,
         "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false}}});
-    let load = json!({"jsonrpc": "2.0", "id": 2, "method": "session/load", "params": {
+    let load = json!({"jsonrpc": "2.0", "id": 3, "method": "session/load", "params": {
         "sessionId": id, "cwd": cwd, "mcpServers": []}});
     let mut updates = Vec::new();
-    let mut read = 0usize;
+    let mut left = MAX_BYTES;
+    let mut line = Vec::new();
     write_line(&mut stdin, &initialize).await?;
-    let mut loading = false;
-    while let Some(line) = lines.next_line().await? {
-        read = read.saturating_add(line.len());
-        if read > MAX_BYTES {
+    loop {
+        // One line at most what the load has left to read: a huge replayed output is never held
+        // past the bound.
+        line.clear();
+        let budget = u64::try_from(left).unwrap_or(u64::MAX);
+        let read = (&mut out).take(budget).read_until(b'\n', &mut line).await?;
+        if read == 0 {
             break;
         }
-        let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
+        left = left.saturating_sub(read);
+        if left == 0 {
+            break;
+        }
+        let Ok(message) = serde_json::from_slice::<Value>(&line) else { continue };
         let answers = message.get("method").is_none() && message.get("id").is_some();
         match (answers, message.get("id").and_then(Value::as_u64)) {
-            (true, Some(1)) if !loading => {
+            (true, Some(1)) => {
                 if let Some(error) = message.get("error") {
                     bail!("agy refused initialize: {error}");
                 }
-                write_line(&mut stdin, &load).await?;
-                loading = true;
+                match message.get("result").and_then(&authenticate) {
+                    Some(params) => {
+                        let auth = json!({"jsonrpc": "2.0", "id": 2, "method": "authenticate", "params": params});
+                        write_line(&mut stdin, &auth).await?;
+                    }
+                    None => write_line(&mut stdin, &load).await?,
+                }
             }
             (true, Some(2)) => {
+                if let Some(error) = message.get("error") {
+                    bail!("agy refused its sign-in: {error}");
+                }
+                write_line(&mut stdin, &load).await?;
+            }
+            (true, Some(3)) => {
                 if let Some(error) = message.get("error") {
                     bail!("agy refused to load conversation {id}: {error}");
                 }
@@ -165,7 +222,8 @@ async fn load(program: &str, args: &[String], cwd: &Path, id: &str) -> Result<Ve
         }
     }
     drop(stdin);
-    let _ = child.kill().await;
+    // The drop's reap can wait out agy's grace: off the runtime's threads.
+    let _ = tokio::task::spawn_blocking(move || drop(child)).await;
     Ok(updates)
 }
 

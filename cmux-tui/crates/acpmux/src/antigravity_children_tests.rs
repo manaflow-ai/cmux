@@ -70,13 +70,14 @@ fn fake_agy(dir: &Path) -> PathBuf {
         r#"#!/bin/sh
 while IFS= read -r line; do
   case "$line" in
-    *'"initialize"'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}' ;;
+    *'"initialize"'*) echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"authMethods":[{"id":"gemini-api-key"}]}}' ;;
+    *'"authenticate"'*) echo '{"jsonrpc":"2.0","id":2,"result":{}}' ; echo authed > "$(dirname "$0")/authed" ;;
     *'"session/load"'*)
       echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"c","update":{"sessionUpdate":"available_commands_update","availableCommands":[]}}}'
       echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"c","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"List the folders"}}}}'
       echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"c","update":{"sessionUpdate":"tool_call","toolCallId":"call_1","name":"run_command","status":"completed","kind":"execute","title":"ls"}}}'
       echo '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"c","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"55 folders."}}}}'
-      echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"c"}}'
+      echo '{"jsonrpc":"2.0","id":3,"result":{"sessionId":"c"}}'
       ;;
   esac
 done
@@ -92,7 +93,9 @@ done
 async fn a_child_is_loaded_as_its_drawn_updates() {
     let dir = tempfile::tempdir().unwrap();
     let agy = fake_agy(dir.path());
-    let updates = load_conversation(agy.to_str().unwrap(), &[], dir.path(), CHILD).await.unwrap();
+    let updates = load_conversation(cmux_process::Command::new(&agy), |_| None, dir.path(), CHILD)
+        .await
+        .unwrap();
     let kinds: Vec<&str> = updates.iter().filter_map(|u| u["sessionUpdate"].as_str()).collect();
     assert_eq!(kinds, ["tool_call", "agent_message_chunk"], "commands and its prompt are left out");
     assert_eq!(updates[0]["toolCallId"], "call_1");
@@ -101,5 +104,40 @@ async fn a_child_is_loaded_as_its_drawn_updates() {
 #[tokio::test]
 async fn only_a_conversation_id_is_loaded() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(load_conversation("/bin/true", &[], dir.path(), "--help").await.is_err());
+    let command = cmux_process::Command::new("/bin/true");
+    assert!(load_conversation(command, |_| None, dir.path(), "--help").await.is_err());
+}
+
+/// A launch on a key signs in (`authenticate`) before it loads, as the chat's own start does.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_launch_on_a_key_signs_in_before_it_loads() {
+    let dir = tempfile::tempdir().unwrap();
+    let agy = fake_agy(dir.path());
+    let sign_in = |init: &Value| {
+        crate::acp_key_auth::authenticate_params("antigravity", init, |_| Some("key".into()))
+    };
+    let updates = load_conversation(cmux_process::Command::new(&agy), sign_in, dir.path(), CHILD)
+        .await
+        .unwrap();
+    assert_eq!(updates.len(), 2, "{updates:?}");
+    assert!(dir.path().join("authed").exists(), "it signed in");
+}
+
+/// The call's id is matched whole, and only agy's own "Created the following subagent" line names
+/// the child: a prompt quoting another conversation id names none.
+#[test]
+fn only_the_whole_calls_result_step_names_the_child() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut longer = b"\n\x18".to_vec();
+    longer.extend_from_slice(format!("{CALL}9").as_bytes());
+    longer.extend_from_slice(b"Created the following subagent:\n{\"conversationId\": \"");
+    longer.extend_from_slice(b"aaaaaaaa-7424-4ffd-9dd0-1342b2efaaff\"}");
+    let mut quoted = b"\n\x18".to_vec();
+    quoted.extend_from_slice(CALL.as_bytes());
+    quoted.extend_from_slice(
+        b" Prompt: reuse {\"conversationId\": \"bbbbbbbb-7424-4ffd-9dd0-1342b2efaaff\"}",
+    );
+    store(dir.path(), &[longer, quoted, result_step()]);
+    assert_eq!(child_conversation(dir.path(), PARENT, CALL).as_deref(), Some(CHILD));
 }

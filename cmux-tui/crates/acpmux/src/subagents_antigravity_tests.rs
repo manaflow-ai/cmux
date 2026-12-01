@@ -130,3 +130,25 @@ fn a_replayed_invoke_subagent_call_reopens_nothing() {
     assert!(params.pointer("/_meta/acpmux/subagents").is_none(), "{params}");
     assert!(tree.running_now(true).is_empty());
 }
+
+/// A later update of a call its turn's end already took waits for nothing again: its child is
+/// read once.
+#[test]
+fn a_taken_call_is_never_queued_again() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    assert_eq!(tree.take_antigravity_unread(), vec![CALL.to_owned()]);
+    annotate(&mut tree, call("completed"));
+    assert!(tree.take_antigravity_unread().is_empty());
+}
+
+/// A call that failed after it started waits for nothing: it started no child.
+#[test]
+fn a_call_that_fails_leaves_the_queue() {
+    let mut tree = SubagentTree::default();
+    tree.set_own(Some(CHAT));
+    annotate(&mut tree, call("in_progress"));
+    annotate(&mut tree, call("failed"));
+    assert!(tree.take_antigravity_unread().is_empty());
+}

@@ -45,7 +45,7 @@ impl SubagentTree {
         }
         let input = update.get("rawInput").filter(|v| v.is_object()).or_else(|| update.get("args"));
         let mut event = self.spawn(call, owner)?;
-        self.antigravity_calls.insert(call.to_owned());
+        let first = self.antigravity_calls.insert(call.to_owned());
         let failed = update.get("status").and_then(Value::as_str) == Some("failed");
         if let Some(kind) = text(input, "TypeName") {
             event.insert("kind".into(), json!(kind));
@@ -65,10 +65,11 @@ impl SubagentTree {
         }
         event.insert("toolCallId".into(), json!(call));
         event.insert("state".into(), json!(if failed { "failed" } else { "running" }));
-        if !failed
-            && !self.antigravity_unread.iter().any(|id| id == call)
-            && self.antigravity_unread.len() < ANTIGRAVITY_UNREAD_MAX
-        {
+        // Read once: at its first update, never again after its turn's end took it. A failed
+        // call started no child, and its end is its own.
+        if failed {
+            self.antigravity_unread.retain(|id| id != call);
+        } else if first && self.antigravity_unread.len() < ANTIGRAVITY_UNREAD_MAX {
             self.antigravity_unread.push(call.to_owned());
         }
         self.remember_label(call, &event);
