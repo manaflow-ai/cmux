@@ -1185,6 +1185,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/github/write",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/worktree/report",
       "params": true,
       "result": true
@@ -1421,6 +1427,12 @@
     {
       "kind": "request",
       "name": "_acpmux/session_files",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/last_replies",
       "params": true,
       "result": true
     },
@@ -2997,12 +3009,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/host_overload",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/vm_host",
       "params": true,
       "result": true
@@ -3226,6 +3232,12 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_route_probe",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
+      "name": "_acpmux/machine_echo",
       "params": true,
       "result": true
     },
@@ -3518,6 +3530,11 @@
     },
     {
       "kind": "notification",
+      "name": "_acpmux/rewound",
+      "params": true
+    },
+    {
+      "kind": "notification",
       "name": "_acpmux/machine_join_progress",
       "params": true
     },
@@ -3583,6 +3600,7 @@
       "additionalProperties": false,
       "properties": {
         "abi": true,
+        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -3626,6 +3644,7 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
+        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,
@@ -3657,6 +3676,7 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
+        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -5933,6 +5953,26 @@
       ],
       "type": "object"
     },
+    "LinkTier": {
+      "description": "How an open link feels to a person typing or chatting over it (`quality`), as a game's ping\nbar says it: `good`, `slow` or `poor`, from its measured round trip and late pings, with\nhysteresis so it does not flap (`peer_link_quality.rs`). Null until the link measured a\nround trip, and while it is not up.",
+      "oneOf": [
+        {
+          "const": "good",
+          "description": "Within 200 ms and 5 % late pings: typing feels local.",
+          "type": "string"
+        },
+        {
+          "const": "slow",
+          "description": "Within 500 ms and 20 % late pings: each keystroke and send visibly waits a little.",
+          "type": "string"
+        },
+        {
+          "const": "poor",
+          "description": "Anything worse: the link is up, but slow enough that it can look stuck.",
+          "type": "string"
+        }
+      ]
+    },
     "LiveListParams": {
       "additionalProperties": false,
       "description": "`_acpmux/live_list` takes no params.",
@@ -6695,7 +6735,7 @@
       "type": "object"
     },
     "PeerStateChanged": {
-      "description": "`_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's\nlink changes (`link`, `carrier`, `cause`, `reason`, `downReason` or `nextRetryAt`), never twice for the same one: a\npeer that is added sends its first state, and one that is removed a last `offline` with\n`error: \"removed\"`. Listed as the `peerStateEvents` feature.",
+      "description": "`_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's\nlink changes (`link`, `carrier`, `cause`, `reason`, `downReason`, `nextRetryAt` or `quality`), never twice for the same one: a\npeer that is added sends its first state, and one that is removed a last `offline` with\n`error: \"removed\"`. Listed as the `peerStateEvents` feature.",
       "properties": {
         "action": {
           "anyOf": [
@@ -6782,6 +6822,18 @@
           "description": "The peer's name, as in `_acpmux/peers`.",
           "type": "string"
         },
+        "quality": {
+          "anyOf": [
+            {
+              "$ref": "#/types/LinkTier"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How the open link feels (`good`, `slow` or `poor`), the ping bar a surface draws beside\nit; null while the link is not up, before it measured a round trip, and from an older\nacpmux. A tier this build does not know reads as null."
+        },
         "reason": {
           "anyOf": [
             {
@@ -6828,6 +6880,7 @@
         "link",
         "nextRetryAt",
         "peer",
+        "quality",
         "reason",
         "since",
         "state",
@@ -8493,6 +8546,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -8732,6 +8789,13 @@
           "description": "Permission requests waiting for an answer.",
           "items": true,
           "type": "array"
+        },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "pendingPermissions": {
           "format": "uint64",
@@ -9489,6 +9553,10 @@
         "enforcement": {
           "$ref": "#/types/Enforcement"
         },
+        "ephemeral": {
+          "description": "A one-shot session purged when the connection that made it closes (`acpmux run\n--ephemeral`, `acpmux exec`, a probe; `server/ephemeral.rs`). Background work: a client\nnever draws it as a sidebar row of its own (`lane.requiresOpen`). Absent when false.",
+          "type": "boolean"
+        },
         "eventCount": {
           "format": "uint64",
           "minimum": 0,
@@ -9715,6 +9783,13 @@
         },
         "peer": {
           "description": "The peer daemon a remote session runs on; absent for this daemon's own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pendingEffort": {
+          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
           "type": [
             "string",
             "null"
@@ -10882,7 +10957,7 @@
           "type": "string"
         },
         "stalledSince": {
-          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more (`hub/activity.rs`);\nnull while it has not.",
+          "description": "Since when it has stalled: no tool call in flight and no sign of its\nmodel since then, for `stalledTurnMs` or more, or a call in flight\n2 min past the bound it declared, from then (`hub/activity.rs`);\nnull while it has not.",
           "format": "uint64",
           "minimum": 0,
           "type": [
@@ -10902,6 +10977,18 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "wchan": {
+          "anyOf": [
+            {
+              "$ref": "#/types/Wchan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "What it sleeps on (RFD 0179 idea 12): its oldest tool call in flight; null while none is."
         }
       },
       "required": [
@@ -10912,7 +10999,8 @@
         "stalledSince",
         "startedAt",
         "turnId",
-        "turnSeq"
+        "turnSeq",
+        "wchan"
       ],
       "type": "object"
     },
@@ -11331,6 +11419,43 @@
         "ifLive": true,
         "sessionId": true
       },
+      "type": "object"
+    },
+    "Wchan": {
+      "description": "A running turn's oldest tool call in flight (`TurnSummary::wchan`, `hub/activity.rs`).",
+      "properties": {
+        "boundMs": {
+          "description": "The bound it declared at its start (`rawInput.timeout`, ms); null when it declared none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "startedAt": {
+          "description": "When acpmux first saw it, ms since the epoch.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "title": {
+          "description": "Its title, masked (`secret_scan`) and cut; null while untitled.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolCallId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "boundMs",
+        "startedAt",
+        "title",
+        "toolCallId"
+      ],
       "type": "object"
     }
   },

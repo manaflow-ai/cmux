@@ -551,8 +551,13 @@ reached instead of "Thinking"; the model's next sign logs `turn_heard` {turnId}.
 `stalledTurnMs` (default 600000; 0 turns it off): a running turn with no tool call in
 flight whose model has shown no sign for that long has stalled: `lane.stalledSince` (and
 `turn.stalledSince`) say since when, and the lane's state stays `working`. A long build in
-one tool call is in flight, so it never stalls. It is checked when a summary is read, with
-no timer.
+one tool call is in flight, so it stalls only once it runs past the bound it declared
+(`turn.wchan`'s `boundMs`; RFD 0179 idea 15) by 2 min: then `stalledSince` is that time,
+whether or not the model spoke since. It is checked when a summary is read, with no timer.
+`turn.wchan` {toolCallId, title?, startedAt, boundMs?}: what a running turn waits on, its
+oldest tool call in flight (RFD 0179 idea 12): its id, its masked title, when acpmux first
+saw it and the bound it declared (`rawInput.timeout`, such as a Bash timeout); unset when no
+call is in flight. A call past the open-tool cap is not tracked, so it is never the wchan.
 `stalledTurnEndMs` (default 21600000, 6 h; 0 turns it off): a running turn whose model has
 shown no sign of work, counted the same way, for that long (four times that while one of its tool
 calls has not ended; also across a daemon restart: an adopted
@@ -560,8 +565,14 @@ turn's count and start come from its log) ends as failed, `turn_result` `detail`
 with `stalledMs` and `errorSource` `acpmux`. The agent gets the cancel and the turn ends even
 if it never answers. Only a turn nobody holds: no client that shows the chat, no permission or
 secret waiting, and its recorded owner (a sub-session's parent, the session a `spawnedBy` tag
-names) not running or waiting. The chat stays open and its idle agent exits as any unused one
-does; the next prompt resumes it.
+names) not running or waiting. A turn whose model never answered its prompt is cut sooner: after
+10 min when its harness never began the model request, after 40 min of total silence when it did
+(Claude's `requesting` status; every retry of the request, Claude's or Codex's, starts the count
+again, so a harness waiting on a slow or retrying provider is never cut). The chat stays open, its
+queue is not paused, its agent restarts at its next quiet gap, and the turn goes on by itself once
+(the `autoResumeDelaysMs` loop's first wait, reason `agent_exited`; a chat whose goal is open keeps
+the whole loop). Clients draw a stalled end as a stop, with no error card, paused queue or failed
+tab mark.
 Files dropped into a chat (`_acpmux/file_put`, under `<home>/uploads/<session>/`) are
 deleted with the chat (`_acpmux/kill` with purge) and once older than `uploadsMaxAgeDays`
 (default 30; 0 keeps them), checked at the daemon's start and daily.
