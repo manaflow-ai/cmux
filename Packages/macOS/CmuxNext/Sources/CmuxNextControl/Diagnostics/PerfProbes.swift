@@ -129,11 +129,9 @@ public final class PerfProbes {
     public func handle(_ name: String, _ params: [String: JSONValue]) throws -> JSONValue {
         try gate.requireEnabled(for: name)
         if name == PerfRecord.method { return try record.handle(params) }
-        if name == "perf.layout_counters" {
-            guard case .object(var report) = layoutCounters(params) else { return .null }
-            report["sources"] = nil // call sites stay out of the reply
-            return .object(report)
-        }
+        // The counters as counted, call sites (`sources`: `kind file:line` and count) included: the reader decides what
+        // to show (`cmux app perf doctor`'s top callers, Rust), so no reply policy lives here.
+        if name == "perf.layout_counters" { return layoutCounters(params) }
         guard let probe = recorders[name] else { throw ControlError.invalidParams("\(name) is not a perf probe") }
         if params["action"]?.stringValue == "start" { started.insert(name) }
         return probe(params)
