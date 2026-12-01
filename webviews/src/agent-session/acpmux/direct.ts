@@ -11933,7 +11933,8 @@ export class AcpmuxDirectClient {
       const { cause: _cause, landings: _landings, ...shown } = this.cleared!;
       this.drawn = shown;
     } else this.noteReplace(publishedRows);
-    const shownRows = rereading ?? publishedRows;
+    // The rows drawn before the reset, as the snapshot carries them (never changed in place).
+    const shownRows = (rereading as AcpmuxRow[] | undefined) ?? publishedRows;
     const progressSource = this.subagents.progressSource;
     markAgentProgressSource(shownRows, progressSource);
     const changedProgress = progressSource.takeChangedProgress();
