@@ -104,6 +104,9 @@ class MarketingVersionTests(unittest.TestCase):
 # build 20261130213252 (run 46517648767), which uploaded and told testers "No app changes since the last build
 # (42ae21f876a9)". Leo, 2026-11-30: "why did i get a testflight build with "no new app changes since last update"
 # why would it say that if it's true why would it even build".
+# The range also moved inline tests out of crates the app links (#70036, "no code change"): those src/*.rs files
+# change on disk, not in a release build, so the plan compares them without their #[cfg(test)] modules
+# (release_changes; RustReleaseCodeTests below).
 NO_APP_CHANGE_RANGE = [
     "Packages/macOS/CmuxNext/Package.swift",
     "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Toast/CmuxToastOverlayHost.swift",
@@ -111,8 +114,36 @@ NO_APP_CHANGE_RANGE = [
     "cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs",
     "cmux-tui/crates/acpmux/src/peer.rs",
     "cmux-tui/crates/cmux-design-core/tests/toast.rs",
+    "cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs",
+    "cmux-tui/crates/cmux-rd-screen/src/stream/paste_tests.rs",
     ".github/workflows/cmux-next-fast-gates.yml",
 ]
+MOVED_TESTS_BEFORE = """use serde::Serialize;
+
+pub fn paste(text: &str) -> String {
+    text.replace('\\r', "")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips() {
+        assert_eq!(paste("a\\rb {"), "ab {");
+    }
+}
+"""
+MOVED_TESTS_AFTER = """use serde::Serialize;
+
+pub fn paste(text: &str) -> String {
+    text.replace('\\r', "")
+}
+
+#[cfg(test)]
+#[path = "paste_tests.rs"]
+mod tests;
+"""
 # A slice of shipped_prefixes() at 9ed01ae57b09: the app, two Swift packages, a plugin input, the FFI's crates.
 SHIPPED = (*ib.STATIC_PREFIXES, "cmux-next-ios/CmuxMobileKit/", "Packages/iOS/CmuxTabsKit/",
            "Packages/Shared/CmuxDeviceHub/", "webviews/src/ui/deviceGlyphKinds.json",
@@ -170,6 +201,28 @@ class ShippedPathTests(unittest.TestCase):
                          ["webviews/src/ui/k.json"])
 
 
+class RustReleaseCodeTests(unittest.TestCase):
+    def test_moving_inline_tests_to_a_sibling_changes_no_release_code(self):
+        self.assertTrue(ib.only_tests_moved(MOVED_TESTS_BEFORE, MOVED_TESTS_AFTER))
+
+    def test_a_code_change_beside_the_move_is_a_change(self):
+        after = MOVED_TESTS_AFTER.replace("text.replace('\\r', \"\")", "text.replace('\\n', \"\")")
+        self.assertNotEqual(after, MOVED_TESTS_AFTER)
+        self.assertFalse(ib.only_tests_moved(MOVED_TESTS_BEFORE, after))
+
+    def test_a_new_or_deleted_file_is_a_change(self):
+        self.assertFalse(ib.only_tests_moved(None, MOVED_TESTS_AFTER))
+        self.assertFalse(ib.only_tests_moved(MOVED_TESTS_BEFORE, None))
+
+    def test_only_a_module_closed_at_its_own_indentation_is_stripped(self):
+        unclosed = "#[cfg(test)]\nmod tests {\n    fn a() {}\n    }\npub fn real() {}\n"
+        self.assertIn("pub fn real", ib.without_test_modules(unclosed))
+
+    def test_unit_test_siblings_never_ship(self):
+        for path in ("cmux-tui/crates/cmux-rd-proto/src/rd_doc_tests.rs", "cmux-next-ios/rust/crates/x/src/tests.rs"):
+            self.assertFalse(ib.ships(path, ("cmux-tui/", "cmux-next-ios/rust/crates/x/")), path)
+
+
 class ShippedPrefixesRepoTests(unittest.TestCase):
     """shipped_prefixes() on a real git history: a crate the FFI links ships, a crate beside it does not."""
 
@@ -219,6 +272,28 @@ class ShippedPrefixesRepoTests(unittest.TestCase):
         for path in ("cmux-tui/crates/acpmux/src/peer.rs", "cmux-next-ios/rust/crates/cmux-mobile-host/src/a.rs",
                      "Packages/macOS/CmuxNext/Sources/A.swift"):
             self.assertFalse(ib.ships(path, prefixes), path)
+
+    def test_release_changes_drop_a_test_move_in_a_linked_crate(self):
+        lib = "cmux-tui/crates/cmux-wg/src/lib.rs"
+        Path(self.repo, lib).parent.mkdir(parents=True, exist_ok=True)
+        Path(self.repo, lib).write_text(MOVED_TESTS_BEFORE)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "inline tests")
+        base = self.git("rev-parse", "HEAD")
+        Path(self.repo, lib).write_text(MOVED_TESTS_AFTER)
+        Path(self.repo, "cmux-tui/crates/cmux-wg/src/paste_tests.rs").write_text("use super::*;\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "move tests (no code change)")
+        head = self.git("rev-parse", "HEAD")
+        prefixes = ib.shipped_prefixes(self.repo, head)
+        changed = ib.changed_files(self.repo, base, head)
+        self.assertEqual(ib.shipped_changes(ib.release_changes(self.repo, base, head, changed, prefixes), prefixes), [])
+        Path(self.repo, lib).write_text(MOVED_TESTS_AFTER.replace("pub fn paste", "pub fn paste_all"))
+        self.git("commit", "-q", "-am", "rename")
+        renamed = self.git("rev-parse", "HEAD")
+        changed = ib.changed_files(self.repo, base, renamed)
+        self.assertEqual(ib.shipped_changes(ib.release_changes(self.repo, base, renamed, changed, prefixes), prefixes),
+                         [lib])
 
     def test_an_unreadable_rust_closure_counts_every_crate(self):
         Path(self.repo, "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml").write_text("not [toml")

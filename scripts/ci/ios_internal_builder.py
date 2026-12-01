@@ -93,9 +93,15 @@ STATIC_PREFIXES = (
     "scripts/ci/xcode-pins.txt",
 )
 APP_DIR = "cmux-next-ios/"
-# Never compiled into the app, wherever it sits: test targets and folders, benchmarks, examples, and documents
-# (a Markdown file under Resources/ is bundled, so it ships).
-NOT_SHIPPED = re.compile(r"(?:^|/)(?:[\w.-]*Tests|tests?|benches|examples)/|Tests?\.swift$|^(?!.*/Resources/).*\.md$")
+# Never compiled into the app, wherever it sits: test targets and folders, benchmarks, examples, Rust unit-test
+# siblings (`foo_tests.rs`, `tests.rs`: `#[cfg(test)] mod`), and documents (a Markdown file under Resources/ is
+# bundled, so it ships).
+NOT_SHIPPED = re.compile(r"(?:^|/)(?:[\w.-]*Tests|tests?|benches|examples)/|Tests?\.swift$|(?:^|/|_)tests\.rs$"
+                         r"|^(?!.*/Resources/).*\.md$")
+# A `#[cfg(test)]` item in a Rust file: the attribute, then `mod name;` or `mod name {` up to the `}` line at the
+# attribute's own indentation. Only that shape is stripped, so a brace inside a string never cuts real code.
+CFG_TEST_MOD = re.compile(r"^(?P<i>[ \t]*)#\[cfg\(test\)\]\n(?:(?P=i)#\[[^\n]*\]\n)*(?P=i)(?:pub(?:\([^)]*\))? )?mod \w+"
+                          r"(?:;\n|[ \t]*\{\n(?:.*\n)*?(?P=i)\}\n)", re.M)
 # Inside cmux-next-ios/: what the archive does not build into the app. Its Rust crates ship only when the FFI links
 # them, and ios_link_ffi_key.py's closure names those crates as prefixes of their own.
 APP_DIR_NOT_SHIPPED = re.compile(
@@ -188,6 +194,17 @@ def ships(path: str, prefixes: tuple[str, ...]) -> bool:
 
 def shipped_changes(paths: list[str], prefixes: tuple[str, ...]) -> list[str]:
     return [p for p in paths if ships(p, prefixes)]
+
+
+def without_test_modules(rust: str) -> str:
+    """Rust source without its `#[cfg(test)]` modules: what a release build compiles."""
+    return CFG_TEST_MOD.sub("", rust if rust.endswith("\n") else rust + "\n")
+
+
+def only_tests_moved(before: str | None, after: str | None) -> bool:
+    """A Rust file whose change is only inside `#[cfg(test)]` modules (#70036 moved inline tests to `_tests.rs`
+    siblings in crates the app links: "no code change")."""
+    return before is not None and after is not None and without_test_modules(before) == without_test_modules(after)
 
 
 def touches_ios(paths: list[str], prefixes: tuple[str, ...]) -> bool:
@@ -524,6 +541,13 @@ def shipped_prefixes(repo: str, sha: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(out))
 
 
+def release_changes(repo: str, base: str, head: str, changed: list[str], prefixes: tuple[str, ...]) -> list[str]:
+    """CHANGED without the shipped Rust files whose release code is the same at BASE and HEAD (only_tests_moved).
+    Reads both versions of those files only; any other file stays as it is."""
+    return [p for p in changed
+            if not (p.endswith(".rs") and ships(p, prefixes) and only_tests_moved(_show(repo, base, p), _show(repo, head, p)))]
+
+
 def changed_files(repo: str, base: str | None, head: str) -> list[str] | None:
     if not base:
         return None
@@ -632,11 +656,14 @@ def cmd_plan(head: str, repo: str, runner=subprocess.run, sleep=time.sleep, forc
     tip = builder_tip(repo)
     first = plan(head, runs, [], has_cmux_next_ios, dt.datetime.now(dt.timezone.utc), STATIC_PREFIXES, ready)
     changed = changed_files(repo, first.base, head) if first.base else None
+    prefixes = shipped_prefixes(repo, head)
+    if changed:
+        changed = release_changes(repo, first.base, head, changed, prefixes)
     _, newest_failure = failure_streak(sorted((r for r in runs if not r.get("yolo")), key=lambda r: (_parse(r["created_at"]), r.get("id", 0)),
                                               reverse=True))
     since_failure = changed_files(repo, newest_failure["sha"], head) if newest_failure else None
     decision = plan(head, runs, changed, has_cmux_next_ios, dt.datetime.now(dt.timezone.utc),
-                    shipped_prefixes(repo, head), ready,
+                    prefixes, ready,
                     since_failure=since_failure, force=force, builder_sha=tip)
     _write_outputs(decision)
     if decision.reason.startswith("BLOCKED"):
