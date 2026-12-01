@@ -115,8 +115,8 @@ public struct TerminalConnectingView: View {
                     // terminal placeholder shouldnt leak under the composer bar").
                     let bottom = Self.coverBottom(height: proxy.size.height, rowsLift: rowsLift)
                     TerminalCardScreenText(text: screenText ?? "", topInset: topInset, width: proxy.size.width,
-                                           visibleHeight: rowsLift == nil ? nil : bottom, theme: theme)
-                        .opacity(0.55)
+                                           visibleHeight: rowsLift == nil ? nil : bottom, theme: theme,
+                                           textOpacity: 0.55)
                         .frame(width: proxy.size.width, height: bottom, alignment: .top)
                         .clipped()
                         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)

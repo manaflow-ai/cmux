@@ -353,22 +353,55 @@ struct TerminalCardScreenText: View {
     /// system monospaced face.
     var theme: CmuxMobileTerminalTheme? = nil
 
-    /// The rows' color and font family: the Mac's terminal foreground and its font when this
-    /// phone has it (``CmuxMobileTerminalTheme/installedFontFamily``).
-    static func style(_ theme: CmuxMobileTerminalTheme?) -> (foreground: UIColor, fontFamily: String?) {
-        guard let theme else { return (UIColor.white.withAlphaComponent(0.88), nil) }
-        return (theme.foregroundColor, theme.installedFontFamily)
+    /// How much of the text color shows (a waiting page dims its stand-in rows); the
+    /// background stays solid, so a light theme's dark rows never land on the dark page.
+    var textOpacity: Double = 1
+
+    /// The rows' colors and font family: the Mac's terminal foreground on its background and
+    /// its font when this phone has it (``CmuxMobileTerminalTheme/installedFontFamily``). A
+    /// foreground without its background made a light theme's dark text unreadable on the page.
+    static func style(_ theme: CmuxMobileTerminalTheme?) -> (foreground: UIColor, background: UIColor?, fontFamily: String?) {
+        guard let theme else { return (UIColor.white.withAlphaComponent(0.88), nil, nil) }
+        return (theme.foregroundColor, theme.backgroundColor, theme.installedFontFamily)
+    }
+
+    /// A monospaced face of `family` at `size`: a family name is not a font name, so it is
+    /// resolved through a descriptor; a face that is missing or not monospaced falls back to the
+    /// system monospaced font.
+    static func font(family: String?, size: CGFloat) -> UIFont {
+        let fallback = UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        guard let family else { return fallback }
+        let descriptor = UIFontDescriptor(fontAttributes: [.family: family])
+        let font = UIFont(descriptor: descriptor, size: size)
+        guard font.familyName == family, isMonospaced(font) else { return fallback }
+        return font
+    }
+
+    static func isMonospaced(_ font: UIFont) -> Bool {
+        if font.fontDescriptor.symbolicTraits.contains(.traitMonoSpace) { return true }
+        return abs(advance(font, "i") - advance(font, "M")) < 0.01
+    }
+
+    /// One cell's width in `font`: its measured advance.
+    static func advance(_ font: UIFont, _ glyph: String = "M") -> CGFloat {
+        (glyph as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    /// The font size whose cells fit `columns` across `width`, from the face's measured advance.
+    static func fittingSize(family: String?, columns: Int, width: CGFloat) -> CGFloat {
+        let perPoint = advance(font(family: family, size: 100)) / 100
+        guard perPoint > 0 else { return 13 }
+        return min(13, max(5, (width - 12) / (CGFloat(columns) * perPoint)))
     }
 
     var body: some View {
         let all = TerminalCardScreenLines.shown(text, capacity: .max)
         let columns = max(40, all.map(\.count).max() ?? 40)
-        // A Menlo cell is about 0.6 em wide.
-        let size = min(13, max(5, (width - 12) / (CGFloat(columns) * 0.6)))
-        // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
         let style = Self.style(theme)
-        let uiFont = style.fontFamily.flatMap { UIFont(name: $0, size: size) }
-            ?? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        // The cell width is the face's own measured advance, not an estimate.
+        let size = Self.fittingSize(family: style.fontFamily, columns: columns, width: width)
+        // Only the card's visible part counts: the last rows that fit, the prompt at the bottom (qa11).
+        let uiFont = Self.font(family: style.fontFamily, size: size)
         let lineHeight = uiFont.lineHeight
         let shown = TerminalCardScreenLines.shown(text, capacity: TerminalCardScreenLines.capacity(
             visibleHeight: visibleHeight ?? width * TerminalCardCrop.cardAspect, topInset: topInset, lineHeight: lineHeight))
@@ -380,10 +413,11 @@ struct TerminalCardScreenText: View {
             }
         }
         .font(Font(uiFont as CTFont))
-        .foregroundStyle(Color(uiColor: style.foreground))
+        .foregroundStyle(Color(uiColor: style.foreground).opacity(textOpacity))
         .padding(.horizontal, 6)
         .padding(.top, topInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(style.background.map { Color(uiColor: $0) } ?? Color.clear)
         .clipped()
     }
 }

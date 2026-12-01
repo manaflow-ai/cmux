@@ -62,10 +62,43 @@ import UIKit
         theme.fontFamily = "Menlo"
         let style = TerminalCardScreenText.style(theme)
         #expect(style.foreground == theme.foregroundColor)
+        // Follow-up to #70514: the foreground comes with its background, so a light theme's
+        // dark rows never draw on the dark page.
+        #expect(style.background == theme.backgroundColor)
+        #expect(TerminalCardScreenText.style(nil).background == nil)
         #expect(style.fontFamily == "Menlo")
         theme.fontFamily = "No Such Font Family"
         #expect(TerminalCardScreenText.style(theme).fontFamily == nil)
         #expect(TerminalCardScreenText.style(nil).fontFamily == nil)
+    }
+
+    /// Follow-up to #70514: while a page waits on its Mac, its kept frame (a Ghostty render at
+    /// the phone's grid) stays even after the Mac's screen text arrives or changes. That text is
+    /// the Mac's ~110-column screen, drawn at ~5 pt on a phone (Leo's 2026-12-01 screenshot); it
+    /// stands in only for a tab never drawn here.
+    @Test func theKeptFrameOutlivesNewerScreenText() {
+        let model = TerminalModel(session: MockTerminalSession(playsIntro: false), artifactSource: UnavailableArtifactSource())
+        let frame = Self.frame()
+        model.restoreLastFrame(frame)
+        model.cardScreenText = "$ ls"
+        model.cardScreenText = "$ make"
+        #expect(TerminalTabPage.coverFrame(coldFrame: model.coldFrame, screenText: model.cardScreenText) === frame)
+        // A tab never drawn here has no frame: the text stands in.
+        #expect(TerminalTabPage.coverFrame(coldFrame: nil, screenText: "$ make") == nil)
+    }
+
+    /// Follow-up to #70514: a family name resolves to that family's monospaced face
+    /// (UIFont(name:) wants a font name, and missed); a missing or proportional family falls back
+    /// to the system monospaced font; the cell width is the face's measured advance, not 0.6 em.
+    @Test func theStandInFontIsARealMonospacedFace() {
+        let menlo = TerminalCardScreenText.font(family: "Menlo", size: 12)
+        #expect(menlo.familyName == "Menlo")
+        #expect(TerminalCardScreenText.isMonospaced(menlo))
+        #expect(TerminalCardScreenText.isMonospaced(TerminalCardScreenText.font(family: "No Such Font Family", size: 12)))
+        #expect(TerminalCardScreenText.font(family: "Helvetica Neue", size: 12).familyName != "Helvetica Neue")
+        let size = TerminalCardScreenText.fittingSize(family: "Menlo", columns: 80, width: 400)
+        let advance = TerminalCardScreenText.advance(TerminalCardScreenText.font(family: "Menlo", size: size))
+        #expect(abs(advance * 80 - (400 - 12)) < 1)
     }
 
     /// The link's own line (a network that blocks it) is the stalled panel's reason, over the
