@@ -129,7 +129,15 @@ if [[ -n "$SWIFT_TARGETS" ]]; then
   fi
 fi
 
-pkill -u "$(id -u)" -f "$ACPMUX_HOME" 2>/dev/null || true
+# The tests' daemon records its PID in its home (acpmux daemon.rs writes daemon.pid): end it and its
+# children by that PID, not by a name match that could reach another job's daemon.
+if [[ -s "$ACPMUX_HOME/daemon.pid" ]]; then
+  acpmux_pid="$(tr -dc '0-9' < "$ACPMUX_HOME/daemon.pid")"
+  if [[ -n "$acpmux_pid" ]]; then
+    pkill -P "$acpmux_pid" 2>/dev/null || true
+    kill "$acpmux_pid" 2>/dev/null || true
+  fi
+fi
 rm -rf "$ACPMUX_HOME"
 echo "cmux-next swift test (fleet step):"
 printf -- '- %s\n' "${results[@]}"

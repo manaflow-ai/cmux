@@ -222,6 +222,8 @@ struct MacScreenStateControlTests {
         #expect(idle["window_id"] == CmuxNextSettings.JSONValue.null && idle["window_pid"] == CmuxNextSettings.JSONValue.null)
         #expect(idle["window_on_primary_display"]?.boolValue == false)
         #expect(idle["hub_session"] == CmuxNextSettings.JSONValue.null && idle["session_scope"] == CmuxNextSettings.JSONValue.null)
+        // Nothing asked the hub: no answer says how it approved.
+        #expect(idle["hub_approval"] == CmuxNextSettings.JSONValue.null)
 
         let start = ContinuousClock.now
         session.timings.connectStarted(at: Date(timeIntervalSince1970: 1_700_000_000), start)
@@ -229,6 +231,7 @@ struct MacScreenStateControlTests {
         let counter = MacScreenFrameCounter()
         session.frameCounter = counter
         let ms: UInt64 = 1_000_000
+        counter.sampledLuma(812.34)
         _ = counter.tick(frame: 1)
         _ = counter.tick(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms)
         counter.shown(RemoteViewerFrameTimes(frame: 4, releasedAtNanos: 10 * ms, decodedAtNanos: 13 * ms, presentedAtNanos: 21 * ms))
@@ -242,7 +245,10 @@ struct MacScreenStateControlTests {
         session.reach(.frame)
         session.framePresented(size: CGSize(width: 1920, height: 1080))
 
+        // The hub's answer said a stored permission approved the request (no one on the host acted).
+        pages.tab("a")?.pane?.model.hub?.hubApproval = "permission"
         let live = try #require(try rows(pages, tab: "a").first)
+        #expect(live["hub_approval"]?.stringValue == "permission")
         #expect(live["phase"]?.stringValue == "ended", "a connect began: the phase is the session's")
         #expect(live["connect_started_at"]?.stringValue == "2023-11-14T22:13:20Z")
         // A picture showed: the read names the stage it reached and when each stage before it ended.
@@ -265,6 +271,8 @@ struct MacScreenStateControlTests {
         #expect(live["decode_present_ms"]?.objectValue?["p50"]?.doubleValue == 11)
         #expect(live["decode_present_ms"]?.objectValue?["count"]?.doubleValue == 1)
         #expect(live["unpresented_frames"]?.doubleValue == 1)
+        // The first frame's picture had content: the probe reads it as not flat.
+        #expect(live["first_luma_variance"]?.doubleValue == 812.3 && live["luma_variance"]?.doubleValue == 812.3)
         #expect(try rows(pages, tab: "other").isEmpty)
         pages.tabClosed("a")
         pages.tabClosed("home")
@@ -296,5 +304,52 @@ struct MacScreenStateControlTests {
         let line = try #require(source.split(separator: "\n").first { $0.contains("const MAC_SCREENS_METHOD: &str = ") })
         let method = try #require(line.split(separator: "\"").dropFirst().first.map(String.init))
         #expect(method == MacScreenPages.releaseMethods.first)
+    }
+}
+
+/// `mac_screen.state` answers within its own bound while the main actor is busy: the main actor's answer when it
+/// comes in time, else the last one it gave, marked `pending: main_actor` (Leo's NIGHTLY gave the CLI no answer
+/// in 5 s while other socket calls answered).
+struct MacScreenStateBoundTests {
+    @Test func aSlowReadAnswersAtTheBoundNotWhenTheReadEnds() async {
+        let start = ContinuousClock.now
+        let value = await MacScreenPages.answerWithin(.milliseconds(50)) {
+            // wakeup-allow: a test's stand-in for a main actor busy past the bound
+            try? await Task.sleep(for: .seconds(2))
+            return ["tabs": .array([])]
+        }
+        #expect(value == nil)
+        #expect(ContinuousClock.now - start < .seconds(1))
+    }
+
+    @Test func aReadInTimeIsTheAnswer() async {
+        let value = await MacScreenPages.answerWithin(.seconds(5)) { ["tabs": .array([]), "hub": .null] }
+        #expect(value?.objectValue?["tabs"]?.arrayValue?.isEmpty == true)
+    }
+
+    @Test func aCachedReplySaysWhatIsPendingAndFiltersItsTab() throws {
+        let answer: CmuxNextSettings.JSONValue = [
+            "tabs": .array([["tab": "a", "store_tab": "s1"], ["tab": "b", "store_tab": .null]]),
+            "hub": ["running": true],
+        ]
+        let cached = MacScreenPages.stateReply((answer, 1200), tab: "s1", fresh: false)
+        let object = try #require(cached.objectValue)
+        #expect(object["pending"]?.stringValue == "main_actor")
+        #expect(object["cached_age_ms"] == .some(.number(1200)))
+        #expect(object["tabs"]?.arrayValue?.compactMap { $0.objectValue?["tab"]?.stringValue } == ["a"])
+        #expect(object["hub"]?.objectValue?["running"]?.boolValue == true)
+
+        let fresh = try #require(MacScreenPages.stateReply((answer, nil), tab: nil, fresh: true).objectValue)
+        #expect(fresh["pending"] == .some(.null))
+        #expect(!fresh.keys.contains("cached_age_ms"))
+        #expect(fresh["tabs"]?.arrayValue?.count == 2)
+    }
+
+    @Test func withNoAnswerYetTheReplyIsEmptyNotAnError() throws {
+        let object = try #require(MacScreenPages.stateReply(MacScreenStateCache().cached(), tab: nil, fresh: false).objectValue)
+        #expect(object["pending"]?.stringValue == "main_actor")
+        #expect(object["cached_age_ms"] == .some(.null))
+        #expect(object["tabs"]?.arrayValue?.isEmpty == true)
+        #expect(object["hub"] == .some(.null))
     }
 }

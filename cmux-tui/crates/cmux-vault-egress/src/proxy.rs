@@ -1,5 +1,5 @@
 //! The listener: `CONNECT` only. Intercepted hosts get the header rewrite;
-//! every other host a blind tunnel.
+//! every other host a blind tunnel (never the held hub, [`Hold`]).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -164,9 +164,19 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    let intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
-    // A held host unreachable now is still accepted: its requests wait for it ([`Hold`]).
-    let held = intercept && config.holds(&host, port);
+    // A held host (the joined hub) is always intercepted, even when the policy does not serve
+    // its credential just now (a daemon restart before the flag is back, a credential that does
+    // not read): its model requests then wait for the fill and are answered 503 with
+    // `Retry-After` when it never comes (`vault.egress_unfilled`). A blind tunnel there carried
+    // the placeholder on every request for the connection's life, each answered 503 "sent the
+    // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
+    // sessions, retried every 5-6 min for 40 min, after one daemon restart).
+    let held = dns_name(&host) && config.holds(&host, port);
+    let served = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    if held && !served {
+        tracing::warn!(host = %host, port, code = "vault.egress_hub_not_served", "vault egress: hub CONNECT intercepted before its credential is served");
+    }
+    let intercept = served || held;
     let upstream = match open(&config.resolver, &host, port, intercept).await {
         Ok(stream) => Some(stream),
         Err(Refused::Denied) => {
@@ -477,6 +487,9 @@ async fn forward(
     }
     let held =
         config.hold.as_ref().filter(|h| h.wants(req.method(), req.uri().path(), &host, port));
+    // A held request keeps its placeholders, so a retry after a hub 401 puts in the credential
+    // as it is then (a rotated or re-read machine key; `hold.rs`, `Fresh`).
+    let placeholders = held.is_some().then(|| req.headers().clone());
     let mut used = match fill(req.headers_mut(), &(config.policy)(), &host, port) {
         Ok(used) => used,
         Err(answer) => return Ok(*answer),
@@ -532,9 +545,19 @@ async fn forward(
             return Ok(status(StatusCode::BAD_REQUEST, "request body failed\n"));
         };
         let (head, answer) = oneshot::channel();
+        let fresh: Option<crate::hold::Fresh> = placeholders.map(|placeholders| {
+            let (config, host) = (config.clone(), host.clone());
+            Box::new(move || {
+                let mut headers = placeholders.clone();
+                fill(&mut headers, &(config.policy)(), &host, port)
+                    .ok()
+                    .filter(|_| !unfilled(&headers))
+                    .map(|_| headers)
+            }) as crate::hold::Fresh
+        });
         scope.spawn_until_cancelled(
             "vault-egress hold",
-            crate::hold::run(upstream, parts, body, timings, head, host),
+            crate::hold::run(upstream, parts, body, timings, head, host, fresh),
         );
         return Ok(answer
             .await

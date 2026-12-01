@@ -372,3 +372,134 @@ fn an_updated_helper_takes_the_next_call_with_no_relaunch() {
     assert_eq!(recv(&mut r)["result"]["is_error"], false);
     let _ = std::fs::remove_file(&exe);
 }
+
+// #66870: in a build with no cmux Remote (Release, NIGHTLY) the menu bar's Computer Use row
+// listed no agent, and its Stop and Show Window failed: the daemon's own worker sent no
+// activity, and `computer_use.session` never reached it.
+#[test]
+fn the_workers_activity_reaches_the_app_and_the_persons_stop_and_show_window_reach_the_worker() {
+    let f = fixture("activity", Mode::FullAccess, InProcess::default());
+    let (tx, rx) = mpsc::channel::<Value>();
+    let tx = Mutex::new(tx);
+    f.host.on_activity(Arc::new(move |payload| {
+        let _ = lock(&tx).send(payload);
+    }));
+    // No worker runs: nothing to control, and it starts none.
+    let refused = f.host.session_control("stop", "s", "Claude Code").unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert_eq!(f.launcher.launches.load(Ordering::SeqCst), 0);
+
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "s", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    // The first event may come before the call named its app (a look first): the one that names it.
+    let until = |what: &str, done: &dyn Fn(&Value) -> bool| loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}"));
+        assert_eq!(event["event"], "computer-use-activity");
+        if done(&event) {
+            break event;
+        }
+    };
+    let event = until("an activity event with the app", &|e| e["sessions"][0]["app"].is_object());
+    let row = &event["sessions"][0];
+    assert_eq!(row["session"], "s", "{event}");
+    assert_eq!(row["label"], "Claude Code");
+    assert_eq!(row["app"]["id"], "com.apple.Safari");
+    assert!(row["last_action_ms"].as_i64().is_some());
+    assert_eq!(f.host.activity(), event["sessions"]);
+    assert_eq!(f.host.status()["activity"], event["sessions"]);
+
+    // Show Window: the agent's last window, raised.
+    let raised = f.host.session_control("raise_window", "s", "").unwrap();
+    assert_eq!(raised["raised"], true, "{raised}");
+    assert_eq!(raised["window"], "1");
+    // Stop: answered, the row says stopped, and the agent's next call is refused.
+    let stopped = f.host.session_control("stop", "s", "Claude Code").unwrap();
+    assert_eq!(stopped["stopped"], true);
+    until("the stopped row", &|e| e["sessions"][0]["stopped"] == true);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 2, "method": "tools/call", "name": "click", "session": "s",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c2"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["code"], cmux_computer_use::stop::STOPPED_CODE);
+    assert_eq!(f.host.session_control("pause", "s", "").unwrap_err().0, "bad_request");
+
+    // The worker goes away: its rows go with it.
+    lock(&f.host.inner.link).clone().unwrap().close();
+    until("the rows to clear", &|e| e["sessions"] == json!([]));
+}
+
+#[test]
+fn revoke_sessions_and_restart_clear_stopped_activity_and_idle_sessions_auto_expire() {
+    let f = fixture("activity_clear", Mode::FullAccess, InProcess::default());
+    let (tx, rx) = mpsc::channel::<Value>();
+    let tx = Mutex::new(tx);
+    f.host.on_activity(Arc::new(move |payload| {
+        let _ = lock(&tx).send(payload);
+    }));
+    let until = |what: &str, done: &dyn Fn(&Value) -> bool| loop {
+        let event = rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| panic!("{what}"));
+        assert_eq!(event["event"], "computer-use-activity");
+        if done(&event) {
+            break event;
+        }
+    };
+
+    // 1. Stop followed by revoke_sessions (Stop Computer Use) clears the stopped session.
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 1, "method": "tools/call", "name": "click", "session": "s1", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c1"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s1 active", &|e| e["sessions"].as_array().is_some_and(|rows| !rows.is_empty()));
+    f.host.session_control("stop", "s1", "Claude Code").unwrap();
+    until("s1 stopped", &|e| e["sessions"][0]["stopped"] == true);
+    f.host.edit_approvals("revoke_sessions", "").unwrap();
+    until("revoke_sessions clears s1", &|e| e["sessions"] == json!([]));
+    assert_eq!(f.host.activity(), json!([]));
+
+    // 2. Restart clears any listed session even though `restart` takes `link` before closing it.
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 2, "method": "tools/call", "name": "click", "session": "s2", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c2"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s2 active", &|e| e["sessions"][0]["session"] == "s2");
+    let restarted = f.host.restart(ENDPOINT_WAIT);
+    assert_eq!(restarted["restarted"], true);
+    until("restart clears s2", &|e| e["sessions"] == json!([]));
+
+    // 3. An un-ended session auto-expires on its timer without any further activity line.
+    f.host.inner.activity_forget_after_ms.store(80, Ordering::Relaxed);
+    let endpoint = f.host.endpoint(ENDPOINT_WAIT);
+    let (mut w, mut r) = agent(&endpoint);
+    writeln!(
+        w,
+        "{}",
+        json!({"id": 3, "method": "tools/call", "name": "click", "session": "s3", "label": "Claude Code",
+        "arguments": {"window_id": "1", "element_id": "e1"}, "call_id": "c3"})
+    )
+    .unwrap();
+    assert_eq!(recv(&mut r)["result"]["is_error"], false);
+    until("s3 active", &|e| e["sessions"][0]["session"] == "s3");
+    until("s3 auto-expires", &|e| e["sessions"] == json!([]));
+    assert_eq!(f.host.activity(), json!([]));
+}
