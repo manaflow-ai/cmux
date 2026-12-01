@@ -1,7 +1,7 @@
-//! `acpmux machine-logout [--provider claude|codex|gemini|pi|all]`: break glass on the person's agent
-//! VM (the Mac's `cmux vm logout --machine vm_…` runs it there): sign this machine out of each
-//! provider with the CLI's own logout, take its login files off, and read back that none stays
-//! (`agent_login/machine_sign_out.rs`).
+//! `acpmux machine-logout [--provider claude|codex|gemini|antigravity|opencode|pi|all]`: break
+//! glass on the person's agent VM (the Mac's `cmux vm logout --machine vm_…` runs it there): sign
+//! this machine out of each provider with the CLI's own logout, take its login files off, and read
+//! back that none stays (`agent_login/machine_sign_out.rs`).
 //!
 //! With the daemon running it asks `_acpmux/agent_login/logout`, so every chat on the login reads
 //! its sign-in again and its card says signed out. With no daemon it signs out here, the same
