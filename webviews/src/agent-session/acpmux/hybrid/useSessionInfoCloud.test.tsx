@@ -58,7 +58,13 @@ const KEEP = { lit: false, used: 0, total: 1 };
 
 test("Rust's subscription gate closes Cloud and AutoCloud for a chat already in Cloud, and drops Keep Running", async () => {
   await act(async () => setExperimentSwitches({ [CLOUD_TOGGLE_SWITCH]: true }));
-  const gated = render({ mode: "cloud", at: "cloud", modes: ["local", "auto", "cloud"], keep: KEEP, gate: { why: "no-plan" } });
+  const gated = render({
+    mode: "cloud",
+    at: "cloud",
+    modes: ["local", "auto", "cloud"],
+    keep: KEEP,
+    gate: { why: "no-plan" },
+  });
   expect(gated.gate).toEqual({ why: "no-plan" });
   expect(gated.control?.blocked).toEqual({ why: "no-plan" });
   expect(gated.control?.setLit).toBeUndefined();
@@ -70,6 +76,11 @@ test("without the gate, blocked and Keep Running are Rust's own", async () => {
   expect(open.gate).toBeUndefined();
   expect(open.control?.blocked).toBeUndefined();
   expect(open.control?.setLit).toBeDefined();
-  const blocked = render({ mode: "local", at: "local", modes: ["local", "auto", "cloud"], blocked: { why: "signed-out" } });
+  const blocked = render({
+    mode: "local",
+    at: "local",
+    modes: ["local", "auto", "cloud"],
+    blocked: { why: "signed-out" },
+  });
   expect(blocked.control?.blocked).toEqual({ why: "signed-out" });
 });
