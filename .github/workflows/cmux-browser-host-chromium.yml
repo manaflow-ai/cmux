@@ -20,6 +20,10 @@ on:
       - ".github/workflows/cmux-browser-host-chromium.yml"
       - "tests/browser-parity/package.json"
       - "tests/browser-parity/package-lock.json"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/playwright-apt-cache/action.yml"
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
+      - "scripts/ci/ensure-system-chrome.sh"
   workflow_dispatch:
 
 permissions:

@@ -42,7 +42,9 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         var cursors: AsyncStream<RemoteCursorState>.Continuation?
         var services: AsyncStream<RemoteRdJSON>.Continuation?
         var hostStats: AsyncStream<RemoteRdHostStats>.Continuation?
-        var clipboardTexts: AsyncStream<String>.Continuation?
+        var clipboardItems: AsyncStream<RemoteClipboardItem>.Continuation?
+        /// The session's clipboard carries images and files (welcome listed `clipboard.media`).
+        var clipboardMedia = false
         /// Host stats reports seen (one in five is logged).
         var statsReports = 0
         /// rb/1 popup surface streams and their buffered units.
@@ -105,7 +107,11 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         guard let core = RemoteRdSession(carrier: .stream), let input = RemoteRdInput(carrier: .stream) else { return nil }
         var streamHello = hello
         streamHello.udpPort = nil
-        if clipboard, !streamHello.caps.contains(RemoteRdHello.clipboardTextCap) { streamHello.caps.append(RemoteRdHello.clipboardTextCap) }
+        if clipboard {
+            for cap in [RemoteRdHello.clipboardTextCap, RemoteRdHello.clipboardMediaCap] where !streamHello.caps.contains(cap) {
+                streamHello.caps.append(cap)
+            }
+        }
         offersClipboard = clipboard
         self.carrier = carrier
         self.hello = streamHello
@@ -325,7 +331,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
         while let message = try? engine.core.popMessage() {
             switch message {
             case let .control(json):
-                if let text = engine.clipboard?.receive(control: json) { _ = state.withLock { $0.clipboardTexts?.yield(text) } }
+                if let item = engine.clipboard?.receiveItem(control: json) { _ = state.withLock { $0.clipboardItems?.yield(item) } }
                 guard let control = try? RemoteRdControl.parse(json) else { continue }
                 if let line = Self.noteHost(control), !engine.handshake.isEnded { engine.endReason = line }
                 if case let .service(service, body) = control, service == hello.service, !engine.handshake.isEnded {
@@ -377,7 +383,11 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
             engine.upstream = RemoteUpstreamConsent(welcomeCaps: welcome.caps ?? [])
         }
         if engine.clipboard == nil, offersClipboard, let caps = engine.handshake.welcome?.caps, caps.contains(RemoteRdHello.clipboardTextCap) {
-            engine.clipboard = RemoteRdClipboard()
+            let clipboard = RemoteRdClipboard()
+            let media = caps.contains(RemoteRdHello.clipboardMediaCap)
+            clipboard?.setMedia(media)
+            engine.clipboard = clipboard
+            state.withLock { $0.clipboardMedia = media && clipboard != nil }
         }
         guard let consent = engine.upstream else { return }
         switch control {
@@ -462,7 +472,7 @@ public nonisolated final class RemoteRdStreamTransport: RemoteViewStreamSource, 
             state.cursors?.finish()
             state.services?.finish()
             state.hostStats?.finish()
-            state.clipboardTexts?.finish()
+            state.clipboardItems?.finish()
             state.surfaces.endAll()
             state.statuses?.finish()
         }

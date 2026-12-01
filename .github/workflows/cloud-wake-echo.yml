@@ -81,9 +81,14 @@ jobs:
           team=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-team: *\(team_[a-z0-9]\{1,40\}\) *$/\1/p' | head -n 1)
           team_arg=""; if [ -n "$team" ]; then team_arg="--team $team"; echo "wake-echo: team ${team}"; fi
           printf '%s' "$team" > "$out/team"
+          # `wake-echo-provider-poll: MS` alone on a body line (50-10000): a diagnostic run that also reads the provider's
+          # own state of the VM (cmux-vm GET /v1/vms/{id}, a live Freestyle read) every MS from just before each pause
+          # until the start answers, on the runner clock beside the guest's stop and resume (cmuxterm-hq#42804). Off by default.
+          poll=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-provider-poll: *\([0-9]\{2,5\}\) *$/\1/p' | head -n 1)
+          poll_arg=""; if [ -n "$poll" ] && [ "$poll" -ge 50 ] && [ "$poll" -le 10000 ]; then poll_arg="--wake-echo-provider-poll $poll"; echo "wake-echo: provider poll every ${poll} ms"; fi
           bun scripts/cmux-next/cloud-journey.ts --backend "$backend" --out "$out" --model stub \
             --wake-cleanup-record "$out/created-machine.json" \
-            --cleanup-created-ids-only --wake-echo 50 --wake-echo-hold "$hold" --wake-echo-deadline "$deadline" $quiet $provider_arg $team_arg
+            --cleanup-created-ids-only --wake-echo 50 --wake-echo-hold "$hold" --wake-echo-deadline "$deadline" $quiet $provider_arg $team_arg $poll_arg
       - name: Delete this run's machine
         if: always()
         timeout-minutes: 6

@@ -73,26 +73,24 @@ const SECONDS = Number(flag("--seconds") ?? 60);
 const WARM = Number(flag("--warm") ?? 5);
 const OUT = flag("--out");
 const PROFILE = argv.includes("--profile");
-/// --trace FILE: a Chrome trace of the measured window (toplevel tasks, style, layout, paint, GC, compile) and the CPU
-/// profile beside it, as {trace, profile} JSON, for scripts/measure/replay-attribution.py to attribute every main-thread
-/// task over 8 ms to its owner. Tracing costs the page time of its own, so a traced run's busy % reads high.
+/// --trace FILE: writes {trace, profile} JSON (Chrome trace of the measured window plus CPU profile) for
+/// scripts/measure/replay-attribution.py to attribute main-thread tasks over 8 ms. Tracing costs page time, so busy % reads high.
 const TRACE = flag("--trace");
 const PAINTER = flag("--painter") ?? "react";
 const HIDDEN_PAGE = flag("--hidden-page") ?? "off";
-/// hiddenRebuild.ts LAST_REBUILD_KEY: the hold arm stamps it far ahead, so the page's minimum gap never passes.
+/// hiddenRebuild.ts LAST_REBUILD_KEY: the hold arm stamps it far ahead so the minimum gap never passes.
 const LAST_REBUILD_KEY = "cmux.hiddenRebuild.at";
-/// How often a hidden arm reads the main thread's task time, so a reload (which starts the counters over) loses at most
-/// this much of the window.
+/// How often a hidden arm reads main-thread task time; a reload resets the counters, losing at most this much.
 const HIDDEN_SAMPLE_MS = 2_000;
-/// --history-rows N: the chat is open on N rows already (longLog's finished turns, served in the attach), and the
-/// recorded log then streams live on top of them: the "100k-row chat open under load" case. 0 (default) attaches empty.
+/// --history-rows N: chat opens with N rows already (longLog's finished turns, served in the attach), then the
+/// recorded log streams live on top: the "100k-row chat open under load" case. 0 attaches empty.
 const HISTORY_ROWS = Number(flag("--history-rows") ?? 0);
-/// Fewer gaps than this in the window is no frame p95 (the goal's sensor holds the same floor, perf_sensor.py).
+/// Fewer gaps than this is no frame p95 (same floor as the goal's sensor, perf_sensor.py).
 const MIN_FRAMES = 60;
 /// frameTally.ts BUCKET_MS and BUCKETS: bucket i holds gaps in [i * 0.1, (i + 1) * 0.1) ms; BUCKETS holds 100 ms+.
 const BUCKET_MS = 0.1;
 const BUCKETS = 1000;
-/// frameTally.ts FLUSH_MS, plus margin: the window's last gaps arrive at most this long after it closes.
+/// frameTally.ts FLUSH_MS plus margin: the last gaps arrive at most this long after the window closes.
 const FLUSH_WAIT_MS = 6_000;
 if (
   ![RATE, SECONDS, WARM].every((n) => Number.isFinite(n) && n > 0) ||
@@ -106,7 +104,7 @@ if (
   process.exit(2);
 }
 
-/** p-th quantile (0..1) of a bucketed tally, in ms (pure). The overflow bucket reads as its floor, 100 ms. */
+/** p-th quantile (0..1) of a bucketed tally, in ms (pure). Overflow bucket reads as 100 ms. */
 export function quantile(counts: Map<number, number>, p: number): number | null {
   const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
   if (total === 0) return null;
@@ -119,7 +117,7 @@ export function quantile(counts: Map<number, number>, p: number): number | null 
   return null;
 }
 
-/** Adds one `_acpmux/perf {op:"tally"}` request's gaps into counts (pure on its input; ignores anything else). */
+/** Adds one `_acpmux/perf {op:"tally"}` request's gaps into counts (pure; ignores other input). */
 export function addTally(counts: Map<number, number>, params: unknown): number {
   const p = params as {
     op?: unknown;
@@ -171,7 +169,6 @@ type Reading = {
   at: string;
 };
 
-/// The renderer main thread's task time (wall) and CPU time so far, in seconds.
 async function taskSeconds(cdp: CDPSession): Promise<{ task: number; cpu: number }> {
   const { metrics } = (await cdp.send("Performance.getMetrics")) as {
     metrics: { name: string; value: number }[];
@@ -180,14 +177,12 @@ async function taskSeconds(cdp: CDPSession): Promise<{ task: number; cpu: number
   return { task: read("TaskDuration"), cpu: read("ThreadTime") };
 }
 
-/// `seconds` of the window's `wallMs`, as a percentage to one decimal.
 function pctOfWall(seconds: number, wallMs: number): number | null {
   return wallMs > 0 ? Math.round((seconds * 1000 * 1000) / wallMs) / 10 : null;
 }
 
-/// The log with `rows` rows of finished history before it (pure): longLog's turns, then the log's records renumbered
-/// after them into the history's session, so the attach serves the history and the replay streams the log live.
-/// `live` is how many records the replay streams.
+/// The log preceded by `rows` rows of finished history (pure): longLog's turns, then the log's records renumbered
+/// into the history's session. `live` is how many records the replay streams.
 export function withHistory(log: ReplayLog, rows: number): ReplayLog & { live: number } {
   if (rows <= 0) return { ...log, live: log.events.length };
   const sample = longLog({ turns: 200, checkpoints: [] });
@@ -218,7 +213,7 @@ async function run(): Promise<Reading> {
   const history = log.events.length - log.live;
   const releases: (() => unknown)[] = [];
   try {
-    // ---------- the stand-in acpmux: serves the session, keeps the frame tally the page sends ----------
+    // ---------- stand-in acpmux: serves the session, keeps the page's frame tally ----------
     let served = history;
     let status = "running";
     // Every attached socket gets the records: the worker arm's painter attaches beside the pane.
@@ -281,7 +276,7 @@ async function run(): Promise<Reading> {
           };
           if (message.method === "_acpmux/attach") sockets.add(ws);
           if (message.method === "_acpmux/perf" && measuring) {
-            // The arm's painter counts as the reading; a tally without `painter` is the pane's.
+            // The arm's painter is the reading; a tally without `painter` is the pane's.
             const by = (message.params as { painter?: string } | null)?.painter ?? "react";
             if (by === PAINTER) addTally(counts, message.params);
             else if (by === "react") addTally(paneCounts, message.params);
@@ -387,8 +382,8 @@ async function run(): Promise<Reading> {
     }
     const endpoint = `ws://127.0.0.1:${daemon.port}/`;
     if (PAINTER === "native")
-      // The real pane with Experiments `nativeTranscript` on, as the app's push would set it the moment the
-      // pane installs its bridge (pane/paneSnapshot.ts): the Rust transcript's Worker paints the viewport.
+      // Real pane with Experiments `nativeTranscript` on, as the app's push sets it when the pane installs its bridge
+      // (pane/paneSnapshot.ts): the Rust transcript's Worker paints the viewport.
       await page.addInitScript(() => {
         let bridge: { applyExperiments?: (value: unknown) => void } | undefined;
         Object.defineProperty(window, "cmuxAcpmuxBridge", {
@@ -408,8 +403,8 @@ async function run(): Promise<Reading> {
     const url =
       `http://127.0.0.1:${statics.port}/${PAINTER === "dom-floor" ? "__painter-dom.html" : ""}#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}` +
       `&token=t&session=${encodeURIComponent(log.sessionId)}` +
-      // A shipped build's scheme, as Leo's NIGHTLY names: the dev host's default `cmux-dev` turns on the dev-only
-      // layout-motion audit (devMotionAudit.ts), which sampled every box each frame and was ~8% of this reading.
+      // Shipped-build scheme, as Leo's NIGHTLY names: the dev default `cmux-dev` enables the dev-only layout-motion
+      // audit (devMotionAudit.ts), ~8% of this reading.
       `&scheme=cmux` +
       (PAINTER === "native" ? "&nativeTally=1" : "");
     const consoleTail: string[] = [];
@@ -440,7 +435,7 @@ async function run(): Promise<Reading> {
         `${log.name}: the pane never attached (${sockets.size}/${want} sockets after ${Date.now() - attachStart} ms); console: ${consoleTail.slice(-8).join(" | ")}`,
       );
 
-    // ---------- the replay: RATE records a second on the stand-in's clock, never waiting on a frame ----------
+    // ---------- replay: RATE records a second on the stand-in's clock, never waiting on a frame ----------
     let sent = 0;
     const tickMs = 25;
     const perTick = RATE * (tickMs / 1000);
@@ -467,15 +462,15 @@ async function run(): Promise<Reading> {
           "v8.execute",
           "blink.user_timing",
           "disabled-by-default-v8.gc",
-          // TRACE_INVALIDATION=1: which node's style/layout/paint change invalidated each repaint (DevTools'
-          // "paint invalidation" records); off by default, since tracking them costs the renderer time itself.
+          // TRACE_INVALIDATION=1: which node's change invalidated each repaint (DevTools "paint invalidation");
+          // off by default since tracking costs renderer time.
           ...(process.env.TRACE_INVALIDATION === "1"
             ? ["disabled-by-default-devtools.timeline.invalidationTracking"]
             : []),
         ],
       });
-    // RENDERS=1: the components React committed in the window and why each record redrew the pane (perf.ts
-    // `renders`, paneSnapshot.ts `redrawCause`); counting turns the pane's perf on, so its busy is not a clean one.
+    // RENDERS=1: components React committed in the window and why each record redrew the pane (perf.ts `renders`,
+    // paneSnapshot.ts `redrawCause`); turns the pane's perf on, so busy is not clean.
     const RENDERS = process.env.RENDERS === "1";
     if (RENDERS) await page.evaluate(() => (window as any).cmuxAcpmuxDebug?.renders?.());
     const pageStart = await page.evaluate(() => performance.now());
@@ -487,7 +482,7 @@ async function run(): Promise<Reading> {
       await page.waitForTimeout(SECONDS * 1000);
       taskAfter = await taskSeconds(cdp);
     } else {
-      // A rebuild's reload starts the page's counters over: sum each stretch, a drop meaning a new document.
+      // A rebuild's reload resets the page's counters: sum each stretch; a drop means a new document.
       const sum = { task: taskBefore.task, cpu: taskBefore.cpu };
       let last = taskBefore;
       while (performance.now() - wallBefore < SECONDS * 1000) {
@@ -511,8 +506,8 @@ async function run(): Promise<Reading> {
       const profile = ((await cdp.send("Profiler.stop")) as { profile: CpuProfile }).profile;
       if (PROFILE) printProfile(profile, "replay", wallMs);
       if (TRACE) {
-        // The trace's bytes go to the file as they came (no parse and re-stringify: a minute's trace is hundreds of
-        // MB), after the profile, so replay-attribution.py reads the profile first and streams the trace's events.
+        // Trace bytes are written as they came (a minute's trace is hundreds of MB), after the profile, so
+        // replay-attribution.py reads the profile first, then streams the trace events.
         const fd = fs.openSync(TRACE, "w");
         fs.writeSync(fd, `{"profile":${JSON.stringify(profile)},"trace":`);
         fs.writeSync(fd, await browser.stopTracing());
@@ -534,7 +529,7 @@ async function run(): Promise<Reading> {
       for (const [name, count] of top) console.log(`  ${String(count).padStart(6)}  ${name}`);
     }
     clearInterval(timer);
-    // The tally's last flush (at most FLUSH_MS after the window's last frames) still counts.
+    // The tally's last flush (at most FLUSH_MS after the last frames) still counts.
     await page.waitForTimeout(FLUSH_WAIT_MS);
     measuring = false;
     const long = (await page.evaluate(
@@ -542,7 +537,7 @@ async function run(): Promise<Reading> {
         (window as unknown as { __long: { at: number; ms: number }[] }).__long.filter(
           (t) => t.at >= from && t.at <= to,
         ),
-      // After a rebuild the page's clock and its long-task list started over: count the new document's whole list.
+      // After a rebuild the page's clock and long-task list restart: count the new document's whole list.
       [navigations > 0 ? 0 : pageStart, pageEnd] as const,
     )) as { at: number; ms: number }[];
     const frames = [...counts.values()].reduce((sum, n) => sum + n, 0);
@@ -608,8 +603,8 @@ if (import.meta.main) {
         `${reading.renderer_main_busy_pct ?? "null"}% busy on ${reading.renderer_main_cpu_pct ?? "null"}% CPU, ${reading.records} records in ${reading.seconds} s`,
     );
   } catch (error) {
-    // One line with the cause: a vite build error's message starts "Build failed with 1 error:" and names the file
-    // and the Babel error only on the lines after it, and the sensor keeps a log's tail, which is stack frames.
+    // One-line cause: a vite build error's message starts "Build failed with 1 error:" and names the file and Babel
+    // error only afterward, while the sensor keeps a log's tail (stack frames).
     const message = error instanceof Error ? error.message : String(error);
     const cause = message
       .split("\n")

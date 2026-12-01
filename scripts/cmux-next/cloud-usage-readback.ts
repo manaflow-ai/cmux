@@ -49,14 +49,15 @@ async function main(): Promise<number> {
   const api = new Api(backend.api);
   api.bearer = access;
 
-  const before = await api.op("cloud.usage.current", {});
+  // cloud.usage.current is a read (server ops/mod.rs Kind::Read): POST /v1/read. /v1/ops answers "unknown mutation" (journey run 46340346679).
+  const before = await api.read("cloud.usage.current", {});
   const r = spawnSync(cmux, ["vm", "usage", "--json"], {
     env: { ...env, CMUX_CLOUD_ACCESS_TOKEN: access, CMUX_CLOUD_API_URL: backend.api, CMUX_DOGFOOD_STACK_PASSWORD: "" },
     encoding: "utf8",
     timeout: 120_000,
   });
-  const after = await api.op("cloud.usage.current", {});
-  const summary = await api.op("usage.summary", {}).catch((e: Error) => ({ unread: scrub(e.message, secrets) }));
+  const after = await api.read("cloud.usage.current", {});
+  const summary = await api.read("usage.summary", {}).catch((e: Error) => ({ unread: scrub(e.message, secrets) }));
   const out = scrub(r.stdout ?? "", secrets);
   if (r.status !== 0) return fail(`cmux vm usage --json exited ${r.status}: ${scrub(r.stderr ?? "", secrets).slice(-1500) || out.slice(-1500)}`);
   let answer: any;

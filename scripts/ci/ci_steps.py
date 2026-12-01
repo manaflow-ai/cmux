@@ -666,7 +666,45 @@ def audited(key: str, env: dict[str, str]) -> bool:
     return int(hashlib.sha256(seed).hexdigest()[:8], 16) % 100 < AUDIT_PERCENT
 
 
+# Steps a job runs once more after they exited non-zero on an infra failure (infra_failure.py: the network, GitHub's
+# 5xx, a killed rustc, a busy cache or git lock) with no compile error or failed test in their output. Goal
+# ci-false-reds-under-half-pct: 182 rerun-green reds in the 24 h to 2026-11-30 12Z fell over about 70 signatures,
+# most of five or fewer, which a whole-job rerun cleared; this clears them inside the job, where the attempt stays green.
+INFRA_RETRY_MAX = int(os.environ.get("CI_INFRA_RETRY_MAX", "3"))
+INFRA_RETRY_PAUSE_S = 10.0
+_infra_retry_lock = threading.Lock()
+_infra_retries = [0]
+
+
 def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
+    """Run the step to its end or its timeout (run_step_once); once more after an exit whose output infra_failure.py
+    calls a retryable infra failure, up to INFRA_RETRY_MAX steps a job. A stopped step and a timeout are not retried
+    here (contended_retries owns a timeout)."""
+    result = run_step_once(step, env, stop)
+    if result.code in (0, None) or (stop is not None and stop.is_set()):
+        return result
+    try:
+        import infra_failure  # scripts/ci, beside this file
+    except ImportError:
+        return result
+    p = infra_failure.retryable(result.output)
+    if p is None:
+        return result
+    with _infra_retry_lock:
+        if _infra_retries[0] >= INFRA_RETRY_MAX:
+            return result
+        _infra_retries[0] += 1
+    print(infra_failure.warning(step.name, "step", p, f"running it once more in {INFRA_RETRY_PAUSE_S:.0f} s"),
+          flush=True)
+    time.sleep(INFRA_RETRY_PAUSE_S)
+    second = run_step_once(step, env, stop)
+    print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
+                                else f"it failed again (exit {second.code})"), flush=True)
+    return Result(step, second.code, result.seconds + second.seconds,
+                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}")
+
+
+def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
     """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None)."""
     start = time.monotonic()
     proc = subprocess.Popen(
@@ -1163,6 +1201,9 @@ def main(argv: list[str] | None = None) -> int:
         shard = parse_shard(args.shard)
     except ValueError as err:
         parser.error(str(err))
+    # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
+    # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
+    os.environ.pop("CI_RUN_SHARD", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
