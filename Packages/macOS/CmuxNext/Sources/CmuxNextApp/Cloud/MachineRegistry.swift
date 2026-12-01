@@ -4,6 +4,7 @@ import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextRemote
+import CmuxNextSidebar
 import CmuxNextWorkspaceRepair
 import Foundation
 import Observation
@@ -54,6 +55,9 @@ final class MachineRegistry {
 
     /// Every machine's daemon update state (the app's ``DaemonUpdates/board``; a test's registry has its own).
     let updates: DaemonUpdateBoard
+    /// The sidebar's machine-header rules, answered once per distinct input (RFD 0226 row 5): a sections pass reads every
+    /// machine's header, and without this each read was a Rust call.
+    let headerRules = SidebarBridgeRules(headers: SidebarHeaderCache())
 
     init(local: DaemonService, updates: DaemonUpdateBoard = DaemonUpdateBoard()) {
         self.local = local
