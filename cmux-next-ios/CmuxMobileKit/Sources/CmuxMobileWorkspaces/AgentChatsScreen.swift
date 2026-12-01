@@ -29,7 +29,14 @@ public final class AgentChatsModel {
     /// list says nothing while it does. A pull to refresh shows its own progress instead.
     public private(set) var refreshing = false
     public var scope: AgentChatScope = .chats
-    public var query = ""
+    public var query = "" {
+        // A search reads a page more of older chats with each change, until the list ends, so
+        // it finds chats past the pages scrolled to (the list starts at the newest dozen).
+        didSet {
+            guard !query.trimmingCharacters(in: .whitespaces).isEmpty, nextCursor != nil else { return }
+            Task { await loadMore() }
+        }
+    }
     /// The chat being opened or archived (its row shows progress; others wait).
     public private(set) var busyID: String?
     /// A refusal to show (an alert).

@@ -11772,6 +11772,95 @@ public func FfiConverterTypeChatAttachment_lower(_ value: ChatAttachment) -> Rus
 
 
 /**
+ * How a connect reads the chat list.
+ */
+public struct ChatListPlan: Equatable, Hashable {
+    /**
+     * Rows of the first page, the one the phone is ready on.
+     */
+    public var firstRows: UInt32
+    /**
+     * Rows of each later page.
+     */
+    public var laterRows: UInt32
+    /**
+     * Older pages are read only when asked for, not after every connect.
+     */
+    public var restOnDemand: Bool
+    /**
+     * Asks open in chats past the first page come by `pendingOnly`, not by the list.
+     */
+    public var pendingByFilter: Bool
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Rows of the first page, the one the phone is ready on.
+         */firstRows: UInt32, 
+        /**
+         * Rows of each later page.
+         */laterRows: UInt32, 
+        /**
+         * Older pages are read only when asked for, not after every connect.
+         */restOnDemand: Bool, 
+        /**
+         * Asks open in chats past the first page come by `pendingOnly`, not by the list.
+         */pendingByFilter: Bool) {
+        self.firstRows = firstRows
+        self.laterRows = laterRows
+        self.restOnDemand = restOnDemand
+        self.pendingByFilter = pendingByFilter
+    }
+
+    
+
+    
+}
+
+#if compiler(>=6)
+extension ChatListPlan: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChatListPlan: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChatListPlan {
+        return
+            try ChatListPlan(
+                firstRows: FfiConverterUInt32.read(from: &buf), 
+                laterRows: FfiConverterUInt32.read(from: &buf), 
+                restOnDemand: FfiConverterBool.read(from: &buf), 
+                pendingByFilter: FfiConverterBool.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: ChatListPlan, into buf: inout [UInt8]) {
+        FfiConverterUInt32.write(value.firstRows, into: &buf)
+        FfiConverterUInt32.write(value.laterRows, into: &buf)
+        FfiConverterBool.write(value.restOnDemand, into: &buf)
+        FfiConverterBool.write(value.pendingByFilter, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatListPlan_lift(_ buf: RustBuffer) throws -> ChatListPlan {
+    return try FfiConverterTypeChatListPlan.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChatListPlan_lower(_ value: ChatListPlan) -> RustBuffer {
+    return FfiConverterTypeChatListPlan.lower(value)
+}
+
+
+/**
  * A prompt still on its way, as the chat draws its row, with the actions it has: Stop (its
  * text back in the composer to edit and send again) and Delete always, Send now when offered.
  */
@@ -28096,6 +28185,41 @@ public func catchUpService() -> String  {
 })
 }
 /**
+ * The plan with recent first on or off.
+ */
+public func chatListPlan(recentFirst: Bool) -> ChatListPlan  {
+    return try!  FfiConverterTypeChatListPlan_lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_chat_list_plan(
+        FfiConverterBool.lower(recentFirst),$0
+    )
+})
+}
+/**
+ * Whether to read the older pages now: never when the list is whole; at once without recent
+ * first (as before); with it, only when something asked for them.
+ */
+public func chatListReadsRest(plan: ChatListPlan, whole: Bool, asked: Bool) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_chat_list_reads_rest(
+        FfiConverterTypeChatListPlan_lower(plan),
+        FfiConverterBool.lower(whole),
+        FfiConverterBool.lower(asked),$0
+    )
+})
+}
+/**
+ * Whether recent first is on for a build with this bundle id, when the person set nothing: on
+ * for the internal TestFlight build and development builds, off for the App Store until a real
+ * phone test passes.
+ */
+public func chatListRecentFirstDefault(bundleId: String) -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_chat_list_recent_first_default(
+        FfiConverterString.lower(bundleId),$0
+    )
+})
+}
+/**
  * The quiet window a chat's outbox starts with, in milliseconds: how long a prompt may go with
  * no progress at all before it comes back (one place for every source's default).
  */
@@ -29690,6 +29814,15 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_catch_up_service() != 29923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_chat_list_plan() != 3741) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_chat_list_reads_rest() != 24376) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_chat_list_recent_first_default() != 19545) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_chat_prompt_default_hold_ms() != 62257) {

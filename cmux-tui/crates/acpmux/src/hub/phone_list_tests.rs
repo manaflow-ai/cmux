@@ -92,6 +92,44 @@ async fn connect_before(client: &mut Client) -> (Read, u64, Value) {
     (read, seq, epoch)
 }
 
+/// The phone's connect with recent first (Leo, 2026-12-01: "why not just have recency for
+/// workspaces/chats? like no more than a dozen or so, but regardless, load fast"): the newest
+/// dozen, and the chats with an open ask (`pendingOnly`). Older pages wait until asked for.
+async fn connect_recent(client: &mut Client) -> (Read, u64, Value) {
+    let mut read = Read::default();
+    let (first, bytes) =
+        call_sized(client, method::MUX_WATCH, json!({"enabled": true, "limit": 12})).await;
+    read.add(&first, bytes);
+    let (seq, epoch) = (first["listSeq"].as_u64().unwrap(), first["listEpoch"].clone());
+    let (pending, bytes) =
+        call_sized(client, method::MUX_SESSIONS, json!({"pendingOnly": true})).await;
+    read.add(&pending, bytes);
+    (read, seq, epoch)
+}
+
+/// The detector for recent first: a phone's first connect costs a dozen rows and about the same
+/// bytes and time from a Mac with 50 chats and one with 10,000. A connect that grows with the
+/// Mac's list (a whole read, or a first page picked by scanning every chat) fails here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recent_first_connect_reads_a_dozen_whatever_the_lists_size() {
+    let mut costs = Vec::new();
+    for chats in [50, 10_000] {
+        let hub = phone_hub(chats).await;
+        let mut phone = Client::new(&hub, Origin::Local).await;
+        let (read, _, _) = connect_recent(&mut phone).await;
+        costs.push(read);
+    }
+    let [small, god] = costs[..] else { unreachable!() };
+    assert_eq!((small.rows, god.rows), (12, 12), "a connect reads the newest dozen");
+    assert_eq!(small.requests, god.requests);
+    assert!(
+        god.bytes <= small.bytes + 64 * 12,
+        "a connect read {} B at 10,000 chats and {} B at 50: it grows with the list",
+        god.bytes,
+        small.bytes
+    );
+}
+
 /// The phone's pull to refresh before the fix (`AcpmuxConnection.wholeList`).
 async fn refresh_before(client: &mut Client) -> Read {
     let mut read = Read::default();
@@ -207,6 +245,36 @@ async fn phone_list_bench() {
             refresh.requests,
             median(refresh_ms),
             connect.bytes / connect.rows.max(1),
+        );
+        let mut recent_ms = Vec::new();
+        let mut recent = Read::default();
+        for _ in 0..RUNS {
+            let mut phone = Client::new(&hub, Origin::Local).await;
+            let started = Instant::now();
+            (recent, _, _) = connect_recent(&mut phone).await;
+            recent_ms.push(started.elapsed());
+        }
+        let mut first_ms = Vec::new();
+        let mut first = Read::default();
+        for _ in 0..RUNS {
+            let mut phone = Client::new(&hub, Origin::Local).await;
+            let started = Instant::now();
+            let (page, bytes) =
+                call_sized(&mut phone, method::MUX_WATCH, json!({"enabled": true, "limit": 100}))
+                    .await;
+            first_ms.push(started.elapsed());
+            first = Read::default();
+            first.add(&page, bytes);
+        }
+        eprintln!(
+            "PERF phone recent-first chats={chats}: connect {} rows {} B {} requests median {:?}; before, the first page alone {} rows {} B median {:?}",
+            recent.rows,
+            recent.bytes,
+            recent.requests,
+            median(recent_ms),
+            first.rows,
+            first.bytes,
+            median(first_ms),
         );
         for k in [1, 20] {
             let (mut connect, mut refresh, mut connect_ms, mut refresh_ms) =

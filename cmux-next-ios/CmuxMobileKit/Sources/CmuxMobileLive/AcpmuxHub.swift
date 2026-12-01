@@ -106,6 +106,14 @@ public final class AcpmuxHub {
     }
     /// The read of the list's later pages on the current connection (`AcpmuxHub+SessionPages.swift`).
     @ObservationIgnored var restOfList: Task<Void, Never>?
+    /// How a connect reads the list (Rust `chat_list_plan`): as before unless the app turns
+    /// recent first on (``AcpmuxHub/settingsListPlan(defaults:bundleID:)``).
+    @ObservationIgnored public var listPlan = AcpmuxListPlan(recentFirst: false)
+    /// Something asked for the older chats (``readOlderChats()``): with recent first, the older
+    /// pages are read from then on, on this connection and the next.
+    @ObservationIgnored var olderChatsAsked = false
+    /// The current bind's request timeout, for an older-page read asked between binds.
+    @ObservationIgnored var bindRequestTimeout: Duration = .seconds(20)
     /// Chats a `session_changed` told since this connection's watch began: newer than any page row.
     @ObservationIgnored var toldSinceWatch: Set<String> = []
     /// Chats purged since this connection's watch began: a later page must not bring them back.
@@ -243,6 +251,7 @@ public final class AcpmuxHub {
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
+        bindRequestTimeout = requestTimeout
         // The whole list held at a cursor: the next watch follows from it. So does a list whose
         // later pages stopped part way (`unreadPages`): the follow brings the rows changed since
         // its position, and the read goes on from where it stopped.
@@ -349,13 +358,21 @@ public final class AcpmuxHub {
                 onWatchEvent?(.sessionsLoaded(Array(next.values)))
             }
             if let cursor = first.cursor {
-                restOfList = Task { [weak self] in
-                    await self?.readRest(after: cursor, on: connection, firstPage: firstIDs, timeout: requestTimeout)
+                // Where the older pages start, now or when asked (recent first): a reconnect
+                // follows the changes and goes on from here, never from the first page again.
+                unreadPages = cursor
+                if listPlan.readsRest(whole: false, asked: olderChatsAsked) {
+                    restOfList = Task { [weak self] in
+                        await self?.readRest(after: cursor, on: connection, firstPage: firstIDs, timeout: requestTimeout)
+                    }
                 }
             }
             // With a cursor, only the page's chats: older rows kept from the last connection carry
             // a stale `lastSeq`; the rest seeds the others once read.
             await seedPending(connection, requestTimeout: requestTimeout, among: first.cursor == nil ? nil : firstIDs)
+            if first.cursor != nil, listPlan.pendingByFilter {
+                await seedOlderPending(connection, requestTimeout: requestTimeout)
+            }
             try Task.checkCancellation()
         } catch {
             guard self.connection === connection else { return }
@@ -431,7 +448,8 @@ public final class AcpmuxHub {
         ], detail: capabilities.sorted().joined(separator: ","))
         for source in liveSources { source.linkUp() }
         onWatchEvent?(.sessionsChanged(changed))
-        if !more, let cursor = resumePages {
+        if !more, let cursor = resumePages,
+           listPlan.readsRest(whole: false, asked: olderChatsAsked) {
             // The follow brought every row changed since; the older pages go on from where the
             // last connection's read stopped (pages are ordered by update time, newest first).
             let held = Set(sessions.keys)

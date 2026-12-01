@@ -58,6 +58,11 @@ import Testing
 
         var position: UInt64 { lock.withLock { head } }
 
+        /// An ask opened in `id` without moving it in the list (a test's old chat).
+        func holdAsk(_ id: String) {
+            lock.withLock { rows[id]?.json["pendingPermissions"] = 1 }
+        }
+
         /// Whether a later page is answered (``pagesBeforeDrop``), counting it.
         func answersPage() -> Bool {
             lock.withLock {
@@ -76,7 +81,7 @@ import Testing
                 let result: [String: Any]
                 switch method {
                 case "initialize":
-                    let capabilities = follows ? ["session-list-follow-v1"] : []
+                    let capabilities = follows ? ["session-list-follow-v1", "session-list-pending-v1"] : []
                     result = ["protocolVersion": 1, "_meta": ["acpmux": ["capabilities": capabilities]]]
                 case "_acpmux/watch":
                     if follows, let after = (params["afterSeq"] as? NSNumber)?.uint64Value {
@@ -91,6 +96,8 @@ import Testing
                     } else {
                         result = page(after: nil, limit: params["limit"] as? Int, reset: false)
                     }
+                case "_acpmux/sessions" where params["pendingOnly"] as? Bool == true:
+                    result = ["sessions": rows.values.map(\.json).filter { ($0["pendingPermissions"] as? Int ?? 0) > 0 }]
                 case "_acpmux/sessions":
                     result = page(after: params["cursor"] as? String, limit: params["limit"] as? Int, reset: false)
                 default:
@@ -211,7 +218,7 @@ import Testing
         await hub.bind(Channel(mac), requestTimeout: .seconds(2))
         _ = await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock())
         // Three pages of 500 arrive, then the fourth never does: the link dropped.
-        let read = AcpmuxHub.firstPageRows + 3 * AcpmuxHub.laterPageRows
+        let read = hub.listPlan.firstRows + 3 * hub.listPlan.laterRows
         let deadline = ContinuousClock.now + Self.wait
         while hub.sessions.count < read, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(10))
@@ -234,5 +241,55 @@ import Testing
         // The changes and the rows not read before; never the ones read already.
         let unread = chats - read
         #expect(mac.rowsRead <= unread + 2, "read \(mac.rowsRead) rows, the rest is \(unread)")
+    }
+
+    /// Recent first (Leo, 2026-12-01: "like no more than a dozen or so, but regardless, load
+    /// fast"): a connect to a Mac with 10,000 chats reads the newest dozen and is ready on them,
+    /// reads no older page until asked, and still learns of an ask open in an old chat. A
+    /// reconnect reads only the changes; asked for, the older pages go on from the stored cursor.
+    @Test func recentFirstReadsADozenAndTheRestOnlyWhenAsked() async throws {
+        let chats = 10_000
+        let mac = Mac(chats: chats)
+        // An ask open in the oldest chat.
+        mac.holdAsk("s0")
+        let hub = AcpmuxHub()
+        hub.listPlan = AcpmuxListPlan(recentFirst: true)
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(hub.sessions.count >= 12)
+        #expect(!hub.listWhole)
+        #expect(hub.unreadPages != nil)
+        #expect(hub.restOfList == nil, "no older page unasked")
+        #expect(mac.rowsRead <= 12 + 1, "connect read \(mac.rowsRead) rows")
+        #expect(hub.sessions["s0"]?.pendingPermissions == 1, "the old chat's ask came by pendingOnly")
+        // Away: two chats change. Back: only the changes.
+        mac.change("s5")
+        mac.change("s7", status: "running", pending: 1)
+        mac.forget()
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        #expect(hub.sessions["s5"]?.status == "running")
+        #expect(hub.sessions["s7"]?.pendingPermissions == 1)
+        #expect(!mac.methods.contains("_acpmux/sessions") || mac.rowsRead <= 4, "reconnect read \(mac.rowsRead) rows")
+        // Asked for (a scroll, a search, a tab naming an older chat): the rest, from the cursor.
+        mac.forget()
+        hub.readOlderChats()
+        await hub.restOfList?.value
+        #expect(hub.listWhole)
+        #expect(hub.sessions.count == chats)
+        #expect(mac.rowsRead <= chats, "read \(mac.rowsRead) rows")
+    }
+
+    /// Off (the App Store until a real-phone test): the connect reads the whole list as before.
+    @Test func recentFirstOffReadsTheWholeList() async throws {
+        let mac = Mac(chats: 700)
+        let hub = AcpmuxHub()
+        #expect(hub.listPlan.firstRows == 100)
+        await hub.bind(Channel(mac), requestTimeout: .seconds(2))
+        #expect(await hub.waitUntilReady(timeout: Self.wait, clock: ContinuousClock()))
+        await hub.restOfList?.value
+        #expect(hub.listWhole)
+        #expect(hub.sessions.count == 700)
     }
 }

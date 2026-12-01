@@ -34,8 +34,11 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
         // acpmux drops a peer's chats (`localOnly`), side chats and sessions another chat's agent
         // started (`topLevelOnly`) before it pages, so a page is this Mac's own top-level chats.
+        // Recent first: the first page is the newest dozen, drawn at once; the list reads a page
+        // more as the reader nears its end.
+        let rows = cursor == nil && acpmux.listPlan.restOnDemand ? acpmux.listPlan.firstRows : Self.chatPageSize
         var params: [String: JSONValue] = [
-            "localOnly": .bool(true), "topLevelOnly": .bool(true), "limit": .number(Double(Self.chatPageSize)),
+            "localOnly": .bool(true), "topLevelOnly": .bool(true), "limit": .number(Double(rows)),
         ]
         if let cursor { params["cursor"] = .string(cursor) }
         let reply: JSONValue
@@ -262,6 +265,8 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
 
     public func terminalChatListedWhole(on macID: String) -> Bool {
         guard canManage(on: macID), let acpmux else { return false }
+        // A terminal tab may name an older chat: with recent first, its pages are read now.
+        if acpmux.isReady, !acpmux.listWhole { acpmux.readOlderChats() }
         return acpmux.isReady && acpmux.listWhole
     }
 

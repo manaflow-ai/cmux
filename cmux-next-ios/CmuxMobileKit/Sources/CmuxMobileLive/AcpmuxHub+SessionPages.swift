@@ -3,6 +3,9 @@ import CmuxMobileAgentChat
 import CmuxMobileTransport
 import Foundation
 import OSLog
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "acpmux")
 
@@ -21,11 +24,65 @@ extension AcpmuxHub {
     /// Tries of one later page before the rest stops (acpmux paces lists: `list.paced`).
     nonisolated static let pageTries = 4
 
-    /// The watch, on, with the newest ``firstPageRows`` rows and the cursor of the rest (nil:
-    /// the list is whole).
-    nonisolated static let firstPageParams: JSONValue = .object([
-        "enabled": .bool(true), "limit": .number(Double(firstPageRows)),
-    ])
+
+    /// `cmuxMobile.settings.recentFirstList`: a connect reads the newest dozen chats and is ready
+    /// on them; older pages only when asked (``readOlderChats()``). Unset: on for TestFlight and
+    /// development builds, off for the App Store (Rust `chat_list_recent_first_default`).
+    nonisolated static let recentFirstKey = "cmuxMobile.settings.recentFirstList"
+
+    /// The list plan the app's setting picks.
+    nonisolated static func settingsListPlan(defaults: UserDefaults = .standard, bundleID: String? = Bundle.main.bundleIdentifier) -> AcpmuxListPlan {
+        #if canImport(CmuxMobileLinkFFI)
+        let on = defaults.object(forKey: recentFirstKey) as? Bool ?? chatListRecentFirstDefault(bundleId: bundleID ?? "")
+        return AcpmuxListPlan(recentFirst: on)
+        #else
+        return AcpmuxListPlan(recentFirst: defaults.bool(forKey: recentFirstKey))
+        #endif
+    }
+
+    /// The watch's first page, as many rows as the plan's first page.
+    var firstPageParams: JSONValue {
+        .object(["enabled": .bool(true), "limit": .number(Double(listPlan.firstRows))])
+    }
+
+    /// The older chats are wanted (the person scrolled or searched, or a notification or a
+    /// terminal tab names a chat not read yet): with recent first, the older pages are read now,
+    /// from where the last read stopped, and on later connections until the list is whole.
+    public func readOlderChats() {
+        olderChatsAsked = true
+        guard !listWhole, isReady, let connection, let cursor = unreadPages else { return }
+        if let reading = restOfList, !reading.isCancelled { return }
+        let held = Set(sessions.keys)
+        let timeout = bindRequestTimeout
+        restOfList = Task { [weak self] in
+            await self?.readRest(after: cursor, on: connection, firstPage: held, timeout: timeout)
+            guard let self, self.connection === connection else { return }
+            self.restOfList = nil
+        }
+    }
+
+    /// Asks open in chats past the first page, by their own small read
+    /// (`_acpmux/sessions {pendingOnly}`), so none waits on the older pages. Their rows join the
+    /// list. A Mac without `session-list-pending-v1` would answer the whole list: not asked.
+    func seedOlderPending(_ connection: AcpmuxConnection, requestTimeout: Duration) async {
+        guard capabilities.contains("session-list-pending-v1"),
+              let reply = try? await connection.request("_acpmux/sessions", .object(["pendingOnly": .bool(true)]), timeout: requestTimeout),
+              !Task.isCancelled, self.connection === connection else { return }
+        var ids: Set<String> = []
+        var added: [AcpmuxSession] = []
+        for value in reply["sessions"]?.arrayValue ?? [] {
+            guard let session = AcpmuxSession(value), !purgedSinceWatch.contains(session.id) else { continue }
+            ids.insert(session.id)
+            if sessions[session.id] == nil {
+                sessions[session.id] = session
+                added.append(session)
+            }
+        }
+        if !added.isEmpty {
+            onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
+        }
+        await seedPending(connection, requestTimeout: requestTimeout, among: ids)
+    }
 
     /// The answer to a ``AcpmuxConnection/submit(_:_:)``ed request, within `timeout`.
     nonisolated static func reply(_ connection: AcpmuxConnection, _ id: Int, _ method: String,
@@ -142,7 +199,7 @@ extension AcpmuxHub {
         for attempt in 1...Self.pageTries {
             do {
                 return try await connection.request("_acpmux/sessions", .object([
-                    "limit": .number(Double(Self.laterPageRows)), "cursor": .string(cursor),
+                    "limit": .number(Double(listPlan.laterRows)), "cursor": .string(cursor),
                 ]), timeout: timeout)
             } catch {
                 guard attempt < Self.pageTries, !Task.isCancelled, self.connection === connection, !(await connection.isClosed) else { return nil }
@@ -154,5 +211,39 @@ extension AcpmuxHub {
             }
         }
         return nil
+    }
+}
+
+/// How a connect reads the chat list, as Rust decides it (`chat_list_plan.rs`): the first page's
+/// rows, the later pages' rows, whether the older pages wait until asked for, and whether open
+/// asks in older chats come by `pendingOnly`. Without the Rust library (the Linux and macOS
+/// test builds) the plan is as before: 100 rows, then the rest at once.
+public struct AcpmuxListPlan: Equatable, Sendable {
+    public var firstRows: Int
+    public var laterRows: Int
+    public var restOnDemand: Bool
+    public var pendingByFilter: Bool
+    let recentFirst: Bool
+
+    public init(recentFirst: Bool) {
+        self.recentFirst = recentFirst
+        #if canImport(CmuxMobileLinkFFI)
+        let plan = chatListPlan(recentFirst: recentFirst)
+        (firstRows, laterRows) = (Int(plan.firstRows), Int(plan.laterRows))
+        (restOnDemand, pendingByFilter) = (plan.restOnDemand, plan.pendingByFilter)
+        #else
+        (firstRows, laterRows, restOnDemand, pendingByFilter) = recentFirst ? (12, 500, true, true) : (100, 500, false, false)
+        #endif
+    }
+
+    /// Whether to read the older pages now.
+    public func readsRest(whole: Bool, asked: Bool) -> Bool {
+        #if canImport(CmuxMobileLinkFFI)
+        chatListReadsRest(plan: ChatListPlan(firstRows: UInt32(firstRows), laterRows: UInt32(laterRows),
+                                             restOnDemand: restOnDemand, pendingByFilter: pendingByFilter),
+                          whole: whole, asked: asked)
+        #else
+        !whole && (!restOnDemand || asked)
+        #endif
     }
 }

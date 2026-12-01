@@ -23,6 +23,7 @@ mod browser;
 #[doc(hidden)]
 pub mod bundle;
 mod catch_up;
+mod chat_list_plan;
 mod chat_prompt_outbox;
 mod classic_leftovers;
 mod cloud_wake;

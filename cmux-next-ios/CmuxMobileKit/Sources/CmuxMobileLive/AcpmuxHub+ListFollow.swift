@@ -119,9 +119,9 @@ extension AcpmuxHub {
     /// the first page. `limit` stays: a cursor acpmux cannot follow (another daemon run, or older
     /// than its oldest removal) is answered `reset` with the first page, read as before.
     func watchParams(following cursor: AcpmuxListCursor.Position?) -> JSONValue {
-        guard let cursor else { return Self.firstPageParams }
+        guard let cursor else { return firstPageParams }
         return .object([
-            "enabled": .bool(true), "limit": .number(Double(Self.firstPageRows)),
+            "enabled": .bool(true), "limit": .number(Double(listPlan.firstRows)),
             "afterSeq": .number(Double(cursor.seq)), "listEpoch": .string(cursor.epoch),
         ])
     }

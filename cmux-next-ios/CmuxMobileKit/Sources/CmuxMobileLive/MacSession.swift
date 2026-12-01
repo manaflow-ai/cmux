@@ -119,6 +119,8 @@ final class MacSession {
         self.macID = macID
         self.name = name
         self.link = link
+        // Recent first (Leo, 2026-12-01): the newest dozen chats, the rest when asked for.
+        acpmux.listPlan = AcpmuxHub.settingsListPlan()
         workspaces = WorkspaceSync(deviceID: deviceID, deviceName: deviceName)
         feed = LiveFeed(store: feedStore, hub: nil, place: { _ in nil })
         feed.macID = macID.isEmpty ? nil : macID
