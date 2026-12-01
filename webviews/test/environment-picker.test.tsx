@@ -662,9 +662,10 @@ test("Move to…: a chat on this Mac with two Cloud machines lists them, and a p
   await act(async () => newRows()[0]!.click());
   // It opens the targets in place; nothing moved yet.
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-moves")).not.toBeNull();
-  expect(newRows().map(rowText)).toEqual(["dev-box", "gpu-box"]);
+  // The list opens with where the chat runs now, then its targets (#52646).
+  expect(newRows().map(rowText)).toEqual([t("composer.thisMac"), "dev-box", "gpu-box"]);
   expect(moved).toEqual([]);
-  await act(async () => newRows()[1]!.click());
+  await act(async () => newRows()[2]!.click());
   expect(moved).toEqual(["vm-gpu"]);
   expect(offloaded).toEqual([]);
   expect(doc().querySelector(".acpmux-env-popover")).toBeNull();
