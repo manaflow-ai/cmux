@@ -104,19 +104,45 @@ await requireBrowserLane("agent-pane-bottom-arrival-jitter.test.ts", async () =>
       }),
     );
 
-  /// A new turn comes into the chat at rest: its prompt, a wait on the model of `waitMs`, a short reply
-  /// of `chunks` chunks, and its end.
-  async function turn(id: string, waitMs: number, chunks: number) {
+  /// How a new turn streams: the model's wait before its first token, its chunks and their cadence, a
+  /// paragraph break every `paragraph` chunks (0: one line), and a tool call after `tool` chunks.
+  type Shape = { wait: number; chunks: number; every?: number; paragraph?: number; tool?: number };
+  /// A new turn comes into the chat at rest: its prompt, the stream `shape` describes, and its end.
+  async function turn(id: string, shape: Shape) {
     status = "running";
     emit("mux", "user_message", { text: `New question ${id}`, promptId: id });
     emit("mux", "turn_started", {});
     changed();
     // fixed-wait: the model's wait before its first token is the input under test.
-    if (waitMs > 0) await Bun.sleep(waitMs);
-    for (let index = 0; index < chunks; index++) {
-      emit("in", "agent_message_chunk", chunk(`Reply ${id} part ${index} `));
+    if (shape.wait > 0) await Bun.sleep(shape.wait);
+    for (let index = 0; index < shape.chunks; index++) {
+      if (shape.tool === index) {
+        const toolCallId = `${id}-tool`;
+        emit(
+          "in",
+          "tool_call",
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId,
+            kind: "execute",
+            title: "bun test",
+            status: "in_progress",
+            rawInput: { command: "bun test" },
+            _meta: { claude: { tool: "Bash" } },
+          }),
+        );
+        // fixed-wait: the tool's run time is the input under test.
+        await Bun.sleep(400);
+        emit("in", "tool_call_update", update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed" }));
+      }
+      const breaks = shape.paragraph && (index + 1) % shape.paragraph === 0;
+      emit(
+        "in",
+        "agent_message_chunk",
+        chunk(`Reply ${id} part ${index} with a few more words${breaks ? ".\n\n" : " "}`),
+      );
       // fixed-wait: the stream's own cadence.
-      await Bun.sleep(30);
+      await Bun.sleep(shape.every ?? 30);
     }
     emit("mux", "turn_result", { status: "completed" });
     status = "idle";
@@ -270,10 +296,13 @@ await requireBrowserLane("agent-pane-bottom-arrival-jitter.test.ts", async () =>
       return Math.round(composer - foot);
     });
 
-  const scenarios = [
+  const scenarios: (Shape & { label: string })[] = [
     { label: "a short reply", wait: 0, chunks: 6 },
     { label: "a reply after a wait on the model", wait: 700, chunks: 6 },
     { label: "a one-line reply", wait: 0, chunks: 1 },
+    // A reply that grows the last row for seconds while the chat follows it.
+    { label: "a long reply in paragraphs", wait: 300, chunks: 48, every: 60, paragraph: 4 },
+    { label: "a reply with a tool call", wait: 300, chunks: 24, every: 60, paragraph: 3, tool: 8 },
   ];
   let count = 0;
   test.each(engines.flatMap(([name]) => scenarios.map((scenario) => [name, scenario] as const)))(
@@ -283,7 +312,7 @@ await requireBrowserLane("agent-pane-bottom-arrival-jitter.test.ts", async () =>
       const before = await gap(page);
       await sample(page);
       const id = `n-${(count += 1)}`;
-      await turn(id, scenario.wait, scenario.chunks);
+      await turn(id, scenario);
       await page.locator(".acpmux-row--last-footer").last().waitFor();
       // Past the held-room release (HELD_ROOM_QUIET_MS) and its glide.
       await painted(page, 90);
