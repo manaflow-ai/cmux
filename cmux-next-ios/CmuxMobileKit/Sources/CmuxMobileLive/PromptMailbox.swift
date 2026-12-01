@@ -183,16 +183,20 @@ extension LiveAPI {
     func mailboxRequest(_ method: String, _ path: String, body: String?) async -> (status: UInt16, body: String)? {
         let route = path.hasPrefix("/") ? String(path.dropFirst()) : path
         let object = body.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+        // One return after the do/catch: a tuple returned from an awaiting do and its catch loses
+        // its first element at -O (swiftlang/swift#92698).
+        let answer: (status: UInt16, body: String)?
         do {
             let data = try await call(method, route, body: object)
-            return (200, String(decoding: data, as: UTF8.self))
+            answer = (200, String(decoding: data, as: UTF8.self))
         } catch let failure as Failure {
             let error = ["error": ["code": failure.code, "message": failure.message]]
             let text = (try? JSONSerialization.data(withJSONObject: error)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-            return (UInt16(clamping: failure.status), text)
+            answer = (UInt16(clamping: failure.status), text)
         } catch {
-            return nil
+            answer = nil
         }
+        return answer
     }
 }
 
