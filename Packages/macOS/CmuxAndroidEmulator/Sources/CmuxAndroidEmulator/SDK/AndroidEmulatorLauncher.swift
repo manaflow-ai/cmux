@@ -1,0 +1,153 @@
+import Darwin
+import Foundation
+
+/// Boots AVDs headless with a gRPC endpoint so cmux can render and drive them.
+public struct AndroidEmulatorLauncher: Sendable {
+    public struct Options: Sendable, Equatable {
+        /// Discard all changes on exit and allow a second instance of an AVD that is already running.
+        public var readOnly = false
+        public var coldBoot = false
+        public var noAudio = true
+        /// Forwarded as `-dns-server`, e.g. to resolve VPN-only hosts.
+        public var dnsServers: [String] = []
+
+        public init(readOnly: Bool = false, coldBoot: Bool = false, noAudio: Bool = true, dnsServers: [String] = []) {
+            self.readOnly = readOnly
+            self.coldBoot = coldBoot
+            self.noAudio = noAudio
+            self.dnsServers = dnsServers
+        }
+    }
+
+    public enum LaunchError: Error, CustomStringConvertible, Equatable {
+        case sdkNotFound
+        case noFreePorts
+        case exitedEarly(status: Int32, log: String)
+        case timedOut(avd: String)
+
+        public var description: String {
+            switch self {
+            case .sdkNotFound:
+                return "Android SDK not found. Set ANDROID_HOME or install Android Studio."
+            case .noFreePorts:
+                return "No free emulator console/gRPC ports."
+            case let .exitedEarly(status, log):
+                return "Emulator exited with status \(status).\n\(log)"
+            case let .timedOut(avd):
+                return "Timed out waiting for \(avd) to expose its gRPC endpoint."
+            }
+        }
+    }
+
+    public let sdk: AndroidSDK
+
+    public init(sdk: AndroidSDK) {
+        self.sdk = sdk
+    }
+
+    /// Emulator console ports are even numbers in 5554...5682; adb uses console+1.
+    static func chooseConsolePort(taken: Set<Int>, isFree: (Int) -> Bool) -> Int? {
+        stride(from: 5554, through: 5682, by: 2).first { port in
+            !taken.contains(port) && !taken.contains(port + 1) && isFree(port) && isFree(port + 1)
+        }
+    }
+
+    static func chooseGRPCPort(taken: Set<Int>, isFree: (Int) -> Bool) -> Int? {
+        (8554...8700).first { !taken.contains($0) && isFree($0) }
+    }
+
+    static func arguments(avdID: String, consolePort: Int, grpcPort: Int, options: Options) -> [String] {
+        var args = [
+            "-avd", avdID,
+            "-no-window",
+            "-port", String(consolePort),
+            "-grpc", String(grpcPort),
+            "-grpc-use-token",
+            "-no-boot-anim",
+        ]
+        if options.readOnly { args += ["-read-only", "-no-snapshot-save"] }
+        if options.coldBoot { args.append("-no-snapshot-load") }
+        if options.noAudio { args.append("-no-audio") }
+        if !options.dnsServers.isEmpty { args += ["-dns-server", options.dnsServers.joined(separator: ",")] }
+        return args
+    }
+
+    /// Starts `avdID` headless and returns once its discovery file advertises gRPC.
+    /// Booting Android itself continues afterwards; use `AndroidEmulatorController.waitUntilBooted`.
+    public func launch(
+        avdID: String,
+        options: Options = Options(),
+        timeout: Duration = .seconds(90)
+    ) async throws -> (process: Process, emulator: RunningEmulator) {
+        let running = RunningEmulator.discover()
+        let taken = Set(running.flatMap { [$0.consolePort, $0.consolePort + 1, $0.grpcPort] })
+        guard let console = Self.chooseConsolePort(taken: taken, isFree: Self.isPortFree),
+              let grpc = Self.chooseGRPCPort(taken: taken, isFree: Self.isPortFree)
+        else { throw LaunchError.noFreePorts }
+
+        let process = Process()
+        process.executableURL = sdk.emulatorURL
+        process.arguments = Self.arguments(avdID: avdID, consolePort: console, grpcPort: grpc, options: options)
+        let log = Pipe()
+        process.standardOutput = log
+        process.standardError = log
+        let logBuffer = LogBuffer()
+        log.fileHandleForReading.readabilityHandler = { handle in
+            logBuffer.append(handle.availableData)
+        }
+        try process.run()
+
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while clock.now < deadline {
+            if !process.isRunning {
+                log.fileHandleForReading.readabilityHandler = nil
+                throw LaunchError.exitedEarly(status: process.terminationStatus, log: logBuffer.tail())
+            }
+            if let emulator = RunningEmulator.discover().first(where: { $0.grpcPort == grpc && $0.consolePort == console }) {
+                // Keep draining output so the emulator never blocks on a full pipe.
+                return (process, emulator)
+            }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        process.terminate()
+        throw LaunchError.timedOut(avd: avdID)
+    }
+
+    static func isPortFree(_ port: Int) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = in_port_t(UInt16(port).bigEndian)
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let result = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        return result == 0
+    }
+}
+
+/// Thread-safe ring of recent emulator output, for launch-failure diagnostics.
+final class LogBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private let limit = 16 * 1024
+
+    func append(_ chunk: Data) {
+        guard !chunk.isEmpty else { return }
+        lock.lock()
+        data.append(chunk)
+        if data.count > limit { data.removeFirst(data.count - limit) }
+        lock.unlock()
+    }
+
+    func tail() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return String(decoding: data, as: UTF8.self)
+    }
+}

@@ -181,6 +181,9 @@
          location = "group:CmuxAgentSessionStore">
       </FileRef>
       <FileRef
+         location = "group:CmuxAndroidEmulator">
+      </FileRef>
+      <FileRef
          location = "group:CmuxAppKitSupportUI">
       </FileRef>
       <FileRef

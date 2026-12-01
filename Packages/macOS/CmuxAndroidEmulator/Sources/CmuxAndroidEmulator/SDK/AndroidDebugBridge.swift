@@ -1,0 +1,121 @@
+import Foundation
+
+/// The `adb` operations agents need beside the gRPC screen/input channel.
+public struct AndroidDebugBridge: Sendable {
+    public struct CommandError: Error, CustomStringConvertible, Equatable {
+        public var status: Int32
+        public var output: String
+        public var description: String { "adb exited with status \(status): \(output)" }
+    }
+
+    public let sdk: AndroidSDK
+    public let serial: String
+
+    public init(sdk: AndroidSDK, serial: String) {
+        self.sdk = sdk
+        self.serial = serial
+    }
+
+    /// Runs `adb -s <serial> <arguments>` and returns stdout.
+    public func run(_ arguments: [String], timeout: Duration = .seconds(30)) async throws -> Data {
+        let process = Process()
+        process.executableURL = sdk.adbURL
+        process.arguments = ["-s", serial] + arguments
+        let stdout = Pipe()
+        let stderr = Pipe()
+        process.standardOutput = stdout
+        process.standardError = stderr
+        try process.run()
+
+        let output = AsyncDataCollector(handle: stdout.fileHandleForReading)
+        let errors = AsyncDataCollector(handle: stderr.fileHandleForReading)
+        let finished = await withTaskGroup(of: Bool.self) { group in
+            group.addTask {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.global().async {
+                        process.waitUntilExit()
+                        continuation.resume()
+                    }
+                }
+                return true
+            }
+            group.addTask {
+                try? await Task.sleep(for: timeout)
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+        if !finished {
+            process.terminate()
+            throw CommandError(status: -1, output: "timed out after \(timeout)")
+        }
+        let data = await output.finish()
+        if process.terminationStatus != 0 {
+            let message = String(decoding: await errors.finish(), as: UTF8.self)
+            throw CommandError(status: process.terminationStatus, output: message.isEmpty ? String(decoding: data, as: UTF8.self) : message)
+        }
+        return data
+    }
+
+    /// The current UI hierarchy as uiautomator XML (labels, resource ids and pixel bounds).
+    public func uiHierarchyXML() async throws -> String {
+        let data = try await run(["exec-out", "uiautomator", "dump", "/dev/tty"])
+        var text = String(decoding: data, as: UTF8.self)
+        if let range = text.range(of: "UI hierchary dumped to:") ?? text.range(of: "UI hierarchy dumped to:") {
+            text = String(text[..<range.lowerBound])
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Installs (or replaces) an APK.
+    public func install(apk: URL) async throws -> String {
+        String(decoding: try await run(["install", "-r", "-t", apk.path], timeout: .seconds(300)), as: UTF8.self)
+    }
+
+    /// Package name and activity currently in the foreground, e.g. `com.example/.MainActivity`.
+    public func foregroundActivity() async throws -> String? {
+        let text = String(decoding: try await run(["shell", "dumpsys", "activity", "activities"]), as: UTF8.self)
+        for line in text.split(whereSeparator: \.isNewline) where line.contains("topResumedActivity") || line.contains("mResumedActivity") {
+            if let token = line.split(separator: " ").first(where: { $0.contains("/") }) {
+                return String(token)
+            }
+        }
+        return nil
+    }
+
+    /// Asks the emulator to shut down cleanly.
+    public func killEmulator() async throws {
+        _ = try await run(["emu", "kill"], timeout: .seconds(10))
+    }
+}
+
+/// Drains a pipe concurrently so large outputs never deadlock the child.
+final class AsyncDataCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+    private let done = DispatchSemaphore(value: 0)
+
+    init(handle: FileHandle) {
+        DispatchQueue.global().async { [self] in
+            let all = handle.readDataToEndOfFile()
+            lock.lock()
+            data = all
+            lock.unlock()
+            done.signal()
+        }
+    }
+
+    func finish() async -> Data {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { [self] in
+                done.wait()
+                lock.lock()
+                let result = data
+                lock.unlock()
+                continuation.resume(returning: result)
+            }
+        }
+    }
+}

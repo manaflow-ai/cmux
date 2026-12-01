@@ -1,0 +1,207 @@
+import CoreGraphics
+import Foundation
+import SwiftProtobuf
+
+/// One decoded emulator frame: tightly packed RGBX8888 rows.
+public struct AndroidEmulatorFrame: Sendable {
+    public var width: Int
+    public var height: Int
+    public var pixels: Data
+    public var sequence: UInt32
+
+    public init(width: Int, height: Int, pixels: Data, sequence: UInt32) {
+        self.width = width
+        self.height = height
+        self.pixels = pixels
+        self.sequence = sequence
+    }
+
+    public var bytesPerRow: Int { width * 4 }
+
+    public func makeCGImage() -> CGImage? {
+        guard width > 0, height > 0, pixels.count >= bytesPerRow * height,
+              let provider = CGDataProvider(data: pixels as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: bytesPerRow,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+}
+
+/// Logical Android navigation and hardware keys, sent as W3C key names.
+public enum AndroidEmulatorKey: String, Sendable, CaseIterable, Codable {
+    case back = "GoBack"
+    case home = "GoHome"
+    case recents = "AppSwitch"
+    case power = "Power"
+    case volumeUp = "AudioVolumeUp"
+    case volumeDown = "AudioVolumeDown"
+    case enter = "Enter"
+    case backspace = "Backspace"
+    case delete = "Delete"
+    case tab = "Tab"
+    case escape = "Escape"
+    case arrowLeft = "ArrowLeft"
+    case arrowRight = "ArrowRight"
+    case arrowUp = "ArrowUp"
+    case arrowDown = "ArrowDown"
+
+    /// Accepts CLI-friendly aliases (`back`, `home`, `recents`, `enter`, …) and raw W3C names.
+    public init?(name: String) {
+        let lowered = name.lowercased()
+        if let match = Self.allCases.first(where: { $0.rawValue.lowercased() == lowered || "\($0)".lowercased() == lowered }) {
+            self = match
+            return
+        }
+        switch lowered {
+        case "overview", "appswitch", "app-switch": self = .recents
+        case "volume-up": self = .volumeUp
+        case "volume-down": self = .volumeDown
+        case "return": self = .enter
+        default: return nil
+        }
+    }
+}
+
+/// Typed access to the emulator's `EmulatorController` gRPC service.
+///
+/// All coordinates are device pixels in the current display orientation, matching what
+/// `uiautomator dump` reports in `bounds`.
+public final class AndroidEmulatorController: Sendable {
+    public let emulator: RunningEmulator
+    private let channel: EmulatorGRPCChannel
+
+    private init(emulator: RunningEmulator, channel: EmulatorGRPCChannel) {
+        self.emulator = emulator
+        self.channel = channel
+    }
+
+    public static func connect(to emulator: RunningEmulator) async throws -> AndroidEmulatorController {
+        let channel = try await EmulatorGRPCChannel.connect(port: emulator.grpcPort, token: emulator.grpcToken)
+        return AndroidEmulatorController(emulator: emulator, channel: channel)
+    }
+
+    public func close() { channel.close() }
+    public var isConnected: Bool { channel.isActive }
+
+    // MARK: Status
+
+    public func isBooted() async throws -> Bool {
+        let status: Android_Emulation_Control_EmulatorStatus = try await channel.unary(
+            "getStatus", Google_Protobuf_Empty()
+        )
+        return status.booted
+    }
+
+    /// Polls until Android reports boot completion.
+    public func waitUntilBooted(timeout: Duration = .seconds(300)) async throws {
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            if (try? await isBooted()) == true { return }
+            try await Task.sleep(for: .seconds(1))
+        }
+        throw EmulatorGRPCError(code: 4, message: "\(emulator.avdName) did not finish booting")
+    }
+
+    /// Native display size in device pixels.
+    public func displaySize() async throws -> CGSize {
+        var format = Android_Emulation_Control_ImageFormat()
+        format.format = .png
+        let image: Android_Emulation_Control_Image = try await channel.unary("getScreenshot", format)
+        return CGSize(width: Int(image.format.width), height: Int(image.format.height))
+    }
+
+    // MARK: Screen
+
+    /// Streams frames scaled to fit `maxPixelSize` (0 = native) until cancelled.
+    public func streamFrames(
+        fitting maxPixelSize: CGSize,
+        onFrame: (AndroidEmulatorFrame) async throws -> Void
+    ) async throws {
+        var format = Android_Emulation_Control_ImageFormat()
+        format.format = .rgba8888
+        format.width = UInt32(max(0, maxPixelSize.width.rounded()))
+        format.height = UInt32(max(0, maxPixelSize.height.rounded()))
+        try await channel.serverStreaming("streamScreenshot", format) { (image: Android_Emulation_Control_Image) in
+            try await onFrame(AndroidEmulatorFrame(
+                width: Int(image.format.width),
+                height: Int(image.format.height),
+                pixels: image.image,
+                sequence: image.seq
+            ))
+        }
+    }
+
+    /// A full-resolution PNG screenshot.
+    public func screenshotPNG() async throws -> Data {
+        var format = Android_Emulation_Control_ImageFormat()
+        format.format = .png
+        let image: Android_Emulation_Control_Image = try await channel.unary("getScreenshot", format)
+        return image.image
+    }
+
+    // MARK: Input
+
+    /// Sends one touch sample. `pressed == false` lifts the finger.
+    public func touch(x: Int, y: Int, pressed: Bool, identifier: Int32 = 0) async throws {
+        var touch = Android_Emulation_Control_Touch()
+        touch.x = Int32(x)
+        touch.y = Int32(y)
+        touch.identifier = identifier
+        touch.pressure = pressed ? 1024 : 0
+        var event = Android_Emulation_Control_TouchEvent()
+        event.touches = [touch]
+        let _: Google_Protobuf_Empty = try await channel.unary("sendTouch", event)
+    }
+
+    public func tap(x: Int, y: Int) async throws {
+        try await touch(x: x, y: y, pressed: true)
+        try await Task.sleep(for: .milliseconds(40))
+        try await touch(x: x, y: y, pressed: false)
+    }
+
+    public func longPress(x: Int, y: Int, duration: Duration = .milliseconds(800)) async throws {
+        try await touch(x: x, y: y, pressed: true)
+        try await Task.sleep(for: duration)
+        try await touch(x: x, y: y, pressed: false)
+    }
+
+    public func swipe(from start: CGPoint, to end: CGPoint, durationMilliseconds: Int = 300) async throws {
+        let total = max(16, durationMilliseconds)
+        let steps = max(8, total / 16)
+        for step in 0...steps {
+            let fraction = Double(step) / Double(steps)
+            let x = start.x + (end.x - start.x) * fraction
+            let y = start.y + (end.y - start.y) * fraction
+            try await touch(x: Int(x.rounded()), y: Int(y.rounded()), pressed: true)
+            try await Task.sleep(for: .milliseconds(total / steps))
+        }
+        try await touch(x: Int(end.x.rounded()), y: Int(end.y.rounded()), pressed: false)
+    }
+
+    /// Types literal text into the focused field.
+    public func type(_ text: String) async throws {
+        var event = Android_Emulation_Control_KeyboardEvent()
+        event.eventType = .keypress
+        event.text = text
+        let _: Google_Protobuf_Empty = try await channel.unary("sendKey", event)
+    }
+
+    public func press(_ key: AndroidEmulatorKey) async throws {
+        var event = Android_Emulation_Control_KeyboardEvent()
+        event.eventType = .keypress
+        event.key = key.rawValue
+        let _: Google_Protobuf_Empty = try await channel.unary("sendKey", event)
+    }
+}
