@@ -44,7 +44,7 @@ extension DebugKey {
         }
         let baseSeconds = Double(stamp.base) / stamp.ticksPerSecond
         player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { cgEvent in
-            if let event = NSEvent(cgEvent: cgEvent) { NSApp.postEvent(event, atStart: false) }
+            if let event = NSEvent(cgEvent: cgEvent) { NSApp.postEvent(stamp.retimed(event, from: cgEvent), atStart: false) }
         }
         return .object(["scheduled": .number(Double(sequence.steps.count)), "base_s": .number(baseSeconds),
                         "duration_ms": .number(sequence.durationSeconds * 1000), "key_window": keyWindow])
