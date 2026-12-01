@@ -175,3 +175,78 @@ async fn the_phone_link_comes_up_through_our_relay_when_cloudflare_is_unreachabl
     assert_eq!(home.relay_joins(), 0, "nothing joined the service's relay");
     assert_eq!(ok, DIALS, "every dial came up through our relay");
 }
+
+/// RFD 0164 CF3 slice 2: only the phone cannot reach Cloudflare's relay; the Mac can. The phone
+/// joins ours and names it in its `wg-relay` cue, so the Mac meets it there (it joins there, or
+/// moves there off the service's). Without the URL the two ends would sit on different relays.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_ends_meet_on_our_relay_when_only_the_phone_cannot_reach_cloudflare() {
+    let (own, _relay) = own_relay().await;
+    let (cloudflare, _hole) = black_hole();
+    let home = FakeSignaling::start(FakeOptions::default()).await;
+    let mac_id = uuid::Uuid::new_v4().to_string();
+    let mac = SignalingClient::connect(&home.base_url, "user:alice", "team", &mac_id).await.unwrap();
+    // The Mac reaches the service's relay (the fake service's own) and ours.
+    spawn_mac(mac, options(&home.base_url, &own, &mac_id));
+    let phone_id = uuid::Uuid::new_v4().to_string();
+    let phone = SignalingClient::connect(&home.base_url, "user:alice", "team", &phone_id).await.unwrap();
+
+    let mut dials = Vec::with_capacity(DIALS);
+    let mut pings = Vec::with_capacity(DIALS);
+    for _ in 0..DIALS {
+        let started = Instant::now();
+        let Ok(connected) = dial::connect(
+            &phone,
+            &mac_id,
+            TransportKind::WireGuard,
+            &options(&cloudflare, &own, &phone_id),
+            LinkConfig::default(),
+        )
+        .await
+        else {
+            continue;
+        };
+        let dialed = started.elapsed();
+        if let Ok(Ok(rtt)) = tokio::time::timeout(Duration::from_secs(5), connected.link.ping()).await {
+            dials.push(dialed);
+            pings.push(rtt);
+        }
+        connected.link.close("done");
+    }
+    let ok = dials.len();
+    dials.sort();
+    pings.sort();
+    eprintln!(
+        "own-relay-carrier cue: cloudflare black-holed for the phone only, {ok}/{DIALS} WireGuard \
+         links up on one relay, dial p50 {:.1} ms p95 {:.1} ms max {:.1} ms, ping p50 {:.2} ms, \
+         service relay joins {}",
+        pct(&dials, 50),
+        pct(&dials, 95),
+        dials.last().map_or(0.0, |max| ms(*max)),
+        pct(&pings, 50),
+        home.relay_joins(),
+    );
+    assert_eq!(ok, DIALS, "every dial came up with both ends on our relay");
+}
+
+/// A cue naming a relay this side was not configured with is ignored: the join never dials it.
+/// One that is on the list is raced first and reported as the winner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_named_relay_off_this_sides_list_is_never_dialed() {
+    let (own, _relay) = own_relay().await;
+    let (cloudflare, _hole) = black_hole();
+    let (stranger, stranger_listener) = black_hole();
+    stranger_listener.set_nonblocking(true).unwrap();
+    let session = uuid::Uuid::new_v4().to_string();
+    let (phone_id, mac_id) = (uuid::Uuid::new_v4().to_string(), uuid::Uuid::new_v4().to_string());
+    let phone = endpoint(&cloudflare, &own, &phone_id);
+    let rung = RelayRung::new(&phone, &session, &mac_id, None);
+    let (_carrier, won) = rung.join_preferring(Some(&stranger)).await.expect("joins ours");
+    assert_eq!(won.as_deref(), Some(own.as_str()));
+    assert!(stranger_listener.accept().is_err(), "the unlisted relay was never dialed");
+    let started = Instant::now();
+    let (_carrier, won) = rung.join_preferring(Some(&own)).await.expect("joins ours");
+    assert_eq!(won.as_deref(), Some(own.as_str()));
+    // Raced first: no stagger behind the black-holed service relay.
+    assert!(started.elapsed() < Duration::from_millis(200), "took {:?}", started.elapsed());
+}

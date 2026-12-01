@@ -9,8 +9,11 @@
 //! and the first relay to admit the device carries the link.
 //!
 //! Both ends must land on the same relay: each side races the same list in the same order, so
-//! when Cloudflare's relay is down for both they both fall through to ours. Telling the peer
-//! which relay won (the `wg-relay` cue carrying the URL) is the next slice.
+//! when Cloudflare's relay is down for both they both fall through to ours. When only one side
+//! cannot reach it, the side that joined ours says which in its `wg-relay` cue (`relayUrl`):
+//! the peer's next join races that one first, and a peer already held on the service's relay
+//! moves there (between two of ours, the Mac follows the phone). A URL not on this side's own
+//! list is ignored.
 
 use std::sync::{LazyLock, RwLock};
 

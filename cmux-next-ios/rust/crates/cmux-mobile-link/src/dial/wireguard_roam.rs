@@ -171,9 +171,10 @@ pub(super) struct RelayPlan {
 /// the watch joins on its own as before. Dropped unused (the peer does not dial the
 /// relay first), it ends the join.
 #[derive(Debug)]
-pub(super) struct EarlyJoin(
-    Mutex<Option<tokio::task::JoinHandle<Option<super::super::relay::RelayCarrier>>>>,
-);
+pub(super) struct EarlyJoin(Mutex<Option<tokio::task::JoinHandle<Option<EarlyJoined>>>>);
+
+/// An early join's carrier and which of our own relays carried it (`None`: the service's).
+type EarlyJoined = (super::super::relay::RelayCarrier, Option<String>);
 
 /// How long an early join refused `403` waits before its one more try: the phone's
 /// join can reach the relay before its hub bound the session on the `wg-relay` sent
@@ -195,11 +196,11 @@ impl EarlyJoin {
                 peer_device: &peer,
                 ticket: ticket.as_deref(),
             };
-            match rung.join().await {
-                Ok(carrier) => Some(carrier),
+            match rung.join_preferring(None).await {
+                Ok(joined) => Some(joined),
                 Err(RelayFailure::Refused { status: 403, .. }) => {
                     tokio::time::sleep(EARLY_JOIN_RETRY_AFTER).await;
-                    rung.join().await.ok()
+                    rung.join_preferring(None).await.ok()
                 }
                 Err(_) => None,
             }
@@ -213,8 +214,9 @@ impl EarlyJoin {
         }
     }
 
-    /// The join's outcome, once: `None` when it failed or was taken already.
-    pub(super) async fn take(&self) -> Option<super::super::relay::RelayCarrier> {
+    /// The join's outcome, once (the carrier and which of our own relays carried it):
+    /// `None` when it failed or was taken already.
+    pub(super) async fn take(&self) -> Option<EarlyJoined> {
         let handle = lock(&self.0).take()?;
         handle.await.ok().flatten()
     }
@@ -280,6 +282,13 @@ pub(super) struct RelayShared {
     asked: tokio::sync::Notify,
     /// Something authenticated ([`Self::heard`]).
     heard_now: tokio::sync::Notify,
+    /// Which relay the held carrier rides (RFD 0164 CF3): one of our own relays' base URL
+    /// ([`crate::own_relay`]), `None` for the service's.
+    held_url: Mutex<Option<String>>,
+    /// The relay the peer last said it joined (`wg-relay`'s `relayUrl`): this side's
+    /// next join races it first, and a held carrier elsewhere moves there
+    /// ([`Self::switch_to`]).
+    peer_url: Mutex<Option<String>>,
 }
 
 #[derive(Debug)]
@@ -351,6 +360,8 @@ impl Default for RelayShared {
             confirmed_elsewhere: AtomicBool::new(false),
             peer_online: Mutex::new(None),
             hold_port: watch::Sender::new(None),
+            held_url: Mutex::new(None),
+            peer_url: Mutex::new(None),
             state: Mutex::new(RelayClock {
                 lost: None,
                 since: Instant::now(),
@@ -472,6 +483,37 @@ impl RelayShared {
         }
         lock(&self.state).asked = true;
         self.asked.notify_one();
+    }
+
+    /// The peer's `wg-relay` (RFD 0164 CF3): it joined `relay_url` (one of our own relays,
+    /// `None` for the service's or a build that does not say). Asks this side to join, and
+    /// wakes the watch even while held so a carrier on another relay can move there.
+    fn peer_joined(&self, relay_url: Option<String>) {
+        *lock(&self.peer_url) = relay_url;
+        if self.held() {
+            self.asked.notify_one();
+        } else {
+            self.ask();
+        }
+    }
+
+    /// The relay the peer last named, if any.
+    fn peer_url(&self) -> Option<String> {
+        lock(&self.peer_url).clone()
+    }
+
+    /// Which of our own relays a held carrier should move to so both ends meet (RFD 0164
+    /// CF3): the one the peer named, when this side holds another. One side moves, never
+    /// both (two sides each moving to the other's would swap forever): a side on the
+    /// service's relay moves (the peer could not reach it), and between two of our own the
+    /// answerer (the Mac) follows the dialer (the phone).
+    pub(super) fn switch_to(&self, dialer: bool) -> Option<String> {
+        if !self.held() {
+            return None;
+        }
+        let peer = lock(&self.peer_url).clone()?;
+        let held = lock(&self.held_url).clone();
+        (held.as_deref() != Some(peer.as_str()) && (held.is_none() || !dialer)).then_some(peer)
     }
 
     /// Something authenticated after `at`.
@@ -1371,10 +1413,10 @@ impl Session {
                         });
                     }
                     Some(SessionEvent::Signal(SignalEnvelope {
-                        payload: SignalPayload::WgRelay { .. },
+                        payload: SignalPayload::WgRelay { relay_url, .. },
                         ..
                     })) => {
-                        relay_shared.ask();
+                        relay_shared.peer_joined(relay_url);
                     }
                     Some(SessionEvent::Signal(envelope)) => {
                         if matches!(envelope.payload, SignalPayload::Bye { .. }) {
@@ -2287,6 +2329,60 @@ pub fn relay_hold_port(
 /// Join cmux's relay whenever this session needs it ([`RelayShared::due`]),
 /// until the session ends. A side that joins on its own (not because the
 /// peer asked or said it would) asks the peer to join too.
+/// Moves a held carrier to `target`, the relay the peer is on (RFD 0164 CF3,
+/// [`RelayShared::switch_to`]): a join raced with `target` first, kept only when `target`
+/// carried it (else the carrier held stays). `Err`: the session's tunnel is gone.
+async fn switch_relay(
+    session: &Arc<Session>,
+    shared: &Arc<RelayShared>,
+    plan: &RelayPlan,
+    target: &str,
+) -> Result<(), ()> {
+    let rung = super::super::relay::RelayRung {
+        endpoint: &plan.endpoint,
+        session_id: &session.session_id,
+        peer_device: &session.peer,
+        ticket: plan.ticket.as_deref(),
+    };
+    let started = Instant::now();
+    let joined = rung.join_preferring(Some(target)).await;
+    let carrier = match joined {
+        Ok((carrier, Some(won))) if won == target => carrier,
+        Ok(_) => {
+            tracing::info!(
+                session = session.session_id,
+                relay = target,
+                "the peer's relay did not win; staying"
+            );
+            return Ok(());
+        }
+        Err(failure) => {
+            tracing::info!(
+                session = session.session_id,
+                relay = target,
+                failure = failure.describe(),
+                "joining the peer's relay failed; staying"
+            );
+            return Ok(());
+        }
+    };
+    tracing::info!(
+        session = session.session_id,
+        relay = target,
+        took_ms = started.elapsed().as_millis() as u64,
+        "WireGuard moves to the peer's relay"
+    );
+    *lock(&shared.peer_online) = Some(carrier.peer_online_watch());
+    shared.hold_port.send_replace(Some(carrier.hold_port()));
+    session
+        .control
+        .send(Control::Relay { carrier, pending: false, answerer: !session.dialer })
+        .map_err(|_| ())?;
+    *lock(&shared.held_url) = Some(target.to_owned());
+    reassert_on_relay(session, shared).await;
+    Ok(())
+}
+
 async fn run_relay_watch(session: Weak<Session>) {
     let Some(first) = session.upgrade() else { return };
     let mut join_now = first.relay.as_ref().is_some_and(|plan| plan.now || plan.first);
@@ -2297,6 +2393,9 @@ async fn run_relay_watch(session: Weak<Session>) {
     let mut next_try = started;
     let mut peer_away_since: Option<Instant> = None;
     let mut asked_back: Option<Instant> = None;
+    // The relay a move last tried (RFD 0164 CF3): one this side cannot reach is not
+    // tried again until the peer names another.
+    let mut switch_tried: Option<String> = None;
     loop {
         if !join_now {
             tokio::select! {
@@ -2319,11 +2418,24 @@ async fn run_relay_watch(session: Weak<Session>) {
                 let _ = session.signaling().send_signal(
                     &session.peer,
                     &session.session_id,
-                    SignalPayload::WgRelay { peer_relay: None, relay_url: None },
+                    SignalPayload::WgRelay { peer_relay: None, relay_url: lock(&shared.held_url).clone() },
                 );
             }
         } else {
             peer_away_since = None;
+        }
+        // The peer is on another of our relays than this side's carrier (RFD 0164 CF3).
+        if let Some(target) = shared.switch_to(session.dialer)
+            && switch_tried.as_deref() != Some(target.as_str())
+            && let Some(plan) = session.relay.clone()
+            // Only a relay on this side's own list (none unless our relays are on).
+            && plan.endpoint.alternates.contains(&target)
+        {
+            switch_tried = Some(target.clone());
+            if switch_relay(&session, &shared, &plan, &target).await.is_err() {
+                return;
+            }
+            continue;
         }
         let reason = if join_now && !shared.held() {
             Some(if session.relay.as_ref().is_some_and(|plan| plan.now) {
@@ -2350,22 +2462,24 @@ async fn run_relay_watch(session: Weak<Session>) {
             Some(early) => early.take().await.map(Ok),
             None => None,
         };
+        let peer_url = shared.peer_url();
         let joined = match early {
             Some(carrier) => carrier,
             None => {
-                // The rung, so a join races our own relays when there are some (RFD 0164 CF3).
+                // The rung, so a join races our own relays when there are some, the one the
+                // peer named first (RFD 0164 CF3).
                 super::super::relay::RelayRung {
                     endpoint: &plan.endpoint,
                     session_id: &session.session_id,
                     peer_device: &session.peer,
                     ticket: plan.ticket.as_deref(),
                 }
-                .join()
+                .join_preferring(peer_url.as_deref())
                 .await
             }
         };
         match joined {
-            Ok(carrier) => {
+            Ok((carrier, won_url)) => {
                 failures = 0;
                 // The peer was heard while the join ran (a slow handshake, not a
                 // blocked one): this side's own relay is not needed. A side that
@@ -2408,6 +2522,10 @@ async fn run_relay_watch(session: Weak<Session>) {
                     return;
                 }
                 shared.set_held(true);
+                *lock(&shared.held_url) = won_url.clone();
+                if won_url.is_some() {
+                    tracing::info!(session = session.session_id, relay = ?won_url, "WireGuard rides our own relay");
+                }
                 if plan.first && session.dialer {
                     // The initiation sent on the join finds an empty seat when the peer
                     // joins later: send it again the moment the relay reports the peer,
@@ -2462,12 +2580,20 @@ async fn run_relay_watch(session: Weak<Session>) {
                 // has no other path). A plan exists only when the peer offered the
                 // relay, so `wg-relay` never reaches a build that does not know it.
                 // Nor when both dial it first: the peer joins on its own clock.
-                if !asked && !plan.now && !plan.first {
+                // A join on one of our own relays always says which (RFD 0164 CF3), unless
+                // the peer named that one: a peer that could reach only the service's, or
+                // another of ours, moves here, and both ends meet.
+                let tell_url = won_url.is_some() && peer_url != won_url;
+                if (!asked && !plan.now && !plan.first) || tell_url {
                     let _ = session.signaling().send_signal(
                         &session.peer,
                         &session.session_id,
-                        SignalPayload::WgRelay { peer_relay: None, relay_url: None },
+                        SignalPayload::WgRelay { peer_relay: None, relay_url: won_url },
                     );
+                }
+                // The peer named another of our relays while this join ran.
+                if shared.switch_to(session.dialer).is_some() {
+                    shared.asked.notify_one();
                 }
             }
             Err(failure) => {
