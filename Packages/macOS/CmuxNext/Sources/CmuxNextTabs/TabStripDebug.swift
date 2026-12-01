@@ -56,7 +56,7 @@ public struct TabStripDebug {
         let frame = toolbar.convert(toolbar.bounds, to: nil)
         let paneMaxX = pane.convert(pane.bounds, to: nil).maxX
         var buttonsMaxX = -CGFloat.infinity
-        for button in toolbar.buttons + toolbar.nativeButtons + [toolbar.moreButton, toolbar.zoomButton] as [NSView]
+        for button in toolbar.buttons + toolbar.nativeButtons + [toolbar.zoomButton] as [NSView]
         where !button.isHidden && button.superview != nil {
             let layer = button.layer?.presentation() ?? button.layer
             let local = layer.map { CGRect(origin: $0.frame.origin, size: $0.bounds.size) } ?? button.frame
