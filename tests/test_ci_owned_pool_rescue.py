@@ -6991,7 +6991,7 @@ class NightlySigningStall(unittest.TestCase):
         # And the workflow no longer wakes a job per nightly.
         text = (ROOT / ".github/workflows/ci-owned-pool-rescue.yml").read_text()
         self.assertNotIn("- Nightly macOS build", text)
-        self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') && "
+        self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
                       "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}", text)
 
     def test_a_later_attempt_never_cancels_started_work_and_stops_at_the_last_attempt(self):
@@ -7411,8 +7411,8 @@ class Workflow(unittest.TestCase):
                      "(github.event.workflow_run.path != '.github/workflows/ios-screenshots.yml' && "
                      "contains(fromJSON('[\"pull_request\",\"push\",\"schedule\",\"workflow_dispatch\"]'), "
                      "github.event.workflow_run.event) && "
-                     "(startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || "
-                     "startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-')) || "
+                     "(startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || vars.CI_SIDE_LANE_RUNNER == 'mac-std' || vars.CI_SIDE_LANE_RUNNER == 'mac-light' || "
+                     "startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-') || vars.CI_LIGHT_LANE_RUNNER == 'mac-std' || vars.CI_LIGHT_LANE_RUNNER == 'mac-light') || "
                      "github.event.workflow_run.path == '.github/workflows/ios-screenshots.yml' && "
                      "github.event.workflow_run.event == 'workflow_dispatch' || "
                      "github.event.workflow_run.path == '.github/workflows/cmux-next-dev-daily.yml' && "

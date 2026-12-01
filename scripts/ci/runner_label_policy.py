@@ -151,7 +151,7 @@ def version_free_reason(label: str, allowed: re.Pattern[str] | None, holder: str
     if allowed is not None:
         return None if allowed.fullmatch(label) else (
             f"is not a version-free label {holder} may name ({allowed.pattern})")
-    if TRUSTED_MAC_LABEL.fullmatch(label.lower()) or label.lower().startswith("mac-trusted"):
+    if label.lower().startswith("mac-trusted"):
         return "is a trusted pool's label, which only a trusted pool variable may name"
     if not VERSION_FREE_LABEL.fullmatch(label):
         return f"is not a version-free owned Mac label ({VERSION_FREE_LABEL.pattern}); no runner carries it"
