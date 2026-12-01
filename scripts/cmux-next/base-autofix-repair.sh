@@ -9,6 +9,15 @@
 # webviews-fmt job hands on WEBVIEWS_PATCH, and the clippy-fix job its cargo clippy --fix (CLIPPY_FIX_DIR). The CI target graph is dumped from REPO's own manifest
 # in the pinned Swift 6.2 Linux container (ci-target-graph.py).
 #
+# CARGO_REPAIRS_DIR: the cargo-repairs job's result at this commit (cmux-next-base-autofix.yml): base-autofix.sh
+# --cargo-only's lines (cargo.txt) and edits (cargo.patch) for the cargo repairs the areas ask for (the locks, the
+# daemon ABI surface, the acpmux protocol bless, the phone API contract, the iPhone FFI bindings). That job runs on a
+# cmux-linux pool runner whose cargo target is kept between jobs (scripts/ci/pool-warm-target.sh); here, on the
+# one-shot VM that holds the push token, every one of those builds was cold ("error: cargo test ran past its 900s
+# budget (no warm build)" for the acpmux bless). With the patch applied the result lines are printed and
+# base-autofix.sh runs without those cargo repairs; a moved tip, a patch that no longer applies or a job that did
+# not finish runs them here as before.
+#
 # With CMUX_BASE_AUTOFIX_AGAIN=1 (base-autofix-land.sh, on a tip that moved the inputs of a held
 # file) it makes only what that tip's own tree decides: the same Linux repairs. The Mac exports and
 # the webviews patch were made at an older commit, so they are not applied. What is built from the
@@ -129,6 +138,27 @@ if [[ "$clippy_done" == 0 && "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" &
   CMUX_AUTOFIX_CLIPPY_BUDGET_S="${CMUX_AUTOFIX_CLIPPY_BUDGET_S:-900}" \
   "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
     || echo "left: cargo clippy --fix failed (see the job log)"
+fi
+cargo_done=0
+if [[ "$again" != 1 && -n "${CARGO_REPAIRS_DIR:-}" && -f "$CARGO_REPAIRS_DIR/cargo.txt" ]]; then
+  if [[ ! -s "$CARGO_REPAIRS_DIR/cargo.patch" ]] || git -C "$repo" apply --whitespace=nowarn "$CARGO_REPAIRS_DIR/cargo.patch"; then
+    cat "$CARGO_REPAIRS_DIR/cargo.txt"
+    cargo_done=1
+  else
+    echo "::warning::the cargo-repairs job's patch does not apply here; its cargo repairs run in this job instead" >&2
+  fi
+fi
+if [[ "$cargo_done" == 1 ]]; then
+  # Only the repairs that job ran (cargo.flags, one per line) are dropped here: its areas come from its own read of
+  # the last successful run, and a repair it did not run still runs here. The locks it fixed are in the patch.
+  ran=" $(tr '\n' ' ' <"$CARGO_REPAIRS_DIR/cargo.flags" 2>/dev/null || true) "
+  kept=()
+  for arg in "${args[@]}"; do
+    case "$arg" in --acpmux-ir|--phone-api|--ios-ffi) [[ "$ran" == *" $arg "* ]] && continue ;; esac
+    kept+=("$arg")
+  done
+  args=("${kept[@]}")
+  [[ "$ran" == *" --api-compat "* ]] && args+=(--no-api-compat)
 fi
 # Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
 CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \
