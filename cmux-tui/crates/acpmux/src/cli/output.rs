@@ -1778,6 +1778,7 @@ mod prompt_tests {
         std::fs::remove_file(&gate).unwrap();
         let prompt = PromptId::new(None);
         let accepted = tokio::time::timeout(
+            // timeout: a test's hang bound: the test fails instead of hanging; no product path waits on it
             std::time::Duration::from_secs(10),
             queue_prompt(client.clone(), &id, "hello", false, None, &prompt),
         )

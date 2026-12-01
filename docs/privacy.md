@@ -374,6 +374,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
+| `en.m.wikipedia.org` | opens | pages the iOS app's tab-history demo loads (a test screen, only when that demo is launched) |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
@@ -513,8 +514,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `prior.app` | not-a-host | the app bundle `cmux app try` sets aside |
 | `replaced.app` | not-a-host | the app bundle `cmux app try` sets aside when it replaces a copy |
 | `undone.app` | not-a-host | the app bundle `cmux app try undo` sets aside |
-| `runner-fork-guard.sh` | not-a-host | a script file name in the VM pool runner |
-| `runner-guest.sh` | not-a-host | a script file name in the VM pool runner |
 | `task.ai` | not-a-host | a symbol or icon name |
 | `argument.app` | not-a-host | a localized string key |
 | `toast.detail.io` | not-a-host | a localized string key |

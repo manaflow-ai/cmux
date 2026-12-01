@@ -1021,6 +1021,7 @@ mod tests {
         let record = ended("ok1", &session, 0);
         let writer = hub.config.write().await;
         tokio::time::timeout(
+            // timeout: a test's hang bound: the test fails instead of hanging; no product path waits on it
             std::time::Duration::from_secs(2),
             hub.bg_end_to_chat(&session, dir.path(), &record, None),
         )

@@ -1670,6 +1670,7 @@ async fn idle_wake_a_watched_join_check_has_no_timer() {
             .await;
     assert!(waited.is_err(), "the watched join check woke on a timer");
     recheck.notify_one();
+    // timeout: a test's hang bound: the test fails instead of hanging; no product path waits on it
     let woke = tokio::time::timeout(Duration::from_secs(1), super::join_check_on(&recheck, true));
     assert!(woke.await.is_ok(), "a recheck did not wake the watched join check");
 }
