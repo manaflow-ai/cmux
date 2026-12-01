@@ -9,7 +9,15 @@
 //! `blocker`) and is still unread [`UNREAD_AFTER`] after it was written, in the turn it went
 //! into, stops the agent's step as Send now does (`queue_edit.rs` `step_now`): the agent reads
 //! it at once and the turn runs on. It looks again every [`UNREAD_AFTER`], [`MAX_STEPS`] times
-//! at most. Stop condition: the steer was read or answered, the turn ended or changed, or the
+//! at most.
+//!
+//! The stop is acpmux's, and says so: it never cuts a running tool call (Claude Code tells the
+//! agent such an interrupt is the user's refusal, "The user doesn't want to proceed ... STOP"),
+//! only a step waiting on the model, and the turn it ends ends `end_turn` with
+//! `_meta.acpmux.stoppedBy`, not `cancelled` (`claude_stdio::STEP_BY_WATCHDOG`). Before that,
+//! on 2026-12-01 a coordinator's chat read "You stopped after 4m 39s" over a Bash call this
+//! watchdog cut, and its agent stopped to wait. Leo: "what stop? i never told you to stop.
+//! wtf?", "this is false stop attribution". Stop condition: the steer was read or answered, the turn ended or changed, or the
 //! agent went. Cleanup: the hub's scope owns the task, so it ends with the hub; it holds only
 //! the session, which the hub holds anyway.
 
@@ -60,21 +68,23 @@ impl Hub {
                 let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
                     return;
                 };
-                let ask = child.request(
-                    method::MUX_STEP_NOW,
-                    super::queue_edit::step_now_params(&session, &sid, &prompt_id),
-                );
-                let stopped = matches!(
-                    tokio::time::timeout(STEP_NOW_WAIT, ask).await,
-                    Ok(Ok(v)) if v["interrupted"] == true
-                );
-                tracing::warn!(session = %session.id, turn = %turn_id, step, stopped, "a blocker's steer sat unread; stopped the agent's step for it");
-                hub.append(
-                    &session,
-                    "mux",
-                    "steer_unread_stepped",
-                    json!({"promptId": prompt_id, "turnId": turn_id, "step": step, "stopped": stopped}),
-                );
+                // Named as acpmux's: the agent's harness stops only a step waiting on the model,
+                // and the turn it ends says acpmux stopped it, not the person (`STEP_BY_WATCHDOG`).
+                let mut params = super::queue_edit::step_now_params(&session, &sid, &prompt_id);
+                params["by"] = json!(crate::claude_stdio::STEP_BY_WATCHDOG);
+                let ask = child.request(method::MUX_STEP_NOW, params);
+                let answer = tokio::time::timeout(STEP_NOW_WAIT, ask).await;
+                let stopped = matches!(&answer, Ok(Ok(v)) if v["interrupted"] == true);
+                let held = match &answer {
+                    Ok(Ok(v)) => v.get("held").and_then(Value::as_str).map(str::to_owned),
+                    _ => None,
+                };
+                tracing::warn!(session = %session.id, turn = %turn_id, step, stopped, held = ?held, "a blocker's steer sat unread; asked to stop the agent's step for it");
+                let mut record = json!({"promptId": prompt_id, "turnId": turn_id, "step": step, "stopped": stopped, "by": crate::claude_stdio::STEP_BY_WATCHDOG});
+                if let Some(held) = held {
+                    record["held"] = json!(held);
+                }
+                hub.append(&session, "mux", "steer_unread_stepped", record);
             }
         });
     }
