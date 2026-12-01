@@ -5,7 +5,7 @@ import { can, memberOf } from "./domains/team-members.ts"
 import { teamDeleted } from "./domains/team-stack.ts"
 import type { TeamState } from "./domains/team.ts"
 import type { Env } from "./env.ts"
-import { PROVIDERS, withProviderKey } from "./hand-providers.ts"
+import { handProviders, withProviderKey } from "./hand-providers.ts"
 import { openSecretText, sealSecretText, type CredentialAddress } from "./integrations/credentials.ts"
 import type { AgentKeyDeps } from "./team-agent-keys.ts"
 import type { DomainReply } from "./team-domain-external.ts"
@@ -91,7 +91,8 @@ export const providerKeyExternal = async (deps: AgentKeyDeps, p: Principal, fram
     if (!d.ok) return fail(d.code, d.message)
     const secret = await providerKeyOpen(deps, d.value.provider)
     if (!secret) return { ...base, ok: true, value: { provider: d.value.provider, ok: false, status: null, message: "no key is set for this provider" } }
-    const probe = await PROVIDERS[d.value.provider]!.probe!(withProviderKey(deps.env, d.value.provider, secret))
+    const provider = (await handProviders(deps.env))[d.value.provider]
+    const probe = provider?.probe ? await provider.probe(withProviderKey(deps.env, provider, secret)) : { ok: false, status: null }
     const message = probe.ok ? "the provider accepted the key" : probe.status === null ? "the provider did not answer" : probe.status === 401 || probe.status === 403 ? "the provider refused the key" : `the provider answered ${probe.status}`
     return { ...base, ok: true, value: { provider: d.value.provider, ok: probe.ok, status: probe.status, message } }
   }

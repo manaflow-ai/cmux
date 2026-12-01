@@ -5,7 +5,7 @@ import Testing
 /// The forwarded port's stand-in for Private Network Access: a request reaches the
 /// Mac's loopback only when it names the loopback with this port and comes from
 /// the page's own site (or is a top-level page load), and only once its head is whole.
-@Suite struct LoopbackRequestGateTests {
+@Suite(.timeLimit(.minutes(2))) struct LoopbackRequestGateTests {
     func request(_ head: String, body: String = "") -> Data {
         Data((head.replacingOccurrences(of: "\n", with: "\r\n") + "\r\n\r\n" + body).utf8)
     }

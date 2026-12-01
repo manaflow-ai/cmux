@@ -7,7 +7,9 @@ dispatch does not know it. Design: plans/cmux-next/ios-testflight-builder-DESIGN
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 from pathlib import Path
 import re
 import subprocess
@@ -390,6 +392,19 @@ class GitRangeTests(unittest.TestCase):
         subjects = [c["subject"] for c in notes.app_commits(self.repo, [f"{self.base}..{self.head}"], prefixes)]
         self.assertEqual(subjects, ["pkg", "tabs change", "fix(cnx-ios): app change (#7)"])
         self.assertEqual(notes.app_version(self.repo, self.head), "1.2.1")
+
+    def test_a_test_or_mac_only_commit_is_not_an_app_change(self):
+        """The range of build 20261130213252: a Rust test file and the macOS app. The note and the trigger's plan
+        read the same shipped set, so such a range neither builds nor lists anything."""
+        self.commit("cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs", "t", "bound the services walk (#70257)")
+        self.commit("Packages/macOS/CmuxNext/Sources/T.swift", "t", "CmuxNext toast (#70133)")
+        head = self.git("rev-parse", "HEAD")
+        with contextlib.redirect_stderr(io.StringIO()):
+            prefixes = notes.app_prefixes(self.repo, head)
+        self.assertEqual(notes.app_commits(self.repo, [f"{self.head}..{head}"], prefixes), [])
+        app = self.commit("Packages/iOS/CmuxTabsKit/U.swift", "u", "tabs fix (#70300)")
+        subjects = [c["subject"] for c in notes.app_commits(self.repo, [f"{self.head}..{app}"], prefixes)]
+        self.assertEqual(subjects, ["tabs fix (#70300)"])
 
     def test_find_base_prefers_the_input_then_app_store_connect(self):
         self.assertEqual(notes.find_base(self.repo, self.head, self.base, None), (self.base, ""))
