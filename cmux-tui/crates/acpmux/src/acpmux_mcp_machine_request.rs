@@ -108,6 +108,6 @@ pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result
         .map_err(|_| "no answer from this machine's cmux Cloud agent in 90 s".to_owned())?
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "acpmux_mcp_machine_request_tests.rs"]
 mod tests;

@@ -249,6 +249,8 @@ def evaluate(node, context):
         args = [evaluate(arg, context) for arg in node[2]]
         if node[1].lower() == 'startswith':
             return str(args[0]).lower().startswith(str(args[1]).lower())
+        if node[1].lower() == 'endswith':
+            return str(args[0]).lower().endswith(str(args[1]).lower())
         if node[1].lower() == 'format':
             return args[0].format(*args[1:])
         if node[1].lower() == 'fromjson':
@@ -636,7 +638,10 @@ class NightlyTrustedRouting(unittest.TestCase):
                                    'needs.decide.outputs.track': 'nightly-next',
                                    'github.ref': 'refs/heads/nightly-next',
                                    'vars.CI_CLOUD_OVERFLOW_SAVED': '{"probe":"x"}',
-                                   'needs.prepare-nightly-variant-primary.result': primary}
+                                   'needs.prepare-nightly-variant-primary.result': primary,
+                                   # #69145 keeps republish-nightly-deltas off the signer unless this is on; the
+                                   # default (JIT) route is test_nightly_next_republish_off_signer.py's.
+                                   'vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER': 'on'}
                         allowed = ({hosted_route(name, attempt)} if name in HOSTED_SECRET_JOBS or name in HOSTED_PREFLIGHT_JOBS
                                    else {CMUX_LINUX} if name in CMUX_LINUX_JOBS
                                    else OUR_LABELS - {HOSTED} | {JIT_LABEL} if name in NIGHTLY_NEXT_ONLY_OWNED
@@ -812,7 +817,9 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertEqual(resolver['steps'][last]['id'], 'superseded')
         for step in resolver['steps'][last + 1:]:
             self.assertTrue(step['if'].startswith('always()'), step['name'])
-            self.assertEqual(step['run'], 'rm -rf "$GITHUB_WORKSPACE/.git"', step['name'])
+            # It drops .git only when it borrowed the mirror's objects, and writes no output.
+            self.assertIn('rm -rf -- "$d/.git"', step['run'], step['name'])
+            self.assertNotIn('GITHUB_OUTPUT', step['run'], step['name'])
         run = resolver['steps'][last]['run']
         script = Path(__file__).resolve().parents[1] / run.split('bash ', 1)[1].strip() if run.startswith('bash scripts/') else None
         self.assertIn('git/ref/heads/nightly-next', script.read_text() if script else run)
@@ -1018,7 +1025,8 @@ class DaemonBesideTheApp(unittest.TestCase):
         self.assertNotIn('needs.build-nightly-app', json.dumps(daemon))
         # It runs exactly when the app builds (and never for a build-only measurement).
         app_if = DOC['jobs']['build-nightly-app']['if']
-        self.assertTrue(daemon['if'].startswith(app_if), daemon['if'])
+        common_if, _, _ = app_if.partition(" && (!inputs.verify_xcode_27_2")
+        self.assertTrue(daemon['if'].startswith(common_if), daemon['if'])
         self.assertIn("needs.decide.outputs.build_only != 'true'", daemon['if'])
 
     def test_one_build_number_for_the_app_and_the_daemon(self):

@@ -197,7 +197,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: 0e45bb893c0a5b5ff6b361d3703bad556a5125eb187a10bba9c6fdf3b45fd1a1
+// app-ffi-pin-checksum: 7ae428658b75dad1fb5176cd8a0cc68f0c5216420fa9bc744dc07b89d5df6e0c
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -580,6 +580,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextHomeModel",
                 "CmuxNextIcons",
                 "CmuxNextWakeups",
             ],
@@ -1135,7 +1136,12 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: uiSwiftSettings,
+            // The cmux-home-rules request and reply types cmux-tui/bindings/codegen/swift_ffi/home_rules.json lists,
+            // generated from the Rust crate by every build (never committed, RFD 0048).
+            plugins: [
+                .plugin(name: "HomeRulesWireTypesPlugin"),
+            ]
         ),
         // The Cloud Home source over a fake daemon client (no daemon, no app): the server
         // choice's lease, Cloud attachments, and pin and mute of Cloud conversations.
@@ -1349,6 +1355,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPagesTestSupport",
                 "CmuxNextSettings",
                 "CmuxNextTestSupport",
+                "CmuxNextWakeups",
                 "CmuxNextWakeupsTestSupport",
             ],
             swiftSettings: uiSwiftSettings
@@ -2634,6 +2641,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
         .plugin(name: "DaemonWireTypesPlugin", capability: .buildTool()),
         // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out into its work directory.
         .plugin(name: "WindowRulesWireTypesPlugin", capability: .buildTool()),
+        // Runs cmux-tui/bindings/codegen/swift_ffi/generate.py --out (home_rules.json) into its work directory.
+        .plugin(name: "HomeRulesWireTypesPlugin", capability: .buildTool()),
         // Runs scripts/cmux-next/gen-daemon-capabilities.py --swift-out into its work directory.
         .plugin(name: "DaemonCapabilitiesPlugin", capability: .buildTool()),
         .testTarget(
@@ -3112,6 +3121,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextChiefMemory",
                 "CmuxNextChiefPetWiring",
                 "CmuxNextChromiumRuntime",
+                "CmuxNextCloud",
                 "CmuxNextCloudCredentials",
                 "CmuxNextCloudPlace",
                 "CmuxNextCloudUI",

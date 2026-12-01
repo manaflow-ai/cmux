@@ -27,21 +27,29 @@ extension ActiveTeam {
     }
 
     /// The teams this device may use, in the account's order, the active one checked.
+    /// Rust answers once per change of the teams or the active one (`rowsMemo`); each read after that is a lookup.
     public var rows: [Row] {
-        Self.rows(teams.map { ($0.id, $0.displayName, $0.plan) }, active: id)
+        let input = RowsInput(teams: teams.map { .init(id: $0.id, name: $0.displayName, plan: $0.plan) }, active: id)
+        if let memo = rowsMemo, memo.input == input { return memo.rows }
+        let answer = Self.teamRows(input)
+        rowsMemo = (input, answer)
+        return answer
     }
 
     /// The active team's row, once membership has loaded.
     public var activeRow: Row? { rows.first(where: \.active) }
 
-    nonisolated static func rows(_ teams: [(id: String, name: String, plan: String?)], active: String?) -> [Row] {
-        struct Facts: Encodable { var id: String, name: String, plan: String? }
-        struct Request: Encodable { var teams: [Facts], active: String? }
+    /// The facts Rust's rule reads: its request, and the memo's key.
+    nonisolated struct RowsInput: Encodable, Equatable, Sendable {
+        struct Team: Encodable, Equatable, Sendable { var id: String, name: String, plan: String? }
+        var teams: [Team]
+        var active: String?
+    }
+
+    nonisolated static func teamRows(_ input: RowsInput) -> [Row] {
         struct Answer: Decodable { var rows: [Row] }
-        let request = Request(teams: teams.map { Facts(id: $0.id, name: $0.name, plan: $0.plan) }, active: active)
         // An FFI that does not answer still lists every team, by name, with the active one checked.
-        // bridge-ok: one call for every team, per account change or menu open (SidebarAccount, TeamRowText), never per row or frame
-        return CloudStartCore().call("cloud_auth_team_rows", request, as: Answer.self)?.rows
-            ?? teams.map { Row(id: $0.id, title: $0.name, kind: .team, active: $0.id == active) }
+        return CloudStartCore().call("cloud_auth_team_rows", input, as: Answer.self)?.rows
+            ?? input.teams.map { Row(id: $0.id, title: $0.name, kind: .team, active: $0.id == input.active) }
     }
 }
