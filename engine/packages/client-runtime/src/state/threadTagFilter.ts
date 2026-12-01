@@ -55,6 +55,17 @@ export function visibleLinkedThreads<Row extends { readonly id: ThreadId }>(
   );
 }
 
+/**
+ * cmux: a thread a cmux Chief drives carries a tag `cmux.chief=<id>`. Such a thread is never
+ * listed, whatever the tag filter says; its children (subagents, side chats, delegated tasks)
+ * follow it. iOS applies the same rule (any tag that starts with this prefix).
+ */
+export const CHIEF_THREAD_TAG_PREFIX = "cmux.chief=";
+
+export function isChiefThread(tags: ReadonlyArray<string> | undefined): boolean {
+  return tags?.some((tag) => tag.trim().startsWith(CHIEF_THREAD_TAG_PREFIX)) === true;
+}
+
 function hasHiddenTag(
   tags: ReadonlyArray<string> | undefined,
   hiddenTags: ReadonlyArray<string> | null,
@@ -74,7 +85,15 @@ export function hiddenThreadKeys(
   loadedElsewhere: ReadonlySet<string> = NO_HIDDEN_THREADS,
   hidingAnywhere: boolean = environments.some((environment) => environment.hiddenTags !== null),
 ): ReadonlySet<string> {
-  if (alreadyHidden.size === 0 && !hidingAnywhere) return NO_HIDDEN_THREADS;
+  if (
+    alreadyHidden.size === 0 &&
+    !hidingAnywhere &&
+    !environments.some((environment) =>
+      environment.threads.some((thread) => isChiefThread(thread.tags)),
+    )
+  ) {
+    return NO_HIDDEN_THREADS;
+  }
   const byKey = new Map<
     string,
     { thread: FilterableThread; environment: TagFilteredEnvironment }
@@ -95,6 +114,10 @@ export function hiddenThreadKeys(
     const entry = byKey.get(key);
     if (entry === undefined) return false;
     const { thread, environment } = entry;
+    if (isChiefThread(thread.tags)) {
+      hiddenByKey.set(key, true);
+      return true;
+    }
     const parentKey = visibilityParentKey(environment.environmentId, thread);
     const followsParent =
       parentKey !== null && (byKey.has(parentKey) || alreadyHidden.has(parentKey));

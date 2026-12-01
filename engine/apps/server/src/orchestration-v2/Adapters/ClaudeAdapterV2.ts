@@ -107,6 +107,9 @@ import {
   isCompactionCommandMessage,
   parseGoalCommand,
   type MessageId,
+  type ThreadSessionOptions,
+  isThreadSessionEnvironmentKey,
+  threadSessionEnvironmentSecretName,
   mcpServerVariableRecord,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -204,6 +207,7 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
+import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import { expandHomePath } from "@cmux-engine/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@cmux-engine/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@cmux-engine/provider-core/server/processGroup";
@@ -343,6 +347,7 @@ export function claudeProviderTurnTokenUsage(
   const inputTokens = claudeMessageInputTokens(sample);
   const outputTokens = optionalClaudeUsageTokenCount(sample.output_tokens) ?? 0;
   const cachedInputTokens = optionalClaudeUsageTokenCount(sample.cache_read_input_tokens) ?? 0;
+  const cacheWriteInputTokens = optionalClaudeUsageTokenCount(sample.cache_creation_input_tokens);
   const promptCacheTtlMs = claudePromptCacheTtlMs(usage.cache_creation);
   // The cache lifetime starts with the request, not when its response ends.
   const promptCacheExpiresAt =
@@ -354,6 +359,7 @@ export function claudeProviderTurnTokenUsage(
     maxTokens,
     inputTokens,
     cachedInputTokens,
+    ...(cacheWriteInputTokens === undefined ? {} : { cacheWriteInputTokens }),
     outputTokens,
     reasoningOutputTokens: 0,
     ...(promptCacheTtlMs === undefined ? {} : { promptCacheTtlMs }),
@@ -2638,6 +2644,10 @@ export function makeClaudeQueryOptions(input: {
   readonly appendSystemPromptFileText?: string;
   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
   readonly toolSearchOverride?: "true";
+  /** `thread.create.sessionOptions` as the thread keeps it. */
+  readonly sessionOptions?: ThreadSessionOptions;
+  /** The thread's session environment values, read from the server secret store. */
+  readonly sessionEnvironment?: Readonly<Record<string, string>>;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2776,12 +2786,20 @@ export function makeClaudeQueryOptions(input: {
     ...(input.settings?.binaryPath
       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
       : {}),
-    ...(input.environment === undefined ? {} : { env: input.environment }),
+    ...(input.environment === undefined && input.sessionEnvironment === undefined
+      ? {}
+      : {
+          env: {
+            ...(input.environment ?? process.env),
+            // Only CMUX_* (not CMUX_ENGINE_*) and OPTCHAT_* names reach here (threadSessionOptions.ts).
+            ...input.sessionEnvironment,
+          },
+        }),
     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
-    systemPrompt: {
-      type: "preset" as const,
-      preset: "claude_code" as const,
-      append: [
+    ...(input.sessionOptions?.settingSources === undefined
+      ? {}
+      : { settingSources: [...input.sessionOptions.settingSources] }),
+    systemPrompt: claudeThreadSystemPrompt(input.sessionOptions?.systemPrompt, [
         buildRuntimeInstructions({
           harness: "Claude Code",
           agentFeedback,
@@ -2796,8 +2814,7 @@ export function makeClaudeQueryOptions(input: {
                 ? `\n${CMUX_ENGINE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
         ...launchAppendSystemPrompt,
-      ].join("\n\n"),
-    },
+      ].join("\n\n")),
     ...(deviceInstructions || input.onStop !== undefined
       ? {
           hooks: {
@@ -2819,9 +2836,64 @@ export function makeClaudeQueryOptions(input: {
     ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
   ];
+  const withStopCondition = withClaudeStopCondition(options, input.sessionOptions?.stopCondition);
   const withDirectories =
-    additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
+    additionalDirectories.length === 0
+      ? withStopCondition
+      : { ...withStopCondition, additionalDirectories };
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
+}
+
+/**
+ * The system prompt of a thread: Claude Code's preset with the engine's instructions appended,
+ * then the thread's `sessionOptions.systemPrompt` text. `replace` drops the preset: the thread's
+ * text comes first and the engine's instructions follow, because its tools depend on them.
+ */
+function claudeThreadSystemPrompt(
+  threadPrompt: ThreadSessionOptions["systemPrompt"],
+  engineAppend: string,
+): NonNullable<ClaudeAgentSdkQueryOptions["systemPrompt"]> {
+  if (threadPrompt?.mode === "replace") return `${threadPrompt.text}\n\n${engineAppend}`;
+  return {
+    type: "preset" as const,
+    preset: "claude_code" as const,
+    append:
+      threadPrompt === undefined ? engineAppend : `${engineAppend}\n\n${threadPrompt.text}`,
+  };
+}
+
+/** Claude Code's count of Stop hook blocks in a row with no tool call between (default 8). */
+const CLAUDE_STOP_HOOK_BLOCK_CAP_ENV = "CLAUDE_CODE_STOP_HOOK_BLOCK_CAP";
+
+/**
+ * A thread's stop condition as the hook Claude Code's `/goal <condition>` adds: a Stop hook of type
+ * `prompt`, in the flag settings so every start, resume and respawn has it. One block in a row with
+ * no tool call between, so an agent that only repeats its report ends the turn instead of looping;
+ * a tool call resets the count, so work goes on. A settings file path cannot take the hook.
+ */
+export function withClaudeStopCondition(
+  options: ClaudeAgentSdkQueryOptions,
+  stopCondition: string | undefined,
+): ClaudeAgentSdkQueryOptions {
+  if (stopCondition === undefined || typeof options.settings === "string") return options;
+  const current = (options.settings ?? {}) as ClaudeSdkSettings & {
+    readonly env?: Record<string, string>;
+    readonly hooks?: Record<string, ReadonlyArray<unknown>>;
+  };
+  return {
+    ...options,
+    settings: {
+      ...current,
+      env: { ...current.env, [CLAUDE_STOP_HOOK_BLOCK_CAP_ENV]: "1" },
+      hooks: {
+        ...current.hooks,
+        Stop: [
+          ...(current.hooks?.Stop ?? []),
+          { hooks: [{ type: "prompt", prompt: stopCondition }] },
+        ],
+      },
+    } as ClaudeSdkSettings,
+  };
 }
 
 /**
@@ -2924,7 +2996,6 @@ export const CLAUDE_READ_ONLY_ENGINE_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = 
   "mcp__cmux-engine__engine_environment_links",
   "mcp__cmux-engine__engine_mcp_servers_read",
   "mcp__cmux-engine__engine_theme_read",
-  "mcp__cmux-engine__html_preview",
   "mcp__cmux-engine__html_render",
   "mcp__cmux-engine__send_to_user",
   "mcp__cmux-engine__engine_submit_output",
@@ -6357,6 +6428,36 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
+  const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
+  // `thread.create.sessionOptions.environment`: the thread keeps the names, the store the values.
+  const readThreadSessionEnvironment = Effect.fn("ClaudeAdapterV2.readThreadSessionEnvironment")(
+    function* (appThread: Pick<OrchestrationV2AppThread, "id" | "sessionOptions">) {
+      if ((appThread.sessionOptions?.environmentKeys?.length ?? 0) === 0) return undefined;
+      if (Option.isNone(secretStore)) {
+        yield* Effect.logWarning("Claude thread session environment: no secret store");
+        return undefined;
+      }
+      const stored = yield* secretStore.value
+        .get(threadSessionEnvironmentSecretName(appThread.id))
+        .pipe(Effect.option, Effect.map(Option.flatten));
+      if (Option.isNone(stored)) {
+        yield* Effect.logWarning("Claude thread session environment is missing", {
+          threadId: appThread.id,
+        });
+        return undefined;
+      }
+      const parsed = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown))(
+        new TextDecoder().decode(stored.value),
+      ).pipe(Effect.orElseSucceed(() => undefined));
+      if (typeof parsed !== "object" || parsed === null) return undefined;
+      return Object.fromEntries(
+        Object.entries(parsed).filter(
+          (entry): entry is [string, string] =>
+            isThreadSessionEnvironmentKey(entry[0]) && typeof entry[1] === "string",
+        ),
+      );
+    },
+  );
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
   ).pipe(
@@ -14514,6 +14615,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
+          const sessionEnvironment = yield* readThreadSessionEnvironment(turnInput.appThread);
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined
@@ -14567,6 +14669,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+            ...(turnInput.appThread.sessionOptions === undefined
+              ? {}
+              : { sessionOptions: turnInput.appThread.sessionOptions }),
+            ...(sessionEnvironment === undefined ? {} : { sessionEnvironment }),
           });
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

@@ -1,10 +1,11 @@
-import type { ThreadId } from "@cmux-engine/contracts";
+import { threadSessionEnvironmentSecretName, type ThreadId } from "@cmux-engine/contracts";
 import * as NodeSqliteClient from "@cmux-engine/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
@@ -14,6 +15,7 @@ import {
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 export class ProjectionMaintenanceError extends Schema.TaggedError<ProjectionMaintenanceError>()(
   "ProjectionMaintenanceError",
@@ -90,6 +92,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    // A purged thread's session environment (thread.create.sessionOptions) goes with it.
+    const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -420,14 +424,15 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         )`;
         const tombstone = sql`(
-          SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare')
+          SELECT json_remove(json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}), '$.guestShare', '$.sessionOptions')
           FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}
         )`;
         yield* sql`
           UPDATE orchestration_events
           SET payload_json = json_remove(
             json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE}),
-            '$.guestShare'
+            '$.guestShare',
+            '$.sessionOptions'
           )
           WHERE application_event_version = 2
             AND aggregate_kind = 'thread'
@@ -521,6 +526,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SET title = ${DELETED_THREAD_TITLE}, payload_json = ${tombstone}
           WHERE thread_id = ${threadId} AND deleted_at IS NOT NULL
         `;
+        if (Option.isSome(secretStore)) {
+          yield* secretStore.value
+            .remove(threadSessionEnvironmentSecretName(threadId))
+            .pipe(Effect.ignore);
+        }
       }
       return purged;
     });

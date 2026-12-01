@@ -13,7 +13,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@cmux-engine/shared/orchestrationV2ThreadError";
-import { threadIssueKeysEqual } from "@cmux-engine/contracts";
+import { threadIssueKeysEqual, threadSessionEnvironmentSecretName } from "@cmux-engine/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@cmux-engine/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -234,6 +234,7 @@ import {
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@cmux-engine/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -1755,6 +1756,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
+  // Holds `thread.create.sessionOptions.environment` values, which never enter the event log.
+  const secretStore = yield* Effect.serviceOption(ServerSecretStore.ServerSecretStore);
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
@@ -4253,6 +4256,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
 
+    const sessionEnvironment = command.sessionOptions?.environment;
+    const sessionEnvironmentKeys =
+      sessionEnvironment === undefined ? [] : Object.keys(sessionEnvironment).toSorted();
+    if (sessionEnvironment !== undefined && sessionEnvironmentKeys.length > 0) {
+      if (Option.isNone(secretStore)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: new Error("This server cannot keep a thread session environment."),
+        });
+      }
+      yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(sessionEnvironment).pipe(
+        Effect.flatMap((json) =>
+          secretStore.value.set(
+            threadSessionEnvironmentSecretName(command.threadId),
+            new TextEncoder().encode(json),
+          ),
+        ),
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause,
+            }),
+        ),
+      );
+    }
+    const sessionOptions =
+      command.sessionOptions === undefined
+        ? undefined
+        : {
+            ...(command.sessionOptions.systemPrompt === undefined
+              ? {}
+              : { systemPrompt: command.sessionOptions.systemPrompt }),
+            ...(command.sessionOptions.settingSources === undefined
+              ? {}
+              : { settingSources: command.sessionOptions.settingSources }),
+            ...(command.sessionOptions.stopCondition === undefined
+              ? {}
+              : { stopCondition: command.sessionOptions.stopCondition }),
+            ...(sessionEnvironmentKeys.length === 0
+              ? {}
+              : { environmentKeys: sessionEnvironmentKeys }),
+          };
+
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const thread: OrchestrationV2AppThread = {
@@ -4269,6 +4318,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
+      ...(sessionOptions === undefined ? {} : { sessionOptions }),
       activeProviderThreadId: null,
       pullRequests: [],
       ...(command.linkOrigin === undefined ? {} : { linkOrigin: command.linkOrigin }),

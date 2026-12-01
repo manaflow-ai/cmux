@@ -782,11 +782,8 @@ export function createEnvironmentThreadShellAtoms(input: {
         hiddenTags: get(input.hiddenThreadTagsAtom(environmentId)),
       }),
     );
-    // Read shells only while some environment hides tags, so streaming ticks cost nothing otherwise.
-    if (!environments.some((environment) => environment.hiddenTags !== null)) {
-      previousHiddenThreadKeys = NO_HIDDEN_THREADS;
-      return NO_HIDDEN_THREADS;
-    }
+    // cmux: shells are always read, because Chief threads (`cmux.chief=` tags) are hidden even
+    // with the tag filter off (threadTagFilter.ts isChiefThread).
     const next = hiddenThreadKeys(
       environments.map((environment) => ({
         ...environment,

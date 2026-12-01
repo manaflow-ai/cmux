@@ -44,8 +44,12 @@ the web browser-test project, and the server `build-exe`/`publish` commands.
 | `scripts/build-bundle.sh`, `scripts/stage-runtime.ts` | Sidecar bundle: pinned Node, bundled server, web client, target native addons. |
 | `scripts/smoke-bundle.mjs` | Launches a bundle like the app (fd 3/4/5) and checks `serverReady` and the descriptor route. |
 | `scripts/port-upstream/rename.py` | The rename map. |
+| `packages/contracts/src/threadSessionOptions.ts` | `thread.create.sessionOptions`: per-thread system prompt, environment (values in the server secret store), Claude `settingSources`, stop condition (Claude prompt Stop hook). Applied in `ClaudeAdapterV2.makeClaudeQueryOptions`. |
+| `packages/client-runtime/src/state/threadTagFilter.ts` `isChiefThread` | Threads tagged `cmux.chief=...` are never listed; `ThreadTag` max length is 512 (`threadTags.ts`). |
+| `apps/web/public/boot.js`, `boot-progress.js` | The boot scripts, out of `index.html`, so the page runs under CSP `script-src 'self'`. |
+| `apps/server/src/preview/ServerBrowser.ts` | Stub: no server preview browser (`playwright-core`, `preview_*`, `html_preview`, `cmux-engine browser` removed). |
 
 Phone-home removed or redirected: analytics (cmux project, opt-in), model manifest (bundled only),
 npm/CLI release lookups (off; `TODO(lane S)` at the SSH release download), relay and hosted
-sign-in (off), headless browser download (off), GitHub star prompt, upstream docs/legal links.
+sign-in (off), server preview browser (removed), GitHub star prompt, upstream docs/legal links.
 `../scripts/check-engine-no-upstream.sh` fails on any upstream host, scope or key.
