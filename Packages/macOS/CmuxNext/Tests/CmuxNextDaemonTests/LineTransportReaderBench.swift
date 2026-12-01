@@ -30,7 +30,8 @@ struct LineTransportReaderBench {
 
     /// Request round trips (milliseconds) and replies, across every connection's request task.
     final class Requests: Sendable {
-        let requests = Requests()
+        let rtts = Mutex<[Double]>([])
+        let replies = Mutex<UInt64>(0)
     }
 
     @Test(.enabled(if: LineTransportReaderBench.enabled), .timeLimit(.minutes(5)))
