@@ -1229,3 +1229,84 @@ async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+/// A new host's adoption learns whether that host started through the checkpoint from the
+/// checkpoint (`started`), not from a scan of the log's `host_started` records, and a host start
+/// whose checkpoint this daemon saved and that still serves the new host reads nothing to decide
+/// it has nothing to prime (`known_serves`). Each did read the log's copies: about 45% of a loaded
+/// daemon's CPU (2026-11-30). Leo, 2026-11-30: his computer was lagging badly, and the app has
+/// plenty of room to go before it is immaculately performant.
+#[tokio::test]
+async fn a_new_hosts_start_reads_no_log_to_use_the_checkpoint() {
+    use super::checkpoint::{CHECKPOINT_READS, STARTED_SCANS};
+    let mut log = hosted_log_of(6, 2);
+    let last_start = log.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
+    log.records.truncate(last_start);
+    let (hub, root) = hub_with(1, &log).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.catch_up(&session);
+    let whole: Vec<String> =
+        ["inc", "old", "next"].iter().map(|i| adoption_state(&hub, &session, i)).collect();
+    hub.save_checkpoint_now(&session, "inc");
+    let bytes = hub.store.adoption_checkpoint("chat0").expect("saved");
+    let raw: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(raw["started"], json!(["inc", "old"]), "the checkpoint keeps the starts through it");
+    let inputs = hub.fold_inputs(&session);
+    // The saved checkpoint serves its own host and one not started yet, from memory.
+    STARTED_SCANS.with(|n| n.set(0));
+    CHECKPOINT_READS.with(|n| n.set(0));
+    assert!(hub.known_serves(&session, "inc", &inputs));
+    assert!(hub.known_serves(&session, "next", &inputs));
+    assert!(!hub.known_serves(&session, "old", &inputs), "a host started before it is not served");
+    assert_eq!(CHECKPOINT_READS.with(std::cell::Cell::get), 0);
+    // An adoption of a new host reads the checkpoint, and no `host_started` of the log.
+    assert!(hub.adoption_checkpoint(&session, "next", &inputs).is_some());
+    assert!(hub.adoption_checkpoint(&session, "old", &inputs).is_none());
+    assert_eq!(STARTED_SCANS.with(std::cell::Cell::get), 0, "a scan of the log's starts");
+    for (incarnation, whole) in ["inc", "old", "next"].iter().zip(&whole) {
+        assert_eq!(&adoption_state(&hub, &session, incarnation), whole, "{incarnation}");
+    }
+    // A log changed in place: the memory no longer vouches for it.
+    hub.store.bump_log_stamp("chat0", 1).unwrap();
+    assert!(!hub.known_serves(&session, "inc", &inputs));
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A checkpoint saved before it kept `started` still answers as the log does (one scan), and the
+/// next save keeps them.
+#[tokio::test]
+async fn a_checkpoint_without_its_starts_is_scanned_once_then_keeps_them() {
+    use super::checkpoint::STARTED_SCANS;
+    let mut log = hosted_log_of(6, 2);
+    let last_start = log.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
+    log.records.truncate(last_start);
+    let split = log.records.iter().rposition(|r| r.kind == "turn_result").unwrap();
+    let head = Log { records: log.records[..split].to_vec(), host_seq: 0 };
+    let (hub, root) = hub_with(1, &head).await;
+    let session = hub.resolve("chat0").unwrap();
+    hub.save_checkpoint_now(&session, "inc");
+    let bytes = hub.store.adoption_checkpoint("chat0").expect("saved");
+    let mut raw: Value = serde_json::from_slice(&bytes).unwrap();
+    raw.as_object_mut().unwrap().remove("started");
+    hub.store.save_adoption_checkpoint("chat0", serde_json::to_vec(&raw).unwrap()).unwrap();
+    for record in &log.records[split..] {
+        hub.store.append("chat0", record).unwrap();
+    }
+    session.seq.store(log.records.len() as u64, Ordering::SeqCst);
+    hub.catch_up(&session);
+    let inputs = hub.fold_inputs(&session);
+    STARTED_SCANS.with(|n| n.set(0));
+    assert!(hub.adoption_checkpoint(&session, "next", &inputs).is_some());
+    assert!(hub.adoption_checkpoint(&session, "old", &inputs).is_none());
+    assert_eq!(STARTED_SCANS.with(std::cell::Cell::get), 2, "an old checkpoint is scanned");
+    hub.save_checkpoint_now(&session, "inc");
+    let raw: Value =
+        serde_json::from_slice(&hub.store.adoption_checkpoint("chat0").unwrap()).unwrap();
+    assert_eq!(raw["started"], json!(["inc", "old"]));
+    STARTED_SCANS.with(|n| n.set(0));
+    assert!(hub.adoption_checkpoint(&session, "next", &inputs).is_some());
+    assert_eq!(STARTED_SCANS.with(std::cell::Cell::get), 0);
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}
