@@ -3,7 +3,7 @@ package import Darwin
 #else
 package import Glibc
 #endif
-import Foundation
+package import Foundation
 #if canImport(os)
 import os
 #endif

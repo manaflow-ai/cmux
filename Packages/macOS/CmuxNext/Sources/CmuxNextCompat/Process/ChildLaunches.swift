@@ -1,4 +1,4 @@
-import Foundation
+package import Foundation
 
 /// The child processes this app started at the launch sites that note them (every `cmux` CLI path:
 /// ProcessRunner, CloudMachineIO, ChildProcess), counted by what they run (`cmux cloud api`, `ssh`, ...).
