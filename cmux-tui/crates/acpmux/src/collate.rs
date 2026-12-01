@@ -23,13 +23,19 @@
 //! - **Fetch** (`git fetch`): one fetch per repository at a time (an `flock` keyed by the
 //!   repository's common git dir, so every worktree shares it). A caller that waited while the
 //!   same fetch ran (same repository, remote, refspecs and options; `-q`/`-v`/`--progress`
-//!   aside), or asks within [`FETCH_TTL_ENV`] seconds (default 30) of one that succeeded, takes
+//!   aside), or asks within [`FETCH_TTL_ENV`] seconds (default 0) of one that succeeded, takes
 //!   its result: its exit, its output, and its `FETCH_HEAD` written back into the caller's own
 //!   git dir, so `git fetch origin X && git rev-parse FETCH_HEAD` still means X. A fetch that
 //!   began after the caller asked is shared even when it failed (it saw the remote later than the
 //!   caller asked, so it is as fresh); an older failure is never reused.
 //! - **List remote** (`git ls-remote`): the same, keyed by the URL when it is one, else by the
-//!   repository and its arguments; output kept for [`LS_REMOTE_TTL_ENV`] seconds (default 30).
+//!   repository and its arguments; output kept for [`LS_REMOTE_TTL_ENV`] seconds (default 0).
+//!
+//! Both windows default to 0: only a run that began after the caller asked answers it, so no
+//! caller ever sees an older remote than its own call would have. Measured on a fleet Mac (10
+//! agents, 4 rounds, the remote moving before each, `scripts/measure/collate-agents.py`): 80
+//! network reads became 21 that way and every worktree ended on the newest commit; a 30 s window
+//! made it 2, but left all 10 behind a remote that moved inside the window.
 //! - **Scan** (a search over a whole checkout or more, a `git log`/`rev-list` over all of history
 //!   or a path's history): at most [`SCAN_SLOTS_ENV`] (default a quarter of the cores, at least 2)
 //!   run at once on this machine; the rest wait their turn, then run. The slot is an `flock` the
@@ -88,8 +94,8 @@ pub const SHIMMED: &[&str] = &["git", "rg", "ugrep", "ug", "find"];
 /// The `git` subcommands the `git` shim hands to acpmux; every other `git` call never starts it.
 pub const GIT_WORDS: &[&str] = &["fetch", "ls-remote", "log", "rev-list", "whatchanged"];
 
-const DEFAULT_FETCH_TTL_S: u64 = 30;
-const DEFAULT_LS_REMOTE_TTL_S: u64 = 30;
+const DEFAULT_FETCH_TTL_S: u64 = 0;
+const DEFAULT_LS_REMOTE_TTL_S: u64 = 0;
 const DEFAULT_SCAN_CPU_S: u64 = 1800;
 /// The longest a caller waits for another's fetch or list before it runs its own beside it.
 const LOCK_WAIT: Duration = Duration::from_secs(900);

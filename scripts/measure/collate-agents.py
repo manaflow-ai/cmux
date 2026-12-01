@@ -8,8 +8,10 @@ the reads agents were seen repeating on 2026-11-30: `git fetch origin`, `git ls-
 search over the whole checkout (`find TREE -type f -name ...`, and `rg` when it is installed) and a
 history scan (`git log --all --oneline -- PATH`). The rounds start together, as polling agents do.
 
-Two passes, same load: "before" with nothing on PATH (each agent runs its own), "after" with
-`acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1.
+Three passes, same load: "before" with nothing on PATH (each agent runs its own); "after" with
+`acpmux collate install`'s shims first on PATH and ACPMUX_COLLATE=1 (the default: in-flight only);
+"after_ttl30", the same with a 30 s window. The remote moves before every round, so the 30 s pass
+ends behind it by design; the default pass (in-flight only) must end on its newest commit.
 
 Fetches and lists that reached the remote are counted by the remote itself (its `uploadpack` is a
 counting wrapper), not by acpmux's ledger; scans executed are counted by a wrapper around the real
@@ -29,8 +31,23 @@ import threading
 import time
 
 
+def clean_env(env=None):
+    """The environment without the CI job's own git settings (GIT_DIR, GIT_INDEX_FILE, ...), which
+    would point every git call here at the job's checkout."""
+    env = dict(os.environ if env is None else env)
+    for k in list(env):
+        if k.startswith("GIT_") and k not in ("GIT_TERMINAL_PROMPT",):
+            del env[k]
+    env.setdefault("GIT_CONFIG_NOSYSTEM", "1")
+    return env
+
+
 def sh(*args, cwd=None, env=None, check=True):
-    return subprocess.run(args, cwd=cwd, env=env, check=check, capture_output=True, text=True)
+    p = subprocess.run(args, cwd=cwd, env=clean_env(env), capture_output=True, text=True)
+    if check and p.returncode != 0:
+        sys.exit("collate-agents: %s (in %s) exited %d: %s" % (" ".join(args), cwd, p.returncode,
+                                                               (p.stderr or p.stdout)[-800:]))
+    return p
 
 
 def make_remote(root, commits):
@@ -38,7 +55,7 @@ def make_remote(root, commits):
     seed = os.path.join(root, "seed")
     os.makedirs(seed)
     sh("git", "init", "-q", "-b", "main", cwd=seed)
-    env = dict(os.environ, GIT_AUTHOR_NAME="b", GIT_AUTHOR_EMAIL="b@b", GIT_COMMITTER_NAME="b",
+    env = dict(clean_env(), GIT_AUTHOR_NAME="b", GIT_AUTHOR_EMAIL="b@b", GIT_COMMITTER_NAME="b",
                GIT_COMMITTER_EMAIL="b@b")
     for i in range(commits):
         d = os.path.join(seed, "src", "m%02d" % (i % 40))
@@ -63,7 +80,7 @@ def make_remote(root, commits):
 
 def move_remote(seed, remote):
     """One new commit on the remote, so a fetch has something to bring."""
-    env = dict(os.environ, GIT_AUTHOR_NAME="b", GIT_AUTHOR_EMAIL="b@b", GIT_COMMITTER_NAME="b",
+    env = dict(clean_env(), GIT_AUTHOR_NAME="b", GIT_AUTHOR_EMAIL="b@b", GIT_COMMITTER_NAME="b",
                GIT_COMMITTER_EMAIL="b@b")
     with open(os.path.join(seed, "moving.txt"), "a") as f:
         f.write("%f\n" % time.time())
@@ -82,7 +99,10 @@ def counting_bin(root, program):
     counter = os.path.join(root, program + ".count")
     open(counter, "w").close()
     with open(os.path.join(d, program), "w") as f:
-        f.write('#!/bin/sh\necho x >> %s\nexec %s "$@"\n' % (counter, real))
+        # Counted once per call: a host's own shim for the program that finds this one on PATH
+        # again does not count twice.
+        f.write('#!/bin/sh\n[ -n "$COLLATE_BENCH_COUNTED" ] || echo "$*" >> %s\n'
+                'COLLATE_BENCH_COUNTED=1 exec %s "$@"\n' % (counter, real))
     os.chmod(os.path.join(d, program), 0o755)
     return d, counter
 
@@ -116,7 +136,7 @@ def sample_scans(stop, peak, names):
         time.sleep(0.1)
 
 
-def run_pass(name, root, acpmux, agents, rounds, tree, collate):
+def run_pass(name, root, acpmux, agents, rounds, tree, collate, ttl_s=None):
     work = os.path.join(root, name)
     os.makedirs(work)
     seed, remote, up_counter, wrapper = make_remote(work, 600)
@@ -135,7 +155,7 @@ def run_pass(name, root, acpmux, agents, rounds, tree, collate):
             count_dirs[prog] = (d, c)
     have_rg = "rg" in count_dirs
     base_path = ":".join([d for d, _ in count_dirs.values()] + [os.environ.get("PATH", "/usr/bin:/bin")])
-    env = dict(os.environ, PATH=base_path, GIT_TERMINAL_PROMPT="0")
+    env = dict(clean_env(), PATH=base_path, GIT_TERMINAL_PROMPT="0")
     env.pop("CMUX_COLLATED", None)
     state = os.path.join(work, "collate-state")
     if collate:
@@ -145,6 +165,9 @@ def run_pass(name, root, acpmux, agents, rounds, tree, collate):
         shims = sh(acpmux, "collate", "install", env=shim_env).stdout.strip()
         env = dict(shim_env, PATH=shims + ":" + base_path, ACPMUX_COLLATE="1",
                    ACPMUX_COLLATE_DIR=state, ACPMUX_COLLATE_SCAN_SLOTS="2")
+        if ttl_s is not None:
+            env["ACPMUX_COLLATE_FETCH_TTL_S"] = str(ttl_s)
+            env["ACPMUX_COLLATE_LS_REMOTE_TTL_S"] = str(ttl_s)
     else:
         env["ACPMUX_COLLATE"] = "0"
     # The clone's own fetch and the worktrees above went through the remote: start counting now.
@@ -210,10 +233,16 @@ def main():
             "host": os.uname().nodename,
             "cores": os.cpu_count(),
             "before": run_pass("before", root, a.acpmux, a.agents, a.rounds, a.tree, False),
+            # The default: in-flight sharing only; every caller sees a fetch that began after it asked.
             "after": run_pass("after", root, a.acpmux, a.agents, a.rounds, a.tree, True),
+            # A 30 s window on top: fewer reads, answers up to 30 s old.
+            "after_ttl30": run_pass("after_ttl30", root, a.acpmux, a.agents, a.rounds, a.tree, True, 30),
         }
     finally:
-        shutil.rmtree(root, ignore_errors=True)
+        if os.environ.get("COLLATE_BENCH_KEEP"):
+            print("kept " + root, file=sys.stderr)
+        else:
+            shutil.rmtree(root, ignore_errors=True)
     text = json.dumps(res, indent=1)
     print(text)
     out = os.environ.get("FAST_CHECKS_OUT")
@@ -221,7 +250,10 @@ def main():
         os.makedirs(out, exist_ok=True)
         with open(os.path.join(out, "collate-agents.json"), "w") as f:
             f.write(text)
-    ok = res["after"]["stale_worktrees"] == 0 and res["after"]["error_count"] == 0
+    # The bench moves the remote before every round, faster than a 30 s window, so that pass ends
+    # behind by design (its lag is the window); the default, in-flight sharing alone, must not.
+    ok = (res["after"]["stale_worktrees"] == 0
+          and all(res[p]["error_count"] == 0 for p in ("before", "after", "after_ttl30")))
     sys.exit(0 if ok else 1)
 
 
