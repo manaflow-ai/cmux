@@ -709,6 +709,46 @@ fn app_try_classify_and_resolve_answers() {
     assert_eq!(resolve::commit_in(&short, 200, other.as_bytes()), Err(Unresolved::NotFound));
 }
 
+/// `cmux app try SHA` of a PR branch's commit (Leo's dfacd06e of #71655): CI builds the commit it
+/// landed as, never the branch's own, so a merged PR names that landing and an open one its number.
+#[test]
+fn app_try_landing_names_the_merged_pr_commit_or_the_open_pr() {
+    let merged = "7372bfaf1d98c9880f9a7ae5f4d9da50a532a977";
+    assert_eq!(
+        resolve::pulls_path(COMMIT),
+        format!("/repos/manaflow-ai/cmux/commits/{COMMIT}/pulls")
+    );
+    let answer = json!([
+        {"number": 7, "state": "open", "merged_at": null, "merge_commit_sha": "a".repeat(40)},
+        {"number": 71655, "state": "closed", "merged_at": "2026-12-01T10:09:34Z",
+         "merge_commit_sha": merged},
+    ])
+    .to_string();
+    assert_eq!(
+        resolve::landing_in(COMMIT, 200, answer.as_bytes()),
+        Ok(Some(resolve::Landing { pull: 71655, open: false, merged: Some(merged.into()) }))
+    );
+    // An open PR's test merge is not a landing.
+    let open = json!([{"number": 7, "state": "open", "merged_at": null,
+                       "merge_commit_sha": "a".repeat(40)}])
+    .to_string();
+    assert_eq!(
+        resolve::landing_in(COMMIT, 200, open.as_bytes()),
+        Ok(Some(resolve::Landing { pull: 7, open: true, merged: None }))
+    );
+    // The landing itself names its PR but nothing further to follow, so a try never loops.
+    let itself = json!([{"number": 71655, "state": "closed", "merged_at": "2026-12-01T10:09:34Z",
+                         "merge_commit_sha": merged}])
+    .to_string();
+    assert_eq!(resolve::landing_in(merged, 200, itself.as_bytes()), Ok(None));
+    let closed = json!([{"number": 9, "state": "closed", "merged_at": null}]).to_string();
+    assert_eq!(resolve::landing_in(COMMIT, 200, closed.as_bytes()), Ok(None));
+    assert_eq!(resolve::landing_in(COMMIT, 200, b"[]"), Ok(None));
+    assert_eq!(resolve::landing_in(COMMIT, 422, b"{}"), Ok(None));
+    let limited = br#"{"message":"API rate limit exceeded for 1.2.3.4."}"#;
+    assert_eq!(resolve::landing_in(COMMIT, 403, limited), Err(Unresolved::RateLimited));
+}
+
 #[test]
 fn app_try_verify_checks_signature_purpose_and_commit() {
     let good = envelope(&payload(live::PURPOSE, COMMIT, good_targets()));

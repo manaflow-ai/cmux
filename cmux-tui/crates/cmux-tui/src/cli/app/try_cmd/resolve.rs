@@ -101,15 +101,83 @@ pub(super) fn resolve(spec: &Spec) -> Result<String, Unresolved> {
             Spec::Pull(_) | Spec::Branch(_) => Err(Unresolved::NotFound),
         };
     };
-    let base = std::env::var(API_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| API.to_owned());
-    let url = format!("{}{path}", base.trim_end_matches('/'));
+    let url = format!("{}{path}", api_base());
     let headers = ["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"];
     let (status, body) =
         super::live::curl_get(&url, &headers, 4 << 20).map_err(Unresolved::Other)?;
     commit_in(spec, status, &body)
+}
+
+/// The PR a commit came from, as GitHub's commit-to-PR index lists it: its number and, once it
+/// merged, the commit it landed as on the base (which CI builds; a PR branch's own commits it never
+/// does). `merged` is `None` for an open PR, and for a commit that is the landing itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Landing {
+    pub pull: u64,
+    pub open: bool,
+    pub merged: Option<String>,
+}
+
+/// The commit-to-PR API path for `commit`.
+pub(super) fn pulls_path(commit: &str) -> String {
+    format!("/repos/{REPO}/commits/{commit}/pulls")
+}
+
+/// The PR `commit` came from in a commit-to-PR answer: a merged PR first (its landing is a commit
+/// on the base), else an open one; `None` when it names neither.
+pub(super) fn landing_in(
+    commit: &str,
+    status: u16,
+    body: &[u8],
+) -> Result<Option<Landing>, Unresolved> {
+    let text = String::from_utf8_lossy(body);
+    if matches!(status, 403 | 429) && text.to_ascii_lowercase().contains("rate limit") {
+        return Err(Unresolved::RateLimited);
+    }
+    if matches!(status, 404 | 422) {
+        return Ok(None);
+    }
+    if status != 200 {
+        return Err(Unresolved::Other(format!("GitHub answered HTTP {status}")));
+    }
+    let value: Value = serde_json::from_slice(body)
+        .map_err(|_| Unresolved::Other("GitHub's answer is not JSON".to_owned()))?;
+    let commit = commit.to_ascii_lowercase();
+    let pulls = value.as_array().map(Vec::as_slice).unwrap_or_default();
+    let landing = |pull: &Value| {
+        let number = pull.get("number").and_then(Value::as_u64).filter(|n| *n > 0)?;
+        let open = pull.get("state").and_then(Value::as_str) == Some("open");
+        let merged = pull
+            .get("merged_at")
+            .and_then(Value::as_str)
+            .filter(|at| !at.is_empty())
+            .and(pull.get("merge_commit_sha").and_then(Value::as_str))
+            .map(str::to_ascii_lowercase)
+            .filter(|sha| cmux_host::updater::channel::lower_hex(sha, 40) && *sha != commit);
+        Some(Landing { pull: number, open, merged })
+    };
+    let all: Vec<Landing> = pulls.iter().filter_map(landing).collect();
+    Ok(all
+        .iter()
+        .find(|landing| landing.merged.is_some())
+        .or_else(|| all.iter().find(|landing| landing.open))
+        .cloned())
+}
+
+/// The PR `commit` came from (one public API read).
+pub(super) fn landing(commit: &str) -> Result<Option<Landing>, Unresolved> {
+    let url = format!("{}{}", api_base(), pulls_path(commit));
+    let headers = ["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"];
+    let (status, body) =
+        super::live::curl_get(&url, &headers, 4 << 20).map_err(Unresolved::Other)?;
+    landing_in(commit, status, &body)
+}
+
+fn api_base() -> String {
+    std::env::var(API_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .map_or_else(|| API.to_owned(), |base| base.trim_end_matches('/').to_owned())
 }
 
 /// Which commits contain `commit`, as far as one GitHub compare of `commit...head` tells:
@@ -205,11 +273,7 @@ pub(super) fn descent_in(commit: &str, status: u16, body: &[u8]) -> Result<Desce
 
 /// What GitHub says about which commits up to `head` contain `commit` (one public API read).
 pub(super) fn descent(commit: &str, head: &str) -> Result<Descent, Unresolved> {
-    let base = std::env::var(API_ENV)
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| API.to_owned());
-    let url = format!("{}{}", base.trim_end_matches('/'), descent_path(commit, head));
+    let url = format!("{}{}", api_base(), descent_path(commit, head));
     let headers = ["Accept: application/vnd.github+json", "X-GitHub-Api-Version: 2022-11-28"];
     let (status, body) =
         super::live::curl_get(&url, &headers, 16 << 20).map_err(Unresolved::Other)?;

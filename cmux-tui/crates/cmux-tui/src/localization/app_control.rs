@@ -358,6 +358,10 @@ pub(crate) struct TryMessages {
     pub copy_push_ahead: &'static str,
     // `cmux app try N` for a PR with no build: the PR's head in a clone of the NIGHTLY.
     pub pull_copy: &'static str,
+    // `cmux app try SHA` of a PR branch's commit: the PR it came from.
+    pub commit_landed: &'static str,
+    pub commit_of_open_pull: &'static str,
+    pub why_pull_unknown: &'static str,
     pub copy_pull_no_checkout: &'static str,
     pub copy_elsewhere_pull: &'static str,
     pub copy_golden: &'static str,
@@ -692,6 +696,9 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         copy_push_no_upstream: "Your branch has no upstream: push it first, the fleet sees only pushed commits.",
         copy_push_ahead: "Your branch has commits that are not pushed: push them first, the fleet sees only pushed commits.",
         pull_copy: "No build of #{pr} ({commit}) yet, so it goes into a copy of your NIGHTLY instead (your cmux is not touched):",
+        commit_landed: "{commit} is a commit of #{pr}, which landed as {merged}: trying {merged}.",
+        commit_of_open_pull: "{commit} is a commit of #{pr}, which is still open: its head goes into the copy",
+        why_pull_unknown: "which PR {commit} came from is unknown ({error})",
         copy_pull_no_checkout: "#{pr} has no build yet, and a copy of your NIGHTLY with it needs a cmux checkout: run `cmux app try {pr}` inside a clone of manaflow-ai/cmux, or set CMUX_APP_TRY_REPO to one (it needs scripts/cmux-next/hot-verify.py)",
         copy_elsewhere_pull: "No cmux app to copy on this host: `cmux app try {pr}` copies the NIGHTLY on a Mac. From here, `cmux-ci hot-verify {pr} --look` puts #{pr} into a copy of the NIGHTLY on a fleet Mac.",
         copy_golden: "Golden copy: {why}.",

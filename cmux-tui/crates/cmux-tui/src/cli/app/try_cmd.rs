@@ -927,7 +927,58 @@ fn run_try(
         }
         phases.add("plan", t);
     }
-    if let (Some(number), Plan::None { why }) = (pull_copy(&spec, &plan), &plan) {
+    // A bare commit with no build that came from a PR (a PR branch's commit, which CI never builds):
+    // a merged PR tries the commit it landed as, an open one goes into the copy as `N` does.
+    let mut from_pull = None;
+    if !live_only
+        && matches!(spec, resolve::Spec::Commit(_))
+        && let Plan::None { why } = &mut plan
+    {
+        let t = Instant::now();
+        match resolve::landing(&commit) {
+            Ok(Some(resolve::Landing { pull, merged: Some(merged), .. })) => {
+                if global.output == OutputMode::Human {
+                    println!(
+                        "{}",
+                        messages
+                            .commit_landed
+                            .replace("{commit}", short(&commit))
+                            .replace("{pr}", &pull.to_string())
+                            .replace("{merged}", short(&merged))
+                    );
+                }
+                return run_try(
+                    global,
+                    &merged,
+                    dry_run,
+                    named,
+                    store_locked,
+                    live_only,
+                    changed_out,
+                );
+            }
+            Ok(Some(resolve::Landing { pull, open: true, .. })) => {
+                why.push(
+                    messages
+                        .commit_of_open_pull
+                        .replace("{commit}", short(&commit))
+                        .replace("{pr}", &pull.to_string()),
+                );
+                from_pull = Some(pull);
+            }
+            Ok(_) => {}
+            Err(resolve::Unresolved::RateLimited) => why.push(messages.rate_limited.to_owned()),
+            Err(resolve::Unresolved::NotFound) => {}
+            Err(resolve::Unresolved::Other(error)) => why.push(
+                messages
+                    .why_pull_unknown
+                    .replace("{commit}", short(&commit))
+                    .replace("{error}", &error),
+            ),
+        }
+        phases.add("plan", t);
+    }
+    if let (Some(number), Plan::None { why }) = (pull_copy(&spec, &plan).or(from_pull), &plan) {
         // No build of the PR's head (an open PR has none): a copy of the NIGHTLY with its change in, as
         // `cmux app try .` makes; this app is not touched. `--app` names the copy's golden app.
         if global.output == OutputMode::Human {
