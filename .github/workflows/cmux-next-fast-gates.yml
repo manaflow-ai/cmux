@@ -1145,6 +1145,11 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
           PACKAGES: ${{ github.event_name == 'workflow_dispatch' && steps.plan.outputs.packages || needs.compile-route.outputs.swift_test_packages }}
           FORK: ${{ steps.plan.outputs.fork || 'false' }}
+          # An unlabelled same-repository feat-cmux-next head (no ready-to-land, no full-ci, the land tier on): post
+          # does not run on its pull_request event, so nothing here folds this read into a verdict. The read hands
+          # the compile to the controller, which posts cmux-next/test-compile itself, and ends in seconds instead of
+          # holding this runner through the fleet compile. vars.CI_SWIFT_TEST_COMPILE_HANDOFF=0 waits again.
+          HANDOFF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && !contains(github.event.pull_request.labels.*.name, 'ready-to-land') && !contains(github.event.pull_request.labels.*.name, 'full-ci') && (vars.CI_LAND_TIER || '1') != '0' && format('{0}', vars.CI_SWIFT_TEST_COMPILE_HANDOFF) != '0' }}
         run: |
           set -uo pipefail
           if [[ "$FORK" == true ]]; then exit 0; fi
@@ -1155,12 +1160,19 @@ jobs:
           # reads the check the push's run submitted, done by then). --no-record 600: the controller trusts a head once
           # a run delivery names it; 180 s read the breaker cmux#68175 (ca2d7687) as "no record" and passed it, while
           # its compile, asked directly, failed in 1066 s (fleet job da8ecd78).
+          # --handoff (HANDOFF above): a running compile the controller posts as cmux-next/test-compile reads
+          # handed_off at once; a controller that does not post answers as before and this read waits. The landing
+          # dispatch and labelled heads still wait for the verdict, which post folds into cmux-next/fast-gates.
+          handoff=""; [[ "${HANDOFF:-}" == true ]] && handoff=--handoff
           word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
-            --phase test-compile --packages "$PACKAGES" --wait 1500 --no-record 600 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
+            --phase test-compile --packages "$PACKAGES" --wait 1500 --no-record 600 $handoff 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
           cat "$RUNNER_TEMP/fleet-result.err" >&2
           why="$(sed -n 's/^fleet compile result for [0-9a-f]*: [a-z_]* (\(.*\))$/\1/p' "$RUNNER_TEMP/fleet-result.err" | tail -n 1)"
           case "$word" in
             pass) echo "the build fleet compiled every test target of $PACKAGES at $HEAD_SHA" ;;
+            handed_off)
+              echo "::notice title=Swift test compile::the build fleet is compiling $PACKAGES at $HEAD_SHA; the controller posts its verdict as the cmux-next/test-compile status"
+              echo "- handed off: the controller posts \`cmux-next/test-compile\` for \`$HEAD_SHA\` (\`$PACKAGES\`)" >> "$GITHUB_STEP_SUMMARY" ;;
             fail)
               echo "::error title=Swift test compile::a test target of $PACKAGES does not compile at $HEAD_SHA: ${why:-the fleet log is above}. Reproduce: \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
               echo "- a test target of \`$PACKAGES\` does not compile at \`$HEAD_SHA\` (build fleet)" >> "$GITHUB_STEP_SUMMARY"

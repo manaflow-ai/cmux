@@ -3348,3 +3348,46 @@ class CompileRustLandTier(unittest.TestCase):
         # Another gate's red stays red.
         self.assertEqual(self.verdict("failure", "skipped", "skipped", deferred="true"), "failure")
         self.assertEqual(self.verdict("success", "skipped", "skipped", ts="failure", deferred="true"), "failure")
+
+
+class SwiftTestCompileHandoff(unittest.TestCase):
+    """compile-swift-tests hands an unlabelled feat-cmux-next head's compile to the controller (goal ci-min-per-pr-530).
+
+    The controller posts cmux-next/test-compile itself, so the read ends at handed_off instead of holding a runner
+    through the fleet compile. Only where post does not run on the pull_request event: a labelled head, another base,
+    a fork or the land tier turned off still wait, and the landing dispatch always waits for the verdict post folds in.
+    """
+
+    def setUp(self) -> None:
+        self.jobs = workflow()["jobs"]
+        self.read = next(s for s in self.jobs["compile-swift-tests"]["steps"] if s.get("id") == "read")
+
+    def test_handoff_only_on_unlabelled_feat_cmux_next_heads(self):
+        cond = self.read["env"]["HANDOFF"]
+        for clause in ("github.event_name == 'pull_request'",
+                       "github.event.pull_request.base.ref == 'feat-cmux-next'",
+                       "github.event.pull_request.head.repo.full_name == github.repository",
+                       "!contains(github.event.pull_request.labels.*.name, 'ready-to-land')",
+                       "!contains(github.event.pull_request.labels.*.name, 'full-ci')",
+                       "(vars.CI_LAND_TIER || '1') != '0'",
+                       "vars.CI_SWIFT_TEST_COMPILE_HANDOFF) != '0'"):
+            self.assertIn(clause, cond)
+        self.assertIn("$handoff", self.read["run"])
+        self.assertIn('[[ "${HANDOFF:-}" == true ]] && handoff=--handoff', self.read["run"])
+
+    def test_post_never_runs_where_the_read_hands_off(self):
+        # post's pull_request arm for a same-repository feat-cmux-next head needs full-ci, ready-to-land (with
+        # CI_LAND_FULL_PER_PR) or CI_LAND_TIER=0, each of which HANDOFF excludes.
+        post_if = self.jobs["post"]["if"]
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'full-ci')", post_if)
+        self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1'", post_if)
+        self.assertIn("(vars.CI_LAND_TIER || '1') == '0'", post_if)
+
+    def test_handed_off_is_green_with_a_notice(self):
+        body = self.read["run"]
+        arm = body[body.index("handed_off)"):body.index("fail)")]
+        got = subprocess.run(["bash", "-c", 'set -uo pipefail\ncase "$word" in\n' + arm + "esac"],
+                             env={**os.environ, "word": "handed_off", "HEAD_SHA": "a" * 40, "PACKAGES": "CmuxNext",
+                                  "GITHUB_STEP_SUMMARY": os.devnull}, capture_output=True, text=True)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn("cmux-next/test-compile", got.stdout)
