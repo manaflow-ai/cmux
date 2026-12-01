@@ -397,6 +397,8 @@
     "plans/cmux-next/swift-logic-classes.tsv",
     ".github/workflows/swift-acpmux-protocol.yml"
    ],
+   "land_affected": true,
+   "land_affected_why": "Its one router job is the Swift logic ratchet (swift-logic-delta.py --gate, seconds), the only check that asks a Swift-growing pull request why. Without land_affected it skipped every affected-tier landing head (\"landing on the affected tier: the full tier runs once an hour\"), so it judged no landing pull request: the 174 feat-cmux-next merges that touched Swift in the 12 h to 2026-11-30T03Z added 3,869 swift_logic_lines, 29 commits over 50 each; all 28 of those that came from a pull request show the ratchet SKIPPED, and 25 of them had no Swift-growth line (cmux#46130 +452, router run 46329431693). The hourly full tier runs on the base's head, which has no pull request body to read, so it never stood in for this.",
    "affects_why": "swift-logic-delta.py --gate counts swift_logic_lines + mirror_lines (swift-logic-lines.py) at the base and the merge commit: it reads only Swift files, the class table plans/cmux-next/swift-logic-classes.tsv and its own counter. A change touching none of them moves neither number. Before: the 400 feat-cmux-next merges to 2026-11-25T23Z added 3,334 lines in 43 PRs, none asked why.",
    "skip_docs_only": true
   },
@@ -681,6 +683,47 @@
    ],
    "affects_why": "The walk launches the head's built app and reads the first-run setup card (CmuxNextOnboarding, the app's Onboarding service, the Home setup card and the Classic import prompt it hosts); the harness is the measure script, its Accessibility reader and side-instance.sh. A change elsewhere that breaks first run is still the nightly onboarding walk's to catch."
   },
+  "first-run-decisions-check.yml": {
+   "draft": true,
+   "draft_why": "Every PR head that touches onboarding, draft or ready (goal first-run-one-screen: \"On every PR head that touches onboarding, run the first-run flow on a clean macOS VM\"). Without draft a feat-cmux-next head is on a cheap tier (draft, ready head before land, or landing on the affected tier) and the check only ran on the hourly full tier, so no PR got its count (cmux#70435: skipped in every router run). Cost: one ephemeral macOS VM for about 10 min, only when its paths are touched.",
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView+SetupCard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ClassicImportPrompt.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/FirstRunSetupTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SkipOnboardingLaunchTests.swift",
+    "scripts/measure/first-run-setup-walk.sh",
+    "scripts/measure/first-run-setup-walk.swift",
+    "scripts/cmux-next/side-instance.sh",
+    "webviews/src/pages/onboarding/**",
+    "scripts/measure/cu-driver-eval/tcc-grant.sh",
+    ".github/workflows/first-run-decisions-check.yml"
+   ],
+   "affects": [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Onboarding/**",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeHostView+SetupCard.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/ClassicImportPrompt.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/FirstRunSetupTests.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SkipOnboardingLaunchTests.swift",
+    "scripts/measure/first-run-setup-walk.sh",
+    "scripts/measure/first-run-setup-walk.swift",
+    "scripts/cmux-next/side-instance.sh",
+    "webviews/src/pages/onboarding/**",
+    "scripts/measure/cu-driver-eval/tcc-grant.sh",
+    ".github/workflows/first-run-decisions-check.yml"
+   ],
+   "affects_why": "The walk launches the head's built app on a clean Mac as it ships and counts the decision screens before the composer (goal first-run-one-screen): the first-run sources (CmuxNextOnboarding, the app's Onboarding service, the Home setup card, the Classic import prompt, the onboarding web pages) and the harness (the measure script, its Accessibility reader, side-instance.sh, tcc-grant.sh). A change elsewhere that adds a screen is still the nightly onboarding walk's to catch."
+  },
   "cmux-next-cef-shim-compile.yml": {
    "types": [
     "opened",
@@ -707,6 +750,24 @@
     ".github/workflows/cmux-next-cef-shim-compile.yml"
    ],
    "affects_why": "The step compiles the shim sources and its C ABI header with build-cef-shim.sh against the engine ensure-cef.sh fetches for the pinned manifest; a change to any of those can break the Embed CEF phase that the Linux PR compile never runs. Swift callers of the shim are cmux-next/compile's to check."
+  },
+  "cmux-relay-bench.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "paths": [
+    "cmux-tui/crates/cmux-relay/**",
+    ".github/workflows/cmux-relay-bench.yml"
+   ],
+   "affects": [
+    "cmux-tui/crates/cmux-relay/**",
+    ".github/workflows/cmux-relay-bench.yml"
+   ],
+   "affects_why": "The relay's at-scale bench (relay::forward_bench::at_scale_budgets) builds cmux-relay alone; nothing else changes its per-frame cost.",
+   "skip_docs_only": true
   }
  }
 }

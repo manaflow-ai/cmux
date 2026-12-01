@@ -382,6 +382,23 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
           set -euo pipefail
+          # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
+          # device (run 46481369884: "no available iPhone simulator"). Install the
+          # platform as ios-e2e.yml does, and create an iPhone on the newest iOS runtime when
+          # none exists, instead of failing the publish chain on the host it landed on.
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+          if ! xcrun simctl list devices available | grep -q 'iPhone'; then
+            read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)
+          rts = [r for r in d["runtimes"] if r.get("isAvailable") and r.get("platform", r["name"]).startswith("iOS")]
+          phones = [t for t in d["devicetypes"] if t["name"].startswith("iPhone")]
+          rt = max(rts, key=lambda r: [int(x) for x in r["version"].split(".")])
+          ok = {t["identifier"] for t in rt.get("supportedDeviceTypes", [])} or {t["identifier"] for t in phones}
+          print(rt["identifier"], [t for t in phones if t["identifier"] in ok][-1]["identifier"])')
+            echo "no iPhone device; creating one: $devtype on $runtime"
+            xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime" >/dev/null
+          fi
           udid="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
@@ -610,8 +627,17 @@ jobs:
       run_id: ${{ format('{0}', github.run_id) }}
       source: ${{ needs.apple.outputs.source }}
       checksum: ${{ needs.apple.outputs.checksum }}
-    # The base pin's push identity only (repo-level, not signing material); the
-    # FFI release App credentials stay in the called jobs' ffi-release environment.
+    # The base pin's push identity (repo-level, not signing material), and the
+    # FFI release App credentials by name only. A called workflow's secrets are
+    # what its caller passes; a passed name that the called job's own
+    # environment also holds takes that environment's value. This job has no
+    # environment and the credentials live only in ffi-release, so here they
+    # are empty: the value exists only inside the called publish and repin jobs,
+    # on feat-cmux-next (the environment's branch policy). Not passed, the
+    # called job's secrets.CMUX_FFI_RELEASE_APP_ID is "" and the publish fails
+    # with no app-id (runs 46247187514, 46298962770).
     secrets:
       CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
       CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+      CMUX_FFI_RELEASE_APP_ID: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
+      CMUX_FFI_RELEASE_APP_KEY: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}

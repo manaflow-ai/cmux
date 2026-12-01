@@ -295,7 +295,7 @@
   max-width: 50%;
   min-height: var(--ds-control-compact);
   padding-inline: var(--ds-space-2);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--ds-color-hover);
   color: var(--page-text-2);
   font-size: var(--text-caption);
@@ -701,13 +701,13 @@
   height: var(--ds-space-1);
   margin-bottom: var(--ds-space-2);
   overflow: hidden;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--ds-color-hover);
 }
 .onb-progress-bar {
   display: block;
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--page-text);
   transform-origin: left center;
   transition: transform var(--cmux-motion-standard) var(--cmux-ease-out);

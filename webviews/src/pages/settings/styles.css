@@ -1900,7 +1900,7 @@ mark {
   text-align: center;
   padding: 0 var(--page-size-7);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   color: var(--muted-text);
 }
 
@@ -4181,12 +4181,6 @@ button.menu-disclosure {
   text-align: left;
 }
 
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a tile's name read 3.9:1 on the busy picture. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .font-tile {
-  color: var(--ui-picture-ink);
-  background-image: var(--ui-picture-backing);
-}
-
 .font-tile[data-on] {
   border-color: var(--text);
 }
@@ -4636,13 +4630,6 @@ button.menu-disclosure {
   border-color: var(--border);
   background: var(--accent-soft);
   color: var(--text);
-}
-
-/* Over a picture its ink and a faint backing hold their contrast (ui/controls.css QUIET CONTROLS OVER A PICTURE): a picked slot read #fff on #868686; it lays the field's underlay under its fill. */
-:where(:root[data-cmux-see-through]:not([data-reduce-transparency])) .ui-button.row-layout-slot[aria-pressed="true"] {
-  background:
-    linear-gradient(var(--accent-soft), var(--accent-soft)),
-    var(--ui-input-glass-underlay);
 }
 
 .row-layout-slot-check {
