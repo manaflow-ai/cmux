@@ -239,6 +239,6 @@ impl LinkQuality {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_link_quality_unit_tests.rs"]
 mod tests;

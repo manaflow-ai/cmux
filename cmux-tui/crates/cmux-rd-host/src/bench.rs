@@ -1491,13 +1491,7 @@ fn run_clipboard(
         let echo = clipboard_echo(&probe);
         let seq = i as u64 + 1;
         let t0 = now_ns();
-        v.io.send_control(&Control::Clipboard {
-            seq,
-            text: probe,
-            offset: None,
-            total: None,
-            kind: None,
-        })?;
+        v.io.send_control(&Control::Clipboard { seq, text: probe, offset: None, total: None })?;
         let arrived = loop {
             v.pump(5_000_000)?;
             if let Some((at, _)) = v.clipboard_rx.iter().find(|(_, t)| *t == echo) {

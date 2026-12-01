@@ -201,7 +201,6 @@ fn create_boots_the_init_in_bwrap_with_home_at_the_root() {
 fn a_create_env_goes_to_the_runner_by_name_and_never_into_the_argv() {
     /// Records the env each call was given; the rest as [`FakeHost`].
     #[derive(Default)]
-    #[allow(clippy::type_complexity)]
     struct EnvHost {
         host: FakeHost,
         env: RefCell<Vec<(String, Vec<(String, String)>)>>,

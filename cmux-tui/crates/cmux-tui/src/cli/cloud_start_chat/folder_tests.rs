@@ -72,13 +72,8 @@ fn from_folder_is_an_existing_folder_of_this_mac_answered_canonical() {
 /// `cloud start-session --from-folder` sends it (`app::run_action`).
 #[test]
 fn relative_from_folder_of_start_chat_is_of_the_working_directory() {
-    // Cargo runs these tests in the manifest's folder, whichever package that is, so the folder is made there
-    // rather than assumed (cmux-tui-lib's folder has no `src`: its sources are ../cmux-tui/src).
-    let dir = tempfile::tempdir_in(".").unwrap();
-    let name = dir.path().file_name().unwrap().to_str().unwrap().to_owned();
-    let folder = std::fs::canonicalize(dir.path()).unwrap().to_string_lossy().into_owned();
-    for spelled in [name.clone(), format!("./{name}/../{name}")] {
-        let spelled = spelled.as_str();
+    let folder = std::fs::canonicalize("src").unwrap().to_string_lossy().into_owned();
+    for spelled in ["src", "./src/../src"] {
         let parsed = request(&["--prompt", "x", "--from-folder", spelled]);
         assert_eq!(parsed.from_folder.as_deref(), Some(folder.as_str()), "{spelled}");
     }

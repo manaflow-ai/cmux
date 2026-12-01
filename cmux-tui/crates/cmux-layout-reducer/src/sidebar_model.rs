@@ -9,18 +9,10 @@
 //! - `orderedSelection`: the selection in drawn order, pinned tiles first (#27701).
 //! - `dropClosed`: the selection and shown workspace after a close.
 //! - `listMachines`: the machine marks, cloud machines and status labels the list draws.
-//! - `click`, `toggleSelection`, `extendSelection`, `moveActive`: the selection gestures
-//!   (`sidebar_model_selection`); `actionTargets`: the rows a row action acts on.
-//! - `expandSections`, `selectionReprojects`, `looseEdits`: a reveal's sections, whether a
-//!   selection change re-projects, whether loose row edits splice in place.
 //!
 //! Localized text stays in Swift. The width and inset reads, read on every layout pass, and the
 //! one-line checks stay Swift too: a JSON call costs more than they do.
 
-use crate::sidebar_model_selection::{
-    Listing, Reselect, SectionEdit, SelectionState, click, expand_sections, extend_selection,
-    move_active, selection_reprojects, splices_loose_edits, toggle_selection,
-};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -161,12 +153,6 @@ pub struct Machines {
     pub marked: Vec<Id>,
     /// With one list (`groupsByComputer` off), the machines whose status a row shows.
     pub status_labels: Vec<Id>,
-    /// `marked` as indices into the request's machines: each id's first entry that passes the
-    /// filter (the app's `uniquingKeysWith: { first, _ in first }` over the filtered list).
-    pub marked_at: Vec<usize>,
-    /// Every entry whose status a row shows, in list order; the app labels each in turn, so the
-    /// last entry of an id listed twice names its status (the app's dictionary writes).
-    pub status_labels_at: Vec<usize>,
 }
 
 /// The machine options of the list layout, from the sections' machines in order.
@@ -176,24 +162,22 @@ pub fn list_machines(listed: &[Machine], groups_by_computer: bool, shows_local: 
         ..Machines::default()
     };
     if !groups_by_computer {
-        for (at, m) in listed.iter().enumerate() {
-            if m.kind != "local" && !m.holds_status_label && m.attention {
-                out.status_labels_at.push(at);
-                if !out.status_labels.contains(&m.id) {
-                    out.status_labels.push(m.id.clone());
-                }
+        for m in listed {
+            if m.kind != "local"
+                && !m.holds_status_label
+                && m.attention
+                && !out.status_labels.contains(&m.id)
+            {
+                out.status_labels.push(m.id.clone());
             }
         }
     }
     let distinct: BTreeSet<&Id> = listed.iter().map(|m| &m.id).collect();
     if distinct.len() > 1 {
-        // Filtered first, then each id's first entry: an id listed as this Mac and again as
-        // another kind keeps the other entry when this Mac draws no mark.
         let mut seen = BTreeSet::new();
-        for (at, m) in listed.iter().enumerate() {
-            if (m.kind != "local" || shows_local) && seen.insert(&m.id) {
+        for m in listed {
+            if seen.insert(&m.id) && (m.kind != "local" || shows_local) {
                 out.marked.push(m.id.clone());
-                out.marked_at.push(at);
             }
         }
     }
@@ -233,68 +217,6 @@ pub enum Request {
         #[serde(default)]
         shows_local_machine: bool,
     },
-    Click {
-        #[serde(default)]
-        state: SelectionState,
-        id: Id,
-    },
-    ToggleSelection {
-        #[serde(default)]
-        state: SelectionState,
-        id: Id,
-        #[serde(default)]
-        listed: Vec<Id>,
-        #[serde(default)]
-        drawn: Vec<Id>,
-    },
-    #[serde(rename_all = "camelCase")]
-    ExtendSelection {
-        #[serde(default)]
-        state: SelectionState,
-        id: Id,
-        #[serde(default)]
-        visible_order: Vec<Id>,
-        #[serde(default)]
-        adding: bool,
-    },
-    #[serde(rename_all = "camelCase")]
-    MoveActive {
-        #[serde(default)]
-        state: SelectionState,
-        delta: i64,
-        #[serde(default)]
-        extending: bool,
-        #[serde(default)]
-        visible_order: Vec<Id>,
-    },
-    ActionTargets {
-        #[serde(default)]
-        selection: BTreeSet<Id>,
-        id: Id,
-        #[serde(default)]
-        listed: Vec<Id>,
-        #[serde(default)]
-        drawn: Vec<Id>,
-    },
-    ExpandSections {
-        #[serde(default)]
-        listings: Vec<Listing>,
-    },
-    SelectionReprojects(Reselect),
-    LooseEdits {
-        #[serde(default)]
-        edits: Vec<SectionEdit>,
-    },
-}
-
-/// The rows a context-menu action on `id` acts on: the whole selection in drawn order when `id`
-/// is one of several selected rows, else `id` alone.
-pub fn action_targets(selection: &BTreeSet<Id>, id: &Id, listed: &[Id], drawn: &[Id]) -> Vec<Id> {
-    if selection.len() > 1 && selection.contains(id) {
-        ordered_selection(selection, listed, drawn)
-    } else {
-        vec![id.clone()]
-    }
 }
 
 /// The answer to one `sidebar_model` request.
@@ -310,26 +232,6 @@ pub fn respond(request: Request) -> serde_json::Value {
         }
         Request::ListMachines { machines, groups_by_computer, shows_local_machine } => {
             to_value(list_machines(&machines, groups_by_computer, shows_local_machine))
-        }
-        Request::Click { state, id } => to_value(click(&state, &id)),
-        Request::ToggleSelection { state, id, listed, drawn } => {
-            to_value(toggle_selection(&state, &id, &listed, &drawn))
-        }
-        Request::ExtendSelection { state, id, visible_order, adding } => {
-            to_value(extend_selection(&state, &id, &visible_order, adding))
-        }
-        Request::MoveActive { state, delta, extending, visible_order } => {
-            to_value(move_active(&state, delta, extending, &visible_order))
-        }
-        Request::ActionTargets { selection, id, listed, drawn } => {
-            to_value(json!({ "targets": action_targets(&selection, &id, &listed, &drawn) }))
-        }
-        Request::ExpandSections { listings } => to_value(expand_sections(&listings)),
-        Request::SelectionReprojects(r) => {
-            to_value(json!({ "reprojects": selection_reprojects(&r) }))
-        }
-        Request::LooseEdits { edits } => {
-            to_value(json!({ "splices": splices_loose_edits(&edits) }))
         }
     };
     value.unwrap_or(serde_json::Value::Null)

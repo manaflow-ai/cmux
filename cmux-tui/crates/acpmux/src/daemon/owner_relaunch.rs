@@ -17,6 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The marker's file in the acpmux home.
 pub(crate) const FILE: &str = "owner-relaunch.json";
 
+/// How long a relaunch is waited for when the writer names no time.
+pub(crate) const DEFAULT_WITHIN: Duration = Duration::from_secs(60);
+
 /// The longest wait a marker can ask: a stale or hostile marker cannot keep an unused daemon.
 pub(crate) const MAX_WITHIN: Duration = Duration::from_secs(300);
 
@@ -38,9 +41,13 @@ pub(crate) fn expect_in(home: &Path, within: Duration, reason: &str) -> std::io:
         "reason": reason,
         "pid": std::process::id(),
     });
-    crate::home_fs::create_dirs(home)?;
-    // A new copy beside the marker, renamed over it, through the held home.
-    crate::home_fs::write(path_in(home), body.to_string())
+    std::fs::create_dir_all(home)?;
+    let path = path_in(home);
+    let tmp = home.join(format!(".{FILE}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, body.to_string())?;
+    std::fs::rename(&tmp, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// How long the marker in `home` still asks to wait, with its reason; None without one, when it
@@ -56,7 +63,7 @@ pub(crate) fn left_in(home: &Path) -> Option<(Duration, String)> {
 
 /// Removes the marker in `home`, if any.
 pub(crate) fn clear_in(home: &Path) {
-    match crate::home_fs::remove_file(path_in(home)) {
+    match std::fs::remove_file(path_in(home)) {
         Ok(()) => tracing::info!("the relaunch marker is cleared"),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => tracing::warn!(%error, "cannot clear the relaunch marker"),
@@ -73,6 +80,6 @@ pub(crate) fn arrived() {
     clear_in(&crate::config::home());
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "owner_relaunch_tests.rs"]
 mod tests;

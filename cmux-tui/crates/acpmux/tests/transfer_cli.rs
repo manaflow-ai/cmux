@@ -368,8 +368,6 @@ async fn a_chat_whose_folder_is_missing_on_the_target_is_refused_with_a_reason_t
 mod composer_attachments;
 #[path = "transfer_cli/first_turn_fence.rs"]
 mod first_turn_fence;
-#[path = "transfer_cli/fork_manifest_e2e.rs"]
-mod fork_manifest_e2e;
 #[path = "transfer_cli/move_matrix.rs"]
 mod move_matrix;
 #[path = "transfer_cli/place_duress.rs"]
@@ -389,8 +387,6 @@ mod session_move_follow;
 mod session_move_history;
 #[path = "transfer_cli/session_move_live.rs"]
 mod session_move_live;
-#[path = "transfer_cli/session_move_manifest_e2e.rs"]
-mod session_move_manifest_e2e;
 #[path = "transfer_cli/session_move_reachable.rs"]
 mod session_move_reachable;
 #[path = "transfer_cli/session_move_return_send.rs"]

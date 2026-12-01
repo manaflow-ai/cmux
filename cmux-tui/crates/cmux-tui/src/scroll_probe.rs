@@ -512,17 +512,6 @@ impl Mirror {
     fn restore_anchor(&mut self, anchor: &ScrolledBackAnchor) {
         restore_scrolled_back_anchor(&mut self.term, anchor);
     }
-
-    /// The viewport reads `rows` (trailing blanks ignored).
-    fn shows(&mut self, rows: &[String]) -> bool {
-        let now: Vec<String> = self
-            .term
-            .viewport_text()
-            .map(|text| text.lines().map(str::to_owned).collect())
-            .unwrap_or_default();
-        now.len() == rows.len()
-            && now.iter().zip(rows).all(|(have, want)| have.trim_end() == want.trim_end())
-    }
 }
 
 #[derive(Default)]
@@ -970,14 +959,7 @@ impl<'s, 'e> Probe<'s, 'e> {
                     .map(|m| format!("{}x{}", m.term.cols(), m.term.rows()));
                 match Mirror::from_replay(cols, rows, &replay, &decode("pending"), n) {
                     Ok(mut mirror) => {
-                        // The app's remote mirror restores the same anchor
-                        // (`session/remote.rs`); a resync is a jump only when
-                        // the rows it shows after that are not the rows read.
-                        let moved = resync_anchor.as_ref().filter(|anchor| {
-                            mirror.restore_anchor(anchor);
-                            !mirror.shows(anchor.rows())
-                        });
-                        if moved.is_some() {
+                        if let Some(anchor) = resync_anchor {
                             self.m.jumps += 1;
                             let since = self.last_disturbance.map_or_else(
                                 || "no reattach or stall before it".to_string(),
@@ -990,12 +972,7 @@ impl<'s, 'e> Probe<'s, 'e> {
                                  back, {since}",
                                 from.as_deref().unwrap_or("?")
                             ));
-                        } else if resync_anchor.is_some() {
-                            self.m.note(format!(
-                                "mirror rebuilt by {event} {} -> {cols}x{rows} while scrolled \
-                                 back kept the rows read",
-                                from.as_deref().unwrap_or("?")
-                            ));
+                            mirror.restore_anchor(&anchor);
                         }
                         self.mirror = Some(mirror);
                     }

@@ -56,7 +56,7 @@ fn spawn_with_options(
     let mux = Mux::new(format!("daemon-env-{}-{nanos}", std::process::id()), options);
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let run = |request: Value| {
         let command: Command = serde_json::from_value(request).unwrap();
         handle_command(&mux, client, command, &writer).unwrap()

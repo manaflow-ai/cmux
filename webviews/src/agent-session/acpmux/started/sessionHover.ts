@@ -333,12 +333,6 @@ export class SessionHoverStore {
     return this.agentSessions.get(agentSessionId);
   }
 
-  /// The harness listed chat `sessionId` runs (`claude`, `codex`), as the session list names it.
-  harness(sessionId: string): string | undefined {
-    this.rebuild();
-    return this.from.get(sessionId)?.harness || undefined;
-  }
-
   /// The machine chat `sessionId` runs on, as the session list names it.
   host(sessionId: string): string | undefined {
     this.rebuild();

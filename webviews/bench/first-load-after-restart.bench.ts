@@ -66,17 +66,6 @@
 // prints `RESTART_SETTLED_JSON {...}` (bench/restartSettled.ts): first content, settled (the live chat showing the
 // newest answer with nothing in view moving after), shifts after first content and how far they moved, and the
 // bytes the daemon sent. scripts/measure/restart-settled-linux.sh runs it per link beside the terminal's reattach.
-// Duress offline (Leo, 2026-11-22: "testing under duress. you should also be able to simulate duress 'offline' aka
-// without a true agent thing, just like how i introduced that stuff in the gui"): SIM=<scenario|long:N|path> records
-// a chat-sim transcript (bench/simLogs.ts: a scenario of `bun scripts/chat-sim.ts --list`, long:N for chat-sim's
-// `--long N`, or an .ndjson from its `--emit-ndjson` or `--sanitize`, or a session directory) instead of the
-// TURNS-turn chat, and the bench waits for that transcript's newest reply instead of `Answer TURNS:` (TURNS and
-// CONTENT are then unused). With RUNNING=1 the daemon holds the transcript up to a turn that has just started, and
-// from the relaunched page's attach on it streams the transcript's remaining records (about as many as the
-// recording takes at the rate, at most half the chat) at SIM_RATE records/s (60 by default) to every page attached
-// to the chat, so each load is measured while the chat streams: its shift frames and settle then include the rows
-// the stream adds. `FIRST_LOAD_JSON` and `RESTART_SETTLED_JSON` carry `sim` (the transcript, records served,
-// records streamed, rate). Unset, every mode and default is as above.
 // FIXTURE=replay REPLAY=FILE serves a recorded (sanitized) chat instead, a coordinator's notices and all.
 // FIXTURE=work gives every turn its work (thoughts, tool calls, notices), which a finished turn folds: the
 // settled line then also counts rows that showed and are gone by the last frame (goneRows, goneFrames).
@@ -110,7 +99,6 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { chromium, webkit } from "./browsers";
-import { type HostLoad, loadedRounds, readHostLoad } from "./hostBusy";
 import type { Browser, Page } from "playwright";
 import {
   PAGE_STYLE_ID,
@@ -123,7 +111,6 @@ import {
 import { snapshotCss } from "../scripts/agent-pane/snapshotCss.mjs";
 import { installPaintedFrames } from "../test/support/paintedFrames";
 import { PAPERCUT_CHAT, papercutEvents } from "../test/support/papercutChat";
-import { simChat, simLog } from "./simLogs";
 import { classifyFrames, type FrameMetrics, type FrameRail, type FrameRecord } from "./firstLoadFrames";
 import { perfRow } from "./perfRow";
 import { kindsMatch, newestPage } from "./daemonPage";
@@ -170,65 +157,72 @@ for (const [name, value] of [
   ["ACPMUX_DOWN_MS", DOWN_MS],
 ] as const)
   if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be a non-negative number`);
-/// LINK=local|rtt50|rtt200|throttled (bench/link-profiles.json): the app-to-daemon link. The bridge's socket crosses
-/// it (bench/linkModel.ts): connect costs a round trip, each frame waits for the pipe plus half a round trip. The
-/// copy and kept tail are app-local and skip it.
+/// LINK=local|rtt50|rtt200|throttled (bench/link-profiles.json): the link between the app and the daemon. The
+/// bridge's socket goes through it (bench/linkModel.ts): its connect costs a round trip, and every frame each way
+/// waits for the pipe and half a round trip. The copy and the kept tail are the app's own, so they do not cross it.
 const LINK_NAME = process.env.LINK ?? "local";
 const NO_TAIL = process.env.NO_TAIL === "1";
-/// NO_COPY=1 serves no saved copy in any mode: an update's relaunch, whose copy another build wrote and the page
-/// refuses. With NO_TAIL=1 it is a revive after an update: nothing of the chat is in the page or host.
+/// NO_COPY=1 serves no saved copy in any mode: an update's relaunch, whose copy another build wrote, so the page
+/// refuses it. With NO_TAIL=1 that is a revive after an update: nothing of the chat is in the page or the host.
 const NO_COPY = process.env.NO_COPY === "1";
 const WIRE_TRACE = process.env.WIRE_TRACE === "1";
 const LINK = linkProfile(LINK_NAME);
-/// LINK_ZLIB=1: the link compresses large lines (bench/linkModel.ts `zlibWire`: 16 KiB+, zlib level 1, both
-/// directions), as the machine link does once both ends support it.
+/// LINK_ZLIB=1: the link compresses large lines (bench/linkModel.ts `zlibWire`: 16 KiB or more, zlib level 1, both
+/// directions), as the machine link that carries a chat on another machine does once both ends support it.
 const LINK_ZLIB = process.env.LINK_ZLIB === "1";
-/// Recording window per relaunch from navigation: acpmux's absence, the page's retries (at most 2 s apart,
-/// hostRetry.ts `nextRetryDelay`), the attach and the settle. A slow LINK adds ten round trips, and 6 s on a throttled one.
+/// How long each relaunch is recorded from navigation: acpmux's absence, the page's next retry (at most
+/// 2 s apart while it recovers, hostRetry.ts `nextRetryDelay`), the attach and the settle after it.
+/// A slow LINK adds its round trips and the attach's bytes on the wire: ten round trips and 6 s more on a
+/// throttled one.
 const RECORD_MS = DOWN_MS + 4000 + 10 * LINK.rttMs + (LINK.bps > 0 ? 6000 : 0);
-/// A refused handshake backs off up to 30 s (hostRetry.ts `REFUSED_RETRY_MAX_MS`; 250 ms doubling, jittered),
-/// so the ask after DOWN_MS can land that much later.
+/// A refused handshake backs off to 30 s (hostRetry.ts `REFUSED_RETRY_MAX_MS`): 250 ms doubling with jitter,
+/// so the ask after DOWN_MS can come up to that long again later.
 const recordMs = (mode: Mode) => (isRefused(mode) ? 2 * DOWN_MS + 5000 : RECORD_MS);
+/// The warm page is settled once the newest answer painted and nothing in view changed this long.
 const SETTLE_QUIET_MS = 600;
-/// How the page reaches acpmux. `bridge` (default) is the app's: the host owns the socket (bridgeSocket.ts, Swift
-/// AgentPaneTransport), the page asks via `transport.open`; here this process opens it. `websocket` is the browser dev
-/// slot's: Chromium throttles a renderer's WebSocket opens after many failures (network WebSocketPerProcessThrottler:
-/// 1-5 s × 2^min(failed / (succeeded + 1), 16) / 65536 over 2-4 min); the app's transport has no such delay.
+/// How the page reaches acpmux. `bridge` (the default) is the app's: the host owns the socket
+/// (bridgeSocket.ts, Swift AgentPaneTransport) and the page asks it to open one (`transport.open`); here
+/// this process opens it. `websocket` is the browser dev slot's: the page opens a WebSocket itself, and
+/// Chromium delays a renderer's WebSocket opens once it has many failed ones (network
+/// WebSocketPerProcessThrottler: 1-5 s × 2^min(failed / (succeeded + 1), 16) / 65536, counted over
+/// 2-4 min), which the app's transport does not have.
 const TRANSPORT = process.env.TRANSPORT ?? "bridge";
 if (TRANSPORT !== "bridge" && TRANSPORT !== "websocket") throw new Error("TRANSPORT must be bridge or websocket");
 const BRIDGE = TRANSPORT === "bridge";
 if (!BRIDGE && (LINK.rttMs > 0 || LINK.bps > 0)) throw new Error("LINK needs TRANSPORT=bridge");
 const GATE = process.env.GATE === "1";
 const TRACE = process.env.TRACE === "1";
-/// PROFILE=1 (MODE=reopen-spare): a CPU profile of each adopt, event to newest answer drawn, printed as top self-time
-/// functions over all rounds (unminified build). In relaunch modes (down, ...): a profile of each relaunch from first
-/// content to settled (the page's fixed cost), plus each long task with start (ms from navigation) and top work. The
-/// profiler first starts on a blank same-origin page so the renderer is not cold.
+/// PROFILE=1 (MODE=reopen-spare): a CPU profile of each adopt, from the event to the newest answer drawn,
+/// printed as the functions with the most self time over all rounds (an unminified build). In a relaunch mode
+/// (down, ...): a CPU profile of each relaunch, from first content to settled (the window the page's own fixed cost
+/// sits in), and each long task of the load with when it ran (ms from navigation) and what ran most in it. The
+/// profiler starts on a blank page of the same origin first, so the relaunch's renderer is not a cold one.
 const PROFILE = process.env.PROFILE === "1";
-/// BOUND=1: each round also times its settled page redrawn from scratch in the same page (DOM copied, scroll restored,
-/// to next painted frame; median of BOUND_DRAWS) as `boundMs`, the derived bound in settled-page.bench.ts
-/// `fromRestartBench`.
+/// BOUND=1: each round also times its settled page drawn from scratch in the same page (the DOM copied, the scroll
+/// offset restored, to the next painted frame; median of BOUND_DRAWS draws) as `boundMs`, the settled-page bench's
+/// derived bound for open_recent and restart (settled-page.bench.ts `fromRestartBench`).
 const BOUND = process.env.BOUND === "1";
 const BOUND_DRAWS = Number(process.env.BOUND_DRAWS ?? 3);
 const SOURCES = process.env.SOURCES === "1";
-/// The theme key the copy is written under and the host reports (shared.ts `misfit`): the bench host sends no theme,
-/// so any fixed key matches on both loads.
+/// The theme key the copy is written under and the host says the page gets now (shared.ts `misfit`):
+/// the bench's host sends the page no theme, so any fixed key is the same theme on both loads.
 const THEME = "bench-theme";
-/// The copy draws only at the viewport it was written at (shared.ts `misfit`).
+/// The copy is drawn only at the viewport it was written at (shared.ts `misfit`): both loads use this.
 const VIEWPORT = { width: 1200, height: 800 };
-/// HEIGHT_DELTA=N: the relaunch viewport is N px shorter than the warm one (default 0).
+/// HEIGHT_DELTA=N: the relaunch's viewport is N px shorter than the warm one (0, the default, is the same).
 const HEIGHT_DELTA = Number(process.env.HEIGHT_DELTA ?? 0);
 if (!Number.isFinite(HEIGHT_DELTA) || Math.abs(HEIGHT_DELTA) > 64) throw new Error("HEIGHT_DELTA must be within 64");
 const RELAUNCH_VIEWPORT = { width: VIEWPORT.width, height: VIEWPORT.height - HEIGHT_DELTA };
-/// PAGES=N: the recorded page and N-1 other chat pages load at once, as a restart restores every workspace's chats
-/// (default 1).
+/// PAGES=N: the recorded page and N-1 other restored chat pages load at once, as a restart restores every
+/// workspace's chats (1, the default, is the recorded page alone).
 const PAGES = Number(process.env.PAGES ?? 1);
 if (!Number.isInteger(PAGES) || PAGES < 1) throw new Error("PAGES must be a whole number of at least 1");
-/// FIXTURE=work: each finished turn works first like an agent's (sim `longRun`, src/agent-session/acpmux/sim/scenarios.ts):
-/// thoughts, 2-6 tool calls, progress message, background shells, other-lane notices, occasional compaction, then a
-/// one-line reply; every finished turn folds under "Worked for". plain (default) is papercutChat's one-reply turns.
-/// FIXTURE=replay REPLAY=FILE: a recorded chat's NDJSON records (`.gz` ok, as `chat-sim.ts --sanitize` writes), served
-/// as the daemon would; TURNS is only a label.
+/// FIXTURE=work: each finished turn works first, as an agent's does (the chat simulator's long run,
+/// src/agent-session/acpmux/sim/scenarios.ts `longRun`): thoughts, 2-6 tool calls, a progress message,
+/// background shells, notices from another lane and a compaction now and then, then a one-line reply. Every
+/// finished turn folds under its "Worked for" line. plain (the default) is papercutChat's one-reply turns.
+/// FIXTURE=replay REPLAY=FILE: a recorded chat's records (an NDJSON file, `.gz` too, as `chat-sim.ts --sanitize`
+/// writes one), served as the daemon would; TURNS is then only a label.
 const FIXTURE = process.env.FIXTURE ?? "plain";
 if (FIXTURE !== "plain" && FIXTURE !== "work" && FIXTURE !== "replay")
   throw new Error("FIXTURE must be plain, work or replay");
@@ -238,18 +232,18 @@ const replayed =
         const file = process.env.REPLAY;
         if (!file) throw new Error("FIXTURE=replay needs REPLAY=FILE");
         const bytes = fs.readFileSync(file);
-        // gunzipSync returns a Uint8Array, whose toString gives byte numbers.
+        // gunzipSync gives a Uint8Array, whose toString is its bytes as numbers.
         const text = new TextDecoder().decode(file.endsWith(".gz") ? Bun.gunzipSync(bytes) : bytes);
         return parseRecords(text);
       })()
     : [];
-/// The newest reply's first words, which replayed frames wait for as others wait for `Answer N:`.
+/// The newest reply's first words, which a replayed chat's frames wait for as the others wait for `Answer N:`.
 function replayLatest(records: readonly { kind: string; msg: unknown }[]): string {
   let at = -1;
   records.forEach((record, index) => {
     if (record.kind === "user_message") at = index;
   });
-  // The turn's last message stays drawn; earlier ones can fold under "Worked for".
+  // The turn's last message, which stays drawn: the ones before it can fold under its "Worked for".
   let text = "";
   let message: unknown;
   for (const record of records.slice(at + 1)) {
@@ -270,8 +264,8 @@ function replayLatest(records: readonly { kind: string; msg: unknown }[]): strin
   if (!words) throw new Error("the replayed chat's last turn has no reply to wait for");
   return words;
 }
-/// ROWS_WINDOW=FILE: the store's first window for the replayed chat (`ChatWindow` JSON, `.gz` ok); the host sets its
-/// `sid` to the page's at each open.
+/// ROWS_WINDOW=FILE: the store's first window for the replayed chat (a `ChatWindow`'s JSON, `.gz` too), whose
+/// `sid` the host sets to the page's own at each open.
 const ROWS_WINDOW = (() => {
   const file = process.env.ROWS_WINDOW;
   if (!file) return null;
@@ -282,8 +276,8 @@ const ROWS_WINDOW = (() => {
   console.log(`rows window: ${window.rows.length} settled rows, ${window.open.length} open, ${text.length} bytes`);
   return text;
 })();
-/// ROWS_ENDED=FILE: the window after the open turn ended (same ids: a recording cut before `turn_end`, and the whole
-/// one), and how long after the first window it arrives.
+/// ROWS_ENDED=FILE: the window once the chat's open turn ended (same ids: a recording cut before its
+/// `turn_end`, and the whole one), and how long after the first window it comes.
 const ROWS_ENDED = (() => {
   const file = process.env.ROWS_ENDED;
   if (!file) return null;
@@ -291,42 +285,26 @@ const ROWS_ENDED = (() => {
   return new TextDecoder().decode(file.endsWith(".gz") ? Bun.gunzipSync(bytes) : bytes);
 })();
 const ROWS_ENDED_MS = Number(process.env.ROWS_ENDED_MS ?? 1000);
+const LATEST =
+  FIXTURE === "work" ? `Turn ${TURNS} done.` : FIXTURE === "replay" ? replayLatest(replayed) : `Answer ${TURNS}:`;
 const webviews = path.resolve(import.meta.dir, "..");
 const chatSnapshotSource = path.join(webviews, "src/agent-session/acpmux/chatSnapshot");
 
-/// RUNNING=1: the last turn is still running at restart, as a working agent's is.
+/// RUNNING=1: the chat's last turn is still running when the app restarts, as a working agent's is.
 const RUNNING = process.env.RUNNING === "1";
-/// SIM=<scenario|long:N|path>: the recorded chat is that chat-sim transcript (bench/simLogs.ts); SIM_RATE: the
-/// records a second a running one streams after the relaunch. Not with FIXTURE=work or replay (those serve their own).
-const SIM = process.env.SIM || undefined;
-if (SIM && process.env.FIXTURE && process.env.FIXTURE !== "plain")
-  throw new Error("SIM takes no FIXTURE (it is the fixture)");
-const SIM_RATE = Number(process.env.SIM_RATE ?? 60);
-if (!Number.isFinite(SIM_RATE) || SIM_RATE <= 0) throw new Error("SIM_RATE must be a positive number of records/s");
-const simulated = SIM
-  ? simChat(simLog(SIM, PAPERCUT_CHAT), { running: RUNNING, restRecords: (SIM_RATE * RECORD_MS) / 1000 })
-  : undefined;
-/// The newest answer's text: the bench waits until a row in view holds it.
-const LATEST = simulated
-  ? simulated.latest
-  : FIXTURE === "work"
-    ? `Turn ${TURNS} done.`
-    : FIXTURE === "replay"
-      ? replayLatest(replayed)
-      : `Answer ${TURNS}:`;
-/// CPU=N slows each relaunched page's CPU N times (CDP Emulation.setCPUThrottlingRate), as a loaded Mac does after an
-/// update (Leo's cosmic-gray, 2026-11-16: load1 150 on 15 cores, 100-570 ms frames for 40 s), so a multi-frame settle
-/// shows each frame. 1 (default) is off.
+/// CPU=N slows each relaunched page's CPU N times (CDP Emulation.setCPUThrottlingRate), as a loaded
+/// Mac does after an update (Leo's cosmic-gray, 2026-11-16: load1 150 on 15 cores, 100-570 ms frames for
+/// 40 s after the restart): a settle that takes several frames then shows each of them. 1 (the default) is off.
 const CPU = Number(process.env.CPU ?? 1);
 if (!Number.isFinite(CPU) || CPU < 1) throw new Error("CPU must be a number of at least 1");
-/// ENGINE=webkit draws in WebKit, as the app does when its Chromium did not start (Leo's NIGHTLY, 2026-11-16: 394 of
-/// 415 chat pages ran as `webkit:chromium-failed`). WebKit reports no layout-shift entries, so frame-by-frame shift
-/// count is the measure. CPU throttling is Chromium-only (CDP).
+/// ENGINE=webkit draws the chat in WebKit, as the app does when its Chromium did not start (Leo's NIGHTLY,
+/// 2026-11-16: 394 of 415 chat pages ran as `webkit:chromium-failed`). WebKit reports no layout-shift
+/// entries, so there the frame-by-frame shift count is the measure. CPU throttling is Chromium's (CDP).
 const ENGINE = process.env.ENGINE ?? "chromium";
 if (ENGINE !== "chromium" && ENGINE !== "webkit") throw new Error("ENGINE must be chromium or webkit");
 if (ENGINE === "webkit" && CPU > 1) throw new Error("CPU throttling needs ENGINE=chromium");
-/// CONTENT=rich: replies with heights the height index estimates (model.ts `blockHeight`): a code block every fourth
-/// turn, a wrapping-cell table next, then a list and long paragraphs, then one line.
+/// CONTENT=rich: replies whose heights the height index estimates (model.ts `blockHeight`): a code block
+/// every fourth turn, a table whose cells wrap the next, then a list and long paragraphs, then one line.
 const CONTENT = process.env.CONTENT ?? "plain";
 if (CONTENT !== "plain" && CONTENT !== "rich") throw new Error("CONTENT must be plain or rich");
 const richAnswer = (n: number): string => {
@@ -350,10 +328,11 @@ const richAnswer = (n: number): string => {
       return `${head} the checks on the merged head are green.`;
   }
 };
-/// The summary names model and effort as acpmux's does (`configOptions`, attach-config-current test). Until one
-/// arrives the composer shows the effort last remembered (chipMemory.ts); a summary without effort removed it 200 ms
-/// after first frame (reopen-no-copy: layout shift 0.0003, model chip 163 to 107 px), a shift real acpmux chats
-/// never have. High, not the Medium a first chat remembers, so a lingering guess would show.
+/// The chat's summary names its model and its effort, as acpmux's does (`configOptions`, attach-config-current
+/// test): until a summary comes, the composer draws the effort this harness's chats last showed (chipMemory.ts),
+/// and a summary with no effort took that away 200 ms after the first frame (reopen-no-copy: layout shift
+/// 0.0003, the model chip 163 to 107 px), a shift no chat acpmux reports would have. High, not the Medium a
+/// first chat remembers, so a guess that outlived the summary would show.
 const REPORTED = {
   model: "claude-sonnet-4-5",
   configOptions: [
@@ -373,10 +352,11 @@ const plain = papercutEvents({
   session: REPORTED,
   ...(CONTENT === "rich" ? { answer: richAnswer } : {}),
 });
-/// A Claude Code chat in Bypass permissions, as Leo's was ("the bypass permissions appears then disappears after it
-/// loaded in", 2026-11-22): its listed row (`_acpmux/watch`, `session_changed`) has only `currentModeId`, as acpmux's
-/// do; the attach detail carries `modes` (harnessModes.ts), and the kept tail the page's summary (direct.ts
-/// `currentTail`). NO_MODES=1 serves no mode at all, as this bench once did.
+/// The chat is a Claude Code chat in Bypass permissions, as Leo's was ("the bypass permissions appears then
+/// disappears after it loaded in", 2026-11-22): its listed row (`_acpmux/watch`, `session_changed`) names only
+/// `currentModeId`, as acpmux's list rows do; the attach's detail carries the harness's `modes` (Claude Code's
+/// menu, harnessModes.ts), and the kept tail the summary the page held (direct.ts `currentTail`), modes
+/// included. NO_MODES=1 serves the summary with no mode at all, as this bench did before.
 const NO_MODES = process.env.NO_MODES === "1";
 const CLAUDE_MODES = {
   availableModes: [
@@ -388,24 +368,24 @@ const CLAUDE_MODES = {
   ],
   currentModeId: "bypassPermissions",
 };
-/// EARLY_CHANGE=1: on relaunch, acpmux sends `_acpmux/session_changed` for the shown chat (whole listed row, no
-/// `modes`) right after the `_acpmux/watch` list answers, and holds the attach answer until then.
+/// EARLY_CHANGE=1: on a relaunch, acpmux sends a `_acpmux/session_changed` for the shown chat (its whole listed
+/// row, no `modes`) right after the list (`_acpmux/watch`) answers, and holds the attach's answer until it has.
 const EARLY_CHANGE = process.env.EARLY_CHANGE === "1";
-/// ATTACH_DELAY_MS=N: on relaunch, the attach answers N ms late (a slow daemon).
+/// ATTACH_DELAY_MS=N: on a relaunch, the attach answers N ms after it was asked (a slow daemon).
 const ATTACH_DELAY_MS = Number(process.env.ATTACH_DELAY_MS ?? 0);
 if (!Number.isFinite(ATTACH_DELAY_MS) || ATTACH_DELAY_MS < 0) throw new Error("ATTACH_DELAY_MS must be >= 0");
-/// PRESS=key|click|wheel: on relaunch, one input 100 ms after first content while the copy shows (Shift, transcript
-/// click, wheel up); a press ends the copy (chatSnapshot/live.ts `reportChatSnapshot`).
+/// PRESS=key|click|wheel: on a relaunch, one input 100 ms after first content while the copy shows (Shift, a
+/// click in the transcript, a wheel up there): a press ends the copy (chatSnapshot/live.ts `reportChatSnapshot`).
 const PRESS = process.env.PRESS ?? "";
 if (PRESS && !["key", "click", "wheel"].includes(PRESS)) throw new Error("PRESS must be key, click or wheel");
 const PRESS_AFTER_MS = 100;
-/// HOLE_PIXELS=1 (Chromium): screencast each relaunch and diff the last frame before the live composer showed through
-/// the copy (chatSnapshot/liveComposer.ts, `composer_live_ms`) against the first after.
+/// HOLE_PIXELS=1 (Chromium): a screencast of each relaunch, and the pixels that differ between the last frame before the
+/// live composer showed through the copy (chatSnapshot/liveComposer.ts, `composer_live_ms`) and the first after it.
 const HOLE_PIXELS = process.env.HOLE_PIXELS === "1";
 /// LIVE_LOG=1: print each change of the live snapshot (connection, chat, summary, modes) in 400-2500 ms.
 const LIVE_LOG = process.env.LIVE_LOG === "1";
-/// Differing pixels (any channel) between two screencast PNGs, and their bounding box, decoded by the page's own
-/// image decoder (no PNG package).
+/// The pixels that differ between two screencast PNGs (any channel), and their bounding box: decoded by the
+/// page's own image decoder, so the bench needs no PNG package.
 async function pixelDiff(page: Page, a: string, b: string): Promise<{ changed: number; box: number[] | null }> {
   return page.evaluate(
     async ([one, two]) => {
@@ -444,12 +424,14 @@ async function pixelDiff(page: Page, a: string, b: string): Promise<{ changed: n
 }
 if (FIXTURE !== "plain" && (RUNNING || CONTENT !== "plain"))
   throw new Error(`FIXTURE=${FIXTURE} takes no RUNNING or CONTENT`);
-/// OPEN=1 (FIXTURE=work): the last turn never ended, as a working coordinator's: records stop before `turn_end` and
-/// the chat is running. A v1-attach reload (no ROWS_WINDOW) draws the turn as a watcher sees it (liveTurnWork `open`:
-/// every finished call visible), and goneRows counts rows the reload drew that the open turn no longer draws. The turn
-/// ends OPEN_ENDS_MS (1500; 0 never) after the relaunched attach answers, as a caught running turn does: end records
-/// (turn_end on) and session ready, pushed live. goneRows then also counts rows the fold removed (Leo: "i see this rush
-/// and barrage of tool calls and message on a sort of "renewed-load" of chats. but they get folded/hidden anyways").
+/// OPEN=1 (FIXTURE=work): the last turn never ended, as a coordinator's that keeps working does: its records stop
+/// before its `turn_end`, and the chat is running. A reload of it on the v1 attach (no ROWS_WINDOW) then draws the
+/// turn as a watcher sees it (liveTurnWork `open`: every finished call in sight until the turn ends), and goneRows
+/// counts any row the reload drew that the still-open turn no longer draws. The turn then ends OPEN_ENDS_MS (1500;
+/// 0 never) after the relaunched page's attach is answered, as a running turn the reload caught does: its
+/// end records (turn_end on) and the session back to ready, pushed live. goneRows then also counts every row the reload drew
+/// that the ended turn's fold took away (Leo: "i see this rush and barrage of tool calls and message on a sort of
+/// "renewed-load" of chats. but they get folded/hidden anyways").
 const OPEN = process.env.OPEN === "1";
 if (OPEN && FIXTURE !== "work") throw new Error("OPEN=1 needs FIXTURE=work");
 const OPEN_ENDS_MS = OPEN ? Number(process.env.OPEN_ENDS_MS ?? 1500) : 0;
@@ -459,7 +441,7 @@ const [workRecords, openEnd] = (() => {
   let end = all.length;
   while (end > 0 && all[end - 1]!.kind !== "turn_end") end -= 1;
   if (end === 0) throw new Error("OPEN=1: the work fixture has no turn_end");
-  // The end is the turn's records from `turn_end` on (turn_end, turn_result, status ready, ...).
+  // The end is the turn's own records from its `turn_end` on (turn_end, turn_result, status ready, ...).
   return [all.slice(0, end - 1), all.slice(end - 1)] as const;
 })();
 /// The open turn's ids (OPEN=1), from its `turn_started`, for the session's `turn`.
@@ -478,27 +460,9 @@ const worked = (FIXTURE === "work" ? workRecords : FIXTURE === "replay" ? replay
   ...event,
   sessionId: PAPERCUT_CHAT,
 }));
-/// SIM: the chat-sim transcript's records, as the daemon holds them when the app restarts.
-const simServed = (simulated?.served ?? []).map(({ seq, at, dir, kind, msg }) => ({
-  sessionId: PAPERCUT_CHAT,
-  seq,
-  at,
-  dir,
-  kind,
-  msg,
-}));
-const events: typeof plain.events = simulated ? simServed : FIXTURE === "plain" ? plain.events : worked;
-const listedBase: Record<string, unknown> = simulated
-  ? {
-      // The chat-sim transcript's summary: the papercut chat's fields, with its own turns and running turn.
-      ...plain.session,
-      status: simulated.turn ? "running" : "ready",
-      ...(simulated.turn ? { turn: simulated.turn } : {}),
-      turnCount: simulated.turns,
-      updatedAt: simServed.at(-1)?.at ?? plain.session.updatedAt,
-      lastSeq: simServed.at(-1)?.seq ?? 0,
-    }
-  : FIXTURE !== "plain"
+const events = FIXTURE === "plain" ? plain.events : worked;
+const listedBase: Record<string, unknown> =
+  FIXTURE !== "plain"
     ? {
         ...plain.session,
         status: OPEN ? "running" : "ready",
@@ -512,73 +476,8 @@ const listedRow: Record<string, unknown> = NO_MODES
   ? listedBase
   : { ...listedBase, currentModeId: "bypassPermissions" };
 const session: Record<string, unknown> = NO_MODES ? listedBase : { ...listedRow, modes: CLAUDE_MODES };
-/// SIM with RUNNING=1: the records the daemon holds before the restart (the log is cut back to them before each
-/// warm load), and the stream of the rest (`streamSim`), from the relaunched page's attach on.
-const SERVED_RECORDS = events.length;
-const simStream = {
-  armed: false,
-  timer: undefined as ReturnType<typeof setInterval> | undefined,
-  sent: 0,
-  /// The sockets with the chat attached: each streamed record goes to every one, as acpmux sends a chat's records.
-  attached: new Set<{ send(data: string): unknown }>(),
-};
-/// Starts streaming the transcript's rest once (when armed): every tick sends what is due at SIM_RATE since the
-/// start, so a late tick on a loaded runner catches up rather than slowing the rate.
-const streamSim = () => {
-  if (!simulated || !simStream.armed || simulated.rest.length === 0) return;
-  simStream.armed = false;
-  const startedAt = Date.now();
-  let next = 0;
-  simStream.timer = setInterval(
-    () => {
-      const due = Math.min(simulated.rest.length, Math.floor(((Date.now() - startedAt) * SIM_RATE) / 1000) + 1);
-      for (; next < due; next += 1) {
-        const event = { ...simulated.rest[next]!, sessionId: PAPERCUT_CHAT, at: Date.now() };
-        events.push(event);
-        (session as { lastSeq: number }).lastSeq = event.seq;
-        simStream.sent += 1;
-        const frame = JSON.stringify({ jsonrpc: "2.0", method: "_acpmux/event", params: event });
-        for (const ws of simStream.attached) {
-          try {
-            ws.send(frame);
-          } catch {
-            // Closed: its page reads the log again on its next attach.
-          }
-        }
-      }
-      if (next >= simulated.rest.length) stopSim();
-    },
-    Math.max(4, Math.floor(1000 / SIM_RATE)),
-  );
-};
-const stopSim = () => {
-  simStream.armed = false;
-  if (simStream.timer) clearInterval(simStream.timer);
-  simStream.timer = undefined;
-};
-/// Before a warm load: the daemon holds the served records again, and nothing streams.
-const resetSim = () => {
-  if (!simulated) return;
-  stopSim();
-  simStream.sent = 0;
-  events.length = SERVED_RECORDS;
-  (session as { lastSeq: number }).lastSeq = events.at(-1)?.seq ?? 0;
-};
-/// What `sim` in the JSON lines says (undefined without SIM, so the lines are as before).
-const simJson = () =>
-  simulated
-    ? {
-        spec: SIM,
-        records: SERVED_RECORDS + simulated.rest.length,
-        served: SERVED_RECORDS,
-        streamable: simulated.rest.length,
-        rate: SIM_RATE,
-        turns: simulated.turns,
-        latest: LATEST,
-      }
-    : undefined;
-/// The newest page before `beforeSeq`, oldest first, and whether older remain: the daemon's attach or older-history
-/// page, cut by count and `maxBytes` (daemonPage.ts).
+/// The newest page before `beforeSeq`, oldest first, and whether older ones remain: the page the daemon
+/// answers an attach or an older-history read with, cut by count and by `maxBytes` (daemonPage.ts).
 const newest = (limit: number, beforeSeq = Infinity, maxBytes?: unknown, kinds?: unknown) =>
   newestPage(Array.isArray(kinds) ? events.filter((event) => kindsMatch(kinds, event)) : events, {
     limit,
@@ -588,8 +487,8 @@ const newest = (limit: number, beforeSeq = Infinity, maxBytes?: unknown, kinds?:
 /// A turn's prompt as acpmux reads it (server/requests/turn_opener.rs `starts_turn`): not a steer.
 const startsTurn = (event: { dir?: string; kind?: string; msg?: unknown }) =>
   event.dir === "mux" && event.kind === "user_message" && (event.msg as { steer?: unknown })?.steer !== true;
-/// The prompt of the turn an attach page starts inside (turn_opener.rs `turn_opener`); the attach returns it so a
-/// mid-turn page draws under its prompt from the first frame.
+/// The prompt of the turn an attach page starts inside (turn_opener.rs `turn_opener`): the attach
+/// answers it with the page, so a page that starts mid-turn draws under its prompt from the first frame.
 function turnOpener(page: readonly (typeof events)[number][], hasMore: boolean): unknown {
   const first = page[0];
   if (!hasMore || !first || first.seq <= 1 || startsTurn(first)) return null;
@@ -599,11 +498,12 @@ function turnOpener(page: readonly (typeof events)[number][], hasMore: boolean):
   }
   return null;
 }
-/// What the host keeps and answers `chat.tail.get` with (tailCache.ts `KeptTail`, read by `tailFromHost`), built as the
-/// page builds it: the attach page (newest records within `OPEN_PAGE_BYTES`, direct.ts `sendAttach`), its newest
-/// `KEPT_EVENTS` messages (`keptEvents`), the prompt of the turn the page starts inside (direct.ts `currentTail`), and
-/// the host byte bound (`hostTailOf`). Without that prompt the turn's work draws unfolded, which the real page never
-/// does, so the stand-in would measure a reload that doesn't happen.
+/// What the app host keeps for this chat and answers `chat.tail.get` with (tailCache.ts `KeptTail`, read
+/// back by `tailFromHost`), made the way the page makes it: the attach page it read (the newest records
+/// within `OPEN_PAGE_BYTES`, direct.ts `sendAttach`), its newest `KEPT_EVENTS` messages (`keptEvents`),
+/// the prompt of the turn the kept page starts inside (direct.ts `currentTail`), and the host's byte
+/// bound (`hostTailOf`). A kept page without that prompt draws its turn's work unfolded, which the
+/// real page never does, so a stand-in without it measures a reload that does not happen.
 const OPEN_PAGE_BYTES = 128 * 1024;
 const keptTail = (() => {
   const opened = newest(400, Infinity, OPEN_PAGE_BYTES);
@@ -646,9 +546,9 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
     case "_acpmux/watch":
       return { sessions: [listedRow] };
     case "_acpmux/attach": {
-      // A hold (attach-hold-v1, ROWS_WINDOW) reads no log, as the daemon's (server/requests.rs): no events.
+      // A hold (attach-hold-v1, ROWS_WINDOW) reads no log, as the daemon's does (server/requests.rs): no events.
       if (params.hold === true) return { session, lastSeq: events.at(-1)?.seq ?? 0, hold: true };
-      // As the daemon: newest `limit` events within `maxBytes`; hasMore while older remain.
+      // As the daemon does: the newest `limit` events within `maxBytes`, and hasMore while older ones remain.
       const { page, hasMore } = newest(Number(params.limit ?? 400), Infinity, params.maxBytes);
       return {
         session,
@@ -659,7 +559,7 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
       };
     }
     case "_acpmux/events": {
-      // The prompt index (hub/paging.rs prompt_index): every prompt before `beforeSeq`, cut to its text.
+      // The prompt index (hub/paging.rs prompt_index): every prompt before `beforeSeq`, each cut to its text.
       if (params.promptIndex === true) {
         const before = params.beforeSeq === undefined ? Infinity : Number(params.beforeSeq);
         const prompts = events
@@ -668,7 +568,7 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
         return { events: prompts, hasMore: false, lastSeq: events.at(-1)?.seq ?? 0 };
       }
       if (params.beforeSeq !== undefined) {
-        // `kinds` as acpmux reads it (paging.rs EventFilter): the pane's opener read asks for prompts only.
+        // `kinds` as acpmux reads it (paging.rs EventFilter): the pane's own opener read asks for prompts alone.
         const { page, hasMore } = newest(
           Number(params.limit ?? 400),
           Number(params.beforeSeq),
@@ -684,23 +584,23 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
   }
 };
 
-/// A painted frame as the page records it: classified fields plus trace extras.
+/// A painted frame as the page records it: the classified fields, plus what a trace prints.
 type Painted = FrameRecord & {
   /// The bottom-most row's text, cut short.
   bottomText: string;
-  /// The live root was held clear (opacity 0) with no copy over it: nothing showed.
+  /// The live root was held clear (opacity 0) with no copy over it: nothing of the chat showed.
   rootHidden: boolean;
-  /// The composer chips the top layer drew (`readChips` in recordFrames) and which layer: the copy, the live composer
-  /// through the copy's hole (`hole`, chatSnapshot/liveComposer.ts), or the live page.
+  /// The composer's chips the layer on top drew (`readChips` in recordFrames), and which layer drew them: the
+  /// copy, the live composer through the copy's hole (`hole`, chatSnapshot/liveComposer.ts), the live page.
   chips: Chip[];
   chipLayer: Layer;
-  /// The live chat's snapshot (DEBUG automation view): connection, chat, whether summary and modes are set.
+  /// The live chat's snapshot (DEBUG automation view): its connection, chat, and whether summary and its modes are set.
   live: LiveState | null;
   /// LIVE_LOG: while the hole is open, why the live composer's chips are not painted (`holeWhy` in recordFrames).
   why?: string;
 };
 type LiveState = { connection: string | null; sessionId: string | null; summary: boolean; modes: string | null };
-/// The spans (ms from navigation) where the copy's composer was a hole showing the live one, and their total.
+/// The spans (ms from navigation) the copy's composer was a hole the live composer showed through, and their total.
 function holeSpans(frames: Painted[]): { spans: [number, number][]; openMs: number } {
   const spans: [number, number][] = [];
   for (const [at, frame] of frames.entries()) {
@@ -712,7 +612,7 @@ function holeSpans(frames: Painted[]): { spans: [number, number][]; openMs: numb
   }
   return { spans, openMs: spans.reduce((sum, [from, to]) => sum + to - from, 0) };
 }
-/// LIVE_LOG=1: each change of live snapshot state in 400-2500 ms, as `ms layer connection sessionId summary modes`.
+/// LIVE_LOG=1: each change of the live snapshot's state in 400-2500 ms, as `ms layer connection sessionId summary modes`.
 function liveLog(frames: Painted[]): string[] {
   const lines: string[] = [];
   let was = "";
@@ -730,14 +630,14 @@ function liveLog(frames: Painted[]): string[] {
   }
   return lines;
 }
-/// One composer chip as painted: slot (access, model, effort, harness, location:KIND) and visible words.
+/// One composer chip as painted: its slot (access, model, effort, harness, location:KIND) and its visible words.
 type Chip = { slot: string; label: string };
-/// The layer a frame was read from: copy, live page, or nothing (live root held clear, no copy).
+/// The layer a frame was read from: the copy, the live page, or nothing (the live root held clear, no copy).
 type Layer = "copy" | "hole" | "live" | "hidden";
 const layerOf = (frame: Painted): Layer => frame.chipLayer;
-/// A chip label painted after first content then absent from a later frame (Leo, 2026-11-22: "the bypass
-/// permissions appears then disappears after it loaded in"): when it first showed, when it left and returned (null:
-/// never), each frame's layer, and what the slot showed instead (null: nothing).
+/// A chip label painted after first content and then absent from a later frame (Leo, 2026-11-22: "the bypass
+/// permissions appears then disappears after it loaded in"): when it first showed, when it went and came back
+/// (null: it never did), the layer of each of those frames, and what its slot showed instead (null: nothing).
 type ChipVanish = {
   slot: string;
   label: string;
@@ -749,11 +649,11 @@ type ChipVanish = {
   backMs: number | null;
   backLayer: Layer | null;
 };
-/// A slot whose label was replaced by another between frames (placeholder, then the real one).
+/// A slot whose label was replaced by another from one frame to the next (a placeholder, then the real one).
 type ChipChange = { slot: string; from: string; to: string; atMs: number; fromLayer: Layer; toLayer: Layer };
 type ChipReport = { vanished: ChipVanish[]; vanishedLabels: string[]; chipChanges: ChipChange[] };
-/// The composer chips over one load's frames from first content: each label's disappearances and each slot's label
-/// changes. A load that holds its chips has neither.
+/// The composer's chips over one load's frames from its first content on: each label's disappearances, and
+/// each slot's label changes. A load that holds its chips from first content has neither.
 function chipReport(frames: Painted[], firstContentMs: number | null): ChipReport {
   const vanished: ChipVanish[] = [];
   const chipChanges: ChipChange[] = [];
@@ -810,12 +710,12 @@ function chipReport(frames: Painted[], firstContentMs: number | null): ChipRepor
 type LayoutShiftSeen = { at: number; value: number; moved: { node: string; from: number[]; to: number[] }[] };
 type Recording = {
   frames: Painted[];
-  /// Sum of the recording's layout-shift entries (none with recent input).
+  /// The layout-shift entries' sum over the recording (none with recent input).
   layoutShift: number;
-  /// Per entry: ms from navigation, value, and each box that moved (`SOURCES=1`).
+  /// Each of those entries: when (ms from navigation), its value, and each box that moved (`SOURCES=1`).
   shifts: LayoutShiftSeen[];
   latestAt: number;
-  /// When the live page, with no copy over it, first showed the newest answer, else 0.
+  /// When the live page itself (no copy over it) first showed the newest answer, else 0.
   liveLatestAt: number;
   changedAt: number;
   done: boolean;
@@ -842,7 +742,11 @@ type BenchWindow = {
   captureMiss: () => string;
 };
 
-/// Answers the page's host actions as the app's host would, installed before page scripts: `chat.tail.get` (the kept tail; null on the warm load) and `chat.scrollAnchor.get` (null: opens at the newest message). The page's own `window.cmuxAcpmuxActions` (App.tsx) is assigned beside these. Runs in the page, so it closes over nothing.
+/// The page's host actions this bench answers (as the app's host would), installed before the page's
+/// scripts: the kept tail (`chat.tail.get`, null on the warm load: the host holds none) and the reading
+/// place (`chat.scrollAnchor.get`: null, the chat opens at its newest message). The page assigns its own
+/// `window.cmuxAcpmuxActions` once its client is up (App.tsx); these stay beside its own, as the app's
+/// host keeps answering them. Runs in the page, so it closes over nothing.
 function installHost({
   tail,
   readyDelayMs,
@@ -851,16 +755,17 @@ function installHost({
   rows,
   trace,
 }: {
-  /// WIRE_TRACE=1: logs each page-to-host call and the first 200 characters of its answer.
+  /// WIRE_TRACE=1: every call the page makes to its host and the answer's first 200 characters, to the console.
   trace: boolean;
   tail: unknown;
   readyDelayMs: number;
   refuseUntilMs: number;
   bridge: boolean;
-  /// ROWS_WINDOW: the store's first window (JSON) and its delay after an open.
+  /// ROWS_WINDOW: the store's first window (its JSON) and how long after an open it comes.
   rows: { window: string; delayMs: number; ended: string | null; endedMs: number } | null;
 }) {
-  /// `asks`: ms from navigation of each socket request to acpmux (`transport.open` over the bridge, `new WebSocket` on the dev slot).
+  /// `asks`: when the page asked for a socket to acpmux (ms from navigation): each `transport.open` over
+  /// the bridge, each `new WebSocket` to it on the dev slot's transport.
   const asked = { tailAskedAt: 0, tailCalls: 0, readyAnsweredAt: 0, asks: [] as number[], rowsOpens: 0, rowsTaken: 0 };
   (window as unknown as { __benchHost: typeof asked }).__benchHost = asked;
   if (!bridge) {
@@ -873,7 +778,7 @@ function installHost({
     };
   }
   type Own = { ok: true; value: unknown } | { ok: false; code: string; message: string };
-  /// The app host's socket calls, answered by the bench process (`__benchTransport`).
+  /// The app host's socket calls, answered by the bench's process (`__benchTransport`).
   const transport = (method: string, params: Record<string, unknown> | undefined): Promise<Own> | undefined => {
     if (!bridge || !["transport.open", "transport.send", "transport.close"].includes(method)) return undefined;
     if (method === "transport.open") asked.asks.push(performance.now());
@@ -881,7 +786,9 @@ function installHost({
       .__benchTransport;
     return call(method, params ?? {});
   };
-  /// Fake of the app's row store (AgentPaneChatRows.swift) for ROWS_WINDOW: an open gets its sid at once and the first window `delayMs` later as one batch (the chat's whole state when offline). A page, blob or close is taken and answered with nothing.
+  /// The app host's row store (AgentPaneChatRows.swift), for ROWS_WINDOW: an open is answered with its sid at once
+  /// and its first window comes `delayMs` later as one batch; the window is the chat's whole state (an
+  /// offline chat: nothing comes after it). A page, blob or close is taken and answered with nothing.
   let batch = 0;
   const rowsCall = (method: string, params: Record<string, unknown> | undefined): Promise<Own> | undefined => {
     if (!rows || !method.startsWith("chat.rows.")) return undefined;
@@ -900,7 +807,8 @@ function installHost({
     if (rows.ended && asked.rowsOpens === 1) send(rows.ended, rows.delayMs + rows.endedMs);
     return Promise.resolve({ ok: true, value: { sid } });
   };
-  // Wraps the dev host's real ready answer, withholding it like a daemon handoff; over the bridge it names the app's transport (no endpoint, no token) and socket calls go to this process.
+  // Wrap the dev host's real ready answer, withholding it just as a daemon handoff does; over the bridge
+  // it names the app's transport (no endpoint, no token), and the socket calls go to this process.
   let webkit: unknown;
   Object.defineProperty(window, "webkit", {
     configurable: true,
@@ -941,7 +849,7 @@ function installHost({
               : { ok: false, error: { code: reply.code, message: reply.message, origin: "native" } };
           }
           if (!["ready", "handshake"].includes(method)) return post(request);
-          // A coded host refusal (not a recovery): the pane shows it at once, with Retry.
+          // A refusal the host names (a coded error, not a recovery): the pane says it at once, with Retry.
           if (performance.now() < refuseUntilMs) {
             const code = "acpmux.unavailable";
             const message = "acpmux is not running";
@@ -950,7 +858,7 @@ function installHost({
               : { ok: false, error: { code, message, origin: "native" } };
           }
           if (readyDelayMs > 0) {
-            // fixed-wait: the withheld native handshake is the measured condition.
+            // fixed-wait: the withheld native handshake is the condition measured by this mode.
             await new Promise((done) => setTimeout(done, Math.max(0, readyDelayMs - performance.now())));
             asked.readyAnsweredAt = performance.now();
           }
@@ -969,7 +877,7 @@ function installHost({
     "chat.tail.get": async () => {
       asked.tailAskedAt ||= performance.now();
       asked.tailCalls += 1;
-      // Copy per answer: the page keeps and edits what it gets.
+      // A copy per answer: the page keeps and edits what it is handed.
       return tail === null ? null : structuredClone(tail);
     },
     "chat.scrollAnchor.get": async () => null,
@@ -985,7 +893,13 @@ function installHost({
   });
 }
 
-/// Records every painted frame from navigation for `windowMs` (window.cmuxAfterPaint, after ResizeObservers), on the top layer: the copy's shadow root while a `hostTag` element shows, else the live document. Per frame: transcript rows in the scroller's viewport (`.acpmux-row[data-row-id]`, VirtualTranscript.tsx; opacity 0 is not in view), the composer box (`.acpmux-composer-box`, ComposerBox.tsx) and scroll offset. Also tracks when the newest answer first showed and when the display last changed (warm-load settle). Runs in the page, so it closes over nothing.
+/// Records every painted frame from navigation for `windowMs` (window.cmuxAfterPaint, so each read is of
+/// a frame that painted, after its ResizeObservers): the layer on top, which is the copy's shadow root
+/// while a `hostTag` element shows, else the live document. Per frame: the transcript rows intersecting
+/// the scroller's viewport (`.acpmux-row[data-row-id]`, VirtualTranscript.tsx; a row at opacity 0 is
+/// not in view), the composer's box (`.acpmux-composer-box`, ComposerBox.tsx) and the scroller's offset.
+/// Also keeps when the newest answer first showed and when what shows last changed (the warm load's
+/// settle). Runs in the page, so it closes over nothing.
 function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest: string; hostTag: string }) {
   type Row = { id: string; top: number };
   type Frame = {
@@ -1003,7 +917,9 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
     rail: FrameRail | null;
   };
   let stopped = false;
-  /// Painted: has a box, is visible itself, and no ancestor up to the layer root is gone or clear. `visibility` is read on the element alone: it inherits and a child may reset it (liveComposer.ts shows the composer box in a hidden root).
+  /// Painted: a box, visible itself, and no ancestor up to the layer's root gone or clear. `visibility` is
+  /// read on the element alone: it inherits, and a child may set it back (liveComposer.ts shows the composer's
+  /// box in a hidden root).
   const painted = (element: Element): boolean => {
     const box = element.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) return false;
@@ -1014,7 +930,7 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
     }
     return true;
   };
-  /// The live chat's snapshot this frame (DEBUG automation view, App.tsx), the source of the chips.
+  /// The live chat's snapshot this frame (the DEBUG automation view, App.tsx): what its chips draw from.
   const liveState = () => {
     const snapshot = (
       window as unknown as {
@@ -1039,10 +955,12 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
   };
   const words = (element: Element) =>
     (element.getAttribute("data-label") ?? element.textContent ?? "").trim().replace(/\s+/g, " ");
-  /// The composer chips this layer draws (ComposerPickers.tsx, ModelPicker.tsx, ComposerContext.tsx): access (`.acpmux-mode`: AccessMenu or inert PendingMode), model and effort forms chosen by fit (`data-fit-part`, short form of `data-label`), harness mark, location chips.
+  /// The composer's chips as this layer draws them (ComposerPickers.tsx, ModelPicker.tsx, ComposerContext.tsx):
+  /// the access chip (`.acpmux-mode`: AccessMenu or the inert PendingMode), the model and effort forms the row's
+  /// fit shows (`data-fit-part`, a short form drawn from its `data-label`), the harness's mark, the location chips.
   const readChips = (scope: ParentNode, inBox?: boolean): Chip[] => {
     const chips: Chip[] = [];
-    // The row is `display: contents` in the composer foot (composerLocation.css): no box of its own.
+    // The row is `display: contents` in the composer's foot (composerLocation.css): it has no box of its own.
     for (const row of Array.from(scope.querySelectorAll(".acpmux-chips"))) {
       if (inBox !== undefined && !!row.closest(".acpmux-composer-box") !== inBox) continue;
       for (const mode of Array.from(row.querySelectorAll(".acpmux-mode")).filter(painted)) {
@@ -1075,7 +993,8 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
     }
     return chips;
   };
-  /// Why the live composer's chips aren't painted under the hole: where the chip row is, and per chip part the first thing hiding it.
+  /// Why the live composer's chips are not painted under the hole: where the chip row is, and for each
+  /// chip part the first thing that hides it.
   const holeWhy = (): string => {
     const liveBox = document.querySelector("#root .acpmux-composer-box");
     const rows = Array.from(document.querySelectorAll("#root .acpmux-chips"));
@@ -1120,7 +1039,7 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
   };
   (window as unknown as { __firstLoad: typeof recording }).__firstLoad = recording;
   type Source = { node?: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly };
-  /// A box named by its classes and its parent's first ("acpmux-main > div.acpmux-dock").
+  /// A box by its class names and its parent's first one ("acpmux-main > div.acpmux-dock").
   const named = (node: Node | null | undefined): string => {
     if (!(node instanceof Element)) return node?.nodeName ?? "?";
     const classes = (element: Element) => [...element.classList].map((name) => `.${name}`).join("");
@@ -1150,11 +1069,12 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
   }).observe({ type: "layout-shift", buffered: true });
   let signature = "";
   const read = (): Frame => {
-    // A copy still awaiting its sheets is laid out hidden (paint.ts), so it isn't on top.
+    // A copy still waiting for its sheets is laid out hidden (paint.ts) and paints nothing: not on top.
     const drawn = document.querySelector<HTMLElement>(hostTag);
     const host = drawn && drawn.style.visibility !== "hidden" && drawn.style.opacity !== "0" ? drawn : null;
     const scope: ParentNode = host?.shadowRoot ?? document;
-    // Under a copy the live root is held clear until the swap (chatSnapshot/paint.ts); with no copy, a clear root shows no chat.
+    // Under a copy the live root is held clear until the swap (chatSnapshot/paint.ts); with no copy over
+    // it, a clear root shows nothing of the chat.
     const rootHidden = !host && document.getElementById("root")?.style.opacity === "0";
     const scroller = scope.querySelector<HTMLElement>(".acpmux-scroll");
     const view = rootHidden ? undefined : scroller?.getBoundingClientRect();
@@ -1200,7 +1120,9 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
       scrollTop: scroller && !rootHidden ? scroller.scrollTop : null,
       bottomText: (rows.at(-1)?.text ?? "").trim().replace(/\s+/g, " ").slice(0, 48),
       rootHidden,
-      // While the copy shows, its composer may be a hole showing the live composer (liveComposer.ts): chips in the box are the live page's, those around it (foot row) the copy's.
+      // While the copy shows, its composer may be a hole the live composer shows through (liveComposer.ts):
+      // then the chips drawn are the live page's.
+      // the chips in the box are the live page's, the ones around it (the foot's row) still the copy's.
       chips: rootHidden
         ? []
         : host?.style.clipPath
@@ -1238,16 +1160,18 @@ type CpuProfile = {
   samples: number[];
   timeDeltas: number[];
 };
-/// PROFILE=1: self ms per function over all adopts, and the count profiled.
+/// PROFILE=1: self ms per function over every round's adopt, and how many adopts were profiled.
 const selfMs = new Map<string, number>();
-/// Inclusive ms: a function counts once per sample with it on the stack.
+/// Inclusive ms: each function counted once per sample it is on the stack of.
 const totalMs = new Map<string, number>();
-/// A built-in's self ms (no url: style reads, layout, DOM calls), by nearest calling bundle function.
+/// A built-in's (no url: style reads, layout, DOM calls) self ms by the nearest bundle function that called it.
 const nativeByCaller = new Map<string, number>();
 let profiled = 0;
-/// MODE=reopen-spare: ms each adopt event's task ran, the synchronous React pass `useSessionAdoption` flushes before any paint.
+/// MODE=reopen-spare: how long each adopt event's own task ran (ms), the synchronous React pass
+/// `useSessionAdoption` flushes inside the event, before the browser can paint anything.
 const adoptSyncMs: number[] = [];
-/// MODE=reopen-spare: the parked spare's footprint before adopt, after full GC: JS heap (MB) and DOM nodes (CDP Performance.getMetrics). Other renderer memory is shared.
+/// MODE=reopen-spare: the parked spare's own footprint before its adopt, after a full GC: the page's JS
+/// heap (MB) and its DOM nodes (CDP Performance.getMetrics). The renderer's other memory is shared.
 const spareHeapMb: number[] = [];
 const spareNodes: number[] = [];
 const OUTSIDE = new Set(["(idle)", "(program)", "(root)"]);
@@ -1255,7 +1179,8 @@ type ProfileNode = CpuProfile["nodes"][number];
 const nodeKey = (frame: ProfileNode["callFrame"]) =>
   `${frame.functionName || "(anonymous)"} ${frame.url.split("/").pop() ?? ""}:${frame.lineNumber + 1}`;
 const bump = (map: Map<string, number>, key: string, ms: number) => map.set(key, (map.get(key) ?? 0) + ms);
-/// Adds one adopt's samples: from its first busy sample (right after the profiler started) for the time to the newest answer drawn (`untilMs - atMs`), plus a frame.
+/// Adds the samples of one adopt: from its first busy sample (the event's own turn, right after the
+/// profiler started) for the time it took to the newest answer drawn (`untilMs - atMs`), plus a frame.
 function addProfile(profile: CpuProfile, atMs: number, untilMs: number): void {
   const byId = new Map(profile.nodes.map((node) => [node.id, node]));
   const parent = new Map<number, number>();
@@ -1289,9 +1214,11 @@ function addProfile(profile: CpuProfile, atMs: number, untilMs: number): void {
   });
   profiled += 1;
 }
-/// PROFILE=1 in a relaunch mode: each round's long tasks (busy sample runs of 20 ms or more), in order.
+/// PROFILE=1 in a relaunch mode: the long tasks (a busy run of samples of 20 ms or more) of each round, in order.
 const relaunchTasks: string[] = [];
-/// Adds one relaunch's samples from first content (`fromMs`) to settled (`untilMs`) and lists its long tasks. `nowMs` is performance.now() just before the profiler stopped, so a sample's time from navigation is `nowMs - (endTime - t) / 1000`.
+/// Adds one relaunch's samples from first content (`fromMs`, from navigation) to settled (`untilMs`), and lists its
+/// long tasks to settled. `nowMs` is the page's performance.now() just before the profiler stopped: the profile's
+/// end, so each sample's time from navigation is `nowMs - (endTime - t) / 1000`.
 function addRelaunchProfile(
   profile: CpuProfile & { startTime: number; endTime: number },
   nowMs: number,
@@ -1311,7 +1238,8 @@ function addRelaunchProfile(
     }
     return keys;
   };
-  // Stretches labelled by the outermost two bundle functions on the stack plus the innermost component (capitalized function) below; one stretch per run of equal labels.
+  // What ran when, by stretch: the outermost two bundle functions on the stack and the innermost component (a
+  // capitalized function) under them, a stretch per run of samples with the same label.
   const labelOf = (id: number) => {
     const keys: string[] = [];
     let component: string | undefined;
@@ -1357,7 +1285,7 @@ function addRelaunchProfile(
     const node = byId.get(id);
     if (!node) return;
     if (at > untilMs + 50) return close();
-    // (program) is renderer work outside script (style, layout, paint, parsing): busy, not idle.
+    // (program) is the renderer's own work outside script (style, layout, paint, parsing): busy, not idle.
     if (node.callFrame.functionName === "(idle)") {
       if (task && at - task.to > 2) close();
     } else {
@@ -1412,54 +1340,60 @@ function printProfile(): void {
 type Round = {
   mode: Mode;
   metrics: FrameMetrics;
-  /// The round's composer chips (`chipReport`): what vanished after first content, what changed.
+  /// The composer's chips over the round (`chipReport`): what vanished after first content, what changed.
   chips: ChipReport;
-  /// PRESS: the input sent, when (ms from navigation), and whether the copy showed.
+  /// PRESS: the input sent, when (ms from navigation) and whether the copy showed then.
   press: { kind: string; atMs: number; copyShown: boolean } | null;
-  /// EARLY_CHANGE: ms from navigation when the shown chat's `session_changed` went out, and attaches answered with none sent first (the page asked for no list on that socket).
+  /// EARLY_CHANGE: when the shown chat's `session_changed` went out (ms from navigation), and how many attaches
+  /// were answered with none sent first (the page asked for no list on that socket).
   earlyChangeMs: number | null;
   earlyChangeMissed: number;
   /// When the live composer first showed through the copy (`chatSnapshotTimes().composer_live_ms`), else null.
   composerLiveMs: number | null;
-  /// HOLE_PIXELS: screencast frames either side (ms from navigation) and differing pixels.
+  /// HOLE_PIXELS: the screencast frames either side of it (ms from navigation) and the pixels that differ.
   hole: { beforeMs: number; afterMs: number; changed: number; box: number[] | null } | null;
   frames: Painted[];
-  /// Ms from navigation when the live page, with no copy over it, first showed the newest answer; null if the copy never gave way (round not loaded).
+  /// When the live page, with no copy over it, first showed the newest answer (ms from navigation),
+  /// else null: a round whose copy never gave way to the read chat has not loaded.
   liveLatestMs: number | null;
   layoutShift: number;
-  /// The layout-shift entries summing to it, with moved boxes (printed with SOURCES=1).
+  /// The layout-shift entries that sum to it, with the boxes that moved (printed with SOURCES=1).
   layoutShifts: LayoutShiftSeen[];
-  /// Ms from navigation when the copy drew and the live page took over (chatSnapshot/paint.ts, live.ts).
+  /// When the copy drew and when the live page took over (chatSnapshot/paint.ts, live.ts), ms from navigation.
   copyShownMs: number | null;
   swapMs: number | null;
-  /// How the copy's wait for the chat's draft ended (draftSettleHold.ts): composer showed the copy's draft when rows came in (`shown`) or later (`match`), the 2 s cap (`cap`, with what still differed), or the draft read answered first (`read`); null with no copy.
+  /// How the copy's wait for the chat's draft ran out (draftSettleHold.ts): the composer showed the
+  /// copy's when the rows came in (`shown`) or later (`match`), the 2 s cap (`cap`, with what still
+  /// differed), or the draft read answered first (`read`); null with no copy.
   hold: { by: string; atMs: number | null; differs: string | null } | null;
   /// Why no copy drew (boot.ts), or null when one did.
   copyMiss: string | null;
   tailAskedMs: number | null;
   readyAnsweredMs: number | null;
-  /// Ms from navigation when the stand-in acpmux started answering.
+  /// When the stand-in acpmux started answering, ms from navigation.
   acpmuxUpMs: number;
   /// Socket upgrades refused while acpmux was down.
   refused: number;
   socketOpenedMs: number | null;
   initializeAnsweredMs: number | null;
   attachAnsweredMs: number | null;
-  /// BOUND=1: settled page drawn from scratch, ms (median of BOUND_DRAWS); else null.
+  /// BOUND=1: the settled page drawn from scratch, ms (median of BOUND_DRAWS draws); else null.
   boundMs: number | null;
-  /// Socket asks made, and ms from navigation of the ask that opened one: the relink is the wait for it after acpmux returned, then ask to open.
+  /// How many times the page asked for a socket, and when it made the ask that opened one (ms from
+  /// navigation): the relink is the wait for that ask after acpmux came back, then the ask to the open.
   asks: number;
   lastAskMs: number | null;
-  /// Bytes the daemon sent the page this round: as text, and on the wire (LINK_ZLIB).
+  /// Bytes the daemon sent the page over the link this round, as text, and as they crossed the wire (LINK_ZLIB).
   bytesDown: number;
   wireDown: number;
-  /// ROWS_WINDOW: row-store batches the page took (0: it drew the chat by v1).
+  /// ROWS_WINDOW: the row store's batches the page took (0: it drew the chat by v1).
   rowsTaken: number;
-  /// SIM with RUNNING=1: the transcript's records the daemon streamed this round (absent without SIM).
-  simStreamed?: number;
 };
 
-/** The settled page as a static page (BOUND=1): settled DOM, scripts removed, at the app's origin (stylesheets, fonts), scroll offset restored by an inline script before first paint. Returns ms from navigation to first contentful paint, median of BOUND_DRAWS loads in fresh pages. No restart can show the settled page sooner. */
+/** The settled page served as a static page (BOUND=1): the settled DOM, scripts removed, at the app's own origin
+ *  (its stylesheets, fonts), the scroll offset restored by an inline script before the first paint; ms from navigation
+ *  to its first contentful paint, the median of BOUND_DRAWS loads in fresh pages of the same context. No restart can
+ *  show the settled page sooner than its own HTML loads and paints. */
 async function drawBound(page: Page): Promise<number> {
   const html = await page.evaluate(() => {
     const clone = document.documentElement.cloneNode(true) as HTMLElement;
@@ -1503,7 +1437,7 @@ const release = async () => {
 };
 
 try {
-  /// acpmux is unavailable in `downMode` until `downUntil` (epoch ms).
+  /// acpmux is unavailable until `downUntil` (epoch ms) in `downMode`; up otherwise.
   let downMode: Mode | undefined;
   let downUntil = 0;
   let wireT0 = 0;
@@ -1520,14 +1454,14 @@ try {
   };
   /// A relaunch (or reopen) round is loading: EARLY_CHANGE and ATTACH_DELAY_MS apply, not to the warm load.
   let relaunching = false;
-  /// Per daemon socket: whether EARLY_CHANGE went out, and attach answers held until then.
+  /// Per daemon socket: whether its EARLY_CHANGE went out, and the attach answers held until it has.
   const sockets = new WeakMap<object, { changeSent: boolean; held: (() => void)[] }>();
   const socketState = (ws: object) => {
     let state = sockets.get(ws);
     if (!state) sockets.set(ws, (state = { changeSent: false, held: [] }));
     return state;
   };
-  /// TRACE: daemon calls a spare page made before its adopt event.
+  /// TRACE: the daemon calls a spare page made before its adopt event.
   const spareCalls: string[] = [];
   let servingSpare = false;
   /// OPEN_ENDS_MS: the relaunched page's attach starts the clock to the open turn's end.
@@ -1537,7 +1471,7 @@ try {
     port: 0,
     hostname: "127.0.0.1",
     fetch(request, server) {
-      // As during an acpmux restart: nothing takes the socket, so the connect fails and retries.
+      // As while acpmux restarts: nothing takes the socket, so the page's connect fails and it retries.
       if (downMode === "down" && Date.now() < downUntil) {
         load.refused += 1;
         return new Response("acpmux is restarting", { status: 503 });
@@ -1547,9 +1481,6 @@ try {
     websocket: {
       open() {
         load.socketOpenedAt ||= Date.now();
-      },
-      close(ws) {
-        simStream.attached.delete(ws);
       },
       message(ws, raw) {
         const message = JSON.parse(String(raw)) as { id?: number; method: string; params?: Record<string, unknown> };
@@ -1568,7 +1499,7 @@ try {
           if (message.method === "_acpmux/attach") load.attachAnsweredAt ||= Date.now();
           if (message.method === "_acpmux/attach" && endOpenTurn && openEnd) {
             endOpenTurn = false;
-            // fixed-wait: the open turn's end time is the OPEN_ENDS_MS condition; stops with the run.
+            // fixed-wait: when the open turn ends is the condition OPEN_ENDS_MS sets; stops with the run.
             const timer = setTimeout(() => {
               delayedReplies.delete(timer);
               const at = Date.now();
@@ -1590,24 +1521,22 @@ try {
             }, OPEN_ENDS_MS);
             delayedReplies.add(timer);
           }
-          if (message.method === "_acpmux/attach" && simulated) simStream.attached.add(ws);
           // A socket the page gave up on meanwhile takes nothing.
           try {
             ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
           } catch {
             // Closed: the page asks again on its next socket.
           }
-          // SIM with RUNNING=1: the agent writes on from the relaunched page's attach (after its page, in order).
-          if (message.method === "_acpmux/attach") streamSim();
         };
         const socket = socketState(ws);
         if (relaunching && message.method === "_acpmux/attach" && (EARLY_CHANGE || ATTACH_DELAY_MS > 0)) {
-          // EARLY_CHANGE: attach answers only after the list answered and its change went out; ATTACH_DELAY_MS adds that delay after the ask.
+          // EARLY_CHANGE: the attach answers only after the list answered and its change went out;
+          // ATTACH_DELAY_MS: and that long after it was asked.
           const askedAt = Date.now();
           const send = () => {
             const wait = ATTACH_DELAY_MS - (Date.now() - askedAt);
             if (wait <= 0) return reply();
-            // fixed-wait: the slow attach is the ATTACH_DELAY_MS condition; stops with the run.
+            // fixed-wait: the slow attach is the condition ATTACH_DELAY_MS measures; stops with the run.
             const timer = setTimeout(() => {
               delayedReplies.delete(timer);
               reply();
@@ -1616,7 +1545,7 @@ try {
           };
           if (EARLY_CHANGE && !socket.changeSent) {
             socket.held.push(send);
-            // A page that never lists on this socket still gets its attach (noted: no early change sent).
+            // A page that never lists on this socket still gets its attach (noted: no early change went out).
             const timer = setTimeout(() => {
               delayedReplies.delete(timer);
               if (!socket.held.includes(send)) return;
@@ -1630,7 +1559,7 @@ try {
         }
         if (relaunching && EARLY_CHANGE && message.method === "_acpmux/watch") {
           reply();
-          // The shown chat's change, its whole listed row (no `modes`), sent before the attach as acpmux does.
+          // The shown chat's change, its whole listed row (no `modes`), as acpmux sends one: before the attach.
           load.earlyChangeAt ||= Date.now();
           try {
             ws.send(
@@ -1647,9 +1576,9 @@ try {
           for (const held of socket.held.splice(0)) held();
           return;
         }
-        // Slow daemon: socket up, handshake answered only once acpmux is ready.
+        // A slow daemon: the socket is up but its handshake answers only once acpmux is ready.
         const delay = message.method === "initialize" && downMode === "slow-init" ? downUntil - Date.now() : 0;
-        // fixed-wait: the slow daemon's answer time is this mode's condition; stops with the run.
+        // fixed-wait: the slow daemon's answer time is the condition this mode measures; stops with the run.
         if (delay > 0) {
           const timer = setTimeout(() => {
             delayedReplies.delete(timer);
@@ -1663,7 +1592,6 @@ try {
   releases.push([
     "stand-in acpmux",
     () => {
-      stopSim();
       for (const timer of delayedReplies) clearTimeout(timer);
       delayedReplies.clear();
       return daemon.stop(true);
@@ -1675,10 +1603,12 @@ try {
   const work = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "first-load-bench-work-"));
   releases.push(["bundles", () => fs.rmSync(work, { recursive: true, force: true })]);
   const { build } = await import("vite");
-  // A fixed pane source revision under the same harness makes before/after comparable: only presentation sources differ; page host, daemon fixture and frame recorder stay fixed.
+  // An immutable pane source revision under the same harness makes the before/after comparable.
+  // Only these presentation sources differ; the page host, daemon fixture and frame recorder stay fixed.
   const sourceRef = process.env.PANE_SOURCE_REF;
   const priorSources = new Map<string, string>();
-  // Every src/agent-session pane source differing from the ref is read at the ref (files the ref lacks stay), so one run builds the whole change's before.
+  // Every pane source under src/agent-session that differs from the ref is read at the ref (a file the
+  // ref lacks stays, unread by the ref's sources), so one run builds the before of a whole change.
   if (sourceRef) {
     const changed = execFileSync(
       "git",
@@ -1700,7 +1630,11 @@ try {
     console.log(`pane sources read at ${sourceRef}: ${changed.join(", ") || "none"}`);
   }
   console.log(`pane source: ${sourceRef ?? "worktree"}`);
-  // The app runs main.tsx as pane.js, preloaded in <head> (build-agent-pane-web.sh). dev.tsx imports main only after it runs, a fetch the app never makes that adds idle time. So the bench entry keeps dev.tsx's sheet imports (sheet order) and imports main statically in the same chunk; the dev host is the init script's (hostScript), as the app's is there first.
+  // The app's page runs main.tsx as pane.js, preloaded in <head> (build-agent-pane-web.sh): main's code is
+  // there when the document is. dev.tsx instead imports main only after it ran (and after its own awaited
+  // imports), a fetch the app never makes, idle main-thread time a restart here waited and the app's does not.
+  // So the bench's entry keeps dev.tsx's sheet imports (the page's sheet order) and imports main statically,
+  // in the same chunk; the dev host it would install is the init script's (hostScript), as the app's is there first.
   const devEntry = path.join(webviews, "src/agent-session/acpmux/dev.tsx");
   const appEntry = (source: string) =>
     `${source
@@ -1717,12 +1651,12 @@ try {
       },
     ],
     configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-    // PROFILE=1 keeps names so the adopt profile names the pane's functions.
+    // PROFILE=1 keeps names, so the adopt profile names the pane's own functions.
     build: { outDir: out, emptyOutDir: true, ...(PROFILE ? { minify: false } : {}) },
     logLevel: "error",
   });
   const bundle = async (entry: string): Promise<string> => {
-    // Also at PANE_SOURCE_REF: the boot script is a pane source like the bundle.
+    // At PANE_SOURCE_REF too: the boot script is a pane source like the bundle's.
     const built = await Bun.build({
       entrypoints: [entry],
       format: "iife",
@@ -1742,7 +1676,8 @@ try {
     if (!built.success) throw new Error(built.logs.map(String).join("\n"));
     return await built.outputs[0]!.text();
   };
-  // The copy's boot script as build-agent-pane-web.sh bundles it (chat-snapshot.js), and the writer the warm page runs once settled (test/agent-pane-chat-snapshot.test.ts bundles it the same way).
+  // The copy's boot script, as build-agent-pane-web.sh bundles it (chat-snapshot.js), and the writer the
+  // warm page runs once settled (test/agent-pane-chat-snapshot.test.ts bundles it the same way).
   const bootScript = await bundle(path.join(chatSnapshotSource, "boot.ts"));
   const captureEntry = path.join(work, "capture-entry.ts");
   fs.writeFileSync(
@@ -1751,7 +1686,10 @@ try {
       "Object.assign(globalThis, { captureMiss, captureSnapshot });\n",
   );
   const captureScript = await bundle(captureEntry);
-  // The app's host exists before any page script. The dev host stands in from document start, not from dev.tsx (which installs it only when the bundle ran and keeps an existing one), so a page script asking the host first (boot.ts) is answered as in the app.
+  // The app's host is there before any page script runs (its WebKit handlers, or the page host's): the
+  // dev host stands in for it from the document's start here, not from the bundle's dev entry (dev.tsx,
+  // which installs it only when the bundle ran and leaves one already there), so a page script that
+  // asks the host first (boot.ts) is answered as in the app.
   const hostEntry = path.join(work, "host-entry.ts");
   fs.writeFileSync(
     hostEntry,
@@ -1760,7 +1698,11 @@ try {
   );
   const hostScript = await bundle(hostEntry);
 
-  // The page as the app serves it (build-agent-pane-web.sh): all sheets in one linked `pane.css` (id cmux-pane-styles), which the writer leaves out of the copy and the copy draws under (`pane-copy.css`, rewritten for its shadow tree); after `<main id="root">` come the host's async snapshot and its draw script, before the module. Vite links its sheets instead, and lazy chunks' come later, so all build sheets go in, linked ones first.
+  // The page as the app serves it (build-agent-pane-web.sh): every sheet in one linked `pane.css`
+  // (id cmux-pane-styles), which the writer leaves out of the copy and whose rules the copy draws under
+  // (`pane-copy.css`, rewritten for its shadow tree), and after `<main id="root">` the
+  // host's snapshot (async) and the script that draws it, before the module. Vite's own build links its
+  // sheets instead; a lazy chunk's sheet comes later, so every sheet of the build goes in, linked ones first.
   let index = fs.readFileSync(path.join(out, "index.html"), "utf8");
   const linked: string[] = [];
   index = index.replace(/<link\b[^>]*\brel="stylesheet"[^>]*>/g, (tag) => {
@@ -1792,7 +1734,9 @@ try {
     .join("\n");
   fs.writeFileSync(path.join(out, "pane.css"), css);
   fs.writeFileSync(path.join(out, "pane-copy.css"), snapshotCss(css));
-  // Each joined sheet keeps an inert link of its href so vite's preload helper finds it and doesn't link it again after the page sheet (the app's bundle links none): a late-linked sheet wins rules the page sheet's order lost (a 48 px quiet composer row instead of 28).
+  // Each joined sheet keeps an inert link of its href, so vite's preload helper finds it there and
+  // links none of them again after the page's own sheet (the app's bundle links none): a sheet linked
+  // late wins rules the page sheet's order lost them (a 48 px quiet composer row instead of 28).
   const placeholders = sheets.map((sheet) => `<link rel="stylesheet" media="not all" href="/${sheet}">`).join("\n");
   index = index.replace(
     "</head>",
@@ -1807,9 +1751,9 @@ try {
       '<main id="root"></main>\n<script async src="/__snapshot/chat.js"></script>\n<script src="/chat-snapshot.js"></script>',
   );
 
-  /// The copy the host serves this load (`__snapshot/chat.js`): null on the warm load.
+  /// The copy the host serves this load (`__snapshot/chat.js`): null on the warm load, as with none kept.
   let servedCopy: ChatSnapshot | null = null;
-  // A spare New Tab page's load (`servingSpare`) gets no restored chat: it's no chat's page until adopted.
+  // A spare New Tab page's load (`servingSpare`) is served no restored chat: it is no chat's page until adopted.
   const script = (body: string) =>
     new Response(body, { headers: { "Content-Type": "text/javascript", "Cache-Control": "no-store" } });
   const statics = Bun.serve({
@@ -1819,7 +1763,7 @@ try {
       const pathname = new URL(request.url).pathname;
       if (pathname === "/" || pathname === "/index.html")
         return new Response(index, { headers: { "Content-Type": "text/html", "Cache-Control": "no-store" } });
-      // The page host's answer (AgentPageResources.swift): the globals, then the boot if it ran first.
+      // As the page host answers it (AgentPageResources.swift): the globals, then the boot if it ran first.
       if (pathname === "/__snapshot/chat.js" && servingSpare)
         return script(`self.${SNAPSHOT_GLOBAL}=null;self.${SNAPSHOT_THEME_GLOBAL}=${JSON.stringify(THEME)};`);
       if (pathname === "/__snapshot/chat.js")
@@ -1833,7 +1777,7 @@ try {
   });
   releases.push(["static server", () => statics.stop(true)]);
   const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${PAPERCUT_CHAT}`;
-  /// The prewarmed spare: a New Tab page with no chat (`newtab`; `new` = a new chat, not the latest).
+  /// The prewarmed spare: a New Tab page with no chat yet (dev-host `newtab`; `new`: a new chat, not the latest one).
   const spareUrl = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&newtab&new`;
   const browser: Browser =
     ENGINE === "webkit"
@@ -1844,12 +1788,13 @@ try {
           args: MODES.some(isReopen) ? ["--process-per-site"] : [],
         });
   releases.push(["browser", () => browser.close()]);
-  /// The reopen modes' warm renderer: one context with another chat page open for the whole run.
+  /// The reopen modes' warm renderer: one context with another chat page open in it for the whole run.
   let warmContext: Awaited<ReturnType<Browser["newContext"]>> | undefined;
 
-  /// The app host's bridge side (Swift AgentPaneTransport) for `page`: `transport.open` opens a socket to the
-  /// stand-in and answers once open, or `transport.connect_failed` as when acpmux refuses; frames and close go
-  /// in order to `cmuxAcpmuxTransport.receive`.
+  /// The app host's side of the bridge (Swift AgentPaneTransport) for `page`: `transport.open` opens a
+  /// socket to the stand-in from this process and answers once it is open, or `transport.connect_failed`
+  /// as the app does when acpmux refuses it; its frames and close go to the page's
+  /// `cmuxAcpmuxTransport.receive`, in order.
   const serveBridge = async (page: Page) => {
     const sockets = new Map<number, WebSocket>();
     const pipes = new Map<number, { up: LinkPipe; down: LinkPipe }>();
@@ -1878,7 +1823,7 @@ try {
     await page.exposeFunction("__benchTransport", async (method: string, params: Record<string, unknown>) => {
       if (method === "transport.open") {
         const connection = (next += 1);
-        // LINK: the connect costs one simulated round trip before the daemon sees it.
+        // LINK: the socket's connect costs one round trip of the simulated link before the daemon sees it.
         await connectDelay(LINK);
         const socket = new WebSocket(`ws://127.0.0.1:${daemon.port}/`);
         const opened = await new Promise<boolean>((resolve) => {
@@ -1888,7 +1833,7 @@ try {
         });
         if (!opened) return { ok: false, code: "transport.connect_failed", message: "acpmux refused the socket" };
         sockets.set(connection, socket);
-        // LINK: each direction goes in order through one simulated-link pipe.
+        // LINK: daemon to page and page to daemon each go through one pipe of the simulated link, in order.
         const down = new LinkPipe(LINK, undefined, LINK_ZLIB);
         const up = new LinkPipe(LINK, undefined, LINK_ZLIB);
         pipes.set(connection, { up, down });
@@ -1901,7 +1846,7 @@ try {
         });
         socket.addEventListener("close", (event) => {
           if (!sockets.delete(connection)) return;
-          // The close is the last thing down the pipe; then it stops.
+          // The close is the last thing down the pipe; then the pipe stops.
           down.send("", () => {
             push({ connection, closed: { code: event.code, reason: event.reason } });
             down.close();
@@ -1930,7 +1875,7 @@ try {
     });
   };
 
-  /// `ends`: the relaunch's page gets ROWS_ENDED; the page the copy is taken from does not (its turn ran
+  /// `ends`: the relaunch's page, which gets ROWS_ENDED; the page the copy is taken from does not (its turn ran
   /// when the app went away).
   const prepare = async (
     page: Page,
@@ -1957,16 +1902,16 @@ try {
     await page.addInitScript(recordFrames, { windowMs, latest: LATEST, hostTag: SNAPSHOT_HOST_TAG });
   };
 
-  // After `prepare`: the warm page gets the bench's host. The bundle loads main as the app does (#60624), so
-  // the host is the init script's only; without it the page never opens its socket and every reopen mode
-  // waited 120 s.
+  // After `prepare`: the warm page is a chat page like the others, with the bench's host. Since the bundle
+  // loads main as the app does (#60624), the host is the init script's only, and a page without it never
+  // opens its socket to the stand-in: it drew the composer alone and every reopen mode waited out 120 s.
   if (MODES.some(isReopen)) {
     warmContext = await browser.newContext({ viewport: VIEWPORT });
     const other = await warmContext.newPage();
     await prepare(other, null, 600_000);
     await other.goto(url);
-    // A chat whose last turn never ended (ROWS_ENDED) streams its last message here and may never draw it
-    // whole: one drawn row keeps the renderer warm.
+    // A chat whose last turn never ended (ROWS_ENDED) streams its last message on this page, so it may
+    // never draw it whole: a drawn row is enough to keep the renderer warm.
     await other.waitForFunction(
       ({ text, anyRow }) =>
         (document.body.textContent?.includes(text) ?? false) ||
@@ -1976,8 +1921,8 @@ try {
     );
   }
 
-  /// TRACE=1: boxes in the page's bottom band (composer top down), by class, to name what stands around a
-  /// composer that sits elsewhere in the copy than live.
+  /// TRACE=1: the boxes in the page's bottom band (from the composer's top down), by class, so a composer
+  /// that sits elsewhere in the copy than on the live page names what stands under or over it.
   const bottomBand = () => {
     const composer = document.querySelector(".acpmux-composer-box")?.getBoundingClientRect();
     if (!composer) return ["no composer"];
@@ -1992,10 +1937,9 @@ try {
       );
   };
 
-  /// The load before the restart: acpmux up, chat opened and settled, copy written as the page does
-  /// (chatSnapshot/live.ts `watchChatSnapshot`).
+  /// The load before the restart: acpmux up, the chat opened and settled, then its copy written as the
+  /// page writes it (chatSnapshot/live.ts `watchChatSnapshot`).
   const warm = async (): Promise<ChatSnapshot> => {
-    resetSim();
     servedCopy = null;
     downMode = undefined;
     downUntil = 0;
@@ -2003,7 +1947,8 @@ try {
     try {
       const page = await context.newPage();
       await prepare(page, null, 120_000);
-      // What the page said while loading, printed only when it never settles: a timeout names no cause.
+      // What the page said while it loaded, printed only when the load never settles: a timeout alone
+      // names no cause.
       const said: string[] = [];
       page.on("pageerror", (error) => said.push(`pageerror ${error.message}`));
       page.on("console", (message) => {
@@ -2054,11 +1999,7 @@ try {
         const w = window as unknown as BenchWindow;
         w.__firstLoad.stop();
         const snapshot = w.captureSnapshot(document, theme);
-        // As the page's put does (App.tsx `watchChatSnapshot`): a copy written while the host's store answered
-        // says so; the next document's first attach is then the hold (rows/chatSource.ts `rememberedOn`).
-        const opened = (window as unknown as { __benchHost?: { rowsOpens: number } }).__benchHost?.rowsOpens ?? 0;
-        const remembered = snapshot && opened > 0 ? { ...snapshot, rows: "on" as const } : snapshot;
-        return { snapshot: remembered ?? null, miss: snapshot ? "" : w.captureMiss() };
+        return { snapshot: snapshot ?? null, miss: snapshot ? "" : w.captureMiss() };
       }, THEME);
       if (TRACE) console.log(`warm bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (TRACE)
@@ -2079,14 +2020,14 @@ try {
     }
   };
 
-  /// The load after the restart: cold context, copy and kept tail served, acpmux unavailable for DOWN_MS
-  /// from navigation in `mode`.
+  /// The load after the restart: a cold context, the copy and the kept tail served, acpmux unavailable
+  /// for DOWN_MS from navigation in `mode`.
   const relaunch = async (mode: Mode, copy: ChatSnapshot): Promise<Round> =>
     mode === "reopen-spare" ? adoptSpare() : openPage(mode, copy);
 
-  /// MODE=reopen-spare: a spare New Tab page settles in the warm renderer (as the app keeps one prewarmed),
-  /// then takes the chat on the host's event (AgentPaneView.adoptSession) with the kept tail and place (none
-  /// kept: newest message). Numbers are ms from that event.
+  /// MODE=reopen-spare: a spare New Tab page loads and settles in the warm renderer (as the app keeps one
+  /// prewarmed), then takes the chat with the event the host sends (AgentPaneView.adoptSession), carrying the
+  /// kept tail and the place (none kept: the newest message). Every number is ms from that event.
   const adoptSpare = async (): Promise<Round> => {
     if (!warmContext) throw new Error("reopen-spare needs the warm renderer");
     const page = await warmContext.newPage();
@@ -2098,7 +2039,7 @@ try {
       // PARK=visible: the spare parks its chat view drawn but invisible (App SPARE_PARK_VISIBLE).
       if (process.env.PARK)
         await page.addInitScript((park) => Object.assign(window, { __cmuxSparePark: park }), process.env.PARK);
-      // REHEARSE=off: the spare skips its offscreen sample-chat warm-up (spareRehearsal.tsx).
+      // REHEARSE=off: the spare skips its offscreen warm-up of a sample chat (spareRehearsal.tsx).
       if (process.env.REHEARSE)
         await page.addInitScript(
           (rehearse) => Object.assign(window, { __cmuxSpareRehearse: rehearse }),
@@ -2108,7 +2049,7 @@ try {
       await page.waitForFunction(
         (quietMs) => {
           const recording = (window as unknown as BenchWindow).__firstLoad;
-          // Settled once it told the host it drew (`pane.painted`, as the app's spare does before parking) and
+          // Settled once it told the host it drew (`pane.painted`, as the app's spare does before it parks) and
           // nothing in view changed since.
           const painted = (window as { cmuxDevPaintedAt?: number }).cmuxDevPaintedAt;
           return painted !== undefined && performance.now() - Math.max(painted, recording.changedAt) > quietMs;
@@ -2116,7 +2057,7 @@ try {
         SETTLE_QUIET_MS,
         { timeout: 120_000, polling: 100 },
       );
-      // The app's spare sits parked for seconds, so its warm-up ends before a real adopt: wait for it.
+      // The app's spare sits parked for seconds or more, so its warm-up ends before a real adopt: wait for it.
       if (process.env.REHEARSE !== "off")
         await page
           .waitForFunction(
@@ -2161,7 +2102,6 @@ try {
         await cdp.send("Profiler.setSamplingInterval", { interval: 100 });
         await cdp.send("Profiler.start");
       }
-      simStream.armed = true;
       const start = await page.evaluate(
         ({ session, tail, recordMs }) => {
           const w = window as unknown as BenchWindow & { __firstLoadUntil?: number };
@@ -2223,7 +2163,7 @@ try {
         frames,
         liveLatestMs: got.live > start.at ? got.live - start.at : null,
         layoutShift: got.layoutShift - start.shift,
-        // Only entries from the adopt event on, timed from it like the frames.
+        // Only the entries from the adopt event on, timed from it like the frames.
         layoutShifts: got.layoutShifts
           .filter((shift) => shift.at >= start.at)
           .map((shift) => ({ ...shift, at: shift.at - start.at })),
@@ -2239,16 +2179,14 @@ try {
         initializeAnsweredMs: null,
         attachAnsweredMs: null,
         boundMs: null,
-        // The spare connected before adopt: no socket ask is timed from the event.
+        // The spare connected before its adopt event: no socket ask is timed from the event.
         asks: 0,
         lastAskMs: null,
         bytesDown: 0,
         wireDown: 0,
         rowsTaken: 0,
-        ...(simulated ? { simStreamed: simStream.sent } : {}),
       };
     } finally {
-      stopSim();
       servingSpare = false;
       await page.close();
     }
@@ -2276,7 +2214,6 @@ try {
           true,
         );
       }
-      simStream.armed = true;
       load = {
         refused: 0,
         socketOpenedAt: 0,
@@ -2288,11 +2225,11 @@ try {
         wireDown: 0,
       };
       relaunching = true;
-      // A reopen has acpmux up (only the page is new); a refusal comes from the host, the daemon is up.
+      // acpmux is up for a reopen: only the page is new; a refusal comes from the host, the daemon is up.
       downMode = isReopen(mode) || isRefused(mode) ? undefined : mode;
       downUntil = isReopen(mode) ? 0 : Date.now() + DOWN_MS;
       const upAt = downUntil;
-      // PROFILE=1: profile the renderer the relaunch loads in (blank same-origin page first).
+      // PROFILE=1: the profiler runs in the renderer the relaunch loads in (a blank page of the same origin first).
       const cdp = PROFILE ? await context.newCDPSession(page) : null;
       if (cdp) {
         await page.goto(new URL("/__profile-blank", url).href);
@@ -2301,7 +2238,7 @@ try {
         await cdp.send("Profiler.start");
       }
       wireT0 = Date.now();
-      // HOLE_PIXELS: every frame the compositor draws, with its epoch-ms time.
+      // HOLE_PIXELS: every frame the compositor draws, with its time (epoch ms).
       let cast: { at: number; data: string }[] | null = null;
       const castCdp = HOLE_PIXELS && ENGINE === "chromium" ? await context.newCDPSession(page) : null;
       if (castCdp) {
@@ -2323,7 +2260,7 @@ try {
       }
       endOpenTurn = OPEN_ENDS_MS > 0;
       await Promise.all(pages.map((one) => one.goto(url, { waitUntil: "commit" })));
-      // PRESS: one input PRESS_AFTER_MS after the first content frame, like a person's.
+      // PRESS: one input PRESS_AFTER_MS after the first frame with content, as a person's would be.
       let press: Round["press"] = null;
       if (PRESS) {
         await page.waitForFunction(
@@ -2331,7 +2268,7 @@ try {
           undefined,
           { timeout: windowMs, polling: "raf" },
         );
-        // fixed-wait: the press time after first content is the condition PRESS measures.
+        // fixed-wait: the press's time after first content is the condition PRESS measures.
         await page.waitForTimeout(PRESS_AFTER_MS);
         const before = await page.evaluate(() => {
           const frames = (window as unknown as BenchWindow).__firstLoad.frames;
@@ -2352,7 +2289,7 @@ try {
       if (castCdp) await castCdp.send("Page.stopScreencast").catch(() => undefined);
       if (TRACE) console.log(`${mode} relaunch bottom band:\n  ${(await page.evaluate(bottomBand)).join("\n  ")}`);
       if (WIRE_TRACE) {
-        // The page's launch marks (perf.ts `launchTimeline`), on the wire lines' clock.
+        // The page's own launch marks (perf.ts `launchTimeline`), on the same clock as the wire lines.
         const launch = await page.evaluate(
           () =>
             (
@@ -2464,7 +2401,6 @@ try {
         bytesDown: load.bytesDown,
         wireDown: load.wireDown,
         rowsTaken: got.rowsTaken,
-        ...(simulated ? { simStreamed: simStream.sent } : {}),
         lastAskMs: (() => {
           const opened = since(load.socketOpenedAt);
           const before = opened === null ? [] : got.asks.filter((at) => at <= opened);
@@ -2472,7 +2408,6 @@ try {
         })(),
       };
     } finally {
-      stopSim();
       downMode = undefined;
       downUntil = 0;
       relaunching = false;
@@ -2483,13 +2418,10 @@ try {
   };
 
   const byMode = new Map<Mode, Round[]>(MODES.map((mode) => [mode, []]));
-  const hostLoads = new Map<Mode, HostLoad[]>(MODES.map((mode) => [mode, []]));
   for (let round = 0; round < ROUNDS; round += 1)
     // Each relaunch draws the copy its own warm load wrote; modes alternate order so drift hits each alike.
     for (const mode of round % 2 ? [...MODES].reverse() : MODES) {
       const copy = await warm();
-      // Machine load just before the relaunch (bench/hostBusy.ts).
-      hostLoads.get(mode)!.push(await readHostLoad());
       byMode.get(mode)!.push(await relaunch(mode, copy));
     }
 
@@ -2508,19 +2440,12 @@ try {
     layoutShift: (r: Round) => r.layoutShift,
     frames: (r: Round) => r.metrics.frames,
   } as const;
-  // Recording length is per mode (`recordMs`: a refused mode records longer), so it goes with the mode.
-  const json: Record<string, unknown> = {
-    turns: simulated?.turns ?? TURNS,
-    downMs: DOWN_MS,
-    rounds: ROUNDS,
-    ...(simulated ? { sim: simJson() } : {}),
-  };
-  const streamed = simulated?.rest.length ? `, then up to ${simulated.rest.length} at ${SIM_RATE}/s` : "";
-  const chatLabel = simulated ? `SIM=${SIM} (${SERVED_RECORDS} records${streamed})` : `${TURNS} turns`;
+  // How long each round recorded is its mode's (`recordMs`: a refused mode records longer), so it goes with the mode.
+  const json: Record<string, unknown> = { turns: TURNS, downMs: DOWN_MS, rounds: ROUNDS };
   let failed = false;
   for (const [mode, rounds] of byMode) {
     console.log(
-      `first-load-after-restart [${mode}]: ${chatLabel}, acpmux unavailable ${DOWN_MS} ms from navigation, recorded ${recordMs(mode)} ms, ${rounds.length} rounds; content ${CONTENT}, ${HEIGHT_DELTA} px shorter, ${PAGES} pages`,
+      `first-load-after-restart [${mode}]: ${TURNS} turns, acpmux unavailable ${DOWN_MS} ms from navigation, recorded ${recordMs(mode)} ms, ${rounds.length} rounds; content ${CONTENT}, ${HEIGHT_DELTA} px shorter, ${PAGES} pages`,
     );
     console.log(
       "round | blank after content | shift frames | rail frames | final first paint ms | first content ms | layout shift | frames | copy drawn ms | swap ms | tail asked ms | acpmux up ms | refused | socket ms | initialize ms | attach ms | live ms",
@@ -2575,8 +2500,8 @@ try {
         ].join(" | "),
       );
     if (mode === "down") {
-      // How long after acpmux answers again the page finds it (retry wait, hostRetry.ts) and has its chat back:
-      // socket opened, attach answered. p50 and p95.
+      // How long after acpmux answers again the page finds it (its retry wait, hostRetry.ts) and has its chat
+      // back: the socket that opened, and its attach answered, less when acpmux came back. p50 and p95.
       const pct = (values: number[], share: number) =>
         values.length
           ? [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(share * values.length))]!
@@ -2591,8 +2516,8 @@ try {
       console.log(
         `relink after acpmux up (${DOWN_MS} ms down, ${TRANSPORT}): socket p50 ${ms(pct(socket, 0.5))} ms, p95 ${ms(pct(socket, 0.95))} ms; chat attached p50 ${ms(pct(attach, 0.5))} ms, p95 ${ms(pct(attach, 0.95))} ms (n=${rounds.length})`,
       );
-      // The relink in two parts: the page's wait for its next ask (retry schedule), and ask to socket open
-      // (transport: a browser holding back a renderer's WebSocket shows here).
+      // The relink in two parts: the page's wait for its next ask (its retry schedule), and that ask to the
+      // socket opening (the transport: a browser that holds back a renderer's WebSocket opens shows here).
       const askWait = after((r) => r.lastAskMs);
       const askToOpen = numbers(rounds, (r) =>
         r.lastAskMs === null || r.socketOpenedMs === null ? null : r.socketOpenedMs - r.lastAskMs,
@@ -2617,8 +2542,8 @@ try {
         asksP50: pct(asks, 0.5),
       };
     }
-    // Where time to a live chat goes, median ms from navigation: daemon ready, attach (socket open, attach
-    // answered), first content, live.
+    // Where the time to a live chat goes, medians in ms from navigation: daemon ready (acpmux answers or
+    // the host stops refusing), the attach (socket open, attach answered), first content, live.
     const split = {
       daemonReady: median(numbers(rounds, (r) => (isReopen(r.mode) ? null : r.acpmuxUpMs))),
       socket: median(numbers(rounds, (r) => r.socketOpenedMs)),
@@ -2630,15 +2555,14 @@ try {
       `restart split [${mode}] (medians, ms from navigation): daemon ready ${ms(split.daemonReady)}, socket open ${ms(split.socket)}, attach answered ${ms(split.attach)}, first content ${ms(split.firstContent)}, live ${ms(split.live)}`,
     );
     json[`${mode}.split`] = split;
-    // Restart to settled (bench/restartSettled.ts), set beside the terminal's reattach under the same LINK
-    // by scripts/measure/restart-settled-linux.sh: round medians.
+    // Restart to settled (bench/restartSettled.ts), what scripts/measure/restart-settled-linux.sh sets beside the
+    // terminal's reattach under the same LINK: medians over the rounds.
     const settled = rounds.map((r) => restartSettled(r.frames, r.metrics, r.liveLatestMs, OPEN_ENDS_MS > 0));
-    const loads = hostLoads.get(mode) ?? [];
     const settledRow = {
       link: LINK_NAME,
       mode,
       downMs: DOWN_MS,
-      turns: simulated?.turns ?? TURNS,
+      turns: TURNS,
       engine: ENGINE,
       rounds: rounds.length,
       firstContentMs: median(settled.map((one) => one.firstContentMs).filter((v): v is number => v !== null)),
@@ -2650,7 +2574,6 @@ try {
       shiftPxMax: max(settled.map((one) => one.shiftPxMax)),
       fixture: FIXTURE,
       open: OPEN,
-      ...(simulated ? { sim: { ...simJson(), streamedEach: rounds.map((r) => r.simStreamed) } } : {}),
       openEndsMs: OPEN_ENDS_MS,
       cpu: CPU,
       goneRows: median(settled.map((one) => one.goneRows)),
@@ -2661,19 +2584,11 @@ try {
       zlib: LINK_ZLIB,
       rowStore: rounds.every((r) => r.rowsTaken > 0),
       settledEach: settled.map((one) => one.settledMs),
-      // The machine beside the rounds (bench/hostBusy.ts): a loaded round is not this change's time.
-      browser: browser.version(),
-      cores: os.cpus().length,
-      firstContentEach: settled.map((one) => one.firstContentMs),
-      hostBusyCoresEach: loads.map((one) => (one.busyCores === null ? null : Math.round(one.busyCores * 100) / 100)),
-      hostStealPctMax: max(loads.map((one) => one.stealPct).filter((v): v is number => v !== null)),
-      spinMsEach: loads.map((one) => Math.round(one.spinMs * 10) / 10),
-      loadedRounds: loadedRounds(loads, os.cpus().length),
     };
     console.log(`RESTART_SETTLED_JSON ${JSON.stringify(settledRow)}`);
     json[`${mode}.settled`] = settledRow;
-    // How each round's draft wait ended: a composer that never matches the copy's holds it to the 2 s cap,
-    // the wait cmux#45669 removed (cmux#45994 review).
+    // How each round's wait for the draft ran out: a composer that never matches the copy's holds the
+    // copy to the 2 s cap, the wait cmux#45669 removed (cmux#45994 review).
     const holds: Record<string, number> = { shown: 0, match: 0, read: 0, cap: 0 };
     for (const r of rounds) if (r.hold) holds[r.hold.by] = (holds[r.hold.by] ?? 0) + 1;
     const differs = [...new Set(rounds.flatMap((r) => (r.hold?.differs ? [r.hold.differs] : [])))];
@@ -2683,8 +2598,8 @@ try {
     );
     json[`${mode}.hold`] = holds;
     for (const r of rounds) if (r.copyShownMs === null) console.log(`  warning: a round drew no copy (${r.copyMiss})`);
-    // A round that never reached the live chat proves nothing: a copy held for the whole recording shows
-    // no blank and no shift.
+    // A round that never handed over to the live chat proves nothing: a copy held over the whole
+    // recording paints no blank and no shift.
     for (const r of rounds)
       if (r.liveLatestMs === null) console.log("  failed: the live chat never showed the newest answer");
     // The composer's chips: a label painted after first content never leaves (Leo, 2026-11-22).
@@ -2771,7 +2686,7 @@ try {
                   ]
                 : []),
               ...(shifts.has(at) ? [shifts.get(at)!] : []),
-              // A shift names every row in view on both sides, so the row that came, went or moved shows.
+              // A shift names every row in view on both sides of it, so the row that came, went or moved shows.
               ...(shifts.has(at) && at > 0
                 ? [
                     `was ${worst.frames[at - 1]!.rows.map((row) => `${row.id}@${row.top.toFixed(0)}`).join(" ")}`,
@@ -2789,8 +2704,8 @@ try {
       }
     }
     if (isReopen(mode)) {
-      // What a person sees on reopen: first content (copy or live), when live shows the newest answer (takes
-      // input), blank and shift frames; p50 and p95.
+      // What a person sees on reopen: the first content (the copy or the live page), when the live page shows the
+      // newest answer (it takes input), blank and shift frames; p50 and p95 over the rounds.
       const pct = (values: number[], share: number) =>
         values.length
           ? [...values].sort((a, b) => a - b)[Math.min(values.length - 1, Math.floor(share * values.length))]!

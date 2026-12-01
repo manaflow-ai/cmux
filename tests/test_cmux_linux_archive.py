@@ -20,7 +20,6 @@ import unittest
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 ARCHIVE = os.path.join(ROOT, "scripts", "ci", "linux-archive.py")
 POINTER = os.path.join(ROOT, "scripts", "cmux-next", "web-ota-pointer.py")
-POSTINST = os.path.join(ROOT, "scripts", "ci", "linux-postinst.sh")
 KEY_NEW = os.path.join(ROOT, "scripts", "ci", "linux-archive-key-new.sh")
 TARGET = "x86_64-unknown-linux-musl"
 COMMIT = "1" * 40
@@ -96,13 +95,8 @@ class NfpmConfig(Base):
                                     "/usr/lib/systemd/system/cmux-host.service"})
         unit = open(dst["/usr/lib/systemd/system/cmux-host.service"]["src"]).read()
         self.assertIn("ExecStart=/usr/bin/cmux host run", unit)
-        # The one maintainer script only launches the upgrade drain (Postinst below); nothing enables the unit.
-        self.assertEqual(set(config["scripts"]), {"postinstall"})
-        script = open(config["scripts"]["postinstall"]).read()
-        self.assertIn(f"package-upgraded --version '{VERSION}'", script)  # the version it marks pending
-        self.assertNotIn("@VERSION@", script)
-        self.assertEqual(script, open(POSTINST).read().replace("@VERSION@", VERSION))
-        self.assertNotIn("enable", script.replace("disabled", ""))
+        # Installing starts nothing: no maintainer scripts enable the unit.
+        self.assertNotIn("scripts", config)
         self.assertEqual(config["mtime"], "2026-11-22T12:00:00Z")  # reruns build the same bytes
         if os.environ.get("NFPM"):
             for packager in ("deb", "rpm"):
@@ -143,62 +137,6 @@ class NfpmConfig(Base):
 
 
 @unittest.skipUnless(have("openssl"), "needs openssl 3")
-class Postinst(unittest.TestCase):
-    """The postinst launches `cmux host package-upgraded` (the Rust drain: restart once idle, else
-    "update pending"; cmux-host package_upgrade tests) on an upgrade only, detached, and never fails."""
-
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="linux-postinst-test-")
-        self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.stub = os.path.join(self.tmp, "bin")
-        self.systemd = os.path.join(self.tmp, "systemd")
-        os.makedirs(self.stub)
-        os.makedirs(self.systemd)
-        self.calls = os.path.join(self.tmp, "calls")
-        # What linux-archive.py's render_postinst writes for a package version.
-        self.script = os.path.join(self.tmp, "postinst.sh")
-        with open(self.script, "w") as f:
-            f.write(open(POSTINST).read().replace("@VERSION@", "0.2.0+7"))
-
-    def stub_systemd_run(self, exit_code=0):
-        path = os.path.join(self.stub, "systemd-run")
-        with open(path, "w") as f:
-            f.write(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{self.calls}"\nexit {exit_code}\n')
-        os.chmod(path, 0o755)
-
-    def postinst(self, *args, systemd=True):
-        env = {"PATH": self.stub + ":/usr/bin:/bin",
-               "CMUX_PKG_SYSTEMD_DIR": self.systemd if systemd else os.path.join(self.tmp, "none")}
-        return run(["/bin/sh", self.script, *args], env=env)
-
-    def launched(self):
-        return open(self.calls).read().splitlines() if os.path.exists(self.calls) else []
-
-    def test_an_upgrade_launches_the_drain_detached(self):
-        self.stub_systemd_run()
-        for args in (("configure", "0.1.0"), ("2",)):  # deb upgrade, rpm upgrade
-            self.assertEqual(self.postinst(*args).returncode, 0)
-        calls = self.launched()
-        self.assertEqual(len(calls), 2, calls)
-        for call in calls:
-            self.assertIn("--no-block", call)
-            self.assertIn("--unit=cmux-package-upgraded", call)
-            self.assertTrue(call.endswith("/usr/bin/cmux host package-upgraded --version 0.2.0+7"), call)
-
-    def test_a_fresh_install_starts_nothing(self):
-        self.stub_systemd_run()
-        for args in (("configure", ""), ("configure",), ("1",)):  # deb install, rpm install
-            self.assertEqual(self.postinst(*args).returncode, 0)
-        self.assertEqual(self.launched(), [])
-
-    def test_no_systemd_or_a_failed_launch_never_fails_the_install(self):
-        self.stub_systemd_run(exit_code=1)
-        self.assertEqual(self.postinst("configure", "0.1.0", systemd=False).returncode, 0)
-        self.assertEqual(self.launched(), [])
-        self.assertEqual(self.postinst("configure", "0.1.0").returncode, 0)
-        self.assertEqual(len(self.launched()), 1)
-
-
 class Packages(NfpmConfig):
     """`packages` builds the .deb and .rpm of the unsigned payload before it is signed and names them per
     target; the signed file verifies with them, and same-build ignores them (they carry the signing run's

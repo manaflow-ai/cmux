@@ -8,15 +8,15 @@ extension AgentPaneCloudMachines {
     func wire(_ services: AppServices) {
         let inventory: @MainActor (Duration, Bool) async -> Inventory = { [weak self, weak services] age, fresh in
             guard let services, services.cloud.isSignedIn else { return Inventory(signedIn: false, loaded: false, machines: []) }
-            services.cloud.auth.activeTeam.refreshIfOld(age: AgentPaneCloudMachines.teamsAge)
+            self?.readTeamsIfOld { [weak services] in await services?.cloud.auth.activeTeam.refresh() }
             // A cold start shows the list last answered, marked last seen, with the read behind it (a fresh read waits for it; never the recovery list).
-            if age != .zero, !services.cloud.hasLoadedCurrentMachines, let kept = await services.cloud.lastSeen.inventory(for: services.cloud.account, team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth), fresh: fresh, refresh: { [weak services] in await services?.cloud.refresh() ?? false }) { return self?.planReads.carrying(kept, account: services.cloud.account) ?? kept }
+            if age != .zero, !services.cloud.hasLoadedCurrentMachines, let kept = await services.cloud.lastSeen.inventory(for: services.cloud.account, team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth), fresh: fresh, refresh: { [weak services] in await services?.cloud.refresh() ?? false }) { return kept }
             // Complete only when this read's own refresh landed (the recovery list), or the store holds a server answer
             // within `age` (the picker): a superseded or failed refresh leaves the earlier registry, so a machine absent may exist.
             let complete = age == .zero ? await services.cloud.refresh() : await services.cloud.refresh(ifOlderThan: age)
             guard services.cloud.isSignedIn, services.cloud.hasLoadedCurrentMachines,
                   age != .zero || (services.cloud.lastError == nil && services.cloud.unavailableReason == nil) else {
-                return Inventory(signedIn: services.cloud.isSignedIn, loaded: false, machines: [], team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth), plan: services.cloud.isSignedIn ? await self?.planReads.read(account: services.cloud.account) { try await services.cloud.appOps("cloud.plan.get", .object([:]), nil, .script) } ?? .unknown : .unknown) // the plan rides a list still loading too (RFD 0072 readback 46321542327)
+                return Inventory(signedIn: services.cloud.isSignedIn, loaded: false, machines: [], team: TeamRowText.paneTeam(services.cloud.auth), teams: TeamRowText.paneTeams(services.cloud.auth))
             }
             let machines = services.machines.cloud.compactMap { session in session.effectiveStatus == .destroyed ? nil : Machine(id: session.machineID, name: session.machine.title, stage: session.stage.name, evictAt: session.machine.evictAt, size: Machine.Size(session.machine.size), cloudRegistryID: session.daemon.store.registryID ?? session.daemon.identity?.sessionID) }
             if complete { services.cloud.lastSeen.keep(machines, for: services.cloud.account) } // only a whole server answer

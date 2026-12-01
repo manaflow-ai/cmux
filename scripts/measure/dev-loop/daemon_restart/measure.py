@@ -112,31 +112,6 @@ class TimedSwapper(rl.Swapper):
         return result
 
 
-def exec_policy_state() -> dict:
-    """What decides whether macOS scans a new executable on its first run, for this process tree: the host's
-    macOS version, DevToolsSecurity's state, and the commands above this one. The same 525 MB daemon build paid
-    2787 ms on its first exec on one fleet Mac (step 198bf49d) and 20 ms on another (step de9e81b2): a host whose
-    tree is not a Developer Tool shows up in the DLC-FIRST-EXEC line with these beside its numbers."""
-    def out(argv: list[str]) -> str:
-        try:
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-            return (r.stdout + r.stderr).strip()
-        except (OSError, subprocess.SubprocessError) as error:
-            return f"{type(error).__name__}"
-    status = out(["/usr/sbin/DevToolsSecurity", "-status"]).lower()
-    chain, pid = [], os.getpid()
-    while pid > 1 and len(chain) < 12:
-        line = out(["ps", "-o", "ppid=,comm=", "-p", str(pid)])
-        parts = line.split(None, 1)
-        if len(parts) != 2 or not parts[0].isdigit():
-            break
-        chain.append(Path(parts[1]).name)
-        pid = int(parts[0])
-    return {"host_os": out(["sw_vers", "-productVersion"]),
-            "devtools_security": "enabled" if "enabled" in status else ("disabled" if "disabled" in status else status[-80:]),
-            "process_chain": chain}
-
-
 def first_exec_probe(binary: Path, folder: Path) -> dict:
     """ms of `BINARY --version` on a fresh copy (first, then second run), and on a `strip -S` copy; sizes in bytes;
     the Mach-O segment sizes from `size -m` on macOS. Errors are kept in the result, never raised."""
@@ -165,11 +140,6 @@ def first_exec_probe(binary: Path, folder: Path) -> dict:
         else:
             result["strip_error"] = (res.stderr or res.stdout).strip()[-300:]
         if sys.platform == "darwin":
-            result.update(exec_policy_state())
-            # com.apple.provenance or com.apple.quarantine on the build makes its first exec an assessment.
-            for key, path in (("xattrs", binary), ("copy_xattrs", copy)):
-                names = subprocess.run(["xattr", str(path)], capture_output=True, text=True, timeout=30).stdout
-                result[key] = names.split()
             seg = subprocess.run(["size", "-m", str(binary)], capture_output=True, text=True, timeout=60).stdout
             result["segments"] = {m.group(1): int(m.group(2))
                                   for m in re.finditer(r"^Segment (\S+): (\d+)", seg, re.M)}
@@ -488,10 +458,8 @@ def main() -> int:
                 notes.append(f"fs_event floor helper: {res.stderr.strip()[-500:]}")
         notes.append("fs_event floor: fs_event_latency.c, a write to a watched folder to its event in one process "
                      + ("(FSEvents, per-file events, latency 0, NoDefer)" if sys.platform == "darwin" else "(inotify)")
-                     + (f". The real path uses the same events (rust-live.py FileEvents), settled after {rl.EVENT_SETTLE_SECS} s "
-                        "with no further event." if sys.platform == "darwin" else
-                        f". The real path does not use file events here: rust-live.py polls every {rl.POLL_SECS} s and "
-                        f"waits {rl.SETTLE_SECS} s for the save to settle."))
+                     + f". The real path does not use file events: rust-live.py polls every {rl.POLL_SECS} s and "
+                     f"waits {rl.SETTLE_SECS} s for the save to settle.")
 
         # compile: the edited crate alone, its deps fresh: the exact rustc cargo ran for cmux-tui-core in the
         # last round (argv, cwd, environment), replayed after a new one-line edit.

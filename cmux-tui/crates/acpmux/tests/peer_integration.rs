@@ -4027,7 +4027,7 @@ async fn a_legacy_peer_that_asks_back_cannot_loop_models() {
 /// and a name on two machines is left to --host.
 #[tokio::test]
 async fn auto_placement_takes_a_running_name_only_with_reuse_here_or_on_a_peer() {
-    use acpmux::cli::place::{Agent, resolve};
+    use acpmux::cli::place::resolve;
     let named = |n: &str| json!({"cwd": std::env::temp_dir(), "mcpServers": [], "_meta": {"acpmux": {"name": n}}});
     let b = hub(config(PermissionPolicy::Ask)).await;
     let (port, peer_token) = listen_with_peer_token(b.clone(), "auto-name").await;
@@ -4050,99 +4050,35 @@ async fn auto_placement_takes_a_running_name_only_with_reuse_here_or_on_a_peer()
     tokio::spawn(acpmux::server::serve_unix(a.clone(), l));
     let cli = acpmux::client::Client::connect(&sock).await.unwrap();
 
-    let here = resolve(
-        &cli,
-        "agent",
-        Some("near"),
-        false,
-        false,
-        false,
-        &[],
-        false,
-        Agent { model: None, preset: None },
-    )
-    .await
-    .unwrap_err()
-    .to_string();
+    let here = resolve(&cli, "agent", Some("near"), false, false, false, &[], false)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(here.contains("already runs on this machine") && here.contains("--reuse"), "{here}");
     assert_eq!(
-        resolve(
-            &cli,
-            "agent",
-            Some("near"),
-            true,
-            false,
-            false,
-            &[],
-            false,
-            Agent { model: None, preset: None }
-        )
-        .await
-        .unwrap(),
+        resolve(&cli, "agent", Some("near"), true, false, false, &[], false).await.unwrap(),
         None
     );
-    let there = resolve(
-        &cli,
-        "agent",
-        Some("far"),
-        false,
-        false,
-        false,
-        &[],
-        false,
-        Agent { model: None, preset: None },
-    )
-    .await
-    .unwrap_err()
-    .to_string();
+    let there = resolve(&cli, "agent", Some("far"), false, false, false, &[], false)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(there.contains("already runs on b"), "{there}");
     assert_eq!(
-        resolve(
-            &cli,
-            "agent",
-            Some("far"),
-            true,
-            false,
-            false,
-            &[],
-            false,
-            Agent { model: None, preset: None }
-        )
-        .await
-        .unwrap()
-        .as_deref(),
+        resolve(&cli, "agent", Some("far"), true, false, false, &[], false)
+            .await
+            .unwrap()
+            .as_deref(),
         Some("b")
     );
     // On two machines: not guessed at, even with --reuse.
-    let two = resolve(
-        &cli,
-        "agent",
-        Some("both"),
-        true,
-        false,
-        false,
-        &[],
-        false,
-        Agent { model: None, preset: None },
-    )
-    .await
-    .unwrap_err()
-    .to_string();
+    let two = resolve(&cli, "agent", Some("both"), true, false, false, &[], false)
+        .await
+        .unwrap_err()
+        .to_string();
     assert!(two.contains("this machine, b") && two.contains("--machine"), "{two}");
     // A new name goes to the pick (which a busy test machine may refuse).
-    if let Err(e) = resolve(
-        &cli,
-        "agent",
-        Some("fresh"),
-        false,
-        false,
-        false,
-        &[],
-        false,
-        Agent { model: None, preset: None },
-    )
-    .await
-    {
+    if let Err(e) = resolve(&cli, "agent", Some("fresh"), false, false, false, &[], false).await {
         let e = e.to_string();
         assert!(!e.contains("runs on") && !e.contains("--reuse"), "{e}");
     }

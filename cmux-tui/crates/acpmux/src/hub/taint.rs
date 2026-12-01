@@ -82,6 +82,6 @@ pub(super) fn letters(taint: &BTreeMap<String, u64>) -> String {
     taint.keys().map(String::as_str).collect()
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "taint_tests.rs"]
 mod tests;

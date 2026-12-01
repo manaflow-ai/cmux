@@ -15,11 +15,9 @@
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { type StringKey, useT } from "../i18n";
 import type { AcpmuxCompaction, AcpmuxFailover, AcpmuxPolicyUnenforced } from "../model";
-import { ArrowRight, Lock, SummaryToggle } from "./icons";
+import { ArrowRight, Lock, Spinner, SummaryToggle } from "./icons";
 import { CACHE_EXPIRY_REASON } from "./cacheCompaction";
 import { compactTokens } from "./compactionNoteModel";
-import { LiveShimmer } from "./LiveShimmer";
-import { SHIMMER_CLASS } from "./Thinking";
 export function CompactionNote({ compaction }: { compaction: AcpmuxCompaction }) {
   const t = useT();
   const showThreshold = useExperimentSwitch("compactionThresholdInsight");
@@ -35,7 +33,7 @@ export function CompactionNote({ compaction }: { compaction: AcpmuxCompaction })
       ? t("compaction.runningAccountSwitch")
       : cacheExpiry
         ? t("compaction.runningCacheExpiry")
-        : t("turn.live.compacting");
+        : t("compaction.running");
   else if (unheard) text = t("compaction.ended");
   else if (state === "failed") text = error ? t("compaction.failedWithError", { error }) : t("compaction.failed");
   else {
@@ -58,27 +56,10 @@ export function CompactionNote({ compaction }: { compaction: AcpmuxCompaction })
       text = t("compaction.thresholdInsight", { text });
     }
   }
-  // A compaction still running with no live line to fold into (one that starts out of turn, after
-  // the turn ended or between turns): drawn as the live line draws "Compacting conversation", its
-  // words under the one shimmer and no spinner icon, so it looks the same whenever it runs (Leo,
-  // 2026-11-29: "this is some sort of weird special compact that occurs out-of turn that doesnt have
-  // the same appearance as the usual non-icon glimmer").
-  if (state === "running")
-    return (
-      <div className="cv-worked cv-worked--live cv-compaction" data-state="running" data-compacting="">
-        <output className={`cv-thinking ${SHIMMER_CLASS}`}>
-          <span className="cv-shimmer__row">
-            <LiveShimmer label={text} />
-          </span>
-        </output>
-      </div>
-    );
   return (
     <div className="cv-tools">
       <div className="cv-tool cv-compaction" data-state={unheard ? "ended" : state}>
-        <span className="cv-tool__icon">
-          <SummaryToggle />
-        </span>
+        <span className="cv-tool__icon">{state === "running" ? <Spinner /> : <SummaryToggle />}</span>
         <span className="cv-tool__text">{text}</span>
       </div>
     </div>

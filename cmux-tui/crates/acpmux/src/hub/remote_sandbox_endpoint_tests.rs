@@ -95,7 +95,7 @@ fn each_refusal_says_whether_the_start_or_the_machine_refused() {
     let sr = profile(&["sr", "claude", "proxy", "--extra"], &[]);
     start(Refused::Start(subrouter_plan(&sr, vec![], None, None).unwrap_err()));
     start(Refused::Start("a remote chain needs a session id".into()));
-    let host = Refused::Host("bwrap unavailable: bwrap not installed".into()).error();
+    let host = Refused::from(format!("bwrap unavailable: {}", "bwrap not installed")).error();
     assert_eq!(host.message, "remote chain refused: bwrap unavailable: bwrap not installed");
     assert!(crate::start_refusals::is_chain_refusal(&host), "{host:?}");
 }

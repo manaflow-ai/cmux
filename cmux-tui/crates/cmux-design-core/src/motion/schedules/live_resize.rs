@@ -136,20 +136,17 @@ pub fn op(request: &Value) -> OpResult {
     for event in r.events {
         r.state.apply(event);
     }
-    let mut out = serde_json::Map::new();
-    out.insert("changes".into(), json!(r.state.changes));
-    out.insert(
-        "fullScreenTransitionActive".into(),
-        json!(r.state.is_full_screen_transition_active()),
-    );
+    let mut out = json!({
+        "changes": r.state.changes,
+        "fullScreenTransitionActive": r.state.is_full_screen_transition_active(),
+    });
     if let Some(chain) = &r.chain {
-        out.insert("liveResizing".into(), json!(r.state.is_live_resizing(chain)));
+        out["liveResizing"] = json!(r.state.is_live_resizing(chain));
     }
     if let Some(window) = r.window {
-        out.insert("fullScreenTransitioning".into(), json!(r.state.is_transitioning(window)));
+        out["fullScreenTransitioning"] = json!(r.state.is_transitioning(window));
     }
-    let state =
+    out["state"] =
         serde_json::to_value(&r.state).map_err(|e| crate::ops::OpError::Invalid(e.to_string()))?;
-    out.insert("state".into(), state);
-    reply(&Value::Object(out))
+    reply(&out)
 }

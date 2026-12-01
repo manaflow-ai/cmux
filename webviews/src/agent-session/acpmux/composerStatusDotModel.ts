@@ -7,12 +7,12 @@ export type StatusSnapshot = {
   peerLinks?: Record<string, PeerLinkDetail> | undefined;
 };
 
-/// Whether the chat gets the dot: none does (Leo, 2026-11-30: "wtf and why have you not removed this
-/// yellow dot green red dot thing yet"). Every chat draws what it drew without one: the queue's own
-/// paused note with Resume (ComposerQueue), the held send's words (Composer), the host line
-/// (HostError) and the machine link (MachineLinkStatus: nothing for a chat on this Mac).
-export function statusDotMounts(_snapshot: StatusSnapshot): boolean {
-  return false;
+/// Whether the chat gets the dot: every chat but a remote one from an older acpmux, which says
+/// neither `composerStatus` nor a link `status` (MachineLinkStatus keeps that one's row).
+export function statusDotMounts(snapshot: StatusSnapshot): boolean {
+  const peer = snapshot.summary?.peer;
+  if (!peer) return true;
+  return readComposerStatus(snapshot.summary?.composerStatus) !== undefined || !!snapshot.peerLinks?.[peer]?.status;
 }
 
 /// Whether the dot says the chat's queue is paused (acpmux's `queuePaused` item, with its Resume):

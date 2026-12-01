@@ -46,13 +46,14 @@ public final class CloudSetup {
         public init?(json: [String: Any]) {
             guard let id = json["id"] as? String, !id.isEmpty else { return nil }
             let endpoint = json["kind"] as? String == "endpoint"
+            let localOnly = endpoint || json["provider"] as? String == "openrouter"
             self.init(id: id, families: json["cloud_families"] as? [String] ?? json["families"] as? [String] ?? [],
                       signedIn: json["signed_in"] as? Bool ?? true, enabled: json["enabled"] as? Bool ?? true,
-                      servesCloud: json["serves_cloud"] as? Bool ?? true,
-                      canServeCloud: json["can_serve_cloud"] as? Bool,
+                      servesCloud: !localOnly && (json["serves_cloud"] as? Bool ?? true),
+                      canServeCloud: localOnly ? false : json["can_serve_cloud"] as? Bool,
                       endpointProfile: endpoint,
                       endpointCredentials: json["endpoint_credentials"] as? Bool == true, launchHarness: json["launch_harness"] as? String,
-                      subscriptionCredentials: ["grok-plan", "copilot-plan", "kimi-plan"].contains(json["kind"] as? String ?? ""),
+                      subscriptionCredentials: ["grok-plan", "copilot-plan"].contains(json["kind"] as? String ?? ""),
                       kind: json["kind"] as? String, credentialInstance: json["credential_instance"] as? String)
         }
     }
@@ -193,8 +194,8 @@ public final class CloudSetup {
 
     public nonisolated static let setupFamilies = families + nativeHarnesses.keys.sorted()
 
-    private nonisolated static let nativeHarnesses = ["antigravity": "antigravity", "gemini": "gemini", "grok": "grok"]
-    private nonisolated static let localOnlyPlanKinds: Set<String> = []
+    private nonisolated static let nativeHarnesses = ["gemini": "gemini", "grok": "grok"]
+    private nonisolated static let localOnlyPlanKinds: Set<String> = ["grok-plan", "copilot-plan", "kimi-plan"]
 
     /// The gateway family of the picker's Claude or Codex profile.
     public nonisolated static func family(of harness: String?) -> String? {
@@ -305,23 +306,10 @@ public final class CloudSetup {
     public var claudeMachines: (@MainActor () -> [CloudMachine])?
     public var loadCloudMachines: (@MainActor () async -> Void)?
     public var readClaudeMachineLogin: (@MainActor (String) async -> Bool)?
-    public var readMachineLogin: (@MainActor (String, String) async -> Bool)?
 
     /// Live owner-only status for the machine the app or CLI is about to use.
     public func readyClaudeMachines(machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        await readyMachineLogins(agent: "claude", machine: machine, environment: environment, name: name)
-    }
-
-    /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
-    public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: @MainActor (String) async -> Bool
-        if agent == "claude", let claude = readClaudeMachineLogin {
-            reader = claude
-        } else if let read = readMachineLogin {
-            reader = { @MainActor id in await read(id, agent) }
-        } else {
-            return []
-        }
+        guard let readClaudeMachineLogin else { return [] }
         let scope = accountScope?()
         await loadCloudMachines?()
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
@@ -333,7 +321,7 @@ public final class CloudSetup {
         }.map(\.id).sorted()
         var ready: [String] = []
         for id in candidates {
-            if await reader(id) { ready.append(id) }
+            if await readClaudeMachineLogin(id) { ready.append(id) }
             guard !Task.isCancelled, scope == accountScope?() else { return [] }
         }
         return ready
@@ -442,11 +430,8 @@ public final class CloudSetup {
     public func launchReadiness(harness: String?, model: String?, account: String? = nil, readyClaude: Bool = false) async -> (choice: Choice, refusal: Refusal?) {
         let snapshot = routed(await read?() ?? .init(personal: nil, organization: nil))
         let normalized = (harness ?? "claude").lowercased()
-        let isEndpointProfile = snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true
-        if isEndpointProfile || normalized == "openrouter" {
-            let family = isEndpointProfile ? (harness ?? normalized) : "openrouter"
-            let choice = snapshot.choice(family: family, model: model, account: account)
-            return (choice, nil)
+        if normalized == "openrouter" || snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true {
+            return (.localOnly, nil)
         }
         let gatewayFamily = Self.family(of: harness)
         guard let family = gatewayFamily ?? (Self.nativeHarnesses[normalized] == nil ? nil : normalized)
@@ -458,10 +443,6 @@ public final class CloudSetup {
                 return (.gateway(family: family), nil)
             }
             if family == "claude", readyClaude { return (.claudeMachineLogin, nil) }
-            if (family == "gemini" || family == "antigravity"),
-               !(await readyMachineLogins(agent: family)).isEmpty {
-                return (.fallback, nil)
-            }
         default:
             break
         }
@@ -566,14 +547,8 @@ public final class CloudSetup {
         }
         guard let read else { return initial }
         let snapshot = routed(await read())
-        let nativeClaude = machine != nil && snapshot.serves("claude") != true
+        let nativeClaude = snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
-        var nativeGoogleLogins: Set<String> = []
-        for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
-            if !(await readyMachineLogins(agent: agent, machine: machine, environment: environment)).isEmpty {
-                nativeGoogleLogins.insert(agent)
-            }
-        }
         let profiles = snapshot.personal?.filter(\.endpointProfile) ?? []
         let endpointRunners = machine.flatMap { machineHarnesses?($0) }
         let subscriptionRunners = machine.flatMap { machineSubscriptionHarnesses?($0) }
@@ -584,7 +559,7 @@ public final class CloudSetup {
             guard let id = snapshot.choice(family: family, model: nil, account: nil).connectionID else { return nil }
             return snapshot.personal?.first { $0.id == id }
         }
-        let configured = Self.nativeHarnesses.filter { snapshot.serves($0.key) == true || nativeGoogleLogins.contains($0.key) }
+        let configured = Self.nativeHarnesses.filter { snapshot.serves($0.key) == true }
             .flatMap { family, runner in
                 let connection = chosenConnection(family)
                 let confirmed = runners(for: connection)
@@ -604,10 +579,6 @@ public final class CloudSetup {
             let confirmed = runners(for: connection)
             if let runner = Self.nativeHarnesses[family] {
                 guard confirmed?.contains(runner) == true else { return }
-                if nativeGoogleLogins.contains(family) {
-                    state.families[family] = true
-                    return
-                }
                 if let serves = snapshot.serves(family) {
                     state.families[family] = serves
                     if !serves { state.reasons[family] = snapshot.connectionReason(for: family) }

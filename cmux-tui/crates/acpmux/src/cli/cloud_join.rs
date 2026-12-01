@@ -147,8 +147,9 @@ pub fn parse_token_text(text: &str) -> Result<String> {
 }
 
 fn origin(value: Option<String>) -> Result<String> {
-    let named = value.or_else(cmux_cloud_client::backend::platform_origin_env);
-    let value = named.clone().unwrap_or_else(|| DEFAULT_HUB.to_owned());
+    let value = value
+        .or_else(cmux_cloud_client::backend::platform_origin_env)
+        .unwrap_or_else(|| DEFAULT_HUB.to_owned());
     let parsed =
         reqwest::Url::parse(value.trim()).map_err(|_| anyhow!("hub origin is malformed"))?;
     let loopback = matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
@@ -165,11 +166,8 @@ fn origin(value: Option<String>) -> Result<String> {
         "hub origin must contain only scheme, host and port"
     );
     let origin = parsed.origin().ascii_serialization();
-    if named.is_some() {
-        // The person named this host (the join's hub input or env); a redirect off it is still
-        // checked.
-        cmux_egress::allow_named(&origin);
-    }
+    // A hub the person or the app named (a preview or self-hosted platform): a host they name.
+    cmux_egress::allow_named(&origin);
     Ok(origin)
 }
 
@@ -947,6 +945,6 @@ pub(crate) fn http_client() -> Result<reqwest::Client> {
         .context("build hub client")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "cloud_join_tests.rs"]
 mod tests;

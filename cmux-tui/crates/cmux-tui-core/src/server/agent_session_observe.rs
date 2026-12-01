@@ -37,10 +37,10 @@ pub(super) fn try_handle(
     let Ok(params) = serde_json::from_value::<PageParams>(Value::Object(object)) else {
         return Some(refuse(writer, id, Refusal::BadRequest));
     };
-    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
         return Some(refuse(writer, id, Refusal::NotTrusted));
     }
-    let sessions = &mux.control_clients().agent_sessions;
+    let sessions = &mux.control_clients.agent_sessions;
     let Some(socket) = sessions.socket() else {
         return Some(refuse(writer, id, Refusal::Unavailable));
     };

@@ -222,8 +222,6 @@ impl MeshRelayConfig {
             return Err("meshRelay.tokenCommand names no program".into());
         }
         let path = url.path().trim_end_matches('/');
-        // The person named this host (meshRelay.url); a redirect off it is still checked.
-        cmux_egress::allow_named(url.as_str());
         Ok(format!("{}{path}", url.origin().ascii_serialization()))
     }
 
@@ -235,6 +233,6 @@ impl MeshRelayConfig {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_relay_config_tests.rs"]
 mod tests;

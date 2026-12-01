@@ -358,6 +358,6 @@ pub fn parent_tag(meta: &SessionMeta) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "exit_record_tests.rs"]
 mod tests;

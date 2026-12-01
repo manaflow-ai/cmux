@@ -248,6 +248,6 @@ async fn install(
     })
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_self_update_rd_tests.rs"]
 mod tests;

@@ -981,6 +981,6 @@ pub(crate) fn consensus_enabled() -> bool {
     consensus_enabled_with(doc.as_ref(), env.as_deref())
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "surge_triage_tests.rs"]
 mod tests;

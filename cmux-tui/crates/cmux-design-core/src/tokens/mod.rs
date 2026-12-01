@@ -8,7 +8,6 @@
 use crate::ops::{OpError, OpResult};
 use serde_json::Value;
 
-pub mod chrome;
 pub mod color;
 pub mod corner_flush;
 pub mod density;
@@ -18,9 +17,7 @@ pub mod layout;
 pub mod metrics;
 pub mod omnibar_ink;
 pub mod plus_button;
-pub mod settings;
 pub mod sidebar_toggle;
-pub mod status;
 pub mod text;
 pub mod themes;
 pub mod tunables;
@@ -29,7 +26,6 @@ pub mod two_tone;
 type SubCall = fn(&str, &Value) -> OpResult;
 
 const AREAS: &[SubCall] = &[
-    chrome::call,
     corner_flush::call,
     density::call,
     frame_tone::call,
@@ -38,7 +34,6 @@ const AREAS: &[SubCall] = &[
     metrics::call,
     omnibar_ink::call,
     plus_button::call,
-    settings::call,
     sidebar_toggle::call,
     text::call,
     themes::call,

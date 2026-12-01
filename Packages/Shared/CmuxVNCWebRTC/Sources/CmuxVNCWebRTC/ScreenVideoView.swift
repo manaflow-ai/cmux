@@ -21,13 +21,7 @@ public final class ScreenVideoView: UIView, @preconcurrency RTCVideoViewDelegate
         metal.frame = bounds
         metal.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         addSubview(metal)
-        // One main hop pending at most (cmux#66083): while main is busy, frames add to a
-        // count instead of queueing a block each; the hop reports every frame it carries.
-        let ticks = tap.ticks
-        tap.onFrame = { [weak self] in
-            guard ticks.tick() else { return }
-            DispatchQueue.main.async { for _ in 0 ..< ticks.take() { self?.onFrame?() } }
-        }
+        tap.onFrame = { [weak self] in DispatchQueue.main.async { self?.onFrame?() } }
     }
 
     @available(*, unavailable)
@@ -109,13 +103,7 @@ public final class ScreenVideoView: NSView {
         display.backgroundColor = NSColor.black.cgColor
         layer?.addSublayer(display)
         sink.onSize = { [weak self] size in DispatchQueue.main.async { self?.onSize?(size) } }
-        // One main hop pending at most (cmux#66083): while main is busy, frames add to a
-        // count instead of queueing a block each; the hop reports every frame it carries.
-        let ticks = tap.ticks
-        tap.onFrame = { [weak self] in
-            guard ticks.tick() else { return }
-            DispatchQueue.main.async { for _ in 0 ..< ticks.take() { self?.onFrame?() } }
-        }
+        tap.onFrame = { [weak self] in DispatchQueue.main.async { self?.onFrame?() } }
     }
 
     @available(*, unavailable)
@@ -216,7 +204,9 @@ private final class SampleBufferSink: NSObject, RTCVideoRenderer, @unchecked Sen
             pool = nil
             CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &pool)
         }
-        guard let pool, let out = pooledPixelBuffer(pool, limit: framePoolLimit) else { return nil }
+        guard let pool else { return nil }
+        var out: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out else { return nil }
         CVPixelBufferLockBaseAddress(out, [])
         defer { CVPixelBufferUnlockBaseAddress(out, []) }
         if let y = CVPixelBufferGetBaseAddressOfPlane(out, 0) {
@@ -242,46 +232,9 @@ private final class SampleBufferSink: NSObject, RTCVideoRenderer, @unchecked Sen
 #endif
 
 #if canImport(UIKit) || canImport(AppKit)
-import CoreVideo
-import os
-
-/// The most I420 copies the macOS sink keeps alive at once (cmux#66083). The display
-/// layer flushes frames it is not ready for, so a few are in use; past this the frame is
-/// dropped instead of the pool allocating another buffer.
-let framePoolLimit = 8
-
-/// A buffer from `pool`, or nil (drop the frame) when `limit` of its buffers are still held.
-func pooledPixelBuffer(_ pool: CVPixelBufferPool, limit: Int) -> CVPixelBuffer? {
-    let aux = [kCVPixelBufferPoolAllocationThresholdKey as String: limit] as CFDictionary
-    var out: CVPixelBuffer?
-    guard CVPixelBufferPoolCreatePixelBufferWithAuxAttributes(nil, pool, aux, &out) == kCVReturnSuccess else { return nil }
-    return out
-}
-
-/// Frames counted for the main queue with at most one hop pending: `tick()` is true only
-/// for the frame that should schedule the hop, and `take()` there returns every frame since.
-final class FrameTicks: Sendable {
-    private let pending = OSAllocatedUnfairLock(initialState: 0)
-
-    func tick() -> Bool {
-        pending.withLock { count in
-            count += 1
-            return count == 1
-        }
-    }
-
-    func take() -> Int {
-        pending.withLock { count in
-            defer { count = 0 }
-            return count
-        }
-    }
-}
-
 /// Counts frames without rendering them.
 // crash-allow: `onFrame` is set once in the view's init, before the tap is attached to a track, and only read after.
 private final class FrameTap: NSObject, RTCVideoRenderer, @unchecked Sendable {
-    let ticks = FrameTicks()
     var onFrame: (() -> Void)?
     func setSize(_ size: CGSize) {}
     func renderFrame(_ frame: RTCVideoFrame?) { if frame != nil { onFrame?() } }

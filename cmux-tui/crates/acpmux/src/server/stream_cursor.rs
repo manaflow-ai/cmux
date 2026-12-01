@@ -145,7 +145,7 @@ pub(super) async fn catch_up(
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod tests {
     use super::StreamCursors;
 

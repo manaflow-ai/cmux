@@ -263,7 +263,9 @@ mod cli {
                 .extend(locks.split(':').filter(|lock| !lock.is_empty()).map(PathBuf::from));
         }
         let git_dir = git_dir.canonicalize()?;
-        if let Some(url) = heartbeat_url(args.heartbeat.clone(), env) {
+        if let Some(url) =
+            args.heartbeat.clone().or_else(|| env("CMUX_PROJECTION_SEED_HEARTBEAT_URL"))
+        {
             let repo =
                 args.repo.clone().or_else(|| env("CMUX_PROJECTION_SEED_REPO")).ok_or_else(
                     || anyhow::anyhow!("--heartbeat needs --repo OWNER/NAME\n{USAGE}"),
@@ -607,33 +609,6 @@ mod cli {
         fetch_oids(git_dir, &git::absent(git_dir, &links)?)
     }
 
-    /// The seed heartbeat URL: `--heartbeat`, else `CMUX_PROJECTION_SEED_HEARTBEAT_URL`.
-    fn heartbeat_url(flag: Option<String>, env: impl Fn(&str) -> Option<String>) -> Option<String> {
-        let url = flag.or_else(|| env("CMUX_PROJECTION_SEED_HEARTBEAT_URL"))?;
-        // The person named this host (--heartbeat); a redirect off it is still checked.
-        let _ = peers::named(&url);
-        Some(url)
-    }
-
-    #[cfg(test)]
-    #[test]
-    fn a_named_heartbeat_url_passes_the_gate_and_others_do_not() {
-        cmux_egress::set_mode(cmux_egress::Mode::Enforce);
-        let env = |name: &str| {
-            (name == "CMUX_PROJECTION_SEED_HEARTBEAT_URL")
-                .then(|| "https://seed-heartbeat-named-test.org/v1/seeds".to_owned())
-        };
-        assert_eq!(
-            heartbeat_url(None, env).as_deref(),
-            Some("https://seed-heartbeat-named-test.org/v1/seeds")
-        );
-        let flag = Some("https://seed-heartbeat-flag-named-test.org/b".to_owned());
-        assert!(heartbeat_url(flag, env).is_some());
-        assert!(cmux_egress::check("seed-heartbeat-named-test.org", "test").is_ok());
-        assert!(cmux_egress::check("seed-heartbeat-flag-named-test.org", "test").is_ok());
-        assert!(cmux_egress::check("unrelated-seed-heartbeat-test.org", "test").is_err());
-    }
-
     #[cfg(test)]
     #[test]
     fn sparse_rules_decide_as_git_does() -> anyhow::Result<()> {
@@ -662,7 +637,6 @@ mod cli {
     }
 
     /// `git-lower`: commit REV's tree, read only, at PATH, and its index at FILE.
-    #[cfg(target_os = "linux")]
     fn git_lower(args: &Args, at: &Path) -> anyhow::Result<()> {
         let started = Instant::now();
         let git_dir =
@@ -773,14 +747,7 @@ mod cli {
         })
     }
 
-    /// `git-lower` serves through FUSE (`mount::serve_with`): Linux only.
-    #[cfg(not(target_os = "linux"))]
-    fn git_lower(_args: &Args, _at: &Path) -> anyhow::Result<()> {
-        anyhow::bail!("git-lower is Linux only")
-    }
-
     /// Lists every folder under `dir` and reads every entry's attributes.
-    #[cfg(target_os = "linux")]
     fn warm(dir: &Path) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for entry in entries.flatten() {

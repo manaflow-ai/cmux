@@ -295,7 +295,7 @@
   max-width: 50%;
   min-height: var(--ds-control-compact);
   padding-inline: var(--ds-space-2);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-hover);
   color: var(--page-text-2);
   font-size: var(--text-caption);
@@ -701,13 +701,13 @@
   height: var(--ds-space-1);
   margin-bottom: var(--ds-space-2);
   overflow: hidden;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--ds-color-hover);
 }
 .onb-progress-bar {
   display: block;
   height: 100%;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--page-text);
   transform-origin: left center;
   transition: transform var(--cmux-motion-standard) var(--cmux-ease-out);
@@ -1466,7 +1466,7 @@ img.onb-make-tile-image {
 /* Form: the question on the left, its control on the right, as a Settings pane. */
 .onb-make[data-look="form"] {
   --onb-make-legend-w: 136px;
-  gap: var(--ds-space-fixed-5);
+  gap: 24px;
 }
 .onb-make[data-look="form"] .onb-make-label {
   float: left;
@@ -1475,7 +1475,7 @@ img.onb-make-tile-image {
   padding-top: var(--ds-space-1);
 }
 .onb-make[data-look="form"] .onb-make-control {
-  margin-left: calc(var(--onb-make-legend-w) + var(--ds-space-fixed-4));
+  margin-left: calc(var(--onb-make-legend-w) + 16px);
 }
 .onb-make[data-look="form"] .onb-make-options {
   grid-template-columns: 1fr;
@@ -1614,8 +1614,8 @@ img.onb-make-tile-image {
 .onb-make-window-bar {
   position: relative;
   display: flex;
-  gap: var(--ds-space-fixed-1);
-  padding: calc(3 * var(--w-u)) var(--ds-space-fixed-2) 0;
+  gap: 4px;
+  padding: calc(3 * var(--w-u)) 8px 0;
 }
 .onb-make-window-bar span {
   width: calc(3 * var(--w-u));
@@ -1635,7 +1635,7 @@ img.onb-make-tile-image {
   flex: 1;
   gap: var(--w-gap);
   min-height: 0;
-  padding: calc(var(--w-gap) + var(--ds-space-fixed-1));
+  padding: calc(var(--w-gap) + 4px);
   padding-top: calc(var(--w-gap) + var(--w-u));
 }
 .onb-make-pane {
@@ -1652,7 +1652,6 @@ img.onb-make-tile-image {
     transparent
   );
   /* one-material-allow: a pane of the Make cmux Yours step's drawn miniature window (a picture of NEXT's panes), not a floating surface */
-  /* glass-raw-blur-allow: the miniature's pane is a picture of glass at the miniature's scale, not a glass surface */
   backdrop-filter: blur(4px);
 }
 /* The sidebar sits on the window's glass, as NEXT's does: the painting shows through it. */

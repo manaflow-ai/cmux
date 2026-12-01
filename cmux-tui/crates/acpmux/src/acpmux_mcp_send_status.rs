@@ -17,7 +17,7 @@ const LIST_LIMIT: u64 = 20;
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Where a message you sent is (queued, delivering, delivered or failed), its attempts and last error. Pass the deliveryId send returned; with none, lists this chat's sent messages, newest first. Use it instead of resending.",
+        "description": "Where a message you sent is: queued, delivering, delivered or failed, with its attempts and last error. Pass the deliveryId send returned; with none, lists the messages this chat sent, newest first. Use it instead of sending a message again.",
         "inputSchema": {
             "type": "object",
             "properties": {

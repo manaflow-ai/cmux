@@ -154,35 +154,6 @@ pub(super) fn suspect_after_from_env() -> Option<Duration> {
 }
 
 impl ClientConnection {
-    fn last_action_at(&self) -> Instant {
-        *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// Whether the link must send nothing now: it is idle and its gate says
-    /// the machine is asleep. Reads the gate (only when idle, unless the gate
-    /// reads while busy) and records the
-    /// answer as the quiet hold.
-    pub(super) async fn hold_quiet(&self) -> bool {
-        let Some(gate) = self.sleep_gate() else { return false };
-        if self.idle_look().is_none() && !gate.read_while_busy() {
-            self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-            return false;
-        }
-        let before = self.last_action_at();
-        let asleep = gate.asleep().await;
-        // An action while the read ran wins: its byte is the wake.
-        // A gate that reads while busy may start the read inside the look, so
-        // "still idle" cannot tell; it asks whether no send happened since.
-        let asleep = asleep
-            && if gate.read_while_busy() {
-                self.last_action_at() == before
-            } else {
-                self.idle_look().is_some()
-            };
-        self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, asleep) != asleep);
-        asleep
-    }
-
     /// Make before break (RFD 0164 A4): the link of `generation` is only suspected dead, so
     /// one redial round runs beside it. It takes the recovery's lock and a budget token but
     /// waits for neither: a recovery under way or an empty bucket skips it. The old link is

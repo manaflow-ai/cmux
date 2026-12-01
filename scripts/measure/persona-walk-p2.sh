@@ -25,13 +25,9 @@ try:
 except Exception:
     sys.exit(0)
 word = re.compile(r"\b(unread|attention|needs (you|input|your)|waiting (for|on) (you|input)|permission)\b", re.I)
-sid = doc.get("snapshot_id")
 def out(index, role, text, ax_id):
     # "ax" (the AX identifier, else role and text) stays the same across snapshots; element_index does not.
-    # Text-tree drivers click by element_token "<snapshot_id>:<index>" from the same reply and refuse element_index
-    # (run 3af4d062: "click: unknown argument element_index", so the click never happened and tab A kept focus).
-    key, id_ = ("element_token", f"{sid}:{index}") if sid else ("element_index", index)
-    print(json.dumps({"key": key, "id": id_, "role": role, "ax": ax_id or f"{role}:{text}",
+    print(json.dumps({"key": "element_index", "id": index, "role": role, "ax": ax_id or f"{role}:{text}",
                       "text": text.strip()[:160]}, sort_keys=True))
 # cua-driver answers a markdown tree (tree_format "markdown"), one element a line:
 #   - [3] AXRadioButton (/tmp/x/p2-wt-b, Unread) [id=cmux.tabs.tab.tab_e650... help="/tmp/x/p2-wt-b" actions=[...]]
@@ -62,9 +58,6 @@ for e in walk({k: v for k, v in doc.items() if k != "tree_markdown"}):
         out(e["element_index"], e.get("role"), text, e.get("identifier"))
 PY
 }
-# Calls that must share one cua-driver session (a read and its press) or land within Claude's double-press window
-# (two Ctrl-C), through one `cua-driver mcp` session: persona-walk-cua-session.py says why.
-cua_session() { HOME=$(eval echo "~$(id -un)") to 60 env -u CFFIXED_USER_HOME python3 scripts/measure/persona-walk-cua-session.py "$CUA" "$@" >>"$log" 2>&1; }
 p2_mark_keys() { # stdin p2_marks lines -> "AX-KEY<tab>TEXT", what compares across snapshots
   python3 -c 'import json,sys
 for l in sys.stdin:
@@ -118,11 +111,7 @@ p2() {
       # even with an API key, and the walk's later keys land in that picker (run 1a722377, shot 20).
       mkdir -p "$work/home/.claude"
       python3 -c 'import json, sys
-import os
 path, *dirs = sys.argv[1:]
-# Claude keys trust by the real path: on macOS /tmp is /private/tmp, so a /tmp-only key left the trust prompt up
-# (run 3af4d062, shot 20), and Ctrl-C twice and the marker command then landed in that prompt.
-dirs = sorted({x for d in dirs for x in (d, os.path.realpath(d))})
 key = "sk-ant-placeholder-the-route-signs"
 json.dump({"hasCompletedOnboarding": True, "theme": "dark", "lastOnboardingVersion": "9.9.9",
            "customApiKeyResponses": {"approved": [key[-20:]], "rejected": []},
@@ -136,10 +125,7 @@ json.dump({"hasCompletedOnboarding": True, "theme": "dark", "lastOnboardingVersi
       # Signed out, a fresh HOME's claude has no login: what it shows first is the finding (theme, sign-in, trust).
       note "STUCK p2 claude: a fresh profile's claude stops at its own first-run screens (theme, then sign-in; signin=$signin; shot 20-p2-claude-a)"
     fi
-    # Both Ctrl-C in one session, 0.3 s apart: as two `keys` calls they reached Claude about 3 s apart, past its
-    # double-press window, so it stayed and the marker went into its prompt (run 7ad8763e; `/exit` then left at once).
-    cua_session keys "$pid" "${wid:-0}" 2 0.3 ctrl c || note "STUCK input refused (Ctrl-C twice): $(tail -1 "$log" | cut -c1-200)"
-    sleep_s 1
+    keys ctrl c; sleep_s 0.5; keys ctrl c; sleep_s 1
     if ! shell_task p2_claude_a_exit 10 "true"; then
       # When cmux's Ctrl-C ended `sleep 100` above, a claude that stays is Claude's own handling (its first-run screens
       # do not quit on Ctrl-C). The marker command went into claude; `/exit` gets the person out.
@@ -183,13 +169,10 @@ json.dump({"hasCompletedOnboarding": True, "theme": "dark", "lastOnboardingVersi
   step p2_needs_you_shown "$t"; note "p2 needs-you mark: $seen"
   [ "$(( $(now_ms) - t ))" -gt 2000 ] && note "STUCK p2 needs-you: the mark took over 2 s"
   # The person clicks the mark and expects to be in tab B.
-  # The press reads the window and presses the mark by its AX id in one driver session: a token from p2_marks' own
-  # call is stale in the next one (run 7ad8763e: "stale_element_token" in the same second as the read).
-  local ax
-  ax=$(echo "$seen" | python3 -c 'import json,sys;print(json.load(sys.stdin)["ax"])')
-  t=$(now_ms)
-  cua_session press-ax "$pid" "${wid:-0}" "$ax" ||
-    { note "STUCK input refused (click): the needs-you mark $ax ($(tail -1 "$log" | cut -c1-200))"; return 0; }
+  local key id
+  key=$(echo "$seen" | python3 -c 'import json,sys;print(json.load(sys.stdin)["key"])')
+  id=$(echo "$seen" | python3 -c 'import json,sys;print(json.dumps(json.load(sys.stdin)["id"]))')
+  t=$(now_ms); ui click "\"$key\":$id" || return 0
   sleep_s 1; main_window p2-clicked; shot 22-p2-clicked
   if shell_task p2_click_lands 10 "pwd >$work/p2-pwd-click" && [ "$(cat "$work/p2-pwd-click")" = "$work/p2-wt-b" ]; then
     step p2_click_to_tab_b "$t"

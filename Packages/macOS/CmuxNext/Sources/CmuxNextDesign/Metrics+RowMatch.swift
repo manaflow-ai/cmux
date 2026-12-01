@@ -17,6 +17,7 @@ public extension Metrics {
 
     /// ``densityRowHeight`` at Default, unscaled (30 pt): the reference the page density scale divides by.
     static var defaultDensityRowHeight: CGFloat {
-        Metrics.memo.rules.answer(DefaultRowHeightRule(space1Base: ChromeTunables.space1.value))
+        let row = MetricTunables.sidebarRowHeight, cozy = DensityPreset.cozy.tokens
+        return cozy.resolve(compact: row.compact, comfortable: row.comfortable, token: row.name) + cozy.space(ChromeTunables.space1.value)
     }
 }

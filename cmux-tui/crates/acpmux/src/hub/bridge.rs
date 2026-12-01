@@ -679,7 +679,6 @@ impl Hub {
                 &prompt_id,
                 &uuid,
                 "bridge",
-                opts.provenance.as_ref(),
             )
             .await;
         if let Err(e) = checked {
@@ -1163,6 +1162,6 @@ fn forget_delivered_ids(session_id: &str) {
     delivered_ids().remove(session_id);
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "bridge_tests.rs"]
 mod tests;

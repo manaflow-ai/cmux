@@ -11,7 +11,7 @@ cmux-tui/crates/acpmux/src/agent_host/host/orphan.rs	4
 cmux-tui/crates/acpmux/src/agent_host/link.rs	5
 cmux-tui/crates/acpmux/src/agent_host/wait.rs	1
 cmux-tui/crates/acpmux/src/agent_login.rs	3
-cmux-tui/crates/acpmux/src/bg_supervisor.rs	3
+cmux-tui/crates/acpmux/src/bg_run.rs	5
 cmux-tui/crates/acpmux/src/cli/bounded_child.rs	2
 cmux-tui/crates/acpmux/src/cli/cli_agent.rs	8
 cmux-tui/crates/acpmux/src/cli/daemon_service.rs	2
@@ -42,6 +42,7 @@ cmux-tui/crates/acpmux/src/config/profile_env.rs	1
 cmux-tui/crates/acpmux/src/daemon.rs	7
 cmux-tui/crates/acpmux/src/daemon/app_orphan.rs	1
 cmux-tui/crates/acpmux/src/daemon/cloud_handoff.rs	1
+cmux-tui/crates/acpmux/src/daemon/listener_keeper.rs	2
 cmux-tui/crates/acpmux/src/daemon/login_session.rs	2
 cmux-tui/crates/acpmux/src/daemon/managed_unit.rs	1
 cmux-tui/crates/acpmux/src/daemon/notify.rs	1
@@ -81,8 +82,7 @@ cmux-tui/crates/acpmux/src/hub/forum.rs	1
 cmux-tui/crates/acpmux/src/hub/goal_tools.rs	1
 cmux-tui/crates/acpmux/src/hub/handoff/ops.rs	1
 cmux-tui/crates/acpmux/src/hub/health_view.rs	3
-cmux-tui/crates/acpmux/src/hub/hosts.rs	5
-cmux-tui/crates/acpmux/src/hub/hosts/permission_reask.rs	2
+cmux-tui/crates/acpmux/src/hub/hosts.rs	7
 cmux-tui/crates/acpmux/src/hub/inbox.rs	3
 cmux-tui/crates/acpmux/src/hub/inbox_digest.rs	1
 cmux-tui/crates/acpmux/src/hub/lane_reports.rs	4
@@ -99,7 +99,7 @@ cmux-tui/crates/acpmux/src/hub/peers.rs	1
 cmux-tui/crates/acpmux/src/hub/permission_groups.rs	1
 cmux-tui/crates/acpmux/src/hub/permissions/inbound.rs	2
 cmux-tui/crates/acpmux/src/hub/pool/held.rs	1
-cmux-tui/crates/acpmux/src/hub/pool/mod.rs	5
+cmux-tui/crates/acpmux/src/hub/pool/mod.rs	6
 cmux-tui/crates/acpmux/src/hub/pool/spare.rs	2
 cmux-tui/crates/acpmux/src/hub/presence.rs	1
 cmux-tui/crates/acpmux/src/hub/process_preview.rs	1
@@ -125,7 +125,7 @@ cmux-tui/crates/acpmux/src/hub/transfer_watch.rs	1
 cmux-tui/crates/acpmux/src/hub/trust_wait.rs	1
 cmux-tui/crates/acpmux/src/hub/turn_cap.rs	2
 cmux-tui/crates/acpmux/src/hub/turn_retry.rs	1
-cmux-tui/crates/acpmux/src/hub/turns/run_prompt.rs	1
+cmux-tui/crates/acpmux/src/hub/turns.rs	1
 cmux-tui/crates/acpmux/src/hub/usage_view.rs	1
 cmux-tui/crates/acpmux/src/hub/watch.rs	1
 cmux-tui/crates/acpmux/src/hub/watch_tick.rs	1
@@ -133,8 +133,7 @@ cmux-tui/crates/acpmux/src/hub/watches.rs	1
 cmux-tui/crates/acpmux/src/hub/withdraw.rs	1
 cmux-tui/crates/acpmux/src/hub/workflow_activity.rs	1
 cmux-tui/crates/acpmux/src/hub/workflow_runs.rs	2
-cmux-tui/crates/acpmux/src/hub_carrier_dial.rs	1
-cmux-tui/crates/acpmux/src/hub_carrier_serving.rs	1
+cmux-tui/crates/acpmux/src/hub_carrier.rs	2
 cmux-tui/crates/acpmux/src/linux_sandbox/bwrap.rs	1
 cmux-tui/crates/acpmux/src/linux_sandbox/keeper.rs	2
 cmux-tui/crates/acpmux/src/live_models/mod.rs	1

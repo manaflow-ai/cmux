@@ -46,12 +46,6 @@ await requireBrowserLane("transcript-chevron-vertical-center.test.ts", async () 
     },
     // A call opened whose label wraps to the whole pattern (ToolRow.tsx `is-whole-open`).
     { entry: "agent-pane.transcript", variant: "cut-line-open", rows: ".cv-tool.is-whole-open" },
-    // A failed call opened to its Input fields (cmux#69025): "Failed" and chevron sit on the title line.
-    {
-      entry: "agent-pane.tool-errors",
-      variant: "failed-input-opened",
-      rows: '.cv-tool.is-whole-open[aria-expanded="true"]',
-    },
     // Tool calls, runs, system rows and message lines.
     { entry: "agent-pane.transcript-system-rows", variant: "leo-capture" },
     { entry: "agent-pane.received-messages", variant: "collapsed" },
@@ -102,7 +96,7 @@ await requireBrowserLane("transcript-chevron-vertical-center.test.ts", async () 
   };
   /** A row's trailing time or status at its end. */
   const TRAIL =
-    ".cv-thought__time, .cv-tool__trail, .cv-command__meta, .cv-agent-activity__trail, .cv-subagent-done__trail, .cv-tool > .cv-tool__failed, .cv-command > .cv-command__failed";
+    ".cv-thought__time, .cv-tool__trail, .cv-command__meta, .cv-agent-activity__trail, .cv-subagent-done__trail";
 
   const measure = (page: Page, rows: string): Promise<Glyph[]> =>
     page.evaluate(

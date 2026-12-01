@@ -44,13 +44,13 @@
     "_acpmux/race/start", "_acpmux/race/get", "_acpmux/race/list", "_acpmux/race/cancel", "_acpmux/race/stats",
     "_acpmux/presets", "_acpmux/run_elsewhere/plan", "_acpmux/run_elsewhere/start", "_acpmux/bg/output", "_acpmux/bg/stop",
     "_acpmux/cold_archive", "_acpmux/prompt_coach", "_acpmux/pull_request_action",
-    "_acpmux/auto_session/set", "_acpmux/auto_session/leftover", "_acpmux/auto_session/transcript"
+    "_acpmux/auto_session/set", "_acpmux/auto_session/leftover", "_acpmux/auto_session/transcript",
+    "_acpmux/account/sign_in", "_acpmux/account/sign_in.finish", "_acpmux/account/sign_in.cancel"
   ],
   "optionally_session_scoped": [
     "acp.trust.get", "acp.trust.set", "_acpmux/session/auth",
     "_acpmux/agent_login/start", "_acpmux/agent_login/finish", "_acpmux/agent_login/api_key",
-    "_acpmux/agent_login/cancel",
-    "_acpmux/account/sign_in", "_acpmux/account/sign_in.finish", "_acpmux/account/sign_in.cancel"
+    "_acpmux/agent_login/cancel"
   ],
   "scoped_session_params": {"_acpmux/side": ["chat"]},
   "primary_session_params": {"_acpmux/race/start": "parent", "_acpmux/race/get": "parent", "_acpmux/race/list": "parent", "_acpmux/race/cancel": "parent", "_acpmux/race/stats": "parent"},
@@ -208,8 +208,8 @@
     "_acpmux/agent_login/finish": {"params": ["loginId", "code", "sessionId"], "acpmux": []},
     "_acpmux/agent_login/api_key": {"params": ["agent", "key", "sessionId"], "acpmux": []},
     "_acpmux/agent_login/cancel": {"params": ["loginId", "sessionId"], "acpmux": []},
-    "_acpmux/account/sign_in": {"params": ["family", "name", "sessionId"], "acpmux": []},
-    "_acpmux/account/sign_in.finish": {"params": ["loginId", "code", "sessionId"], "acpmux": []},
+    "_acpmux/account/sign_in": {"params": ["family", "sessionId"], "acpmux": []},
+    "_acpmux/account/sign_in.finish": {"params": ["loginId", "sessionId"], "acpmux": []},
     "_acpmux/account/sign_in.cancel": {"params": ["loginId", "sessionId"], "acpmux": []},
     "_acpmux/process/list": {"params": ["sessionId", "cursor", "limit", "recent", "endedWithin", "calls"], "acpmux": []},
     "_acpmux/process/tail": {"params": ["processId", "maxBytes"], "acpmux": []},
@@ -222,7 +222,7 @@
     "_acpmux/auto_session/set": {"params": ["sessionId", "auto", "keepInCloud"], "acpmux": []},
     "_acpmux/auto_session/leftover": {"params": ["sessionId", "action"], "acpmux": []},
     "_acpmux/auto_session/transcript": {"params": ["sessionId", "after", "version"], "acpmux": []},
-    "_acpmux/run_elsewhere/plan": {"params": ["sessionId", "command", "offerOnly"], "acpmux": []},
+    "_acpmux/run_elsewhere/plan": {"params": ["sessionId", "command"], "acpmux": []},
     "_acpmux/run_elsewhere/start": {"params": ["sessionId", "command", "peer", "digest", "sendSecrets"], "acpmux": []},
     "_acpmux/bg/output": {"params": ["sessionId", "id", "fromByte", "maxBytes"], "acpmux": []},
     "_acpmux/bg/stop": {"params": ["sessionId", "id"], "acpmux": []},
@@ -329,7 +329,7 @@
       "_acpmux/resolve": ["An agent session link or a HOST/NAME reference in the transcript opens that session (direct.ts resolveSession, conversation/sessionRefs.ts, #33027): acpmux answers the session it names (hub/locate.rs). Read only, one `query`; the pane already lists every session (`_acpmux/sessions`), so it learns nothing new."],
       "_acpmux/set_tools": ["Use tools in the summary's Sources + (direct.ts setTool, cx-thur3): turns one of a chat's MCP servers off or on again for that chat only; acpmux restarts its Claude Code and resumes it (now, after the running turn, or at its next start)."],
       "_acpmux/agent_login/start": ["A Cloud chat's sign-in on its own machine (cloudAgentLogin.ts, CloudSignIn.tsx): acpmux runs the agent's own login there (start, then finish with Claude's pasted code or after Codex's approval; cancel stops it), or saves an API key there. Never this Mac's login. Each names its chat (`sessionId`): acpmux forwards it to the machine the chat lives on and restarts that chat's agent signed in."],
-      "_acpmux/account/sign_in": ["A Cloud chat's GitHub sign-in on its own machine (CloudGitHubSignIn.tsx, the shared DeviceSignInCard): acpmux runs `gh auth login --web` there and the card shows its one-time code; finish waits for the person's approval, cancel stops it. A call naming its chat (`sessionId`) is forwarded to the chat's machine, whose owner rule (`agent_login::allowed`) admits only that machine's owner.", "With no chat named, the model picker's Add account on this Mac (AddAccountDialog.tsx, localAccountSignIn.ts, cmux#68911): a new Claude or ChatGPT login (`family`, its typed `name`) signs in in place and acpmux lists it only once it did; Claude's page may give a `code` to paste back on finish. The same owner rule: only this Mac's app, never a Web client or a peer. The start takes the person's click (``gestureRules``)."],
+      "_acpmux/account/sign_in": ["A Cloud chat's GitHub sign-in on its own machine (CloudGitHubSignIn.tsx, the shared DeviceSignInCard): acpmux runs `gh auth login --web` there and the card shows its one-time code; finish waits for the person's approval, cancel stops it. Each names its chat (`sessionId`, required): acpmux forwards it to the chat's machine, whose owner rule (`agent_login::allowed`) admits only that machine's owner. Never this Mac's accounts."],
       "_acpmux/run_elsewhere/plan": ["Run on a bigger machine (conversation/RunElsewhere.tsx; acpmux server/run_elsewhere.rs) for a chat in the pane's scope. Plan reads what a run would send (the commit, the changed files, the connected machines); Start runs the chat's command again on a machine the person connected, so it needs the person's click (``gestureRules``). acpmux serves both only to a connection that proved the person key, never a remote device, a peer or the chat's agent, and Start goes only if the tree still has the digest the panel showed."],
       "_acpmux/bg/output": ["That run's output, and Stop (direct.ts bgOutput, bgStop): read one background task of a chat in the pane's scope, or stop it, as `_acpmux/process/tail` and `_acpmux/process/kill` do (acpmux server/bg_tasks.rs serves only the chat's own agent or the person). Stopping starts nothing, so no gesture."],
       "_acpmux/cold_archive": ["Compress Chat and Decompress Chat (direct.ts coldArchive; acpmux hub/cold_archive.rs): move a chat in the pane's scope's log to the cold archive or back, as `_acpmux/archive` hides it. Nothing runs and nothing is deleted, so no gesture."],

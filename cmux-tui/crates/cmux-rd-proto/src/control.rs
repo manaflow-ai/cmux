@@ -153,10 +153,6 @@ pub enum Control {
         offset: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
-        /// With the `clipboard.media` cap: `image/png` or `files`, and `text` is a slice of
-        /// the base64 of the item ([`crate::clipboard::ClipboardItem::encode`]); absent for a text.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        kind: Option<String>,
     },
     Stats {
         kbps: u32,
@@ -238,8 +234,8 @@ impl StreamKind {
 
 impl From<crate::clipboard::ClipboardPart> for Control {
     fn from(part: crate::clipboard::ClipboardPart) -> Self {
-        let crate::clipboard::ClipboardPart { seq, text, offset, total, kind } = part;
-        Self::Clipboard { seq, text, offset, total, kind }
+        let crate::clipboard::ClipboardPart { seq, text, offset, total } = part;
+        Self::Clipboard { seq, text, offset, total }
     }
 }
 
@@ -247,8 +243,8 @@ impl Control {
     /// The clipboard part this message carries, if it is a `clipboard` message.
     pub fn into_clipboard_part(self) -> Option<crate::clipboard::ClipboardPart> {
         match self {
-            Self::Clipboard { seq, text, offset, total, kind } => {
-                Some(crate::clipboard::ClipboardPart { seq, text, offset, total, kind })
+            Self::Clipboard { seq, text, offset, total } => {
+                Some(crate::clipboard::ClipboardPart { seq, text, offset, total })
             }
             _ => None,
         }

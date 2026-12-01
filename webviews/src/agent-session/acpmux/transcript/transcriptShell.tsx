@@ -19,7 +19,6 @@ import { SHOWN_SCROLLER_ATTRIBUTE } from "../../../scrollers";
 import { WEB_SWAP_KEPT_SCROLL } from "../../../pages/shared/webSwap";
 import { FOLLOW_BOTTOM_DEADBAND_PX } from "../virtualTranscriptModel";
 import { standInElements } from "./rowFrames";
-import { rowInsetPxOn } from "./RowInsetPx";
 import { JumpUp } from "./JumpButtons";
 import { LIVE_STEP_VARS } from "./liveStepVars";
 import {
@@ -293,8 +292,6 @@ export function drawTranscriptShell({
                 // Older history is left to load. The room is not the sign of it: it goes once the reader
                 // nears the loaded top with no page there yet (`giveRoomNearTop`), while pages still come.
                 data-loads-older={canLoadOlder || undefined}
-                // The rows' insets resolved once as px (`cmux.acpmux.rowInsetPx`, off by default; RowInsetPx.ts).
-                data-row-inset-px={rowInsetPxOn() || undefined}
                 style={{
                   height: layout.totalHeight,
                   width: lane > 0 ? `calc(100% + ${lane}px)` : undefined,

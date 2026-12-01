@@ -5,13 +5,13 @@ import {
   failureCopy,
   failureKind,
   failureRecovery,
+  isAccountLimit,
   isAuthenticationFailure,
   isTeamMachineSignIn,
   limitResetsAt,
-  isAccountLimit,
   limitResetWords,
 } from "./failureCopy";
-import { type Translate, translatorFor, currentLanguage, STRING_TABLES } from "./i18n";
+import { currentLanguage, STRING_TABLES, type Translate, translatorFor } from "./i18n";
 import { resetTime } from "./usageLimits";
 
 // The connection drops acpmux retries by itself (hub/turn_errors.rs `says_connection_dropped`) read
@@ -59,7 +59,7 @@ test("the gateway's own deadline before calling the model is not a rate limit", 
     "API Error: 503 subrouter gateway had no response within 1m0s (before the upstream call); retry. This is a server-side issue, usually temporary \u2014 try again in a moment. If it persists, check your inference gateway (127.0.0.1:58741).";
   expect(failureKind(stalled, sr2)).toBe("gateway-stalled");
   expect(failureCopy(t, stalled, sr2)).toBe(
-    "Claude Code (sr2 internal)'s gateway didn't answer within 1m0s; the model was never reached. Not a rate limit: retry or switch model.",
+    "Claude Code (sr2 internal)'s gateway did not answer within 1m0s and never reached the model. This is the gateway, not a rate limit: try again, or switch model.",
   );
   expect(failureRecovery("gateway-stalled")).toBe("retry");
   const upstream =
@@ -452,19 +452,6 @@ test("a provider's expired API key is a key failure, not a sign-in", () => {
   }
   // Claude Code's own sign-in still reads as its login.
   expect(failureKind("Invalid API key · Please run /login")).toBe("subscription-login");
-});
-
-test("a resumed Cloud chat the owner's Mac has not signed in again names the Mac, never a login on the machine", () => {
-  // acpmux's refusal (hub/credentials.rs `needs_mac`): the machine resumed and forgot the chat's credential.
-  const refusal = "Claude needs the Mac to sign in: open cmux";
-  const cloud = { hostKind: "cloud" as const, harness: "claude", name: "Claude Code" };
-  expect(failureKind(refusal, cloud)).toBe("needs-mac");
-  expect(isAuthenticationFailure(refusal)).toBe(false);
-  expect(isTeamMachineSignIn(failureKind(refusal, cloud), { ...cloud, teamMachine: true })).toBe(false);
-  expect(failureRecovery("needs-mac")).toBe("retry");
-  const copy = failureCopy(translatorFor("en"), refusal, cloud);
-  expect(copy).toBe("Claude Code needs the Mac to sign in: open cmux");
-  expect(copy.toLowerCase()).not.toContain("not logged in");
 });
 
 // cmux#55066: a Cloud Claude chat whose account used up its weekly limit failed with Claude's bare

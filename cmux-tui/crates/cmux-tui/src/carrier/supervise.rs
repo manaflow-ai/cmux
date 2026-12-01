@@ -54,12 +54,6 @@
 //! - A child whose stdin closed gets SIGTERM after [`STOP_GRACE`], SIGKILL
 //!   [`KILL_AFTER`] later. It exits 0 once the serve stopped and every child
 //!   it started exited.
-//! - In-process ([`Config::in_process`], what `carrier supervise-hub` runs):
-//!   the "child" is the serve as a task of this process
-//!   ([`super::serve::in_hub`]), with the same argv and environment. Its
-//!   stdin is a channel of lines (closing it is stdin's end), its stderr lines
-//!   are read as a child's, SIGTERM is its stop signal and SIGKILL aborts the
-//!   task (code 137). Every line above is the same either way.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::OpenOptions;
@@ -75,9 +69,8 @@ use cmux_scope::Scope;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
 use tokio::net::UnixStream;
 use tokio::net::unix::pipe;
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, oneshot};
 
-use super::serve::{Reply, ServeIo};
 use super::serve_machine::{
     Caller, ChildId, Effect, Env, Epoch, Event, LinkError, ReadId, ServeMachine, State, TokenRead,
 };
@@ -127,21 +120,6 @@ pub(super) struct Config {
     pub token_read_deadline: Duration,
     pub refresh_delay: fn(&str) -> Duration,
     pub check: fn(&str) -> Result<(), LinkError>,
-    /// Runs the serve as a task of this process instead of spawning
-    /// `program`: [`super::serve::in_hub`] (tests pass a stand-in). `None`
-    /// spawns the child.
-    pub in_process: Option<InProcess>,
-}
-
-/// A serve run in-process: its exit code, as the child's.
-pub(super) type InProcess = Arc<dyn Fn(ServeIo) -> ServeTask + Send + Sync>;
-
-/// An in-process serve's run.
-pub(super) type ServeTask = std::pin::Pin<Box<dyn Future<Output = i32> + Send>>;
-
-/// The production in-process serve: [`super::serve::in_hub`].
-pub(super) fn serve_in_process() -> InProcess {
-    Arc::new(|io| -> ServeTask { Box::pin(super::serve::in_hub(io)) })
 }
 
 impl Config {
@@ -162,13 +140,7 @@ impl Config {
             token_read_deadline: TOKEN_READ_DEADLINE,
             refresh_delay: wire::refresh_delay,
             check: serve_policy::check,
-            in_process: None,
         }
-    }
-
-    /// [`Config::serve`], run in-process ([`Config::in_process`]).
-    pub(super) fn serve_here(exe: PathBuf, machine: &str, socket: &str) -> Self {
-        Self { in_process: Some(serve_in_process()), ..Self::serve(exe, machine, socket) }
     }
 }
 
@@ -302,47 +274,6 @@ struct Reap {
     reaped: Mutex<bool>,
 }
 
-/// What a child's signals reach: its process, or an in-process serve's
-/// stop signal (SIGTERM) and task (SIGKILL aborts it).
-enum Signals {
-    Process(Arc<Reap>),
-    Task { stop: watch::Sender<bool>, task: tokio::task::AbortHandle },
-}
-
-impl Signals {
-    fn signal(&self, signal: i32) {
-        match self {
-            Self::Process(reap) => reap.signal(signal),
-            Self::Task { task, .. } if signal == libc::SIGKILL => task.abort(),
-            Self::Task { stop, .. } => {
-                let _ = stop.send(true);
-            }
-        }
-    }
-}
-
-/// A child's stdin: its pipe, or an in-process serve's line channel.
-#[derive(Clone)]
-enum Stdin {
-    Pipe(Arc<pipe::Sender>),
-    Lines(mpsc::UnboundedSender<String>),
-}
-
-/// A child's stderr: its pipe's lines, or an in-process serve's.
-enum Stderr {
-    Pipe(tokio::io::Lines<tokio::io::BufReader<pipe::Receiver>>),
-    Lines(mpsc::UnboundedReceiver<String>),
-}
-
-impl Stderr {
-    async fn next_line(&mut self) -> std::io::Result<Option<String>> {
-        match self {
-            Self::Pipe(lines) => lines.next_line().await,
-            Self::Lines(lines) => Ok(lines.recv().await),
-        }
-    }
-}
-
 impl Reap {
     fn signal(&self, signal: i32) {
         let reaped = self.reaped.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -355,8 +286,8 @@ impl Reap {
 }
 
 struct ChildSlot {
-    stdin: Mutex<Option<Stdin>>,
-    reap: Signals,
+    stdin: Mutex<Option<Arc<pipe::Sender>>>,
+    reap: Arc<Reap>,
     /// Its stop deadline and signal timers; dropped (cancelled) at its exit.
     timers: Vec<oneshot::Sender<()>>,
 }
@@ -692,10 +623,7 @@ impl Supervisor {
         self.scope.spawn_until_cancelled("carrier serve token line", async move {
             let line = wire::token_line(&token);
             let ok = match sender {
-                Some(Stdin::Pipe(sender)) => write_all(&sender, line.as_bytes()).await,
-                Some(Stdin::Lines(sender)) => {
-                    sender.send(line.trim_end_matches('\n').to_owned()).is_ok()
-                }
+                Some(sender) => write_all(&sender, line.as_bytes()).await,
                 None => false,
             };
             let _ = tx.send(Msg::Event(Event::TokenWritten { child, token, ok }));
@@ -703,10 +631,6 @@ impl Supervisor {
     }
 
     fn spawn(&mut self, child: ChildId, env: &Env) {
-        if let Some(serve) = self.config.in_process.clone() {
-            self.spawn_here(child, env, &serve);
-            return;
-        }
         let mut command = cmux_process::Command::new(&self.config.program);
         command
             .args(&self.config.args)
@@ -728,12 +652,11 @@ impl Supervisor {
             .stdin
             .take()
             .and_then(|stdin| pipe::Sender::from_owned_fd(OwnedFd::from(stdin)).ok())
-            .map(|sender| Stdin::Pipe(Arc::new(sender)));
+            .map(Arc::new);
         let stderr = process
             .stderr
             .take()
-            .and_then(|stderr| pipe::Receiver::from_owned_fd(OwnedFd::from(stderr)).ok())
-            .map(|stderr| Stderr::Pipe(tokio::io::BufReader::new(stderr).lines()));
+            .and_then(|stderr| pipe::Receiver::from_owned_fd(OwnedFd::from(stderr)).ok());
         let reap = Arc::new(Reap {
             pid: libc::pid_t::try_from(process.id()).unwrap_or(0),
             reaped: Mutex::new(false),
@@ -748,41 +671,6 @@ impl Supervisor {
         });
         let (tx, check) = (self.tx.clone(), self.config.check);
         self.scope.spawn_named("carrier serve stderr", read_stderr(child, stderr, exit, check, tx));
-        self.started(child, stdin, Signals::Process(reap));
-    }
-
-    /// [`Self::spawn`] in-process: the serve as a task of this process, with
-    /// a child's argv and environment (this process's under `env`), its
-    /// stdin a channel, its stderr lines read as a child's.
-    fn spawn_here(&mut self, child: ChildId, env: &Env, serve: &InProcess) {
-        let (stdin, lines) = mpsc::unbounded_channel();
-        let (stderr, err_lines) = mpsc::unbounded_channel::<String>();
-        let (stop, stopped) = watch::channel(false);
-        let out: Reply = Arc::new(move |text: &str| {
-            for line in text.lines() {
-                let _ = stderr.send(line.to_owned());
-            }
-        });
-        let io = ServeIo { args: self.config.args.clone(), env: env.clone(), lines, stopped, out };
-        let task = self.scope.spawn_named("carrier serve in-process", serve(io));
-        let abort = task.abort_handle();
-        let (exited, exit) = oneshot::channel();
-        self.scope.spawn_named("carrier serve exit", async move {
-            let code = match task.await {
-                Ok(code) => code,
-                Err(error) if error.is_cancelled() => 128 + libc::SIGKILL,
-                Err(_) => -1,
-            };
-            let _ = exited.send(code);
-        });
-        let (tx, check) = (self.tx.clone(), self.config.check);
-        let reader = read_stderr(child, Some(Stderr::Lines(err_lines)), exit, check, tx);
-        self.scope.spawn_named("carrier serve stderr", reader);
-        self.started(child, Some(Stdin::Lines(stdin)), Signals::Task { stop, task: abort });
-    }
-
-    /// A child that started: its slot, the lease it took over, its line.
-    fn started(&mut self, child: ChildId, stdin: Option<Stdin>, reap: Signals) {
         self.children
             .insert(child, ChildSlot { stdin: Mutex::new(stdin), reap, timers: Vec::new() });
         if let Some((_, owner)) = &mut self.lease
@@ -877,14 +765,15 @@ fn wait_child(mut process: cmux_process::Child, reap: &Reap) -> i32 {
 /// stderr with its tail, then its exit.
 async fn read_stderr(
     child: ChildId,
-    stderr: Option<Stderr>,
+    stderr: Option<pipe::Receiver>,
     mut exit: oneshot::Receiver<i32>,
     check: fn(&str) -> Result<(), LinkError>,
     tx: mpsc::UnboundedSender<Msg>,
 ) {
     let mut tail: VecDeque<String> = VecDeque::new();
     let mut code = None;
-    if let Some(mut lines) = stderr {
+    if let Some(stderr) = stderr {
+        let mut lines = tokio::io::BufReader::new(stderr).lines();
         loop {
             let next = if code.is_some() {
                 match tokio::time::timeout(STDERR_DRAIN, lines.next_line()).await {

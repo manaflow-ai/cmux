@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! Agent-to-agent messaging that an agent gets right the first time (round-2 orchestration eval,
 //! 2026-11-08): the session that gave a chat its work sends its next step as a prompt whose reply
 //! answers the send (`inbox.rs` `inbox_route`), a waiting send the receiver's inbox would hold
@@ -367,8 +366,7 @@ async fn a_prompt_that_took_the_turn_before_it_shows_is_work_coming() {
     let claimed = super::subsession_runs::ClaimedTurn::new(&s, lock);
     assert!(s.queue().is_empty() && s.turn().is_none(), "the handoff: out of the queue, no turn");
     assert!(hub.work_coming(&s.id), "the claimed prompt's turn is still coming");
-    let mut row =
-        hub.session_summaries_of(std::slice::from_ref(&s.id)).remove(&s.id).expect("its row");
+    let mut row = hub.session_summaries_of(&[s.id.clone()]).remove(&s.id).expect("its row");
     crate::no_panic::JsonExt::set(&mut row, crate::server::wait::WORK_COMING, json!(true));
     assert!(!crate::server::wait::Until::Ready.matches(&row), "not ready across the handoff");
     drop(claimed);

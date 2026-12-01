@@ -76,20 +76,20 @@ const PAIRED = process.env.PAIRED === "1";
 if (PAIRED && FIXTURE !== "god")
   throw new Error("PAIRED=1 opens the small chat beside the god one; run it with FIXTURE=god");
 const CALIBRATION_PATH = "/__calibration.html";
-/// Stage rows marked with nextFrame (page script below); their measure changed in version 3.
+/// The stage rows marked with nextFrame (in the page script below), whose measure changed in version 3.
 const NEXT_FRAME_STAGES: ReadonlySet<string> = new Set(["first_row", "latest", "attach_to_latest"]);
-/// COMPOSER=1: stage rows carrying each round's `samples`, for the web-startup probe's p50 and p95.
+/// COMPOSER=1: the stage rows that carry each round's value (`samples`), for the web-startup probe's p50 and p95.
 const SAMPLED_STAGES: ReadonlySet<string> = new Set([
   "dom_content_loaded",
   "first_row",
   "composer_ready",
   "composer_interactive",
 ]);
-/// LATENCY=ms delays every answer like a busy daemon or the app bridge (chat-switch.bench.ts),
-/// so the open's serial round trips show as multiples of it.
+/// LATENCY=ms delays every answer, as a busy daemon or the app's bridge does (chat-switch.bench.ts):
+/// the open's serial round trips before its newest message show as multiples of it.
 const LATENCY = Number(process.env.LATENCY ?? 0);
-/// HOST_LATENCY=ms delays the host's `chat.scrollAnchor.get` answer like the app bridge
-/// (the browser dev host refuses at once).
+/// HOST_LATENCY=ms answers the app host's read of where the chat opens (`chat.scrollAnchor.get`)
+/// that late, as the app's host does over its bridge (the browser dev host refuses it at once).
 const HOST_LATENCY = Number(process.env.HOST_LATENCY ?? 0);
 const REMOTE_TAIL = process.env.REMOTE_TAIL;
 if (REMOTE_TAIL !== undefined && REMOTE_TAIL !== "present" && REMOTE_TAIL !== "absent")
@@ -112,7 +112,7 @@ const REVEAL_ROW = `assistant-${(REVEAL_TURN - 1) * 4 + 3}`;
 const webviews = path.resolve(import.meta.dir, "..");
 
 const remoteFields = REMOTE_TAIL ? { peer: "bench-vm", createdAt: 100 } : {};
-/// A chat the stand-in can serve: events, newest message text, row printer, last attach page.
+/// A chat the stand-in can serve: its events, its newest message's text, its rows' printer, and its last attach page.
 type Fixture = ReturnType<typeof godChat> | ReturnType<typeof papercutEvents>;
 type Chat = {
   scale: Scale;
@@ -143,8 +143,8 @@ const chatAt = (scale: Scale): Chat => {
     attachEvents: 0,
   };
 };
-/// Chats this run opens: FIXTURE's, or with PAIRED=1 the small and god chats. The stand-in serves
-/// `current`, one load at a time, on one port and URL.
+/// The chats this run opens: FIXTURE's, or with PAIRED=1 the small chat and the god one. The stand-in serves `current`,
+/// one load at a time, so both share its port and the page's URL.
 const chats = ((PAIRED ? ["small", "god"] : [FIXTURE]) as Scale[]).map(chatAt);
 let current = chats.at(-1)!;
 let { events, session, latest: LATEST, latestRow: LATEST_ROW } = current;
@@ -158,13 +158,13 @@ if (REVEAL) {
   update.messageId = REVEAL_MESSAGE;
 }
 let attachedAt = 0;
-/// When each protocol call first reached the stand-in this load (epoch ms).
+/// When each protocol call first reached the stand-in in this load (epoch ms).
 let arrivals = new Map<string, number>();
 let socketOpenedAt = 0;
-/// Every call this load, with ms after the socket opened, for TRACE=1.
+/// Every call of this load, with when it came (ms after the socket opened), for TRACE=1.
 let calls: string[] = [];
-/// The newest page before `beforeSeq`, oldest first, plus whether older ones remain; cut by count
-/// and `maxBytes` like the daemon (daemonPage.ts).
+/// The newest page before `beforeSeq`, oldest first, and whether older ones remain: the page the daemon
+/// answers an attach or an older-history read with, cut by count and by `maxBytes` (daemonPage.ts).
 const newest = (limit: number, beforeSeq = Infinity, maxBytes?: unknown) =>
   newestPage(events, { limit, beforeSeq, maxBytes });
 const peerSnapshot = () => ({
@@ -191,7 +191,7 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
     case "_acpmux/watch":
       return { sessions: [session] };
     case "_acpmux/attach": {
-      // As the daemon: newest `limit` events within `maxBytes`; hasMore while older ones remain.
+      // As the daemon does: the newest `limit` events within `maxBytes`, and hasMore while older ones remain.
       const { page, hasMore } = newest(Number(params.limit ?? 400), Infinity, params.maxBytes);
       const result = { session, lastSeq: events.at(-1)?.seq ?? 0, events: page, hasMore };
       current.attachBytes = JSON.stringify(result).length;
@@ -199,7 +199,8 @@ const answer = (method: string, params: Record<string, unknown> = {}): unknown =
       return result;
     }
     case "_acpmux/events": {
-      // Prompt index (hub/paging.rs prompt_index): every prompt before `beforeSeq`, cut to text, in one reply.
+      // The prompt index (hub/paging.rs prompt_index): every prompt before `beforeSeq`, each cut to its
+      // text, in one reply.
       if (params.promptIndex === true) {
         const before = params.beforeSeq === undefined ? Infinity : Number(params.beforeSeq);
         const prompts = events
@@ -253,7 +254,7 @@ try {
           ws.send(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
         };
         const delay = LATENCY + (message.method === "initialize" ? PEER_CONNECT_MS : 0);
-        // fixed-wait: controlled peer handshake latency; the daemon stops at run end.
+        // fixed-wait: controlled peer handshake latency; the daemon stops at the end of the run.
         if (delay > 0) {
           const timer = setTimeout(() => {
             delayedReplies.delete(timer);
@@ -273,9 +274,9 @@ try {
     },
   ]);
 
-  // PANE_OUT=dir keeps the pane build there and reuses one already in it, so harnesses running the bench
-  // repeatedly (bench/chat-open-ab.sh) build once. Under bench/web-ui-suite.ts: the suite's shared build
-  // (bench/support/sharedBuilds.ts).
+  // PANE_OUT=dir keeps the pane's build there and takes one already in it, so a harness that runs the
+  // bench many times on one checkout (bench/chat-open-ab.sh) builds each side once.
+  // Under bench/web-ui-suite.ts, the suite's one pane build of the run (bench/support/sharedBuilds.ts).
   const variant = process.env.PROFILE === "1";
   const keptOut = process.env.PANE_OUT ? path.resolve(process.env.PANE_OUT) : sharedPaneDir({ variant });
   const out = keptOut ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "chat-open-bench-"));
@@ -458,8 +459,8 @@ try {
           log: [] as string[],
         };
         (window as unknown as { __forced: typeof forced }).__forced = forced;
-        // INSTRUMENT=1: scroll writes and layout reads with their durations (a write or read after a DOM
-        // change forces synchronous layout).
+        // INSTRUMENT=1: scroll writes and layout reads the page makes, and the time each takes (a write
+        // or read after a DOM change is where the browser lays out synchronously).
         if (instrument === true) {
           const top = Object.getOwnPropertyDescriptor(Element.prototype, "scrollTop")!;
           Object.defineProperty(Element.prototype, "scrollTop", {
@@ -485,8 +486,8 @@ try {
             return box;
           };
         }
-        // TRACE=1: when the socket opened and each fetch went out and returned, so an idle stretch before
-        // the socket shows what it waited on (with script load times, below).
+        // TRACE=1: when the page made its socket and each fetch went out and came back, so an idle
+        // stretch before the socket names what it waited on (with the scripts' load times, below).
         const trace: string[] = [];
         (window as unknown as { __trace: string[] }).__trace = trace;
         if (instrument === "trace") {
@@ -504,8 +505,8 @@ try {
             trace.push(`${performance.now().toFixed(0)} fetch ${what}`);
             return fetched(input, init).finally(() => trace.push(`${performance.now().toFixed(0)} fetched ${what}`));
           }, fetched);
-          // Rows mounted/unmounted per DOM mutation batch (about one per commit), and frames: which rows each
-          // commit built and whether a frame painted between them.
+          // Transcript rows mounted and unmounted, per DOM mutation batch (about one per commit), and the
+          // frames: which rows each commit built, and whether a frame painted between them.
           const rowsIn = (nodes: NodeList) => {
             let count = 0;
             for (const node of nodes)
@@ -530,9 +531,10 @@ try {
             }
           };
           requestAnimationFrame(frame);
-          // Each React commit (via a devtools hook, as React DOM finds at load): components rendered, busiest
-          // by count, and each state hook that changed, by component, i.e. what requested the commit. Only the
-          // first 40 commits are logged.
+          // Each React commit (a devtools hook, as React DOM looks for one at load): how many components
+          // rendered, the busiest by count, and every state hook whose value changed, by component: what
+          // asked for the commit. Only the commits that mount or update transcript rows' parents matter here,
+          // so the first 40 commits are logged.
           type Fiber = {
             tag: number;
             type: unknown;
@@ -590,8 +592,8 @@ try {
                       }
                     }
                   }
-                  // A subtree React skipped keeps the last-rendered commit's fibers: its children are the alternate's
-                  // same objects, so don't walk it.
+                  // A subtree React skipped keeps the fibers (and flags) of the commit that last rendered it:
+                  // its children are the same objects as the alternate's, so it is not walked.
                   if (!at.alternate || at.child !== at.alternate.child) walk(at.child);
                 }
               };
@@ -630,11 +632,11 @@ try {
         };
         (window as unknown as { __open: typeof state }).__open = state;
         const afterPaint = (done: () => void) => requestAnimationFrame(() => setTimeout(done, 0));
-        // First row and newest message are marked at the next frame start, after the frame that drew them
-        // painted. A setTimeout in afterPaint queued behind the page's next task: on the god chat the ~120 ms
-        // render of 64 rows after highlighter chunks load, so about half the loads marked late (attach_to_latest
-        // 250 ms vs 127 ms for the same frame; TRACE=1 shows both). Post-paint work still counts in settled,
-        // long_ms and long tasks.
+        // The first row and the newest message are marked when the next frame starts, which is after the frame that
+        // drew them painted. afterPaint's setTimeout queued behind whatever task the page ran next: on the god chat
+        // that is the ~120 ms render of 64 rows once the highlighter's chunks load, so about half the loads marked
+        // the newest message after it (attach_to_latest 250 ms against 127 ms, the same frame painted at the same time;
+        // TRACE=1 shows both). The page's work after the paint still counts in settled, long_ms and long tasks.
         const nextFrame = (done: () => void) => requestAnimationFrame(() => done());
         new PerformanceObserver((list) => {
           for (const entry of list.getEntries()) {
@@ -712,7 +714,7 @@ try {
     calls = [];
     socketOpenedAt = 0;
     const started = Date.now();
-    // COMPOSER=1: type the letter once the field exists, while the page still loads.
+    // COMPOSER=1: the letter goes in as soon as the field exists, while the page still loads.
     const typed = COMPOSER
       ? page.goto(url, { waitUntil: "commit" }).then(async () => {
           const field = await page.waitForSelector(COMPOSER_FIELD, { timeout: 120_000 });
@@ -851,7 +853,7 @@ try {
             let firstTop = top;
             let activity = started;
             try {
-              // The page's bridge (declared in App.tsx); this file doesn't import App.
+              // The page's bridge (App.tsx declares it on Window); this file doesn't import App.
               (window as unknown as { cmuxAcpmuxBridge: { revealTurn(id: string): void } }).cmuxAcpmuxBridge.revealTurn(
                 `message:${message}`,
               );
@@ -872,8 +874,8 @@ try {
                     activity = now;
                   }
                   if (result.first) result.driftPx = Math.max(result.driftPx, Math.abs(top - firstTop));
-                  // A quiet 500 ms covers the old marker's 100 ms poll, instead of stopping at the virtual layout's
-                  // first scroll and missing its delayed DOM recenter.
+                  // A quiet 500 ms includes the old marker's 100 ms poll, rather than stopping at
+                  // the virtual layout's first scroll and missing its delayed DOM recenter.
                   if (result.first && now - activity > 500) {
                     result.settled = activity - started;
                     resolve();
@@ -940,8 +942,8 @@ try {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Profiler.enable");
     await cdp.send("Profiler.setSamplingInterval", { interval: 200 });
-    // When the newest message first appeared (epoch ms), to cut the profile to the stretch after the
-    // attach's answer: the page's parse, replay and first render.
+    // When the newest message was first in the page (epoch ms), so the profile can be cut to the stretch
+    // between the attach's answer and it: the page's own parse, replay and first render.
     await page.addInitScript((latestRow) => {
       const tick = () => {
         if (document.querySelector(`[data-row-id="${CSS.escape(latestRow)}"]`))
@@ -984,7 +986,7 @@ try {
       const key = `${frame.functionName || "(anon)"} ${where}`;
       self.set(key, (self.get(key) ?? 0) + (profile.timeDeltas[index] ?? 0) / 1000);
     });
-    // By script (or native, program, GC) and by elapsed window: where boot goes.
+    // By script (or native, program, garbage collector) and by elapsed window: where the boot goes.
     const byFile = new Map<string, number>();
     const byWindow = new Map<string, number>();
     let clock = 0;
@@ -997,7 +999,7 @@ try {
       const bucket = `${Math.floor(clock / 25) * 25} ms`;
       byWindow.set(bucket, (byWindow.get(bucket) ?? 0) + (profile.timeDeltas[index] ?? 0) / 1000);
     });
-    // Busiest functions (self time, with callers' file) per 100 ms of the load.
+    // The busiest functions (self time, with their callers' file) in each 100 ms of the load.
     const perWindow = new Map<number, Map<string, number>>();
     const parents = new Map<number, (typeof profile.nodes)[number]>();
     for (const node of profile.nodes) for (const child of node.children ?? []) parents.set(child, node);
@@ -1030,8 +1032,8 @@ try {
       console.log(`${ms.toFixed(1)}\t${key}`);
     console.log("busy per 25 ms window from profile start (ms):");
     console.log([...byWindow].map(([key, ms]) => `${key}: ${ms.toFixed(0)}`).join(", "));
-    // From the attach's answer to the newest message: page time by function (self and with callees),
-    // and idle time (a timer, frame or await between).
+    // From the attach's answer to the newest message in the page: what the page spent, by function (self
+    // and with its callees), and how long it sat idle (a timer, a frame or an await between the two).
     if (profileAttach && latestAt) {
       const from = profileAttach - profileStart;
       const to = latestAt - profileStart;
@@ -1040,7 +1042,7 @@ try {
       let idle = 0;
       let busy = 0;
       let clockAt = 0;
-      // Idle stretches of 2 ms or more, as start+length from the attach.
+      // Each idle stretch of 2 ms or more, as start+length from the attach: where the page waited.
       const gaps: string[] = [];
       let gapFrom = -1;
       const runs: { task: string; at: number; ms: number; parts: Map<string, number> }[] = [];
@@ -1065,9 +1067,9 @@ try {
           gaps.push(`${(gapFrom - from).toFixed(0)}+${(clockAt - delta - gapFrom).toFixed(0)}`);
         gapFrom = -1;
         busy += delta;
-        // Task timeline: each sample's React phase (render, commit, passive effects) or, outside React, its
-        // outermost page function, merged into runs; plus per phase, time under each outermost function
-        // (render: the component; commit: the effect).
+        // The task timeline: each sample's React phase (render, commit, passive effects) or, outside
+        // React, its outermost page function, merged into runs; and per phase, the time under each
+        // outermost page function (in a render, the component rendering; in a commit, the effect).
         let outer = "";
         let phase = "";
         for (let up: typeof node | undefined = node; up; up = parents.get(up.id)) {
@@ -1104,7 +1106,7 @@ try {
       console.log("  task timeline (ms after the attach, ms, React phase or outermost page function):");
       for (const run of runs.filter((each) => each.ms >= 1)) {
         console.log(`  ${(run.at - from).toFixed(1)}\t${run.ms.toFixed(1)}\t${run.task.slice(0, 140)}`);
-        // A long run's largest parts (render: the component; otherwise the function with self time).
+        // A long run's largest parts (in a render, the component; otherwise the function with the self time).
         if (run.ms >= 5)
           for (const [part, ms] of [...run.parts].sort((a, b) => b[1] - a[1]).slice(0, 4))
             if (ms >= 1) console.log(`  \t\t  ${ms.toFixed(1)}\t${part.slice(0, 130)}`);
@@ -1128,8 +1130,8 @@ try {
     for (const [key, ms] of [...self].sort((a, b) => b[1] - a[1]).slice(0, 45)) console.log(`${ms.toFixed(1)}\t${key}`);
     await page.close();
   }
-  // The fixed calibration page (bench/runnerCalibration.ts), loaded cold like each chat: ms from
-  // navigation start to the paint after its workload.
+  // The fixed calibration page (bench/runnerCalibration.ts), cold as each chat load is: ms from navigation start to
+  // the paint after its workload.
   const calibrate = async (): Promise<number> => {
     const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
     await page.goto(`http://127.0.0.1:${statics.port}${CALIBRATION_PATH}`);
@@ -1145,8 +1147,8 @@ try {
     await page.close();
     return ms;
   };
-  // ARMS=off,compact: thread rail layout per arm (compact is default). Every chat's arms and the
-  // calibration run each round, rotated (roundOrder) so drift hits all loads alike.
+  // ARMS=off,compact: the thread rail's layout per arm (compact is the default). Every chat's arms and the
+  // calibration load run in each round, rotated per round (roundOrder) so drift hits every load alike.
   const arms = process.env.ARMS?.split(",") ?? ["compact"];
   type Load = { chat: Chat; arm: string } | "calibration";
   const loads: Load[] = [...chats.flatMap((chat) => arms.map((arm) => ({ chat, arm }))), "calibration"];
@@ -1174,8 +1176,8 @@ try {
   console.log(
     `calibration page (runnerCalibration.ts v${CALIBRATION_VERSION}): median ${calibrationMs.toFixed(1)} ms of ${calibrations.length}: ${calibrations.map((ms) => ms.toFixed(0)).join(" ")}`,
   );
-  // Calibration under FIXTURE's prefix (chat_open.god.calibration_ms with FIXTURE=god) so the perf
-  // cron's part running this bench keeps it.
+  // The calibration under FIXTURE's prefix (chat_open.god.calibration_ms with FIXTURE=god), so the perf cron's part that
+  // runs this bench keeps it.
   chats.at(-1)!.perfRow({
     name: "chat_open.calibration_ms",
     p50: calibrationMs,
@@ -1285,13 +1287,13 @@ try {
             unit,
           });
       }
-      // Median of rounds as both p50 and p95 (perfRow.ts); stages from navigation start.
+      // The median of rounds, as both p50 and p95 (perfRow.ts); stages from navigation start.
       for (const [stage, pick, target] of [
         ["attach", (r: Round) => r.attach, undefined],
         ["first_row", (r: Round) => r.firstRow, undefined],
         ["latest", (r: Round) => r.latest, TARGET_MS.load],
         ["settled", (r: Round) => r.settled, undefined],
-        // The page's own work after the history leaves the daemon: parse, first render, layout.
+        // The page's own work once the history has left the daemon: parse, first render and layout.
         ["attach_to_latest", (r: Round) => r.latest - r.attach, undefined],
         ["dom_content_loaded", (r: Round) => r.dcl, undefined],
         ["long_ms", (r: Round) => r.longMs, undefined],
@@ -1302,9 +1304,10 @@ try {
             ] as const)
           : []),
       ] as const)
-        // Version 2: the pane build loads English plus the page's language, as the app does
-        // (scripts/agent-pane/paneLocales.mjs), not all 21 locales before the socket opens.
-        // Version 3 (first_row, latest, attach_to_latest): marked at the next frame start (nextFrame).
+        // Version 2: the pane's build loads English plus the page's language, as the app does
+        // (scripts/agent-pane/paneLocales.mjs), no longer all 21 locales before the socket opens.
+        // Version 3 (first_row, latest, attach_to_latest): marked when the next frame starts (nextFrame), not after a
+        // task that could queue behind the page's next long task.
         perfRow({
           name: `chat_open.${arm}.${stage}`,
           p50: median(pick),
@@ -1313,7 +1316,7 @@ try {
           version: NEXT_FRAME_STAGES.has(stage) ? 3 : 2,
           ...(COMPOSER && SAMPLED_STAGES.has(stage) ? { samples: rounds.map(pick) } : {}),
         });
-      // The web app's first paint from navigation start: a real p95 across rounds (stage rows give one median).
+      // The web app's first paint from navigation start, a real p95 across rounds (the stage rows above give one median).
       const fcps = rounds.map((r) => r.fcp).sort((a, b) => a - b);
       console.log(
         `first paint per round (ms from navigation): fcp ${rounds.map((r) => r.fcp.toFixed(0)).join(" ")}; html responseEnd ${rounds.map((r) => r.responseEnd.toFixed(0)).join(" ")}; DOMContentLoaded ${rounds.map((r) => r.dcl.toFixed(0)).join(" ")}`,
@@ -1326,12 +1329,12 @@ try {
           target: TARGET_MS.load,
         });
       else console.log(`chat-open [rail ${arm}]: a round had no first-contentful-paint entry; no first paint row`);
-      // Page work in runner-speed units: median of each round's attach_to_latest over its calibration
-      // (runnerCalibration.ts). Holds across runners, unlike the ms row above.
+      // The page's own work in units of this runner's speed: each round's attach_to_latest over that round's calibration
+      // (runnerCalibration.ts), the median of them. It holds across runners where the ms row above tracks the runner.
       console.log(
         `per round: attach_to_latest ms ${rounds.map((r) => (r.latest - r.attach).toFixed(0)).join(" ")}; attach ms ${rounds.map((r) => r.attach.toFixed(0)).join(" ")}; first row ms ${rounds.map((r) => r.firstRow.toFixed(0)).join(" ")}; long tasks ${rounds.map((r) => r.longTasks).join(" ")}; long ms ${rounds.map((r) => r.longMs.toFixed(0)).join(" ")}`,
       );
-      // Every round's full-precision value, for harnesses pooling rounds (bench/chat-open-ab.sh).
+      // Every round's value at full precision, for a harness that pools rounds (bench/chat-open-ab.sh).
       console.log(`per round attach_to_latest ms: ${rounds.map((r) => (r.latest - r.attach).toFixed(1)).join(" ")}`);
       console.log(`per round dom_content_loaded ms: ${rounds.map((r) => r.dcl.toFixed(1)).join(" ")}`);
       const perRunner = perCalibration(
@@ -1346,11 +1349,11 @@ try {
           unit: "x",
           version: CALIBRATION_VERSION,
         });
-      // PAIRED=1: rows NOW's chat_attach_p95_ms reads (cmuxterm-hq goal chat-attach-p95, re-plan 2026-11-17).
-      // chat_open_paired[.god].<rail>.attach_per_dcl is the median of each round's attach_to_latest over the
-      // same load's DOMContentLoaded: the same code read 100 to 185 ms across runners, the ratio 6.2 to 6.35.
-      // attach_to_latest is the same rounds' median ms, for the ms target. Own prefix keeps paired rows apart
-      // from the web-ui part's chat_open.compact.*.
+      // PAIRED=1: the rows NOW's chat_attach_p95_ms reads (cmuxterm-hq goal chat-attach-p95, re-plan 2026-11-17).
+      // chat_open_paired[.god].<rail>.attach_per_dcl is the median of each round's attach_to_latest over that same
+      // load's own DOMContentLoaded, unit x: the same code read 100 to 185 ms across runners while this ratio held at
+      // 6.2 to 6.35. attach_to_latest beside it is the same rounds' median ms, the value shown against the ms target.
+      // Their own prefix keeps the small chat's paired rows apart from the web-ui part's unpaired chat_open.compact.*.
       if (PAIRED) {
         const perDcl = perCalibration(
           rounds.map((r) => r.latest - r.attach),
@@ -1368,8 +1371,9 @@ try {
         if (Number.isFinite(perDcl))
           perfRow({ name: `chat_open_paired.${arm}.attach_per_dcl`, p50: perDcl, p95: perDcl, unit: "x", version: 1 });
       }
-      // Script downloaded and parsed by settle (decoded KiB): open cost that grows with each eager import,
-      // so the perf cron flags the week it grows (29%, 8302 to 10722 KiB, 2026-11-02 to 11-09, unnoticed).
+      // The script the page downloaded and parsed by the time the chat settled (decoded KiB): the open's
+      // cost that grows with every eager import, so the perf cron names the week it grows (it grew 29%,
+      // 8302 to 10722 KiB, from 2026-11-02 to 11-09 with no row to say so).
       const scriptKiB = Math.round(median((r) => r.scriptKiB));
       perfRow({ name: `chat_open.${arm}.script_kib`, p50: scriptKiB, p95: scriptKiB, unit: "KiB", clock: "cpu" });
     }

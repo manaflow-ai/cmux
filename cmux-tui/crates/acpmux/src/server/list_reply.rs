@@ -100,7 +100,7 @@ async fn send_list(hub: &Hub, conn: &Conn, text: Arc<String>) -> Result<Value, R
 }
 
 /// A page by `limit`, or a census in its own order (`orderBy`): its own rows, picked before any is
-/// built (`Hub::session_page_in`), at most `limit` of them and at most [`LIST_PAGE_BYTES`], each
+/// built (`Hub::session_page`), at most `limit` of them and at most [`LIST_PAGE_BYTES`], each
 /// built only when the page's bytes take it (`Hub::session_page_text`): a page of five costs five
 /// rows, whatever the list's size, and a page of 1000 cut to 260 by its bytes costs 260.
 async fn page(
@@ -111,14 +111,10 @@ async fn page(
     cursor: Option<Cursor>,
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
-    let reach = reach(conn);
     let text = {
-        // Built off the runtime's workers (`qos::off_worker`), as an attach's log read is.
-        crate::qos::off_worker(|| {
-            let picked = hub.session_page_in(params, reach)?;
-            within_limit(raw, LIST_PAGE_BYTES, |budget| {
-                Ok(hub.session_page_text(&picked, params, tools, budget))
-            })
+        let picked = hub.session_page(params)?;
+        within_limit(raw, LIST_PAGE_BYTES, |budget| {
+            Ok(hub.session_page_text(&picked, params, tools, budget))
         })?
     };
     send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
@@ -126,47 +122,30 @@ async fn page(
 
 /// A read with no `limit` (`params`: the whole list, a filter of it, or a byte page by its `h`
 /// cursor) as the client reads it: its rows built as they go, at most [`LIST_PAGE_BYTES`] of them
-/// (`Hub::session_list_text`), the rows `reach` holds. With `Reach::OWN`, this daemon's rows
-/// alone when they fit in one reply, else the whole list's first page.
+/// (`Hub::session_list_text`). With `own_only`, this daemon's rows alone when they fit in one
+/// reply, else the whole list's first page.
 async fn whole_read(
     hub: &Hub,
     conn: &Conn,
     params: &Value,
     tools: bool,
-    reach: crate::hub::page_replies::Reach,
+    own_only: bool,
     cursor: Option<Cursor>,
 ) -> Result<Value, RpcError> {
     let raw = conn.raw_text;
     let text = {
         // A peer's page is masked, which parses it: one of a few at once (`parse_budget.rs`).
         let _parse = crate::parse_budget::permit().await;
-        // Every row is built here, and masked for a peer: off the runtime's workers
-        // (`qos::off_worker`), so a watch's list never queues a hello, a status or another chat's
-        // attach behind it. One lane host, 2026-11-29T12:15Z: three watches held a worker
-        // 47 s (one 22.5 s), and the daemon's own bench answered in 1.2 to 5.3 s.
-        crate::qos::off_worker(|| {
-            within_limit(raw, LIST_PAGE_BYTES, |budget| {
-                let text = hub.session_list_text_in(params, tools, reach, budget)?;
-                // `page_text` writes a page's cursor first.
-                if reach.is_own() && text.starts_with("{\"nextCursor\"") {
-                    return hub.session_list_text_in(
-                        params,
-                        tools,
-                        crate::hub::page_replies::Reach::ALL,
-                        budget,
-                    );
-                }
-                Ok(text)
-            })
+        within_limit(raw, LIST_PAGE_BYTES, |budget| {
+            let text = hub.session_list_text(params, tools, own_only, budget)?;
+            // `page_text` writes a page's cursor first.
+            if own_only && text.starts_with("{\"nextCursor\"") {
+                return hub.session_list_text(params, tools, false, budget);
+            }
+            Ok(text)
         })?
     };
     send_list(hub, conn, with_watch_cursor(hub, text, cursor)).await
-}
-
-/// The rows a list read by `conn` may hold (`mesh_read.rs` `list_reach`): no hub machine's row
-/// for a connection that could open none.
-fn reach(conn: &Conn) -> crate::hub::page_replies::Reach {
-    super::mesh_relay::read::list_reach(conn)
 }
 
 fn with_tools(params: &Value) -> Result<bool, RpcError> {
@@ -213,7 +192,7 @@ async fn list(
     if !by_bytes {
         return page(hub, conn, params, tools, cursor).await;
     }
-    whole_read(hub, conn, params, tools, reach(conn), cursor).await
+    whole_read(hub, conn, params, tools, false, cursor).await
 }
 
 /// `_acpmux/sessions {pendingOnly: true}`: the sessions with a pending ask
@@ -294,14 +273,10 @@ pub(super) async fn watch(hub: &Hub, conn: &Conn, params: &Value) -> Result<Valu
     // The position the reply is current to, read once the watch is on: every change after it is
     // a notice on this connection (`row_log.rs`).
     let head = hub.list_cursor().0;
-    let follows = if conn.origin == super::Origin::Peer {
-        crate::hub::page_replies::Reach::OWN
-    } else {
-        reach(conn)
-    };
+    let own_only = conn.origin == super::Origin::Peer;
     if let Some(after) = follow_cursor(hub, params)? {
         // Rows changed after the client's cursor, never the list: its cost is the changes.
-        if let Some(done) = follow(hub, conn, after, follows, tools).await {
+        if let Some(done) = follow(hub, conn, after, own_only, tools).await {
             return done;
         }
         // The log cannot follow it (another run, or older than its oldest removal): the list, as
@@ -318,15 +293,13 @@ async fn follow(
     hub: &Hub,
     conn: &Conn,
     after: u64,
-    reach: crate::hub::page_replies::Reach,
+    own_only: bool,
     tools: bool,
 ) -> Option<Result<Value, RpcError>> {
-    let text = crate::qos::off_worker(|| {
-        within_limit(conn.raw_text, LIST_PAGE_BYTES, |budget| {
-            hub.list_follow_in(after, reach, tools, budget)
-                .map(|follow| follow.text)
-                .ok_or_else(|| RpcError::internal("reset"))
-        })
+    let text = within_limit(conn.raw_text, LIST_PAGE_BYTES, |budget| {
+        hub.list_follow(after, own_only, tools, budget)
+            .map(|follow| follow.text)
+            .ok_or_else(|| RpcError::internal("reset"))
     })
     .ok()?;
     Some(send_list(hub, conn, text).await)
@@ -359,15 +332,7 @@ async fn watch_list(
     // as the whole list's byte pages, whose cursor the link follows with `_acpmux/sessions`
     // (`peer.rs` `watch_pages`): every page of one order, so no row is skipped.
     if conn.origin == super::Origin::Peer && whole(params) {
-        return whole_read(
-            hub,
-            conn,
-            params,
-            tools,
-            crate::hub::page_replies::Reach::OWN,
-            Some(cursor),
-        )
-        .await;
+        return whole_read(hub, conn, params, tools, true, Some(cursor)).await;
     }
     list(hub, conn, params, Some(cursor)).await
 }
@@ -386,7 +351,7 @@ pub(super) async fn acp_list(hub: &Hub, conn: &Conn, params: &Value) -> Result<V
     };
     let text = {
         let _parse = crate::parse_budget::permit().await;
-        let list = hub.list_rows_in(excludes_closed(params), reach(conn));
+        let list = hub.list_rows(excludes_closed(params), false);
         let rows = list.rows();
         let full = |row| list.value(hub, row, true);
         within_limit(raw, LIST_PAGE_BYTES, |budget| {
@@ -536,11 +501,11 @@ fn reply_line_parts(head: &str, result: &str) -> String {
     line
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "list_reply_tests.rs"]
 mod link_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,15 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  currentEvent,
-  groups,
-  initialActivityState,
-  normalizeFilter,
-  reduceActivity,
-  seqIndex,
-  seqLowerBound,
-  step,
-  type ActivitySession,
-} from "./model";
+import { groups, initialActivityState, normalizeFilter, reduceActivity, type ActivitySession } from "./model";
 
 const session = (id: string, label: string): ActivitySession => ({
   id,
@@ -87,27 +77,4 @@ test("a host snapshot keeps the session objects whose values did not change", ()
   expect(reduceActivity(state, { type: "snapshot", state: ended }).sessionsByMachine.local[0].status).toEqual({
     ended: "done",
   });
-});
-
-test("scrub steps by seq with a binary search: exact, past the ends and over holes", () => {
-  const ev = (seq: number) => ({ seq, time: seq, kind: "act", ok: true });
-  let state = reduceActivity(initialActivityState(), {
-    type: "events",
-    session: "s",
-    events: [ev(4), ev(0), ev(2), ev(6), ev(8)],
-  } as never);
-  state = reduceActivity(state, { type: "select", id: "s" } as never);
-  expect(state.eventsBySession.s!.map((event) => event.seq)).toEqual([0, 2, 4, 6, 8]);
-  expect(currentEvent(state)?.seq).toBe(8);
-  state = reduceActivity(state, { type: "scrub", seq: 4 } as never);
-  expect(currentEvent(state)?.seq).toBe(4);
-  expect(currentEvent(step(state, 1))?.seq).toBe(6);
-  expect(currentEvent(step(state, -1))?.seq).toBe(2);
-  expect(currentEvent(step(state, -10))?.seq).toBe(0);
-  expect(currentEvent(step(state, 10))?.seq).toBe(8);
-  // A seq not held (a hole) does not scrub: the viewer stays on the latest.
-  expect(reduceActivity(state, { type: "scrub", seq: 3 } as never).scrubSeq).toBeUndefined();
-  expect(seqLowerBound(state.eventsBySession.s!, 3)).toBe(2);
-  expect(seqIndex(state.eventsBySession.s!, 3)).toBe(-1);
-  expect(seqIndex(state.eventsBySession.s!, 8)).toBe(4);
 });

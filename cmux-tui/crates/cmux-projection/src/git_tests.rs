@@ -158,7 +158,6 @@ fn a_repack_retires_the_git_processes_holding_the_old_packs() {
     let blobs = GitBlobs::new(&git_dir, projection.sources);
     assert_eq!(blobs.read(readme, 0, 100).unwrap(), b"hello\n");
     assert_eq!(blobs.pooled(), 1);
-    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
     let pid = blobs.held.pool.lock().unwrap().free[0].cat.pid();
 
     // Before the next check is due, a busy process stays (nothing has changed yet).
@@ -776,7 +775,7 @@ fn a_shared_listings_folder_keeps_only_the_newest_and_a_new_commit_lists_from_th
     let trees = shared_trees(&git_dir);
     assert!(trees.starts_with(&git_dir), "one folder per mirror, shared by every mount of it");
     std::fs::create_dir_all(&trees).unwrap();
-    let old = std::time::SystemTime::now() - Duration::from_secs(3600);
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
     for n in 0..KEPT_LISTINGS + 3 {
         let stale = trees.join(format!("{n:040}"));
         std::fs::write(&stale, b"").unwrap();

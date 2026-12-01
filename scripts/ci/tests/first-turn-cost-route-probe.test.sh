@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The real-model route check of the first-turn cost harness (2026-11-09): the old
-# team account gateway answered 200 to /_subrouter/ready while every Claude request got
+# team subrouter answered 200 to /_subrouter/ready while every Claude request got
 # "502 upstream request failed", so a real=1 run waited out each turn (fleet step
 # 726586531902f9d3dbc4c654). `first_turn_cost.py probe` sends one tiny Claude
 # Code shaped request (SR2 admits only Claude Code's user agent) and exits 3 on

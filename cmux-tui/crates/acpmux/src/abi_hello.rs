@@ -38,15 +38,6 @@ pub fn stamp(meta: &mut serde_json::Map<String, Value>) {
     meta.insert("build".to_owned(), json!(crate::hub::build()));
 }
 
-/// A hello's `_meta` holding only [`stamp`]'s keys: what the daemon's own in-process and
-/// side-channel clients (mesh read, outbox, watchdog, workflow) send, so `abi.peers` reads each
-/// at its revision instead of `pre-hello`, and a compat downgrade can target them.
-pub fn meta() -> Value {
-    let mut mux = serde_json::Map::new();
-    stamp(&mut mux);
-    json!({ "acpmux": mux })
-}
-
 /// How a peer's ABI revision stands against this build's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Skew {
@@ -143,6 +134,6 @@ pub fn status() -> Value {
     json!({"abi": crate::protocol::ABI, "peers": peers, "omitted": omitted})
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "abi_hello_tests.rs"]
 mod tests;

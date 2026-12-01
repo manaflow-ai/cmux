@@ -247,6 +247,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transcript_offload_tests.rs"]
 mod tests;

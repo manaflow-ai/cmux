@@ -11,25 +11,6 @@ Design: plans/cmux-next/ios-testflight-builder-DESIGN.md.
   ios_internal_builder.py status [--json]                print the last tick
 """
 from __future__ import annotations
-import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
-try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
-    import job_deadline  # noqa: E402
-except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
-    class job_deadline:  # noqa: N801
-        _real = __import__("time").sleep
-
-        @staticmethod
-        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
-            import time as t
-            fn = sleep or t.sleep
-            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
-            if fn is job_deadline._real and end and t.time() + want > end - 90:
-                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
-                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
-                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
-                raise SystemExit(1)
-            fn(want)
 
 import argparse
 import dataclasses
@@ -301,7 +282,7 @@ def _gh_api(args: list[str], runner=subprocess.run, sleep=time.sleep, attempts: 
             wait = 10 * 2 ** attempt  # 10 s, 20 s, 40 s: inside a secondary limit's usual window
             print(f"::warning::gh api {args[0]}: {detail}; retry {attempt + 1}/{attempts - 1} in {wait}s",
                   file=sys.stderr)
-            job_deadline.sleep(wait, "gh api (rate limit)", sleep=sleep)
+            sleep(wait)
     raise GitHubUnavailable(detail)
 
 
@@ -344,7 +325,7 @@ def with_api_wait(read, budget: dt.timedelta, what: str, runner=subprocess.run, 
             wait = min(left, API_WAIT_STEP_S if reset is None else reset + 5)
             print(f"::warning::GitHub API unavailable for {what}: {str(error)[:200]}; trying again in {int(wait)}s "
                   f"({int(left)}s of {int(budget.total_seconds())}s left)")
-            job_deadline.sleep(wait, "GitHub read (rate limit)", sleep=sleep)
+            sleep(wait)
     raise GitHubUnavailable(f"{what}: gave up after 10000 tries")
 
 
@@ -366,35 +347,7 @@ def builder_runs(runner=subprocess.run, sleep=time.sleep) -> list[dict]:
                          "conclusion": r.get("conclusion"), "created_at": r["created_at"],
                          "builder": r.get("head_sha"),
                          "submittable": "(submittable)" in (r.get("display_title") or "")})
-    for r in [r for r in runs if r["status"] == "completed" and r["conclusion"] == "failure"][:NO_RUNNER_CHECKS]:
-        if archive_never_ran(r["id"], runner=runner, sleep=sleep):
-            r["conclusion"] = "cancelled"
-            r["no_runner"] = True
     return runs
-
-
-# A run whose archive never got a runner is no build attempt: it says nothing about the commit or the builder.
-# Run 46081613482 (2026-11-27 23:17Z): GitHub gave up on the archive job ("The job was not acquired by Runner of
-# type self-hosted even after multiple attempts"), cancelled it with no runner, and the run concluded failure.
-# The plan read that as an infra failure of the head and held every automatic INTERNAL build for 6 h (decide run
-# 46083735879) while the phone-link fix waited for TestFlight. Such a run now counts as cancelled, so the next
-# push builds. Only the newest few failures are read (one jobs call each), which covers the backoff's window.
-NO_RUNNER_CHECKS = 3
-
-
-def archive_never_ran(run_id: int, runner=subprocess.run, sleep=time.sleep) -> bool:
-    """Whether the run's archive job ended without a runner (cancelled before it started a step). False when unsure."""
-    try:
-        data = _gh_json([f"repos/{REPO}/actions/runs/{run_id}/jobs?per_page=30"], runner=runner, sleep=sleep, attempts=2)
-    except (subprocess.CalledProcessError, GitHubUnavailable, OSError, ValueError):
-        return False
-    jobs = data.get("jobs") if isinstance(data, dict) else None
-    if not isinstance(jobs, list):
-        return False
-    archive = [j for j in jobs if isinstance(j, dict) and str(j.get("name", "")).startswith("Archive")]
-    if not archive or any(j.get("conclusion") == "failure" for j in jobs if isinstance(j, dict)):
-        return False
-    return all(j.get("conclusion") == "cancelled" and not j.get("runner_name") for j in archive)
 
 
 def yolo_shas(runner=subprocess.run, sleep=time.sleep) -> set[str]:

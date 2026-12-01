@@ -72,19 +72,3 @@ fn walk_bundle_and_outcome() {
     let (code, _) = call(c"onboarding_walk_outcome", &json!({"bundle": "x", "ending": "nope"}));
     assert_eq!(code, ERR_INVALID);
 }
-
-#[test]
-fn walk_readback_counts_per_arm() {
-    let jsonl = concat!(
-        r#"{"version":1,"bundle":"wb1-000000","ending":"started","screen":0}"#,
-        "\n",
-        r#"{"version":1,"bundle":"wb1-000000","ending":"skipped","screen":2}"#,
-        "\n",
-    );
-    let (code, body) = call(c"onboarding_walk_readback", &json!({"jsonl": jsonl}));
-    assert_eq!(code, OK);
-    assert_eq!(body["records"], json!(2));
-    assert_eq!(body["unread"], json!(0));
-    assert_eq!(body["byArm"]["trust"]["rows"], json!({"started": 1, "completed": 0, "skipped": 1}));
-    assert_eq!(body["skippedAtScreen"], json!({"2": 1}));
-}

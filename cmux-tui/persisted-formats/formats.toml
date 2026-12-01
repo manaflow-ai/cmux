@@ -17,8 +17,8 @@
 #               fixture's: a changed struct ships with its new fixture, and the old ones still load.
 #               `downgrade` says what an older build does with the newer data after a rollback: reads (opens it,
 #               keeps what it cannot decode), refuses (declines to open it, leaves it as it is) or one-way (changed
-#               in place; `backup` names the copy a rollback restores), with a `downgrade_note`. Required on every
-#               migrate entry (cmuxterm-hq RFD draft persisted-format-migrations).
+#               in place; `backup` names the copy a rollback restores), with a `downgrade_note`. Required once the
+#               entry is new or its version changes (cmuxterm-hq RFD draft persisted-format-migrations).
 #   rebuild     Derived data the next build recomputes; losing it across an update costs time, not work. `why`
 #               says so.
 #   unreviewed  Listed when this file was made (2026-11-25), not yet given a policy. A pull request that changes
@@ -43,8 +43,6 @@ policy = "migrate"
 floor = 1
 fixtures = "agent-host-record"
 test = "cmux_next_persisted_agent_host_record"
-downgrade = "refuses"
-downgrade_note = "an older acpmux does not adopt a record whose record_version it does not read (load_records lists it unreadable); it keeps the file and ends that host only by its start nonce and pid (end_unresolved), so the chat's turn in flight is lost, its transcript is not"
 
 [[format]]
 file = "crates/acpmux/src/catalog/schema.rs"
@@ -75,8 +73,6 @@ policy = "migrate"
 floor = 1
 fixtures = "auto-session-manifest"
 test = "cmux_next_persisted_auto_session_manifest"
-downgrade = "refuses"
-downgrade_note = "an older build's import fails on a manifest version it does not read (chunks::validate: manifest version N is not read here) and writes nothing; the Cloud copy stays for a newer holder"
 
 [[format]]
 file = "crates/cmux-chat-index/src/index.rs"
@@ -148,17 +144,13 @@ policy = "unreviewed"
 file = "crates/cmux-launch-record/src/lib.rs"
 const = "FORMAT_VERSION"
 name = "cmux-launch-record/lib#FORMAT_VERSION"
-about = "the app's launch record: the window geometry the next launch draws before the daemon answers"
-policy = "rebuild"
-why = "read_record returns None for a version it does not read and the launch takes its geometry from the daemon's launch snapshot (newer_launch_geometry); the next quit writes it again, and it holds nothing a person made"
+policy = "unreviewed"
 
 [[format]]
 file = "crates/cmux-launch-shell/src/relaunch_cover.rs"
 const = "MANIFEST_VERSION"
 name = "cmux-launch-shell/relaunch_cover#MANIFEST_VERSION"
-about = "the picture of the windows drawn across an update relaunch, taken once by the next launch"
-policy = "rebuild"
-why = "lives seconds and is taken once; a manifest this build cannot draw is not shown and the launch draws normally. A newer manifest that says readable_by this build is drawn (CoverManifest::readable_here), so an update or a rollback relaunch keeps its cover"
+policy = "unreviewed"
 
 [[format]]
 file = "crates/cmux-layout-cache/src/model.rs"
@@ -220,9 +212,7 @@ policy = "unreviewed"
 file = "crates/cmux-tui-core/src/server/launch_snapshot.rs"
 const = "LAUNCH_SNAPSHOT_SCHEMA_VERSION"
 name = "cmux-tui-core/launch_snapshot#LAUNCH_SNAPSHOT_SCHEMA_VERSION"
-about = "the daemon's launch snapshot for the next app launch"
-policy = "rebuild"
-why = "a cache of the registry and the live tree that the daemon never reads back; every daemon writes it again from them"
+policy = "unreviewed"
 
 [[format]]
 file = "crates/cmux-tui-core/src/terminal_host_runtime.rs"
@@ -239,8 +229,6 @@ policy = "migrate"
 floor = 1
 fixtures = "terminal-host-record"
 test = "cmux_next_persisted_terminal_host_record"
-downgrade = "refuses"
-downgrade_note = "an older daemon does not adopt a record version it does not read; the terminal stays visible and its host keeps running (unadoptable.rs, R41), and the record is removed only once the host is proven ended"
 
 [[format]]
 file = "crates/cmux-tui-core/src/workspace_registry.rs"
@@ -258,13 +246,7 @@ policy = "unreviewed"
 file = "crates/cmux-tui/src/app/window_docks.rs"
 const = "PROJECTION_SCHEMA_VERSION"
 name = "cmux-tui/window_docks#PROJECTION_SCHEMA_VERSION"
-about = "a TUI client's docked workspaces, kept in its personal frontend projection"
-policy = "migrate"
-floor = 1
-fixtures = "window-docks"
-test = "cmux_next_persisted_window_docks"
-downgrade = "reads"
-downgrade_note = "an older TUI reads the docks it knows; a dock, orientation or field it lacks is kept in WindowFrameRecord.unread and saved back as written, so its next dock action never erases a newer client's docks"
+policy = "unreviewed"
 
 [[format]]
 file = "crates/cmux-tui/src/machine_agent/identity.rs"

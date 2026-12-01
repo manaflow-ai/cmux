@@ -62,7 +62,7 @@ impl ParkedLook {
         Self {
             digest: crate::output_store::snapshot::content_digest(term),
             size: (term.cols(), term.rows()),
-            alternate: term.active_screen() != Screen::Primary,
+            alternate: term.active_screen() != ghostty_vt::Screen::Primary,
             upload: term.kitty_upload_in_progress(),
         }
     }

@@ -1240,9 +1240,9 @@ fn keys_reach_an_inline_editor_over_the_target_only() {
     // In another window, not a text input, or no frame: refused.
     let other = roles::OverlayEditor { in_other_window: true, ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&other), &target));
-    let button = roles::OverlayEditor { role: "AXButton".into(), ..field };
+    let button = roles::OverlayEditor { role: "AXButton".into(), ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&button), &target));
-    let unread = roles::OverlayEditor { frame: None, ..field };
+    let unread = roles::OverlayEditor { frame: None, ..field.clone() };
     assert!(!roles::keys_reach_overlay_editor(false, true, Some(&unread), &target));
     assert!(!roles::keys_reach_overlay_editor(false, true, None, &target));
     // A window as big as the target is not an editor inside it.
@@ -3628,41 +3628,4 @@ fn the_cursor_is_the_logo_kite_with_no_background() {
     if let Some(path) = std::env::var_os("CMUX_CU_KITE_DUMP") {
         std::fs::write(path, &pixels).unwrap();
     }
-}
-
-#[test]
-fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
-    use cgwindows::CgWindow;
-    use overlay::{Placement, placement_for};
-
-    let win = |id, pid, layer, frame| CgWindow {
-        id,
-        pid,
-        layer,
-        frame,
-        title: String::new(),
-        on_screen: true,
-        alpha: 1.0,
-    };
-    let cmux = win(10, 100, 0, Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 });
-    let calc = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 });
-    let own = win(30, 999, 0, Rect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 });
-    let stack = vec![own, cmux, calc];
-
-    // Point inside calc that is covered by cmux in front: cursor hides.
-    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, Some(20), &stack, 999), Placement::Hidden);
-    // Point inside calc peeking out to the right of cmux: cursor sits right above calc.
-    assert_eq!(
-        placement_for(Point { x: 850.0, y: 200.0 }, Some(20), &stack, 999),
-        Placement::AboveWindow { window_id: 20, level: 0 }
-    );
-    // Own overlay window in front of cmux does not occlude cmux.
-    assert_eq!(
-        placement_for(Point { x: 10.0, y: 10.0 }, Some(10), &stack, 999),
-        Placement::AboveWindow { window_id: 10, level: 0 }
-    );
-    // Target window not on screen (minimized, hidden, or another Space): cursor hides.
-    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, Some(99), &stack, 999), Placement::Hidden);
-    // No target window (Show Cursor spotlight): floats on top.
-    assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999), Placement::AlwaysOnTop);
 }

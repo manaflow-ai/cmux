@@ -307,6 +307,6 @@ fn harness_name(
     Some(name)
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "sender_tests.rs"]
 mod tests;

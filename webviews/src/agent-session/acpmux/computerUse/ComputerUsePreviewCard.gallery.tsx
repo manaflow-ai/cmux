@@ -109,7 +109,7 @@ function GalleryComputerUsePreview({ preview, chat, sessionInfo, dropTarget, lab
   // As the pane does on Labs > Show Preview Features (pane/paneSnapshot.ts applyPreview).
   useLayoutEffect(() => {
     setComputerUsePreviewControls(!labsOff);
-    return () => setComputerUsePreviewControls(true);
+    return () => setComputerUsePreviewControls(false);
   }, [labsOff]);
   const movable = useComputerUsePreviewControls();
   // As the pane does (App.tsx): no card in a pane too narrow to keep its room. A close, a drag, a

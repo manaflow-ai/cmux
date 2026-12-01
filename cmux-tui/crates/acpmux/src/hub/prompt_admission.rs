@@ -422,6 +422,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "prompt_admission_tests.rs"]
 mod tests;

@@ -81,17 +81,6 @@ BUNDLE_ID = "com.cmuxterm.app.nightly.cmux-next"
 NIGHTLY_BUNDLE_ID = "com.cmuxterm.app.nightly"
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def feed_bundle_id(feed):
     """The bundle id of the app FEED publishes."""
     return BUNDLE_ID if "/nightly-next/next/" in feed else NIGHTLY_BUNDLE_ID
@@ -567,7 +556,7 @@ class Recorder:
         self.w, self.h, self.hz = self.ready["w"], self.ready["h"], self.ready["display_hz"]
 
     def reply(self, timeout):
-        ready, _, _ = (_readable([self.process.stdout], timeout), [], [])
+        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
         if not ready:
             return None
         line = self.process.stdout.readline()
@@ -691,7 +680,7 @@ class App:
         with open(self.marks_out, "a") as out:
             buf = b""
             while True:
-                ready = _readable([fd], 1.0)
+                ready, _, _ = select.select([fd], [], [], 1.0)
                 if not ready:
                     if self.pid is not None and not self.alive():
                         break
@@ -920,7 +909,8 @@ def acpmux_socket(app: App, seconds=90):
             if under(command, app.root) and "/bin/acpmux daemon run" in command:
                 listed = subprocess.run(["lsof", "-a", "-p", str(pid), "-U", "-Fn"], capture_output=True, text=True,
                                         timeout=30).stdout
-                paths = bench_memory().daemon_socket_paths(listed)  # one rule: staged binds, never .mcp.sock
+                paths = [line[1:] for line in listed.splitlines()
+                         if line.startswith("n/") and line.endswith(".sock") and "acpmux" in line]
                 if paths:
                     return paths[0]
         time.sleep(1)  # harness: waiting for the app's acpmux to listen

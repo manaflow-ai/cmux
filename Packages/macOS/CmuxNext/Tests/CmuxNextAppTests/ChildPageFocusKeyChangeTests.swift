@@ -126,36 +126,10 @@ struct ChildPageFocusKeyChangeTests {
         world.focus.focus(world.a)
         world.hidden = ["a"]
         world.keys.makeKey(world.cmux)
-        world.focus.noteClickReturnedKeys()
         world.focus.refocus(world.a)
         #expect(world.keptAsks == ["a"])
         #expect(world.focusCalls.count == 1)
         #expect(world.keys.changes == ["pageA", "cmux"])
-    }
-
-    /// The cmux window became key with no click (activation, an accessibility raise, the palette):
-    /// a re-apply must not take the keys back to the page, or the window never keeps them.
-    @Test func refocusingWithoutAClickLeavesTheKeysInTheOwner() {
-        let world = World()
-        defer { [world.cmux, world.pageA, world.pageB].forEach { $0.closeAfterTest() } }
-        world.focus.focus(world.a)
-        world.keys.makeKey(world.cmux)
-        world.focus.refocus(world.a)
-        #expect(world.focusCalls.count == 1)
-        #expect(world.keys.changes == ["pageA", "cmux"])
-    }
-
-    /// The click's ask is spent by its grant: a later re-apply with the owner key grants nothing.
-    @Test func aClickAsksOnce() {
-        let world = World()
-        defer { [world.cmux, world.pageA, world.pageB].forEach { $0.closeAfterTest() } }
-        world.focus.focus(world.a)
-        world.keys.makeKey(world.cmux)
-        world.focus.noteClickReturnedKeys()
-        world.focus.refocus(world.a)
-        world.keys.makeKey(world.cmux)
-        world.focus.refocus(world.a)
-        #expect(world.focusCalls.count == 2)
     }
 
     @Test func refocusingDuringAGrantDoesNotGrantAgain() {

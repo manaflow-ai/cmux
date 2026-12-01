@@ -386,6 +386,6 @@ async fn handle(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     )
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "pull_request_actions/tests.rs"]
 mod tests;

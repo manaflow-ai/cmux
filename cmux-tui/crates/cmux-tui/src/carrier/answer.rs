@@ -301,18 +301,7 @@ impl SourceError {
     pub(super) fn fatal(detail: impl Into<String>) -> Self {
         Self { retryable: false, detail: detail.into() }
     }
-
-    /// ssh-endpoint's 503 `cloud.machine.ssh_mesh_pending` (cmux-platform#2780):
-    /// the VM's mesh access rules do not admit devices yet, so a key would
-    /// time out at the ssh hop; asked again shortly, it is admitted.
-    pub(super) fn is_mesh_pending(&self) -> bool {
-        self.retryable && self.detail.contains(SSH_MESH_PENDING)
-    }
 }
-
-/// cmux-platform's fixed code for a carrier key refused until the mesh's
-/// access rules cover the VM (`SshEndpointRoute.ts` `mesh_pending`).
-pub(super) const SSH_MESH_PENDING: &str = "cloud.machine.ssh_mesh_pending";
 
 /// base64url (no padding) of a 32-byte key, as the platform spells it.
 pub(super) fn key_text(key: &[u8; 32]) -> String {

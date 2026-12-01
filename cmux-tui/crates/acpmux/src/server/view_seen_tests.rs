@@ -159,15 +159,13 @@ async fn only_the_person_looking_reads_a_finished_chat() {
     assert!(s.meta().unread, "the chat finished while nobody looked");
 
     // Another agent's acpmux CLI (`acpmux last`, `tail`, `attach`): never the person.
-    let mut agent =
-        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("agent"))).await;
+    let mut agent = Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("agent"))).await;
     agent.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0, "visible": true})).await;
     agent.ok(method::MUX_VIEW, json!({"sessionId": id, "visible": true, "attending": true})).await;
     assert!(s.meta().unread, "an agent's look is no person's");
 
     // The person's own acpmux CLI reading the chat without saying it shows it (`acpmux log`).
-    let mut cli =
-        Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("terminal"))).await;
+    let mut cli = Client::connect_with(&hub, hello(crate::cli_caller::CLI_NAME, Some("terminal"))).await;
     cli.ok(method::MUX_ATTACH, json!({"sessionId": id, "limit": 0})).await;
     assert!(s.meta().unread, "a CLI read that does not say it shows the chat reads nothing");
 

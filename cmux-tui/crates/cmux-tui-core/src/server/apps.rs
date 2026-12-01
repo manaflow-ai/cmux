@@ -27,11 +27,6 @@ use serde_json::{Value, json};
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
 
-// A sibling file (server/extension_updates.rs), declared here to keep server.rs under its size cap.
-#[cfg(unix)]
-#[path = "extension_updates.rs"]
-mod extension_updates;
-
 #[derive(Deserialize)]
 struct GrantParam {
     scope: String,
@@ -299,12 +294,9 @@ fn reply(
 /// waiting for the first `apps-*` command. Never on the startup path.
 pub fn start_apps_when_ready(mux: &Arc<Mux>) {
     if crate::apps::advertised().is_some() {
-        // Off by default (`updates.checkExtensions`); the thread reads it.
-        #[cfg(unix)]
-        extension_updates::start(mux);
         let mux = mux.clone();
         let _ = spawn_off_startup(move || {
-            mux.apps.get_or_init(&mux);
+            mux.control_clients.apps.get_or_init(&mux);
         });
     }
 }
@@ -371,16 +363,16 @@ fn cancel_request(mux: &Arc<Mux>, client: u64, value: Value, writer: &MessageWri
             );
         }
     };
-    if !mux.control_clients().is_unix(client) {
+    if !mux.control_clients.is_unix(client) {
         return reply(
             writer,
             request.id,
             Err(crate::apps::ApiError::new("apps.local", "apps commands need a local connection")),
         );
     }
-    mux.apps.cancel_request(client, &request.target);
+    mux.control_clients.apps.cancel_request(client, &request.target);
     // The same frame ends a running script cell (server/scripts.rs).
-    mux.scripts.cancel_request(client, &request.target);
+    mux.control_clients.scripts.cancel_request(client, &request.target);
     reply(writer, request.id, Ok(json!({})))
 }
 
@@ -452,7 +444,7 @@ pub(super) fn try_handle(
             ));
         }
     };
-    if !mux.control_clients().is_unix(client) {
+    if !mux.control_clients.is_unix(client) {
         return Some(reply(
             writer,
             request.id,
@@ -570,7 +562,7 @@ pub(super) fn try_handle(
             Err(crate::apps::ApiError::new("apps.unavailable", "this daemon has no app host")),
         ));
     }
-    let supervisor = mux.apps.get_or_init(mux);
+    let supervisor = mux.control_clients.apps.get_or_init(mux);
     let sink_writer = writer.clone();
     supervisor.register_client(
         client,

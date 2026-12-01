@@ -178,6 +178,6 @@ where
     with_key(out, &key, !ran)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "idempotency_tests.rs"]
 mod tests;

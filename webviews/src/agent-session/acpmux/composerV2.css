@@ -134,7 +134,7 @@
 }
 .acpmux-composer[data-composer-look="codex"] > .acpmux-composer-box[data-composer-v2] > .acpmux-chrome-area > .acpmux-composer-inner > :not(.acpmux-composer-actions) {
   grid-column: 2;
-  margin-inline: 0 calc(var(--ds-space-fixed-1) * var(--acpmux-density, 1));
+  margin-inline: 0 calc(4px * var(--acpmux-density, 1));
 }
 /* The mode follows the model in the row (it led the row at the left before), and the context ring
    ends the chips at the row's right, before +. */
@@ -215,7 +215,7 @@
     transition: box-shadow var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-    .acpmux-composer-box[data-composer-v2][data-focused] {
+    .acpmux-composer-box[data-composer-v2]:focus-within {
     transition-duration: var(--cmux-motion-micro, 120ms);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
@@ -223,7 +223,7 @@
     transition: opacity var(--cmux-motion-quick, 80ms) var(--cmux-ease-out, ease-out);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])
-    .acpmux-composer-box[data-composer-v2="rim"][data-focused]::after {
+    .acpmux-composer-box[data-composer-v2="rim"]:focus-within::after {
     transition-duration: var(--cmux-motion-micro, 120ms);
   }
   :root:not([data-cmux-motion="off"], [data-cmux-motion="reduced"], [data-agent-motion="off"], [data-agent-motion="reduced"])

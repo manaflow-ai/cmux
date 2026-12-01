@@ -61,33 +61,28 @@ public struct ChiefComputerWiring {
     }
 
     /// The name of a Cloud Chief's computer: its normal Cloud machine is found by it, so it holds across relaunches.
-    /// Rust's `chief_settings.computerMachineName`.
-    public static func machineName(_ conversation: String) -> String {
-        let reply: NameReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineName", AttachedRequest(conversation: conversation, records: []))
-        return reply?.name ?? "Chief \(conversation.suffix(8))"
-    }
+    public static func machineName(_ conversation: String) -> String { "Chief \(conversation.suffix(8))" }
 
     /// The normal Cloud machine a Chief uses as its computer: a Cloud Chief's by name, a Chief of this Mac's its card's pick; nil for none.
     public static func attachedMachine(_ host: any ChiefComputerHost, _ conversation: String) -> String? {
         guard host.cloudChiefID(conversation) != nil else { return host.computerControl.attachedMachines[conversation] }
-        let records = host.cloudMachineRecords.map { Record(id: $0.id, title: $0.machine.title, status: $0.machine.status.rawValue) }
-        let reply: MachineReply? = try? ChiefHomeRules.rule("chief_settings.computerAttached", AttachedRequest(conversation: conversation, records: records))
-        return reply?.machine
+        let name = machineName(conversation)
+        return host.cloudMachineRecords.first { $0.machine.title == name && $0.machine.status != .destroyed && $0.machine.status != .deleting }?.id
     }
 
     /// Whether the card's pick (`machine:<id>`, or a bare id) names a Cloud machine the loaded list no longer has.
     /// Before the first list (`listed` false) nothing is gone, and a pick that is not a Cloud machine never is.
     public static func machineGone(_ picked: String, listed: Bool, in machines: [String]) -> Bool {
-        let reply: GoneReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineGone", GoneRequest(picked: picked, listed: listed, machines: machines))
-        return reply?.gone ?? false
+        guard listed else { return false }
+        let id = picked.hasPrefix("machine:") ? String(picked.dropFirst("machine:".count)) : picked
+        guard id.hasPrefix("vm_") else { return false }
+        return !machines.contains(id)
     }
 
     /// Whether the Chief, not the person, acts on `machine` now.
     static func agentActs(_ host: any ChiefComputerHost, _ machine: String) -> Bool {
         let control = host.computerControl
-        let request = ActsRequest(inUse: control.isInUse(machine: machine), holder: control.state(.machine(machine))?.holder.rawValue)
-        let reply: ActsReply? = try? ChiefHomeRules.rule("chief_settings.computerAgentActs", request)
-        return reply?.acts ?? false
+        return control.isInUse(machine: machine) && control.state(.machine(machine))?.holder != .human
     }
 
     /// What the page and the chat's popup read: the plan and the Chief's owner route, a Chief of this Mac's own computer too.
@@ -120,8 +115,11 @@ public struct ChiefComputerWiring {
     /// The machine's state from the app's own machine list, in the words ``HomeChiefComputer`` reads.
     static func machineStatus(_ host: any ChiefComputerHost, _ machine: String) -> HomeChiefComputer.Status? {
         guard let status = host.cloudMachineRecord(machine)?.status else { return nil }
-        let reply: StateReply? = try? ChiefHomeRules.rule("chief_settings.computerMachineStatus", RawRequest(raw: status.rawValue))
-        let state = reply?.state ?? status.rawValue
+        let state = switch status {
+        case .provisioning: "running"  // the list can say so after it boots: the screen read is what tells
+        case .pausing: "suspending"
+        default: status.rawValue
+        }
         return HomeChiefComputer.Status(used: true, computer: (machine, state), acting: host.computerControl.isInUse(machine: machine))
     }
 
@@ -134,10 +132,10 @@ public struct ChiefComputerWiring {
                 logger.error("computer screen: capture exited \(ran.exitCode, privacy: .public)")
                 return nil
             }
-            // The output carries a frame of a megabyte or more: it is split and decoded off the main thread.
-            let capture = await HomeChiefComputerRoute.machineCapture(ran.stdout)
-            pointer.point = capture.pointer
-            if let image = capture.image { return image }
+            pointer.point = HomeChiefComputerRoute.machinePointer(ran.stdout)
+            if let frame = HomeChiefComputerRoute.machineFrame(ran.stdout), let image = await HomeChiefComputerRoute.image(base64: frame) {
+                return image
+            }
             let file = try await api.readFile(machine, path: HomeChiefComputerRoute.machineScreenFile)
             return await HomeChiefComputerRoute.image(base64: file.dataBase64)
         } catch {
@@ -252,33 +250,4 @@ public struct ChiefComputerWiring {
         popup.section.pointerPainter = host.chiefComputerPointerPainter(chief: popup.chief)
         return popup
     }
-}
-
-// MARK: Rust's `chief_settings.computer*` wire
-
-extension ChiefComputerWiring {
-    nonisolated struct Record: Encodable {
-        var id: String
-        var title: String
-        var status: String
-    }
-    nonisolated struct AttachedRequest: Encodable {
-        var conversation: String
-        var records: [Record]
-    }
-    nonisolated struct NameReply: Decodable { var name: String }
-    nonisolated struct MachineReply: Decodable { var machine: String? }
-    nonisolated struct GoneRequest: Encodable {
-        var picked: String
-        var listed: Bool
-        var machines: [String]
-    }
-    nonisolated struct GoneReply: Decodable { var gone: Bool }
-    nonisolated struct ActsRequest: Encodable {
-        var inUse: Bool
-        var holder: String?
-    }
-    nonisolated struct ActsReply: Decodable { var acts: Bool }
-    nonisolated struct RawRequest: Encodable { var raw: String? }
-    nonisolated struct StateReply: Decodable { var state: String? }
 }

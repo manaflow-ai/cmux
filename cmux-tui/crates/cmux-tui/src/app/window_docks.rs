@@ -7,7 +7,6 @@
 
 use cmux_tui_core::{PaneId, Rect, WorkspaceId};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
 
 use crate::app::layout::PaneArea;
 use crate::app::window_frame::{DockEdge, DockMode, DockOrientation, DockPlacement, WindowDock};
@@ -22,113 +21,14 @@ pub(crate) const PROJECTION_SUBJECT_PREFIX: &str = "window-frame:";
 
 /// One client's frame: its docks, the corner orientation, and the stage's
 /// workspace while a dock holds focus.
-///
-/// Readers ignore what they do not know, and keep it: a record a newer build
-/// wrote (a dock on an edge or in a mode this build lacks, an orientation it
-/// lacks, a field it lacks) reads with everything this build understands, and
-/// what it does not is kept in `unread` and saved back as written. Before,
-/// one unknown value failed the whole decode, the client started with no
-/// docks, and its next dock action saved that empty record over the newer
-/// one (cmuxterm-hq RFD draft persisted-format-migrations: `downgrade = reads`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(from = "WindowFrameWire", into = "WindowFrameWire")]
 pub(crate) struct WindowFrameRecord {
-    pub(crate) docks: Vec<WindowDock>,
-    pub(crate) dock_orientation: DockOrientation,
-    pub(crate) stage_key: Option<String>,
-    pub(crate) unread: UnreadFrame,
-}
-
-/// What a newer build wrote into a [`WindowFrameRecord`] that this one
-/// cannot read, kept so a save writes it back.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct UnreadFrame {
-    /// Dock entries that do not decode as a [`WindowDock`] here.
-    pub(crate) docks: Vec<Value>,
-    /// An orientation this build lacks; this build lays out with the default.
-    pub(crate) dock_orientation: Option<Value>,
-    /// Top-level fields this build lacks (and a `stage_key` that is not a string).
-    pub(crate) fields: Map<String, Value>,
-}
-
-/// The stored shape, read value by value so one unknown value costs only itself.
-#[derive(Serialize, Deserialize)]
-struct WindowFrameWire {
     #[serde(default)]
-    docks: Vec<Value>,
+    pub(crate) docks: Vec<WindowDock>,
+    #[serde(default)]
+    pub(crate) dock_orientation: DockOrientation,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    dock_orientation: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    stage_key: Option<Value>,
-    #[serde(flatten)]
-    fields: Map<String, Value>,
-}
-
-impl From<WindowFrameWire> for WindowFrameRecord {
-    fn from(wire: WindowFrameWire) -> Self {
-        let mut unread = UnreadFrame { fields: wire.fields, ..UnreadFrame::default() };
-        let mut docks = Vec::new();
-        for value in wire.docks {
-            match serde_json::from_value::<WindowDock>(value.clone()) {
-                Ok(dock) => docks.push(dock),
-                Err(_) => unread.docks.push(value),
-            }
-        }
-        let dock_orientation = match wire.dock_orientation {
-            None | Some(Value::Null) => DockOrientation::default(),
-            Some(value) => serde_json::from_value(value.clone()).unwrap_or_else(|_| {
-                unread.dock_orientation = Some(value);
-                DockOrientation::default()
-            }),
-        };
-        let stage_key = match wire.stage_key {
-            None | Some(Value::Null) => None,
-            Some(Value::String(key)) => Some(key),
-            Some(other) => {
-                unread.fields.insert("stage_key".into(), other);
-                None
-            }
-        };
-        Self { docks, dock_orientation, stage_key, unread }
-    }
-}
-
-impl From<WindowFrameRecord> for WindowFrameWire {
-    fn from(record: WindowFrameRecord) -> Self {
-        let WindowFrameRecord { docks, dock_orientation, stage_key, unread } = record;
-        let mut fields = unread.fields;
-        // A field this build writes is never also written from `unread`.
-        fields.remove("docks");
-        fields.remove("dock_orientation");
-        let stage_key = match stage_key {
-            Some(key) => {
-                fields.remove("stage_key");
-                Some(Value::String(key))
-            }
-            None => fields.remove("stage_key"),
-        };
-        // A workspace is in one place only (W2): a dock this build placed wins
-        // over an unread one for the same workspace.
-        let unread_docks = unread.docks.into_iter().filter(|value| {
-            unread_dock_key(value).is_none_or(|key| !docks.iter().any(|d| d.workspace_key == key))
-        });
-        let docks = docks
-            .iter()
-            .map(|dock| serde_json::to_value(dock).unwrap_or(Value::Null))
-            .filter(|value| !value.is_null())
-            .chain(unread_docks)
-            .collect();
-        let dock_orientation = Some(match (dock_orientation, unread.dock_orientation) {
-            (DockOrientation::ColumnMajor, Some(kept)) => kept,
-            (orientation, _) => serde_json::to_value(orientation).unwrap_or(Value::Null),
-        });
-        Self { docks, dock_orientation, stage_key, fields }
-    }
-}
-
-/// The workspace an unread dock entry names, when it names one.
-fn unread_dock_key(value: &Value) -> Option<&str> {
-    value.get("workspace_key").and_then(Value::as_str)
+    pub(crate) stage_key: Option<String>,
 }
 
 impl WindowFrameRecord {
@@ -208,8 +108,6 @@ impl WindowFrameRecord {
 
     /// Column major <-> row major (W7: membership and extents stay).
     pub(crate) fn toggle_orientation(&mut self) {
-        // The person chose one this build knows: a newer build's is not written back.
-        self.unread.dock_orientation = None;
         self.dock_orientation = match self.dock_orientation {
             DockOrientation::ColumnMajor => DockOrientation::RowMajor,
             DockOrientation::RowMajor => DockOrientation::ColumnMajor,
@@ -228,7 +126,6 @@ impl WindowFrameRecord {
             }
             keep
         });
-        self.unread.docks.retain(|value| unread_dock_key(value).is_none_or(&live));
         if self.stage_key.as_deref().is_some_and(|key| !live(key) || self.is_docked(key)) {
             self.stage_key = None;
         }
@@ -317,8 +214,5 @@ impl DockFrameState {
     }
 }
 
-#[cfg(test)]
-#[path = "window_docks/persisted_format_tests.rs"]
-mod persisted_format_tests;
 #[cfg(test)]
 mod tests;

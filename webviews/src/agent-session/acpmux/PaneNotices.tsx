@@ -1,5 +1,4 @@
 import { type PaneNotice, usePaneNotices } from "./paneNoticeStore";
-import { memo } from "react";
 import { Notice } from "./NoticeSlot";
 
 /// One app notice as a card above the composer (paneNoticeStore.ts): the title, the detail under it,
@@ -24,7 +23,7 @@ export function PaneNoticeCard({ notice, onAction }: { notice: PaneNotice; onAct
 
 /// The app's notices about the chat's agent service, in the notice slot: what happens now with the
 /// chat's approvals, so a status, under an error.
-function PaneNoticesView({ onAction }: { onAction(id: string): void }) {
+export function PaneNotices({ onAction }: { onAction(id: string): void }) {
   const notices = usePaneNotices();
   return (
     <Notice id="pane-notices" tier="status" when={notices.length > 0}>
@@ -34,7 +33,3 @@ function PaneNoticesView({ onAction }: { onAction(id: string): void }) {
     </Notice>
   );
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const PaneNotices = memo(PaneNoticesView);

@@ -11,8 +11,7 @@
 //!   worker (Release and NIGHTLY, `computer_use_host.rs`) hears every turn end
 //!   while it runs (`ComputerUseHost::turn_ended`).
 //! - While any agent acts, the daemon holds one `preview/watch` connection to
-//!   the worker (cmux Remote's, or in a Release or NIGHTLY build and on
-//!   Linux the daemon's own, `computer_use_host.rs`) and sends each preview line on as the mux's
+//!   the worker and sends each preview line on as the mux's
 //!   `computer-use-preview` event, with the cmux surface the agent runs in
 //!   (`terminal:<terminal id>:<pid>` is a terminal pane's agent, any other key
 //!   an agent chat's session id). The connection ends with the worker; the
@@ -77,7 +76,7 @@ impl Mux {
         // A Release or NIGHTLY build's worker (the Screen Sharing helper's
         // `__computer-use-worker`, `computer_use_host.rs`): without this its cursor
         // stayed on screen after the turn, since only cmux Remote heard turn ends.
-        let computer_use = &self.computer_use;
+        let computer_use = &self.control_clients.computer_use;
         if computer_use.configured() {
             let computer_use = computer_use.clone();
             let session = session.clone();
@@ -89,7 +88,7 @@ impl Mux {
                 }
             });
         }
-        let host = &self.remote_host;
+        let host = &self.control_clients.remote_host;
         if !host.acting(&session, prefix) {
             return;
         }
@@ -109,19 +108,15 @@ impl Mux {
     /// Opens the daemon's `preview/watch` connection to the worker unless
     /// one is open. Returns at once.
     pub(crate) fn ensure_computer_use_preview(self: &Arc<Self>) {
-        let inner = Arc::clone(&self.remote_host.inner);
+        let inner = Arc::clone(&self.control_clients.remote_host.inner);
         if inner.preview_watching.swap(true, Ordering::SeqCst) {
             return;
         }
-        // The daemon's own worker when it runs one (a build with no cmux Remote), else cmux Remote's.
-        let own = self.computer_use.clone();
         let mux = Arc::downgrade(self);
         let spawned = std::thread::Builder::new().name("cu-preview".into()).spawn({
             let inner = Arc::clone(&inner);
             move || {
-                let endpoint =
-                    if own.configured() { own.ready_endpoint() } else { running_endpoint(&inner) };
-                if let Err(error) = watch(&mux, &inner, endpoint) {
+                if let Err(error) = watch(&mux, &inner) {
                     eprintln!("cmux-tui: Computer Use preview: {error}");
                 }
                 inner.preview_watching.store(false, Ordering::SeqCst);
@@ -135,12 +130,9 @@ impl Mux {
 
 /// The watch: every preview line on as `computer-use-preview`, until the
 /// worker closes the connection.
-fn watch(
-    mux: &std::sync::Weak<Mux>,
-    inner: &Inner,
-    endpoint: Option<(String, String)>,
-) -> std::io::Result<()> {
-    let endpoint = endpoint.ok_or_else(|| std::io::Error::other("no Computer Use worker runs"))?;
+fn watch(mux: &std::sync::Weak<Mux>, inner: &Inner) -> std::io::Result<()> {
+    let endpoint = running_endpoint(inner)
+        .ok_or_else(|| std::io::Error::other("no Computer Use worker runs"))?;
     let mut connection = Connection::open(&endpoint.0, &endpoint.1)?;
     let answer = connection.request(&json!({"id": 1, "method": "preview/watch"}))?;
     if answer.get("ok").and_then(Value::as_bool) != Some(true) {

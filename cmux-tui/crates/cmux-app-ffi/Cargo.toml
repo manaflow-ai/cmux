@@ -89,8 +89,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # A staged update's Info.plist and its frameworks' pages (src/updater/staged_prewarm.rs).
 plist = "1"
-# The Sparkle appcast's XML (src/updater/appcast.rs); the version plist already locks.
-quick-xml = "0.41"
 # A web update's tree and archive digests (src/updater/web_updates.rs).
 sha2 = "0.10"
 # A web update pointer's staged rollout: the one bucket every channel reader uses (hq RFD 0224;

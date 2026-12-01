@@ -18,7 +18,7 @@ import CmuxNextHome
 @MainActor
 public final class HomeChiefProfileView: NSView {
     /// Why the Computer tab has no screen; nil when it does.
-    public enum Gate: String, Codable, Equatable, Sendable {
+    public enum Gate: Equatable, Sendable {
         case paywall, needsCloudChief, notSetUp
         /// A Chief of this Mac that uses one of the person's Cloud machines (its desktop opens on its own).
         case machine
@@ -32,12 +32,14 @@ public final class HomeChiefProfileView: NSView {
 
     /// The gate for a read: the plan first, since the upsell is the same wherever the Chief runs. A Chief of this
     /// Mac uses the Cloud machine picked for it, else its own computer once it has one (`hasComputer`), else
-    /// `setsUp` offers one (``localComputer``). Rust's `chief_settings.profileGate`.
+    /// `setsUp` offers one (``localComputer``).
     /// `planUnreadable`: the plan read failed and nothing else says the plan allows it; a computer on screen still shows.
     public nonisolated static func gate(paid: Bool, cloudChief: Bool, hasComputer: Bool, machine: Bool = false, setsUp: Bool = false,
                                         planUnreadable: Bool = false) -> Gate? {
-        HomeChiefCardRules.profileGate(paid: paid, cloudChief: cloudChief, hasComputer: hasComputer, machine: machine, setsUp: setsUp,
-                                       planUnreadable: planUnreadable)
+        if planUnreadable, !hasComputer { return .planUnreadable }
+        guard paid else { return .paywall }
+        guard cloudChief else { return hasComputer ? nil : machine ? .machine : setsUp ? .noComputer : .needsCloudChief }
+        return hasComputer ? nil : .notSetUp
     }
 
     /// Why a Set Up Computer ask made no computer, when asking again as it is would not help.
@@ -110,7 +112,7 @@ public final class HomeChiefProfileView: NSView {
     public var machineGone: (String) -> Bool = { _ in false } { didSet { refresh() } }
     /// The Set Up Computer ask in flight, or the reason the last one failed.
     var provisionAsk: ProvisionAsk = .idle
-    enum ProvisionAsk: String, Codable, Equatable { case idle, asking, failed, localLimit, unavailable }
+    enum ProvisionAsk: Equatable { case idle, asking, failed, localLimit, unavailable }
     /// All Chief Settings…, in the expanded page's Details.
     public var onSettings: () -> Void = {}
     /// Expand, on the screen: opens the expanded page (the popover only).

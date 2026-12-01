@@ -155,34 +155,6 @@ impl Reply {
     }
 }
 
-/// The process's clients for one build space's headers, built once and shared by every call.
-/// A client per call built a new connection pool, so every Cloud call paid a full TLS handshake
-/// and certificate check (2026-11-29: `rustls` session config and `webpki` issuer checks were
-/// the acpmux daemon's top frames). A shared client keeps its connections and TLS sessions.
-/// Everything else the builder sets is per process: the egress gate reads the allow list and the
-/// proxy environment per connection, so a host `allow_named` adds later still passes.
-fn shared_clients(
-    space: reqwest::header::HeaderMap,
-) -> reqwest::Result<cmux_cloud_client::connect_retry::Clients> {
-    let mut clients = SHARED_CLIENTS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, found)) = clients.iter().find(|(key, _)| *key == space) {
-        return Ok(found.clone());
-    }
-    let built = cmux_cloud_client::connect_retry::Clients::build(|| {
-        cmux_egress::client_builder("cmux_cloud_api::http")
-            .default_headers(space.clone())
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
-    })?;
-    clients.push((space, built.clone()));
-    Ok(built)
-}
-
-/// [`shared_clients`]' cache: one entry per distinct build-space header set (one in practice).
-static SHARED_CLIENTS: std::sync::Mutex<
-    Vec<(reqwest::header::HeaderMap, cmux_cloud_client::connect_retry::Clients)>,
-> = std::sync::Mutex::new(Vec::new());
-
 /// One call's session: the client, the base URL and the credentials.
 pub struct Http {
     clients: cmux_cloud_client::connect_retry::Clients,
@@ -206,7 +178,13 @@ impl Http {
         // try connects with no connect timeout. Both clients carry the space.
         // The API base is the person's (or the build's) setting, so the gate lets its host through.
         cmux_egress::allow_named(base.as_str());
-        let clients = shared_clients(space).map_err(|e| Failure::Transport(e.to_string()))?;
+        let clients = cmux_cloud_client::connect_retry::Clients::build(|| {
+            cmux_egress::client_builder("cmux_cloud_api::http")
+                .default_headers(space.clone())
+                .redirect(reqwest::redirect::Policy::none())
+                .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))
+        })
+        .map_err(|e| Failure::Transport(e.to_string()))?;
         Ok(Http {
             clients,
             base,

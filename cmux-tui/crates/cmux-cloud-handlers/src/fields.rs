@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use cmux_cloud_disk::{self as disk, DiskReport, DiskState, DiskView, SegmentKind};
 
 use crate::Fields;
-use crate::args::{BootstrapKind, NewMachine, create_size, size_note};
+use crate::args::{BootstrapKind, NewMachine, create_size};
 use crate::time;
 
 fn object(value: Value) -> Fields {
@@ -121,11 +121,6 @@ pub fn new_machine(request: &NewMachine, machine: Option<&Machine>) -> Fields {
     }
     if let Some(memory) = machine.and_then(|m| m.memory_mb).or(asked.map(|(.., memory)| memory)) {
         fields.insert("memory_mb".into(), json!(memory));
-    }
-    // From the size itself, so a request the app read back (no `size_note`) still says it.
-    let note = request.size_note.clone().or_else(|| request.size.as_deref().and_then(size_note));
-    if let Some(note) = note {
-        fields.insert("size_note".into(), json!(note));
     }
     if let Some(machine) = machine {
         fields.insert("persistent".into(), json!(machine.idle_pause_minutes == Some(0)));
@@ -538,9 +533,6 @@ pub struct Listed {
     pub machine_id: String,
     pub title: String,
     pub status: String,
-    /// Whether the app's link to the machine's daemon holds now (CloudMachineSession `linkHeld`): a running machine
-    /// that is linked is coming up, one that is not may be the 11-17 hang (running, never on the relay).
-    pub linked: Option<bool>,
     pub created_by: Option<String>,
     /// Unix seconds.
     pub created_at: Option<f64>,
@@ -623,9 +615,6 @@ pub fn machine_list(list: &MachineList) -> Fields {
                     "error": m.failure.as_ref().map(|f| json!({"code": f.code, "message": f.message})),
                 });
                 if let Some(obj) = row.as_object_mut() {
-                    if let Some(linked) = m.linked {
-                        obj.insert("linked".into(), json!(linked));
-                    }
                     if let Some(f) = &m.pending_error {
                         obj.insert("pending_error".into(), json!({"code": f.code, "message": f.message}));
                     }

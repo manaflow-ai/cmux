@@ -63,13 +63,6 @@ pub mod parts {
     pub use crate::release::{InstallChannel, distribution_version};
     pub use crate::server::PROTOCOL_VERSION;
 
-    /// The oldest client protocol this daemon still serves, sent as `min_protocol`
-    /// on `identify {revisions: true}`. A client older than this updates itself;
-    /// any client from here to `PROTOCOL_VERSION` connects and gates features on
-    /// capabilities (hq `docs/rfd/drafts/compat-rules-capabilities.md`). Raising it
-    /// is its own PR.
-    pub const MIN_CLIENT_PROTOCOL_VERSION: u32 = 12;
-
     /// `(build_id, cli_path)`; both `None` when the entry point installed no build.
     pub fn build_fields() -> (Option<String>, Option<String>) {
         super::super::daemon_build::identify_build_fields()
@@ -122,6 +115,6 @@ pub mod parts {
     }
 
     pub fn screen_device_id(mux: &Arc<Mux>) -> Option<String> {
-        mux.remote_host.screen_device_id()
+        mux.control_clients.remote_host.screen_device_id()
     }
 }

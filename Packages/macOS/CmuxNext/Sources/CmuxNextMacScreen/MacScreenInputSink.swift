@@ -39,14 +39,6 @@ nonisolated final class MacScreenFrameCounter: Sendable {
         }
     }
 
-    /// Whether the next frame's luma should be sampled (the first, then every 30th).
-    var wantsLuma: Bool { state.withLock { $0.timings.wantsLuma } }
-
-    /// The luma variance of the frame about to be counted (`MacScreenFrameLuma.variance`).
-    func sampledLuma(_ variance: Double) {
-        state.withLock { $0.timings.sampledLuma(variance) }
-    }
-
     /// A frame reached the glass (the presenter's presented handler, any thread).
     func shown(_ times: RemoteViewerFrameTimes) {
         state.withLock { $0.timings.shown(times) }

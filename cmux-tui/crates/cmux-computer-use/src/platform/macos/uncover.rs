@@ -72,10 +72,10 @@ impl Drop for Uncovered {
         for w in &self.restore {
             let _ = w.perform("AXRaise");
         }
-        if let (Some(main), Some(yes)) = (&self.main, Cf::boolean(true))
-            && main.try_bool("AXMain").ok().flatten() != Some(true)
-        {
-            let _ = main.set("AXMain", &yes);
+        if let (Some(main), Some(yes)) = (&self.main, Cf::boolean(true)) {
+            if main.try_bool("AXMain").ok().flatten() != Some(true) {
+                let _ = main.set("AXMain", &yes);
+            }
         }
     }
 }

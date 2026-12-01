@@ -18,8 +18,8 @@
 #               that loads every fixture through the real reader.
 #               `downgrade` says what an older build does with the newer data after a rollback: reads (opens it,
 #               keeps what it cannot decode), refuses (declines to open it, leaves it as it is) or one-way (changed
-#               in place; `backup` names the copy a rollback restores), with a `downgrade_note`. Required on every
-#               migrate entry (cmuxterm-hq RFD draft persisted-format-migrations).
+#               in place; `backup` names the copy a rollback restores), with a `downgrade_note`. Required once the
+#               entry is new or its version changes (cmuxterm-hq RFD draft persisted-format-migrations).
 #   rebuild     Recomputed, or not stored at all; losing it costs time, not work. `why` says so.
 #   unreviewed  Listed when this file was made (2026-11-25). A change to its version must give it a policy first.
 #               This list only shrinks.
@@ -46,8 +46,6 @@ policy = "migrate"
 fixtures = "diagnostic-report"
 test = "diagnosticReportFixturesLoad"
 floor = 1
-downgrade = "reads"
-downgrade_note = "an older build decodes the report by key (JSONDecoder ignores an added key); a report it cannot decode is dropped, and it is a diagnostic snapshot the next run writes again, no work (DiagnosticReportArchive.load)"
 
 [[format]]
 file = "Packages/iOS/CmuxConversation/Sources/CmuxConversationCore/ConversationHistoryDatabase.swift"
@@ -57,8 +55,6 @@ policy = "migrate"
 fixtures = "conversation-history-database"
 test = "conversationHistoryFixturesLoad"
 floor = 1
-downgrade = "reads"
-downgrade_note = "an older build sees user_version at or past its own and skips migrate, leaving it as it is; it names every column it reads and writes (an added column or table is ignored), so the newer rows stay"
 
 [[format]]
 file = "Packages/iOS/CmuxMobilePairedMac/Sources/CmuxMobilePairedMac/MobilePairedMacStore.swift"
@@ -106,13 +102,6 @@ file = "Packages/macOS/CmuxNext/Sources/CmuxNextHangReports/HangReport.swift"
 const = "schemaVersion"
 name = "HangReport#schemaVersion"
 policy = "unreviewed"
-
-[[format]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/KeptChatFaces.swift"
-const = "schemaVersion"
-name = "KeptChatFaces#schemaVersion"
-policy = "rebuild"
-why = "a cache of what the chat tabs read as at the last quit (titles, names, icons), drawn only until acpmux's first watch page and harness reply; another schema is not read and those answers rebuild it, losing one first frame's titles, no work"
 
 [[format]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextHibernation/DormantRecord.swift"
@@ -334,9 +323,6 @@ key = "cmux.agentPane.inspector.width"
 
 [[storage_key]]
 key = "cmux.agentPane.lastNewChatPlace"
-
-[[storage_key]]
-key = "cmux.agentPane.newChatMode.v1"
 
 [[storage_key]]
 key = "cmux.agentPane.promptTops.v1"

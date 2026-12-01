@@ -671,6 +671,6 @@ fn app_reachable(_socket: &Path) -> bool {
     true
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "app_orphan_tests.rs"]
 mod tests;

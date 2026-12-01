@@ -2,10 +2,13 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import CmuxMobileDesign
+#if os(iOS)
+import UIKit
+#endif
 
-/// The one-row geometry (``ComposerRowLayout``) and Send's theme color (`sendToken`) that the
-/// terminal's composer card still uses. The agent chat's composer is two rows again, with the
-/// accent's Send, autocorrect off and no Siri trait changes (Aziz, the iOS owner, undid #52414 there).
+/// Leo, 2026-11-23: "as for the composer, let's just unify it. like how the chatgpt one has it
+/// combined", "too much space between the text and the buttons at the bottom", the send button
+/// "has no reason to be white on whatever", block the Siri popup, and autocorrect on in the GUI.
 @MainActor
 @Suite struct ComposerUnifiedTests {
     static let line: CGFloat = 20.3
@@ -94,6 +97,17 @@ import Testing
         #expect(CmuxMobileAccentTheme.ink(on: CmuxMobileRGBA(hex: "#FFFFFF")) == CmuxMobileRGBA(hex: "#000000"))
         #expect(CmuxMobileAccentTheme.ink(on: CmuxMobileRGBA(hex: "#0064D1")) == CmuxMobileRGBA(hex: "#FFFFFF"))
         #expect(CmuxMobileAccentTheme.ink(on: CmuxMobileRGBA(hex: "#89b4fa")) == CmuxMobileRGBA(hex: "#000000"))
+    }
+
+    @Test func siriSuggestionsAreOffAndAutocorrectIsNotTouched() {
+        let view = UITextView()
+        view.autocorrectionType = .yes
+        view.textContentType = .emailAddress
+        ComposerTextTraits.blockSiriSuggestions(view)
+        #expect(view.inlinePredictionType == .no)
+        #expect(view.textContentType == nil)
+        #expect(view.writingToolsBehavior == UIWritingToolsBehavior.none)
+        #expect(view.autocorrectionType == .yes)
     }
     #endif
 }

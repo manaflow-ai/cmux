@@ -3,8 +3,8 @@
 //! request per connection (`Connection: close`). `http://` and `ws://` are accepted only for
 //! a loopback hub (development).
 
-use crate::Res;
 use crate::b64;
+use crate::Res;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
@@ -412,7 +412,7 @@ impl WebSocket {
                             | io::ErrorKind::Interrupted
                     ) =>
                 {
-                    return Ok(None);
+                    return Ok(None)
                 }
                 Err(e) => return Err(e.into()),
             }

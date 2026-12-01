@@ -79,12 +79,7 @@ fi
 
 command -v bun >/dev/null 2>&1 || { echo "error: the web bundle matrix needs bun (webviews/package.json pins it)" >&2; exit 2; }
 command -v node >/dev/null 2>&1 || { echo "error: the web bundle matrix needs node 22.18 or newer" >&2; exit 2; }
-# A scratch OUT this script made (no --out) goes on green: nothing reads its bundles or logs after, and kept, each
-# run left 40-50 MB in the session TMPDIR until the session was swept (2026-11-29: five
-# web-bundle-matrix.* in one session on a lane VM). A red keeps it: the log path it prints is the next read.
-# CMUX_WEB_MATRIX_KEEP_OUT=1 keeps a green one too.
-MADE_OUT=0
-[ -n "$OUT" ] || { OUT="$(mktemp -d "${TMPDIR:-/tmp}/web-bundle-matrix.XXXXXX")"; MADE_OUT=1; }
+[ -n "$OUT" ] || OUT="$(mktemp -d "${TMPDIR:-/tmp}/web-bundle-matrix.XXXXXX")"
 mkdir -p "$OUT/logs" "$OUT/bundles"
 export OUT
 cd "$ROOT"
@@ -215,4 +210,3 @@ for i in "${!JOB_NAMES[@]}"; do
   printf '  %-26s %ss\n' "${JOB_NAMES[$i]}" "$( [ -f "$s" ] && cut -d' ' -f2 "$s" || echo - )"
 done
 echo "web bundle matrix: green in ${elapsed}s ($TOTAL jobs, $JOBS at a time)"
-if [ "$MADE_OUT" = 1 ] && [ "${CMUX_WEB_MATRIX_KEEP_OUT:-0}" = 0 ]; then rm -rf -- "$OUT"; fi

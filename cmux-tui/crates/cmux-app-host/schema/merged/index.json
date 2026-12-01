@@ -672,7 +672,6 @@
     "pane.focus",
     "pane.moveToNewWindow",
     "pane.moveToNewWorkspace",
-    "pane.moveToWorkspace",
     "pane.screenshot",
     "pane.setBackground",
     "pane.setTint",

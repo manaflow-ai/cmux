@@ -119,8 +119,7 @@ def manifest_target_paths() -> set[str]:
     (CmuxNextTestExitTrace lives in Tests/Support), else the SwiftPM default directory."""
     manifest = (ROOT / PACKAGE / "Package.swift").read_text(encoding="utf-8")
     paths = set()
-    # Comment lines may sit between `.testTarget(` and `name:` (CmuxScreenKitTests has three).
-    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\((?:\s*//[^\n]*)*\s*name:\s*"([^"]+)"', manifest):
+    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\(\s*name:\s*"([^"]+)"', manifest):
         # Only the target's own top-level `path:` argument: the last target in the list must not read one further
         # down (the package dependencies' `.package(path:)` follow it since #24978), nor one in a nested call.
         arguments = call_arguments(manifest, start.end())
@@ -169,9 +168,6 @@ NOT_A_BUILD_INPUT = {
     # local-build-cache-preflight.py (reload.sh) hashes it into the SwiftPM cache key: it picks which cache a
     # build restores, never what the build makes.
     "scripts/ci/swiftpm-cache-layout",
-    # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
-    # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
-    "scripts/ci/nightly_fallback_covers.py",
 }
 
 
@@ -351,31 +347,6 @@ class GraphGenerator(unittest.TestCase):
 
             with mock.patch.object(Path, "exists", exists):
                 self.assertEqual(generator.literal_reads(Path(directory)), ["plans/cmux-next/actions.md"])
-
-
-class CefShimInputs(unittest.TestCase):
-    """cef_shim: what only scripts/cmux-next/build-cef-shim.sh compiles (CEF_SHIM_INPUTS). #66874 merged a shim that
-    did not compile with the fleet's app compile green; the nightly was the first thing to compile it."""
-
-    def test_a_shim_compile_input_asks_for_the_mac_release_compile(self):
-        for changed in ([f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], [f"{PACKAGE}/CEFShim/src/download_state.h"],
-                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
-                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"]):
-            for labels in (set(), {"full-ci"}):
-                with self.subTest(changed=changed, labels=labels):
-                    values = outputs(route(ROOT, "pull_request", changed, labels))
-                    self.assertEqual((values["cef_shim"], values["mac_release"], values["native"], values["macos"]),
-                                     ("true", "true", "true", "true"))
-
-    def test_nothing_else_sets_it(self):
-        for changed in ([f"{PACKAGE}/CEFShim/tests/download_state_test.cpp"], [f"{PACKAGE}/Package.swift"],
-                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/CEFShimABI.swift"], ["scripts/cmux-next/ensure-cef.sh"],
-                        ["webviews/src/main.tsx"]):
-            with self.subTest(changed=changed):
-                self.assertEqual(outputs(route(ROOT, "pull_request", changed, set()))["cef_shim"], "false")
-        # The push run is as it was: its Release compile path does not read this.
-        self.assertEqual(outputs(route(ROOT, "push", [f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], set()))["cef_shim"],
-                         "false")
 
 
 class MacReleaseInputs(unittest.TestCase):

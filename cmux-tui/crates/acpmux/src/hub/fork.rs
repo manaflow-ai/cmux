@@ -1207,7 +1207,6 @@ impl Hub {
         meta.owner_credential = carried.is_some();
         let new = self.make_session(meta);
         *new.credential.lock().unwrap_or_else(|e| e.into_inner()) = carried;
-        self.keep_held_credential(&new);
         match made {
             Made::ClaudeResume => *new.fork_from.lock().unwrap() = Some(sid.clone()),
             Made::AgentInFork => {
@@ -1850,10 +1849,10 @@ impl Drop for Reserved<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_same_folder_tests.rs"]
 mod same_folder_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_parent_side_servers_tests.rs"]
 mod parent_side_servers_tests;

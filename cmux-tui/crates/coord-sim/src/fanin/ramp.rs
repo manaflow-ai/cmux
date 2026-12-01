@@ -169,16 +169,7 @@ fn summarize(cfg: &Cfg, tables: &[Value]) -> Value {
                         "cpu_pct_per_added_session": d("/controller/cpu_pct").map(r3)}))
         })
         .collect();
-    // Met only against a smaller ramp (a lone 2000 ramp is its own base: every ratio 1.0), and only
-    // by a clean 2000 one: no gaps (a host never linked, prompts failed) and nothing lost.
-    let clean = |t: &Value| {
-        t.get("error").is_none()
-            && t["gaps"].as_array().is_none_or(Vec::is_empty)
-            && t.pointer("/events/lost").and_then(Value::as_u64).unwrap_or(0) == 0
-            && t.pointer("/events/fanout_lost").and_then(Value::as_u64).unwrap_or(0) == 0
-    };
-    let below = base.and_then(|b| b["n"].as_u64()).is_some_and(|n| n < 2000);
-    let reached_2000 = below && tables.iter().any(|t| t["n"] == json!(2000) && clean(t));
+    let reached_2000 = tables.iter().any(|t| t["n"] == json!(2000) && t.get("error").is_none());
     json!({
         "schema": "fanin-summary.v1",
         "hosts": cfg.hosts, "rate_per_session": cfg.rate, "window_s": cfg.window_s,
@@ -844,11 +835,6 @@ fn ramp_in<'s>(
         let _ = c.join();
     }
     let gauges = fleet::status_json(&ctrl_rec);
-    // Each host's own gauges (prompt legs past the link live there), beside the controller's.
-    for (i, d) in fleet_guard.0.iter().take(h).enumerate() {
-        let hs = fleet::status_json(&d.rec);
-        let _ = std::fs::write(dir.join(format!("h{i:02}-status.json")), format!("{hs:#}\n"));
-    }
     let hosts_last =
         samp.hosts_last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
     let ctrl_samples =

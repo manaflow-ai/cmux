@@ -31,19 +31,13 @@ set -euo pipefail
 # tests, jobs 140850174447 and 140851740236, 2026-11-28; entry
 # v0-rust-cmux-tui-acpmux-tests-ad0a7f2f...). With a directory there, tar cannot lay a saved
 # link over it, so such an entry restores everything else and the job runs.
-# Best effort: a ~/.cargo this user cannot write (a pool slot's) is no reason to fail the step; the check below
-# gives that runner a CARGO_HOME of its own, where the registry is a fresh directory.
 registry="${CARGO_HOME:-${HOME:-}/.cargo}/registry"
 if [[ "$registry" == /* ]]; then
   if [[ -L "$registry" ]]; then
-    target="$(readlink "$registry" || true)"
-    if rm -f "$registry" 2>/dev/null; then
-      echo "::warning::$registry was a link (to $target); replaced with a directory"
-    else
-      echo "::warning::$registry is a link (to $target) this user cannot replace"
-    fi
+    echo "::warning::$registry was a link (to $(readlink "$registry")); replaced with a directory"
+    rm -f "$registry"
   fi
-  mkdir -p "$registry" 2>/dev/null || echo "cannot make $registry here"
+  mkdir -p "$registry"
 fi
 
 # dtolnay/rust-toolchain writes CARGO_HOME=$HOME/.cargo to GITHUB_ENV: that is
