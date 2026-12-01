@@ -46,12 +46,12 @@ pub struct SessionList {
 }
 
 impl SessionList {
-    pub fn new(n: usize) -> Self {
+    pub fn new(n: usize) -> Result<Self, String> {
         let runtime: &'static tokio::runtime::Runtime = Box::leak(Box::new(
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .expect("icount runtime"),
+                .map_err(|e| format!("icount runtime: {e}"))?,
         ));
         let guard = runtime.enter();
         let store = crate::store::MemoryStore::default();
@@ -63,11 +63,11 @@ impl SessionList {
                 "status": "idle", "createdAt": 1, "updatedAt": i + 1,
                 "preview": "A short reply the agent wrote at the end of its last turn",
             }))
-            .expect("icount meta");
-            crate::store::Store::save(&store, &meta).expect("icount save");
+            .map_err(|e| format!("icount meta: {e}"))?;
+            crate::store::Store::save(&store, &meta).map_err(|e| format!("icount save: {e}"))?;
         }
         let hub = crate::hub::Hub::new(crate::config::Config::default(), Box::new(store));
-        Self { hub, _guard: guard }
+        Ok(Self { hub, _guard: guard })
     }
 
     /// One whole-list read with tools (`session/list` with no `limit`), as the app's and each
