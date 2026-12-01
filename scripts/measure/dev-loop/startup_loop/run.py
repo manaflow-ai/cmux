@@ -162,9 +162,12 @@ def classify(procs):
             continue
         if base in ("ld", "ld64", "ld-prime", "ld64.lld"):
             cls = "link"
-        elif base in ("clang", "clang++"):
+        elif base in ("clang", "clang++", "swiftc", "swift-driver", "swift"):
+            # A driver whose child is ld is a link: the app stub links through clang, and the CmuxNextApp framework (a
+            # SwiftPM dynamic product) through swiftc. Counted as compile, that framework link sat in the compile stage
+            # while the link floor (every Ld command in the log) already holds it.
             cls = "link" if any(os.path.basename(c["path"]) in ("ld", "ld64", "ld-prime") for c in by_pid.get(r["pid"], [])) else "compile"
-        elif base in ("swift-frontend", "swiftc", "swift-driver", "swift"):
+        elif base == "swift-frontend":
             cls = "compile"
         elif base == "codesign":
             cls = "sign"
@@ -220,7 +223,7 @@ def compile_by_owner(procs, t0, t1, top=12):
         base = os.path.basename(r["path"]) or r["name"]
         if r["end"] is None or base not in COMPILE_TOOLS:
             continue
-        if base in ("clang", "clang++") and any(os.path.basename(c["path"]) in ("ld", "ld64", "ld-prime")
+        if base in ("clang", "clang++", "swiftc", "swift-driver", "swift") and any(os.path.basename(c["path"]) in ("ld", "ld64", "ld-prime")
                                                 for c in by_ppid.get(r["pid"], [])):
             continue
         comp.append((r["start"], r["end"], "%s @ %s" % (base, owner_of(r, by_pid))))
@@ -1113,6 +1116,13 @@ def self_test():
     spans = [("compile", 0, 100), ("link", 90, 150), ("sign", 140, 160), ("quit", 170, 200)]
     got = sweep(spans, 0, 210)
     assert got == {"compile": 100, "link": 50, "sign": 10, "quit": 30}, got
+    linked = classify([
+        {"pid": 1, "ppid": 0, "path": "/X/swiftc", "name": "swiftc", "start": 0, "end": 50},
+        {"pid": 2, "ppid": 1, "path": "/X/ld", "name": "ld", "start": 5, "end": 45},
+        {"pid": 3, "ppid": 0, "path": "/X/swiftc", "name": "swiftc", "start": 60, "end": 90},
+        {"pid": 4, "ppid": 3, "path": "/X/swift-frontend", "name": "swift-frontend", "start": 61, "end": 89},
+    ])
+    assert linked == [("link", 0, 50), ("link", 5, 45), ("compile", 60, 90), ("compile", 61, 89)], linked
     procs = [
         {"pid": 1, "ppid": 0, "path": "/X/SWBBuildService", "name": "SWBBuildService", "start": 0, "end": 300},
         {"pid": 2, "ppid": 1, "path": "/X/swift-frontend", "name": "swift-frontend", "start": 10, "end": 60},
