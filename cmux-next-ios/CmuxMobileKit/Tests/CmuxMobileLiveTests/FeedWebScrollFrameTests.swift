@@ -126,11 +126,19 @@ extension FeedWebEngineBoundTests {
             let stalls = moving.filter { $0.intervalMs > 150 }
             let resizedMoving = moving.filter { $0.intervalMs <= 150 && $0.resized > 0 }
             let budget = 1000.0 / 60
-            // What a loaded runner adds to the Feed's own scroll: a 6-core CI Mac ran a moving frame with no web work
-            // in it (no reveal, no resize, 0.04 ms of paint signal) at 17.2 ms. Frames are judged past the budget and
-            // that; the strict count is reported.
+            // A moving frame with web work in it (a drawing revealed, a row re-laid out for its height, more rows on
+            // screen holding a web view than the frame before) is held to the frame's budget. One with none is the Feed's own scroll, which other
+            // suites' work in the same test process can push past it on a loaded runner: a 6-core CI Mac ran one with no
+            // reveal, no resize and 0.04 ms of paint signal at 17.2 ms (moving median 8.6 ms
+            // in that run, 0.9 ms in another on the same runner class).
+            // That frame gets a quarter more; the slack makes this red less likely, it does not remove its cause. The
+            // strict count is reported.
             let slack = budget / 4
-            let overBudget = moving.filter { $0.cpuMs > budget + slack }
+            func webWork(_ f: ScrollFrame) -> Bool {
+                let before = f.index > 0 ? frames[f.index - 1].held : f.held
+                return (f.reveals ?? 0) > 0 || f.resized > 0 || f.held > before
+            }
+            let overBudget = moving.filter { $0.cpuMs > (webWork($0) ? budget : budget + slack) }
             let overStrict = moving.filter { $0.cpuMs > budget }
             let still = frames.filter { !$0.moving }
             let attachedInStops = still.map(\.held).max() ?? 0
@@ -150,7 +158,7 @@ extension FeedWebEngineBoundTests {
             // still: the worst of them by main-thread time.
             let revealFrames = frames.filter { ($0.reveals ?? 0) > 0 }
             let worstReveal = revealFrames.max { $0.cpuMs < $1.cpuMs }
-            let revealsOverBudget = revealFrames.filter { $0.cpuMs > budget + slack }
+            let revealsOverBudget = revealFrames.filter { $0.cpuMs > budget }
             Attachment.record(tsv, named: "webbound-scroll-in-frames.tsv")
             func describe(_ f: ScrollFrame) -> String {
                 "#\(f.index) cpu=\(String(format: "%.1f", f.cpuMs))ms interval=\(String(format: "%.1f", f.intervalMs))ms resized=\(f.resized) held=\(f.held)"
@@ -169,9 +177,9 @@ extension FeedWebEngineBoundTests {
             let resizedList = resizedMoving.prefix(4).map(describe).joined(separator: "; ")
             let overList = overBudget.prefix(4).map(describe).joined(separator: "; ")
             #expect(resizedMoving.isEmpty, "\(resizedMoving.count) frames re-laid rows out for their measured heights while the Feed moved: \(resizedList)")
-            #expect(overBudget.isEmpty, "\(overBudget.count) moving frames' main thread worked past the \(String(format: "%.1f", budget)) ms frame by over \(String(format: "%.1f", slack)) ms: \(overList)")
+            #expect(overBudget.isEmpty, "\(overBudget.count) moving frames' main thread worked past the \(String(format: "%.1f", budget)) ms frame (\(String(format: "%.1f", budget + slack)) ms with no web work in it): \(overList)")
             // A reveal (two animation frames in the page, then a 1-pixel snapshot after the screen updates) costs its frame
-            // no more than the budget (and the runner's slack) either, moving or still.
+            // no more than the budget either, moving or still.
             #expect(revealsOverBudget.isEmpty, "\(revealsOverBudget.count) frames that revealed a drawing worked past the frame: \(revealsOverBudget.prefix(4).map(describe).joined(separator: "; "))")
         }
     }

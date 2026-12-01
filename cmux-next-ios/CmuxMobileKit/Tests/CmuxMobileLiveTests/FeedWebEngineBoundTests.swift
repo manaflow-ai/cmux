@@ -244,7 +244,7 @@ import UIKit
             // From a Feed whose rows on screen all hold theirs: a row still taking one is not the walk making one.
             // A loaded runner can take longer to get there (a 6-core CI Mac, each WebContent process a second to
             // launch, missed 8 s twice); a Feed not at rest by then still counts, by the rows on screen that take
-            // one during the walk (`tookOnScreen`).
+            // one during the walk (`tookOnScreen`). At rest the walk makes none, as before.
             let rested = await Self.restingWithRowsShown(rig, seconds: 30)
             Self.renderer.resetPeak()
             let before = Self.renderer.census
@@ -267,7 +267,8 @@ import UIKit
             let offScreenHolders = kept.filter { !onScreen.contains(ObjectIdentifier($0)) && Self.holdsWebView($0) }.count
             let visible = Self.visibleWebRows(rig.table)
             let shownHolding = Self.onScreenCells(rig.table).filter(Self.holdsWebView).count
-            // Rows on screen that held none before the walk and hold one now: at rest, none.
+            // Cells on screen that held none before the walk and hold one now (a cell, not a row: a row that got a new
+            // cell counts too, so this bound is used only when the Feed did not rest).
             let tookOnScreen = Self.onScreenCells(rig.table)
                 .filter { Self.holdsWebView($0) && !holdingBefore.contains(ObjectIdentifier($0)) }.count
             let made = after.created - before.created
@@ -276,7 +277,9 @@ import UIKit
             Self.report("ax-walk", "rows=\(n) rest=\(rested ? "yes" : "none") visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
             #expect(kept.count == n, "the walk got \(kept.count) cells for \(n) rows")
             #expect(heldWhenMade == 0, "\(heldWhenMade) cells the walk was handed for rows off screen held a web view")
-            #expect(made <= tookOnScreen, "the walk made \(made) web views (one WebContent process each); rows on screen took \(tookOnScreen) (rest=\(rested ? "yes" : "none"))")
+            // At rest the walk makes none. Not at rest, at most one for each cell on screen that took one during it.
+            #expect(rested ? made == 0 : made <= tookOnScreen,
+                    "the walk made \(made) web views (one WebContent process each); cells on screen took \(tookOnScreen) (rest=\(rested ? "yes" : "none"))")
             #expect(offScreenHolders == 0, "\(offScreenHolders) cells the walk built for rows off screen hold a web view")
             #expect(Self.feedHosts <= visible, "\(Self.feedHosts) Feed rows hold a web view with \(visible) web rows on screen: \(after) \(rows)")
             #expect(shownHolding == visible, "\(shownHolding) of \(visible) rows on screen hold a web view after the walk")
