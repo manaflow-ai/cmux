@@ -206,3 +206,43 @@ fn a_host_with_no_cpu_reading_reports_none() {
     let v = m.sample_at(t0 + Duration::from_secs(120)).unwrap();
     assert_eq!((v.cpu_busy_pct, v.cpu_p50_pct, v.cpu_window_s), (None, None, None));
 }
+
+#[test]
+fn swap_growth_is_the_rise_of_swap_in_use_not_swap_out_traffic() {
+    // 2026-12-01 03:23Z a 48-core dedicated host: 597 MB swapped out in 20 s (1790 MB/min by pswpout) while swap in
+    // use fell 779 -> 715 MB. Growth is the change in use, floored at 0.
+    let probe = Arc::new(FakeProbe::default());
+    let set = |used: u64, out: u64| {
+        *probe.sample.lock().unwrap() =
+            Sample { swap_used_bytes: Some(used), swapout_bytes: Some(out), ..calm() }
+    };
+    let m = meter(&probe);
+    let t0 = Instant::now();
+    set(779 << 20, 10 << 30);
+    assert_eq!(m.sample_at(t0).unwrap().swap_mb_per_min, None);
+    set(715 << 20, (10 << 30) + (597 << 20));
+    let v = m.sample_at(t0 + Duration::from_secs(20)).unwrap();
+    assert_eq!((v.swap_mb_per_min, v.ok), (Some(0.0), true), "{v:?}");
+    // 0, 64 (the line: not over) and 730 MB/min of real growth, a minute apart.
+    let mut used = 715u64 << 20;
+    for (i, (mb, over)) in [(0u64, false), (64, false), (730, true)].into_iter().enumerate() {
+        used += mb << 20;
+        set(used, 1 << 40);
+        let v = m.sample_at(t0 + Duration::from_secs(20 + 60 * (i as u64 + 1))).unwrap();
+        assert_eq!(v.swap_mb_per_min, Some(mb as f64), "{mb} MB/min");
+        assert_eq!(v.over.iter().any(|o| o.starts_with("swap")), over, "{mb} MB/min: {v:?}");
+    }
+}
+
+#[test]
+fn the_swap_out_counter_is_the_fallback_and_never_mixed_with_swap_in_use() {
+    let probe = Arc::new(FakeProbe::default());
+    let m = meter(&probe);
+    let t0 = Instant::now();
+    *probe.sample.lock().unwrap() = Sample { swapout_bytes: Some(1 << 30), ..calm() };
+    m.sample_at(t0).unwrap();
+    // Now swap in use reads: a different kind, so a new baseline, not a rate.
+    *probe.sample.lock().unwrap() =
+        Sample { swap_used_bytes: Some(5 << 30), swapout_bytes: Some(1 << 30), ..calm() };
+    assert_eq!(m.sample_at(t0 + Duration::from_secs(30)).unwrap().swap_mb_per_min, None);
+}

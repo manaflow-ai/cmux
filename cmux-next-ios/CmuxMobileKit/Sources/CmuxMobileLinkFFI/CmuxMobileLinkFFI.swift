@@ -3845,8 +3845,9 @@ public func FfiConverterTypeFollowCamera_lower(_ value: FollowCamera) -> UInt64 
  * members' group over refreshes while it is in flight, and after the Mac's
  * yes until a refresh shows it or `GROUP_EDIT_CONFIRM_WINDOW` passes; then the Mac's
  * state wins again (another device may change it). Only the latest edit of a
- * workspace counts: a refused earlier tap does not undo a later one. Each
- * refreshed row's hold is `pending_group_edit_step`.
+ * workspace counts: a refused earlier tap does not undo a later one, and a
+ * refused latest tap goes back to what the Mac holds, not to an earlier tap
+ * the Mac never took. Each refreshed row's hold is `pending_group_edit_step`.
  */
 public protocol GroupEditLedgerProtocol: AnyObject, Sendable {
     
@@ -3872,10 +3873,14 @@ public protocol GroupEditLedgerProtocol: AnyObject, Sendable {
     func isEmpty()  -> Bool
     
     /**
-     * The Mac refused the edit: the workspaces it was still the latest edit
-     * of (those to roll back), in the order given.
+     * The Mac refused the edit. `rows` are its workspaces with the group each showed just
+     * before it. Returns the workspaces it was still the latest edit of (those to roll back),
+     * in the order given, each with the group the Mac holds: an earlier edit's group the Mac
+     * accepted, or the group shown before this run of edits, never an earlier tap the Mac
+     * refused too (eight quick folder taps, all refused when their channel closed, left the
+     * folder as the seventh tap had it, closed, while the Mac had it open; 2026-11-28).
      */
-    func refused(workspaceIds: [String], generation: UInt64)  -> [String]
+    func refused(rows: [GroupEditRow], generation: UInt64)  -> [GroupEditRow]
     
     /**
      * Forgets every edit (sign-in); generations keep counting, so a request
@@ -3902,8 +3907,9 @@ public protocol GroupEditLedgerProtocol: AnyObject, Sendable {
  * members' group over refreshes while it is in flight, and after the Mac's
  * yes until a refresh shows it or `GROUP_EDIT_CONFIRM_WINDOW` passes; then the Mac's
  * state wins again (another device may change it). Only the latest edit of a
- * workspace counts: a refused earlier tap does not undo a later one. Each
- * refreshed row's hold is `pending_group_edit_step`.
+ * workspace counts: a refused earlier tap does not undo a later one, and a
+ * refused latest tap goes back to what the Mac holds, not to an earlier tap
+ * the Mac never took. Each refreshed row's hold is `pending_group_edit_step`.
  */
 open class GroupEditLedger: GroupEditLedgerProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -4018,14 +4024,18 @@ open func isEmpty() -> Bool  {
 }
     
     /**
-     * The Mac refused the edit: the workspaces it was still the latest edit
-     * of (those to roll back), in the order given.
+     * The Mac refused the edit. `rows` are its workspaces with the group each showed just
+     * before it. Returns the workspaces it was still the latest edit of (those to roll back),
+     * in the order given, each with the group the Mac holds: an earlier edit's group the Mac
+     * accepted, or the group shown before this run of edits, never an earlier tap the Mac
+     * refused too (eight quick folder taps, all refused when their channel closed, left the
+     * folder as the seventh tap had it, closed, while the Mac had it open; 2026-11-28).
      */
-open func refused(workspaceIds: [String], generation: UInt64) -> [String]  {
-    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+open func refused(rows: [GroupEditRow], generation: UInt64) -> [GroupEditRow]  {
+    return try!  FfiConverterSequenceTypeGroupEditRow.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_method_groupeditledger_refused(
             self.uniffiCloneHandle(),
-        FfiConverterSequenceString.lower(workspaceIds),
+        FfiConverterSequenceTypeGroupEditRow.lower(rows),
         FfiConverterUInt64.lower(generation),$0
     )
 })
@@ -21412,6 +21422,11 @@ public enum MacLinkFailureKind: Equatable, Hashable {
      * The Mac refused this iPhone.
      */
     case notAllowed
+    /**
+     * Tailscale only: the tailnet could not carry the dial, and why.
+     */
+    case tailscale(problem: TailnetFailure
+    )
 
 
 
@@ -21441,6 +21456,9 @@ public struct FfiConverterTypeMacLinkFailureKind: FfiConverterRustBuffer {
         
         case 4: return .notAllowed
         
+        case 5: return .tailscale(problem: try FfiConverterTypeTailnetFailure.read(from: &buf)
+        )
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -21464,6 +21482,11 @@ public struct FfiConverterTypeMacLinkFailureKind: FfiConverterRustBuffer {
         case .notAllowed:
             writeInt(&buf, Int32(4))
         
+        
+        case let .tailscale(problem):
+            writeInt(&buf, Int32(5))
+            FfiConverterTypeTailnetFailure.write(problem, into: &buf)
+            
         }
     }
 }
@@ -21592,6 +21615,11 @@ public enum MacReachabilityKind: Equatable, Hashable {
     case serviceDown
     case authRequired
     case notAllowed
+    /**
+     * Tailscale only: the tailnet could not carry the dial.
+     */
+    case tailscale(problem: TailnetFailure
+    )
     case phoneOffline
 
 
@@ -21634,7 +21662,10 @@ public struct FfiConverterTypeMacReachabilityKind: FfiConverterRustBuffer {
         
         case 9: return .notAllowed
         
-        case 10: return .phoneOffline
+        case 10: return .tailscale(problem: try FfiConverterTypeTailnetFailure.read(from: &buf)
+        )
+        
+        case 11: return .phoneOffline
         
         default: throw UniffiInternalError.unexpectedEnumCase
         }
@@ -21682,8 +21713,13 @@ public struct FfiConverterTypeMacReachabilityKind: FfiConverterRustBuffer {
             writeInt(&buf, Int32(9))
         
         
-        case .phoneOffline:
+        case let .tailscale(problem):
             writeInt(&buf, Int32(10))
+            FfiConverterTypeTailnetFailure.write(problem, into: &buf)
+            
+        
+        case .phoneOffline:
+            writeInt(&buf, Int32(11))
         
         }
     }
@@ -24016,6 +24052,113 @@ public func FfiConverterTypeTabsEvent_lower(_ value: TabsEvent) -> RustBuffer {
 // Note that we don't yet support `indirect` for enums.
 // See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
 /**
+ * Why a Tailscale-only dial failed, from its error text (the app's message
+ * and its fallback to the built-in transport).
+ */
+
+public enum TailnetFailure: Equatable, Hashable {
+    
+    /**
+     * Tailscale is off or not connected on this iPhone.
+     */
+    case phoneOff
+    /**
+     * Tailscale is off on the Mac.
+     */
+    case macOff
+    /**
+     * The Mac's tailnet address did not answer.
+     */
+    case unreachable
+    /**
+     * The Mac never answered (its cmux predates Tailscale-only links, or it slept).
+     */
+    case noAnswer
+    /**
+     * The cmux service does not relay Tailscale-only dials yet.
+     */
+    case serviceTooOld
+
+
+
+
+
+}
+
+#if compiler(>=6)
+extension TailnetFailure: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeTailnetFailure: FfiConverterRustBuffer {
+    typealias SwiftType = TailnetFailure
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> TailnetFailure {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .phoneOff
+        
+        case 2: return .macOff
+        
+        case 3: return .unreachable
+        
+        case 4: return .noAnswer
+        
+        case 5: return .serviceTooOld
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: TailnetFailure, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .phoneOff:
+            writeInt(&buf, Int32(1))
+        
+        
+        case .macOff:
+            writeInt(&buf, Int32(2))
+        
+        
+        case .unreachable:
+            writeInt(&buf, Int32(3))
+        
+        
+        case .noAnswer:
+            writeInt(&buf, Int32(4))
+        
+        
+        case .serviceTooOld:
+            writeInt(&buf, Int32(5))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTailnetFailure_lift(_ buf: RustBuffer) throws -> TailnetFailure {
+    return try FfiConverterTypeTailnetFailure.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeTailnetFailure_lower(_ value: TailnetFailure) -> RustBuffer {
+    return FfiConverterTypeTailnetFailure.lower(value)
+}
+
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
  * What a tap on an agent's row did.
  */
 
@@ -24313,6 +24456,11 @@ public enum Transport: Equatable, Hashable {
     
     case webRtc
     case wireGuard
+    /**
+     * Tailscale only: plain TCP over the person's tailnet, through the
+     * Tailscale app's VPN; the built-in WireGuard never runs.
+     */
+    case tailnet
 
 
 
@@ -24338,6 +24486,8 @@ public struct FfiConverterTypeTransport: FfiConverterRustBuffer {
         
         case 2: return .wireGuard
         
+        case 3: return .tailnet
+        
         default: throw UniffiInternalError.unexpectedEnumCase
         }
     }
@@ -24352,6 +24502,10 @@ public struct FfiConverterTypeTransport: FfiConverterRustBuffer {
         
         case .wireGuard:
             writeInt(&buf, Int32(2))
+        
+        
+        case .tailnet:
+            writeInt(&buf, Int32(3))
         
         }
     }
@@ -26077,6 +26231,30 @@ fileprivate struct FfiConverterOptionTypeMacRecoveryResult: FfiConverterRustBuff
         switch try readInt(&buf) as Int8 {
         case 0: return nil
         case 1: return try FfiConverterTypeMacRecoveryResult.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionTypeTailnetFailure: FfiConverterRustBuffer {
+    typealias SwiftType = TailnetFailure?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterTypeTailnetFailure.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterTypeTailnetFailure.read(from: &buf)
         default: throw UniffiInternalError.unexpectedOptionalTag
         }
     }
@@ -28012,6 +28190,19 @@ public func resetWarmState()async   {
         )
 }
 /**
+ * The phone app went to (`true`) or came back from (`false`) the
+ * background (`LinkMachine.isBackgrounded`). While it is there no
+ * WireGuard session re-probes a dead direct path every 750 ms while
+ * relayed; the path keeps its 30 s turn, so a backgrounded phone does not
+ * wake its radio for it. False until the app says.
+ */
+public func setAppBackgrounded(backgrounded: Bool)  {try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_set_app_backgrounded(
+        FfiConverterBool.lower(backgrounded),$0
+    )
+}
+}
+/**
  * A dev build's cloud data space, `dev:<slug>` (Swift `CMUXBuildSpace`),
  * set once at launch by the app's composition root before any `connect`
  * or `prewarm`: every `GET /v1/ice` and signaling upgrade then carries
@@ -28070,6 +28261,27 @@ public func setRouteLiteralsPath(path: String) -> UInt32  {
     return try!  FfiConverterUInt32.lift(try! rustCall() {
     uniffi_cmux_mobile_link_ffi_fn_func_set_route_literals_path(
         FfiConverterString.lower(path),$0
+    )
+})
+}
+/**
+ * The Tailscale-only failure `message` (a dial error's text) names, if any.
+ */
+public func tailnetFailure(message: String) -> TailnetFailure?  {
+    return try!  FfiConverterOptionTypeTailnetFailure.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tailnet_failure(
+        FfiConverterString.lower(message),$0
+    )
+})
+}
+/**
+ * Whether this device has a tailnet address now (the Tailscale app's VPN is
+ * connected): Settings > Connection shows it, and a Tailscale-only dial
+ * fails at once without it.
+ */
+public func tailscaleConnected() -> Bool  {
+    return try!  FfiConverterBool.lift(try! rustCall() {
+    uniffi_cmux_mobile_link_ffi_fn_func_tailscale_connected($0
     )
 })
 }
@@ -29727,6 +29939,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_func_reset_warm_state() != 25219) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_set_app_backgrounded() != 56864) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_build_space() != 53497) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -29740,6 +29955,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_set_route_literals_path() != 31443) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tailnet_failure() != 62433) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_func_tailscale_connected() != 55466) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_func_terminal_lean_stream_capabilities() != 31447) {
@@ -30915,7 +31136,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_is_empty() != 55538) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_refused() != 37589) {
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_refused() != 51551) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_groupeditledger_remove_all() != 48068) {
