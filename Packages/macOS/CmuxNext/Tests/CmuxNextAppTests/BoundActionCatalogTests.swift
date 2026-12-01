@@ -38,6 +38,9 @@ struct BoundActionCatalogTests {
         // Quit Completely (`app.backgroundReady`, ask-b2b0f899c1): its Rust catalog row rides the
         // cmux-background-ready re-pin.
         "quitCompletely",
+        // Create Team… in the palette (the first-time user walkthrough, 2026-12-01) binds with its Rust row
+        // (catalog/account.rs) in the same pull request; the re-pin carries it.
+        "accounts.createTeam",
     ]
 
     @Test func everyBoundActionIsInTheCatalog() {
