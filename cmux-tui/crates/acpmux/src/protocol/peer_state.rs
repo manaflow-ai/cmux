@@ -53,11 +53,16 @@ pub enum MachineLink {
     /// A Cloud machine that is paused; it resumes on use. Not sent by acpmux yet (the Cloud
     /// carrier does not carry acpmux until carrier slice 3); a renderer draws it when sent.
     Paused,
+    /// Not dialed, on purpose: nothing has used it since this daemon started, or its link closed
+    /// after it went unused (`peer_demand.rs`). Using it connects it; it was reachable when last
+    /// linked, unless it is `offline` instead. Folded to `connected` for an older app, which then
+    /// lets a person pick it, and the pick connects it.
+    Idle,
 }
 
 impl MachineLink {
     /// Every state, in the order of the enum: a renderer's table test walks it.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Connected,
         Self::Connecting,
         Self::Reconnecting,
@@ -67,12 +72,13 @@ impl MachineLink {
         Self::AuthFailed,
         Self::UpdateRequired,
         Self::Paused,
+        Self::Idle,
     ];
 
     /// Its `state` for an app that knows only the five older words.
     pub fn folded(self) -> PeerLinkState {
         match self {
-            Self::Connected => PeerLinkState::Connected,
+            Self::Connected | Self::Idle => PeerLinkState::Connected,
             Self::Connecting => PeerLinkState::Connecting,
             Self::Reconnecting | Self::Restarting => PeerLinkState::Reconnecting,
             Self::Degraded => PeerLinkState::Degraded,
@@ -94,6 +100,7 @@ impl MachineLink {
             Self::AuthFailed => "authFailed",
             Self::UpdateRequired => "updateRequired",
             Self::Paused => "paused",
+            Self::Idle => "idle",
         }
     }
 }
@@ -127,6 +134,33 @@ pub enum DownCause {
     PeerDown,
     /// The peer refused this daemon's token.
     Auth,
+}
+
+/// How an open link feels to a person typing or chatting over it (`quality`), as a game's ping
+/// bar says it: `good`, `slow` or `poor`, from its measured round trip and late pings, with
+/// hysteresis so it does not flap (`peer_link_quality.rs`). Null until the link measured a
+/// round trip, and while it is not up.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkTier {
+    /// Within 200 ms and 5 % late pings: typing feels local.
+    Good,
+    /// Within 500 ms and 20 % late pings: each keystroke and send visibly waits a little.
+    Slow,
+    /// Anything worse: the link is up, but slow enough that it can look stuck.
+    Poor,
+}
+
+impl LinkTier {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Good => "good",
+            Self::Slow => "slow",
+            Self::Poor => "poor",
+        }
+    }
 }
 
 /// Why a peer's route last went down (`downReason`): what the failed dial or the dropped path
@@ -184,6 +218,19 @@ impl DialFail {
 fn known_dial_fail<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Option<DialFail>, D::Error> {
+    known_word(deserializer)
+}
+
+/// `quality`'s word, or null for one this build does not know (a newer daemon's tier).
+fn known_tier<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LinkTier>, D::Error> {
+    known_word(deserializer)
+}
+
+fn known_word<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
     let word = Option::<serde_json::Value>::deserialize(deserializer)?;
     Ok(word.and_then(|word| serde_json::from_value(word).ok()))
 }
@@ -262,7 +309,7 @@ impl OfflineReason {
 }
 
 /// `_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's
-/// link changes (`link`, `carrier`, `cause`, `reason`, `downReason` or `nextRetryAt`), never twice for the same one: a
+/// link changes (`link`, `carrier`, `cause`, `reason`, `downReason`, `nextRetryAt` or `quality`), never twice for the same one: a
 /// peer that is added sends its first state, and one that is removed a last `offline` with
 /// `error: "removed"`. Listed as the `peerStateEvents` feature.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -300,6 +347,11 @@ pub struct PeerStateChanged {
     /// newer daemon's) reads as null, so the rest of the note still lands.
     #[serde(default, deserialize_with = "known_dial_fail")]
     pub down_reason: Option<DialFail>,
+    /// How the open link feels (`good`, `slow` or `poor`), the ping bar a surface draws beside
+    /// it; null while the link is not up, before it measured a round trip, and from an older
+    /// acpmux. A tier this build does not know reads as null.
+    #[serde(default, deserialize_with = "known_tier")]
+    pub quality: Option<LinkTier>,
     /// The last frame from the peer, ms since the epoch.
     pub last_seen: Option<u64>,
     /// Why the link is down, when it is.
@@ -308,73 +360,6 @@ pub struct PeerStateChanged {
     pub at: u64,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Every down reason's wire word is serde's, and a note without one (an older daemon's)
-    /// still parses.
-    #[test]
-    fn every_down_reason_has_one_wire_word() {
-        for fail in DialFail::ALL {
-            assert_eq!(serde_json::to_value(fail).unwrap(), fail.as_str());
-        }
-        let mut note = serde_json::to_value(PeerStateChanged {
-            peer: "b".into(),
-            state: PeerLinkState::Reconnecting,
-            link: MachineLink::Reconnecting,
-            carrier: None,
-            cause: Some(DownCause::PeerDown),
-            since: 1,
-            next_retry_at: None,
-            reason: None,
-            action: None,
-            status: None,
-            down_reason: Some(DialFail::PathChanged),
-            last_seen: None,
-            error: None,
-            status: None,
-            at: 2,
-        })
-        .unwrap();
-        assert_eq!(note["downReason"], "pathChanged");
-        note.as_object_mut().unwrap().remove("downReason");
-        let older: PeerStateChanged = serde_json::from_value(note.clone()).unwrap();
-        assert_eq!(older.down_reason, None);
-        // A newer daemon's word this build does not know: the note still parses.
-        note["downReason"] = "proxyBlocked".into();
-        let newer: PeerStateChanged = serde_json::from_value(note).unwrap();
-        assert_eq!(newer.down_reason, None);
-        assert_eq!(newer.state, PeerLinkState::Reconnecting);
-    }
-
-    /// Every whole state folds to exactly one older word, and the wire word is serde's.
-    #[test]
-    fn every_link_state_has_one_wire_word_and_one_folded_word() {
-        for link in MachineLink::ALL {
-            let word = serde_json::to_value(link).unwrap();
-            assert_eq!(word, serde_json::json!(link.as_str()));
-            let back: MachineLink = serde_json::from_value(word).unwrap();
-            assert_eq!(back, link);
-            let _ = link.folded();
-        }
-        assert_eq!(MachineLink::Restarting.folded(), PeerLinkState::Reconnecting);
-        assert_eq!(MachineLink::AuthFailed.folded(), PeerLinkState::Offline);
-    }
-
-    /// Every reason has one wire word (the design's kebab-case words) and its own action.
-    #[test]
-    fn every_offline_reason_has_one_wire_word_and_an_action() {
-        let mut actions = std::collections::HashSet::new();
-        for reason in OfflineReason::ALL {
-            let word = serde_json::to_value(reason).unwrap();
-            assert_eq!(word, serde_json::json!(reason.as_str()));
-            assert_eq!(serde_json::from_value::<OfflineReason>(word).unwrap(), reason);
-            assert!(actions.insert(reason.action()), "{reason:?} shares its action");
-        }
-        assert_eq!(
-            serde_json::to_value(OfflineReason::CredentialUnavailable.action()).unwrap(),
-            serde_json::json!("reconnect")
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "peer_state_tests.rs"]
+mod tests;

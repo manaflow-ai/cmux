@@ -71,6 +71,13 @@ use machine::{Event, GateState, Refusal, Verdict};
 /// came back). Past it, a chat that started holds the update as busy, so the
 /// update waits for an idle machine.
 pub const CONNECT_HOLD: Duration = Duration::from_secs(5 * 60);
+/// No flip this long after the machine was found stopped (paused, restored, forked):
+/// [`hold_pause_wake`]. A paused VM wakes on any inbound packet and can stay up past
+/// [`CONNECT_HOLD`] while still paused for its person. The probe's 1 h pause (run
+/// 46271926674, 2026-11-29) woke mid-pause, and at 13:02:05Z, about 30 min into the pause,
+/// the updater flipped: claude ended and acpmux, cmux-host and cmux-tui restarted, so the
+/// machine did not come back as it was paused. Past it, a busy chat still holds the update.
+pub const PAUSE_WAKE_HOLD: Duration = Duration::from_secs(30 * 60);
 /// How long a queued restart of the service may stay pending.
 pub const RESTART_PENDING_FOR: Duration = Duration::from_secs(120);
 /// How long a bind's in-flight mark lasts: past its request's 20 s deadline,
@@ -458,6 +465,13 @@ pub fn hold_connects(paths: &Paths, now_ms: u64, kind: HoldKind) -> io::Result<b
     Gate::new(paths).hold(now_ms, CONNECT_HOLD, kind)
 }
 
+/// The resume hold a stop takes at `now_ms` (the updater found a pause, a restore or a fork):
+/// [`PAUSE_WAKE_HOLD`], not [`CONNECT_HOLD`], so a machine woken while paused does not flip
+/// under its sleeping agent. As [`hold_connects`]: never inside [`Gate::run`].
+pub fn hold_pause_wake(paths: &Paths, now_ms: u64) -> io::Result<bool> {
+    Gate::new(paths).hold(now_ms, PAUSE_WAKE_HOLD, HoldKind::Resume)
+}
+
 /// A verdict [`machine::step`] does not give for the event asked: a bug, failed closed.
 fn unexpected(verdict: Verdict) -> io::Error {
     io::Error::other(format!("the restart gate answered {}", verdict.name()))
@@ -473,62 +487,5 @@ impl Gate {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::*;
-    use std::os::unix::io::AsRawFd as _;
-    use std::path::Path;
-
-    /// Forks a child that keeps a copy of every descriptor of this process until [`end`].
-    pub(in crate::updater) fn forked_keeper() -> libc::pid_t {
-        // SAFETY: the child calls only pause, which is async-signal-safe, until SIGKILL ends it.
-        let child = unsafe { libc::fork() };
-        assert!(child >= 0, "fork failed");
-        if child == 0 {
-            loop {
-                // SAFETY: as above.
-                unsafe { libc::pause() };
-            }
-        }
-        child
-    }
-
-    pub(in crate::updater) fn end(child: libc::pid_t) {
-        let mut status = 0;
-        // SAFETY: `child` is this test's own child and `status` outlives the call.
-        unsafe {
-            libc::kill(child, libc::SIGKILL);
-            libc::waitpid(child, &mut status, 0);
-        }
-    }
-
-    /// Whether an exclusive flock on a description of its own is taken now; one taken is
-    /// unlocked before the close, so a child another test forks meanwhile keeps nothing.
-    fn free(path: &Path) -> bool {
-        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
-        // SAFETY: flock on a descriptor `file` keeps open through both calls.
-        unsafe {
-            let taken = libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) == 0;
-            if taken {
-                libc::flock(file.as_raw_fd(), libc::LOCK_UN);
-            }
-            taken
-        }
-    }
-
-    /// The gate's flock is free once its holder lets go, also while a child the service
-    /// forked meanwhile (a session host, `wg`, systemctl) still has the descriptor: else the
-    /// next bind's hold, flip or `service_started` waits for that child.
-    #[test]
-    fn a_dropped_gate_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
-        let dir = tempfile::tempdir().unwrap();
-        let gate = Gate::new(&Paths::new(dir.path()));
-        let path = gate.paths.at(GATE_LOCK);
-        let locked = gate.lock().unwrap();
-        assert!(!free(&path), "the gate took its lock");
-        let child = forked_keeper();
-        drop(locked);
-        let freed = free(&path);
-        end(child);
-        assert!(freed, "a dropped gate lock stayed held through a forked child's copy");
-    }
-}
+#[path = "gate_tests.rs"]
+pub(super) mod tests;

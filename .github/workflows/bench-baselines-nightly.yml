@@ -1,0 +1,200 @@
+name: Bench baselines (nightly)
+
+# Leo, 2026-11-27: "A nightly job on feat-cmux-next records results as area/bench/machine class → value, stored in
+# R2 or Axiom. A PR fetches only the baselines for its own areas, which takes milliseconds."
+#
+# Records every docs/benches/relevance-map.toml area's benches (`run`), 3 repeats each, on the runner label the
+# pull request's advisory job runs them on (pr-checks.yml: blacksmith-4vcpu-ubuntu-2404), and writes one small JSON
+# object per area to the cmux-ci-cache-next bucket at bench-baselines/v1/<machine class>/<area>.json
+# (scripts/bench/benchlib/baselines.py). The pull request's "Benches and tests for these paths" step reads only its
+# own areas' objects from the public URL with no credential, and is red only when all 3 repeats are >15% over.
+#
+# Nightly without a schedule: a scheduled workflow runs main's copy, and this measures feat-cmux-next. Each push to
+# feat-cmux-next asks whether the newest record (bench-baselines/v1/_stamp.json) is older than RECORD_HOURS; a run
+# that finds it fresh stops after one HTTP read. workflow_dispatch records now.
+#
+# The Mac-only areas (the sidebar first: SidebarLagBench, SidebarScrollBench, the full flush) have no Linux bench, so
+# `record-mac-fleet` runs SidebarChiefLagTests 3 times in one fleet Mac step (cmux-ci, submitted from a cmux-linux
+# runner as cmux-next-sidebar-bench.yml does), reads its SIDEBAR-CHIEF-LAG lines (`cmux-bench baselines from-log`)
+# and writes bench-baselines/v1/macos-arm64-fleet-light/<area>.json with its own stamp. Either recorder is red when it
+# ran and records nothing; the pull request side stays fail-open. The Mac step is detached at the light class's normal
+# place (scripts/bench/baselines-mac-fleet.sh): its id is kept in R2 and a later due push reads its log once it ends.
+# It used to be --background with --queue-timeout 1200: a background step queues after every foreground job, so with
+# the light p90 wait at 108-118 min (2026-11-29) every run, 46238534108 through 46245158888, was cancelled unrun at
+# 20 min (client exit 75), held the gateway runner 21 min, and the Mac class never got one record.
+# The job id ends in -fleet: the runner hook admits a cmux-linux job by that suffix (it refused `measure` on cmux#63279
+# and took `measure-fleet`).
+on:
+  push:
+    branches: [feat-cmux-next]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: bench-baselines-nightly
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  CI_CACHE_R2_BUCKET: cmux-ci-cache-next
+  CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
+  RECORD_HOURS: "20"
+
+jobs:
+  record:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    name: Record per-area bench baselines
+    # The same label as pr-checks.yml's advisory job: a baseline is only comparable on its own machine class, which
+    # names the CPU model (benchlib/baselines.py machine_class), so each record fills the class of the host it got.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
+    timeout-minutes: 30
+    # next-cache-writer, whose deployment branches are feat-cmux-next only, in the exact form
+    # tests/test_ci_pull_request_caches_are_read_only.py accepts (the job already runs only there).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Is a record due
+        id: due
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          stamp="$(curl -fsS --max-time 10 "$CI_CACHE_R2_PUBLIC_URL/bench-baselines/v1/_stamp.json?t=$(date +%s)" 2>/dev/null)" || stamp=""
+          due="$(python3 -I -c '
+          import json, sys, time, calendar
+          try:
+              at = json.loads(sys.argv[1])["recorded_at"]
+              age = (time.time() - calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ"))) / 3600
+          except Exception:
+              print("true"); sys.exit()
+          print("true" if age >= float(sys.argv[2]) else "false")
+          ' "$stamp" "$RECORD_HOURS")"
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.due.outputs.due == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        if: steps.due.outputs.due == 'true'
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        if: steps.due.outputs.due == 'true'
+        continue-on-error: true
+        with:
+          bun-version: "1.4.4"
+
+      - name: Install the webviews packages the benches import
+        if: steps.due.outputs.due == 'true'
+        continue-on-error: true
+        timeout-minutes: 10
+        run: cd webviews && bun install --frozen-lockfile
+
+      - name: Run every area's benches (3 repeats)
+        if: steps.due.outputs.due == 'true'
+        run: |
+          set -euo pipefail
+          python3 -I scripts/bench/cmux-bench baselines record --out "$RUNNER_TEMP/baselines" --sha "$GITHUB_SHA" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to R2
+        if: steps.due.outputs.due == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: bash scripts/bench/baselines-upload.sh "$RUNNER_TEMP/baselines" bench-baselines/v1/_stamp.json
+
+  record-mac-fleet:
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    name: Record the Mac-only areas' bench baselines (fleet Mac)
+    # The fleet controller is tailnet-only and the cmux-linux pool's VMs are not on the tailnet ("runner NAME has no route
+    # to the controller"), so a job that fetches the fleet client runs on the gateway runner.
+    # tests/test_ci_gateway_jobs_on_linux.py fails a fleet-client job that names only cmux-linux.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (cmux#54437)
+    # A detached submit or read-back takes seconds; 25 min covers a controller that takes no check run, where the
+    # client waits (20 min queue), and the upload.
+    timeout-minutes: 25
+    # next-cache-writer, whose deployment branches are feat-cmux-next only, in the exact form
+    # tests/test_ci_pull_request_caches_are_read_only.py accepts (the job already runs only there).
+    environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
+    permissions:
+      contents: read
+    env:
+      CMUX_BENCH_MACHINE_CLASS: macos-arm64-fleet-light
+    steps:
+      - name: Is a record due
+        id: due
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          if [ "$EVENT" = workflow_dispatch ]; then echo "due=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          stamp="$(curl -fsS --max-time 10 "$CI_CACHE_R2_PUBLIC_URL/bench-baselines/v1/$CMUX_BENCH_MACHINE_CLASS/_stamp.json?t=$(date +%s)" 2>/dev/null)" || stamp=""
+          due="$(python3 -I -c '
+          import json, sys, time, calendar
+          try:
+              at = json.loads(sys.argv[1])["recorded_at"]
+              age = (time.time() - calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ"))) / 3600
+          except Exception:
+              print("true"); sys.exit()
+          print("true" if age >= float(sys.argv[2]) else "false")
+          ' "$stamp" "$RECORD_HOURS")"
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        if: steps.due.outputs.due == 'true'
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 1
+          sparse-checkout: |
+            /.gitmodules
+            .github/actions/fleet-client
+            /scripts/ci/fleet_client_fetch.py
+            scripts/bench
+            docs/benches
+            .gitmodules
+          sparse-checkout-cone-mode: false
+
+      - uses: ./.github/actions/fleet-client
+        if: steps.due.outputs.due == 'true'
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+
+      - name: Submit, or read back, SidebarChiefLagTests 3 times on a fleet Mac
+        id: mac
+        if: steps.due.outputs.due == 'true'
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        # Detached: this job takes seconds; the step keeps its light-queue place across pushes, and the first due
+        # run after it ends sets outputs.log for the two steps below.
+        run: bash scripts/bench/baselines-mac-fleet.sh
+
+      - name: Read the bench lines
+        if: steps.due.outputs.due == 'true' && steps.mac.outputs.log != ''
+        env:
+          MAC_LOG: ${{ steps.mac.outputs.log }}
+          MAC_SHA: ${{ steps.mac.outputs.sha }}
+        run: |
+          set -euo pipefail
+          python3 -I scripts/bench/cmux-bench baselines from-log "$MAC_LOG" \
+            --out "$RUNNER_TEMP/mac-baselines" --sha "${MAC_SHA:-$GITHUB_SHA}" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to R2
+        if: steps.due.outputs.due == 'true' && steps.mac.outputs.log != ''
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
+          CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
+        run: bash scripts/bench/baselines-upload.sh "$RUNNER_TEMP/mac-baselines" "bench-baselines/v1/$CMUX_BENCH_MACHINE_CLASS/_stamp.json"

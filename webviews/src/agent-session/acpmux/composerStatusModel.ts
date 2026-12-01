@@ -89,10 +89,48 @@ const WORDS: Record<string, StringKey> = {
   "status.stuck.spawnFailed": "status.stuck.spawnFailed",
   "status.harnessSandbox.failing": "status.harnessSandbox.failing",
   "status.queuePaused.paused": "status.queuePaused.paused",
+  "status.queuePaused.why": "status.queuePaused.why",
   "status.agentService.reconnecting": "status.agentService.reconnecting",
   "status.restoringSessions.restoring": "status.restoringSessions.restoring",
   "status.sendsHeld.held": "status.sendsHeld.held",
 };
+
+/// The words key a machine's concrete offline reason draws, for the chat-unavailable state's title
+/// (ChatUnavailableState): the dot's words stay named here, in the dot's own files (RFD 0128).
+export function offlineWhyWordsKey(
+  why:
+    | "authFailed"
+    | "updateRequired"
+    | "credentialUnavailable"
+    | "machineStopped"
+    | "loginNeeded"
+    | "restartBudgetExceeded"
+    | "diskFull",
+): StringKey {
+  switch (why) {
+    case "authFailed":
+      return "status.machineLink.authFailed";
+    case "updateRequired":
+      return "status.machineLink.updateRequired";
+    case "credentialUnavailable":
+      return "status.machineLink.offline.credentialUnavailable";
+    case "machineStopped":
+      return "status.machineLink.offline.machineStopped";
+    case "loginNeeded":
+      return "status.machineLink.offline.loginNeeded";
+    case "restartBudgetExceeded":
+      return "status.machineLink.offline.restartBudgetExceeded";
+    case "diskFull":
+      return "status.machineLink.offline.diskFull";
+  }
+}
+
+/// A link coming back on its own: silent, from the dot as from the machine row (Leo, 2026-11-24:
+/// "let's just keep optimistically connecting and reinforcing the connection"). acpmux sends none of
+/// these now (composer_status.rs `machine_link_item`); an older one still may. A pattern over the
+/// words acpmux sends, not copy: nothing here is ever drawn.
+const SELF_HEALING =
+  /^status\.(?:machineLink\.(?:connecting|reconnecting|degraded|restarting)|agentService\.reconnecting)$/;
 
 /// The catalog key an item draws: undefined for words this build does not know and, given `now`, for
 /// an item not yet due (`statusDueAt`).
@@ -129,6 +167,8 @@ export function readStatusItem(value: unknown): StatusItem | undefined {
   const raw = record(value);
   if (!raw || typeof raw.kind !== "string" || !KINDS.has(raw.kind)) return undefined;
   if (typeof raw.level !== "string" || !LEVELS.has(raw.level) || typeof raw.words !== "string") return undefined;
+  // An older acpmux still sends a link on its way back; it says nothing here either.
+  if (SELF_HEALING.test(raw.words)) return undefined;
   const item: StatusItem = { kind: raw.kind as StatusKind, level: raw.level as StatusLevel, words: raw.words };
   const subject = text(raw.subject);
   if (subject !== undefined) item.subject = subject;
@@ -168,6 +208,18 @@ export function readComposerStatus(value: unknown): ComposerStatus | undefined {
   };
 }
 
+/// A paused queue's item names why: the error its failed turn ended with (queuePause.ts), the pane's
+/// to know (the turn's row carries it). The queue's own paused note said it before it moved into the
+/// dot (RFD 0128), so the dot says no less. No reason: the item as acpmux sent it.
+export function withPauseReason(items: readonly StatusItem[], reason: string | undefined): StatusItem[] {
+  if (!reason) return [...items];
+  return items.map((item) =>
+    item.kind === "queuePaused" && item.words === "status.queuePaused.paused"
+      ? { ...item, words: "status.queuePaused.why", subject: reason }
+      : item,
+  );
+}
+
 const RANK: Record<StatusLevel, number> = { info: 0, attention: 1, problem: 2 };
 
 /// Worst level first, then the oldest `since` (an unknown one last): acpmux's own order.
@@ -199,6 +251,14 @@ export function nextWake(times: readonly (number | undefined)[], now: number): n
   return next;
 }
 
+/// Whether an item lights and tints the dot. A provider's own state (its rate limit, its "over
+/// capacity") does not: it is the provider's, not the chat's or the machine's, and it passes on its own
+/// (Leo, 2026-11-29, of the lone pink dot it lit: "dont have that dot"). The card still lists it
+/// whenever something else shows the dot.
+export function lightsDot(item: Pick<StatusItem, "kind" | "words">): boolean {
+  return item.kind !== "rateLimited" && item.words !== "status.stuck.capacity";
+}
+
 /// The worst level among `items`, or undefined for none.
 export function worstLevel(items: readonly StatusItem[]): StatusLevel | undefined {
   let worst: StatusLevel | undefined;
@@ -216,12 +276,12 @@ export type HostRecovery = {
 /// The pane's own recovery as a dot item, under HostRecoveringLine's rule (hostRetry.ts
 /// `hostRecoveryLine`): it follows the connection's state, never a clock (Leo, 2026-11-22: "surely we
 /// can think of better fixes than random timing which can shift"). "Restoring sessions…" while the
-/// host says acpmux restores, else "Reconnecting…" while the link is down for real; nothing while a
-/// failure the pane already says covers it. No `wakeAt`: only a new state changes the answer.
+/// host says acpmux restores; a link coming back says nothing (Leo, 2026-11-24: "let's just keep
+/// optimistically connecting"), nor does a failure the pane already says. No `wakeAt`: only a new
+/// state changes the answer.
 export function hostRecoveryItem(host: HostRecovery | undefined, now: number): { item?: StatusItem; wakeAt?: number } {
   const line = host && hostRecoveryLine({ ...host, now });
-  if (!line) return {};
-  if (line.kind === "restoring") {
+  if (line?.kind === "restoring") {
     return {
       item: {
         kind: "restoringSessions",
@@ -231,7 +291,7 @@ export function hostRecoveryItem(host: HostRecovery | undefined, now: number): {
       },
     };
   }
-  return { item: { kind: "agentService", level: "info", words: "status.agentService.reconnecting" } };
+  return {};
 }
 
 /// A send the composer holds until acpmux answers (sendWhenReady.ts), as a dot item.

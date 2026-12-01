@@ -1,25 +1,22 @@
 // The webviews dev server: `bun run dev` (vite.config.ts) serves every surface from one port in a
-// plain browser, with hot reload. Every plugin here is `apply: "serve"`, so `vp build` and the
-// shipped bundles never see it. Surfaces, each a path:
-//   /                 an index of the surfaces below
-//   /diff/            the diff viewer (`cmux diff`) against the real cmux-diff-sidecar
-//   /markdown?file=   the markdown editor (markdown-page.html, src/pages/markdown) on a repo file
-//   /markdown/viewer?file=  the classic markdown viewer shell (Resources/markdown-viewer/shell.html)
-//   /editor?file=     the code editor (editor-page.html, src/pages/editor) on any file in the home folder
-//   /agent-pane/      the agent pane (src/agent-session/acpmux/index.html);
+// plain browser, with hot reload. Every plugin is `apply: "serve"`, so `vp build` never sees it.
+//   /                 index of the surfaces
+//   /diff/            diff viewer (`cmux diff`) against the real cmux-diff-sidecar
+//   /markdown?file=   markdown editor (markdown-page.html, src/pages/markdown) on a repo file
+//   /markdown/viewer?file=  classic viewer shell (Resources/markdown-viewer/shell.html)
+//   /editor?file=     code editor (editor-page.html, src/pages/editor) on any home-folder file
+//   /agent-pane/      agent pane (src/agent-session/acpmux/index.html);
 //                     POST /__dev-host/read answers its git and file-search reads (agentGitHost.ts)
-//   /history/ /apps/ /settings/ ...  React pages (every src/pages/<page>/main.tsx); `?mock` uses the page's in-memory provider
-//   /gallery/         every component and page in named fixture states (src/gallery, galleryHost.ts)
+//   /history/ /apps/ /settings/ ...  React pages (src/pages/<page>/main.tsx); `?mock` uses the in-memory provider
+//   /gallery/         components and pages in named fixture states (src/gallery, galleryHost.ts)
 // scripts/agent-pane/dev-slot.sh runs one per slot next to a standalone acpmux daemon.
 //
-// `/diff/?pick` and `/markdown?pick` show the empty states (src/viewer-empty): recents, the
-// fallback folder and file picker, drag and drop. Their recents live in a JSON file in the state
-// folder (CMUX_WEBVIEWS_DEV_STATE_DIR, the slot's folder under dev-slot.sh).
+// `/diff/?pick` and `/markdown?pick` show the empty states (src/viewer-empty). Their recents live
+// in a JSON file in CMUX_WEBVIEWS_DEV_STATE_DIR (the slot's folder under dev-slot.sh).
 //
-// Env: CMUX_WEBVIEWS_DEV_PORT (default 4200). Diff: CMUX_DIFF_SIDECAR (else the newest one in a
-// built app), CMUX_DIFF_DEV_CMUX, CMUX_DIFF_DEV_REPO (the repo above webviews/), CMUX_DIFF_DEV_BASE
-// (HEAD~5). Markdown: CMUX_MARKDOWN_DEV_ROOT (the repo above webviews/, writable),
-// CMUX_MARKDOWN_DEV_READONLY_ROOTS (colon-separated folders whose files open read only),
+// Env: CMUX_WEBVIEWS_DEV_PORT (4200). Diff: CMUX_DIFF_SIDECAR (else newest in a built app),
+// CMUX_DIFF_DEV_CMUX, CMUX_DIFF_DEV_REPO, CMUX_DIFF_DEV_BASE (HEAD~5). Markdown:
+// CMUX_MARKDOWN_DEV_ROOT (writable), CMUX_MARKDOWN_DEV_READONLY_ROOTS (colon-separated),
 // CMUX_MARKDOWN_DEV_FILE.
 import { execFileSync, spawn } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
@@ -40,6 +37,7 @@ import {
 } from "./diffHost";
 import { AgentReadError, agentRead, slotFolder } from "./agentGitHost";
 import { diffLanguagesDirectory, readDiffLanguagePack } from "./diffLanguages";
+import { fastSaveWatch } from "./fastSaveWatch";
 import {
   ListingRefused,
   allowedPath,
@@ -79,7 +77,9 @@ import {
 import { galleryHost, galleryModules } from "./galleryHost";
 import { perfLintOnSave } from "./perfLint";
 import { refreshNow } from "./refreshNow";
+import { deferDirRescan } from "./deferDirRescan";
 import { tailwindOnNewClasses } from "./tailwindOnNewClasses";
+import { hotSwapTiming } from "./hotSwapTiming";
 import { devEntrySrc } from "./devEntrySrc";
 import { liveRecoveryScript } from "./liveRecovery";
 import { viteCacheDir } from "./viteCacheDir.mjs";
@@ -92,6 +92,7 @@ export const DEV_SERVER_PORT = Number(process.env.CMUX_WEBVIEWS_DEV_PORT) || 420
 /// All dev-server plugins, for vite.config.ts.
 export function cmuxDevServer(): Plugin[] {
   return [
+    fastSaveWatch(),
     devServerToken(),
     appHostServer(),
     devServerShell(),
@@ -109,13 +110,14 @@ export function cmuxDevServer(): Plugin[] {
     { ...galleryModules(), apply: "serve" },
     tailwindOnNewClasses(),
     refreshNow(),
+    deferDirRescan(),
     perfLintOnSave(),
+    hotSwapTiming(),
   ];
 }
 
-/// The runtime perf budgets (src/devkit/perfBudgets.ts) as the first script of every HTML page this
-/// server serves: warnings in the console while you edit under `cmux live`. Serve only, so no built
-/// bundle carries them; `CMUX_PERF_BUDGETS=off` leaves them out (a page can also turn them off, see
+/// Injects the runtime perf budgets (src/devkit/perfBudgets.ts) as the first script of every served
+/// HTML page, warning in the console under `cmux live`. `CMUX_PERF_BUDGETS=off` omits them (see
 /// perfBudgets.dev.ts).
 export function perfBudgetsDevEntry(): Plugin {
   const entry = path.join(webviewsRoot, "src/devkit/perfBudgets.dev.ts");
@@ -133,9 +135,9 @@ export function perfBudgetsDevEntry(): Plugin {
   };
 }
 
-/// cmux Live's guard on every page this server serves (dev-server/liveRecovery.ts): inline first, so
-/// a page whose modules stop loading (a stopped or restarting server) shows a note and loads again
-/// instead of staying blank, then src/devkit/liveNote.dev.ts, its note while the HMR socket is down.
+/// cmux Live's guard on every served page (dev-server/liveRecovery.ts): inline first, so a page whose
+/// modules stop loading shows a note and reloads instead of staying blank; then
+/// src/devkit/liveNote.dev.ts shows a note while the HMR socket is down.
 export function liveRecoveryDevEntry(): Plugin {
   const entry = path.join(webviewsRoot, "src/devkit/liveNote.dev.ts");
   let src = "/src/devkit/liveNote.dev.ts";
@@ -154,10 +156,9 @@ export function liveRecoveryDevEntry(): Plugin {
   };
 }
 
-/// A page's `<link rel="stylesheet">` asks for its sheet with `?direct`. Vite answers a `.css` path as
-/// CSS only when the request accepts `text/css`, else as the JS module an `import` gets; the app
-/// fetches a page's files with no `Accept` of the page's (PageDevServer.request), so in the app the
-/// Settings page's styles.css came back as JavaScript and was refused.
+/// Requests a page's `<link rel="stylesheet">` with `?direct`. Vite serves a `.css` path as CSS only
+/// when the request accepts `text/css`; the app fetches without that `Accept` (PageDevServer.request),
+/// so Settings' styles.css came back as JavaScript and was refused.
 export function directStylesheets(): Plugin {
   return {
     name: "cmux-dev-direct-stylesheets",
@@ -169,19 +170,16 @@ export function directStylesheets(): Plugin {
   };
 }
 
-/// `tag` with `?direct` on its `.css` href when it is a stylesheet link without a query.
 export function directStylesheetLink(tag: string): string {
   if (!/\brel=["']?stylesheet\b/i.test(tag)) return tag;
   return tag.replace(/(\bhref=["'])([^"'?#]+\.css)(["'])/i, "$1$2?direct$3");
 }
 
-/// How this server proves to a cmux app that it is the user's (PageDevServer.token in CmuxNextPages):
-/// `web-dev.json` (next to cmux-next.json, 0600, written by scripts/cmux-next/web-overlay.sh) names
-/// this server and a `token`. The app sends a fresh random nonce with each request and loads only an
-/// answer whose proof header is HMAC-SHA256(token, nonce), so the token never crosses the wire and a
-/// process that takes the port of a stopped server serves the app nothing. CMUX_WEB_DEV_TOKEN wins
-/// over the file (a server on another machine behind a tunnel). Read per request, so a token
-/// written after the server started counts.
+/// How this server proves to a cmux app it is the user's (PageDevServer.token in CmuxNextPages):
+/// `web-dev.json` (0600, written by scripts/cmux-next/web-overlay.sh) holds a `token`. The app sends
+/// a random nonce per request and loads only answers whose proof header is HMAC-SHA256(token, nonce),
+/// so the token never crosses the wire and a process squatting a stopped server's port serves nothing.
+/// CMUX_WEB_DEV_TOKEN wins over the file (tunnelled servers). Read per request, so a late token counts.
 export const DEV_NONCE_HEADER = "x-cmux-dev-nonce";
 export const DEV_PROOF_HEADER = "X-Cmux-Dev-Proof";
 
@@ -217,8 +215,8 @@ function devServerToken(): Plugin {
   return {
     name: "cmux-dev-server-token",
     apply: "serve",
-    // Before every other plugin's middleware: the agent pane's host is `enforce: "pre"` too, and
-    // Vite runs pre plugins first, so without this its /agent-pane/ answer left before the proof.
+    // Runs before every other middleware: the agent pane host is `enforce: "pre"` too, and without this
+    // its /agent-pane/ answer left before the proof.
     enforce: "pre",
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
@@ -229,11 +227,10 @@ function devServerToken(): Plugin {
         }
         next();
       });
-      // After Vite's own middleware: its SPA fallback rewrote a file it does not have to the root
-      // index.html (the diff viewer) with a 200. cmux, which sends the nonce, takes a 200 and falls
-      // back to the overlay or bundled copy only on a 4xx, so a bundled page's chunk, stylesheet or
-      // JSON became HTML (the page's React content went blank) and a page missing from this checkout
-      // was the diff viewer. cmux gets a 404; a browser keeps the fallback (the guest page's routes).
+      // After Vite's middleware: its SPA fallback answered a missing file with the root index.html (diff
+      // viewer) and a 200. cmux falls back to the overlay or bundled copy only on a 4xx, so a bundled
+      // chunk, stylesheet or JSON became HTML and the page went blank. cmux (nonce sent) gets a 404; a
+      // browser keeps the fallback (the guest page's routes).
       return () => {
         server.middlewares.use((request, response, next) => {
           const asked = new URL(request.originalUrl ?? "/", "http://localhost").pathname;
@@ -246,8 +243,8 @@ function devServerToken(): Plugin {
   };
 }
 
-/// worker-pool.ts spawns `./diff-worker.mjs` next to itself, which the build emits; in dev that
-/// sibling is the TypeScript entry. Every dev server that draws a diff needs this, the live gallery
+/// worker-pool.ts spawns `./diff-worker.mjs` beside itself, which the build emits; in dev that sibling
+/// is the TypeScript entry. Needed by every dev server that draws a diff, the live gallery
 /// (vite.config.gallery-dev.ts) too. Plugin middleware runs before Vite strips the base, so the path
 /// carries it.
 export function diffWorkerEntry(): Plugin {
@@ -265,12 +262,11 @@ export function diffWorkerEntry(): Plugin {
   };
 }
 
-/// A running cmux-next can load its pages and agent pane from this server (`web-dev.json`,
-/// WebDevOverride.swift): each page keeps its own `cmux-page://` or `cmux-agent://pane` origin and
-/// the app fetches the files from here, so the Vite client must be told where its HMR socket is,
-/// and the Settings page imports its schema from schemas/settings above webviews/. Only a server on
-/// a fixed port (`bun run dev`, dev-slot.sh, fastloop, `bun run dev:pages`) that sets neither
-/// itself; a test's server on port 0 keeps Vite's defaults.
+/// Lets a running cmux-next load its pages and agent pane from this server (`web-dev.json`,
+/// WebDevOverride.swift): each page keeps its `cmux-page://` or `cmux-agent://pane` origin while the
+/// app fetches files here, so the Vite client needs the HMR socket address, and Settings imports its
+/// schema from schemas/settings above webviews/. Only fixed-port servers (`bun run dev`, dev-slot.sh,
+/// fastloop, `bun run dev:pages`) set these; a test server on port 0 keeps Vite's defaults.
 function appHostServer(): Plugin {
   return {
     name: "cmux-dev-app-host",
@@ -279,13 +275,12 @@ function appHostServer(): Plugin {
       const port = config.server?.port;
       if (typeof port !== "number" || port === 0) return;
       // A proxy in front of this server (scripts/ci/projection_check.py) names its own port, so the
-      // page's socket goes through it: the page's CSP allows only the server the app fetches from.
+      // socket goes through it: the page's CSP allows only the server the app fetches from.
       const clientPort = Number(process.env.CMUX_WEBVIEWS_HMR_CLIENT_PORT) || port;
       return {
         server: {
-          // Vite 8 builds the client's socket address from `server.ws` (`server.hmr.host` and
-          // `clientPort` are deprecated and no longer reach the client). `vp dev` passes an empty
-          // `ws` object, so a value the config sets wins key by key.
+          // Vite 8 builds the client's socket address from `server.ws` (`server.hmr.host` and `clientPort`
+          // are deprecated). `vp dev` passes an empty `ws`, so config values win key by key.
           ws:
             config.server?.ws === false
               ? false
@@ -303,13 +298,13 @@ function appHostServer(): Plugin {
 
 let recentsStore: ReturnType<typeof devRecents> | undefined;
 
-/// The recent repositories and markdown files of this server (one file in its state folder).
+/// This server's recent repositories and markdown files (one file in its state folder).
 function viewerRecents(port: number) {
   recentsStore ??= devRecents(devStateDirectory(port));
   return recentsStore;
 }
 
-/// The folders the fallback picker may list and the empty states may open: the user's home.
+/// Folders the fallback picker may list and the empty states may open: the user's home.
 const viewerRoots = () => [fs.realpathSync(os.homedir())];
 
 function send(response: ServerResponse, status: number, type: string, body: string): void {
@@ -354,11 +349,11 @@ const indexPage = `<!doctype html>
 </ul>
 </body></html>`;
 
-// The gallery's pages: its registry globs every *.gallery file, so a stage (and the browser tests
-// that load one first, text-field-focus) never waits on a late re-optimize (cx-c332z). The gallery's
-// own server (vite.config.gallery-dev.ts) scans these too.
-// Monaco stays unbundled: its language configurations (pages/editor/view.ts) import its API by
-// relative path, and a pre-bundled copy beside the raw files would be a second Monaco.
+// The gallery's registry globs every *.gallery file, so scanning these keeps a stage (and browser
+// tests like text-field-focus) from waiting on a late re-optimize (cx-c332z). The gallery's own
+// server (vite.config.gallery-dev.ts) scans them too.
+// Monaco stays unbundled: pages/editor/view.ts imports its API by relative path, and a pre-bundled
+// copy would be a second Monaco.
 export const galleryOptimizeDeps = {
   entries: ["src/gallery/index.html", "src/gallery/frame.html", "src/gallery/mock-app.html"],
   exclude: ["monaco-editor"],
@@ -374,10 +369,14 @@ const devEntries = [
   "src/pages/editor/devBridge.ts",
   "src/pages/editor/main.tsx",
   "src/pages/editor/view.ts",
-  // The React pages (pagesHost), which the app opens first after `cmux live start`.
+  // React pages (pagesHost), which the app opens first after `cmux live start`.
   "src/pages/*/main.tsx",
   ...galleryOptimizeDeps.entries,
 ];
+
+/// Imports the first scan cannot follow, served as they are: vite.config.ts's `cmux:pierre-filetypes`
+/// alias (a node_modules file with a query, which `include` refuses; the file imports nothing).
+export const devExcludes = ["cmux:pierre-filetypes"];
 
 /// The index page, dev React and the dependency cache.
 function devServerShell(): Plugin {
@@ -385,24 +384,24 @@ function devServerShell(): Plugin {
     name: "cmux-dev-server",
     apply: "serve",
     config(config) {
-      // vite.config.ts pins NODE_ENV to production for the shipped bundle; dev keeps React's
-      // development build, which Fast Refresh needs.
+      // vite.config.ts pins NODE_ENV to production for the bundle; dev keeps React's development build,
+      // which Fast Refresh needs.
       if (config.define) delete config.define["process.env.NODE_ENV"];
       return {
-        // One dependency cache per server. A cache shared with another server on the same
-        // node_modules (vite.config.acpmux-pane.mjs, another slot) is re-optimized under it, and
-        // open pages then fail to load modules and requests mid-load. The webviews test runner
-        // names one of its own (CMUX_VITE_CACHE_DIR), a copy of a warm one. Long-lived local
-        // workbenches can also use one; those modules need the same revalidation below.
+        // One dependency cache per server. Sharing one with another server on the same node_modules
+        // (vite.config.acpmux-pane.mjs, another slot) re-optimizes under it and open pages fail to load
+        // modules mid-load. The test runner names its own (CMUX_VITE_CACHE_DIR), a copy of a warm one.
+        // Long-lived local workbenches can too; they need the revalidation below.
         cacheDir: viteCacheDir ?? `node_modules/${dependencyCacheName(config.server?.port ?? DEV_SERVER_PORT)}`,
-        // Every surface's entry, so the first scan finds all dependencies instead of a page
-        // discovering one late and triggering an optimizer reload.
-        optimizeDeps: { entries: devEntries, exclude: galleryOptimizeDeps.exclude },
-        // A path this server lacks is a 404, never the index page: the app asks it for a page's
-        // bundled file names first (`assets/x-hash.js`) and serves its own copy only on a miss,
-        // so an HTML 200 ran as a script and left the page blank. Only the servers rooted at
-        // webviews/ (the ones the app loads from); a single-page app of its own (the guest page,
-        // Chief web) keeps its client routes.
+        // Every surface's entry, so the first scan finds all dependencies instead of triggering an
+        // optimizer reload.
+        // Without `devExcludes` the first page to import the editor's Pierre map re-optimized mid-load
+        // and Vite reloaded every open page, chats included, onto a server still cold.
+        optimizeDeps: { entries: devEntries, exclude: [...galleryOptimizeDeps.exclude, ...devExcludes] },
+        // A path this server lacks is a 404, never the index page: the app asks for a page's bundled file
+        // names (`assets/x-hash.js`) and uses its own copy only on a miss, so an HTML 200 ran as a script
+        // and blanked the page. Only servers rooted at webviews/; single-page apps (guest page, Chief web)
+        // keep client routes.
         ...(config.root === undefined || path.resolve(config.root) === webviewsRoot ? { appType: "mpa" as const } : {}),
       };
     },
@@ -431,23 +430,21 @@ function revalidateDependencyCache(server: ViteDevServer): void {
 }
 
 /// /agent-pane/<page>.html serves src/agent-session/acpmux/<page>.html (index.html for the
-/// directory), a second HTML entry beside the diff viewer's. The page itself runs the fragment
-/// handshake (devHost.ts) in Swift's place. Mirrors vite.config.acpmux-pane.mjs, which still
-/// serves the pane alone at its root.
+/// directory), a second HTML entry. The page runs the fragment handshake (devHost.ts) in Swift's
+/// place. Mirrors vite.config.acpmux-pane.mjs, which still serves the pane alone at its root.
 export function agentPaneHost(): Plugin {
   const paneDir = path.join(webviewsRoot, "src/agent-session/acpmux");
   const paneURL = "/src/agent-session/acpmux";
   const sharedStyles = path.join(webviewsRoot, "src/agent-session/shared/styles.css");
-  // The bundle drops the shared stylesheet's Tailwind @import (only its variables and rules
-  // ship). The pane imports it through this `.pcss` id instead, which Tailwind's plugin skips
-  // and Vite still serves as CSS with hot reload.
+  // The bundle drops the shared stylesheet's Tailwind @import. The pane imports it as a `.pcss` id,
+  // which Tailwind's plugin skips and Vite serves as CSS with hot reload.
   const paneStyles = `${sharedStyles}.agent-pane.pcss`;
   return {
     name: "cmux-dev-agent-pane",
     apply: "serve",
     enforce: "pre",
     resolveId(source, importer) {
-      // Hot updates request the module again with a `?t=` query, which the id keeps.
+      // Hot updates re-request the module with `?t=`, which the id keeps.
       const [bare, query] = source.split("?", 2);
       if (bare === paneStyles || bare === `/${path.relative(webviewsRoot, paneStyles)}`) {
         return query ? `${paneStyles}?${query}` : paneStyles;
@@ -463,14 +460,14 @@ export function agentPaneHost(): Plugin {
       return { code: code.replace(/^@import .*$/gm, ""), map: null };
     },
     handleHotUpdate({ file, server, modules }) {
-      // The `.pcss` module has no file of its own; a save of the real stylesheet updates it.
+      // The `.pcss` module has no file; saving the real stylesheet updates it.
       const paneModule = file === sharedStyles ? server.moduleGraph.getModuleById(paneStyles) : undefined;
       return paneModule ? [...modules, paneModule] : undefined;
     },
     configureServer(server) {
       if (server.config.root === paneDir) revalidateDependencyCache(server);
-      // The pane's repository reads (dev-host/host.ts): git.status, git.diff, git.checkpoint.diff
-      // and file.search, read only and confined to the slot's folder (agentGitHost.ts).
+      // The pane's reads (dev-host/host.ts): git.status, git.diff, git.checkpoint.diff and file.search,
+      // read only, confined to the slot's folder (agentGitHost.ts).
       server.middlewares.use(async (request, response, next) => {
         if (request.url !== "/__dev-host/read") return next();
         const refused = rpcRequestStatus(request, server.config.server.port ?? DEV_SERVER_PORT);
@@ -511,7 +508,7 @@ export function agentPaneHost(): Plugin {
           return send(response, 404, "text/plain", "no such agent pane page");
         }
         try {
-          // The page's relative script sources are relative to the pane directory, not /agent-pane/.
+          // Relative script sources resolve against the pane directory, not /agent-pane/.
           html = html.replace(/(\bsrc=")\.\//g, `$1${paneURL}/`);
           html = await server.transformIndexHtml(`${paneURL}/${name}`, html, request.originalUrl);
           send(response, 200, "text/html; charset=utf-8", html);
@@ -524,10 +521,9 @@ export function agentPaneHost(): Plugin {
 }
 
 /// /<page>/ serves the React page in src/pages/<page>/ (plans/cmux-next/react-pages.md): every folder
-/// with a main.tsx, so a new page needs no list here (PageDevServerTests keeps the app's list equal).
-/// A viewer with its own document (<page>-page.html: diff, editor, markdown) keeps its own routes.
-/// The page's index.html when it has one, else the same shell build-pages-web.sh wraps the bundle in.
-/// The page boots its own client: the app bridge when present, else the mock provider with `?mock`.
+/// with a main.tsx, so no list here (PageDevServerTests keeps the app's list equal). A viewer with its
+/// own <page>-page.html (diff, editor, markdown) keeps its routes. Uses the page's index.html, else
+/// the shell build-pages-web.sh uses. The page boots the app bridge, or the mock provider with `?mock`.
 function isDevPage(page: string): boolean {
   return (
     fs.existsSync(path.join(webviewsRoot, "src/pages", page, "main.tsx")) &&
@@ -588,7 +584,7 @@ function subdirs(parent: string, pattern: RegExp, suffix: string): string[] {
   }
 }
 
-/// The newest `name` bundled in a built app (/tmp/panedev-*-app/*.app or a tagged DerivedData build).
+/// The newest `name` in a built app (/tmp/panedev-*-app/*.app or a tagged DerivedData build).
 function newestAppBinary(name: string): string | undefined {
   const appDirs = [
     ...subdirs("/tmp", /^panedev-.*-app$/, ""),
@@ -607,10 +603,9 @@ function newestAppBinary(name: string): string | undefined {
   return best?.path;
 }
 
-/// POST /__cmux-viewer/op: the dev host of the empty states. `cmux.picker.list` lists one folder
-/// for the fallback picker (inside the home folder only), `cmux.picker.locations` its Locations;
-/// `cmux.diff.recents` and
-/// `cmux.markdown.recents` answer the recents file. The open ops live with their page hosts.
+/// POST /__cmux-viewer/op: dev host of the empty states. `cmux.picker.list` lists one folder (home
+/// only), `cmux.picker.locations` its Locations; `cmux.diff.recents` and `cmux.markdown.recents`
+/// answer the recents file. Open ops live with their page hosts.
 function viewerEmptyHost(): Plugin {
   return {
     name: "cmux-dev-viewer-empty",
@@ -640,8 +635,8 @@ function viewerEmptyHost(): Plugin {
             return reply(200, listing);
           }
           if (op === "cmux.picker.locations") {
-            // The dev server's workspace is its checkout; `CMUX_DEV_PICKER_PINNED` (":"-separated,
-            // `~/` allowed) stands in for the `picker.pinned` setting.
+            // The workspace is this checkout; `CMUX_DEV_PICKER_PINNED` (":"-separated, `~/` allowed) stands in
+            // for the `picker.pinned` setting.
             const workspace = gitTopLevel(process.cwd());
             const pinned = (process.env.CMUX_DEV_PICKER_PINNED ?? "").split(":").filter(Boolean);
             return reply(200, pickerLocations({ home, workspace: workspace ? [workspace] : [], pinned }));
@@ -676,11 +671,11 @@ type SidecarHost = {
   capabilities: string[];
 };
 
-/// The diff viewer: /diff/ is index.html with src/diff/dev.ts as its entry. The server plays
-/// the two app roles the viewer needs: the `cmuxDiff` WebKit handler (POST /__cmux-diff/rpc pipes
-/// one DiffRequest into `cmux-diff-sidecar rpc`) and the `cmux-diff-viewer://` scheme (patch
-/// resources the sidecar names, from its manifest, under /__cmux-diff/resource/<token>/<path>).
-/// Like the CLI, it writes a `.branch-session-dev.json` that authorizes one repo for a fresh token.
+/// The diff viewer: /diff/ is index.html with src/diff/dev.ts as entry. The server plays two app
+/// roles: the `cmuxDiff` WebKit handler (POST /__cmux-diff/rpc pipes a DiffRequest into
+/// `cmux-diff-sidecar rpc`) and the `cmux-diff-viewer://` scheme (manifest-listed patches under
+/// /__cmux-diff/resource/<token>/<path>). Like the CLI, it writes `.branch-session-dev.json`
+/// authorizing one repo for a fresh token.
 function diffHost(): Plugin {
   const diffSurface = path.join(webviewsRoot, "src/surfaces/diffSurface.tsx");
   const repo = fs.realpathSync(process.env.CMUX_DIFF_DEV_REPO || repoRoot);
@@ -688,7 +683,7 @@ function diffHost(): Plugin {
   const inlineStylesStub = "\0cmux-diff-dev-inline-styles";
   let host: SidecarHost | undefined;
   let cleanup = () => {};
-  // The repositories the dev token authorizes: this repo, plus each one the empty state opened.
+  // Repos the dev token authorizes: this one, plus each the empty state opened.
   const allowedRepos = new Set([repo]);
   const writeSession = (active: { root: string; token: string }) =>
     fs.writeFileSync(
@@ -701,7 +696,7 @@ function diffHost(): Plugin {
     allowedRepos.add(top);
     if (host) writeSession(host);
   };
-  /// The repository of a `?repo=` request: a git top level inside the home folder.
+  /// The repo of a `?repo=` request: a git top level inside the home folder.
   const requestedRepo = (value: string | null): string | undefined => {
     if (!value) return repo;
     const top = gitTopLevel(value);
@@ -710,12 +705,12 @@ function diffHost(): Plugin {
     return top;
   };
 
-  // Started on the first diff request, so the other surfaces run without a sidecar.
+  // Started on the first diff request so other surfaces run without a sidecar.
   function sidecarHost(): SidecarHost {
     if (host) return host;
     const sidecar = process.env.CMUX_DIFF_SIDECAR || newestAppBinary("cmux-diff-sidecar");
     if (!sidecar) throw new Error("no cmux-diff-sidecar: set CMUX_DIFF_SIDECAR or build a tagged app");
-    // Only branch-picker requests (branchList, an unset base) shell out to cmux; git does the rest.
+    // Only branch-picker requests (branchList, unset base) shell out to cmux; git does the rest.
     const cmux = process.env.CMUX_DIFF_DEV_CMUX || path.join(path.dirname(sidecar), "cmux");
     const handshake = JSON.parse(execFileSync(sidecar, ["handshake"], { encoding: "utf8" }));
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "cmux-diff-dev-"));
@@ -724,8 +719,8 @@ function diffHost(): Plugin {
     process.once("exit", cleanup);
     const token = randomBytes(24).toString("hex");
     writeSession({ root, token });
-    // The sidecar appends each session's patch to the token's manifest and refuses to create one;
-    // the CLI seeds it with the viewer page, so seed it with a placeholder page entry.
+    // The sidecar appends to the token's manifest but refuses to create one; the CLI seeds it with the
+    // viewer page, so seed a placeholder page entry.
     const page = path.join(root, "viewer.html");
     fs.writeFileSync(page, "<!doctype html>\n", { mode: 0o600 });
     fs.writeFileSync(
@@ -778,8 +773,8 @@ function diffHost(): Plugin {
     apply: "serve",
     enforce: "pre",
     resolveId(source, importer) {
-      // The shipped surface installs styles.css from a `?inline` string; dev.ts imports it as a
-      // stylesheet instead so it hot-updates, and the inline copy becomes empty.
+      // The shipped surface installs styles.css from a `?inline` string; dev.ts imports it as a stylesheet
+      // to hot-update, so the inline copy is empty.
       if (source === "../styles.css?inline" && importer?.split("?")[0] === diffSurface) return inlineStylesStub;
       return null;
     },
@@ -789,9 +784,8 @@ function diffHost(): Plugin {
     configureServer(server) {
       const port = () => server.config.server.port ?? DEV_SERVER_PORT;
       server.httpServer?.on("close", () => cleanup());
-      // The languages folder hot-applies like the app's watcher: open pages get the new pack.
-      // fs.watch, not Vite's watcher, which does not report this folder outside the project. A
-      // folder created after the server started applies on the next page load.
+      // The languages folder hot-applies like the app's watcher. Uses fs.watch because Vite's watcher
+      // misses this folder outside the project. A folder created after startup applies on next page load.
       const languagesDirectory = diffLanguagesDirectory();
       try {
         const watcher = fs.watch(languagesDirectory, { recursive: true }, () => {
@@ -824,7 +818,7 @@ function diffHost(): Plugin {
             return send(response, 200, "application/json", JSON.stringify(config));
           }
           if (url.pathname === "/__cmux-diff/open") {
-            // The empty state's `cmux.diff.open {path, source}`: the config of that repository.
+            // The empty state's `cmux.diff.open {path, source}`: that repository's config.
             const refused = rpcRequestStatus(request, port());
             if (refused) return send(response, refused, "text/plain", "");
             const { params = {} } = JSON.parse((await readBody(request)).toString("utf8")) as {
@@ -846,7 +840,7 @@ function diffHost(): Plugin {
             const refused = rpcRequestStatus(request, port());
             if (refused) return send(response, refused, "text/plain", "");
             const reply = await runSidecar(sidecarHost(), await readBody(request));
-            // The sidecar names patches by the app scheme; point them at this server instead.
+            // The sidecar names patches by the app scheme; point them at this server.
             const body = reply.replaceAll("cmux-diff-viewer://", "/__cmux-diff/resource/");
             return send(response, 200, "application/json", body);
           }
@@ -868,15 +862,14 @@ function diffHost(): Plugin {
   };
 }
 
-/// The markdown editor and the classic viewer. /markdown serves markdown-page.html (the editor,
-/// src/pages/markdown) with src/pages/markdown/devBridge.ts first, which installs a stand-in for the
-/// app's cmuxPage bridge: its calls arrive as POST /__cmux-markdown/op and this server implements
-/// the host ops (host.ts) on files below the root, saves refused on a hash conflict; images come
-/// from /__cmux-markdown/asset/<file>/<path>, diagram libraries from /__cmux-markdown/page-lib/.
-/// /markdown/viewer fills shell.html's {{placeholders}} from the same assets
-/// MarkdownViewerAssets.shellHTML uses and adds src/markdown-viewer/devHost.ts, which plays the
-/// Swift host (render calls and the `cmuxLib` handler). Edits to a shell <style> block or a bundled
-/// stylesheet replace that style in place; markdown saves re-render in place; script edits reload.
+/// The markdown editor and classic viewer. /markdown serves markdown-page.html (src/pages/markdown)
+/// with src/pages/markdown/devBridge.ts first, a stand-in for the app's cmuxPage bridge: calls arrive
+/// as POST /__cmux-markdown/op and this server implements the host ops (host.ts) on files below the
+/// root, refusing saves on a hash conflict; images come from /__cmux-markdown/asset/<file>/<path>,
+/// diagram libraries from /__cmux-markdown/page-lib/. /markdown/viewer fills shell.html's
+/// {{placeholders}} from the assets MarkdownViewerAssets.shellHTML uses and adds
+/// src/markdown-viewer/devHost.ts, playing the Swift host (render calls, `cmuxLib` handler). Shell
+/// <style> or stylesheet edits replace in place; markdown saves re-render; script edits reload.
 function markdownHost(): Plugin {
   const assetsDir = fs.realpathSync(path.join(webviewsRoot, "../Resources/markdown-viewer"));
   const shellPath = path.join(assetsDir, "shell.html");
@@ -960,8 +953,8 @@ function markdownHost(): Plugin {
       };
     }
     if (op === "cmux.markdown.openLink") {
-      // The dev stand-in for the app: the browser opens http(s) and mailto: links. Markdown files
-      // open in the page itself (cmux.markdown.open); other files have no viewer in dev.
+      // Dev stand-in for the app: http(s) and mailto: open in the browser; markdown opens in the page
+      // (cmux.markdown.open); other files have no dev viewer.
       const href = typeof params.href === "string" ? params.href : "";
       if (params.kind === "external" || params.kind === "mail") return { status: 200, body: { url: href } };
       return { status: 200, body: {} };
@@ -979,8 +972,8 @@ function markdownHost(): Plugin {
         if (watchedFiles.has(file)) server.ws.send({ type: "custom", event: "cmux-markdown:content", data: { file } });
       });
       last = splitStyles(shellHTML());
-      // The look follows cmux.json's `markdown` section and markdown/theme.css live, as the app's
-      // watcher does: fs.watch on the config folder (Vite's watcher skips files outside the root).
+      // Follows cmux.json's `markdown` section and markdown/theme.css live, like the app: fs.watch on the
+      // config folder, since Vite's watcher skips files outside the root.
       const configFile = cmuxConfigFile();
       const sendLook = () =>
         server.ws.send({ type: "custom", event: "cmux-markdown:look", data: readMarkdownLook(configFile) });
@@ -1000,7 +993,7 @@ function markdownHost(): Plugin {
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://localhost");
         if ((url.pathname === "/markdown" || url.pathname === "/markdown/") && url.searchParams.has("pick")) {
-          // The empty state: the page with no file; the dev bridge answers `cmux.markdown.config`.
+          // Empty state: the page with no file; the dev bridge answers `cmux.markdown.config`.
           try {
             return send(response, 200, "text/html; charset=utf-8", await markdownPage(server, request.originalUrl));
           } catch (error) {
@@ -1116,15 +1109,14 @@ function markdownHost(): Plugin {
 }
 
 /// The code editor. /editor serves editor-page.html (src/pages/editor) with
-/// src/pages/editor/devBridge.ts first, a stand-in for the app's cmuxPage bridge: its calls arrive as
-/// POST /__cmux-editor/op and this server implements the host ops (pages/editor/host.ts) on files in
-/// the home folder, writable only below the workspace roots (CMUX_EDITOR_DEV_ROOTS, colon-separated,
-/// default the repo above webviews/). Preferences (`cmux.editor.setPreference`) live in
-/// `editor-preferences.json` in the state folder; the look follows cmux.json's `editor` section,
-/// `<config dir>/editor/theme.css` and the diff languages folder live.
+/// src/pages/editor/devBridge.ts, a stand-in for the app's cmuxPage bridge. Its calls arrive as
+/// POST /__cmux-editor/op, where this server implements the host ops (pages/editor/host.ts) on home
+/// folder files, writable only under CMUX_EDITOR_DEV_ROOTS (colon-separated, default the repo above
+/// webviews/). Preferences live in `editor-preferences.json` in the state folder; the look follows
+/// cmux.json's `editor` section, `<config dir>/editor/theme.css` and the diff languages folder live.
 function editorHost(): Plugin {
   const workspaceRoots = (process.env.CMUX_EDITOR_DEV_ROOTS ?? repoRoot).split(":").filter(Boolean);
-  // CMUX_EDITOR_DEV_READONLY_ROOTS: more folders whose files open read only (tests use a temp folder).
+  // CMUX_EDITOR_DEV_READONLY_ROOTS: extra read-only folders (tests use a temp folder).
   const readOnlyRoots = (process.env.CMUX_EDITOR_DEV_READONLY_ROOTS ?? "").split(":").filter(Boolean);
   const files = editorFiles({ workspaceRoots, readableRoots: [os.homedir(), ...readOnlyRoots] });
   const watched = new Set<string>();
@@ -1159,8 +1151,8 @@ function editorHost(): Plugin {
           // No such folder: a look file created later applies on the next page load.
         }
       }
-      // The open file's watcher: a stat poll (fs.watchFile), not Vite's watcher, which misses files
-      // outside the project and drops events when the machine's FSEvents streams run out.
+      // Stat poll (fs.watchFile), not Vite's watcher: that misses files outside the project and drops
+      // events when FSEvents streams run out.
       const watch = (file: string) => {
         if (watched.has(file)) return;
         watched.add(file);
@@ -1190,7 +1182,7 @@ function editorHost(): Plugin {
       };
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url ?? "/", "http://localhost");
-        // view.ts spawns `./editor-worker.mjs` next to itself, which the build emits; in dev it is the source.
+        // view.ts spawns `./editor-worker.mjs`, which the build emits; in dev it maps to the source.
         if (url.pathname === "/src/pages/editor/editor-worker.mjs") {
           request.url = `/src/pages/editor/editor.worker.ts${url.search}`;
           return next();

@@ -77,7 +77,7 @@ pub(super) fn read_pins(file: &Path) -> anyhow::Result<BTreeSet<String>> {
 }
 
 /// `path` relative and `/`-separated, with no empty or `.` names; `..` is refused.
-fn normalize(path: &str) -> Result<String, i32> {
+pub(super) fn normalize(path: &str) -> Result<String, i32> {
     let names: Vec<&str> =
         path.split('/').filter(|name| !name.is_empty() && *name != ".").collect();
     if names.contains(&"..") {
@@ -183,6 +183,11 @@ impl Overlay {
                 bytes += size;
             }
         }
+        self.sync
+            .warmed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(picked.iter().copied());
         if !self.fetch.cache() {
             // A source on the machine's disk (a git object store) is warm already.
             return PinReport { files: picked.len() as u64, bytes, ..PinReport::default() };
@@ -233,7 +238,7 @@ impl Overlay {
     }
 
     /// Every file under every pin this manifest has, and their bytes.
-    fn pinned_files(&self) -> (HashSet<u32>, u64) {
+    pub(super) fn pinned_files(&self) -> (HashSet<u32>, u64) {
         let mut all = HashSet::new();
         for path in self.pins() {
             if let Ok((files, _)) = self.files_under(&path) {
@@ -245,7 +250,7 @@ impl Overlay {
     }
 
     /// The lower files at or under `path` (deleted ones left out), and their bytes.
-    fn files_under(&self, path: &str) -> Result<(HashSet<u32>, u64), i32> {
+    pub(super) fn files_under(&self, path: &str) -> Result<(HashSet<u32>, u64), i32> {
         let top = self.manifest.resolve(path).ok_or(ENOENT)?;
         let inner = self.lock();
         let check = !inner.whiteouts.is_empty();
@@ -288,7 +293,7 @@ impl Overlay {
     }
 
     /// The cache keys file `file` of `size` bytes is stored under.
-    fn keys_of(file: u32, size: u64) -> impl Iterator<Item = Key> {
+    pub(super) fn keys_of(file: u32, size: u64) -> impl Iterator<Item = Key> {
         let chunks = if size <= CHUNK { 0 } else { size.div_ceil(CHUNK) };
         let whole = (chunks == 0).then_some((file, WHOLE));
         whole
@@ -321,10 +326,11 @@ impl Overlay {
                 let got = if key.1 == WHOLE {
                     self.whole(file).map(drop)
                 } else {
-                    self.chunk(file, key.1, size).map(drop)
+                    self.chunk(file, key.1).map(drop)
                 };
                 if let Err(errno) = got {
-                    failed = Some(errno);
+                    // A file re-listed under the pin is left for the next one.
+                    failed = Some(if errno == RETRY { EIO } else { errno });
                     break;
                 }
             }

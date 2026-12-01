@@ -277,7 +277,11 @@
   border-radius: 0;
 }
 
-.rows > .row:last-child {
+/* Shared Links' and Library's rows sit in a `.card-busy` fieldset (cardWindow.ts cardBusy), which
+   has no box but is still their parent: the list's first and last rows are the fieldset's first and
+   last when it is the list's first or last child. `:where()` keeps each rule's weight. */
+.rows > .row:last-child,
+.rows > :where(.card-busy:last-child) > .row:last-child {
   box-shadow: none;
 }
 
@@ -321,12 +325,14 @@
   justify-content: flex-start;
 }
 
-.rows > .row:first-child {
+.rows > .row:first-child,
+.rows > :where(.card-busy:first-child) > .row:first-child {
   border-top-left-radius: var(--card-radius);
   border-top-right-radius: var(--card-radius);
 }
 
-.rows > .row:last-child {
+.rows > .row:last-child,
+.rows > :where(.card-busy:last-child) > .row:last-child {
   border-bottom-left-radius: var(--card-radius);
   border-bottom-right-radius: var(--card-radius);
 }
@@ -428,6 +434,21 @@
 .link-button,
 .channel-link {
   color: var(--accent-text);
+}
+
+/* A Channels build's PR count: a link-styled toggle that opens the build's list of PRs below. */
+.channel-prs-toggle {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.channel-prs {
+  list-style: none;
+  margin: var(--ds-space-1) 0 0;
+  padding: 0;
+  white-space: normal;
 }
 
 /* A Channels build row's Switch: one per row, shown only while the pointer or focus is on the row,
@@ -1150,7 +1171,7 @@
   height: var(--ds-space-6);
   padding: 0 var(--page-size-14);
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   color: var(--text);
 }
 
@@ -1257,6 +1278,12 @@
   box-shadow: inset var(--cmux-row-focus-bar, 0px) 0 0 var(--cmux-accent, currentColor);
 }
 
+/* A result's crumb: its page, muted, then its category (findings G6). */
+.result-section-page,
+.result-section-crumb {
+  color: var(--muted-text);
+}
+
 /* Beta chips (appearance.settingsBetaChips, off by default; betaChips.ts): a compact accent-tinted
    chip beside an experimental row's title and the Experimental sidebar entry. Off, none is drawn. */
 .beta-chip {
@@ -1265,9 +1292,9 @@
   align-items: center;
   margin-inline-start: var(--page-size-6);
   padding: 0 var(--page-size-6);
-  border-radius: 999px;
+  border-radius: var(--ds-radius-full, 999px);
   background: var(--accent-soft);
-  color: var(--ds-color-accent);
+  color: var(--ds-color-accent-text);
   font-size: var(--text-caption);
   font-weight: var(--weight-emphasis);
   line-height: var(--page-size-18);
@@ -1317,10 +1344,22 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The head's trailing end: Turn All Off (while any opt-in switch is on), then the count. */
+.checklist-head-trailing {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--ds-space-2);
+}
+
+.link-button.checklist-turn-off {
+  min-height: 0;
+  font-size: var(--text-caption);
+}
+
 .checklist-toggle-all {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   padding: 0;
   border: 0;
   background: none;
@@ -1388,7 +1427,7 @@
   align-items: center;
   gap: var(--ds-space-2);
   min-height: 32px;
-  padding: 4px var(--row-pad-x);
+  padding: var(--ds-space-fixed-1) var(--row-pad-x);
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
@@ -1406,7 +1445,7 @@
 .checklist-text .row-title {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 
 .checklist-text .row-title svg {
@@ -1423,7 +1462,7 @@
 }
 
 .checklist-install {
-  padding: var(--grid-half-step) 8px;
+  padding: var(--grid-half-step) var(--ds-space-fixed-2);
   border: 1px solid var(--border-strong);
   border-radius: var(--ds-radius-control);
   background: var(--input-bg);
@@ -1442,14 +1481,14 @@
 .checklist-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
 }
 
 .checklist-chip,
 .checklist-menu-item {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--ds-space-fixed-1);
   border: 1px solid var(--border);
   background: none;
   color: var(--text);
@@ -1457,8 +1496,8 @@
 }
 
 .checklist-chip {
-  padding: 4px 8px 4px 4px;
-  border-radius: 999px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) var(--ds-space-fixed-1) var(--ds-space-fixed-1);
+  border-radius: var(--ds-radius-full, 999px);
 }
 
 .checklist-chip[aria-pressed="true"] {
@@ -1489,12 +1528,12 @@
 
 /* The menu layout (gallery): menu-like rows, a check mark for on, no help line. */
 [data-checklist-layout="menu"] .checklist-items {
-  padding: 4px;
+  padding: var(--ds-space-fixed-1);
 }
 
 .checklist-menu-item {
   width: 100%;
-  padding: 4px 8px;
+  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
   border: 0;
   border-radius: var(--ds-radius-control);
   text-align: start;
