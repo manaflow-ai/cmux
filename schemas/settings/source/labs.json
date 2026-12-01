@@ -403,6 +403,31 @@
           ]
         },
         {
+          "key": "labs.billingUsage",
+          "name": "billingUsage",
+          "note": "Opt-in Settings > Accounts > Billing card (webviews BillingCard): the Cloud plan, this period's end and its usage as meters (machine hours of the allowance, machines running and saved of the plan's limits, memory in use, spend past the plan of the spending cap) and the card on file, from `cmux billing usage --json` (cmux-tui cli/billing_usage.rs, which reads cloud.plan.get, cloud.usage.current and cloud.machine.list) through `cmux.settings.billing.summary`. Manage Plan and Payment runs billing.openPortal, Choose a Plan palette.pro.upgrade. Off by default; off, the card draws nothing and the page asks for nothing. Leo, 2026-12-01: \"we need to at least put that first pass in\".",
+          "title": {
+            "key": "settings.labs.billingUsage",
+            "text": "Billing and Usage"
+          },
+          "help": {
+            "key": "settings.labs.billingUsage.help",
+            "text": "Show your plan and this period's usage in Settings > Accounts."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "labs",
+            "billing",
+            "plan",
+            "usage",
+            "meters",
+            "invoice",
+            "payment",
+            "cloud"
+          ]
+        },
+        {
           "key": "labs.hostsSidebar",
           "note": "Rex-style Hosts section in the sidebar. It projects the Machines page catalog, including Add Host and per-machine terminal actions. Off by default until the sidebar surface is ready.",
           "title": {

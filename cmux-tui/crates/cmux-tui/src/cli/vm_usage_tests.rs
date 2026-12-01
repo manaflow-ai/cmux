@@ -134,3 +134,18 @@ fn the_raw_op_keeps_the_real_ops_catalog_row() {
     assert_eq!(<Raw<CloudMachineListOp> as Op>::NAME, "cloud.machine.list");
     assert_eq!(<Raw<CloudUsageCurrentOp> as Op>::CLASS, cmux_cloud_wire::WireClass::Read);
 }
+
+#[test]
+fn the_apps_read_reply_is_unwrapped_to_its_value() {
+    // What the production NIGHTLY's app hands back for cloud.usage.current (2026-12-01).
+    let view =
+        summarize(&unwrap_read(json!({"value": usage_answer()})), None).expect("wrapped reads");
+    assert_eq!(view.period, "2026-11");
+    // With the platform's envelope keys beside it too.
+    let reply = json!({"op": "cloud.usage.current", "value": usage_answer(), "revision": "7"});
+    assert_eq!(unwrap_read(reply), usage_answer());
+    // A bare answer passes unchanged, and a machine page whose own field is `value` is not unwrapped.
+    assert_eq!(unwrap_read(usage_answer()), usage_answer());
+    let page = json!({"machines": [], "value": {"x": 1}});
+    assert_eq!(unwrap_read(page.clone()), page);
+}

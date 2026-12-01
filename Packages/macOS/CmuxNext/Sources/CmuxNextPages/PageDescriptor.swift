@@ -292,7 +292,9 @@ public extension PageDescriptor {
                   // Settings › Import's cards (CmuxNextImportCards): a card's button, and Import from Browser.
                   "import.card", "importFromBrowser",
                   // A search no setting matches: Ask cmux to do this opens the Customize chat with the words.
-                  "customize.open"])
+                  "customize.open",
+                  // Settings > Accounts > Billing: Manage Plan and Payment, and Choose a Plan.
+                  "billing.openPortal", "palette.pro.upgrade"])
             .union(settingsSectionActions),
         // Grant Access on the Computer Use card is the person's own click: only that starts the grant's
         // Allow in the guided window (OnboardingService.showComputerUse, `byPerson`); script alone opens it only.

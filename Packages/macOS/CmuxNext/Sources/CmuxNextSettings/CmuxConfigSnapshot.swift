@@ -111,6 +111,8 @@ public struct CmuxConfigSnapshot: Sendable, Equatable {
     public var agentCustomization = CmuxConfigSnapshot.agentCustomizationDefault
     /// `labs.teamCompute`: Settings > Cloud shows the team's compute allotment (`cmux.settings.cloud.allotment.get`); off when unset.
     public var teamCompute = CmuxConfigSnapshot.teamComputeDefault
+    /// `labs.billingUsage`: Settings > Accounts shows the plan and this period's usage meters (`cmux.settings.billing.summary`, `cmux billing usage --json`); off when unset.
+    public var billingUsage = CmuxConfigSnapshot.billingUsageDefault
     /// `labs.commentThreads`: a browser design mode card and Comment… on a terminal selection send as comment threads (diff-comments-threads-v1) that show the agent's reply; off when unset (the card sends a chip, the terminal action stays unavailable).
     public var commentThreads = CmuxConfigSnapshot.commentThreadsDefault
     /// `labs.hostsSidebar`: the Rex-style Hosts section projects the Machines catalog into the sidebar; off when unset.

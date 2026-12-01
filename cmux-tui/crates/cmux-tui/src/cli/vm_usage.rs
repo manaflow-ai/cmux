@@ -18,7 +18,7 @@ use std::marker::PhantomData;
 use std::time::Duration;
 
 use cmux_cloud_wire::{
-    CloudMachineListOp, CloudMachineSize, CloudMachineStatus, CloudUsageCurrent,
+    CloudMachineListOp, CloudMachineSize, CloudMachineStatus, CloudPlanGetOp, CloudUsageCurrent,
     CloudUsageCurrentOp, Op, WireNumber,
 };
 use serde_json::{Value, json};
@@ -269,7 +269,8 @@ impl<O: Op> Op for Raw<O> {
 }
 
 /// Where the reads go: the app's Cloud ops, or the cmux API with the caller's own credential.
-enum Reader {
+/// `cmux billing usage` (billing_usage.rs) reads through the same one.
+pub(super) enum Reader {
     App(super::GlobalArgs),
     Direct {
         runtime: tokio::runtime::Runtime,
@@ -280,7 +281,7 @@ enum Reader {
 }
 
 impl Reader {
-    fn choose(global: &super::GlobalArgs) -> Result<Self, String> {
+    pub(super) fn choose(global: &super::GlobalArgs) -> Result<Self, String> {
         let env = |key: &str| std::env::var(key).ok();
         let set = |key: &str| env(key).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
         if global.app_socket.is_some() || super::api_tokens::env_credential(env).is_none() {
@@ -309,7 +310,7 @@ impl Reader {
     }
 
     /// One read's `data`; a failure is reported (unless `quiet`) and its exit code returned.
-    fn read(&self, op: &str, args: Value, quiet: bool) -> Result<Value, i32> {
+    pub(super) fn read(&self, op: &str, args: Value, quiet: bool) -> Result<Value, i32> {
         match self {
             Self::App(global) => {
                 let global = if quiet {
@@ -324,6 +325,7 @@ impl Reader {
                     "cloud.usage.current" => {
                         direct::<CloudUsageCurrentOp>(runtime, http, base, args)
                     }
+                    "cloud.plan.get" => direct::<CloudPlanGetOp>(runtime, http, base, args),
                     _ => direct::<CloudMachineListOp>(runtime, http, base, args),
                 };
                 answer.map_err(|(code, message)| {
@@ -350,12 +352,27 @@ fn direct<O: Op>(
         })
 }
 
+/// The op's own answer out of the app's `data`. The signed-in app answers a Cloud read as
+/// `{"value": ANSWER}` (seen on the production NIGHTLY, 2026-12-01), so reading `data` itself made
+/// `cmux vm usage` fail with "missing field period" and the machine count read nothing
+/// (cmuxterm-hq docs/findings/2026-12-01-autocloud-live-test.md, defect 8). The platform's own
+/// envelope keys (`op`, `revision`, `stream`, `ok`) may sit beside `value`; a bare answer, or one
+/// with fields of its own beside a `value`, passes unchanged.
+pub(super) fn unwrap_read(data: Value) -> Value {
+    const ENVELOPE: [&str; 5] = ["value", "op", "revision", "stream", "ok"];
+    let wrapped = data.as_object().is_some_and(|map| {
+        map.get("value").is_some_and(Value::is_object)
+            && map.keys().all(|key| ENVELOPE.contains(&key.as_str()))
+    });
+    if wrapped { data.get("value").cloned().unwrap_or(Value::Null) } else { data }
+}
+
 fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i32> {
     let request =
         AppOp { app: "cmux/cloud".to_owned(), op: op.to_owned(), args, idempotency_key: None };
     match apps_run::execute(global, &request)? {
         Outcome::Answer(answer) if answer.get("ok") == Some(&Value::Bool(true)) => {
-            Ok(answer.get("data").cloned().unwrap_or(Value::Null))
+            Ok(unwrap_read(answer.get("data").cloned().unwrap_or(Value::Null)))
         }
         outcome => {
             let (_, err, code) = apps_run::report(&outcome, global.output);
@@ -368,7 +385,7 @@ fn read_op(global: &super::GlobalArgs, op: &str, args: Value) -> Result<Value, i
 }
 
 /// Every page of `cloud.machine.list` (at most [`MAX_PAGES`]); `None` when the first read fails.
-fn read_awake(reader: &Reader) -> Option<Awake> {
+pub(super) fn read_awake(reader: &Reader) -> Option<Awake> {
     let mut machines: Vec<Value> = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {

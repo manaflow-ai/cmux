@@ -754,6 +754,36 @@ export interface AllotmentDecision {
   apply: boolean;
 }
 
+/** One meter of `cmux billing usage --json` (cmux-tui cli/billing_usage.rs): used of the plan's
+ * limit, with what is left and the bar's fraction already worked out there. */
+export interface BillingMeter {
+  id: "machine_hours" | "machines_running" | "memory" | "saved_machines" | "spend_past_plan";
+  unit: "hours" | "machines" | "gib" | "usd";
+  used: number;
+  /** null: no limit on this plan, or none reported. */
+  limit: number | null;
+  left: number | null;
+  /** 0 to 1; null with no limit. */
+  fraction: number | null;
+  state: "ok" | "near" | "over" | "no_limit";
+}
+
+/** Answer of `cmux.settings.billing.summary`: Settings > Accounts > Billing (Labs labs.billingUsage),
+ * the CLI's summary passed through. The page renders it and computes nothing. */
+export interface BillingSummary {
+  plan_id: string;
+  plan_name: string;
+  has_plan: boolean;
+  upgrade_plan: string | null;
+  /** Unix milliseconds. */
+  period_end_ms: number | null;
+  meters: BillingMeter[];
+  payment: { attached: boolean; brand: string | null; last4: string | null } | null;
+  test_mode: boolean;
+  /** Reads that failed: "usage", "machines". */
+  missing: string[];
+}
+
 /** Answer of `cmux.settings.cloud.allotment.get` and `.set`; `allotment` is null until an admin sets one. */
 export interface AllotmentView {
   allotment: TeamAllotment | null;
@@ -2750,6 +2780,9 @@ export type SettingsOps = {
   "cmux.settings.customize.run": [{ verb: "status" | "keep" | "revert" }, CustomizeAnswer];
   /** Settings > Team > Compute: team Cloud allotment, usage, and scheduler proposal
    * (`cloud.allotment.get`). Only the mock provider serves it today. */
+  /** Settings > Accounts > Billing (Labs labs.billingUsage): the plan and this period's meters,
+   * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
+  "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */
@@ -3031,6 +3064,9 @@ export const settingsPageActions = [
   "palette.auth.signIn",
   // A search no setting matches: opens the Customize chat with the words.
   "customize.open",
+  // Settings > Accounts > Billing: Manage Plan and Payment (the billing portal) and Choose a Plan (checkout).
+  "billing.openPortal",
+  "palette.pro.upgrade",
 ] as const;
 
 export type SettingsPageAction = (typeof settingsPageActions)[number];

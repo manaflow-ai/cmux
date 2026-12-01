@@ -58,6 +58,7 @@ mod automation_cloud;
 mod beside;
 #[cfg(unix)]
 mod billing;
+mod billing_usage;
 #[cfg(unix)]
 mod breakglass;
 #[cfg(unix)]
@@ -1214,6 +1215,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| autocloud::run_if_requested(args))
         .or_else(|| mcp_servers::run_if_requested(args))
         .or_else(|| automation::run_if_requested(args))
+        .or_else(|| billing_usage::run_if_requested(args))
         .or_else(|| billing::run_if_requested(args))
         .or_else(|| api_tokens::run_if_requested(args))
         .or_else(|| auth_token::run_if_requested(args))
