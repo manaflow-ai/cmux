@@ -110,6 +110,8 @@ public final class AcpmuxHub {
     }
     /// The read of the list's later pages on the current connection (`AcpmuxHub+SessionPages.swift`).
     @ObservationIgnored var restOfList: Task<Void, Never>?
+    /// The chats off screen catching up after the ones on screen (``linkUpOnScreenFirst(_:)``).
+    @ObservationIgnored var offScreenCatchUp: Task<Void, Never>?
     /// Chats a `session_changed` told since this connection's watch began: newer than any page row.
     @ObservationIgnored var toldSinceWatch: Set<String> = []
     /// Chats purged since this connection's watch began: a later page must not bring them back.
@@ -241,6 +243,8 @@ public final class AcpmuxHub {
         pumpTask?.cancel()
         restOfList?.cancel()
         restOfList = nil
+        offScreenCatchUp?.cancel()
+        offScreenCatchUp = nil
         // The whole list held at a cursor: the next watch follows from it.
         let following = listWhole ? listCursor.position : nil
         toldSinceWatch = []
@@ -337,7 +341,7 @@ public final class AcpmuxHub {
                 "full_access": .flag(fullAccess),
                 "capabilities": .number(Double(capabilities.count)),
             ], detail: capabilities.sorted().joined(separator: ","))
-            for source in liveSources { source.linkUp() }
+            linkUpOnScreenFirst(connection)
             if firstPage.changed {
                 onWatchEvent?(.sessionsLoaded(Array(next.values)))
             }
@@ -381,11 +385,66 @@ public final class AcpmuxHub {
     private func pipelineAttaches(_ connection: AcpmuxConnection, timeout: Duration) async {
         guard !capabilities.isEmpty || !capabilitiesKnown else { return }
         let kinds = capabilitiesKnown ? AcpmuxSessionSource.kinds(self) : AcpmuxSessionSource.chatKindsWithElevation
-        for source in liveSources {
+        // With a chat on screen, only the chats on screen ride with `initialize`: an off-screen
+        // chat's attach written ahead would hold the Mac's answer to a chat opened next.
+        let sources = liveSources
+        let onScreen = sources.filter(\.isOnScreen)
+        for source in onScreen.isEmpty ? sources : onScreen {
             guard let params = source.pipelineAttachParams(kinds: kinds),
                   let id = try? await connection.submit("_acpmux/attach", .object(params), timeout: timeout)
             else { continue }
             source.notePipelined(.init(connection: connection, id: id, params: params))
+        }
+    }
+
+    /// How long the chats off screen wait for the ones on screen to catch up before they start anyway.
+    nonisolated static let onScreenFirstBound: Duration = .seconds(3)
+    /// The most chats off screen catching up at once: each is a request the Mac answers in order,
+    /// ahead of any chat opened meanwhile.
+    nonisolated static let offScreenAttachesInFlight = 2
+    /// How often the off-screen catch-up looks again at the chats it waits on.
+    nonisolated static let catchUpPollEvery: Duration = .milliseconds(50)
+
+    /// Starts the chats' catch-up on a ready `connection`, what is on screen first (Leo 2026-11-30:
+    /// "just because you have a link, the ui should probably update intelligently"). The chats
+    /// someone is reading now attach at once; the others start once those settled (caught up or
+    /// failed, at most ``onScreenFirstBound``), ``offScreenAttachesInFlight`` at a time, so a slow
+    /// or refused chat off screen never sits ahead of the open one on the Mac's queue. With no
+    /// chat on screen every chat starts at once, as before.
+    func linkUpOnScreenFirst(_ connection: AcpmuxConnection) {
+        let sources = liveSources
+        let onScreen = sources.filter(\.isOnScreen)
+        guard !onScreen.isEmpty else {
+            for source in sources { source.linkUp() }
+            return
+        }
+        for source in onScreen { source.linkUp() }
+        let offScreen = sources.filter { !$0.isOnScreen }.map { WeakSource(source: $0) }
+        guard !offScreen.isEmpty else { return }
+        offScreenCatchUp?.cancel()
+        offScreenCatchUp = Task { [weak self] in
+            await Self.waitWhile(bound: Self.onScreenFirstBound) {
+                onScreen.contains(where: \.isAttaching)
+            }
+            var started: [WeakSource] = []
+            for entry in offScreen {
+                guard !Task.isCancelled, let self, self.connection === connection, self.isReady else { return }
+                await Self.waitWhile(bound: Self.onScreenFirstBound) {
+                    started.compactMap(\.source).filter(\.isAttaching).count >= Self.offScreenAttachesInFlight
+                }
+                guard !Task.isCancelled, self.connection === connection, let source = entry.source else { continue }
+                source.linkUp()
+                started.append(entry)
+            }
+            self?.offScreenCatchUp = nil
+        }
+    }
+
+    /// Waits while `condition` holds, at most `bound`.
+    private static func waitWhile(bound: Duration, _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + bound
+        while condition(), ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: catchUpPollEvery)
         }
     }
 
@@ -419,7 +478,7 @@ public final class AcpmuxHub {
             "full_access": .flag(fullAccess),
             "capabilities": .number(Double(capabilities.count)),
         ], detail: capabilities.sorted().joined(separator: ","))
-        for source in liveSources { source.linkUp() }
+        linkUpOnScreenFirst(connection)
         onWatchEvent?(.sessionsChanged(changed))
         await seedPending(connection, requestTimeout: requestTimeout, among: Set(changed.changed.keys))
         try Task.checkCancellation()
@@ -844,6 +903,10 @@ public final class AcpmuxSessionSource: AgentSessionSource {
     public var awaitsFirstPrompt: Bool { hub?.firstPromptsInFlight.contains(sessionID) == true }
     /// The hub's link to the Mac is down (it is reconnecting): observed through `isReady`.
     public var isOffline: Bool { hub?.isReady != true }
+    /// Someone is reading this chat now (an open chat): it catches up first (``AcpmuxHub/linkUpOnScreenFirst(_:)``).
+    var isOnScreen: Bool { readers > 0 }
+    /// A catch-up runs, or kept records are still being read before it.
+    var isAttaching: Bool { attaching || restoring }
     private var attaching = false
     /// Records that arrive while attaching are applied after the attach page.
     private var held: [JSONValue] = []
@@ -1075,6 +1138,8 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         let id = UUID()
         continuations[id] = continuation
         readers += 1
+        // A chat opened while it waited its turn off screen catches up now, not after the others.
+        if readers == 1, !attached, !attaching, retryTask == nil, hub?.isReady == true { linkUp() }
         continuation.onTermination = { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.continuations.removeValue(forKey: id)
