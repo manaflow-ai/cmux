@@ -7,7 +7,8 @@ import Testing
 /// reader of an absent key still hears it get a value, and a reader of a present key hears only it.
 @MainActor
 struct ObservedMapSparseTests {
-    final class Flag: @unchecked Sendable { var fired = false }
+    /// `nonisolated`: the `onChange` closure is `@Sendable`, so a main-actor `fired` can't be set from it.
+    nonisolated final class Flag: @unchecked Sendable { var fired = false }
 
     private func observe(_ read: @escaping () -> Void) -> Flag {
         let flag = Flag()
