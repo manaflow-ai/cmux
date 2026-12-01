@@ -137,7 +137,7 @@ export function claudeAccountMutation(queryClient: QueryClient, teamId: string) 
   });
 }
 
-/** Removes an account held by the hosted subrouter. 404 is a failure here: the subrouter owns the list. */
+/** Removes an account held by the hosted model pool gateway. 404 is a failure here: the model pool gateway owns the list. */
 export function removeSharedAccountMutation(queryClient: QueryClient, teamId: string) {
   return coderouterWrite(queryClient, async (accountId: string) => {
     await dashboardClient.coderouter.removeSharedAccount({ teamId, accountId });

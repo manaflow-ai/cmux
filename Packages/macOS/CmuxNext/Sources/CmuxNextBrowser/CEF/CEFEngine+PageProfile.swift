@@ -88,13 +88,17 @@ extension CEFEngine {
 
     /// A DevTools method on one of cmux's own live pages (`cmux-page://`, never a browser tab) by browser id: its JSON
     /// reply, or why there is none (`debug.cef_page_devtools`, the idle bench's page metrics and CPU profile).
-    public func cmuxPageDevTools(browser id: Int?, method: String?, params: [String: any Sendable]) async -> (result: String?, error: String?) {
+    /// `timeoutMS` (default 5000, at most 600000) bounds the wait for Chromium's answer: a script awaited in the page (a
+    /// measured scroll) may take longer than the default.
+    public func cmuxPageDevTools(browser id: Int?, method: String?, params: [String: any Sendable],
+                                 timeoutMS: Int? = nil) async -> (result: String?, error: String?) {
+        let timeout = Duration.milliseconds(min(max(timeoutMS ?? 5000, 1), 600_000))
         guard let id, let browser = Int32(exactly: id), let method else { return (nil, "browser (a browser id) and method are required") }
         guard let page = rendererPages.first(where: { $0.browserID == browser }) else { return (nil, "no live page \(browser)") }
         guard page.origin.hasPrefix("cmux-page://") else { return (nil, "only cmux's own pages") }
         var answer: (result: String?, error: String?) = (nil, "no live page \(browser)")
         do {
-            if let reply = try await devTools(browserID: browser, method: method, params: params) { answer = (reply, nil) }
+            if let reply = try await devTools(browserID: browser, method: method, params: params, timeout: timeout) { answer = (reply, nil) }
         } catch {
             answer = (nil, String(describing: error))
         }
@@ -108,6 +112,8 @@ extension CEFEngine {
             guard let reply = try await devTools(browserID: browserID, method: method, params: arguments) else {
                 throw CEFPageProfileError.pageGone(browserID)
             }
+            // main-actor-ok: the heap, metrics and enable/disable replies are under a few KB; the CPU profile, which
+            // runs to MBs, is read by cpuProfileParts off the main actor.
             return (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
         }
         var profile = CEFPageProfile()
@@ -132,12 +138,20 @@ extension CEFEngine {
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             window.schedule(after: .seconds(seconds)) { done.resume() }
         }
-        let stopped = try await call("Profiler.stop")
+        guard let stopped = try await devTools(browserID: browserID, method: "Profiler.stop", params: [:]) else {
+            throw CEFPageProfileError.pageGone(browserID)
+        }
         _ = try await call("Profiler.disable")
-        let cpu = stopped["profile"] as? [String: Any] ?? [:]
-        profile.cpuProfile = (try? JSONSerialization.data(withJSONObject: cpu)).flatMap { String(data: $0, encoding: .utf8) }
-        profile.topSelf = Self.topSelf(cpu)
+        (profile.cpuProfile, profile.topSelf) = await Self.cpuProfileParts(stopped)
         return profile
+    }
+
+    /// `Profiler.stop`'s reply: its `profile` as JSON and the functions with the most self time in it. Off the main
+    /// actor: a few seconds of 1 ms samples is MBs of JSON.
+    @concurrent nonisolated static func cpuProfileParts(_ reply: String) async -> (json: String?, top: [(name: String, ms: Double)]) {
+        let stopped = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any] ?? [:]
+        let cpu = stopped["profile"] as? [String: Any] ?? [:]
+        return ((try? JSONSerialization.data(withJSONObject: cpu)).flatMap { String(data: $0, encoding: .utf8) }, topSelf(cpu))
     }
 
     /// The 15 functions with the most self time in a V8 CPU profile, idle and program left out.

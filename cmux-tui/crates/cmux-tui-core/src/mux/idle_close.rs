@@ -13,7 +13,8 @@
 //! The reaper is deadline-driven: it sleeps until the earliest unattached
 //! terminal's policy is due, and is woken early when a policy changes or a
 //! view detaches. With no policy-bearing terminal it blocks indefinitely
-//! (it used to tick every 15 s whether or not any policy existed).
+//! (it used to tick every 15 s whether or not any policy existed). The idle
+//! freeing timer (`idle_freeing.rs`) runs on the same thread and deadline.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread::JoinHandle;
@@ -156,7 +157,7 @@ impl Mux {
             .iter()
             .map(|policy| {
                 let surfaces = views(&placements, &policy.terminal_id);
-                let (attached, attach_epoch) = self.control_clients.attach_observation(surfaces);
+                let (attached, attach_epoch) = self.clients.attach_observation(surfaces);
                 IdleCandidate {
                     terminal_id: &policy.terminal_id,
                     idle_close: Duration::from_secs(policy.idle_close_seconds),
@@ -173,7 +174,7 @@ impl Mux {
             // late attach resets it, and a failed close is retried after
             // another full period instead of on every tick.
             self.idle_close.lock().unwrap().forget(&terminal_id);
-            if self.control_clients.attach_observation(views(&placements, &terminal_id)).0 {
+            if self.clients.attach_observation(views(&placements, &terminal_id)).0 {
                 continue;
             }
             let incarnation = policies
@@ -287,15 +288,21 @@ pub fn start_idle_terminal_reaper(
     if let Some(owner) = mux.upgrade() {
         *owner.idle_close_waker.lock().unwrap() = Some(stop.clone());
         let waker = stop.clone();
-        owner.control_clients.set_detach_waker(move || {
+        owner.clients.set_detach_waker(Box::new(move || {
             let _ = waker.send(ReaperMessage::Wake);
-        });
+        }));
     }
     let thread = std::thread::Builder::new().name("mux-idle-close".into()).spawn(move || {
         loop {
             let Some(owner) = mux.upgrade() else { break };
             let now = Instant::now();
             let (_, next) = owner.reap_idle_terminals_until_next(now);
+            // The freeing timer shares this thread and its one deadline (`idle_freeing.rs`).
+            let freeing = owner.free_idle_terminals_until_next(now);
+            let next = match (next, freeing) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             drop(owner);
             let message = match next {
                 None => messages.recv().map_err(|_| RecvTimeoutError::Disconnected),
