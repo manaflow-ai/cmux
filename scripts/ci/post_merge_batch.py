@@ -222,6 +222,27 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
 # spent, a call waits for the reset instead of failing the job, up to this many seconds in all
 # (--api-wait-seconds). Batch run 44878722147's judge died on it (2026-11-21).
 API_WAIT_BUDGET = {"seconds": 0.0}
+# A judge whose reads are rate limited past JUDGE_DEFER["seconds"] gives back its runner instead of sleeping on it: it
+# leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow's DEFER_STEP then fails, and the next tick reruns
+# that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
+# cmux-linux runner: probe run 46538462440 (11-30 23:42Z) held one 14 min to sleep 832 s and judged in seconds after.
+# POST_MERGE_JUDGE_DEFER_SECONDS=0 sleeps the whole budget again.
+JUDGE_DEFER = {"seconds": 0.0}
+DEFER_DEFAULT_SECONDS = 180.0
+DEFER_EXIT = 75
+DEFER_MARK = "post-merge-judge-deferred"
+DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+# The tick reruns a deferred judge at most this many attempts of its run, and only in runs at most this old.
+DEFER_MAX_ATTEMPTS = 4
+DEFER_LOOKBACK_HOURS = 6
+
+
+class RateLimitDeferred(Exception):
+    """Every token is rate limited past JUDGE_DEFER: not a RuntimeError, so no caller reads it as one unreadable run."""
+
+    def __init__(self, what: str, reset: float | None) -> None:
+        super().__init__(what)
+        self.reset = reset
 RATE_LIMITED = re.compile(r"rate limit|HTTP 429|secondary rate", re.I)
 # A read GitHub answers with a 5xx (or a dropped connection) is tried again after these waits before the call
 # fails. Before this one such answer to a probe's read of its origin run refused the probe ("origin run ... is
@@ -311,7 +332,10 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
                 raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
             if i + 1 < len(tokens):
                 print(f"gh api {method} {path}: rate limited; trying the next token", file=sys.stderr)
-        pause = rate_limit_wait(clock(), reset_at(), API_WAIT_BUDGET["seconds"])
+        reset = reset_at()
+        pause = rate_limit_wait(clock(), reset, API_WAIT_BUDGET["seconds"])
+        if JUDGE_DEFER["seconds"] > 0 and pause > JUDGE_DEFER["seconds"]:
+            raise RateLimitDeferred(f"gh api {method} {path}: rate limited for {pause:.0f} s", reset)
         if pause <= 0:
             raise RuntimeError(f"gh api {method} {path}: {text[-400:]}")
         print(f"gh api {method} {path}: rate limited; retrying in {pause:.0f} s", file=sys.stderr)
@@ -726,6 +750,19 @@ def suite_verdicts(jobs: list[dict], suites: dict[str, Suite]) -> dict[str, tupl
     return out
 
 
+def suite_keys(value: str) -> set[str]:
+    return {k.strip() for k in (value or "").split(",") if k.strip()}
+
+
+def judged_suites(verdicts: dict[str, tuple[str, str]], only: str = "", skip: str = "") -> dict[str, tuple[str, str]]:
+    """A batch judge's share of the run's verdicts. only: the suite keys judge-early judges, the fast suites, so their
+    reds are bisected about 40 min into the batch instead of after pr-pipeline-linux's ~105 min (cmux#71098: a red's
+    range narrowed a median 7.1 h after its culprit landed). skip: the suite keys the final judge leaves out because
+    judge-early already judged them (it passes them only when judge-early succeeded). Empty: every suite."""
+    keep, drop = suite_keys(only), suite_keys(skip)
+    return {name: v for name, v in verdicts.items() if (not keep or v[0] in keep) and v[0] not in drop}
+
+
 def parse_time(value: str) -> datetime:
     return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
@@ -877,6 +914,42 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
         return "error"
 
 
+def deferred_judge(jobs: list[dict]) -> dict | None:
+    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
+    for j in jobs:
+        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
+                st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
+            return j
+    return None
+
+
+def rerun_deferred_judges(args: argparse.Namespace, runs: list[dict], now: datetime, jobs_of, self_run_id: int = 0) -> list[dict]:
+    """Rerun the judge job alone (its needs' results kept) of each recent run whose judge deferred on a rate limit,
+    and return RUNS with those runs read as queued: a batch whose judge is rerun is in flight, not one with no
+    verdict, so tick_decision starts no second batch (a full batch is about 1.3k runner-min; a judge, one or two)."""
+    out = []
+    for r in runs:
+        age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
+        if (r.get("status") != "completed" or r.get("conclusion") != "failure" or r.get("id") == self_run_id
+                or age_h > DEFER_LOOKBACK_HOURS or int(r.get("run_attempt") or 1) >= DEFER_MAX_ATTEMPTS):
+            out.append(r)
+            continue
+        job = deferred_judge(jobs_of(r["id"]))
+        if not job:
+            out.append(r)
+            continue
+        print(f"rerun: run {r.get('id')}'s judge (job {job.get('id')}) deferred on a rate limit; rerunning it alone")
+        if not args.dry_run:
+            try:
+                gh_api(f"repos/{args.repo}/actions/jobs/{job['id']}/rerun", method="POST")
+            except RuntimeError as err:
+                print(f"::warning::rerun of judge job {job.get('id')} failed: {str(err)[-200:]}")
+                out.append(r)
+                continue
+        out.append({**r, "status": "queued"})
+    return out
+
+
 def cmd_tick(args: argparse.Namespace) -> int:
     """A tick that cannot reach GitHub (every token rate limited, a 5xx past its retries) dispatched nothing, and
     its run goes red so someone sees it; the next tick, 30 min on, asks again. "Nothing to do" (tip already
@@ -932,6 +1005,7 @@ def tick(args: argparse.Namespace) -> int:
                 if "HTTP 409" not in str(err):  # 409: it completed since the list; nothing left to cancel
                     raise
     runs = superseded(runs, stalled)
+    runs = rerun_deferred_judges(args, runs, now, jobs_of, self_run_id)
     action, reason = tick_decision(
         tip, runs, now, window_minutes(args.window_minutes), judged,
         every_merges(getattr(args, "every_merges", None)), lambda base: ahead_by(args.repo, base, tip), self_run_id,
@@ -1252,6 +1326,14 @@ def gallop_on() -> bool:
     return os.environ.get("POST_MERGE_GALLOP", "").strip() != "0"
 
 
+def gallop_legs_one() -> bool:
+    """POST_MERGE_GALLOP_LEGS_ONE (vars, default on; "0" turns it off): the matrix legs of one suite job red since the
+    same first red gallop as one, the first leg for all. Each leg galloped on its own before: on 11-30 the six
+    pr-pipeline-linux legs, all red since 8d6cb478ee5, started six 40-108 min gallop probes per batch run (37 probe runs,
+    2,134 runner-min that day) to find the same green."""
+    return os.environ.get("POST_MERGE_GALLOP_LEGS_ONE", "").strip() != "0"
+
+
 def first_parent_back(sha: str, n: int) -> str:
     """The commit n first parents before sha, or "" when the history ends first (or git cannot say)."""
     try:
@@ -1314,6 +1396,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
     cache: dict[int, object] = {}
     out: list[tuple[str, str, str, str]] = []
     seen: set[tuple[str, str, str, str]] = set()
+    galloping: dict[tuple[str, str, str], str] = {}  # (suite, job base, first red sha) -> the leg galloping for all
     for name in reds:
         suite = verdicts[name][0]
         first = green = None
@@ -1349,6 +1432,10 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             if gallops is None or back is None or not gallop_on():
                 skip[name] = reach
                 continue
+            leg_key = (suite, job_base(name), first["head_sha"])
+            if leg_key in galloping and gallop_legs_one():
+                skip[name] = f"{reach}; galloping with its leg `{galloping[leg_key]}`"
+                continue
 
             def verdict_of(p: dict, at: str, suite=suite, name=name, only=only) -> str:
                 if p["id"] not in cache:
@@ -1363,6 +1450,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 skip[name] = f"{reach}; no green galloping back {n} commits"
                 continue
             if kind == "probe":
+                galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
                 if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
                                                for p in probes):
@@ -1974,6 +2062,8 @@ def cmd_judge(args: argparse.Namespace) -> int:
     reuse = str(getattr(args, "reuse", "") or "") if args.mode == PROBE else ""
     jobs = run_jobs(args.repo, int(reuse) if reuse.isdigit() else args.run_id)
     verdicts = suite_verdicts(jobs, suites)
+    if args.mode != PROBE:
+        verdicts = judged_suites(verdicts, getattr(args, "suites", ""), getattr(args, "skip_suites", ""))
     out: dict[str, str] = {"culprit": "", "job": "", "good": "", "origin": "", "pieces": "", "piece": ""}
     memo: dict[int, tuple[dict[str, tuple[str, str]], bool]] = {}
     def log(job_id: int) -> str | None:
@@ -2596,6 +2686,8 @@ def main(argv: list[str] | None = None) -> int:
     common(p)
     probe_args(p)
     p.add_argument("--run-id", type=int, required=True)
+    p.add_argument("--suites", default="", help="batch: judge only these suite keys (comma-joined; judge-early's fast suites)")
+    p.add_argument("--skip-suites", default="", help="batch: leave these suite keys out (comma-joined; what judge-early judged)")
     p.set_defaults(func=cmd_judge)
 
     p = sub.add_parser("revert")
@@ -2618,7 +2710,28 @@ def main(argv: list[str] | None = None) -> int:
     # whole budget, retried at 14:50:08 against a reset at 14:51:46 and died.
     budgets = {"judge": 3900.0, "plan": 420.0, "revert": 900.0}
     API_WAIT_BUDGET["seconds"] = args.api_wait_seconds if args.api_wait_seconds is not None else budgets.get(args.cmd, 120.0)
-    return args.func(args)
+    if args.cmd == "judge":
+        JUDGE_DEFER["seconds"] = defer_seconds(os.environ.get("POST_MERGE_JUDGE_DEFER_SECONDS"))
+    try:
+        return args.func(args)
+    except RateLimitDeferred as err:
+        return defer_judge(err)
+
+
+def defer_seconds(value: str | None) -> float:
+    """POST_MERGE_JUDGE_DEFER_SECONDS: unset or unreadable is the default; 0 turns deferring off."""
+    try:
+        return max(float(str(value or "").strip()), 0.0)
+    except ValueError:
+        return DEFER_DEFAULT_SECONDS
+
+
+def defer_judge(err: RateLimitDeferred) -> int:
+    """Leave the deferral mark for the workflow's DEFER_STEP and give the runner back."""
+    until = time.strftime("%H:%MZ", time.gmtime(err.reset)) if err.reset else "the reset"
+    Path(os.environ.get("RUNNER_TEMP") or ".", DEFER_MARK).write_text(f"{err.reset or ''}\n")
+    print(f"::warning title=Judge deferred::{err}; not holding the runner until {until}: the next tick reruns this judge")
+    return DEFER_EXIT
 
 
 if __name__ == "__main__":

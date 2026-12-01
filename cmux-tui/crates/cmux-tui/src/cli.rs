@@ -117,12 +117,13 @@ mod cloud_machine_auth;
 mod cloud_machine_io;
 #[cfg(unix)]
 mod cloud_machines;
-#[cfg(unix)]
 mod cloud_pair_invite_watch;
 #[cfg(unix)]
 mod cloud_pause_all;
 #[cfg(unix)]
 mod cloud_preflight;
+#[cfg(unix)]
+mod cloud_preview;
 #[cfg(unix)]
 mod cloud_provider;
 #[cfg(unix)]
@@ -1236,6 +1237,7 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
         .or_else(|| cloud_provider::run_if_requested(args))
         .or_else(|| key_broker::run_if_requested(args))
         .or_else(|| cloud_start_chat::run_if_requested(args))
+        .or_else(|| cloud_preview::run_if_requested(args))
         .or_else(|| chat_start::hybrid_start::run_if_requested(args))
         .or_else(|| cloud_agent::run_if_requested(args))
         .or_else(|| cloud_run_account::run_if_requested(args))
@@ -1679,6 +1681,15 @@ fn scan_globals(
         }
         if value == "--" {
             after_separator = true;
+            command.push(value.clone());
+            index += 1;
+            continue;
+        }
+        // Preview audience and bootstrap switches have no value. Keep the next
+        // word available for global output flags instead of consuming it as payload.
+        if command.get(..2).is_some_and(|words| words == ["cloud", "preview"])
+            && matches!(value.as_str(), "--link" | "--team" | "--bootstrap" | "--open")
+        {
             command.push(value.clone());
             index += 1;
             continue;
