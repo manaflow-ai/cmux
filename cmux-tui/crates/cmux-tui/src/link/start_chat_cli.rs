@@ -369,9 +369,8 @@ struct PlanRequest {
     /// environment-variable work's hook ([`PlanRequest::cloud_options`]).
     #[serde(default)]
     env_vars: Vec<PlanEnvVar>,
-    /// The composer's Cloud options: hosted MCP server ids (`/v1/mcp-servers`) for the chat. Accepted and checked
-    /// here; wiring them into the chat's agent is the MCP work's hook ([`PlanRequest::cloud_options`]). Absent: not
-    /// chosen (every server); `[]`: none, kept distinct.
+    /// Composer Cloud options: hosted MCP server ids (`/v1/mcp-servers`), validated here and applied
+    /// per chat at `agent-session-start` (so they never skip a warm spare). Absent: every server; `[]`: none.
     #[serde(default)]
     mcp_servers: Option<Vec<String>>,
 }
@@ -399,6 +398,7 @@ pub(super) enum PlanEnvScope {
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct CloudOptions {
     pub(super) env_vars: Vec<PlanEnvVar>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) mcp_servers: Option<Vec<String>>,
 }
 
@@ -418,10 +418,7 @@ fn valid_option_id(id: &str) -> bool {
 
 impl PlanRequest {
     /// The Cloud options, checked as the App checks them (`AgentPaneCloudStartOptions`); Err names the first bad one.
-    ///
-    /// HOOK: the start passes these on unchanged. The environment-variable work applies `env_vars` to the
-    /// chat's machine (folder scope to the chat's folder and agent process, dependency scope to installs), and the
-    /// MCP work attaches `mcp_servers` to the chat's agent; until then they are carried, never dropped silently.
+    /// `env_vars` skips warm spares; `mcp_servers` applies per chat at `agent-session-start`.
     fn cloud_options(&self) -> Result<CloudOptions, String> {
         if self.env_vars.len() > 200 {
             return Err("at most 200 environment variables".to_owned());
@@ -523,13 +520,13 @@ fn plan_with_calls(
         return refused("bad_request", "the reservation key is not a UUID");
     }
     // The composer's Cloud options (variables, MCP servers): refused whole when malformed, else carried to their
-    // hook (`PlanRequest::cloud_options`). A start that names any never takes a warm spare: the spare was made
-    // without them.
+    // hook (`PlanRequest::cloud_options`). A start that sets variables never takes a warm spare: the spare was made
+    // without them. MCP servers are the chat's own (`agent-session-start`), so any machine takes them.
     let cloud_options = match request.cloud_options() {
         Ok(options) => options,
         Err(why) => return refused("bad_request", why),
     };
-    if cloud_options != CloudOptions::default() {
+    if !cloud_options.env_vars.is_empty() {
         request.reservation_key = None;
     }
     // Warm spares are all default-provider `sm`.

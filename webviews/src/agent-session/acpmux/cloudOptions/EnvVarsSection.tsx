@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
+import { Button } from "../../../ui/Button";
 import { Switch } from "../../../ui/Switch";
 import { openCloudEnvironment } from "../cloudEnvironment";
 import { AUTO_ENVIRONMENT } from "../cloudEnvironmentChoice";
@@ -106,17 +107,18 @@ export function EnvVarsSection({
             </option>
           ))}
         </select>
-        <button
-          type="button"
+        <Button
+          variant="ghost"
+          size="sm"
           disabled={disabled || !own}
           onClick={() => own && openCloudEnvironment({ environmentId: own, section: "variables" })}
         >
           {t("environment.edit")}
-        </button>
+        </Button>
       </div>
 
       {cwd && (
-        <div className="acpmux-cloud-env-group" role="group" aria-labelledby={`${id}-folder`}>
+        <fieldset className="acpmux-cloud-env-group" aria-labelledby={`${id}-folder`}>
           <div className="acpmux-cloud-env-group-head">
             <span id={`${id}-folder`}>{t("cloudOptions.env.folder")}</span>
             {variables.length > 1 && (
@@ -161,10 +163,10 @@ export function EnvVarsSection({
               <p className="acpmux-cloud-env-note">{t("cloudOptions.env.folderHint")}</p>
             </>
           )}
-        </div>
+        </fieldset>
       )}
 
-      <div className="acpmux-cloud-env-group" role="group" aria-labelledby={`${id}-deps`}>
+      <fieldset className="acpmux-cloud-env-group" aria-labelledby={`${id}-deps`}>
         <div className="acpmux-cloud-env-group-head">
           <span id={`${id}-deps`}>{t("cloudOptions.env.dependencies")}</span>
         </div>
@@ -192,7 +194,7 @@ export function EnvVarsSection({
             <p className="acpmux-cloud-env-note">{t("cloudOptions.env.dependencyHint")}</p>
           </>
         )}
-      </div>
+      </fieldset>
     </section>
   );
 }

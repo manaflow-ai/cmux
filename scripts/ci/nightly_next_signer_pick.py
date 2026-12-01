@@ -15,7 +15,8 @@ script, and nightly-next-one takes:
 
 The pick, in order:
 1. A free signer: a host in HOSTS with an online, idle signer runner, no busy signer runner and no open loop run's
-   nightly-next-one queued, pending or running for it. cmux15 first when both are free (signer #1).
+   nightly-next-one queued, pending or running for it. A wholly idle one first (no other runner of that Mac busy:
+   the build takes the whole Mac and waits for every job on it; WHOLLY_IDLE_FIRST), then cmux15 first (signer #1).
    A host whose newest finished nightly-next-one failed goes after every healthy host, here and in step 2
    (failed_last; read from the newest RECENT_DONE finished loop runs, advisory: a failed read keeps the pick).
 2. Else the host whose holder ends soonest: a host busy only with a signer tail job (keep-published-dsyms,
@@ -217,6 +218,27 @@ def pending_picks(jobs_by_run: Mapping[Any, Sequence[Mapping[str, Any]]], own: t
     return sorted(out)
 
 
+# WHOLLY_IDLE_FIRST (goal nightly-30min, 2026-12-01): nightly-next-one takes the whole Mac (glaeda's EXCLUSIVE_CLASS), so
+# before its first step it waits for every other job on that Mac to end, not only the signer runners'. The pick
+# counted a host free from its signer runners alone, so a free signer whose Mac was mid-way through a trusted-main
+# DerivedData seed was as good as a wholly idle one: nightly-next-one run 46594107161's job 142466895617 on ultra1
+# waited 393 s in "Set up runner" (07:12:59Z to 07:19:35Z) for seed job 142465147304 on ultra1-glaeda-trusted-main
+# (07:08:56Z to 07:19:34Z), and cmux15's 04:09Z build waited 541 s the same way. Among free signers, a host with no
+# other busy runner now goes first; the order of step 1 is otherwise unchanged (sick last, then HOSTS order), and a
+# free signer that must drain still beats a host with a build on it.
+def drain_holders(runners: Sequence[Mapping[str, Any]],
+                  by_host: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict[str, list[str]]:
+    """Every signer host -> the busy census runners on that Mac that are not its signer runners (sorted names): the
+    jobs a nightly-next-one picked there waits on before it starts."""
+    out: dict[str, list[str]] = {host: [] for host in by_host}
+    for runner in runners:
+        name = str(runner.get("name") or "")
+        host = member(name)
+        if host in out and runner.get("busy") and not any(name == str(r.get("name")) for r in by_host[host]):
+            out[host].append(name)
+    return {host: sorted(names) for host, names in out.items()}
+
+
 def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, Any]],
          sick: set[str] | frozenset[str] = frozenset(), pending: int = 0) -> tuple[str, str, str]:
     """(host, pin, why) from the census runners and the open loop runs' nightly-next-one jobs (not this run's).
@@ -245,10 +267,13 @@ def pick(runners: Sequence[Mapping[str, Any]], holders: Sequence[Mapping[str, An
               for host, found in by_host.items()}
     idle = {host: [r for r in found if not r.get("busy")] for host, found in online.items()}
     busy = {host: any(r.get("busy") for r in found) for host, found in by_host.items()}
-    for host in order:
+    others = drain_holders(runners, by_host)
+    for host in sorted(order, key=lambda host: (host in sick, bool(others[host]))):
         if idle[host] and not busy[host] and not claims[host]:
             runner = str(idle[host][0].get("name"))
             note = "; its last nightly-next-one failed and no healthy signer is free" if host in sick else ""
+            if others[host]:
+                note += f"; the build first drains {', '.join(others[host])} (no free signer is wholly idle)"
             return host, pin_for(runner), f"`{runner}` on {host}: an idle signer with no nightly-next-one for it{note}"
     ranked = []
     for host in order:
