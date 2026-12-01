@@ -68,6 +68,9 @@ pub struct Projection {
     /// Machines a pushed removal ended: no record of theirs comes back.
     gone: BTreeSet<String>,
     gone_order: VecDeque<String>,
+    /// A listing reached its last page since the projection was last emptied:
+    /// the records are the whole team's, not only the machines ops touched.
+    listed: bool,
 }
 
 impl Projection {
@@ -84,6 +87,12 @@ impl Projection {
 
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Whether a listing reached its last page since the projection was last
+    /// emptied. Until then a machine missing here may still exist.
+    pub fn listed(&self) -> bool {
+        self.listed
     }
 
     pub fn get(&self, id: &str) -> Option<&Machine> {
@@ -190,13 +199,17 @@ impl Projection {
                 self.sweep = Some(s);
                 Vec::new()
             }
-            (None, Some(s)) => self
-                .machines
-                .values()
-                .filter(|m| !s.seen.contains(m.id()))
-                .filter(|m| s.at.as_ref().is_none_or(|at| order(m.revision(), at.as_str()).is_le()))
-                .map(|m| m.record.id.clone())
-                .collect(),
+            (None, Some(s)) => {
+                self.listed = true;
+                self.machines
+                    .values()
+                    .filter(|m| !s.seen.contains(m.id()))
+                    .filter(|m| {
+                        s.at.as_ref().is_none_or(|at| order(m.revision(), at.as_str()).is_le())
+                    })
+                    .map(|m| m.record.id.clone())
+                    .collect()
+            }
             (_, None) => Vec::new(),
         };
         self.apply(removed, machines);
@@ -206,6 +219,7 @@ impl Projection {
     pub(crate) fn clear(&mut self) {
         let removed = self.machines.keys().cloned().collect();
         self.sweep = None;
+        self.listed = false;
         self.apply(removed, Vec::new());
         self.tombstones.clear();
         self.tombstone_order.clear();
