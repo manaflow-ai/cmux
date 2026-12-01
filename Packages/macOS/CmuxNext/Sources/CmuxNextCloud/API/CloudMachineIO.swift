@@ -341,3 +341,12 @@ extension CloudDaemon {
         return try CloudMachineRules().answer(body, as: T.self, context: "\(machinePath)/\(id)/\(op == "exec" ? "exec" : "fs/\(op)")")
     }
 }
+
+extension Optional where Wrapped == CloudMachineIO {
+    /// `failure`, counted in this machine IO's ``CloudCallRefusals`` first (`error`: the answer's failure object).
+    func noting(_ failure: CloudAPIError, of call: String, _ error: Any?) -> CloudAPIError {
+        let error = error as? [String: Any]
+        self?.refusals.note(call: call, kind: error?["kind"] as? String, message: error?["message"] as? String)
+        return failure
+    }
+}
