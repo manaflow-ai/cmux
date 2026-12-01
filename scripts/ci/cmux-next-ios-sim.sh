@@ -1688,20 +1688,27 @@ if [[ ( "$mode" == test || "$mode" == all ) && $run_kit -eq 1 ]]; then
   # it; TEST_RUNNER_ carries it to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
   # A stale precompiled module in the kept dd-test is cleared and the tests run ONE more time, as dd and dd-ui are
   # built again: the FFI header this step rebuilt changed under dd-test's modules ("CmuxMobileLinkFFIFFI.h has been
-  # modified since the module file ... (size changed from expected 307661 to 307670)", steps 5c6e1116 and 7e3195c5
-  # on aws-m4pro-7, 2026-11-30) and the suite died at compile time with no test run. Any other failure is the
-  # verdict. xcodebuild refuses a result bundle path that exists. Guard: tests/test_ios_sim_warm_dd.py.
+  # modified since the module file ... (size changed from expected 307661 to 307670)", step 7e3195c5 on aws-m4pro-7
+  # slot-3; 306641 to 307670 in step 5c6e1116 on cmux29 slot-1; 2026-11-30) and the suite died at compile time with
+  # no test run. Only that case retries: the log has the stale-module error AND "Testing cancelled because the build
+  # failed" (a run whose tests ran and failed is the verdict, whatever it printed). A clear the helper refuses keeps
+  # the first try as the verdict. xcodebuild refuses a result bundle path that exists. Tested by
+  # tests/test_ios_sim_warm_dd.py (ci-guards.yml).
   kit_env+=("TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH=${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}")
   for kit_try in 1 2; do
     test_status=0
     (cd cmux-next-ios/CmuxMobileKit && env ${kit_env[@]+"${kit_env[@]}"} xcodebuild test -scheme CmuxMobileKit-Package \
       -destination "id=$test_udid,arch=arm64" -enableCodeCoverage NO -derivedDataPath "$dd_root/dd-test" \
       -resultBundlePath "$work/kit.xcresult" CODE_SIGNING_ALLOWED=NO -quiet ${kit_only[@]+"${kit_only[@]}"}) >"$work/test.log" 2>&1 || test_status=$?
-    if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
+    if [[ $test_status -eq 0 || $kit_try -eq 2 ]] || ! grep -q "Testing cancelled because the build failed" "$work/test.log" \
+      || ! "$root/scripts/cmux-next/stale-pcm-retry-needed.sh" "$work/test.log"; then
+      break
+    fi
+    if ! bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"; then
+      note "- stale precompiled modules in $dd_root/dd-test: the clear was refused, so the first try is the verdict"
       break
     fi
     note "- stale precompiled modules in $dd_root/dd-test: cleared, tested again"
-    bash "$root/scripts/cmux-next/clear-stale-scheme-build-state.sh" "$dd_root/dd-test"
     rm -rf "$work/kit.xcresult"
   done
   xcrun simctl shutdown "$test_udid" >/dev/null 2>&1 || true

@@ -2008,6 +2008,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_sim_bundles.py
 
+      - name: Validate the iOS sim step's kept DerivedData and its kit retry
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ios_sim_warm_dd.py
+
+      - name: Validate the kit test width cap
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_kit_test_width.py
+
       - name: Validate registered nightly pr build
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_pr_build.py

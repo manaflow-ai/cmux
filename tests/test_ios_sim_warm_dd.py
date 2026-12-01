@@ -75,8 +75,13 @@ class KeptDerivedDataTests(unittest.TestCase):
         code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
         self.assertEqual(code.count("xcodebuild test -scheme CmuxMobileKit-Package"), 1)
 
-    def run_kit_tests(self, first_error):
-        """The kit test loop with a fake xcodebuild: the first run fails with FIRST_ERROR, any later one passes."""
+    STALE = ("error: file '/x/CmuxMobileLinkFFIFFI.h' has been modified since the module file "
+             "'/x/CmuxMobileLinkFFIFFI.pcm' was built: size changed from expected 307661 to 307670\n"
+             "Testing cancelled because the build failed.")
+
+    def run_kit_tests(self, first_error, fails=1, clear_status=0):
+        """The kit test loop with a fake xcodebuild: its first FAILS runs fail with FIRST_ERROR, any later one
+        passes. The clear helper records its path and exits CLEAR_STATUS (2: it refused the path)."""
         tmp = tempfile.TemporaryDirectory(prefix="cmux-ios-sim-kit-")
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -87,13 +92,13 @@ class KeptDerivedDataTests(unittest.TestCase):
         real = SCRIPT.parents[2] / "scripts/cmux-next/stale-pcm-retry-needed.sh"
         (root / "scripts/cmux-next/stale-pcm-retry-needed.sh").write_text(real.read_text(encoding="utf-8"))
         (root / "scripts/cmux-next/clear-stale-scheme-build-state.sh").write_text(
-            f'echo "$1" >>"{root}/cleared"\n', encoding="utf-8")
+            f'echo "$1" >>"{root}/cleared"\nexit {clear_status}\n', encoding="utf-8")
         xcodebuild = root / "bin/xcodebuild"
         xcodebuild.write_text(
             "#!/bin/sh\n"
             f'echo "$*" >>"{root}/runs"\n'
             'for a; do case "$prev" in -resultBundlePath) [ ! -e "$a" ] || { echo "exists: $a"; exit 64; }; mkdir "$a";; esac; prev="$a"; done\n'
-            f'if [ ! -f "{root}/once" ]; then touch "{root}/once"; echo "$FIRST_ERROR"; exit 65; fi\n'
+            f'n=$(wc -l <"{root}/runs"); if [ "$n" -le {fails} ]; then echo "$FIRST_ERROR"; exit 65; fi\n'
             'echo "** TEST SUCCEEDED **"\n',
             encoding="utf-8",
         )
@@ -117,9 +122,7 @@ class KeptDerivedDataTests(unittest.TestCase):
         return done, read("runs").splitlines(), read("cleared"), read("SUMMARY.md"), read("work/test.log"), root
 
     def test_kit_tests_clear_a_stale_dd_test_and_run_again(self):
-        done, runs, cleared, summary, log, root = self.run_kit_tests(
-            "error: file '/x/CmuxMobileLinkFFIFFI.h' has been modified since the module file "
-            "'/x/CmuxMobileLinkFFIFFI.pcm' was built: size changed from expected 307661 to 307670")
+        done, runs, cleared, summary, log, root = self.run_kit_tests(self.STALE)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("status 0", done.stdout)
         self.assertEqual(len(runs), 2)
@@ -136,6 +139,40 @@ class KeptDerivedDataTests(unittest.TestCase):
         self.assertEqual(cleared, "")
         self.assertNotIn("cleared", summary)
         self.assertIn("cannot find 'Foo'", log)
+
+    def test_kit_tests_stale_twice_run_twice_and_keep_the_last_bundle(self):
+        # Review L1 of cmux#70526: the second try is the last, whatever it says. Without `|| $kit_try -eq 2`
+        # a slot stale twice cleared dd-test again, noted a second retry and deleted the verdict's bundle.
+        done, runs, cleared, summary, log, root = self.run_kit_tests(self.STALE, fails=2)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("status 65", done.stdout)
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(cleared, f"{root}/dd/dd-test\n")
+        self.assertEqual(summary.count("cleared, tested again"), 1)
+        self.assertTrue((root / "work/kit.xcresult").is_dir(), "the last try's result bundle was deleted")
+
+    def test_kit_tests_a_refused_clear_keeps_the_first_try(self):
+        # Review L2 of cmux#70526: under set -e a clear the helper refuses (exit 2) killed the step before its
+        # kit verdict, logs and kit-tests.json; dd and dd-ui tolerate it. The first try is the verdict.
+        done, runs, cleared, summary, log, root = self.run_kit_tests(self.STALE, clear_status=2)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("status 65", done.stdout)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(cleared, f"{root}/dd/dd-test\n")
+        self.assertIn("the clear was refused, so the first try is the verdict", summary)
+        self.assertNotIn("cleared, tested again", summary)
+        self.assertTrue((root / "work/kit.xcresult").is_dir(), "the first try's result bundle was deleted")
+
+    def test_kit_tests_tests_that_ran_are_the_verdict_whatever_they_printed(self):
+        # Review L3 of cmux#70526: the stale-module text in a run whose tests ran and failed (a test's own
+        # output) is not a stale dd-test; only a build that stopped the testing retries.
+        done, runs, cleared, summary, log, _ = self.run_kit_tests(
+            "error: file '/x/A.h' has been modified since the module file '/x/A.pcm' was built\n"
+            "** TEST FAILED **")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("status 65", done.stdout)
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(cleared, "")
 
     def test_declares_the_warm_contract_and_marks_a_finished_build(self):
         script = script_text()
