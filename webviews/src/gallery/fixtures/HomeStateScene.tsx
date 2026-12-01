@@ -2,17 +2,16 @@
 //
 // Leo's Home, as his NIGHTLY drew it on 2026-11-19 (lane home-cards): a new chat's home with one
 // "Needs you" card (a tab an agent marked, its long reason cut mid-line, the tab's title, "In a tab"
-// and the workspace, "1d ago"), the agent service's waiting line with Restart agent service, and the
-// composer with its Projects and This Mac pickers. The scene is the real components (HomeLists,
-// HostWaitingLine, Composer) on gallery data, so any look, theme or setting that changes them shows
+// and the workspace, "1d ago") and the composer with its Projects and This Mac pickers. The agent service's waiting
+// line of that day is gone (Leo, 2026-11-24: the pane keeps connecting quietly). The scene is the
+// real components (HomeLists, Composer) on gallery data, so any look, theme or setting that changes them shows
 // here. Reused by the Home gallery entry (acpmux/HomeState.gallery.tsx) and the golden scene
 // (gallery/golden), so both draw the same Home.
-import { minutesAgo, GALLERY_NOW } from "../clock";
+import { minutesAgo } from "../clock";
 import { chat } from "./acpmux";
 import { Composer } from "../../agent-session/acpmux/Composer";
 import { EmptyState } from "../../agent-session/acpmux/EmptyState";
 import { HomeLists } from "../../agent-session/acpmux/HomeLists";
-import { HostWaitingLine } from "../../agent-session/acpmux/HostError";
 import type { AttentionTab } from "../../agent-session/acpmux/needsYou/attentionTabs";
 
 const DAY_MINUTES = 24 * 60;
@@ -42,13 +41,13 @@ export const homeStateChat = (() => {
 
 const NoChips = () => null;
 
-/// The scene. `waitedMs`: how long the pane has waited for the agent service (26 s in Leo's shot).
-export function HomeStateScene({ waitedMs = 26_000 }: { waitedMs?: number }) {
+/// The scene.
+export function HomeStateScene() {
   return (
     <section className="acpmux-shell home-state-scene" aria-label="Home">
       <div className="acpmux-main" data-new-chat="">
         <div className="acpmux-stage">
-          <EmptyState project="Projects" />
+          <EmptyState />
         </div>
         <div className="acpmux-dock">
           <div className="acpmux-home-area">
@@ -59,7 +58,6 @@ export function HomeStateScene({ waitedMs = 26_000 }: { waitedMs?: number }) {
               onAnswer={() => Promise.resolve("answered" as const)}
             />
           </div>
-          <HostWaitingLine since={GALLERY_NOW - waitedMs} now={GALLERY_NOW} onRestart={() => undefined} />
           <Composer
             snapshot={homeStateChat}
             chips={NoChips}
