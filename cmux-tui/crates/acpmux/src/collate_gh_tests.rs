@@ -193,10 +193,12 @@ fn ten_identical_gh_reads_in_flight_run_once() {
     let (gh, count) = fake_gh(&d, "0.4");
     let gh = gh.to_string_lossy().into_owned();
     let path = std::env::var("PATH").unwrap_or_default();
+    let ready = std::sync::Arc::new(std::sync::Barrier::new(10));
     let handles: Vec<_> = (0..10)
         .map(|_| {
-            let (d, gh, path) = (d.clone(), gh.clone(), path.clone());
+            let (d, gh, path, ready) = (d.clone(), gh.clone(), path.clone(), ready.clone());
             std::thread::spawn(move || {
+                ready.wait();
                 gh_read(&d, &gh, &words("pr view 1"), &d, &path, "k2", false)
             })
         })
@@ -204,10 +206,13 @@ fn ten_identical_gh_reads_in_flight_run_once() {
     for h in handles {
         assert_eq!(h.join().unwrap(), 0);
     }
-    assert_eq!(std::fs::read_to_string(&count).unwrap().lines().count(), 1);
+    // With no TTL, a caller that asks after the run began must run again (it may not get an
+    // answer older than its call), so a thread the scheduler starts late can add one run.
+    let runs = std::fs::read_to_string(&count).unwrap().lines().count();
+    assert!(runs <= 2, "10 identical reads ran {runs} times");
     let stats = stats_of(&ledger(&d), 0);
     assert_eq!(stats["gh:read"]["requested"], 10);
-    assert_eq!(stats["gh:read"]["executed"], 1);
+    assert_eq!(stats["gh:read"]["executed"], runs as u64);
 }
 
 #[cfg(unix)]
