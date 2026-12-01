@@ -5,7 +5,7 @@ import {
 import {
   parseNativeStackTokens,
   unauthorized,
-} from "../../../../services/vms/auth";
+} from "../../../../services/platform/auth";
 import { modelPoolErrorResponse } from "../../../../services/modelPool/routeHelpers";
 
 

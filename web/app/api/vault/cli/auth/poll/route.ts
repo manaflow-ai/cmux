@@ -8,7 +8,7 @@ import {
 import { withCliAuthApiRoute } from "../../../../../../services/vault/routeHelpers";
 import { readVaultJsonObject } from "../../../../../../services/vault/validation";
 import { setSpanAttributes } from "../../../../../../services/telemetry";
-import { jsonResponse } from "../../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../../services/platform/routeHelpers";
 import { getStackServerApp } from "../../../../../lib/stack";
 
 

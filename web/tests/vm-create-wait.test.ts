@@ -8,7 +8,7 @@ import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/
 import { VmRepository, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
 import { ProviderNetworkFullError } from "../services/vms/drivers/types";
 import { VmCreateWaitingError, VmProviderOperationError } from "../services/vms/errors";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import { resetFleetAdmissionForTest } from "../services/vms/fleetAdmission";
 import {
   VM_CREATE_WAIT_EXPIRED_FAILURE_CODE,

@@ -14,7 +14,7 @@ import {
   quotaAlertThreshold,
   resetFleetAdmissionForTest,
 } from "../services/vms/fleetAdmission";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 
 const PROVIDER = "freestyle" as const;
 const CAPACITY_REFUSAL = { status: 409, code: "CONFLICT", message: "no manager has enough capacity for vm" };

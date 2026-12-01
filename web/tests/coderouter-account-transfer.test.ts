@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 
 import { makeCoderouterTransferHandler, transferDestinationTeams } from "../app/api/coderouter/accounts/[accountId]/transfer/route";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 
 const ACCOUNT_ID = "00000000-0000-4000-8000-000000000001";
 const context = {

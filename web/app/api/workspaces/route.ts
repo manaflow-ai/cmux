@@ -3,7 +3,7 @@ import {
   resolveVmProvisioningAccountScope,
   vmCreateWaitingResponse,
   withAuthedVmApiRoute,
-} from "../../../services/vms/routeHelpers";
+} from "../../../services/platform/routeHelpers";
 import {
   PersistentWorkspaceError,
 } from "../../../services/vms/persistentWorkspace";

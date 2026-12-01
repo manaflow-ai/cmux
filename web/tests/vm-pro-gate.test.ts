@@ -10,7 +10,7 @@ import {
   resolveVmEntitlements,
 } from "../services/vms/entitlements";
 import { PRO_PLAN_ID } from "../services/billing/pro";
-import { vmRequiresProResponse } from "../services/vms/routeHelpers";
+import { vmRequiresProResponse } from "../services/platform/routeHelpers";
 
 const ent = (planId: string) => ({ planId });
 

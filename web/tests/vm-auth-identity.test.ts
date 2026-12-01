@@ -12,7 +12,7 @@ const {
   verifyRequestIdentity,
   clearNativeAuthCacheForTests,
   clearStackThrottleCircuitForTests,
-} = await import("../services/vms/auth");
+} = await import("../services/platform/auth");
 
 const fakeStackUser = {
   id: "stack-user-1",

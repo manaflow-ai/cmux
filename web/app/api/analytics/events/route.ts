@@ -9,10 +9,10 @@
 // (plain async/await), deliberately not the Effect pattern used elsewhere under
 // `web/app/api/**`, to stay structurally identical to that directly-analogous route.
 
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 import { checkRateLimit as checkVercelRateLimit } from "@vercel/firewall";
 import { createHash } from "node:crypto";
-import { verifyRequest } from "../../../../services/vms/auth";
+import { verifyRequest } from "../../../../services/platform/auth";
 import { readBoundedJsonObject } from "../../../../services/apns/routePolicy";
 import { reportMissingRateLimitRule } from "../../../../services/rateLimitObservability";
 import { cloudDb } from "../../../../db/client";

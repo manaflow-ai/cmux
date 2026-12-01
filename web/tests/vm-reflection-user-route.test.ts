@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import { vmEdgeAliasDomain, vmReflectionAliasDomain } from "../services/coderouter/vmGuestEnv";
 import {
   REFLECTION_PATHS,
@@ -27,7 +27,7 @@ const storeCalls: string[] = [];
 let routeResult: { ok: true; value: VmPrincipalRow } | { ok: false; response: Response };
 let recordedOwner: ReflectionOwner;
 
-const realAuth = await import("../services/vms/auth");
+const realAuth = await import("../services/platform/auth");
 const realVerifyRequest = realAuth.verifyRequest;
 const realWorkflows = await import("../services/vms/workflows");
 const realReflectVm = realWorkflows.reflectVm;
@@ -71,7 +71,7 @@ const peer = row({ id: PEER_ID, slug: "vivid-newt", createdAt: new Date("2026-09
 const otherOwner = row({ id: OTHER_OWNER_ID, slug: "someone-elses", userId: "user-9", billingTeamId: "team-9" });
 const siblings = [self, peer, otherOwner];
 
-mock.module("../services/vms/auth", () => ({
+mock.module("../services/platform/auth", () => ({
   ...realAuth,
   verifyRequest: ((request: Request, options?: unknown) =>
     active ? Promise.resolve(authedUser) : realVerifyRequest(request, options as never)) as typeof realVerifyRequest,

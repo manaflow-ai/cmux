@@ -2,7 +2,7 @@ import { readBoundedJsonRecord } from "../../../../services/modelPool/boundedJso
 import { resolveModelPoolRequestContext } from "../../../../services/modelPool/requestContext";
 import { modelPoolErrorResponse } from "../../../../services/modelPool/routeHelpers";
 import type { ModelPoolCredentialLeaseInput } from "../../../../services/modelPool/types";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 
 const MAX_REQUEST_BYTES = 16 * 1024;

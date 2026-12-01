@@ -10,7 +10,7 @@ import {
   vmWorkflowErrorCause,
   type VmWorkflowError,
 } from "../services/vms/errors";
-import { vmErrorResponse, vmWorkflowErrorResponders } from "../services/vms/routeHelpers";
+import { vmErrorResponse, vmWorkflowErrorResponders } from "../services/platform/routeHelpers";
 import { runVmRoute } from "../services/vms/routeWorkflow";
 import { runVmWorkflow } from "../services/vms/workflows";
 

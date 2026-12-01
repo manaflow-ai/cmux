@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import type { PersistentWorkspaceService } from "../services/vms/persistentWorkspace";
 
 const user: AuthedUser = {
@@ -25,7 +25,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-mock.module("../services/vms/routeHelpers", () => ({
+mock.module("../services/platform/routeHelpers", () => ({
   withAuthedVmApiRoute: async (
     _request: Request,
     _route: string,

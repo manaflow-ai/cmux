@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { verifyRequest } from "../../../../../../services/vms/auth";
+import { verifyRequest } from "../../../../../../services/platform/auth";
 import { cloudOperationId, readCloudOperationProgress } from "../../../../../../services/observability/cloudOperationProgress";
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {

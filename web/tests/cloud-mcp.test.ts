@@ -21,7 +21,7 @@ import { noOpVmBillingGateway, VmBillingGateway } from "../services/vms/billingG
 import { isVmWorkflowError } from "../services/vms/errors";
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { VmRepository, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
-import { respondVmWorkflowError } from "../services/vms/routeHelpers";
+import { respondVmWorkflowError } from "../services/platform/routeHelpers";
 import type { VmRouteResult } from "../services/vms/routeWorkflow";
 import type { VmWorkflowProgram } from "../services/vms/workflows";
 

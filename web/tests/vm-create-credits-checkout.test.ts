@@ -5,7 +5,7 @@ import {
   VM_CREATE_CREDITS_CHECKOUT_URL,
   vmCreateCreditsCheckoutExtra,
   vmCreateLikeErrorResponse,
-} from "../services/vms/routeHelpers";
+} from "../services/platform/routeHelpers";
 
 // A tenant with no Cloud VM create credits must get a checkout link it can open,
 // not a dead "ask an admin" error (plans/freestyle-tenant-DESIGN.md in cmuxterm-hq).

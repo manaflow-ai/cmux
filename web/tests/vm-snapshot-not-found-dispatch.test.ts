@@ -9,7 +9,7 @@ import {
 } from "../services/vms/errors";
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { VmRepository, type VmRepositoryShape } from "../services/vms/repository";
-import { vmCreateLikeErrorResponse } from "../services/vms/routeHelpers";
+import { vmCreateLikeErrorResponse } from "../services/platform/routeHelpers";
 import { restoreVm } from "../services/vms/workflows";
 
 // restoreVm fails on the snapshot ownership check before touching anything else,

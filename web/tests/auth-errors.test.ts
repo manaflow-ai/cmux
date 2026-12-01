@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { authProviderErrorResponse } from "../services/vms/authErrors";
+import { authProviderErrorResponse } from "../services/platform/authErrors";
 
 describe("native auth provider error boundary", () => {
   test("maps bounded Stack Auth throttles to a retryable 429", async () => {

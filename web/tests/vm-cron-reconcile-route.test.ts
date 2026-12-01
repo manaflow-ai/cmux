@@ -44,7 +44,7 @@ mock.module("../services/vms/workflows", () => ({
 }));
 
 // No pending Stack session revocations in these cases.
-mock.module("../services/vms/stackSessionRevocationStore", () => ({
+mock.module("../services/platform/stackSessionRevocationStore", () => ({
   deleteStackSessionRevocationsForUser: async () => {},
   databaseStackSessionRevocationStore: () => ({
     claimDue: async () => [],

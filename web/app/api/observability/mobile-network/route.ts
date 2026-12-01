@@ -10,8 +10,8 @@ import {
 } from "../../../../services/observability/mobileNetworkOutcome";
 import { reportMissingRateLimitRule } from "../../../../services/rateLimitObservability";
 import { forceFlushTraces, setSpanAttributes, withApiRouteSpan } from "../../../../services/telemetry";
-import { verifyRequest } from "../../../../services/vms/auth";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { verifyRequest } from "../../../../services/platform/auth";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 const ROUTE = "/api/observability/mobile-network";
 

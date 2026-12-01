@@ -22,7 +22,7 @@ import {
   requireAdmin,
   type AdminPrincipal,
 } from "../../../../services/admin/routeAuth";
-import { enforceBrowserMutationProtection } from "../../../../services/vms/routeHelpers";
+import { enforceBrowserMutationProtection } from "../../../../services/platform/routeHelpers";
 
 export type AdminMembersRouteDependencies = {
   readonly store?: AdminMembersStore;

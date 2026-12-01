@@ -22,7 +22,7 @@ import {
 } from "../../../../services/vault/usage";
 import { withAuthedVaultApiRoute } from "../../../../services/vault/routeHelpers";
 import { readVaultJsonObject, validateVaultBatch } from "../../../../services/vault/validation";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 import { setSpanAttributes } from "../../../../services/telemetry";
 
 // generous (a slow batch of large uploads can take hours) because an unexpired

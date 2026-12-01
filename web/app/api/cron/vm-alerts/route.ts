@@ -4,7 +4,7 @@ import { runBillingAlertChecks } from "../../../../services/observability/billin
 import { runCronAlertChecks } from "../../../../services/observability/cronAlerts";
 import { runVmAlertChecks } from "../../../../services/observability/vmAlerts";
 import { captureBillingError } from "../../../../services/errors";
-import { jsonResponse } from "../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../services/platform/routeHelpers";
 
 const replayFailedStripeWebhookEvents = makeStripeWebhookReplayer();
 

@@ -3,7 +3,7 @@ import { VmCreateFailedError, VmProviderOperationError } from "../services/vms/e
 import { ProviderCreateCleanupError } from "../services/vms/drivers/providerCreateCleanup";
 import { GuestCliInstallError } from "../services/vms/drivers/freestyleGuestCli";
 import { ProviderError } from "../services/vms/drivers/types";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import { locales } from "../i18n/routing";
 
 test.each(locales)("cleanup-pending response is localized and never suggests retry (%s)", async (locale) => {

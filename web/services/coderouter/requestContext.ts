@@ -2,16 +2,16 @@ import {
   browserMutationOriginAllowed,
   jsonResponse,
   parseBearer,
-  requestedVmTeamIdFromRequest,
+  requestedTeamIdFromRequest,
   requiresBrowserMutationProtection,
-} from "../vms/routeHelpers";
+} from "../platform/routeHelpers";
 import {
   parseNativeStackTokens,
   unauthorized,
   verifyModelPoolRequest,
   withModelPoolAuthorizationDeadline,
   type AuthedUser,
-} from "../vms/auth";
+} from "../platform/auth";
 import { resolveTeam } from "../modelPool/routeHelpers";
 import {
   authenticateRequestRouteToken,
@@ -117,7 +117,7 @@ export async function resolveCodeRouterRequestContext(
     return { ok: false, response: jsonResponse({ error: "vm_management_forbidden" }, 403) };
   }
   return await spanned("auth", () => withModelPoolAuthorizationDeadline(async (signal) => {
-    const requestedTeamId = requestedVmTeamIdFromRequest(request);
+    const requestedTeamId = requestedTeamIdFromRequest(request);
     const user = await verifyModelPoolRequest(request, signal, {
       requestedTeamId,
       allowCookie: true,

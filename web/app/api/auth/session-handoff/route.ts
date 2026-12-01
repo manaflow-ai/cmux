@@ -4,8 +4,8 @@ import {
   setSpanAttributes,
   withApiRouteSpan,
 } from "../../../../services/telemetry";
-import { authProviderErrorResponse } from "../../../../services/vms/authErrors";
-import { jsonResponse, parseBearer } from "../../../../services/vms/routeHelpers";
+import { authProviderErrorResponse } from "../../../../services/platform/authErrors";
+import { jsonResponse, parseBearer } from "../../../../services/platform/routeHelpers";
 import { getStackServerApp } from "../../../lib/stack";
 
 /**

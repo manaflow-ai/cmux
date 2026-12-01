@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { getProvider, vmCapabilitiesFor } from "../services/vms/drivers";
 import { VmOperationUnsupportedError, VmProviderOperationError } from "../services/vms/errors";
 import { isOperatorFaultVmError } from "../services/vms/observability";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import { vmRequestLocale, vmUnsupportedCopy } from "../services/vms/vmErrorMessages";
 import { locales } from "../i18n/routing";
 import { parseCmuxTuiManifest } from "../services/vms/drivers/cmuxTuiDaemon";

@@ -23,7 +23,7 @@ import {
   vmClientIdentityFromRequest,
   type VmRequestContext,
 } from "../services/vms/requestContext";
-import { vmErrorResponse } from "../services/vms/routeHelpers";
+import { vmErrorResponse } from "../services/platform/routeHelpers";
 import { ProviderError } from "../services/vms/drivers/types";
 
 const TRACE_ID = "0af7651916cd43dd8448eb211c80319c";

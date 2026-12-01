@@ -3,8 +3,8 @@ import { resolveDashboardSessionUser } from "@/services/billing/dashboardSession
 import { requireTeamAccess, type TeamAccess, type TeamAccessOptions } from "@/services/teams/access";
 import { authenticateTeamRequest } from "@/services/teams/http";
 import { enforceTeamRateLimit } from "@/services/teams/rateLimit";
-import type { AuthedUser } from "@/services/vms/auth";
-import { browserMutationOriginAllowed } from "@/services/vms/routeHelpers";
+import type { AuthedUser } from "@/services/platform/auth";
+import { browserMutationOriginAllowed } from "@/services/platform/routeHelpers";
 import { DASHBOARD_ERRORS, dashboardRefusal, refusalFromResponse, TEAM_ERRORS, teamRefusalFromError } from "./errors";
 
 /**

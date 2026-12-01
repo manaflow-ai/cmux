@@ -1,5 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, isNull, lt, not, or, sql } from "drizzle-orm";
-import { deleteStackSessionRevocationsForUser } from "../../../services/vms/stackSessionRevocationStore";
+import { deleteStackSessionRevocationsForUser } from "../../../services/platform/stackSessionRevocationStore";
 import * as Effect from "effect/Effect";
 
 import { getStackServerApp, isStackConfigured } from "../../lib/stack";
@@ -65,7 +65,7 @@ import {
 import {
   unauthorized,
   withModelPoolAuthorizationDeadline,
-} from "../../../services/vms/auth";
+} from "../../../services/platform/auth";
 import {
   VmAccountDeletionIdentityRevocationError,
   isVmAccountDeletionIdentityRevocationError,
@@ -77,7 +77,7 @@ import {
 } from "../../../services/coderouter/repository";
 import type { ProviderCredential, ProviderId } from "../../../services/vms/drivers";
 import { gcpCredentialFromRequest } from "../../../services/vms/routeInput";
-import { jsonResponse } from "../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../services/platform/routeHelpers";
 import {
   publishVmOps,
   publishVmRowsById,

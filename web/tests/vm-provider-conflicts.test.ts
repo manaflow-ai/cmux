@@ -4,7 +4,7 @@ import { FreestyleApiError, type Freestyle } from "freestyle";
 import { FreestyleProvider } from "../services/vms/drivers/freestyle";
 import { VmProviderOperationError } from "../services/vms/errors";
 import { isOperatorFaultVmError } from "../services/vms/observability";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 
 // Production 2026-10-13 15:00-18:00 UTC: Freestyle answered machine creates
 // with 409 CONFLICT "no manager has enough capacity for vm" (and 409

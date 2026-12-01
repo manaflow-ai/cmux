@@ -17,7 +17,7 @@ import {
 } from "../services/vms/errors";
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { VmRepository, type BeginBaseCreateResult, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
-import { vmCreateLikeErrorResponse, vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmCreateLikeErrorResponse, vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import {
   createVm,
   destroyVm,

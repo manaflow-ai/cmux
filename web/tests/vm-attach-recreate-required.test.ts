@@ -3,7 +3,7 @@ import type { Freestyle } from "freestyle";
 
 import { FreestyleProvider } from "../services/vms/drivers/freestyle";
 import { VmProviderOperationError } from "../services/vms/errors";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import { locales } from "../i18n/routing";
 
 /** The driver's real refusal for a machine created before the attach contract. */

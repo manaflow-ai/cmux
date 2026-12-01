@@ -5,7 +5,7 @@ import {
   IrohRepository,
   IrohRepositoryLive,
 } from "../../../../../services/iroh/repository";
-import { jsonResponse } from "../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../services/platform/routeHelpers";
 import { authorizeCronRequest } from "../../../../../services/cronAuth";
 
 

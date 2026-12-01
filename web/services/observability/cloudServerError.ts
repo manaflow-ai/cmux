@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { after } from "next/server";
 import type { VmRequestContext } from "../vms/requestContext";
-import type { VmErrorResponseInput } from "../vms/routeHelpers";
+import type { VmErrorResponseInput } from "../platform/routeHelpers";
 import { cloudChannels, cloudOperations, type CloudTelemetryClient, type CloudTelemetrySpan } from "./cloudTelemetryContract";
 import { acceptCloudTelemetry } from "./cloudTelemetryRepository";
 import { drainCloudDiagnostics } from "./cloudTelemetryDelivery";

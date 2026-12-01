@@ -30,7 +30,7 @@ const { hostIsLoopback, hostIsTailscaleAttachable, manualRoutesAreValid } = awai
   "../app/api/devices/route-classification"
 );
 const { clearNativeAuthCacheForTests, clearStackThrottleCircuitForTests } = await import(
-  "../services/vms/auth"
+  "../services/platform/auth"
 );
 
 let sql: Sql | null = null;

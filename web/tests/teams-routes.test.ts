@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, mock, test } from "bun:test";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 import {
   ADMIN_GRANTS,
   ADMIN_ID,
@@ -35,8 +35,8 @@ function authedUser(id: string): AuthedUser {
   };
 }
 
-const realAuth = await import("../services/vms/auth");
-mock.module("../services/vms/auth", () => ({
+const realAuth = await import("../services/platform/auth");
+mock.module("../services/platform/auth", () => ({
   ...realAuth,
   verifyRequest: async () => (currentUserId ? authedUser(currentUserId) : null),
 }));

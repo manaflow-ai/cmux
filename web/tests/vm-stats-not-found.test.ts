@@ -8,7 +8,7 @@ import { VmDatabaseError } from "../services/vms/errors";
 import { isOperatorFaultVmError } from "../services/vms/observability";
 import { VmProviderGatewayLive } from "../services/vms/providerGateway";
 import { VmRepository, type CloudVmRow, type VmRepositoryShape } from "../services/vms/repository";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import { getVmStats } from "../services/vms/workflows";
 
 // Real SDK response decoding, driver wrapping, Effect gateway and workflow.

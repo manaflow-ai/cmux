@@ -7,11 +7,11 @@ import { vmRepositoryLiveShape as liveVmRepository } from "../services/vms/repos
 import {
   databaseStackSessionRevocationStore,
   deleteStackSessionRevocationsForUser,
-} from "../services/vms/stackSessionRevocationStore";
+} from "../services/platform/stackSessionRevocationStore";
 import {
   retryPendingStackSessionRevocations,
   STACK_SESSION_REVOCATION_POLICY,
-} from "../services/vms/stackSessionRevocations";
+} from "../services/platform/stackSessionRevocations";
 
 const runDbTests = process.env.CMUX_DB_TEST === "1";
 const dbTest = runDbTests ? test : test.skip;

@@ -18,7 +18,7 @@ import {
   requireAdmin,
 } from "../../../../services/admin/routeAuth";
 import { canonicalizeEmailForMatching } from "../../../../services/billing/emailMatching";
-import { enforceBrowserMutationProtection } from "../../../../services/vms/routeHelpers";
+import { enforceBrowserMutationProtection } from "../../../../services/platform/routeHelpers";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

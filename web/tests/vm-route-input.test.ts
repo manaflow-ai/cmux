@@ -19,7 +19,7 @@ import {
   vmCreateLikeErrorResponse,
   vmResourceErrorResponse,
   vmWorkflowErrorResponse,
-} from "../services/vms/routeHelpers";
+} from "../services/platform/routeHelpers";
 
 async function responseBody(response: Response): Promise<Record<string, unknown>> {
   return await response.json() as Record<string, unknown>;

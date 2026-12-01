@@ -5,8 +5,8 @@ import { vmTeamDirectory } from "../../../../services/vms/teamDirectory";
 import {
   retryPendingStackSessionRevocations,
   stackServerSessionRevoker,
-} from "../../../../services/vms/stackSessionRevocations";
-import { databaseStackSessionRevocationStore } from "../../../../services/vms/stackSessionRevocationStore";
+} from "../../../../services/platform/stackSessionRevocations";
+import { databaseStackSessionRevocationStore } from "../../../../services/platform/stackSessionRevocationStore";
 import {
   reapStaleVmTunnels,
   reconcileVmProviderStatuses,

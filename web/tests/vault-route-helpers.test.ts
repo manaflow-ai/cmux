@@ -11,7 +11,7 @@ import {
   withCliAuthApiRoute,
   withVaultApiRoute,
 } from "../services/vault/routeHelpers";
-import type { AuthedUser } from "../services/vms/auth";
+import type { AuthedUser } from "../services/platform/auth";
 
 let exporter: InMemorySpanExporter;
 let provider: BasicTracerProvider;

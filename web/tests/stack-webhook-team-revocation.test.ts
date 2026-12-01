@@ -8,7 +8,7 @@ import { networkSlugForTeam } from "../services/vms/privateNetwork";
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { VmRepository, type VmRepositoryShape } from "../services/vms/repository";
 import { revokeTeamNetworkAccess } from "../services/vms/teamNetworkAccess";
-import { revokeTeamAccess, revokeTeamMemberAccess, type TeamRevocationDependencies } from "../services/vms/teamMemberRevocation";
+import { revokeTeamAccess, revokeTeamMemberAccess, type TeamRevocationDependencies } from "../services/platform/teamMemberRevocation";
 
 const KEY = Buffer.from("stack-webhook-test-key-0123456789");
 const SECRET = `whsec_${KEY.toString("base64")}`;

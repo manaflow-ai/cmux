@@ -10,7 +10,7 @@ import {
   pausedHolders,
   resetNetworkAddressAlertsForTest,
 } from "../services/vms/networkAdmission";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 
 const TEAM_NET = { providerNetworkId: "vpc-team", cidr: "10.40.0.0/24", scope: "team" as const };
 

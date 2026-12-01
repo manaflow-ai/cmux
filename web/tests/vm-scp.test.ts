@@ -3,7 +3,7 @@ import { FreestyleApiError, type Freestyle } from "freestyle";
 import { FreestyleProvider } from "../services/vms/drivers/freestyle";
 import { parseSshPublicKey, scpAuthorizedKeyLine } from "../services/vms/drivers/scp";
 import { VmProviderOperationError } from "../services/vms/errors";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 
 const blob = Buffer.concat([Buffer.from("0000000b7373682d6564323535313900000020", "hex"), Buffer.alloc(32, 7)]);
 const key = `ssh-ed25519 ${blob.toString("base64")}`;

@@ -16,7 +16,7 @@ import {
   vmDiskMb,
   vmFreeAccessWindowDays,
 } from "../services/vms/entitlements";
-import { vmActiveLimitExceededResponse, vmFreeAccessExpiredResponse } from "../services/vms/routeHelpers";
+import { vmActiveLimitExceededResponse, vmFreeAccessExpiredResponse } from "../services/platform/routeHelpers";
 
 const GB = 1024;
 

@@ -4,7 +4,7 @@ import { FreestyleApiError, type Freestyle } from "freestyle";
 import { FreestyleProvider } from "../services/vms/drivers/freestyle";
 import { ProviderTunnelNetworkOverlapError } from "../services/vms/drivers/types";
 import { VmProviderOperationError, VmTunnelNotFoundError } from "../services/vms/errors";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 
 const TUNNEL_CLIENT_KEY = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 

@@ -6,7 +6,7 @@ import { FreestyleTlsRuleLimitRestoreError, reconcileFreestyleEgress } from "../
 import { ProviderError, ProviderTlsRuleLimitError } from "../services/vms/drivers/types";
 import { CMUX_REQUIRED_DOMAINS, compileNetworkPolicy, parseNetworkPolicy } from "../services/vms/networkPolicy";
 import { VmProviderOperationError } from "../services/vms/errors";
-import { vmWorkflowErrorResponse } from "../services/vms/routeHelpers";
+import { vmWorkflowErrorResponse } from "../services/platform/routeHelpers";
 import { freestyleTlsRuleLimit, tlsRuleCapacityAlert } from "../services/observability/providerRuleCapacity";
 
 const ENV = { FREESTYLE_EDGE_ADDRESSES: "2602:f470:1::28", FREESTYLE_GUEST_DNS_RESOLVERS: "8.8.8.8" } as unknown as NodeJS.ProcessEnv;

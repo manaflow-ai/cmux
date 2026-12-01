@@ -13,12 +13,12 @@ import {
   unauthorized,
   verifyRequest,
   type AuthedUser,
-} from "@/services/vms/auth";
+} from "@/services/platform/auth";
 import {
   enforceBrowserMutationProtection,
   jsonResponse,
-} from "@/services/vms/routeHelpers";
-import { authProviderErrorResponse } from "@/services/vms/authErrors";
+} from "@/services/platform/routeHelpers";
+import { authProviderErrorResponse } from "@/services/platform/authErrors";
 
 type VerifyRequestOptions = NonNullable<Parameters<typeof verifyRequest>[1]>;
 type VaultRouteRequirements = {

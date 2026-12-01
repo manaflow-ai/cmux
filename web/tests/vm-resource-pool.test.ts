@@ -19,7 +19,7 @@ import { VmRepository, VmRepositoryLive, type VmRepositoryShape } from "../servi
 import { VmProviderGateway, type VmProviderGatewayShape } from "../services/vms/providerGateway";
 import { forkVm, openVmCmuxRemote, resizeVm, resumeVm } from "../services/vms/workflows";
 import { VmResourcePoolExceededError } from "../services/vms/errors";
-import { respondVmWorkflowError } from "../services/vms/routeHelpers";
+import { respondVmWorkflowError } from "../services/platform/routeHelpers";
 
 const serialTest = (test as typeof test & { serial: typeof test }).serial;
 const dbTest = process.env.CMUX_DB_TEST === "1" ? serialTest : test.skip;

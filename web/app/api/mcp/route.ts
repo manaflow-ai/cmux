@@ -9,16 +9,16 @@
 import { recordSpanError, setSpanAttributes } from "../../../services/telemetry";
 import { handleCloudMcpBody } from "../../../services/mcp/cloudMcp";
 import { cloudMcpGatewayFor, toolErrorFromResponse } from "../../../services/mcp/cloudMcpGateway";
-import type { AuthedUser } from "../../../services/vms/auth";
+import type { AuthedUser } from "../../../services/platform/auth";
 import { isVmBillingTeamResolutionError, resolveVmEntitlements } from "../../../services/vms/entitlements";
 import { vmModelPlaneRevoker } from "../../../services/vms/modelPlaneGateway";
 import {
   jsonResponse,
-  requestedVmTeamIdFromRequest,
+  requestedTeamIdFromRequest,
   resolveVmRouteAccountScope,
   vmBillingTeamErrorResponse,
   withAuthedVmApiRoute,
-} from "../../../services/vms/routeHelpers";
+} from "../../../services/platform/routeHelpers";
 import { annotateVmRequestBilling } from "../../../services/vms/requestContext";
 import { runVmRoute } from "../../../services/vms/routeWorkflow";
 
@@ -42,7 +42,7 @@ function rpcFailure(code: number, message: string, status: number): Response {
 
 /** The list scope `GET /api/vm` uses: entitlements only for a requested team or a team account. */
 async function listScopeFor(user: AuthedUser, request: Request): Promise<string | null> {
-  const requestedBillingTeamId = requestedVmTeamIdFromRequest(request);
+  const requestedBillingTeamId = requestedTeamIdFromRequest(request);
   if (!requestedBillingTeamId && user.billingCustomerType !== "team") return null;
   try {
     const entitlements = resolveVmEntitlements(user, process.env, { requestedBillingTeamId });

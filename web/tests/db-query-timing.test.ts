@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { observePostgresJsQueryTiming, setCloudDbQueryObserver, type CloudDbQueryTiming } from "../db/queryTiming";
 import { recordVmRequestDbTiming, type VmRequestContext } from "../services/vms/requestContext";
-import { vmDbSpanAttributes } from "../services/vms/routeHelpers";
+import { vmDbSpanAttributes } from "../services/platform/routeHelpers";
 
 // Review of #19982: a future stall must show whether a VM request waited for
 // a pooled database connection. Every query's acquire wait (creation until

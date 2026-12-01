@@ -2,7 +2,7 @@ import {
   jsonResponse,
   resolveVmRouteAccountScope,
   withAuthedVmApiRoute,
-} from "../../../../../../services/vms/routeHelpers";
+} from "../../../../../../services/platform/routeHelpers";
 import { setSpanAttributes } from "../../../../../../services/telemetry";
 import { vmEdgeAliasDomain, vmReflectionAliasDomain } from "../../../../../../services/coderouter/vmGuestEnv";
 import {
@@ -15,7 +15,7 @@ import {
 import { listOwnerLiveVms, loadReflectionOwner } from "../../../../../../services/vms/reflectionStore";
 import { runVmRoute } from "../../../../../../services/vms/routeWorkflow";
 import { reflectVm } from "../../../../../../services/vms/workflows";
-import type { AuthedUser } from "../../../../../../services/vms/auth";
+import type { AuthedUser } from "../../../../../../services/platform/auth";
 
 // cmux Reflection from the Mac (`cmux vm self <machine> [path]`): the same
 // answer a machine gets from inside (app/api/vm/reflection), read with the

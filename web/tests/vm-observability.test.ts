@@ -7,7 +7,7 @@ import {
   isOperatorFaultVmError,
   VM_ERROR_CODE_HEADER,
 } from "../services/vms/observability";
-import { vmErrorResponse } from "../services/vms/routeHelpers";
+import { vmErrorResponse } from "../services/platform/routeHelpers";
 
 function fakeSpan(): { span: Span; attributes: Record<string, unknown> } {
   const attributes: Record<string, unknown> = {};

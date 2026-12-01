@@ -1,7 +1,7 @@
 import { receiveAppleNotification } from "../../../../../services/billing/apple/service";
 import { AppleVerificationError } from "../../../../../services/billing/apple/verifier";
 import { captureBillingError } from "../../../../../services/errors";
-import { jsonResponse } from "../../../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../../../services/platform/routeHelpers";
 
 const ROUTE = "/api/billing/apple/notifications";
 

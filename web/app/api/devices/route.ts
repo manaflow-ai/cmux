@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import { env } from "../../env";
 import { cloudDb } from "../../../db/client";
 import { deviceAppInstances, devices } from "../../../db/schema";
-import { jsonResponse } from "../../../services/vms/routeHelpers";
+import { jsonResponse } from "../../../services/platform/routeHelpers";
 import {
   discoveryRegistrationTouchInterval,
   filterDiscoverableDevices,
@@ -27,8 +27,8 @@ import {
   verifyRequest,
   verifyRequestFromSnapshot,
   type AuthedUser,
-} from "../../../services/vms/auth";
-import { requestedVmTeamIdFromRequest } from "../../../services/vms/routeHelpers";
+} from "../../../services/platform/auth";
+import { requestedTeamIdFromRequest } from "../../../services/platform/routeHelpers";
 import {
   manualRoutesAreValid,
   routesContainLoopback,
@@ -44,7 +44,7 @@ import {
   registrationIsUnchanged,
 } from "../../../services/devices/registrationNoOp";
 import { recordRegistrationNoOp } from "../../../services/auth/authTelemetry";
-import { authProviderErrorResponse } from "../../../services/vms/authErrors";
+import { authProviderErrorResponse } from "../../../services/platform/authErrors";
 import { withdrawDeviceInstance } from "../../../services/iroh/deviceRegistryWithdrawal";
 
 
@@ -81,7 +81,7 @@ type TeamResolution =
  * with no team), so single-team callers need no header.
  */
 function resolveTeam(request: Request, user: AuthedUser): TeamResolution {
-  const requested = requestedVmTeamIdFromRequest(request);
+  const requested = requestedTeamIdFromRequest(request);
   if (requested) {
     const isMember = user.teamIds.includes(requested) || requested === user.id;
     if (!isMember) {
@@ -156,7 +156,7 @@ export async function POST(request: Request): Promise<Response> {
   let user: Awaited<ReturnType<typeof verifyRequest>>;
   try {
     user = await verifyRequestFromSnapshot(request, {
-      requestedTeamId: requestedVmTeamIdFromRequest(request),
+      requestedTeamId: requestedTeamIdFromRequest(request),
     });
   } catch (error) {
     return authProviderErrorResponse(error, "devices.post.auth");
@@ -420,7 +420,7 @@ export async function GET(request: Request): Promise<Response> {
   let user: Awaited<ReturnType<typeof verifyRequest>>;
   try {
     user = await verifyRequestFromSnapshot(request, {
-      requestedTeamId: requestedVmTeamIdFromRequest(request),
+      requestedTeamId: requestedTeamIdFromRequest(request),
     });
   } catch (error) {
     return authProviderErrorResponse(error, "devices.get.auth");
@@ -494,7 +494,7 @@ export async function PATCH(request: Request): Promise<Response> {
   let user: Awaited<ReturnType<typeof verifyRequest>>;
   try {
     user = await verifyRequest(request, {
-      requestedTeamId: requestedVmTeamIdFromRequest(request),
+      requestedTeamId: requestedTeamIdFromRequest(request),
       allowCookie: false,
     });
   } catch (error) {
@@ -542,7 +542,7 @@ export async function DELETE(request: Request): Promise<Response> {
     // so it verifies live rather than trusting an identity snapshot that could
     // be up to a TTL behind a team removal. It is user-initiated and rare.
     user = await verifyRequest(request, {
-      requestedTeamId: requestedVmTeamIdFromRequest(request),
+      requestedTeamId: requestedTeamIdFromRequest(request),
       allowCookie: false,
     });
   } catch (error) {

@@ -1,4 +1,4 @@
-import { jsonResponse } from "@/services/vms/routeHelpers";
+import { jsonResponse } from "@/services/platform/routeHelpers";
 import { revokeExpiredIdentityLeases, runVmWorkflow } from "@/services/vms/workflows";
 import { authorizeCronRequest } from "@/services/cronAuth";
 
