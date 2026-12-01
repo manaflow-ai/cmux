@@ -2636,6 +2636,7 @@ impl Hub {
             idle_refusal_logged: AtomicU64::new(0),
             append_lock: Default::default(),
             time_breakdown: StdMutex::new(Default::default()),
+            turn_clock: StdMutex::new(Default::default()),
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
@@ -3413,7 +3414,8 @@ impl Hub {
                 host_seq,
             }
         } else {
-            EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq }
+            let record = EventRecord { seq, at, dir: dir.into(), kind: kind.into(), msg, host_seq };
+            history_timing::stamp(session, record)
         };
         // The agent message runaway guard reads progress from here, not the store.
         if agent_pairs::progress_record(&record) {
@@ -3665,18 +3667,6 @@ impl Hub {
     /// chat's last read, folded onto what that read kept.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
         self.history_folded(session, limit)
-    }
-
-    /// The seq of the log's last `turn_result`; only those records are parsed.
-    pub(super) fn latest_turn_result(&self, id: &str) -> Result<Option<u64>, RpcError> {
-        let mut latest = None;
-        self.store
-            .scan_kinds(id, &["turn_result"], &mut |e: EventRecord| {
-                latest = latest.max(Some(e.seq));
-                true
-            })
-            .map_err(|e| RpcError::internal(e.to_string()))?;
-        Ok(latest)
     }
 
     /// Lists the temporary folders of sessions this daemon no longer has
