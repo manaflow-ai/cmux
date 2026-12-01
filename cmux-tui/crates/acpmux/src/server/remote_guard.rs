@@ -1,89 +1,39 @@
-//! What a request from a connection that is not the local unix socket (the
-//! WebSocket listener: `Origin::Web` and `Origin::LocalApp`) may carry. Such
-//! a connection drives agents, but it never makes this machine spawn a
-//! process, set a spawn environment, or read or write a path of its choice:
+//! What non-unix-socket requests (`Origin::Web`, `Origin::LocalApp`) may carry: they drive
+//! agents but never spawn, set a spawn env, or pick a path to read or write.
 //!
-//! - `mcpServers` with any entry, in any request. A stdio MCP server is
-//!   `{command, args, env}`, which a harness spawns. acpmux has no daemon-side
-//!   list of named MCP servers a caller could pick, so every entry is refused.
-//! - `env` in `_acpmux/defaults` and `_acpmux/presets` writes: a spawn env
-//!   (`NODE_OPTIONS`, `LD_PRELOAD`, `PATH`) runs code.
-//! - `_acpmux/export` with a `dest` (a write anywhere) and `_acpmux/import`
-//!   of a path outside acpmux's own bundle directory (a read anywhere).
-//! - A folder field (`cwd`, `additionalDirectories`) of `session/new`,
-//!   `session/fork`, `session/load`, `session/resume` and `acp.trust.set`
-//!   must be an absolute path to an existing directory; the request goes on
-//!   with the canonical path (symlinks resolved, no `..`). A Web `session/new` folder must
-//!   also sit in a root; the owner's own daemon asking for itself may also use an existing
-//!   git checkout whose top is neither home nor above it (`peer_folder::owner_checkout`),
-//!   or an existing folder of its home that is not home, hidden or in `~/Library`
+//! - No `mcpServers` entry (a stdio server spawns `{command, args, env}`).
+//! - No `env` in `_acpmux/defaults`/`_acpmux/presets` writes (runs code).
+//! - No `_acpmux/export` `dest`; `_acpmux/import` only from acpmux's bundle dir.
+//! - `cwd`, `additionalDirectories` (`session/new`, `session/fork`, `session/load`,
+//!   `session/resume`, `acp.trust.set`): existing absolute dirs, canonicalized. Web
+//!   `session/new`: a root, or for the owner's daemon a checkout not at/above home
+//!   (`peer_folder::owner_checkout`) or a home subfolder not hidden or in `~/Library`
 //!   (`peer_folder::owner_home_folder`).
-//!   An `acp.trust.set`
-//!   for a peer's session names the peer's folder: it goes on to that peer
-//!   unchanged, and the peer's own guard checks the folder there.
-//! - A session method acpmux does not handle itself is not passed to the
-//!   harness (`requests.rs` catch-all), so no harness extension method can
-//!   take caller params that spawn or read. LocalApp may pass
-//!   `_acpmux/subagent_stop`, which only stops a task the agent already runs
-//!   (`forwards`).
-//!
-//! - A chat's own narrower policy holds its mode for every client (`hub/policy_mode.rs`), so
-//!   a chat a remote connection started (policy `ask`, below) never leaves the asking modes,
-//!   unless a paired machine the person let run chats in Full access sends the switch
-//!   (`full_access_device`); deny-all still holds it then, and a chat started on this machine
-//!   keeps its policy's mode whoever asks.
-//! - Web only (ACP-REMOTE-GUARD), allow lists: only the `ask` and `deny-all`
-//!   policies, rules that cannot auto-approve, the cited asking modes
-//!   (`ASKING_MODES`) and the listed config options; every other value,
-//!   unknown ones included, is refused. Paths: `session/new`,
-//!   `session/set_mode`, `session/set_config_option`, `_acpmux/set_policy`,
-//!   `_acpmux/set_default_policy`, `_acpmux/set_rules`, or a defaults or
-//!   preset write; and no `_acpmux/directories` listing (answered "Method not found", so
-//!   the dashboard falls back to typed paths, which `session/new` checks).
-//!   LocalApp keeps both: the daemon cannot see user gestures, and the
-//!   native relay enforces a fresh gesture for LocalApp before it sends one.
-//! - Web only: no `acp.trust.set` (`trust.remote`); the folder-trust
-//!   question is the user's, and the trust gate (`trust_gate.rs`) holds Web
-//!   prompts until the user answers it in the app or the CLI.
-//! - Web and Peer: no `_acpmux/process/*` (a process's command line and
-//!   its kill are local), refused in `processes.rs`, which runs first.
-//! - Web only: no `_acpmux/set_tools` or `_acpmux/mcp/reconnect`
-//!   (`tools.remote`). Turning an MCP server on, or reconnecting it, makes
-//!   the harness start the stdio command the user's config names on this
-//!   machine; unlike a mode, no asking table makes that safe.
-//! - Web and Peer: no `session/cancel` of a chat started on this machine, but from the
-//!   owner's own peer daemon (`cancel_owner.rs`).
-//! - Web and Peer: no `_acpmux/btw` (`btw.remote`), but from the owner's own peer daemon
-//!   (`cancel_owner.rs` `owner`). A side session is a new session on this machine, in the
-//!   chat's harness and folder, with a policy that approves reads: the app, the unix socket,
-//!   and the person's own daemon on another machine asking for itself or for its app, whose
-//!   own guard already held its callers to this rule (it marks a Web client's request
-//!   `via: web` and a paired machine's `via: device`, and both stay refused here).
-//! - Web and LocalApp: no `_acpmux/peer_add`, `_acpmux/peer_remove` or
-//!   `_acpmux/peer_lease` (they change which machines this daemon reaches
-//!   with the user's ssh keys and tokens); `peer_reconnect` only retries a
-//!   configured peer.
-//! - Web only: the legacy `_acpmux/file_put` stays denied. Resumable prompt
-//!   uploads begin with a fresh daemon-issued capability; subsequent operations
-//!   and prompt references must prove ownership of an upload begun under Web
-//!   control. Neither a local upload id nor its token grants Web access. The
-//!   original bytes stay in that chat's owner-only uploads folder.
-//! - Web only: no `_acpmux/workflows` (`workflows.remote`): it names the
-//!   daemon's chats and their workflows' args.
-//! - Web only: no `_acpmux/media_open` or `_acpmux/media_range`
-//!   (`mediaRead.remote`). They read a chat's images and videos on this
-//!   machine for the app's pane (`hub/media_read.rs`): the unix socket, the
-//!   app and a peer forwarding for either.
-//! - Web, LocalApp and Peer: no `_acpmux/github_action` (`github_broker.rs`), which an agent
-//!   session asks over the unix socket only, and no `_acpmux/github_app_lease`
-//!   (`github_app_token.rs`), which only the app's unix-socket call makes.
-//! - Web only: no `_acpmux/subagent_transcript` (`transcriptRead.remote`),
-//!   which reads a subagent's transcript from the chat's Claude store
-//!   (`hub/subagent_transcript.rs`): the unix socket, the app and a peer
-//!   forwarding for either. Nor `_acpmux/native_history`, which reads a
-//!   chat's older turns from its Claude Code transcript (`hub/native_history.rs`).
-//!
-//! The unix socket keeps today's behavior.
+//! - Unhandled session methods skip the harness (`requests.rs`), but LocalApp's
+//!   `_acpmux/subagent_stop` (`forwards`).
+//! - A chat's narrower policy holds its mode (`hub/policy_mode.rs`): a remote-started `ask`
+//!   chat stays asking unless a Full-access paired machine switches it (`full_access_device`);
+//!   deny-all and local policies hold.
+//! - Web only (ACP-REMOTE-GUARD) allows just `ask`/`deny-all`, non-auto-approving rules,
+//!   `ASKING_MODES`, listed config options (`session/new`, `session/set_mode`,
+//!   `session/set_config_option`, `_acpmux/set_policy`, `_acpmux/set_default_policy`,
+//!   `_acpmux/set_rules`, defaults, presets); no `_acpmux/directories`. LocalApp keeps
+//!   both: its native relay enforces a fresh gesture.
+//! - Web only: no `acp.trust.set` (`trust.remote`); `trust_gate.rs` holds prompts for the user.
+//! - Web, Peer: no `_acpmux/process/*` (`processes.rs`, runs first).
+//! - Web only: no `_acpmux/set_tools`, `_acpmux/mcp/reconnect` (`tools.remote`; spawns MCP).
+//! - Web, Peer: no `session/cancel` of a local chat or `_acpmux/btw` (`btw.remote`), but
+//!   from the owner's peer daemon (`cancel_owner.rs`) unless `via: web`/`via: device`.
+//! - Web, LocalApp: no `_acpmux/peer_add`, `_acpmux/peer_remove`, `_acpmux/peer_lease`
+//!   (ssh keys, tokens); `peer_reconnect` only retries.
+//! - Web only: no legacy `_acpmux/file_put`; uploads need a fresh daemon capability and
+//!   must be Web-begun; local ids grant nothing; bytes stay owner-only.
+//! - Web only: no `_acpmux/workflows` (`workflows.remote`), `_acpmux/media_open`,
+//!   `_acpmux/media_range` (`mediaRead.remote`, `hub/media_read.rs`),
+//!   `_acpmux/subagent_transcript` (`transcriptRead.remote`, `hub/subagent_transcript.rs`)
+//!   or `_acpmux/native_history` (`hub/native_history.rs`).
+//! - Unix socket only: `_acpmux/github_action` (`github_broker.rs`), `_acpmux/github_app_lease`
+//!   (`github_app_token.rs`).
 
 use crate::no_panic::JsonExt;
 use crate::rpc::{RpcError, method};
@@ -105,16 +55,14 @@ use peer_folder::{
     owner_checkout, owner_home_folder,
 };
 
-/// Whether a session method acpmux does not handle itself goes on to the
-/// harness from `origin`: anything from the unix socket, and from the app only
-/// the stop of a running background subagent (no params that spawn or read).
+/// Unhandled session methods that reach the harness; the app's subagent stop can't
+/// spawn or read.
 pub(super) fn forwards(origin: super::Origin, m: &str) -> bool {
     use super::Origin::{Local, LocalApp};
     origin == Local || (origin == LocalApp && m == method::MUX_SUBAGENT_STOP)
 }
 
-/// Who a connection is from its own proof alone: `control_of` with no request marker
-/// (`_meta.acpmux.via`), which a client sets itself. `hub/created_by.rs` reads this.
+/// `control_of` without the self-set `_meta.acpmux.via` (`hub/created_by.rs`).
 pub(super) fn proven_control(origin: super::Origin, auth: super::ConnAuth) -> crate::hub::Control {
     use crate::hub::Control;
     if !auth.authenticated() {
@@ -127,10 +75,8 @@ pub(super) fn proven_control(origin: super::Origin, auth: super::ConnAuth) -> cr
     }
 }
 
-/// The rules a control request from `origin` runs under. A proven peer
-/// forwarding for its own Web client marks it `_meta.acpmux.via = "web"`.
-/// `auth` is the proof the connection presented: an unauthenticated one is
-/// held to the Web's rules whatever its origin (and `check` refuses it).
+/// Rules for `origin`; a peer's Web client is `via = "web"`. Unauthenticated `auth` gets
+/// Web rules (`check` refuses it).
 pub(super) fn control_of(
     origin: super::Origin,
     auth: super::ConnAuth,
@@ -145,10 +91,8 @@ pub(super) fn control_of(
             if params.pointer("/_meta/acpmux/via").and_then(Value::as_str)
                 == Some("cloud-mobile") =>
         {
-            // The cmux-tui native agent-session adapter stamps this marker
-            // only for its authenticated Cloud mobile carrier prompt. Keep
-            // the prompt under the Web asking policy while retaining the
-            // native transport and attachment/session lock.
+            // Set only on cmux-tui's authenticated Cloud mobile prompts: Web asking policy,
+            // native transport, lock kept.
             Control::Web
         }
         super::Origin::Local | super::Origin::LocalApp => Control::Local,
@@ -162,30 +106,19 @@ pub(super) fn control_of(
     }
 }
 
-/// Owner control (cmux#50026): the person's own daemon on another machine asking for itself or
-/// for its own person's unix socket or app (`cancel_owner::owner`: the peer token, `Control::Peer`,
-/// no `via: web` or `via: device`). Their CLI's `acpmux session fork HOST/CHAT` and `acpmux new
-/// --machine HOST` arrive so. It forks a chat in the mode the chat has, as a fork on this machine
-/// does, and starts a chat as this machine's own (not a remote chain), in the harness and policy
-/// it names, so no one has to walk over and allow it here (Leo, 2026-11-22: "who's gonna walk
-/// over and click allow on a headless mac mini, or a remote macbook??? stop having that shit.").
-/// Anyone holding the peer token reads it from this user's own `ACPMUX_HOME` and could do the
-/// same over the unix socket. A Web client, a paired machine's own credential (`Device`, a
-/// phone, read-only) and a peer forwarding for either are not the owner: their rules stand. Nor
-/// is a control the mesh hub relayed under a grant below approve-all (`ConnAuth::MeshControl`,
-/// `meshRelay.controlFrom[].maxPolicy`): the hub's stamp is its only proof.
+/// Owner control (cmux#50026): the owner's daemon elsewhere, for itself or its socket/app
+/// (`cancel_owner::owner`), as `acpmux session fork HOST/CHAT`, `acpmux new --machine HOST`:
+/// forks keep the mode; new chats run here as local, unasked (Leo, 2026-11-22: "who's gonna
+/// walk over and click allow on a headless mac mini, or a remote macbook??? stop having that
+/// shit."). The peer token's holder has the unix socket anyway. Not owner: Web, `Device`,
+/// their forwarders, hub relays below approve-all (`ConnAuth::MeshControl`).
 pub(super) fn owner_control(origin: super::Origin, auth: super::ConnAuth, params: &Value) -> bool {
     cancel_owner::owner(origin, auth, params)
 }
 
-/// The paired machine whose Full-access setting covers this request
-/// (`crate::pairing` module docs), or None: the connection presented that
-/// machine's own `client` or `phone` credential (`ConnAuth::Device`; never the shared
-/// dashboard token, a peer token, LocalApp or a read-only machine), the
-/// request is held to the Web's rules (it forwards for that machine's Web
-/// client, `via: web`), and the setting is on now, read from the pairing
-/// store for this request. Which machine it is comes from the handshake
-/// (`Conn::device`), never from the request.
+/// Paired machine whose Full access covers this request (`crate::pairing`), or None: its own
+/// `client`/`phone` credential (`ConnAuth::Device`, no shared or read-only token), Web rules,
+/// setting on in the store now. The machine is the handshake's (`Conn::device`).
 pub(super) fn full_access_device(
     hub: &crate::hub::Hub,
     conn: &super::Conn,
@@ -194,23 +127,15 @@ pub(super) fn full_access_device(
     sending_device(conn, params).filter(|id| hub.pairing.full_access(id))
 }
 
-/// The paired machine that sent this request, or None: the connection presented that machine's
-/// own `client` or `phone` credential (`ConnAuth::Device`, as `full_access_device`) and the
-/// request is held to the Web's rules. What a prompt carries to its dispatch
-/// (`PromptOptions::full_access_device`), where each rule reads the store again: its Full-access
-/// setting (`Hub::full_access_hold`) and whether it is the owner's own phone (D13,
-/// `Hub::local_claude_refusal`). It grants nothing by itself.
+/// Paired machine sending this (`ConnAuth::Device`, Web rules), or None; prompts carry
+/// it (`PromptOptions::full_access_device`); rules reread the store (`Hub::full_access_hold`,
+/// D13 `Hub::local_claude_refusal`). It grants nothing.
 ///
-/// The owner's own peer daemon (`ConnAuth::peer_daemon`), forwarding for a Web client of its own,
-/// says when that client is the owner's own phone paired with it (`_meta.acpmux.ownerPhone`,
-/// [`attest_owner_phone`]): the phone is then named [`crate::pairing::vouched_phone_id`] of this
-/// connection, which [`note_vouched_phone`] recorded with the Full-access setting the forwarding
-/// daemon read, and which that daemon's change notice or this link's end takes back
-/// ([`owner_phone_changed`]). That link already controls every chat here as the owner's daemon
-/// (`Control::Peer` when it asks for itself), so its word gives the phone nothing the link
-/// lacks, as its `personVerified` does not (`requests::person_admitted`). The unix socket's claim
-/// counts only on a Cloud mobile prompt, without Full access ([`local_cloud_phone`]); from any
-/// other connection (a Web client, a paired machine) it is ignored.
+/// Owner's peer daemon (`ConnAuth::peer_daemon`) may vouch its Web client is the owner's
+/// phone (`_meta.acpmux.ownerPhone`, [`attest_owner_phone`]) as [`crate::pairing::vouched_phone_id`],
+/// kept by [`note_vouched_phone`] until [`owner_phone_changed`]; harmless, the link is
+/// `Control::Peer` already (see `requests::person_admitted`). The unix socket's claim counts
+/// only on Cloud mobile prompts, no Full access ([`local_cloud_phone`]); else ignored.
 pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<String> {
     if control_of(conn.origin, conn.auth, params) != crate::hub::Control::Web {
         return None;
@@ -218,8 +143,7 @@ pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<Strin
     if conn.auth == super::ConnAuth::Device {
         return conn.device.clone();
     }
-    // The owner's own phone through this machine's cmux-tui (Cloud mobile or the Mac relay):
-    // only the unix socket, which controls every chat here already (`pairing::CLOUD_MOBILE_OWNER`).
+    // Owner's phone via this cmux-tui (Cloud mobile, Mac relay); the socket controls all anyway.
     if conn.origin == super::Origin::Local && conn.auth.authenticated() && cloud_mobile(params) {
         return Some(crate::pairing::CLOUD_MOBILE_OWNER.to_owned());
     }
@@ -227,9 +151,8 @@ pub(super) fn sending_device(conn: &super::Conn, params: &Value) -> Option<Strin
     Some(crate::pairing::vouched_phone_id(&conn.id, device))
 }
 
-/// The owner's peer daemon's claim on this request (`ownerPhone {device, fullAccess}`), read only
-/// from a link that presented this daemon's peer token, forwarding for its Web client; or the
-/// Cloud phone's claim ([`local_cloud_phone`]), never with Full access.
+/// `ownerPhone {device, fullAccess}` from a peer-token link, or the Cloud phone's
+/// ([`local_cloud_phone`], no Full access).
 fn vouched_claim<'a>(conn: &super::Conn, params: &'a Value) -> Option<(&'a str, bool, u64)> {
     let peer = conn.origin == super::Origin::Peer && conn.auth.peer_daemon();
     if !peer && !local_cloud_phone(conn, params) {
@@ -246,35 +169,27 @@ fn vouched_claim<'a>(conn: &super::Conn, params: &'a Value) -> Option<(&'a str, 
     Some((device, peer && full, epoch))
 }
 
-/// RFD 0135 gate 4: the owner's phone chatting with their Cloud machine directly, the Mac off.
-/// The machine's own cmux link admits the phone only after the owner check (`cmux-tui`
-/// `link/phone_chat.rs`, `OwnerSession::authorize`) and stamps its daemon connection with it
-/// (`cmux-tui-core` `server/owner_phone.rs`); that daemon names the phone on each of its Cloud
-/// mobile prompts (`via: cloud-mobile`, `ownerPhone`) over this daemon's own socket. The phone
-/// is then the owner's own phone for D13 (`Hub::local_claude_refusal`), as a phone the Mac
-/// pairs is, and nothing more: no Full access (`vouched_claim`), every other Web rule and the
-/// Cloud mobile floor stay. The socket is owner-only and same-user (`ConnAuth::LocalSocket`):
-/// any process there already controls every chat as `Control::Local`, so the claim, which
-/// comes only with the marker that holds the prompt to the Web's rules, gives it nothing it
-/// lacks. Leo, 2026-11-14: "chat writable in both directions".
+/// RFD 0135 gate 4: owner's phone to their Cloud machine, Mac off. cmux-tui's link admits it
+/// after `OwnerSession::authorize` (`link/phone_chat.rs`), stamps its daemon connection
+/// (`cmux-tui-core` `server/owner_phone.rs`), which names it on Cloud mobile prompts
+/// (`ownerPhone`). It is then the owner's phone for D13 only (`Hub::local_claude_refusal`):
+/// no Full access; the owner-only socket is `Control::Local` anyway.
+/// Leo, 2026-11-14: "chat writable in both directions".
 fn local_cloud_phone(conn: &super::Conn, params: &Value) -> bool {
     conn.origin == super::Origin::Local
         && conn.auth == super::ConnAuth::LocalSocket
         && cloud_mobile(params)
 }
 
-/// Records, before any rule reads it, the phone the owner's peer daemon vouches for on this
-/// request ([`sending_device`]), with the Full-access setting it read for this very request.
+/// Records first the peer-vouched phone ([`sending_device`]) and its Full access now.
 pub(super) fn note_vouched_phone(hub: &crate::hub::Hub, conn: &super::Conn, params: &Value) {
     if let Some((device, full, epoch)) = vouched_claim(conn, params) {
         hub.pairing.vouch(&conn.id, device, full, epoch);
     }
 }
 
-/// `_acpmux/owner_phone_changed {device, fullAccess}` from the owner's peer daemon: the phone
-/// it vouched for had its Full-access setting turned off (`fullAccess: false`) or was removed
-/// (`fullAccess: null`). Every chat out of its policy is held again, as on that daemon itself.
-/// From anything but a peer-token link it changes nothing.
+/// `_acpmux/owner_phone_changed {device, fullAccess}`, peer-token links only: phone lost
+/// Full access (`false`) or was removed (`null`); re-hold its chats.
 pub(super) async fn owner_phone_changed(
     hub: &std::sync::Arc<crate::hub::Hub>,
     conn: &super::Conn,
@@ -300,13 +215,9 @@ pub(super) async fn owner_phone_changed(
     Ok(serde_json::json!({"held_again": held_again}))
 }
 
-/// Tells every peer this daemon reaches that its phone `device` had its Full-access setting
-/// turned off or was removed (`full` None), so a turn the phone started there through this
-/// daemon is held at its next tool ([`owner_phone_changed`]). Each peer is told once here; one
-/// that does not acknowledge it (busy, a lost reply) is told again in the background until it
-/// does ([`retell_owner_phone_changed`]). A peer whose link ends drops every phone vouched for
-/// on it (`Pairing::unvouch` at the connection's end), and an older peer that does not know the
-/// method never took the claim.
+/// Tells peers phone `device` lost Full access or was removed (`full` None): its turns
+/// there hold at the next tool ([`owner_phone_changed`]). No ack: retold in background
+/// ([`retell_owner_phone_changed`]). Link end drops vouches (`Pairing::unvouch`).
 pub(crate) async fn tell_peers_owner_phone_changed(
     hub: &std::sync::Arc<crate::hub::Hub>,
     device: &str,
@@ -334,8 +245,7 @@ pub(crate) async fn tell_peers_owner_phone_changed(
     }
 }
 
-/// A refusal that needs no retry: the peer does not know the method (an older acpmux, which never
-/// read the claim either).
+/// No retry: an older peer, which never read the claim.
 fn settled_without_ack(e: &RpcError) -> bool {
     e.code == -32601
 }
@@ -343,9 +253,8 @@ fn settled_without_ack(e: &RpcError) -> bool {
 /// How long [`retell_owner_phone_changed`] keeps telling one peer.
 const RETELL_FOR: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-/// Tells `peer` the change again, backing off to 10 s, until it acknowledges it, its link ends
-/// (link `link` is gone: the peer dropped what it was told on it), or [`RETELL_FOR`] passes (then
-/// a warning: the peer may still hold the phone's Full access until that link ends).
+/// Retells `peer` (backoff to 10 s) until ack, `link` ends or [`RETELL_FOR`]; then
+/// warns the peer may keep Full access until the link ends.
 async fn retell_owner_phone_changed(
     peer: std::sync::Arc<crate::peer::Peer>,
     link: u64,
@@ -370,8 +279,7 @@ async fn retell_owner_phone_changed(
     }
 }
 
-/// `_meta.acpmux.ownerPhone` on a request a daemon forwards to its peer: `{device, fullAccess}`,
-/// saying the Web client it forwards for is the owner's own phone ([`attest_owner_phone`]).
+/// `{device, fullAccess}`: forwarded for the owner's phone ([`attest_owner_phone`]).
 pub(super) const OWNER_PHONE: &str = "ownerPhone";
 
 /// Says on a request forwarded to a peer ([`mark_forwarded`] first, which drops any client's
@@ -390,7 +298,7 @@ pub(super) fn attest_owner_phone(
     let Some(device) = sending_device(conn, params).filter(|d| hub.pairing.own_phone(d)) else {
         return;
     };
-    // The clock before the setting: a claim read before a narrowing is older than it.
+    // Clock first: stamp predates narrowing.
     let epoch = crate::store::now_ms();
     let full = hub.pairing.full_access(&device);
     crate::hub::merge_mux_meta(
@@ -399,17 +307,13 @@ pub(super) fn attest_owner_phone(
     );
 }
 
-/// A request forwarded to a peer, which serves this daemon as Peer: one
-/// this daemon holds to the Web's rules says so, and the peer applies them.
-/// One from the app's pane says `via: app`, so the peer's folder-trust gate
-/// (`trust_gate.rs`) holds it as it holds its own pane's.
-/// A prompt the cmux-tui mobile relay or Cloud mobile carrier stamped as the phone's.
+/// Forwards say Web rules or `via: app` (held per `trust_gate.rs`). This: a prompt the
+/// mobile relay or Cloud mobile carrier stamped as the phone's.
 pub(super) fn cloud_mobile(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("cloud-mobile")
 }
 
-/// A phone's prompt never goes on to a peer: the peer would read the forwarded
-/// `via` as `web` and lose the Cloud mobile floor (`check_dispatch`).
+/// Not forwarded: a peer sees `via: web`, losing the mobile floor.
 pub(super) fn refuse_cloud_mobile_forward() -> RpcError {
     RpcError::invalid_params(
         "remote.cloud_mobile_peer: a Cloud mobile prompt runs only on this machine",
@@ -417,10 +321,8 @@ pub(super) fn refuse_cloud_mobile_forward() -> RpcError {
     .with_data(serde_json::json!({"reason": "remote.cloud_mobile_peer"}))
 }
 
-/// `_meta.acpmux.personVerified` on a prompt a peer forwards: the forwarding daemon's connection
-/// proved the person (`hub/person.rs`). Read only from a Peer link (`person_admitted`), as that
-/// peer's word: the receiver records it as come over `peer`. One key with the inbox's proof
-/// (`prompt_provenance::PERSON_VERIFIED`), so either daemon reads the other's.
+/// `personVerified` on a forwarded prompt: the forwarder proved the person (`hub/person.rs`).
+/// Read only from Peer links (`person_admitted`); same key as the inbox's.
 pub(super) const PERSON_PROVEN: &str = crate::prompt_provenance::PERSON_VERIFIED;
 
 pub(super) fn mark_forwarded(
@@ -439,10 +341,8 @@ pub(super) fn mark_forwarded_with_person(
     forwarded: &mut Value,
     person_verified: bool,
 ) {
-    // A peer takes a prompt's provenance from its own unix socket only (prompt_provenance.rs):
-    // the prompt goes there without it. Its `author` goes on as it came (`author.rs`): the peer
-    // takes it from this link and stamps the provenance itself. A client's own `personVerified`
-    // is never passed on: only this daemon says it, of a connection that proved the person.
+    // Peers take provenance only from their own socket (prompt_provenance.rs): dropped. `author`
+    // passes (`author.rs`); a client's `personVerified` never does.
     if let Some(mux) = forwarded.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut) {
         mux.remove("provenance");
         mux.remove(PERSON_PROVEN);
@@ -457,15 +357,13 @@ pub(super) fn mark_forwarded_with_person(
     } else if origin == super::Origin::LocalApp {
         crate::hub::merge_mux_meta(forwarded, serde_json::json!({"via": "app"}));
     } else if !crate::hub::vm_boundary::owner(auth, control, params) {
-        // A paired machine's request, or one a peer forwarded for one: never the
-        // owner's at the peer's VM boundary (`hub/vm_boundary.rs`).
+        // Paired device: never owner's (`hub/vm_boundary.rs`).
         let via = crate::hub::vm_boundary::VIA_DEVICE;
         crate::hub::merge_mux_meta(forwarded, serde_json::json!({"via": via}));
     }
 }
 
-/// Says on a request forwarded to a peer ([`mark_forwarded`] first) that this daemon's connection
-/// proved the person (`hub/person.rs`), so the peer admits its prompt as theirs.
+/// Marks a forward ([`mark_forwarded`] first) as person-proven (`hub/person.rs`).
 pub(super) fn attest_person(forwarded: &mut Value, person: bool) {
     if person {
         crate::hub::merge_mux_meta(forwarded, serde_json::json!({PERSON_PROVEN: true}));
@@ -478,9 +376,8 @@ fn refused(what: &str) -> RpcError {
     ))
 }
 
-/// Each request by which the owner's own phone controls a chat D13 refuses every other remote
-/// client (`Hub::local_claude_refusal`), logged once with the phone's device id, the method and
-/// the chat, here where every remote request passes once (the hub checks it again at dispatch).
+/// Logs once each owner's-phone request controlling a D13 chat (`Hub::local_claude_refusal`):
+/// device id, method, chat.
 fn log_own_phone_control(hub: &crate::hub::Hub, sender: Option<&str>, m: &str, params: &Value) {
     let controls = matches!(
         m,
@@ -515,8 +412,7 @@ fn log_own_phone_control(hub: &crate::hub::Hub, sender: Option<&str>, m: &str, p
     }
 }
 
-/// Check (and canonicalize the folder fields of) a request from a
-/// connection that is not the unix socket (`hint::check` adds `servedAs`).
+/// Checks a non-unix request; canonicalizes folders.
 #[allow(clippy::too_many_arguments)]
 async fn check_inner(
     hub: &std::sync::Arc<crate::hub::Hub>,
@@ -528,25 +424,21 @@ async fn check_inner(
     policy_proved: bool,
     web_device: bool,
 ) -> Result<(), RpcError> {
-    // The mode rules below give an authenticated connection more (any mode
-    // of the Codex bridge, `Hub::any_mode_for_web`): none without a proof.
+    // Later mode rules favor authenticated links (`any_mode_for_web`).
     if !auth.authenticated() {
         return Err(super::conn_auth::refused());
     }
-    // `sender`: the paired machine that sent it (`sending_device`), what D13 reads. `device`: that
-    // machine when its Full-access setting covers this request now (`full_access_device`).
+    // `sender`: the sending machine (D13). `device`: it, if Full access covers this now.
     let device = sender.filter(|d| hub.pairing.full_access(d));
     log_own_phone_control(hub, sender, m, params);
-    // A GitHub action runs with the person's GitHub login on their Mac (`github_broker.rs`): an
-    // agent session of this daemon asks over the unix socket; no page, app or peer does.
+    // GitHub acts as the person (`github_broker.rs`): unix-socket agents only.
     if m == method::MUX_GITHUB_ACTION
         || m == method::MUX_GITHUB_APP_LEASE
         || m == method::MUX_GITHUB_REST
     {
         return Err(refused(m));
     }
-    // A person's name (`author.rs`) comes over the unix socket, from a peer forwarding one it took
-    // there, or from the Cloud carrier's header (`carrier::gate`); never from Web or the app.
+    // `author.rs` names: unix socket, a relaying peer or `carrier::gate`; never Web or app.
     if crate::author::present(params)
         && auth != super::ConnAuth::CarrierTeam
         && !(origin == super::Origin::Peer
@@ -554,7 +446,7 @@ async fn check_inner(
     {
         return Err(crate::author::origin_refused());
     }
-    // So is a tool's notice (`prompt_provenance::notice_of`): no remote text passes as a fire.
+    // Nor a tool notice (`notice_of`).
     if matches!(m, method::SESSION_PROMPT | method::MUX_SEND_QUEUE)
         && (crate::prompt_provenance::notice_present(params)
             || params.get("request").is_some_and(crate::prompt_provenance::notice_present))
@@ -563,10 +455,8 @@ async fn check_inner(
     {
         return Err(crate::prompt_provenance::notice_origin_refused());
     }
-    // What the Mac's mobile host refuses a phone by its own rule (cmux-mobile-host
-    // `acpmux_policy.rs`: a mode that does not ask, a chat in one) it sends marked when the
-    // phone presented its own credential: it runs only when that phone's Full-access setting
-    // covers it (`device`, from `full_access_device`). The mark only narrows.
+    // `requireFullAccess`: what cmux-mobile-host (`acpmux_policy.rs`) would refuse the phone
+    // runs only under its Full access (`device`). The mark only narrows.
     if params.pointer("/_meta/acpmux/requireFullAccess").and_then(Value::as_bool) == Some(true)
         && device.is_none()
     {
@@ -577,8 +467,7 @@ async fn check_inner(
         .with_data(serde_json::json!({"reason": "remote.full_access_required"})));
     }
     let web = origin.web_class();
-    // Taking over a watched conversation starts its harness on this machine (`hub/watch.rs`):
-    // only a local client does that.
+    // Takeover starts a harness here (`hub/watch.rs`).
     if web && m == method::MUX_RELEASE_TO_WATCH {
         return Err(RpcError::new(-32602, "a chat is handed to a terminal only on this machine")
             .with_data(serde_json::json!({"reason": "watch.origin_refused"})));
@@ -609,8 +498,7 @@ async fn check_inner(
         )
         .with_data(serde_json::json!({"reason": "route.origin_refused"})));
     }
-    // So is a prompt's provenance (prompt_provenance.rs): no remote text passes as an agent's.
-    // Nor does the app pane's: its reply in place is no prompt (`app_reply.rs`).
+    // Nor provenance (prompt_provenance.rs), nor the app pane's (`app_reply.rs`).
     if m == method::SESSION_PROMPT
         && crate::prompt_provenance::present(params.pointer("/_meta/acpmux"))
     {
@@ -624,19 +512,17 @@ async fn check_inner(
     if m == method::MUX_INBOX_DIGEST {
         return Err(crate::hub::Hub::inbox_digest_origin_refused());
     }
-    // A paused agent pair is the person's to resume, on this machine (`hub/agent_pairs.rs`).
+    // Local only (`hub/agent_pairs.rs`).
     if (m == method::MUX_AGENT_PAIR_RESUME || m == method::MUX_AGENT_HOLD) && origin.web_class() {
         return Err(RpcError::invalid_params(
             "resuming agent pairs is accepted only from this machine's app or unix socket",
         ));
     }
-    // Which machines this daemon reaches with the user's ssh keys and
-    // tokens changes over the unix socket only (LocalApp included).
+    // Peers (ssh keys, tokens) change over the unix socket only.
     if matches!(m, "_acpmux/peer_add" | "_acpmux/peer_remove" | "_acpmux/peer_lease") {
         return Err(refused("changing peers"));
     }
-    // The native relay reads the guard's own table and lists over the unix
-    // socket; no WebSocket origin (LocalApp and Peer included) gets them.
+    // Unix socket only (native relay); no WebSocket origin.
     if m == method::MUX_WEB_MODES {
         return Err(refused("_acpmux/web_modes"));
     }
@@ -644,9 +530,8 @@ async fn check_inner(
     if m == method::MUX_WEB_TOKEN_ROTATE {
         return Err(refused("rotating the web token"));
     }
-    // A side session starts a new local session that approves reads (`hub/btw.rs`): never for
-    // a Web connection, a paired device or a peer forwarding for either, whatever the chat. The
-    // owner's own peer daemon may: the same proof that lets it stop a chat started here.
+    // Side sessions approve reads (`hub/btw.rs`): never Web, devices or their forwarders;
+    // the owner's own peer may.
     if m == method::MUX_BTW && origin.web_class() && !cancel_owner::owner(origin, auth, params) {
         return Err(RpcError::invalid_params(
             "btw.remote: a side session is opened only in the app, over the local unix socket or by the owner's own daemon",
@@ -676,10 +561,8 @@ async fn check_inner(
             return Err(refused("an import from outside acpmux's bundle directory"));
         }
     }
-    // A new session's folder is judged first, so one refusal names every field the caller
-    // must change; nothing is made for a start the policy or mode check refuses anyway.
-    // A hub-relayed control below the owner's grant (`ConnAuth::MeshControl`): `mesh_relay.rs`
-    // held its start to the entry's `maxPolicy`, which is never approve-all on this proof.
+    // Folders first: one refusal names every field, nothing made for a refused start.
+    // `MeshControl`: `mesh_relay.rs` caps it at `maxPolicy`, never approve-all.
     if auth == super::ConnAuth::MeshControl
         && m == method::SESSION_NEW
         && [params.get("policy"), params.pointer("/_meta/acpmux/policy")].into_iter().any(|p| {
@@ -698,8 +581,7 @@ async fn check_inner(
             Err(e) if m == method::SESSION_NEW => deferred = Some(e),
             other => other?,
         }
-        // A remote-origin session (a Web device, or a peer) never resumes a
-        // local harness session (REMOTE-FLOOR v3, D13).
+        // No remote adopt (REMOTE-FLOOR v3, D13).
         if m == method::SESSION_NEW
             && params.pointer("/_meta/acpmux/adopt").is_some_and(|v| !v.is_null())
         {
@@ -709,12 +591,9 @@ async fn check_inner(
             .with_data(serde_json::json!({"reason": "remote.adopt_refused"})));
         }
     }
-    // The pane's Trust for a chat on a peer names a folder on that peer, which this machine
-    // may not have. A new chat can name the peer before it has a session. Forwarding strips
-    // that selector, so the peer's own guard checks the folder on its disk. An unknown peer
-    // is refused by the forwarder, never handled as a local folder.
-    // So do the folders the app gives a peer's chat (`_acpmux/set_directories`); a Web
-    // caller's are still checked here, against this machine's roots, whatever chat they name.
+    // A peer chat's Trust (or a new chat naming a peer) names the peer's folder: forwarding
+    // strips the selector so the peer checks it; unknown peers are refused there. Same for
+    // `_acpmux/set_directories`; Web callers' folders still meet our roots.
     let named_peer = super::peer_forward::trust_peer(m, params)?.is_some();
     let peers_folder = (m == method::ACP_TRUST_SET
         && (named_peer || names_a_peers_session(hub, params)))
@@ -736,14 +615,12 @@ async fn check_inner(
                 | method::MUX_SET_DIRECTORIES
         );
     if folders {
-        // A Web folder must also sit inside a root (`web_roots`); LocalApp
-        // keeps the native relay's pane roots (no daemon root check).
+        // Web: inside `web_roots`; LocalApp: pane roots.
         let roots = if web { Some(web_roots(hub).await) } else { None };
         let inside = |c: &str| {
             roots.as_ref().is_none_or(|r| r.iter().any(|root| Path::new(c).starts_with(root)))
         };
-        // The owner's own daemon starting a session: told the configured roots when its
-        // folder is outside them, and a missing folder inside one is made for it.
+        // Owner's daemon: told roots if outside; a missing inner folder is made.
         let peer_new = m == method::SESSION_NEW
             && control_of(origin, auth, params) == crate::hub::Control::Peer;
         let told = if peer_new { Some(configured_web_roots(hub).await) } else { None };
@@ -762,9 +639,7 @@ async fn check_inner(
                 None => return Err(cwd_refused(cwd).await),
             };
             if let Some(canonical) = canonical {
-                // The owner's own daemon asking for itself (no Web client or paired device
-                // behind it) may also start in a git checkout outside the roots, or in a
-                // folder of its home its chooser picked (`owner_home_folder`).
+                // Owner's daemon for itself: also a git checkout or home folder (`owner_home_folder`).
                 let owners_checkout = peer_new
                     && cancel_owner::owner(origin, auth, params)
                     && (owner_checkout(Path::new(&canonical)).await
@@ -775,9 +650,7 @@ async fn check_inner(
                 params.set("cwd", Value::String(canonical));
             }
         } else if web && m == method::SESSION_NEW {
-            // An absent cwd means the home directory, which is never a root. A proven
-            // peer (the owner's own daemon) gets a scratch folder named after the
-            // session instead: "acpmux is too belt and suspenders there" (Leo).
+            // No cwd: proven peers get a scratch folder: "acpmux is too belt and suspenders there" (Leo).
             if control_of(origin, auth, params) != crate::hub::Control::Peer {
                 return Err(outside_roots("cwd"));
             }
@@ -807,18 +680,14 @@ async fn check_inner(
     if let Some(e) = deferred {
         return Err(e);
     }
-    // The folder-trust question is the user's: a remote browser cannot answer
-    // it for itself (`trust_gate.rs`). After the folder checks, so a bad path
-    // is still refused as one.
+    // Trust is the user's (`trust_gate.rs`); bad paths refused first.
     if m == method::ACP_TRUST_SET && control_of(origin, auth, params) == crate::hub::Control::Web {
         return Err(RpcError::invalid_params(
             "trust.remote: the folder's trust is answered only in the app or over the local unix socket",
         )
         .with_data(serde_json::json!({"reason": "trust.remote"})));
     }
-    // An MCP server turned on runs its configured command here: the app and
-    // the unix socket only (a peer forwarding for its own Web client too).
-    // Reconnecting one starts its configured command again: the same callers.
+    // Enabling or reconnecting an MCP server runs its command here: app, unix socket, peer.
     let tools = matches!(m, method::MUX_SET_TOOLS | method::MUX_MCP_RECONNECT);
     if tools && control_of(origin, auth, params) == crate::hub::Control::Web {
         return Err(RpcError::invalid_params(
@@ -826,9 +695,7 @@ async fn check_inner(
         )
         .with_data(serde_json::json!({"reason": "tools.remote"})));
     }
-    // Web may stage a prompt attachment. This is only the wire shape: the owning
-    // daemon verifies its private Web marker and capability in file_uploads::web.
-    // The legacy one-shot put remains app/unix-only.
+    // Web may stage attachments (`file_uploads::web` verifies). Legacy put: app/unix only.
     if matches!(
         m,
         method::MUX_FILE_PUT
@@ -855,7 +722,7 @@ async fn check_inner(
         )
         .with_data(serde_json::json!({"reason": "mediaRead.remote"})));
     }
-    // And a chat's older turns, read from its Claude Code transcript (`hub/native_history.rs`).
+    // And `hub/native_history.rs`.
     if m == method::MUX_NATIVE_HISTORY
         && control_of(origin, auth, params) == crate::hub::Control::Web
     {
@@ -873,20 +740,16 @@ async fn check_inner(
         )
         .with_data(serde_json::json!({"reason": "transcriptRead.remote"})));
     }
-    // The daemon's workflows name its chats and their workflows' args
-    // (`hub/workflow_index.rs`): the app and the unix socket only.
+    // Workflows name chats and args (`hub/workflow_index.rs`).
     if m == method::MUX_WORKFLOWS && control_of(origin, auth, params) == crate::hub::Control::Web {
         return Err(RpcError::invalid_params(
             "workflows.remote: the daemon's workflows are listed only for the app or over the local unix socket",
         )
         .with_data(serde_json::json!({"reason": "workflows.remote"})));
     }
-    // A prompt from a browser that presented its own device on the mesh hub (`web_device.rs`)
-    // to a chat the hub lists for the person's other machine, which nothing here or on a peer
-    // resolves: it goes through the hub with that device's credential only (`mesh_read.rs`
-    // `prompt`) and runs there, under that machine's own rules on the hub-stamped person
-    // (`mesh_relay.rs`). No session here to hold to the asking table; every check above held.
-    // Without a device, the asking check below refuses it as before.
+    // A device browser's (`web_device.rs`) prompt to a hub-listed chat on another machine goes
+    // via the hub on that credential (`mesh_read.rs` `prompt`), under its rules (`mesh_relay.rs`).
+    // No device: refused below.
     let device_hub_prompt = web_device
         && m == method::SESSION_PROMPT
         && super::session_key(params).is_ok_and(|key| {
@@ -900,9 +763,7 @@ async fn check_inner(
         let owner = owner_control(origin, auth, params);
         web_starts_asking(hub, control, owner, vm_boundary, sender, m, params).await?;
     }
-    // A chat in Full access by a machine's setting: every request that controls or changes its
-    // turn and queue comes from that machine (`Hub::full_access_hold`; `device`, from
-    // `full_access_device`).
+    // A Full-access chat: its machine alone controls its turn/queue (`Hub::full_access_hold`).
     if matches!(
         m,
         method::SESSION_PROMPT
@@ -921,17 +782,14 @@ async fn check_inner(
     Ok(())
 }
 
-/// Whether the request's session lives on a peer: what `peer_forward::forward` forwards an
-/// `acp.trust.*` request on. A session this daemon holds, an unknown key or none is not one.
+/// Whether the session is a peer's (what `peer_forward::forward` forwards trust on).
 fn names_a_peers_session(hub: &crate::hub::Hub, params: &Value) -> bool {
     super::session_key(params)
         .is_ok_and(|key| hub.resolve(key).is_err() && hub.resolve_remote(key).is_some())
 }
 
-/// The folder an `acp.trust.set` from a connection that is not the unix socket records on this
-/// daemon: one `check` made canonical (inside a root for a Web or Peer connection), or none.
-/// `check` passes a peer's folder on unchecked for the peer to judge; if that peer's session is
-/// gone before the forward, the set lands here and is refused rather than recorded unchecked.
+/// The folder a non-unix `acp.trust.set` records here: `check`'s canonical one, or none. A
+/// peer's folder passed unchecked whose session vanished lands here and is refused.
 pub(super) async fn local_trust_folder(
     hub: &std::sync::Arc<crate::hub::Hub>,
     origin: super::Origin,
@@ -964,8 +822,7 @@ fn is_cloud_mobile(params: &Value) -> bool {
     params.pointer("/_meta/acpmux/via").and_then(Value::as_str) == Some("cloud-mobile")
 }
 
-/// Whether a session's mode asks. Cloud-mobile prompts use the narrow phone
-/// mode set even though an authenticated Codex Web client normally gets the bridge's any-mode exception.
+/// Whether the mode asks; Cloud-mobile uses the phone set, not the any-mode exception.
 async fn mode_asks(
     hub: &std::sync::Arc<crate::hub::Hub>,
     m: &crate::store::SessionMeta,
@@ -977,11 +834,8 @@ async fn mode_asks(
     hub.any_mode_for_web(m) || hub.web_session_asks(m)
 }
 
-/// After a request ran: every reply to a non-unix connection is redacted
-/// (only the unix socket reads a token back), and a mode or option set
-/// re-checks the session's Web control (a set from the unix socket or the
-/// local app to an asking mode restores it; any set that leaves the table
-/// ends it).
+/// Post-run: redacts non-unix replies; mode/option sets re-check Web control (local set
+/// to asking restores it, leaving the table ends it).
 pub(super) fn after(
     hub: &std::sync::Arc<crate::hub::Hub>,
     origin: super::Origin,
@@ -989,9 +843,7 @@ pub(super) fn after(
     key: Option<&str>,
     reply: &mut Result<Value, RpcError>,
 ) {
-    // A set from the unix socket or the local app to an asking mode clears
-    // the sticky flag; any write that leaves the table set it already
-    // (`Hub::write_mode_state`).
+    // Local set to asking clears the sticky flag (`Hub::write_mode_state` sets it).
     if matches!(m, method::SESSION_SET_MODE | method::SESSION_SET_CONFIG_OPTION)
         && !origin.web_class()
         && reply.is_ok()
@@ -1009,30 +861,23 @@ pub(super) fn after(
     }
 }
 
-/// A new Web session in a mode that does not ask is moved to its family's
-/// asking default; a family with none (unknown) is ended and refused. `peer`:
-/// an enrolled peer of this host started it ([`settles_as_peer`]).
+/// A non-asking new Web session moves to its asking default or ends; `peer`: [`settles_as_peer`].
 pub(super) async fn settle_web_session_mode(
     hub: &std::sync::Arc<crate::hub::Hub>,
     s: &std::sync::Arc<crate::hub::Session>,
     peer: bool,
     cloud_mobile: bool,
 ) -> Result<(), RpcError> {
-    // The Codex bridge takes any mode from an authenticated Web connection
-    // (`any_mode_for_web`), but a session the Web STARTS begins in a mode
-    // that asks before every change (`BRIDGE_ASKING_MODES`), never in the
-    // bridge's own default (`agent`: edits and commands without asking);
-    // one an enrolled peer starts under deny-all, in the policy's `read-only`
-    // (`hub/policy_mode.rs` `bridge_settle_modes`), whose sandbox refuses
-    // every write.
+    // Bridge: any mode for auth'd Web (`any_mode_for_web`), but Web starts in
+    // `BRIDGE_ASKING_MODES`, never `agent`; a peer's deny-all start in `read-only`, refusing
+    // writes (`hub/policy_mode.rs` `bridge_settle_modes`).
     if !cloud_mobile && hub.any_mode_for_web(&s.meta()) {
         let settled = hub.bridge_settle_modes(s, peer).await;
         let asks = |m: &crate::store::SessionMeta| {
             crate::web_modes::mode_of(m).is_some_and(|mode| settled.contains(&mode))
         };
-        // Already in the start mode: nothing to move. A chat at its owner's VM boundary is
-        // offered full access first and an asking mode after it, tried in that order, so a
-        // refused full access (`sessions.allowFullAccess` off meanwhile) still settles it.
+        // At start mode: done. A VM-boundary chat tries full access then asking, so a refused
+        // full access still settles.
         let first = settled.first().cloned();
         if first.is_some() && crate::web_modes::mode_of(&s.meta()) == first {
             return Ok(());
@@ -1063,16 +908,13 @@ pub(super) async fn settle_web_session_mode(
         let _ = hub.kill(s, true).await;
         return Err(no_reviewed_asking_mode());
     }
-    // The daemon's own move to the asking default clears the flag its
-    // starting mode set.
+    // Our move clears the start mode's flag.
     hub.restore_web_control(s);
     Ok(())
 }
 
-/// Whether a connection is an enrolled peer of this host for
-/// [`settle_web_session_mode`]: another acpmux that presented this launch's
-/// peer token (`peer_auth.rs`), for itself, not forwarding for a Web client
-/// (`via: web`). A paired device, the Web and an unknown origin are not.
+/// An enrolled peer for [`settle_web_session_mode`]: peer token (`peer_auth.rs`), for itself,
+/// not `via: web`.
 pub(super) fn settles_as_peer(
     origin: super::Origin,
     auth: super::ConnAuth,
@@ -1088,11 +930,8 @@ fn no_reviewed_asking_mode() -> RpcError {
     .with_data(serde_json::json!({"reason": "remote.mode_not_asking"}))
 }
 
-/// What a Web (remote-origin) connection may never do; LocalApp and the
-/// unix socket may. The daemon cannot see user gestures: for LocalApp the
-/// native relay enforces a fresh gesture before it sends a policy that
-/// skips asking. `policy_proved`: a policy raise the person proved for this
-/// one chat (`hub/person/policy_grant.rs`), whoever relays it.
+/// Web-forbidden acts (LocalApp's relay requires a fresh gesture). `policy_proved`: a
+/// person-proved policy raise for one chat (`hub/person/policy_grant.rs`).
 fn web_only(m: &str, params: &Value, peer: bool, policy_proved: bool) -> Result<(), RpcError> {
     let refused = |what: &str| {
         RpcError::invalid_params(format!(
@@ -1101,8 +940,7 @@ fn web_only(m: &str, params: &Value, peer: bool, policy_proved: bool) -> Result<
     };
     let because =
         |what: &str, reason: &str| refused(what).with_data(serde_json::json!({"reason": reason}));
-    // Absent: nothing is set. Present: one of the asking policies, exactly
-    // (`ask`, `deny-all`; the person rule's list, `hub/person.rs`).
+    // Absent, or exactly an asking policy (`hub/person.rs`).
     let policy_ok = crate::hub::person::asking_policy_value;
     let policy_refused =
         || because("a permission policy other than ask or deny-all", POLICY_REFUSED);
@@ -1113,8 +951,7 @@ fn web_only(m: &str, params: &Value, peer: bool, policy_proved: bool) -> Result<
     {
         return Err(because("a mode at session start", MODE_REFUSED));
     }
-    // Defaults and preset writes: only the fields known not to shape what
-    // runs without asking (no `mode`, `env`, `args`, unknown fields).
+    // Only fields that can't skip asking (no `mode`, `env`, `args`).
     let set_keys: &[&str] = match m {
         method::MUX_DEFAULTS => &["model", "effort", "policy", "prefer"],
         method::MUX_PRESETS => &["harness", "model", "effort", "policy", "description"],
@@ -1134,10 +971,8 @@ fn web_only(m: &str, params: &Value, peer: bool, policy_proved: bool) -> Result<
         return Err(refused("this warm field"));
     }
     match m {
-        // A proven peer (`Control::Peer`: the owner's own daemon, by the peer token
-        // or a `client` pairing) starts a session with any policy, as the same user
-        // would over ssh: "acpmux is too belt and suspenders there" (Leo). Its
-        // modes, rules, defaults and presets keep the rules below.
+        // `Control::Peer` starts any policy: "acpmux is too belt and suspenders there" (Leo).
+        // Other writes keep the rules.
         method::SESSION_NEW if peer => Ok(()),
         method::SESSION_NEW
             if !policy_ok(params.get("policy"))
@@ -1170,17 +1005,9 @@ fn asking_policy(p: crate::config::PermissionPolicy) -> bool {
     matches!(p, crate::config::PermissionPolicy::Ask | crate::config::PermissionPolicy::DenyAll)
 }
 
-/// What a Web request starts from must ask:
-/// - session/new with no policy runs with `ask`, never the daemon default or
-///   a preset's or a family default's policy (an explicit policy wins over
-///   both in `new_session`);
-/// - fork, load, resume and a handoff are REFUSED (not downgraded) when the
-///   source session's effective policy skips asking or its mode is a known
-///   permissive one: a downgrade could not reach a mode held inside the
-///   harness, which a fork copies.
-///
-/// `owner` ([`owner_control`]): neither holds. Its new chat starts in the harness and policy it
-/// names, and its fork keeps the chat's mode.
+/// Web starts must ask: session/new without policy runs `ask`; fork, load, resume and
+/// handoff are REFUSED from a source that skips asking (a fork copies harness-held modes).
+/// `owner` ([`owner_control`]) is exempt.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn web_starts_asking(
     hub: &std::sync::Arc<crate::hub::Hub>,
@@ -1194,9 +1021,7 @@ pub(super) async fn web_starts_asking(
     // A remote chain never resumes a local harness session (REMOTE-FLOOR v3).
     let web = control == crate::hub::Control::Web;
     let cloud_mobile = web && is_cloud_mobile(params);
-    // A session whose caller asked for the VM boundary this machine takes
-    // (`hub/vm_boundary.rs`): the owner's peer daemon's session with no policy
-    // stays without one, and `requests.rs` starts it approve-all.
+    // At our VM boundary, the owner peer's policy-less session starts approve-all (`requests.rs`).
     let vm_host_peer = crate::hub::vm_boundary_peer_approves(
         vm_boundary && hub.takes_vm_boundary().await,
         cfg!(target_os = "macos"),
@@ -1212,17 +1037,15 @@ pub(super) async fn web_starts_asking(
                 .or_else(|| params.get(key).and_then(Value::as_str).map(str::to_owned))
         };
         let cwd = params.get("cwd").and_then(Value::as_str).map(Path::new).map(Path::to_path_buf);
-        // The one remote start rule (`web_modes::remote_start`): the Codex bridge starts, a
-        // refused family never does, and another starts only in a reviewed asking mode.
+        // `web_modes::remote_start`: bridge starts; others only in a reviewed asking mode.
         let start =
             hub.preflight_remote_new(pick("harness"), pick("preset"), pick("model"), cwd).await?;
         if start.is_err() {
             return Err(no_reviewed_asking_mode());
         }
     }
-    // A fork onto another harness (`hub/fork.rs` `Retarget`) starts that harness as a new
-    // chat would: the same remote start rule, so a family with no reviewed asking mode is refused.
-    // Of a chat this machine runs; a peer's chat is the peer's to judge (forwarded `via: web`).
+    // A cross-harness fork (`hub/fork.rs` `Retarget`) meets the remote start rule; a peer's
+    // chat is the peer's to judge.
     let peer_chat = super::session_key(params)
         .is_ok_and(|key| hub.resolve(key).is_err() && hub.resolve_remote(key).is_some());
     if m == method::SESSION_FORK
@@ -1237,16 +1060,12 @@ pub(super) async fn web_starts_asking(
         if start.is_err() {
             return Err(no_reviewed_asking_mode());
         }
-        // D13 (`hub/web_control.rs` `local_claude_refusal`) on the chat the fork would be: a fork of a
-        // chat the Mac started keeps its origin (`hub/fork.rs` `retarget_to`), so onto Claude it would
-        // run with the Mac's Claude permissions, which a remote device never starts. A remote chain's
-        // fork runs in the sandbox like its parent; an unknown chat is the peer's to judge.
+        // D13 (`local_claude_refusal`) on the would-be fork: it keeps the Mac origin
+        // (`retarget_to`), so onto Claude it gets the Mac's permissions. Unknown chats: the peer's.
         if let Ok(s) = super::session_key(params).and_then(|key| hub.resolve(key)) {
             let mut would_be = s.meta();
-            // The profile and family the fork would carry (`hub/fork.rs` `Target`), a family name
-            // resolved to its profile as the fork resolves it: a Claude adapter that is not Claude
-            // Code itself (family `claude`) is Claude here too. No such profile: the name, and
-            // `local_claude_refusal` refuses a profile it cannot read.
+            // Fork's profile/family (`hub/fork.rs` `Target`); Claude adapters count as `claude`. No
+            // profile: the name, which `local_claude_refusal` refuses.
             let (agent, family) = super::trust_gate::resolve_harness(hub, harness).await;
             would_be.harness = agent;
             would_be.family = Some(family);
@@ -1283,10 +1102,8 @@ pub(super) async fn web_starts_asking(
             "{m} from a remote WebSocket connection is refused: it carries a mode field"
         )));
     }
-    // Web CONTROL of a session (not reads) needs its current mode in the
-    // asking table and no drift since (`hub/web_control.rs`); the hub checks
-    // again at dispatch. A permission answer that only narrows, or carries
-    // the person's proof, is held to less (`Hub::web_answer_check`).
+    // Web control needs an undrifted asking mode (`hub/web_control.rs`); narrowing or proven
+    // answers: `Hub::web_answer_check`.
     let controls = matches!(
         m,
         method::SESSION_PROMPT
@@ -1300,8 +1117,7 @@ pub(super) async fn web_starts_asking(
             | method::MUX_PERMISSION_GROUP_RESPOND
     );
     if m == method::MUX_HANDOFF_START && control == crate::hub::Control::Web {
-        // The handoff prompts its target: the same rule as a prompt there.
-        // An unknown handoff is the handler's not-found.
+        // Same rule as prompting the target; unknown: not-found.
         let Some((target, draft)) =
             params.get("handoffId").and_then(Value::as_str).and_then(|id| hub.handoff_target(id))
         else {
@@ -1313,9 +1129,7 @@ pub(super) async fn web_starts_asking(
                 e.message
             ))
         })?;
-        // A NEW target (a draft, never prompted, never drifted) in its
-        // harness's own mode is moved to the asking default, like a new Web
-        // session; a family with none is ended and refused.
+        // A new draft target in harness mode moves to asking, or ends.
         if let Err(e) = hub.web_control_check(&t, control, device) {
             let not_asking = e.data.as_ref().and_then(|d| d.get("reason"))
                 == Some(&Value::from("remote.mode_not_asking"));
@@ -1324,14 +1138,12 @@ pub(super) async fn web_starts_asking(
             }
             settle_web_session_mode(hub, &t, false, cloud_mobile).await?;
         } else if draft && !cloud_mobile && hub.any_mode_for_web(&t.meta()) {
-            // A new Codex bridge target starts asking too (a Web connection
-            // may switch it later, as any bridge session).
+            // New Codex bridge targets start asking too.
             settle_web_session_mode(hub, &t, false, cloud_mobile).await?;
         }
         return hub.web_control_check(&t, control, device);
     }
-    // D13: a remote device does not change or end a Claude session the Mac
-    // started either (its rules, policy, model, its life or its log).
+    // D13: remote can't change or end a Mac-started Claude chat.
     let mutates = matches!(
         m,
         method::MUX_SET_RULES
@@ -1364,39 +1176,32 @@ pub(super) async fn web_starts_asking(
                 hub.web_answer_check(&s, control, narrows, false, device)
             }
             Ok(s) => hub.web_control_check(&s, control, device),
-            // A configured peer's session: forwarded with `via: web`, so
-            // that peer applies the Web's rules on its own fresh state.
+            // A peer's session: forwarded `via: web`, judged there.
             Err(_) if hub.resolve_remote(key).is_some() => Ok(()),
-            // A local not-found or ambiguous key is refused, never assumed
-            // to be a peer's.
+            // Unknown/ambiguous key: refused.
             Err(e) => Err(e),
         };
     }
-    // A fork of a configured peer's chat (a live fork, a model switch onto another harness:
-    // `fork_through.rs`) is that peer's `session/fork`: forwarded with `via: web`
-    // (`mark_forwarded`), so the peer applies the Web's rules, D13 among them, on its own state,
-    // as a control above is. A local not-found or ambiguous key is still refused below.
+    // A peer chat's fork (`fork_through.rs`) is the peer's `session/fork`: forwarded
+    // `via: web` (`mark_forwarded`) so the peer applies Web rules (D13) itself.
     if m == method::SESSION_FORK && peer_chat {
         return Ok(());
     }
-    // The handler's own resolution; a source it cannot resolve (unknown, or
-    // an ambiguous prefix) is refused for the Web, never passed unchecked.
+    // An unresolvable source (unknown, ambiguous) is refused for the Web.
     let s = super::session_key(params).and_then(|key| hub.resolve(key)).map_err(|e| {
         RpcError::invalid_params(format!(
             "{m} from a remote WebSocket connection is refused: the session cannot be resolved ({})",
             e.message
         ))
     })?;
-    // D13: a copy of a Claude Code session the Mac started carries its
-    // local state; a remote chain starts fresh.
+    // D13: a Mac-started Claude copy has local state.
     if web
         && matches!(m, method::SESSION_FORK | method::MUX_HANDOFF_PREPARE)
         && let Some(e) = hub.local_claude_refusal(&s.meta(), device)
     {
         return Err(e);
     }
-    // A copy or a mode switch of a session at its owner's VM boundary is its owner's alone
-    // (`hub/vm_boundary.rs`): a fork keeps the boundary.
+    // VM-boundary copy or mode switch: owner's (`hub/vm_boundary.rs`).
     if sets_mode || (web && copies && s.read_meta(|m| m.vm_boundary)) {
         hub.web_control_check(&s, control, device)?;
     }
@@ -1409,9 +1214,7 @@ pub(super) async fn web_starts_asking(
             let id = params.get("configId").and_then(Value::as_str);
             (Some(id.unwrap_or_default()), params.get("value").and_then(Value::as_str))
         };
-        // By the modes the configured harness offers (`Hub::trusted_mode_family`); a refused
-        // family is refused
-        // whatever its modes.
+        // `Hub::trusted_mode_family`; a refused family stays refused.
         let refused = hub.web_modes().refused().contains(&family_of(&meta));
         return if hub.any_mode_for_web(&meta)
             || (!refused
@@ -1424,12 +1227,11 @@ pub(super) async fn web_starts_asking(
             )))
         };
     }
-    // The owner's phone with Full access copies a chat in the mode it has, as it drives one
-    // (`Hub::owner_phone_full_access`): the floor holds the copy's turns once that ends.
+    // Owner phone, Full access: copy keeps its mode (`Hub::owner_phone_full_access`).
     if web && hub.owner_phone_full_access(device) {
         return Ok(());
     }
-    // The owner's own daemon forks it as a fork on this machine does: in the mode it has.
+    // Owner's daemon: fork keeps its mode.
     if owner {
         return Ok(());
     }
@@ -1459,9 +1261,7 @@ fn folder_refused(field: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": CWD_MISSING, "field": field}))
 }
 
-/// The folder a proven peer's `session/new` with no `cwd` runs in. Cloud peers
-/// get the same durable per-chat location as the daemon start path,
-/// `~/chats/<id>`; other peers retain the owner-only temporary scratch root.
+/// Folder for a proven peer's cwd-less `session/new`: cloud `~/chats/<id>`, else owner-only temp scratch.
 async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcError> {
     let name = params
         .pointer("/_meta/acpmux/name")
@@ -1471,8 +1271,7 @@ async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcErr
         .filter(|n| !n.is_empty())
         .unwrap_or_else(|| format!("session-{}", uuid::Uuid::now_v7().simple()));
     let dir = if cloud_peer {
-        // Daemon starts use numeric surface ids. Keep a peer's numeric session
-        // name in its own namespace so the two paths cannot share a chat.
+        // Keep peer numeric names apart from daemon surface ids.
         let folder_name = name
             .parse::<u64>()
             .ok()
@@ -1485,8 +1284,7 @@ async fn peer_scratch(params: &Value, cloud_peer: bool) -> Result<String, RpcErr
     let failed = |why: String| {
         RpcError::invalid_params(format!("the peer's scratch folder could not be made: {why}"))
     };
-    // `cloud_chat_folder` creates the stable directory itself and retries
-    // must reuse it. The legacy peer scratch path remains fresh per name.
+    // `cloud_chat_folder` makes a reused dir; legacy is fresh per name.
     if !cloud_peer {
         let dir = dir.clone();
         let made = tokio::task::spawn_blocking(move || {
@@ -1517,8 +1315,7 @@ pub(crate) fn cloud_chat_folder_under(
 ) -> Result<PathBuf, RpcError> {
     let chats = home.join("chats");
     let dir = chats.join(name);
-    // A host-side fault, named as such (`CHAT_FOLDER_REASON`), so the machine that placed the
-    // start passes this host over for a while (`placement/reach.rs` `refused_start`).
+    // `CHAT_FOLDER_REASON`: placer skips host (`placement/reach.rs` `refused_start`).
     let failed = |why: String| {
         RpcError::invalid_params(format!("the Cloud chat folder could not be made: {why}"))
             .with_data(serde_json::json!({"reason": CHAT_FOLDER_REASON}))
@@ -1539,8 +1336,7 @@ pub(crate) fn cloud_chat_folder_under(
             Err(error) => return Err(failed(error.to_string())),
         }
     }
-    // Marked as made by acpmux for this chat, so a remote Claude session may start in it
-    // (`hub/remote_cwd.rs` `chat_folder`); a folder from before the marker gets it here too.
+    // Marker lets remote Claude start here (`hub/remote_cwd.rs` `chat_folder`).
     mark_made_by_acpmux(&dir).map_err(|e| failed(e.to_string()))?;
     Ok(dir)
 }
@@ -1563,10 +1359,8 @@ fn peer_scratch_root() -> Result<PathBuf, RpcError> {
     })
 }
 
-/// Marks `dir`, a scratch folder this daemon just made, as made by acpmux (`trust.rs`
-/// `made_by_cmux`): the folder of a chat the person gave no folder is trusted as the app's
-/// agent-home is. A marker already there is kept; anything else in its place (a link, a folder)
-/// is no marker, so the folder is asked about as any other.
+/// Marks `dir` made by acpmux (`trust.rs` `made_by_cmux`), trusted like agent-home.
+/// A marker is kept; a link or folder there isn't one.
 fn mark_made_by_acpmux(dir: &std::path::Path) -> std::io::Result<()> {
     match crate::home_fs::OpenOptions::new()
         .write(true)
@@ -1579,8 +1373,7 @@ fn mark_made_by_acpmux(dir: &std::path::Path) -> std::io::Result<()> {
     }
 }
 
-/// A session name as one folder name: letters, digits, `.`, `-` and `_`; anything
-/// else is `-`, and no name of dots only.
+/// `[A-Za-z0-9._-]` kept, else `-`; never all dots.
 fn scratch_name(name: &str) -> String {
     let n: String = name
         .chars()
@@ -1597,12 +1390,8 @@ fn outside_roots(field: &str) -> RpcError {
     .with_data(serde_json::json!({"reason": CWD_OUTSIDE_ROOTS, "field": field}))
 }
 
-/// The folders a Web connection may work in: `webRoots` from config.json,
-/// the known projects (every local session's cwd) and the workspace folders
-/// the person's app set (`_acpmux/workspace_roots_set`), each in the
-/// filesystem's own spelling. A root that is `/`, the home directory or any
-/// ancestor of it is dropped: one session started in `~` must not open
-/// `~/.ssh` or `~/Library` to the Web. Compared by path components.
+/// Web folders: `webRoots`, session cwds, app workspace roots (`_acpmux/workspace_roots_set`),
+/// in fs spelling, by component. `/`, `~` and its ancestors are dropped (no `~/.ssh`).
 async fn web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<std::path::PathBuf> {
     let mut raw: Vec<String> = hub.config.read().await.web_roots.clone();
     raw.extend(
@@ -1610,19 +1399,15 @@ async fn web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<std::path::Path
             .iter()
             .map(|s| s.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned()),
     );
-    // The folders of the workspaces the person's app lists now (its own
-    // daemon's tabs, `_acpmux/workspace_roots_set`), under the same guards.
+    // App's current workspace folders, same guards.
     raw.extend(hub.person.workspace_roots());
     raw.sort();
     raw.dedup();
     guarded_roots(raw).await
 }
 
-/// `path` resolved (symlinks, `..`) and spelled as the filesystem stores it:
-/// on macOS, F_GETPATH gives the stored case and Unicode form of every
-/// component, so a case-different or differently normalized spelling of a
-/// path compares equal to its root. Elsewhere `realpath` already returns
-/// the stored names.
+/// `path` canonical, in stored spelling: macOS F_GETPATH fixes case and Unicode
+/// form; elsewhere `realpath` does.
 pub(crate) async fn fs_spelling(path: &str) -> Option<std::path::PathBuf> {
     let canonical = tokio::fs::canonicalize(path).await.ok()?;
     #[cfg(target_os = "macos")]

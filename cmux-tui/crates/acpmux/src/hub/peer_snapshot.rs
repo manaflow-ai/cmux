@@ -1,54 +1,29 @@
-//! Part of `Hub`; see `hub/mod.rs`. A durable local copy of each peer session's events, so a
-//! client paints a paused or offline peer's chat at once, marked possibly stale, then catches up
-//! from the peer with `afterSeq` (cmuxterm-hq#4381; Lawrence: "decouple persistence of acp
-//! trajectories from the VM itself, in case the VM is resuming"). The peer's journal stays the
-//! authority: this is what this daemon saw of it (its clients' pages, the pages it read ahead of
-//! an open, `warm.rs`, the peer's live records), never a write lease or an execution checkpoint;
-//! but what it holds past a peer back on an older disk goes back to that peer (`restore.rs`).
-//! The files are `disk.rs`'s.
+//! Part of `Hub`; see `hub/mod.rs`. A local copy of peer sessions' events: a client paints a
+//! paused or offline peer's chat at once (maybe stale), then catches up via `afterSeq`
+//! (cmuxterm-hq#4381). The peer's journal is the authority, a copy never a lease or
+//! checkpoint; records past a peer back on an older disk go back to it (`restore.rs`). Files:
+//! `disk.rs`. One thread (`Store`) owns copies and files, fed in order; sends never wait, reads
+//! and flushes wait at most [`ANSWER_WITHIN`].
 //!
-//! One thread owns every copy and every file (`Store`); the hub only sends it what it saw, in
-//! the order it saw it, so no capture, listing, purge or write ever runs beside another. Sending
-//! never waits; a read or a flush waits for its answer at most [`ANSWER_WITHIN`].
+//! Growth (generation = `createdAt`):
+//! - The peer's list (`listed`) names each generation; older rows, other generations and
+//!   unlisted copies lose; a purged one (`barred`) returns only after a full list omits it.
+//! - Ops from a `Link` older than the peer's newest are dropped.
+//! - A copy covers `first_seq..=last_seq`; only a page naming the listed generation (`asked`)
+//!   starts or replaces it, `_acpmux/events` pages only extend. A page joins adjacent or inside;
+//!   else newer replaces, older drops. A peer behind the copy on an unjoined link (older disk,
+//!   fresh machine) gets the extra records back (`hub/journal_restore.rs`), gap and all, or is
+//!   replaced if it refuses. A rewind that then passed the copy shows only by `createdAt`.
+//! - Live records extend only a copy joined on their link, one seq at a time; none after
+//!   `_acpmux/lagged` until a page.
 //!
-//! Which copy may grow (the generation is the session's `createdAt`):
-//! - The peer's session list (`listed`, from its full lists and changed rows) says which
-//!   generation of each session is current; a row naming an older generation than the one listed
-//!   is a list read before it and takes nothing back. A copy of another generation, or of a session
-//!   it no longer lists, goes. A purged generation (`barred`) is not listed again until a full list
-//!   leaves the session out (the peer has done the purge, so no older list can come after).
-//! - Each op names the link it came on (`Link`: the peer instance and its link epoch); one of an
-//!   older link than the newest the store has seen of that peer is not kept, however late it is.
-//! - A copy covers a run of seqs (`first_seq..=last_seq`: every record of them a page held). A page
-//!   starts or replaces a copy only when it names the listed generation itself (an attach's
-//!   `session.createdAt`) and the row named it when the page was asked (`asked`); a page that
-//!   names none (`_acpmux/events`) only continues one. A page joins a copy only next to or inside
-//!   what it covers; a newer page that does not replaces it, an older one is left out. A peer whose
-//!   `lastSeq` is behind what the copy saw of it, on a link no page joined the copy on (a VM back
-//!   on an older disk, a session moved to a fresh machine), does not replace a copy that holds
-//!   records past that `lastSeq`: the newer copy stays, and the hub gives the peer those
-//!   records back (`restore.rs`, `hub/journal_restore.rs`), across a gap when the copy starts
-//!   past it (what is between is gone everywhere); a peer that refuses them is replaced. A journal that went back and then
-//!   ran past where the copy was cannot be told by seq; only a new `createdAt` would tell.
-//! - A live record continues only a copy a page joined on the link it came on, and only at most
-//!   one past what it covers; when the link drops notifications (`_acpmux/lagged`) no record is
-//!   taken until a page again.
-//!
-//! Bounds: [`SESSION_EVENTS`] and [`SESSION_BYTES`] per copy (its oldest records go), and
-//! [`FILE_BYTES`] per file (a head past [`HEAD_BYTES`] is not kept, nor read);
-//! [`TOTAL_BYTES`] on disk, every file and every refused removal counted (the least recently used
-//! copy goes, and with nothing left to evict a write waits); [`MEMORY_BYTES`] of records in memory
-//! (written copies are unloaded first, then the least recently used unwritten one goes);
-//! [`KEPT_TOTAL`] for what copies cost themselves, loaded or not (written copies go first);
-//! [`QUEUED_BYTES`] of ops waiting for the thread, each counted at least [`OP_BYTES`] and reserved
-//! before it is sent (past it every copy of the op's peer goes, never a copy with a hole, until it
-//! lists again; a loss and a flush are sent at most once per peer until the thread takes them). A failed write is logged and tried again,
-//! 1 s doubling to 60 s (`daemon/persist_retry.rs`), never an exit; a refused removal, and a disk
-//! that cannot be read, are tried again the same way. Nothing is written or removed until the
-//! directory reads as this user's own (no symlink), and what was purged, removed or unlisted
-//! meanwhile is applied to what it holds (`Store::admits`).
-//! A leased peer (a Cloud VM) is kept too: what a lease must not leave behind is its URL, port and
-//! tokens, none of which is here.
+//! Bounds: [`SESSION_EVENTS`], [`SESSION_BYTES`], [`FILE_BYTES`], [`HEAD_BYTES`] per copy;
+//! [`TOTAL_BYTES`] on disk, refused removals too (LRU goes, else writes wait); [`MEMORY_BYTES`]
+//! loaded (written unload first); [`KEPT_TOTAL`] overhead; [`QUEUED_BYTES`] queued, at least
+//! [`OP_BYTES`] an op (overflow drops the peer's copies until it lists again). Failures retry
+//! 1 s doubling to 60 s (`daemon/persist_retry.rs`), never exit. No disk change until the
+//! directory is this user's (no symlink); then `Store::admits` applies what happened meanwhile.
+//! Leased peers (Cloud VMs) are kept: no URL, port or token is stored.
 
 use super::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -62,8 +37,7 @@ mod restore;
 #[cfg(test)]
 use bound_warns::BOUND_WARN_EVERY;
 use bound_warns::BoundWarns;
-/// The test allocator's count for one closure on this thread (`disk_tests.rs`); only the
-/// Linux-only chat activity scale tests read it.
+/// Thread allocation counts (`disk_tests.rs`) for Linux scale tests.
 #[cfg(all(test, target_os = "linux"))]
 pub(crate) use disk::tests::{
     thread_allocations, thread_peak_bytes, thread_peak_start, thread_peak_take,
@@ -71,82 +45,64 @@ pub(crate) use disk::tests::{
 use disk::{Head, Key, Writer, record_bytes, seq_of};
 #[cfg(debug_assertions)]
 pub(crate) use restore::reads_fail;
-/// A listed row as the owner compares its copy with it (`journal_restore_tests.rs`).
+/// For `journal_restore_tests.rs`.
 #[cfg(test)]
 pub(crate) use restore::row_of;
 
 /// Records and bytes one peer session keeps; more than an attach page (400).
 pub(crate) const SESSION_EVENTS: usize = if cfg!(test) { 40 } else { 1000 };
 pub(crate) const SESSION_BYTES: u64 = if cfg!(test) { 16 << 10 } else { 2 << 20 };
-/// Bytes of a copy's head line (its row, mostly); a copy whose head is past it is not kept.
+/// Head line (row) cap; bigger: not kept.
 pub(crate) const HEAD_BYTES: u64 = if cfg!(test) { 4 << 10 } else { 256 << 10 };
-/// Bytes of one copy's file, written or read: its records and its head. One past it is not a copy.
+/// File cap, read or written; past it, no copy.
 pub(crate) const FILE_BYTES: u64 = SESSION_BYTES + HEAD_BYTES;
 /// Bytes every copy's file keeps together, refused removals included.
 pub(crate) const TOTAL_BYTES: u64 = if cfg!(test) { 40 << 10 } else { 64 << 20 };
-/// Bytes of records held in memory, every copy together. At 16 MB, 2,000 live copies did not
-/// fit: each fan-out round unloaded and read back about 2,000 of them from disk (17k rereads in
-/// one coord-sim fan-in run); at 64 MB that run read none back (cmux#49864). The cost is up to
-/// 48 MB more resident memory, only while that many copies are live.
+/// Loaded records, all copies. 16 MB churned 2,000 live copies (17k rereads per coord-sim
+/// fan-in run); 64 MB reread none (cmux#49864) for up to 48 MB more RSS.
 const MEMORY_BYTES: u64 = if cfg!(test) { 24 << 10 } else { 64 << 20 };
-/// Copies a bound evicted whose generation the store remembers, so the read-ahead does not read
-/// such a chat again (`Store::covers`).
+/// Evicted keys read-ahead skips (`Store::covers`).
 const EVICTED_KEYS: usize = if cfg!(test) { 8 } else { 4096 };
 /// Purged sessions whose generation is barred (`Store::bar`).
 const BARRED_KEYS: usize = if cfg!(test) { 8 } else { 4096 };
-/// Sessions and peers removed before the disk reads that are remembered one by one; past it,
-/// everything an earlier run kept goes once it reads.
+/// Removals noted before the disk reads; past it, all old data goes.
 const UNREAD_KEYS: usize = if cfg!(test) { 8 } else { 4096 };
 /// Bytes of captures sent to the store's thread and not yet taken.
 const QUEUED_BYTES: u64 = if cfg!(test) { 64 << 10 } else { 16 << 20 };
-/// Of [`QUEUED_BYTES`], what a read ahead's page may fill (`warm.rs`): past it the page alone is
-/// passed over and read again after its interval, so a read ahead never costs a peer its copies
-/// (`Op::LostPeer`). Before, every peer's round put its chats' newest pages in the queue as a
-/// forwarded page goes, a full queue cost the peer every copy, and the next round read every chat
-/// whole again: a loop on the owner's Mac with 25 peers (load 266, 2026-11-22).
+/// Read-ahead pages' share of [`QUEUED_BYTES`] (`warm.rs`); past it a page waits an interval,
+/// never causing `Op::LostPeer`. Uncapped, a full queue dropped all copies, reread each
+/// round (25 peers, load 266, 2026-11-22).
 const WARM_QUEUED_BYTES: u64 = QUEUED_BYTES / 2;
-/// How long new records wait before their write, so a streaming turn writes every few seconds,
-/// not on every token.
+/// Batches a streaming turn's writes, not one per token.
 const FLUSH_AFTER: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 2000 });
-/// Bytes a second the store's timed writes may put on disk, all copies together: a copy is
-/// rewritten whole (`disk::write`), so with many chats streaming at once, each written every
-/// [`FLUSH_AFTER`], the rate was the sum of their sizes. On the owner's Mac that came to 14-23
-/// MB/s of renames for hours, fseventsd grew past 40 GB on the events, and the Mac panicked out
-/// of memory (2026-11-24 21:35). A write past this waits its turn (`Store::budget_at`); a flush
-/// or the last write at shutdown never does. 256 KB/s is at most about 22 GB a day.
+/// Timed-write rate. Whole rewrites (`disk::write`) every [`FLUSH_AFTER`] hit 14-23 MB/s;
+/// fseventsd passed 40 GB, the Mac OOM-panicked (2026-11-24 21:35). Past it writes wait
+/// (`Store::budget_at`), not flushes or shutdown. 256 KB/s ≤ ~22 GB/day.
 const WRITE_BYTES_PER_SEC: u64 = if cfg!(test) { 64 << 10 } else { 256 << 10 };
 const RETRY_FIRST: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 1000 });
 const RETRY_MAX: Duration = Duration::from_secs(60);
 /// The longest a read or a flush waits for the store's thread.
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
-/// Row fields a copy never repeats: a countdown (`retry.nextAt`) from a peer that is not
-/// answering may already have fired.
+/// Never copied: a stale peer's `retry.nextAt` may have fired.
 const VOLATILE_ROW_FIELDS: &[&str] = &["retry"];
-/// Row fields a copy leaves out, as a census row does (`views::CENSUS_LEAVES_OUT`, a list
-/// without tools): detail no reader of a copy uses (`read.rs`, `session_move_snapshot.rs`), and
-/// most of a row. A fleet host's rows came to 45 KB a copy on average, 134 KB at most, 83 KB of
-/// it `timeBreakdown` and 55 KB `tools` (a developer Mac, 2026-11-23): 74 copies' heads alone filled
-/// 80% of [`KEPT_TOTAL`], so each chat read ahead (`warm.rs`) evicted another, file and all,
-/// and the next round read and wrote it again: about 1,200-1,400 fseventsd events a minute under
-/// `peer-snapshots/`, and 61 copies gone and 44 new in 90 s.
+/// Left out as a census row does (`views::CENSUS_LEAVES_OUT`), unused by `read.rs` and
+/// `session_move_snapshot.rs`. Rows averaged 45 KB (83 KB `timeBreakdown`, 55 KB `tools` at
+/// most): 74 heads filled 80% of [`KEPT_TOTAL`], so read-ahead (`warm.rs`) churned 1,200-1,400
+/// fseventsd events/min (2026-11-23).
 const LEFT_OUT_ROW_FIELDS: &[&str] = &[views::CENSUS_LEAVES_OUT, "tools", "toolsMutable"];
-/// What every op costs in the queue on top of its records, so empty ones are bounded too.
+/// Per-op queue cost; bounds empty ops.
 const OP_BYTES: u64 = 256;
-/// What every copy costs in memory on top of its records and its head (its key, its retry
-/// state), so empty copies and copies only on disk are bounded too, by [`KEPT_TOTAL`].
+/// Per-copy overhead (key, retry); counts empty, disk-only copies in [`KEPT_TOTAL`].
 const KEPT_BYTES: u64 = 256;
-/// What every copy costs itself (`Kept::own`), every copy together, loaded or not.
+/// Sum of `Kept::own`, loaded or not.
 const KEPT_TOTAL: u64 = if cfg!(test) { 16 << 10 } else { 4 << 20 };
-/// Sessions whose listed generation the store keeps, every peer together; one listed past it
-/// keeps no copy (its pages are not taken) until a full list of its peer makes room.
+/// Listed generations kept, all peers; extras keep no copy until a full list frees room.
 const LISTED_KEYS: usize = if cfg!(test) { 64 } else { 65536 };
 
-/// Which connection to a peer something came on: the peer instance (`Peer::generation`, unique
-/// across instances) and its link (`Peer::link_epoch`). Both only grow, so a later link of a peer
-/// name is always greater.
+/// (`Peer::generation`, `Peer::link_epoch`): both only grow, so later links compare greater.
 pub(crate) type Link = (u64, u64);
 
-/// A page of a peer session this daemon forwarded (`_acpmux/attach`, `_acpmux/events`).
+/// Forwarded `attach`/`events` page.
 #[derive(Debug, Default)]
 pub(crate) struct Page {
     /// The link it was asked on (read before the request).
@@ -158,11 +114,10 @@ pub(crate) struct Page {
     /// `afterSeq`: the page holds every record after it (none: the newest records).
     pub after: Option<u64>,
     pub has_more: bool,
-    /// The peer's `lastSeq` with the page: how far it had gone (rollbacks, `Store::behind`).
+    /// Peer `lastSeq`, for `Store::behind`.
     pub host_last_seq: Option<u64>,
-    /// How far the page holds every record of the kinds it was asked for, when the peer says
-    /// (`pageThrough`: its `lastSeq` read before the page). A peer that does not say may have
-    /// taken records between the page and its `lastSeq`, so its page covers its own records only.
+    /// `pageThrough` (peer `lastSeq` before the page): complete through it. Absent, the page
+    /// covers only its own records.
     pub through: Option<u64>,
     pub row: Option<Value>,
     pub turn_opener: Option<Value>,
@@ -170,11 +125,9 @@ pub(crate) struct Page {
 }
 
 impl Page {
-    /// How far the peer's journal is the history the copy saw: its `lastSeq` with the page (or
-    /// `through`), or where its own startup recovery began when its row says that is lower
-    /// (`recoveredAfter`). A fresh machine's recovery past that point is not the copy's history:
-    /// 8b5f3063 compared `lastSeq` alone, and a page of a recovery that went as far as the copy
-    /// joined it, over the records the restore gives back (review of #37284 at 8b5f3063, F2).
+    /// Where the peer's journal is the copy's history: `lastSeq`, capped by the row's
+    /// `recoveredAfter`. 8b5f3063 used `lastSeq` alone, joining a fresh machine's recovery over
+    /// restored records (#37284 review, F2).
     fn seen(&self) -> Option<u64> {
         let seen = self.host_last_seq.or(self.through);
         let from = self.row.as_ref().and_then(|r| r.get("recoveredAfter")).and_then(Value::as_u64);
@@ -184,20 +137,16 @@ impl Page {
         }
     }
 
-    /// The seqs the page covers (every record of them it was asked for), when any: an events
-    /// page after `A` covers `A+1` to its last record (to `through` when it holds all there is);
-    /// a page of the newest records covers its first record (the first seq, when it holds all
-    /// there is) to its last record, or to `through`. A page is one read of the peer's log, so
-    /// every record of the kinds asked up to its last one is in it; past that, only `through`
-    /// says what it holds.
+    /// Seqs fully covered: after `A`, `A+1` to the last record; newest, the first record (first
+    /// seq if complete) to the last. Complete pages run to `through`; a log read is whole to its
+    /// last record.
     fn covers(&self) -> Option<(u64, u64)> {
         let seqs = || self.records.iter().filter_map(seq_of);
         let (min, max) = (seqs().min(), seqs().max());
         let to = self.through.max(max);
         match self.after {
             Some(after) => {
-                // One that holds all there is up to `afterSeq` itself (a catch-up that found nothing
-                // new) covers no seq, `after + 1..=after`, but still joins the copy on its link.
+                // A catch-up with nothing new covers no seq yet still joins on its link.
                 let to = if self.has_more { max } else { to };
                 to.filter(|to| *to >= after).map(|to| (after + 1, to))
             }
@@ -209,7 +158,7 @@ impl Page {
     }
 }
 
-/// Same prompt boundary as the attach reply: a user's prompt, never an in-turn steer.
+/// As attach: prompts, never steers.
 fn starts_turn(record: &Value) -> bool {
     record.get("dir").and_then(Value::as_str) == Some("mux")
         && record.get("kind").and_then(Value::as_str) == Some("user_message")
@@ -247,7 +196,7 @@ enum Op {
         link: Link,
         seq: u64,
     },
-    /// An op of the peer did not fit the queue: what it would have changed goes instead.
+    /// Queue full: the peer's copies go.
     LostPeer(String),
     /// `_acpmux/peer_snapshot` (`read.rs`).
     Read {
@@ -265,16 +214,14 @@ enum Op {
         peer: Option<String>,
         done: Option<mpsc::SyncSender<()>>,
     },
-    /// The records past each row's `lastSeq` its copy holds, and from which seq each copy saw
-    /// every record (`restore.rs`).
+    /// Records past rows' `lastSeq`, and copy starts (`restore.rs`).
     Ahead {
         peer: String,
         rows: Vec<restore::Row>,
         reply: mpsc::SyncSender<Option<(Vec<restore::Ahead>, crate::hub::open_delivery::Since)>>,
     },
-    /// The peer's answer to a restore of generation `generation`, on link `link`: taken (its
-    /// journal ends at `last`) or refused (None, and the copy goes), only while `link` is the
-    /// newest the store saw and the copy is still of that generation.
+    /// Restore answer: journal ends at `last`, or None (refused: copy goes); only on the newest
+    /// `link` and same generation.
     Restored {
         key: Key,
         link: Link,
@@ -283,35 +230,28 @@ enum Op {
     },
 }
 
-/// Told, after a copy's write, the records of prompts' lives that came since its last write and
-/// the write put on disk (never one a bound cut before it): the copy's key, its generation, the
-/// newest link those records came on (never the link the peer is on when the write runs) and
-/// the records (`open_delivery.rs`: their deliveries keep them as proof), and the seq from which
-/// the copy saw every record (`since`). It answers whether the proofs are on disk: until then
-/// the copy counts them as not told (review of #37284 at a088585e, F3). It is told again, with
-/// no records, each time `since` moves past what it last told, and before the copy goes: the
-/// proofs keep it, so one known to miss a record stays so once the copy is gone (review of
-/// #37284 at 918d2403, F1).
+/// Told after a copy's write: key, generation, newest link of its new prompt-life records,
+/// those records (proofs, `open_delivery.rs`), and `since` (seq it saw all from). Answers
+/// whether the proofs are on disk; until then they count untold (review of #37284 at
+/// a088585e, F3). Re-told empty when `since` moves and before the copy goes, so a known
+/// miss outlives it (review of #37284 at 918d2403, F1).
 pub(crate) type Written =
     Arc<dyn Fn(&(String, String), u64, Link, Vec<Value>, u64) -> bool + Send + Sync>;
 
-/// The peers whose ops did not fit the queue (with whether a removal of the peer was among
-/// them), and the flushes sent: each is sent once until the thread takes it, so they are bounded
-/// by the peers.
+/// Overflowed peers (true: incl. a removal) and flushes; each sent once till taken, so bounded.
 #[derive(Default)]
 struct Dropped {
     peers: HashMap<String, bool>,
-    /// Of `peers`, those whose loss could not be sent yet (no thread then): sent at their next op.
+    /// Unsent losses (no thread); go at next op.
     unsent: HashSet<String>,
     flushes: HashSet<Option<String>>,
 }
 
-/// The ops a thread that ended (a panic) never took, for the thread started after it.
+/// Ops a panicked thread left for the next.
 type Untaken = Arc<StdMutex<Vec<Op>>>;
 
-/// An op in the queue, with what it costs there. Its cost is given back once the thread takes it
-/// or it goes; one the thread never takes (it ended with the op still queued) goes to `Untaken`,
-/// which the next thread takes before anything else (`Store::run`).
+/// Queued op and cost, returned once taken or dropped; one a dead thread left goes to
+/// `Untaken`, taken first by the next (`Store::run`).
 struct Queued {
     cost: u64,
     op: Option<Op>,
@@ -334,7 +274,7 @@ impl Drop for Queued {
     }
 }
 
-/// The store's thread: its queue, and its handle, which the next thread joins if it ends.
+/// Queue, and handle a successor joins.
 struct Thread {
     tx: mpsc::Sender<Queued>,
     handle: std::thread::JoinHandle<()>,
@@ -343,10 +283,9 @@ struct Thread {
 /// The hub's handle on the store's thread, started at the first op.
 pub struct PeerSnapshots {
     dir: Option<PathBuf>,
-    /// A sign-out bars earlier peer instances, including their reconnects and late replies.
+    /// Bars older instances after a sign-out.
     generation_floor: AtomicU64,
-    /// Set once the thread runs: a spawn that failed, or a thread that ended, is started again at
-    /// the next op.
+    /// Failed or ended threads restart at the next op.
     tx: StdMutex<Option<Thread>>,
     /// The thread that ended, until the next one joins it (`Store::run`).
     ended: Arc<StdMutex<Option<std::thread::JoinHandle<()>>>>,
@@ -363,7 +302,7 @@ pub struct PeerSnapshots {
 }
 
 impl PeerSnapshots {
-    /// The store in the daemon's home `home` (`disk::root`, beside `peers/`); None keeps nothing.
+    /// At `disk::root(home)`; None keeps nothing.
     pub fn open(home: Option<PathBuf>) -> Self {
         Self {
             dir: home.map(|h| disk::root(&h)),
@@ -379,15 +318,14 @@ impl PeerSnapshots {
         }
     }
 
-    /// Sends `op` costing `cost` (a loss or a flush: bounded by `Dropped`, so never refused).
+    /// Never refused: `Dropped` bounds it.
     fn send(&self, cost: u64, op: Op) -> bool {
         self.queued.fetch_add(cost, Ordering::AcqRel);
         self.enqueue(cost, op)
     }
 
-    /// Sends `op` whose `cost` is already counted in `queued`; its cost is given back when it is
-    /// not sent, or once taken (`Queued`). Not sent (no thread could start), the caller says what
-    /// goes instead, so callers hold `dropped` while they send.
+    /// `cost` is pre-counted; returned unsent or once taken. Unsent (no thread), the caller,
+    /// holding `dropped`, sends a substitute.
     fn enqueue(&self, cost: u64, op: Op) -> bool {
         let (queued, untaken) = (self.queued.clone(), self.untaken.clone());
         let mut msg = Queued { cost, op: Some(op), queued, untaken };
@@ -396,8 +334,7 @@ impl PeerSnapshots {
             return false;
         };
         let mut thread = self.tx.lock().unwrap_or_else(|e| e.into_inner());
-        // A thread that ended (it panicked) is started again, once, for this op, as after a
-        // restart: it reads the disk again first.
+        // A panicked thread restarts once, rereading the disk first.
         for _ in 0..2 {
             if thread.is_none() {
                 let (tx, rx) = mpsc::channel();
@@ -434,8 +371,7 @@ impl PeerSnapshots {
         false
     }
 
-    /// Counts `cost` more in `queued` when it fits [`QUEUED_BYTES`], in one step, so callers on
-    /// several threads never pass it together. Answers whether it did.
+    /// Atomically counts `cost` within [`QUEUED_BYTES`]; whether it fit.
     fn reserve(&self, cost: u64) -> bool {
         self.reserve_within(cost, QUEUED_BYTES)
     }
@@ -450,12 +386,9 @@ impl PeerSnapshots {
         self.dropped.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Sends `op` of peer `peer` costing `cost`. Past [`QUEUED_BYTES`] it is dropped and a loss of
-    /// the peer goes in its place (`Op::LostPeer`): every copy of the peer goes, and nothing of it
-    /// is kept until it lists again. While the loss waits for the thread nothing more of the peer
-    /// is sent: the loss stands for all of it, so losses are bounded by the peers. One lock holds
-    /// the check, the loss and the send, so nothing sent after a loss stands before it.
-    /// A removal of the peer (`forget`) lost so is kept with the loss: the loss removes the peer.
+    /// Past [`QUEUED_BYTES`] `op` drops for `Op::LostPeer`: the peer's copies go until it lists
+    /// again, and nothing more of it is sent while the loss waits (bounded by peers). One lock
+    /// keeps order. A lost `forget` rides the loss, which removes the peer.
     fn admit(&self, peer: &str, cost: u64, forget: bool, op: impl FnOnce() -> Op) {
         if self.dir.is_none() {
             return;
@@ -472,8 +405,7 @@ impl PeerSnapshots {
         self.send_unsent(&mut dropped);
     }
 
-    /// Sends every loss not sent yet (one each), with whichever peer's op or flush comes next:
-    /// the one that starts the thread again, or any after it. Answers whether none is left.
+    /// Sends each unsent loss once, with the next op or flush; whether none is left.
     fn send_unsent(&self, dropped: &mut Dropped) -> bool {
         let unsent: Vec<String> = dropped.unsent.iter().cloned().collect();
         for lost in unsent {
@@ -485,14 +417,13 @@ impl PeerSnapshots {
         true
     }
 
-    /// The generations peer `peer` lists now: every session (`full`) or the ones that changed.
+    /// Listed generations, all if `full`.
     pub(crate) fn listed(&self, peer: &str, rows: Vec<(String, Option<u64>)>, full: bool) {
         let cost = OP_BYTES + rows.iter().map(|(m, _)| m.len() as u64 + 16).sum::<u64>();
         self.admit(peer, cost, false, || Op::Listed { peer: peer.to_owned(), rows, full });
     }
 
-    /// Session `mux` of `peer` was purged: its copy goes, and `generation` (None: any) is not
-    /// kept again.
+    /// Purge: copy goes, `generation` (None: any) barred.
     pub(crate) fn gone(&self, peer: &str, mux: &str, generation: Option<u64>) {
         let key = (peer.to_owned(), mux.to_owned());
         let cost = OP_BYTES + (peer.len() + mux.len()) as u64;
@@ -504,8 +435,7 @@ impl PeerSnapshots {
         self.admit(peer, OP_BYTES, true, || Op::ForgetPeer(peer.to_owned()));
     }
 
-    /// Peer `peer`'s link `link` dropped notifications: no live record of it is taken until a
-    /// page again. A copy a later link's page joined keeps taking that link's records.
+    /// Link dropped notices: no live records until a page; later-link copies unaffected.
     pub(crate) fn lagged(&self, peer: &str, link: Link) {
         self.admit(peer, OP_BYTES, false, || Op::Lagged { peer: peer.to_owned(), link });
     }
@@ -515,10 +445,8 @@ impl PeerSnapshots {
         self.admit(peer, cost, false, || Op::Page { key: (peer.to_owned(), mux.to_owned()), page });
     }
 
-    /// A read ahead's page (`warm.rs`): sent as [`Self::page`] sends one while the queue holds
-    /// less than [`WARM_QUEUED_BYTES`] and no loss of the peer waits; else it alone is passed
-    /// over, and nothing of the peer goes. Answers whether it was sent: a round stops at the
-    /// first that was not, as the store is behind.
+    /// Read-ahead page (`warm.rs`): as [`Self::page`] below [`WARM_QUEUED_BYTES`] with no loss
+    /// waiting, else skipped; false (store behind) ends the round.
     pub(crate) fn page_ahead(&self, (peer, mux): (&str, &str), page: Page) -> bool {
         if self.dir.is_none() {
             return false;
@@ -551,16 +479,15 @@ impl PeerSnapshots {
         });
     }
 
-    /// Writes what is not written yet, of peer `peer` (None: every peer), without waiting.
+    /// Writes pending (None: all), no wait.
     pub(crate) fn flush(&self, peer: Option<&str>) {
         if self.dir.is_none() {
             return;
         }
         let peer = peer.map(str::to_owned);
         let mut dropped = self.dropped();
-        // A loss not sent yet goes first: the flush never writes what it removes. One that cannot
-        // go (no thread starts) holds the flush back too: no thread would take it either.
-        // Marked once queued (not queued: no thread, the next flush tries again).
+        // Unsent losses first (the flush must not write what they remove); none can go without a
+        // thread. Marked once queued.
         if self.send_unsent(&mut dropped)
             && !dropped.flushes.contains(&peer)
             && self.send(OP_BYTES, Op::Flush { peer: peer.clone(), done: None })
@@ -569,9 +496,8 @@ impl PeerSnapshots {
         }
     }
 
-    /// Writes what is not written yet and waits for it, at most [`ANSWER_WITHIN`] (shutdown). It
-    /// costs nothing in `queued`: each caller waits for its own, so they are bounded by their
-    /// callers (the shutdown's one), and no capture is refused for one.
+    /// Writes pending and waits up to [`ANSWER_WITHIN`] (shutdown). Free in `queued`: each
+    /// caller waits on its own.
     pub(crate) fn flush_now(&self) {
         let (done, rx) = mpsc::sync_channel(1);
         let sent = {
@@ -593,9 +519,8 @@ fn page_cost(mux: &str, page: &Page) -> u64 {
     OP_BYTES + mux.len() as u64 + row + records + opener
 }
 
-/// Runs a wait called from async code without holding up the runtime's other tasks: on a worker
-/// of a multi-thread runtime (the daemon's) it tells the runtime first, as `persist_retry.rs`
-/// does. A current-thread runtime (a test, a one-shot CLI) has no other worker to hold up.
+/// Blocks from async: on a multi-thread worker it tells the runtime first (as
+/// `persist_retry.rs`); current-thread needs not.
 fn blocking<T>(f: impl FnOnce() -> T) -> T {
     let multi = tokio::runtime::Handle::try_current()
         .is_ok_and(|h| h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread);
@@ -613,7 +538,7 @@ fn snapshot_row(mut row: Value) -> Value {
     row
 }
 
-/// Leaves [`LEFT_OUT_ROW_FIELDS`] out of a kept row: one taken now, or one an older run wrote.
+/// Strips [`LEFT_OUT_ROW_FIELDS`] (new or old).
 fn trim_row(row: &mut Value) {
     if let Some(obj) = row.as_object_mut() {
         for f in LEFT_OUT_ROW_FIELDS {
@@ -622,8 +547,7 @@ fn trim_row(row: &mut Value) {
     }
 }
 
-/// Whether `record` is of session `key` (its `sessionId`): a page or a file holding another
-/// session's record is not this copy.
+/// `record`'s `sessionId` is `key`'s session.
 fn of_session(record: &Value, key: &Key) -> bool {
     record.get("sessionId").and_then(Value::as_str) == Some(key.1.as_str())
 }
@@ -633,7 +557,7 @@ fn created_at(row: &Value) -> Option<u64> {
     row.get("createdAt").and_then(Value::as_u64)
 }
 
-/// Debug builds only: a lower bound of records for every copy (`hub::peer_snapshot_bound`).
+/// Record floor (`hub::peer_snapshot_bound`).
 #[cfg(debug_assertions)]
 pub(crate) static BOUND_EVENTS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
@@ -654,35 +578,28 @@ struct Kept {
     head: Head,
     /// Its records once read (`Store::load`); None while they are only on disk.
     records: Option<BTreeMap<u64, Value>>,
-    /// Its records' lines as its last write encoded them (`disk::encode_with`): only records
-    /// that came or changed since are serialized again. Never more than `records` holds, and
-    /// dropped with them, so not charged apart.
+    /// Last-encoded lines (`disk::encode_with`): only changed records reencode; uncharged.
     lines: disk::Lines,
     /// Bytes of `records`, and of its file on disk (0: none).
     memory: u64,
     disk: u64,
-    /// What the copy itself costs in memory, loaded or not: [`KEPT_BYTES`], its key, its head
-    /// (bounded apart from its records, by [`KEPT_TOTAL`]).
+    /// Copy's own cost: [`KEPT_BYTES`], key, head; bounded by [`KEPT_TOTAL`].
     own: u64,
-    /// The link a page last joined it on, this run, while no lag of that link came after: only
-    /// records of that link continue it.
+    /// Last join link, unless it lagged: only it continues.
     epoch: Option<Link>,
-    /// The link a page last joined it on, this run, lag or not: a page of that link with a lower
-    /// `lastSeq` only came late (`Store::behind`).
+    /// Last join link: its lower `lastSeq` is late (`Store::behind`).
     joined: Option<Link>,
-    /// Not written yet: when the write is due, and the retry delay after a failed one.
+    /// Pending write's due; retry backoff.
     due: Option<Instant>,
     retry: Option<Duration>,
     failures: u64,
-    /// When it was last captured or read (ms), for eviction; a restart keeps its `capturedAt`.
+    /// Last use ms; restart reuses `capturedAt`.
     used: u64,
-    /// The seqs of records of prompts' lives that came since its last write: the ones still held
-    /// are told once written ([`Written`]).
+    /// Unwritten prompt-life seqs, told on write ([`Written`]).
     fresh: BTreeSet<u64>,
     /// The newest link `fresh`'s records came on.
     fresh_link: Option<Link>,
-    /// [`disk::content_hash`] of the file this run last wrote for it: a write with the same
-    /// content (only `capturedAt` moved) leaves the file as it is. None: not written this run.
+    /// Last written [`disk::content_hash`] (this run); equal skips. None: not yet.
     written: Option<u64>,
     /// The `since` the hook last took ([`Written`]); this run's only.
     told_since: u64,
@@ -719,15 +636,13 @@ impl Kept {
 enum Loaded {
     /// Its records are in.
     Yes,
-    /// There is none (it was never kept, its file is gone, or what it holds does not read).
+    /// None: unkept, gone, or bad content.
     Gone,
-    /// Its file did not read (an I/O error): it stays, unread, and is read again later.
+    /// I/O error: stays, read again later.
     Unread,
 }
 
-/// Whether `e` is the filesystem not reading a file, rather than what the file holds: a copy
-/// cut, past its bound, not of its session or not this user's is never read whole, however
-/// often it is read again.
+/// I/O failure, not bad content (cut, oversized, foreign copies never read, retried or not).
 fn unread(e: &anyhow::Error) -> bool {
     e.chain().any(|c| {
         c.downcast_ref::<std::io::Error>()
@@ -741,8 +656,7 @@ enum Fate {
     Join,
     /// It is older history that does not reach the copy: nothing changes.
     Ignore,
-    /// The copy is not this page's journal (none, another generation, rolled back, or a gap
-    /// between them): the page starts a new one if it can, else the copy just goes.
+    /// Other journal (none, new gen, rollback, gap): restart or drop.
     Restart,
 }
 
@@ -752,38 +666,29 @@ struct Store {
     scanned: bool,
     scan_retry: Option<(Instant, Duration)>,
     copies: HashMap<Key, Kept>,
-    /// The generation each session is listed with (None: listed with none, which keeps no copy),
-    /// at most [`LISTED_KEYS`]; for a peer whose full list came, a session it does not list or
-    /// lists with none is not here.
+    /// Session generations (None: no copy), ≤ [`LISTED_KEYS`]; full lists omit None.
     listed: HashMap<Key, Option<u64>>,
-    /// Peers whose full list came this run: a session they do not list is not theirs any more.
+    /// Full lists this run: unlisted is unowned.
     full_listed: HashSet<String>,
     barred: HashMap<Key, Option<u64>>,
-    /// Copies a bound evicted ([`Store::trim_kept`], [`Store::evict_disk`]): their generation, at
-    /// most [`EVICTED_KEYS`]. The read-ahead (`warm.rs`) does not read them again, so a chat is
-    /// not read and written again every round only to be evicted again: on the owner's Mac, with
-    /// every agent VM's chats read ahead (#52790), that loop rewrote copies at 14 MB/s for hours
-    /// (137 GB, 2026-11-25) and the Mac beachballed. #55956 read one again once it moved, and a
-    /// fleet's chats all move: the loop went on at 3-4 MB/s.
+    /// Bound-evicted generations ([`Store::trim_kept`], [`Store::evict_disk`]), ≤ [`EVICTED_KEYS`];
+    /// `warm.rs` skips them. Else, with every VM read ahead (#52790), reevicting rewrote 14 MB/s
+    /// (137 GB, 2026-11-25) and beachballed the Mac; #55956's reread-on-move still did 3-4 MB/s.
     evicted: HashMap<Key, u64>,
-    /// Peers removed before the disk was read (or whose ops were lost then): their files go
-    /// when it is.
+    /// Peers removed (or lost) pre-scan: files go at scan.
     forgotten: HashSet<String>,
-    /// Sessions whose copy went before the disk was read (purged, unlisted, replaced, lost):
-    /// what an earlier run kept of them goes too when it is.
+    /// Sessions whose copy went pre-scan: older runs' files go at scan.
     unread: HashSet<Key>,
-    /// More than [`UNREAD_KEYS`] of `unread` or `forgotten`: everything an earlier run kept goes.
+    /// Over [`UNREAD_KEYS`]: old runs' all go.
     unread_all: bool,
-    /// The newest link each peer was seen on: anything of an older one comes too late.
+    /// Newest link per peer; older: late.
     links: HashMap<String, Link>,
-    /// Removals the filesystem refused, with their bytes, and when they are tried again.
+    /// Refused removals, bytes; retry time.
     dead: HashMap<PathBuf, u64>,
     dead_retry: Option<(Instant, Duration)>,
-    /// When something is next due (a write, a retry, a scan); kept as a running minimum so taking
-    /// a record costs no walk of the copies, and recomputed after the work it wakes for.
+    /// Next due (write/retry/scan): running min, so no walk per record.
     wake: Option<Instant>,
-    /// Until when the timed writes wait: each write moves it on by its bytes at
-    /// [`WRITE_BYTES_PER_SEC`], so what the store writes stays within that rate.
+    /// Timed writes wait till here; each adds its bytes at [`WRITE_BYTES_PER_SEC`].
     budget_at: Option<Instant>,
     /// Bytes on disk the writes put there this run (tests read it).
     bytes_written: u64,
@@ -848,9 +753,8 @@ impl Store {
         }
     }
 
-    /// The thread: does what is due, then takes the next op, in order. It ends, after a last
-    /// write, when the hub's handle is gone. A thread that ended before it (a panic) is gone first,
-    /// and what it never took (`Untaken`) is taken as lost before any op this one is sent.
+    /// Due work, then ops in order; final write once the hub drops. Joins a panicked
+    /// predecessor and takes its `Untaken` as lost first.
     fn run(
         mut self,
         rx: &mpsc::Receiver<Queued>,
@@ -867,8 +771,7 @@ impl Store {
             self.untaken(op);
         }
         loop {
-            // Before every op, not only when none is waiting: a steady stream never holds up a
-            // write that is due.
+            // Each op, so streams never stall due writes.
             if self.wake.is_some_and(|at| at <= Instant::now()) {
                 self.write_due(None, When::Due);
             }
@@ -903,16 +806,13 @@ impl Store {
                 self.listed.remove(&key);
             }
             Op::Gone { key, generation } => {
-                // A purge names the generation it removed: a newer one listed or kept since (the
-                // session recreated) stays. One that names none removes whatever there is.
+                // A purge spares newer generations; one naming none removes all.
                 let newer = |g: Option<u64>| matches!((g, generation), (Some(g), Some(p)) if g > p);
                 if !self.listed.get(&key).is_some_and(|l| newer(*l)) {
                     self.listed.remove(&key);
                 }
                 self.evicted.remove(&key);
-                // One that names none over a bar of a generation is that purge told again (the
-                // hub's own purge first, then the peer's notice once the row is gone), so it keeps
-                // the bar: a session recreated since is listed again.
+                // None over a barred generation is that purge retold (hub's, then peer's), so the bar stays.
                 let bar = match (self.barred.get(&key), generation) {
                     (Some(Some(a)), Some(b)) => Some((*a).max(b)),
                     (Some(Some(a)), None) => Some(*a),
@@ -920,8 +820,7 @@ impl Store {
                     (Some(None), _) => None,
                 };
                 self.bar(key.clone(), bar);
-                // Before the disk reads, the bar alone says what an earlier run kept of it that
-                // goes: a newer generation there stays too.
+                // Pre-scan the bar marks old-run files; newer stays.
                 if !self.copies.get(&key).is_some_and(|c| newer(c.head.generation)) {
                     self.discard(&key);
                 }
@@ -932,9 +831,7 @@ impl Store {
                 let _ = done.send(cleared);
             }
             Op::Lagged { peer, link } => {
-                // The lag tells of the link too: anything of an older one comes too late.
-                // Records of the link stop joining until a page again; the link still joined the
-                // copy, so a late page of it is only late (`joined`).
+                // Older links are late; records stop joining till a page; a late page is late (`joined`).
                 self.fresh_link(&peer, link);
                 for (_, c) in self.copies.iter_mut().filter(|(k, _)| k.0 == peer) {
                     c.epoch = c.epoch.filter(|e| *e != link);
@@ -969,8 +866,7 @@ impl Store {
                 if done.is_none() {
                     self.dropped.lock().unwrap_or_else(|e| e.into_inner()).flushes.remove(&peer);
                 }
-                // A flush (a link dropped) keeps every retry's backoff, however often it comes;
-                // only the shutdown's (`done`) tries everything once more.
+                // Flushes keep backoff; shutdown's (`done`) retries all.
                 let when = if done.is_some() { When::Last } else { When::Pending };
                 self.write_due(peer.as_deref(), when);
                 if let Some(done) = done {
@@ -980,9 +876,8 @@ impl Store {
         }
     }
 
-    /// An op a thread that ended never took, taken before anything the next thread is sent: a
-    /// flush is no longer queued (a shutdown's waiter is answered as its reply goes), and what an
-    /// op of a peer would have done goes as a loss of the peer, as one past the bound does.
+    /// Left by a dead thread, taken first: a flush drops (its waiter's reply goes); a peer op
+    /// becomes a peer loss.
     fn untaken(&mut self, op: Op) {
         let (peer, forget) = match op {
             Op::Flush { peer, done: None } => {
@@ -990,7 +885,7 @@ impl Store {
                 return;
             }
             Op::Flush { .. } => return,
-            // Its reader is answered at once that there is nothing (its reply went with it).
+            // Reply went with it: reads as nothing.
             Op::Read { .. } | Op::Covers { .. } | Op::Ahead { .. } => return,
             Op::LostPeer(_) => return self.take(op),
             Op::Clear(_) => {
@@ -1008,17 +903,15 @@ impl Store {
         self.lose_peer(peer, forget);
     }
 
-    /// Bars `key` (`Op::Gone`), within [`BARRED_KEYS`]: past it, a bar of a session neither
-    /// kept nor listed goes first (it bars only a list sent before its purge, which the peer's
-    /// order already rules out), else any other.
+    /// Bars `key`, ≤ [`BARRED_KEYS`]; full, an idle bar goes first (moot by peer order), else
+    /// any.
     fn bar(&mut self, key: Key, bar: Option<u64>) {
         if self.barred.len() >= BARRED_KEYS && !self.barred.contains_key(&key) {
             let idle = |k: &Key| !self.copies.contains_key(k) && !self.listed.contains_key(k);
             let old = self.barred.keys().find(|k| idle(k)).or_else(|| self.barred.keys().next());
             if let Some(old) = old.cloned() {
                 self.barred.remove(&old);
-                // Before the disk reads, the bar stood for what an earlier run kept of it: past
-                // the bound, everything an earlier run kept goes instead.
+                // Pre-scan the bar stood for old-run files: drop them all.
                 if !self.scanned {
                     self.unread_all = true;
                 }
@@ -1027,9 +920,8 @@ impl Store {
         self.barred.insert(key, bar);
     }
 
-    /// What ops of peer `peer` changed is not known (they were lost): nothing of the peer is kept
-    /// until it lists again, nor what an earlier run kept of it once the disk reads. A removal of
-    /// the peer among them (`forget`) removes it whole, bars and links.
+    /// Lost ops: keep nothing of `peer` until it lists again, nor old-run files. `forget` drops
+    /// it whole.
     fn lose_peer(&mut self, peer: String, forget: bool) {
         if forget {
             return self.forget_peer(&peer);
@@ -1055,8 +947,7 @@ impl Store {
         self.full_listed.remove(peer);
         self.links.remove(peer);
         if self.scanned {
-            // Its files went one by one above; the directory goes only once it is empty, so a
-            // peer added again under the name never loses a copy to a removal tried later.
+            // Dir goes only once empty, so a re-added peer keeps its copies.
             if let Some(dir) = disk::peer_dir(&self.root, peer) {
                 let _ = crate::home_fs::remove_dir(dir);
             }
@@ -1065,8 +956,7 @@ impl Store {
         }
     }
 
-    /// Before the disk reads: what an earlier run kept of peer `peer` goes when it does. Past
-    /// [`UNREAD_KEYS`] everything an earlier run kept goes instead.
+    /// Pre-scan: `peer`'s old files go; past [`UNREAD_KEYS`] all do.
     fn forget_unread(&mut self, peer: String) {
         if !self.scanned && !self.forgotten.contains(&peer) {
             if self.forgotten.len() < UNREAD_KEYS {
@@ -1095,23 +985,21 @@ impl Store {
             if disk::path(&self.root, &key).is_none() {
                 continue;
             }
-            // A session's generation (`createdAt`) only grows: a row naming an older one than the
-            // one listed is a list read before the change that named the newer (a peer's watch
-            // reply can reach the hub after notices it sent later), so it takes nothing back.
+            // Generations (`createdAt`) only grow: an older row is a stale list (watch replies can
+            // trail later notices), so ignored.
             if let (Some(Some(now)), Some(g)) = (self.listed.get(&key), generation)
                 && g < *now
             {
                 continue;
             }
             if let Some(bar) = self.barred.get(&key).copied() {
-                // A purged generation listed again by a list sent before the purge: nothing of it
-                // is taken, and what the purge left (a newer generation listed or kept) stays.
+                // A pre-purge list relisting a purged generation: ignored; newer stays.
                 if bar.is_none() || generation.is_none_or(|g| bar.is_some_and(|b| g <= b)) {
                     continue;
                 }
                 self.barred.remove(&key);
             }
-            // Listed with none by a peer whose full list came reads as not listed (no entry).
+            // None from a full-listed peer: unlisted.
             let room = self.listed.len() < LISTED_KEYS || self.listed.contains_key(&key);
             if generation.is_none() && self.full_listed.contains(peer) {
                 self.listed.remove(&key);
@@ -1138,8 +1026,7 @@ impl Store {
         self.listed.get(key).copied().flatten()
     }
 
-    /// Whether `link` is peer `peer`'s newest link seen (it becomes so when it is newer): anything
-    /// of an older one, however late it is taken, is not kept.
+    /// Whether `link` is newest (newer becomes it); older is dropped.
     fn fresh_link(&mut self, peer: &str, link: Link) -> bool {
         match self.links.get(peer) {
             Some(newest) if link < *newest => false,
@@ -1150,9 +1037,8 @@ impl Store {
         }
     }
 
-    /// Whether `page` shows a peer behind what copy `c` saw of it, on a link no page has joined
-    /// the copy on: its journal went back (a VM resumed from an older disk, or this daemon
-    /// restarted). On the link that joined it, a lower `lastSeq` is only a reply that came late.
+    /// `page` behind `c` on an unjoined link: journal rolled back (old VM disk, restart). On
+    /// the joined link it's just late.
     fn behind(c: &Kept, page: &Page, to: Option<u64>) -> bool {
         let seen = page.seen().or(to);
         c.joined != Some(page.link)
@@ -1177,8 +1063,7 @@ impl Store {
     }
 
     fn take_page(&mut self, key: &Key, page: Page) {
-        // Seqs a client's number holds exactly (`seq_of`): no watermark a peer sends can make a
-        // bound's `+ 1` overflow.
+        // Seqs < 2^53 (`seq_of`): a bound's `+ 1` can't overflow.
         let fits = |s: Option<u64>| s.is_none_or(|s| s < 1 << 53);
         // A record with no such seq makes the page not one: nothing of it is taken.
         if !(fits(page.after) && fits(page.through) && fits(page.host_last_seq))
@@ -1186,7 +1071,7 @@ impl Store {
         {
             return;
         }
-        // A key with no file name (an id too long for one) is never kept: it could not be written.
+        // No file name (id too long): never kept.
         if disk::path(&self.root, key).is_none()
             || !self.fresh_link(&key.0, page.link)
             || !page.records.iter().all(|r| of_session(r, key))
@@ -1197,21 +1082,20 @@ impl Store {
         if page.asked != Some(generation) || page.generation.is_some_and(|g| g != generation) {
             return;
         }
-        // A row past what a copy's head may hold is not kept (it could never be written).
+        // Oversized row: unwritable, not kept.
         let row = page.row.as_ref().map(|row| snapshot_row(row.clone()));
         if row.as_ref().is_some_and(|r| record_bytes(r) > HEAD_BYTES) {
             self.remove(key);
             return;
         }
-        // An attach of a journal with no record of the kinds asked yet (it names its generation
-        // and holds all there is) starts an empty copy, so its first live record joins.
+        // Empty full attach starts an empty copy so live records join.
         let empty = page.generation == Some(generation)
             && page.after.is_none()
             && !page.has_more
             && page.records.is_empty();
         let covered = page.covers().or(empty.then_some((1, 0)));
         let Some((from, to)) = covered else {
-            // Nothing to keep, but a peer behind the copy still says it is not this journal.
+            // Still, a peer behind voids the copy.
             if self
                 .copies
                 .get(key)
@@ -1221,10 +1105,8 @@ impl Store {
             }
             return;
         };
-        // A copy whose file did not read stays as it is: whether this page continues it, or is
-        // older history it holds records past, is not known until it reads (review of #37284 at
-        // c4a1c13b, F1). c4a1c13b removed it and started again from this page, and the newer
-        // records it held for the peer's restore were lost.
+        // Unread copy stays: continuation unknown (review of #37284 at c4a1c13b, F1: dropping it
+        // lost newer restore records).
         if self.read_in(key, !crate::hub::journal_restore::rules_of_c4a1()) == Loaded::Unread {
             return;
         }
@@ -1232,8 +1114,7 @@ impl Store {
             Fate::Ignore => return,
             Fate::Join => {}
             Fate::Restart => {
-                // What a replaced copy held of a message's life its delivery holds itself
-                // (`open_delivery.rs`): no record is carried over a gap.
+                // Nothing crosses a gap; `open_delivery.rs` holds it.
                 self.remove(key);
                 // Only a page that names its generation itself starts a copy.
                 if page.generation != Some(generation) {
@@ -1259,13 +1140,11 @@ impl Store {
         (c.epoch, c.joined) = (Some(page.link), Some(page.link));
         let h = &mut c.head;
         (h.first_seq, h.last_seq) = (h.first_seq.min(from), h.last_seq.max(to));
-        // How far the peer was seen: its `lastSeq`, and how far it said it held (a page cut by
-        // `hasMore` covers only its records, but the peer's log still went that far).
+        // Seen: max of `lastSeq` and claimed hold (a `hasMore` page's log went that far).
         let seen = page.host_last_seq.unwrap_or(0).max(page.through.unwrap_or(0)).max(to);
         h.host_last_seq = h.host_last_seq.max(seen);
         h.from_start = h.first_seq <= 1;
-        // Only retain a prompt before the copy's run, from this same accepted page and
-        // generation. A page that extends the run backwards may put the old opener inside it.
+        // Keep only an opener before the run; a backward extension may contain it.
         if h.turn_opener.as_ref().and_then(seq_of).is_some_and(|s| s >= h.first_seq) {
             h.turn_opener = None;
         }
@@ -1283,8 +1162,7 @@ impl Store {
         self.add(key, page.records);
     }
 
-    /// A live record continues only a copy a page joined on the link it came on, and only next to
-    /// or inside what the copy covers: one past a seq it never saw would leave a hole.
+    /// Live record joins on its page's link, adjacent or inside, never leaving a hole.
     fn take_record(&mut self, key: &Key, link: Link, record: Value) {
         let Some(seq) = seq_of(&record) else { return };
         if !self.fresh_link(&key.0, link) || !of_session(&record, key) {
@@ -1293,10 +1171,8 @@ impl Store {
         self.join_live(key, link, seq, vec![record]);
     }
 
-    /// A seq the link is not sent live (an agent request or answer, `server::deliver`):
-    /// the copy covers it as a page that leaves its kind out would, under the same rule as a
-    /// record (next to what it covers, on the link a page joined), so a record the link lost is
-    /// never passed over.
+    /// Seq not sent live (agent request/answer, `server::deliver`): covered as a record would
+    /// be, so a lost record is never skipped.
     fn take_unsent(&mut self, key: &Key, link: Link, seq: u64) {
         // As `seq_of`: a seq a client's number holds exactly.
         if seq >= 1 << 53 || !self.fresh_link(&key.0, link) {
@@ -1305,7 +1181,7 @@ impl Store {
         self.join_live(key, link, seq, vec![]);
     }
 
-    /// What came live at `seq` (its record, or none) continues `key`'s copy when it joins.
+    /// Live `seq` (record or none) joins `key`.
     fn join_live(&mut self, key: &Key, link: Link, seq: u64, records: Vec<Value>) {
         let Some(generation) = self.current(key) else { return };
         let joins = |c: &Kept| {
@@ -1329,24 +1205,21 @@ impl Store {
         self.add(key, records);
     }
 
-    /// Records that the records `key`'s copy takes next came on `link`: its next write tells
-    /// the newest link its fresh records came on ([`Written`]).
+    /// Notes `link` for the next write's report ([`Written`]).
     fn came_on(&mut self, key: &Key, link: Link) {
         if let Some(c) = self.copies.get_mut(key) {
             c.fresh_link = c.fresh_link.max(Some(link));
         }
     }
 
-    /// Adds `records` to `key`'s loaded copy, keeps it within its bounds and the memory bound,
-    /// and makes its write due.
+    /// Adds `records`, bounds them, makes the write due.
     fn add(&mut self, key: &Key, records: Vec<Value>) {
         let Store { copies, memory, .. } = self;
         let Some(c) = copies.get_mut(key) else { return };
         let Some(held) = c.records.as_mut() else { return };
         for r in records {
             let Some(seq) = seq_of(&r) else { continue };
-            // One the copy holds as it is already came before (a page again): a write told it,
-            // or will.
+            // Already held as is: a write tells it.
             let same = held.get(&seq) == Some(&r);
             if crate::hub::open_delivery::of_a_prompt(&r) && !same {
                 c.fresh.insert(seq);
@@ -1368,22 +1241,18 @@ impl Store {
         c.head.captured_at = now_ms();
         c.used = c.head.captured_at;
         let due = *c.due.get_or_insert_with(|| Instant::now() + FLUSH_AFTER);
-        // Until the disk reads only its retry wakes the thread (`write_due`): a capture never
-        // brings back a write's time that passed meanwhile.
+        // Pre-scan only retries wake (`write_due`); captures don't.
         if self.scanned {
             self.wake_by(due);
         }
         self.trim_memory(Some(key));
     }
 
-    /// Keeps `key`'s loaded copy within [`SESSION_EVENTS`] and [`SESSION_BYTES`]: its oldest
-    /// records go, and the copy then covers only what follows them (a record larger than the
-    /// bound on its own goes too). Answers whether any went. A record goes at most once after it
-    /// came, so however many one large record pushes out, the work is paid for by their adding:
-    /// O(log n) per record, never a walk of the copy per record.
+    /// Cuts `key`'s oldest records to [`SESSION_EVENTS`]/[`SESSION_BYTES`] (oversize ones too);
+    /// coverage follows. Whether any went. Each record goes once: O(log n) per record.
     fn bound(&mut self, key: &Key) -> bool {
         let cut = self.cut_to_bound(key);
-        // A record a write did not tell went: its proofs keep where the copy sees from now.
+        // Untold cuts move the proofs' `since`.
         self.tell_since(key);
         cut
     }
@@ -1404,14 +1273,12 @@ impl Store {
             c.head.first_seq = c.head.first_seq.max(seq.saturating_add(1));
             c.head.last_seq = c.head.last_seq.max(c.head.first_seq - 1);
             c.head.from_start = false;
-            // A record of a prompt's life no write reported goes with no proof taking it (review
-            // of #37284 at 91b1343d, F1): a proof that needed it is not whole, so the copy saw
-            // every record only from past it (`open_delivery::whole`).
+            // Unreported prompt record cut: `since` passes it (review of #37284 at 91b1343d, F1;
+            // `open_delivery::whole`).
             if c.fresh.remove(&seq) && !crate::hub::journal_restore::rules_of_91b() {
                 c.head.since = c.head.since.max(seq.saturating_add(1));
             }
-            // Keep only the latest evicted prompt, not steers. This preserves the opener
-            // when a long live turn pushes its own prompt out of the bounded record run.
+            // Keep the latest evicted prompt (not steers) as the turn's opener.
             if starts_turn(&old) {
                 c.head.turn_opener = Some(old);
                 opener_changed = true;
@@ -1424,8 +1291,7 @@ impl Store {
         cut
     }
 
-    /// Within [`MEMORY_BYTES`]: written copies' records are unloaded, least recently used first;
-    /// then the least recently used copy not written yet goes.
+    /// [`MEMORY_BYTES`]: unload LRU written, then drop LRU unwritten.
     fn trim_memory(&mut self, keep: Option<&Key>) {
         while self.memory > MEMORY_BYTES {
             let loaded =
@@ -1449,9 +1315,8 @@ impl Store {
         }
     }
 
-    /// Within [`KEPT_TOTAL`]: the least recently used written copy goes, file and all; then (none
-    /// left) the least recently used copy not written yet.
-    /// `keep`, the copy charged, goes too only when it is written (one a scan restored).
+    /// [`KEPT_TOTAL`]: drop LRU written copy with file, then LRU unwritten; `keep` only if
+    /// written.
     fn trim_kept(&mut self, keep: &Key) {
         while self.own > KEPT_TOTAL {
             let written = |c: &Kept| c.disk > 0 && c.due.is_none();
@@ -1478,11 +1343,9 @@ impl Store {
 
     /// Counts again what `key`'s copy costs itself, after its head changed.
     fn charge(&mut self, key: &Key) {
-        // A head no file can hold (the whole line, as `write_one` measures it) is not kept, nor
-        // counted.
+        // Unfittable head (`write_one` line): dropped.
         let line = |c: &Kept| serde_json::to_vec(&c.head).map_or(u64::MAX, |h| h.len() as u64);
-        // An oversized prompt must not evict an otherwise useful tail. The optional opener
-        // shares the existing head bound, including the row and serialization overhead.
+        // Oversized prompt mustn't evict the tail; the opener shares the head bound.
         let too_large = self.copies.get_mut(key).is_some_and(|c| {
             if disk::head_fits(line(c)) {
                 return false;
@@ -1503,17 +1366,14 @@ impl Store {
         self.trim_kept(key);
     }
 
-    /// Reads `key`'s records in when they are only on disk; a copy whose records do not read
-    /// goes, and one whose file the filesystem did not read stays, unread (review of #37284 at
-    /// c4a1c13b, F1: c4a1c13b kept it only for `ahead`, and the next page or live record removed
-    /// it). Answers whether its records are loaded.
+    /// Loads disk-only records; unreadable content drops, I/O failure stays unread (review of
+    /// #37284 at c4a1c13b, F1). Whether loaded.
     fn load(&mut self, key: &Key) -> bool {
         self.read_in(key, !crate::hub::journal_restore::rules_of_c4a1()) == Loaded::Yes
     }
 
-    /// [`Self::load`], and with `keep`, a copy whose file the filesystem did not read (an I/O
-    /// error, not what it holds) stays as it is, unread (review of #37284 at 8b5f3063, F1): its
-    /// records may be past where the peer's journal ends.
+    /// [`Self::load`]; `keep` skips a copy on I/O error (#37284 8b5f3063 F1): it may
+    /// hold records past the journal.
     fn read_in(&mut self, key: &Key, keep: bool) -> Loaded {
         let Some(c) = self.copies.get(key) else { return Loaded::Gone };
         if c.records.is_some() {
@@ -1570,9 +1430,8 @@ impl Store {
         }
     }
 
-    /// Whether a copy an earlier run kept of `key` (of `generation`) may stand, given what this
-    /// run was told before the disk could be read: not of a removed peer, nor a purged
-    /// generation, nor another generation than the listed one, nor a session a full list left out.
+    /// Whether an earlier run's `key` copy may stand: no removed peer, purged or
+    /// unlisted generation, or session a full list omitted.
     fn admits(&self, key: &Key, generation: Option<u64>) -> bool {
         if self.unread_all
             || self.forgotten.contains(&key.0)
@@ -1592,12 +1451,10 @@ impl Store {
         }
     }
 
-    /// Every copy on disk, by its head; anything else there goes. Until it reads, nothing is
-    /// written or removed (what the disk holds is not known), and it is tried again with backoff.
+    /// Disk copies by head; the rest go. Unread: no writes or removes; backoff retry.
     fn scan(&mut self) -> bool {
-        // A head the filesystem did not read (an I/O error, not what the file holds) is a disk
-        // that does not read, as a directory is (review of #37284 at 8b5f3063, F1): 8b5f3063
-        // removed its copy as a stray, and with it records past where the peer's journal ends.
+        // A head's I/O error is an unreadable disk (#37284 8b5f3063 F1); removing it
+        // as a stray lost records past the journal.
         let found = disk::scan(&self.root).and_then(|mut found| {
             let heads = std::mem::take(&mut found.copies).into_iter().map(|(key, path, bytes)| {
                 let head = disk::read_head(&path, &key);
@@ -1626,7 +1483,7 @@ impl Store {
             self.unlink(path, bytes);
         }
         for dir in found.empty {
-            // Only while empty: a copy written in it meanwhile stays (a removed peer added again).
+            // Empty only: re-added peer's copy stays.
             let _ = std::fs::remove_dir(dir);
         }
         for (key, path, bytes, head) in heads {
@@ -1644,8 +1501,7 @@ impl Store {
         true
     }
 
-    /// Removes `key`'s copy as a bound does ([`Store::remove`]), remembering how far it covered
-    /// ([`Store::evicted`]), within [`EVICTED_KEYS`].
+    /// [`Store::remove`], noted in [`Store::evicted`] (≤[`EVICTED_KEYS`])
     fn evict(&mut self, key: &Key) {
         let covered = self.copies.get(key).and_then(|c| c.head.generation);
         self.remove(key);
@@ -1659,8 +1515,7 @@ impl Store {
         self.evicted.insert(key.clone(), covered);
     }
 
-    /// Removes `key`'s copy and its file, and, before the disk reads, what an earlier run kept
-    /// of it.
+    /// Drops `key`'s copy, file, and pre-scan copy.
     fn remove(&mut self, key: &Key) {
         if !self.scanned && !self.unread.contains(key) {
             if self.unread.len() < UNREAD_KEYS {
@@ -1698,8 +1553,7 @@ impl Store {
         }
     }
 
-    /// After `path` went: its peer directory goes too once it is empty (one still in use is not
-    /// empty, and a write makes it again). Never recursive.
+    /// Drops `path`'s peer dir once empty. Never recursive.
     fn emptied(&self, path: &Path) {
         if let Some(dir) = path.parent().filter(|d| *d != self.root) {
             let _ = crate::home_fs::remove_dir(dir);
@@ -1722,16 +1576,14 @@ impl Store {
         }
     }
 
-    /// Bytes on disk with `size` for `key`'s file instead of its own: every other copy's file and
-    /// every refused removal.
+    /// `size` for `key` + other copies + refused removals.
     fn disk_with(&self, key: Option<&Key>, size: u64) -> u64 {
         let others = self.copies.iter().filter(|(k, _)| Some(*k) != key).map(|(_, c)| c.disk);
         others.sum::<u64>() + self.dead.values().sum::<u64>() + size
     }
 
-    /// Evicts the least recently used other copies until `size` for `key` fits [`TOTAL_BYTES`]:
-    /// written ones first, then (none left) one not written yet, which goes whole, records and
-    /// file, so no later record joins it with a gap. Answers whether it fits.
+    /// Evicts LRU copies till `size` fits [`TOTAL_BYTES`], written first, else an
+    /// unwritten one whole (no gap). Returns fit.
     fn evict_disk(&mut self, key: Option<&Key>, size: u64) -> bool {
         while self.disk_with(key, size) > TOTAL_BYTES {
             let others = self.copies.iter().filter(|(k, c)| Some(*k) != key && c.disk > 0);
@@ -1750,8 +1602,7 @@ impl Store {
         true
     }
 
-    /// Does what is due: a refused removal tried again, a scan that failed, and the writes due
-    /// of `peer` (None: all); `when` says which are due.
+    /// Retry removals, scan; write `peer`'s due (None: all) per `when`.
     fn write_due(&mut self, peer: Option<&str>, when: When) {
         let now = Instant::now();
         let last = when == When::Last;
@@ -1775,7 +1626,7 @@ impl Store {
                 .collect()
         };
         for key in due {
-            // A timed write past the rate waits its turn; a flush or the last write does not.
+            // Only timed writes wait for the rate.
             let wait = self.budget_at.filter(|at| when == When::Due && *at > now);
             if let (Some(at), Some(c)) = (wait, self.copies.get_mut(&key)) {
                 c.due = Some(at);
@@ -1790,8 +1641,7 @@ impl Store {
             );
             self.budget_at = Some(self.budget_at.map_or(now, |at| at.max(now)) + cost);
         }
-        // Writes wait for the scan, so only its retry wakes the thread until then (never a spin
-        // on writes that are due and cannot run).
+        // Pre-scan, only its retry wakes: no spin on stuck writes.
         let due = self.copies.values().filter_map(|c| c.due).min().filter(|_| self.scanned);
         let retries = [self.dead_retry, self.scan_retry.filter(|_| !self.scanned)];
         self.wake = due.into_iter().chain(retries.into_iter().flatten().map(|(at, _)| at)).min();
@@ -1809,9 +1659,8 @@ impl Store {
         if self.copies.get(key).is_none_or(|c| c.records.is_none()) {
             return Ok(());
         }
-        // The proofs go first (review of #37284 at a088585e, F3): a copy whose proofs are not
-        // on disk writes that it does not vouch for its records through those (`since`), so a
-        // proof that missed a later record of its prompt is never whole, after a restart too.
+        // Proofs first (#37284 a088585e F3): unsaved ones set `since`; a proof that missed
+        // a record is never whole, restarts too.
         let unsaved = !crate::hub::journal_restore::rules_of_a088() && !self.tell_written(key);
         #[cfg(test)]
         if stops_before_write(key) {
@@ -1821,13 +1670,13 @@ impl Store {
         let Some(records) = &c.records else { return Ok(()) };
         let bytes = disk::encode_with(&c.head, records, &mut c.lines);
         let (hash, last) = (disk::content_hash(&c.head, &bytes), (c.written, c.disk));
-        // Its head line as `encode` wrote it, not serialized again; an empty one did not serialize.
+        // `encode`'s head line; empty: failed.
         let head = match bytes.iter().position(|b| *b == b'\n') {
             Some(0) | None => u64::MAX,
             Some(len) => len as u64,
         };
         if !disk::head_fits(head) || bytes.len() as u64 > FILE_BYTES {
-            // Its head (its row) is past what a copy may hold, as a restart reads it: not kept.
+            // Head (row) past a restart's bound.
             tracing::warn!(peer = %key.0, session = %key.1, "peer snapshot past its bound; not kept");
             self.remove(key);
             return Ok(());
@@ -1835,9 +1684,8 @@ impl Store {
         if !self.evict_disk(Some(key), bytes.len() as u64) {
             anyhow::bail!("no room within the peer snapshots' total bound");
         }
-        // The same content as the file this run wrote, but for its capture time: nothing on
-        // disk is touched (no temporary file, no rename), while that file is still there whole
-        // (a stat, no read; a file gone or cut from under the store is written again).
+        // Same content as this run's file bar capture time: touch no disk while it stays
+        // whole (a stat; gone or cut: rewritten).
         let path = disk::path(&self.root, key);
         let size = bytes.len() as u64;
         let same = last == (Some(hash), size)
@@ -1872,11 +1720,9 @@ impl Store {
         Ok(())
     }
 
-    /// Tells the hook ([`Written`]) the records of prompts' lives `key`'s copy took since it last
-    /// told them; they are told only once the hook answers their proofs on disk. When it does
-    /// not, the copy vouches for its records only past them (`since`), as for a record its
-    /// bound cuts before a write tells it, and they are told again at its next write. Answers
-    /// whether none is left untold. Only records the copy holds: one a bound cut is gone.
+    /// Tells the hook ([`Written`]) `key`'s untold prompt-life records once their proofs are
+    /// on disk; else the copy vouches only past them (`since`), retold next write.
+    /// True if none untold; bound-cut ones are gone.
     fn tell_written(&mut self, key: &Key) -> bool {
         let Some(c) = self.copies.get_mut(key) else { return true };
         let records: Vec<Value> = c
@@ -1907,11 +1753,9 @@ impl Store {
         saved
     }
 
-    /// Tells the hook ([`Written`]), with no records, the seq from which `key`'s copy saw every
-    /// record, when it moved past what the hook last took: the proofs pinned to the copy keep
-    /// it, and one it says missed a record is never whole, once the copy goes too
-    /// (`open_delivery.rs` `cut`; review of #37284 at 918d2403, F1). One not saved is told
-    /// again at the copy's next write, or before it goes.
+    /// Tells the hook ([`Written`]) the seq `key`'s copy saw all from: pinned proofs keep
+    /// it; one missing a record is never whole (`open_delivery.rs` `cut`; #37284 918d2403
+    /// F1). Unsaved: retold.
     fn tell_since(&mut self, key: &Key) {
         if crate::hub::journal_restore::rules_of_918d() {
             return;
@@ -1940,9 +1784,8 @@ impl Store {
     }
 }
 
-/// Tests only: the chats (peer, session) whose next copy write stops once its records were
-/// told (`Store::tell_written`) and before its file is written: a daemon that stopped there
-/// (review of #37284 at 27f3761b, F1).
+/// Tests: chats whose write stops after `Store::tell_written`, before the file (#37284
+/// 27f3761b F1).
 // test-hook-allow: armed per chat id, and only that chat's write takes it
 #[cfg(test)]
 static STOP_BEFORE_WRITE: StdMutex<Vec<(String, String)>> = StdMutex::new(Vec::new());
@@ -1961,11 +1804,9 @@ fn stops_before_write(key: &Key) -> bool {
 }
 
 impl Hub {
-    /// Whether `link` is still the link of peer `peer` while `generation` is the instance
-    /// registered under the name (the store checks again, in order: `Store::fresh_link`).
-    /// Sends a capture's op when it is of instance `generation` and link `link` still. The peer
-    /// Arc is looked up before the rows snapshot, so the current link check fences a stale call;
-    /// replacement itself remains serialized by the peer's generation and row checks.
+    /// Sends only while `peer` is instance `generation` on `link` (`Store::fresh_link`
+    /// rechecks). Arc read before rows snapshot: link check fences stale calls; generation
+    /// and row checks serialize replacement.
     fn capture_on(&self, peer: &str, (generation, link): (u64, u64), send: impl FnOnce()) {
         let Some(_current) = self.peer(peer).filter(|p| p.generation == generation) else {
             return;
@@ -1986,15 +1827,13 @@ impl Hub {
         }
     }
 
-    /// The generation (`createdAt`) peer `peer` lists for session `mux` now (a forwarded page's
-    /// `Page::asked` is the one the row it was resolved by named).
+    /// `createdAt` `peer` lists for `mux` now (vs `Page::asked`).
     #[cfg(test)]
     pub fn listed_generation(&self, peer: &str, mux: &str) -> Option<u64> {
         self.resolve_remote(&format!("{peer}/{mux}")).and_then(|(_, _, row)| created_at(&row))
     }
 
-    /// Keeps a live record of peer `peer`'s session `mux` (`apply_peer_notice`), which came on
-    /// link `link`; `listed`: the caller found its row (none: nothing is kept).
+    /// Keeps a live `mux` record (`apply_peer_notice`); only if `listed` (row found).
     pub(super) fn capture_peer_record(
         &self,
         (peer, generation, link): (&str, u64, u64),
@@ -2011,8 +1850,7 @@ impl Hub {
         });
     }
 
-    /// Peer `peer`'s session `mux` has a record at `seq` its link is not sent live
-    /// (`method::MUX_UNSENT`): the copy continues past it, as a record there would continue it.
+    /// Unsent record at `seq` (`method::MUX_UNSENT`): the copy continues past it.
     pub(super) fn capture_peer_unsent(
         &self,
         (peer, generation, link): (&str, u64, u64),
@@ -2027,13 +1865,10 @@ impl Hub {
         });
     }
 
-    /// Keeps a page of peer `peer`'s session `mux` this daemon forwarded (`_acpmux/attach`,
-    /// `_acpmux/events`; `server/peer_forward.rs`), asked on link `link` while the row named
-    /// generation `asked`; `events`: an `_acpmux/events` page, else an attach. Only a run of the
-    /// chat as a client reads it is kept: not a page of older history (a `beforeSeq` short of
-    /// [`warm::NEWEST`]), nor one of some kinds only that leaves the transcript out (the app's
-    /// attach asks for `transcript` and a few more, which its live records follow too). A read
-    /// ahead (`warm.rs`) is kept here too.
+    /// Keeps a forwarded `_acpmux/attach` (or, `events`, `_acpmux/events`) page of `mux`
+    /// (`server/peer_forward.rs`) on `link`, row generation `asked`. Only a client's run:
+    /// no older history (`beforeSeq` < [`warm::NEWEST`]) nor transcript-less kinds; read
+    /// aheads too (`warm.rs`).
     pub fn capture_peer_page(
         &self,
         on: (&str, u64, u64, Option<u64>),
@@ -2049,8 +1884,7 @@ impl Hub {
         }
     }
 
-    /// [`Self::capture_peer_page`] for a read ahead (`warm.rs`, `PeerSnapshots::page_ahead`):
-    /// answers false when the store had no room for it, so the round stops.
+    /// Read-ahead [`Self::capture_peer_page`]; false (no room) stops the round.
     pub(super) fn capture_peer_page_ahead(
         &self,
         on: (&str, u64, u64, Option<u64>),
@@ -2075,10 +1909,9 @@ impl Hub {
         params: &Value,
         result: &Value,
     ) -> Option<Page> {
-        // `kinds` is a name or a list of names (`EventKinds`): without `transcript`, the page
-        // leaves the chat out. So does a page of one subagent's records (`subagent`).
+        // `kinds` (`EventKinds`) sans `transcript`, or `subagent`, omits the chat.
         let transcript = |k: &Value| k.as_str() == Some("transcript");
-        // A recap starts at a reader-specific cursor, not at the start of the shared journal.
+        // A recap starts at a reader's cursor.
         let leaves_out = params.get("sinceSeen") == Some(&Value::Bool(true))
             || params.get("subagent").is_some_and(|v| !v.is_null())
             || match params.get("kinds") {
@@ -2086,9 +1919,8 @@ impl Hub {
                 Some(Value::Array(kinds)) => !kinds.iter().any(transcript),
                 Some(kind) => !transcript(kind),
             };
-        // A page of the newest records (`beforeSeq` past every seq and no `afterSeq`: the pane's
-        // read-ahead, a read ahead here, `warm.rs`) is the chat's run as an attach's is. One with
-        // an `afterSeq` too is the newest `limit` records after it, which need not start there.
+        // Newest page (`beforeSeq` past all, no `afterSeq`; `warm.rs`) is the run, as attach;
+        // with `afterSeq` it needn't start there.
         let before = params.get("beforeSeq").filter(|v| !v.is_null());
         let after = params.get("afterSeq").filter(|v| !v.is_null());
         let newest =
@@ -2100,10 +1932,8 @@ impl Hub {
         Some(Page {
             link: (generation, link),
             asked,
-            // An attach names it in its session, an events page beside its records (acpmux 5/8 and
-            // later). A page that names none (an older peer's events page) only joins a copy of
-            // the generation asked, never starts one: a generation read before the request cannot
-            // say which journal answered it.
+            // Attach names it in session, events beside records (5/8+). Unnamed (older peer) only
+            // joins the asked generation, never starts a copy.
             generation: result.get("session").and_then(created_at).or_else(|| created_at(result)),
             // `_acpmux/events` with no `afterSeq` pages forward from the first record.
             after: params
@@ -2112,7 +1942,7 @@ impl Hub {
                 .or((events && !newest).then_some(0)),
             has_more: result.get("hasMore") != Some(&Value::Bool(false)),
             host_last_seq: result.get("lastSeq").and_then(Value::as_u64),
-            // Only a peer that says how far its page holds is taken past the page's last record.
+            // Past last record only by `pageThrough`.
             through: result.get("pageThrough").and_then(Value::as_u64),
             row: self.resolve_remote(&format!("{peer}/{mux}")).map(|(_, _, row)| row),
             turn_opener: result.get("turnOpener").filter(|v| !v.is_null()).cloned(),

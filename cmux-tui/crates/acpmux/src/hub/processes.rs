@@ -1,32 +1,16 @@
-//! Part of `Hub`; see `hub/mod.rs`. The background-process registry
-//! (`docs/background-processes.md`): one record per command a harness runs
-//! in the background (a dev server, a watcher), which clients list and stop
-//! (`server/processes.rs`).
+//! Part of `Hub` (`hub/mod.rs`): the background-process registry
+//! (`docs/background-processes.md`), listed and stopped via `server/processes.rs`.
 //!
-//! Claude Code's shells come from the translator's `background_task_update`
-//! (`claude_stdio/inbound.rs`): `running` when one goes to the background,
-//! then how it ended. Codex's background terminals come the same way from
-//! the bridge (`codex_app_server/background.rs`). Each change is logged as
-//! a mux `process_update`. A session's table is read back from its log the
-//! first time it is needed, and again when a daemon adopts a running host
-//! (`hosts.rs`); a harness that exited or was replaced took its processes
-//! with it, so those still running then are `lost`.
+//! Rows come from Claude Code's `background_task_update` (`claude_stdio/inbound.rs`)
+//! and Codex's bridge (`codex_app_server/background.rs`), logged as `process_update`.
+//! Read from the log on first need and on host adoption (`hosts.rs`); rows still
+//! running for a gone harness become `lost`. Ctrl-B is `_acpmux/process/background`.
 //!
-//! `_acpmux/process/background` is Ctrl-B: Claude Code moves the chat's
-//! foreground work to the background, which then arrives here as above.
+//! Daemon tasks (`bg_tasks.rs`, `bg_registry.rs`) are `daemonTask` rows; their folder
+//! is the truth and they outlive the harness, so they stay out of `running`.
 //!
-//! The daemon's own background tasks (`bg_tasks.rs`: what acpmux's Bash hook rewrites a
-//! background shell into, and an agent's `bg_start`) are rows here too, marked `daemonTask`
-//! (`bg_registry.rs`): their folder is the truth, and each start and end is logged as a
-//! `process_update`, so every client lists them as it lists a harness's shells. They outlive the
-//! harness and never keep a chat awake, so they stay out of `running`: a harness exit loses none
-//! of them, and the idle checks never count them.
-//!
-//! Claude Code writes each shell's output to a file it names
-//! (`output_file`), which `_acpmux/process/tail` reads. The agent host runs
-//! on this machine, so the daemon reads the file itself. A running one's
-//! file is also where a dev server prints its URL: `process_preview.rs`
-//! finds it, and the record carries it as `preview`.
+//! `_acpmux/process/tail` reads `output_file` locally; `process_preview.rs` finds a
+//! dev server's URL there as `preview`.
 
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -34,8 +18,7 @@ use serde::{Deserialize, Serialize};
 /// The reason of a process that ended with its harness.
 pub(super) const HARNESS_EXIT: &str = "harness_exit";
 
-/// How long a kill waits for Claude Code's `stop_task` or Codex's terminate,
-/// and Ctrl-B for Claude Code's `background_tasks` (`Hub::set_background_timeout`).
+/// Kill and Ctrl-B wait (`stop_task`, terminate; `Hub::set_background_timeout`).
 pub(super) const STOP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// What a tail without `maxBytes` reads: the last 64 KiB.
@@ -44,11 +27,9 @@ const TAIL_DEFAULT: u64 = 64 << 10;
 /// The most one tail reads, whatever `maxBytes` asks.
 const TAIL_MAX: u64 = 1 << 20;
 
-/// The most one `_acpmux/process/list` reply holds, paged or not: a client path's reply bound
-/// ([`REPLY_PAGE_BYTES`](crate::rpc::REPLY_PAGE_BYTES)) less room for JSON-RPC framing and a
-/// long cursor. A page never constructs or sends the full completed-process history, and an
-/// unpaged list keeps the newest processes that fit ([`process_window_values`]): a 34 MB
-/// unpaged list was serialized whole only to be refused as too large (2026-11-11).
+/// Max `process/list` reply: [`REPLY_PAGE_BYTES`](crate::rpc::REPLY_PAGE_BYTES) less
+/// framing; unpaged keeps the newest that fit ([`process_window_values`]), as a
+/// 34 MB list was built only to be refused (2026-11-11).
 const PROCESS_PAGE_BUDGET: usize = crate::rpc::REPLY_PAGE_BYTES - (16 << 10);
 
 /// Where a process is in its life.
@@ -63,27 +44,23 @@ pub(super) enum ProcessState {
     Lost,
 }
 
-/// One background process, as `_acpmux/process/list` and
-/// `_acpmux/process_update` carry it.
+/// A `process/list` / `process_update` row.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Process {
-    /// `<sessionId>/<harness task id>` (the tool call's id when the harness
-    /// never named a task).
+    /// `<sessionId>/<task id or tool call id>`.
     id: String,
     session_id: String,
     /// The subagent whose tool call started it, if one did.
     subagent_session_id: Option<String>,
-    /// The workflow agent whose Bash call started it, by Claude's agent id
-    /// (`workflowAgentId`): its workflow is `subagent_session_id`.
+    /// Claude `workflowAgentId`; workflow is `subagent_session_id`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workflow_agent_id: Option<String>,
     tool_call_id: String,
     task_id: String,
     harness: String,
     command: String,
-    /// What the call that started it says it does (Claude's Bash
-    /// `description`); none from Codex.
+    /// Claude's Bash `description`; none from Codex.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     description: Option<String>,
     cwd: String,
@@ -94,26 +71,21 @@ pub(super) struct Process {
     /// Reported by Codex, not by Claude Code.
     exit_code: Option<i64>,
     signal: Option<String>,
-    /// Why it stopped: `person` (`_acpmux/process/kill`), `agent`, or
-    /// `harness_exit`.
+    /// `person`, `agent` or `harness_exit`.
     reason: Option<String>,
     /// The harness's own words on its end (Claude's reason or summary).
     detail: Option<String>,
-    /// `background` (started there), `auto_backgrounded` (Claude Code moved
-    /// it there) or `user_backgrounded` (the person did, Ctrl-B).
+    /// `background`, `auto_backgrounded` or `user_backgrounded` (Ctrl-B).
     origin: String,
-    /// The length of its output file when it was listed; null while
-    /// Claude Code has named no file.
+    /// Output file length when listed; null if none.
     output_bytes: Option<u64>,
     /// The file Claude Code writes its output to (`output_file`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output_file: Option<String>,
-    /// The loopback server it runs, found in its output (`process_preview.rs`);
-    /// only while it runs.
+    /// Live server found by `process_preview.rs`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     preview: Option<ProcessPreview>,
-    /// A task the daemon runs (`bg_tasks.rs`), not the harness: `task_id` is its `bg` id, and
-    /// its folder, not the harness, says how it ends (`bg_registry.rs`).
+    /// A `bg_tasks.rs` task: `task_id` is its `bg` id; ends per `bg_registry.rs`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     daemon_task: bool,
     /// Its latest state is in a logged `process_update`.
@@ -121,8 +93,7 @@ pub(super) struct Process {
     logged: bool,
 }
 
-/// The local URL a running process serves, as its output printed it and a
-/// loopback connect confirmed.
+/// Printed URL a loopback connect confirmed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProcessPreview {
@@ -138,30 +109,25 @@ pub(super) struct ProcessTable {
     /// The last log record the table holds.
     through: u64,
     processes: Vec<Process>,
-    /// Stable slots in `processes`: entries never move, even when an update replaces one.
+    /// Slots in `processes`, which never move.
     by_id: std::collections::HashMap<String, usize>,
     /// First process with a tool-call ID (the historical Vec::position behavior).
     by_tool: std::collections::HashMap<String, usize>,
-    /// Only live process slots, ascending by append order. Completed history can grow
-    /// without making idle checks or lost-process propagation scan every old task. The
-    /// harness's own: a daemon task is in `daemon_running`.
+    /// Live harness slots in append order, so idle checks skip old history; daemon tasks: `daemon_running`.
     running: std::collections::BTreeSet<usize>,
-    /// The live daemon-task slots (`Process::daemon_task`): a listing checks each against its
-    /// folder (`Hub::bg_reconcile`), so an end no watch saw never stays `running`.
+    /// Live daemon-task slots; `Hub::bg_reconcile` ends any its folder ended.
     daemon_running: std::collections::BTreeSet<usize>,
     /// Processes a person asked to stop: their end is the person's.
     stopping: std::collections::HashSet<String>,
-    /// Processes whose output a preview watch reads (`process_preview.rs`): one each.
+    /// One `process_preview.rs` watch each.
     watching: std::collections::HashSet<String>,
-    /// The ended rows this table no longer holds ([`ProcessTable::shrink`]); none in a whole one.
+    /// Rows [`ProcessTable::shrink`] dropped.
     dropped: Dropped,
-    /// A query read the whole history back ([`Hub::whole_process_table`]): it is held whole, not
-    /// shrunk again while this daemon runs.
+    /// Read whole by [`Hub::whole_process_table`]; never shrunk again.
     held_whole: bool,
 }
 
-/// The fewest ended processes a shrunk table holds: more than a chat's page asks for
-/// (`PROCESS_LIST_RECENT`, 500, in webviews' `session-info/processes.ts`).
+/// Above a page's `PROCESS_LIST_RECENT` (500, `session-info/processes.ts`).
 const HELD_ENDED: usize = 1024;
 
 /// A table shrinks once it holds this many ended processes.
@@ -170,23 +136,19 @@ const SHRINK_AT: usize = 2 * HELD_ENDED;
 /// The seqs of the log [`Hub::fold_processes`] reads back at a time.
 pub(in crate::hub) const FOLD_WINDOW: u64 = 1 << 16;
 
-/// How a fold of the log holds the rows it reads: shrunk as it goes, as the live table is after
-/// each record (`Hub::note_process`), or whole, for a query past what a shrunk one holds.
+/// A log fold: shrunk per record like the live table (`Hub::note_process`), or whole.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::hub) enum As {
-    /// Shrunk after each record ([`ProcessTable::shrink`]): a 1 GB chat's fold held every
-    /// process it ever ran until its end, two such folds at once its daemon's peak (8.5 MB of
-    /// their strings and 3.7 MB rows apiece of a 60 MB heap peak, `god_daemon` `chat_size_sweep`).
+    /// Per record ([`ProcessTable::shrink`]): two whole 1 GB folds were 8.5+3.7 MB
+    /// each of a 60 MB peak (`god_daemon` `chat_size_sweep`).
     Shrunk,
-    /// Every row: what `Hub::read_whole` and a fold's fallback from the log's start keep.
+    /// `Hub::read_whole`, log-start fallbacks.
     Whole,
 }
 
-/// Gives back what a whole-log read freed once the chat's log is past [`FOLD_WINDOW`], then hands
-/// on what it read. Each of an adoption's reads parses and saves the chat's checkpoint (2.47 MB at
-/// 1G) on its own blocking thread, so glibc kept what each freed in that thread's arena: a 1G
-/// restart held three such arenas (10.0, 7.5 and 4.0 MB, none at 1M), 1.21x the 1M chat's
-/// restart peak RSS. Given back as each read ends, the next read reuses those pages.
+/// Past [`FOLD_WINDOW`], returns a whole-log read's freed heap: each adoption read (2.47 MB
+/// checkpoint at 1G) frees into its blocking thread's glibc arena; a 1G restart held three
+/// (10.0, 7.5, 4.0 MB), 1.21x the 1M peak RSS.
 pub(in crate::hub) fn trim<T>(session: &Session, read: T) -> T {
     if session.seq.load(Ordering::SeqCst) > FOLD_WINDOW {
         crate::heap_return::return_freed();
@@ -194,19 +156,16 @@ pub(in crate::hub) fn trim<T>(session: &Session, read: T) -> T {
     read
 }
 
-/// The ended processes a table dropped ([`ProcessTable::shrink`]): what tells a lookup, a fold or
-/// a list that the answer may be in them, so it reads the whole history back from the log. Leo,
-/// 2026-11-19: "we need to be able to have infinite chats, infinitely long chats". A 4 GB chat's
-/// table held every process it ever ran, 32 of its adoption checkpoint's 36 MB, which each
-/// restart parsed, folded and saved again (cmux#51494).
+/// Rows [`ProcessTable::shrink`] dropped; a hit reads the whole log. Leo, 2026-11-19:
+/// "we need to be able to have infinite chats, infinitely long chats"; a 4 GB chat's
+/// rows were 32 of 36 MB (cmux#51494).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Dropped {
     count: usize,
     /// Each ended before it.
     before: u64,
-    /// The [`key`]s of their ids and of their tool-call ids, sorted. A key two strings share
-    /// only reads the history back when it did not need to.
+    /// Sorted [`key`]s of ids, tool ids; a collision just reads history.
     ids: Vec<u64>,
     tools: Vec<u64>,
 }
@@ -225,7 +184,7 @@ impl Dropped {
     }
 }
 
-/// A string's FNV-1a hash: the same in every build, as a saved checkpoint needs.
+/// FNV-1a: stable across builds.
 fn key(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
@@ -259,17 +218,15 @@ mod preview;
 #[path = "processes_preview_tests.rs"]
 mod process_preview_tests;
 
-/// A session's process table through one record of its log, as an adoption checkpoint keeps it
-/// (`hosts/checkpoint.rs`): a restart folds only the records after it into the table, never the
-/// copies of every segment of the log. Leo, 2026-11-19: "we need to be able to have infinite
-/// chats, infinitely long chats"; a 4 GB chat's restart spent 712 of its 900 ms adopting its
-/// host here (cmux#51494).
+/// Table through one record (`hosts/checkpoint.rs`). Leo, 2026-11-19: "we need to be able
+/// to have infinite chats, infinitely long chats"; a 4 GB restart spent 712/900 ms here
+/// (cmux#51494).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SavedProcesses {
     /// The last record folded.
     pub(super) through: u64,
-    /// The processes in the order they started, each with whether its state is logged.
+    /// Start-ordered rows, each `logged`.
     rows: Vec<(Process, bool)>,
     /// The ended ones it no longer holds.
     #[serde(default)]
@@ -277,7 +234,7 @@ pub(crate) struct SavedProcesses {
 }
 
 impl ProcessTable {
-    /// The table `saved` holds, as a read of its log through `saved.through` gives it.
+    /// The table as of `saved.through`.
     fn restored(saved: SavedProcesses) -> Self {
         let mut table = ProcessTable { loaded: true, through: saved.through, ..Self::default() };
         table.processes = saved
@@ -293,11 +250,9 @@ impl ProcessTable {
         table
     }
 
-    /// The indexes again, from the rows. A tool-call ID a dropped row has is left out of
-    /// `by_tool`: its first row may be the dropped one, so a lookup of it reads the history.
+    /// Rebuilds indexes; a dropped row's tool-call ID stays out of `by_tool`.
     fn reindex(&mut self) {
-        // New maps, not cleared ones: a cleared map keeps the room of every row it held, so a
-        // shrunk long chat's held its whole history's (4 MB of a 1 GB chat's daemon).
+        // New maps: a cleared one keeps its capacity (4 MB in a 1 GB chat's daemon).
         self.by_id = std::collections::HashMap::with_capacity(self.processes.len());
         self.by_tool = std::collections::HashMap::with_capacity(self.processes.len());
         self.running.clear();
@@ -347,8 +302,7 @@ impl ProcessTable {
         for process in self.processes.iter().filter(|p| drop(p)) {
             gone += 1;
             self.dropped.ids.push(key(&process.id));
-            // A daemon task with no call has an empty one: kept out, so every later row with no
-            // call is not taken for a dropped one's (a lookup of it would read the whole history).
+            // Empty call ids stay out, or every callless row would read history.
             if !process.tool_call_id.is_empty() {
                 self.dropped.tools.push(key(&process.tool_call_id));
             }
@@ -364,8 +318,7 @@ impl ProcessTable {
         self.reindex();
     }
 
-    /// Whether folding the `background_task_update` PARAMS here may differ from folding it into
-    /// the whole history: its tool call or the id it would get may be a dropped row's.
+    /// Whether a dropped row may own this update's tool call or id.
     fn fold_needs_history(&self, session: &Session, params: &Value) -> bool {
         if self.dropped.is_empty() {
             return false;
@@ -384,8 +337,7 @@ impl ProcessTable {
         self.dropped.has_tool(tool) || self.dropped.has_id(&id) || self.by_id.contains_key(&id)
     }
 
-    /// Whether upserting the logged PROCESS here may differ from upserting it into the whole
-    /// history.
+    /// Whether PROCESS may hit a dropped row.
     fn upsert_needs_history(&self, process: &Process) -> bool {
         if self.dropped.is_empty() {
             return false;
@@ -407,8 +359,7 @@ impl ProcessTable {
         !self.by_id.contains_key(id) && self.dropped.has_id(id)
     }
 
-    /// Whether [`Self::recent_snapshot`] here gives what it gives from the whole history: the
-    /// rows it keeps all ended at or after every dropped one.
+    /// Whether [`Self::recent_snapshot`] needs no dropped row.
     fn answers_recent(&self, recent: usize, ended_since: Option<u64>) -> bool {
         if self.dropped.is_empty() {
             return true;
@@ -433,13 +384,12 @@ impl ProcessTable {
         ended_since.map_or(newest, |since| newest.min(since)) >= self.dropped.before
     }
 
-    /// Whether [`Self::call_snapshot`] of CALLS here gives what it gives from the whole history.
+    /// No CALLS hit a dropped row.
     fn answers_calls(&self, calls: &[String]) -> bool {
         calls.iter().all(|call| !self.dropped.has_tool(call))
     }
 
-    /// The table as a checkpoint keeps it, moved out: a long chat's is its every process, which
-    /// a copy held twice at a restart's peak (cmux#51494).
+    /// Moved out, not copied: a restart held two (cmux#51494).
     fn into_saved(self) -> SavedProcesses {
         let rows = self.processes.into_iter().map(|p| {
             let logged = p.logged;
@@ -448,7 +398,7 @@ impl ProcessTable {
         SavedProcesses { through: self.through, rows: rows.collect(), dropped: self.dropped }
     }
 
-    /// All appends go here, including records replayed from a logged process update.
+    /// Every append, replays included.
     fn insert(&mut self, process: Process) -> usize {
         let at = self.processes.len();
         self.by_id.insert(process.id.clone(), at);
@@ -462,16 +412,14 @@ impl ProcessTable {
         at
     }
 
-    /// The set a live row of this kind is in: the harness's `running`, or `daemon_running`.
+    /// `running` or `daemon_running`.
     fn live_set(&mut self, daemon_task: bool) -> &mut std::collections::BTreeSet<usize> {
         if daemon_task { &mut self.daemon_running } else { &mut self.running }
     }
 
-    /// Daemon task `process` as its folder says now (`bg_registry.rs`): in place of its row, or
-    /// added. Returns it, marked logged, when it changed, for its `process_update`; `None` when
-    /// the row already says the same, or already ended: a process ends once, so a runner that
-    /// died (no end written, `lost` at the time it is read) is logged once, not at every look.
-    /// The one exception: an end the runner wrote replaces a `lost`.
+    /// Upserts daemon task `process` from its folder (`bg_registry.rs`); returns it, logged, if
+    /// changed. An end is logged once (a dead runner is `lost` once), except a written end
+    /// replaces a `lost`.
     #[cfg(test)]
     pub(super) fn daemon_upsert(&mut self, process: Process) -> Option<Process> {
         let changed = self.daemon_change(process)?;
@@ -479,24 +427,21 @@ impl ProcessTable {
         Some(changed)
     }
 
-    /// What [`Self::daemon_upsert`] would log for `process`, changing nothing: a publish logs it
-    /// first and applies it only once the log took it ([`Self::daemon_apply`]), so a record the
-    /// log refused never leaves the table saying what no client heard (`bg_registry.rs`).
+    /// [`Self::daemon_upsert`]'s change, unapplied: applied once logged
+    /// ([`Self::daemon_apply`]) so it never says what no client heard.
     pub(super) fn daemon_change(&self, mut process: Process) -> Option<Process> {
         process.daemon_task = true;
-        // A row the table dropped had ended (`shrink` keeps every running one): it stays ended.
+        // Dropped rows had ended (`shrink`).
         if self.id_needs_history(&process.id) {
             return None;
         }
         if let Some(known) = self.find_id(&process.id) {
             process.logged = known.logged;
-            // A written end replaces a `lost` read before it (the runner writes its end, then
-            // lets go of its lock); no other end ever changes.
+            // Only a written end replaces a `lost`.
             let corrects = known.state == ProcessState::Lost
                 && process.state != ProcessState::Lost
                 && process.state != ProcessState::Running;
-            // A daemon that knew no daemon tasks (a rollback) read the row as a harness shell and
-            // lost it with its harness: the task's own folder, which says it runs, wins.
+            // A rollback daemon lost it with its harness; the folder says it runs.
             let revives = known.state == ProcessState::Lost
                 && known.reason.as_deref() == Some(HARNESS_EXIT)
                 && process.state == ProcessState::Running;
@@ -509,16 +454,14 @@ impl ProcessTable {
         Some(process)
     }
 
-    /// A daemon row change the log took ([`Self::daemon_change`]): in place, and the table shrunk
-    /// as a harness shell's end shrinks it.
+    /// Applies a logged [`Self::daemon_change`], then shrinks.
     pub(super) fn daemon_apply(&mut self, process: Process) {
         self.upsert(process);
         self.shrink(false);
     }
 
-    /// Whether daemon task row `id` should be published from its folder: none holds it (a start a
-    /// history reload undid, a launch whose record read failed, a task from before this daemon's
-    /// rows), or a daemon that knew no daemon tasks lost it with its harness. A dropped row ended.
+    /// Whether row `id` needs publishing: missing (undone start, failed read, older task) or
+    /// lost by a rollback daemon. Dropped rows ended.
     pub(super) fn daemon_row_missing(&self, id: &str) -> bool {
         match self.find_id(id) {
             None => !self.id_needs_history(id),
@@ -526,13 +469,11 @@ impl ProcessTable {
         }
     }
 
-    /// Daemon task row `id` moved with its chat (`server/bg_rearm.rs`): the wait runs again here
-    /// under a new task, which takes its call; this row ends, naming the move, and gives the call
-    /// up, so the chat lists the call once.
+    /// Row `id` moved (`server/bg_rearm.rs`); a new task takes its call, so this row ends
+    /// naming the move and drops the call.
     pub(super) fn daemon_moved_change(&self, id: &str) -> Option<Process> {
         let mut process = self.find_id(id).filter(|p| p.daemon_task)?.clone();
-        // Running, or `lost` by a listing here before the move re-armed it (this machine has no
-        // record of a task that ran on the other one).
+        // Or `lost` here before the move re-armed it.
         if !matches!(process.state, ProcessState::Running | ProcessState::Lost) {
             return None;
         }
@@ -545,8 +486,7 @@ impl ProcessTable {
         Some(process)
     }
 
-    /// Daemon task row `id`, still `running` though its folder no longer holds the task (a
-    /// purge, another generation): `lost` at `at`, for its `process_update`.
+    /// Running row `id` its folder no longer holds: `lost` at `at`.
     pub(super) fn daemon_lost(&self, id: &str, at: u64) -> Option<Process> {
         let mut process = self.find_id(id).filter(|p| p.daemon_task)?.clone();
         if process.state != ProcessState::Running {
@@ -566,7 +506,7 @@ impl ProcessTable {
             .collect()
     }
 
-    /// The daemon task of row `id`, as its `bg` id; `None` for a harness's row or none.
+    /// Row `id`'s `bg` id, if a daemon task.
     pub(super) fn daemon_task_of(&self, id: &str) -> Option<String> {
         self.find_id(id).filter(|p| p.daemon_task).map(|p| p.task_id.clone())
     }
@@ -575,8 +515,7 @@ impl ProcessTable {
         self.by_tool.get(tool).copied()
     }
 
-    /// The harness's own row of tool call `tool`: a daemon task listed under the same call is not
-    /// the harness's shell (a rare case, so its scan is too).
+    /// Tool `tool`'s harness row, skipping a daemon task (rare: scans).
     fn find_harness_tool(&self, tool: &str) -> Option<usize> {
         match self.find_tool(tool) {
             Some(i) if self.processes[i].daemon_task => {
@@ -590,10 +529,7 @@ impl ProcessTable {
         self.by_id.get(id).and_then(|&at| self.processes.get(at))
     }
 
-    /// Folds in the params of one `background_task_update` record, and the
-    /// output file the update named (`take_output_file`); returns the
-    /// process when it changed. A process ends once: a later end or
-    /// `running` is ignored.
+    /// Folds a `background_task_update` (+ `take_output_file`); returns a change. Ends are final.
     pub(super) fn fold(
         &mut self,
         session: &Session,
@@ -650,8 +586,7 @@ impl ProcessTable {
                 self.insert(process)
             }
         };
-        // The output file may be named late (Claude's notification): it is
-        // kept once, and logged with the record.
+        // Claude may name it late; kept once, logged.
         let p = &mut self.processes[i];
         let named = match output.filter(|f| !f.is_empty()) {
             Some(file) if p.output_file.is_none() => {
@@ -661,9 +596,7 @@ impl ProcessTable {
             }
             _ => false,
         };
-        // A workflow agent's shell may be found to be its only after it was
-        // announced (`claude_stdio/background_shells.rs` `shell_owner`): the first
-        // update that names its workflow or agent fills them in.
+        // Owner may come late (`claude_stdio/background_shells.rs` `shell_owner`): first wins.
         let mut owned = false;
         if found.is_some() {
             let subagent = params.pointer("/_meta/acpmux/subagent").and_then(Value::as_str);
@@ -683,8 +616,7 @@ impl ProcessTable {
                 p.logged = false;
             }
         }
-        // Claude's task_started may precede its Bash input. The first update with
-        // the actual command also tells whether the earlier description was its text.
+        // task_started may beat the command; it re-checks the description.
         let late_command = text("command").filter(|_| p.command.is_empty());
         if let Some(command) = late_command {
             p.command = command.to_owned();
@@ -722,8 +654,7 @@ impl ProcessTable {
         Some(i)
     }
 
-    /// `id`, or `id-2`, `id-3`, ... when a process already has it (a task id
-    /// a later harness used again).
+    /// `id`, else `id-2`, `id-3`, ... (a reused task id).
     fn unused_id(&self, id: String) -> String {
         let taken = |id: &str| self.by_id.contains_key(id);
         if !taken(&id) {
@@ -739,8 +670,7 @@ impl ProcessTable {
         }
     }
 
-    /// A logged `process_update`: the record as it was decided wins. A rare
-    /// replacement with a changed tool ID keeps the *first* matching row in the index.
+    /// Logged record wins; a changed tool ID keeps the first match indexed.
     fn upsert(&mut self, mut process: Process) {
         process.logged = true;
         if let Some(at) = self.by_id.get(&process.id).copied()
@@ -756,8 +686,7 @@ impl ProcessTable {
                 process.preview = slot.preview.clone();
             }
             let old_tool = std::mem::replace(slot, process).tool_call_id;
-            // Out of both sets first: a row an older daemon logged as a harness shell may come
-            // back as a daemon task (`daemon_change`), and is in the other set until then.
+            // Both sets: an old daemon's harness row may become a daemon task.
             self.running.remove(&at);
             self.daemon_running.remove(&at);
             if live {
@@ -767,8 +696,7 @@ impl ProcessTable {
                 return;
             }
             if self.by_tool.get(&old_tool) == Some(&at) {
-                // A logged row can correct its tool-call ID. Repoint the old key to
-                // its next occurrence, if any; this exceptional correction may scan.
+                // Tool ID corrected: repoint the old key (rare scan).
                 match self.processes.iter().position(|p| p.tool_call_id == old_tool) {
                     Some(next) => {
                         self.by_tool.insert(old_tool, next);
@@ -794,19 +722,15 @@ impl ProcessTable {
         p.clone()
     }
 
-    /// Snapshot the rows while the process table is locked. Output-file metadata may hit
-    /// a slow filesystem, so it is read only after the caller releases that lock.
+    /// Under the lock; output metadata (slow FS) is read after release.
     pub(super) fn snapshot(&self) -> Vec<Process> {
         self.processes.clone()
     }
 
-    /// The rows a chat's page holds (`_acpmux/process/list {recent}`): every process still running,
-    /// the `recent` that ended last and every one that ended at or after `ended_since`, in the
-    /// order they started; how many ended ones it left out; and the end that splits them
-    /// (`cutoff`): every ended row kept ended at or after it, every one left out before it
-    /// ([`process_end`]), ties kept together. A process ends once, so a client tells by its end
-    /// alone whether a record it sees later was one left out (docs/background-processes.md). One
-    /// pass over the chat's ends; nothing left out is cloned.
+    /// A chat's page (`_acpmux/process/list {recent}`): running rows, the `recent` last ended,
+    /// those ended since `ended_since`, in start order; omitted count; `cutoff` ([`process_end`])
+    /// splits kept/omitted, ties kept. Ends are final, so clients spot omitted rows by end
+    /// (docs/background-processes.md).
     fn recent_snapshot(
         &self,
         recent: usize,
@@ -818,7 +742,7 @@ impl ProcessTable {
             .filter(|p| p.state != ProcessState::Running)
             .map(process_end)
             .collect();
-        // A shrunk table's dropped rows ended before every one it holds (`answers_recent`).
+        // Dropped rows ended before all held.
         let newest = if ends.len() + self.dropped.count <= recent {
             0
         } else if ends.len() <= recent {
@@ -845,8 +769,7 @@ impl ProcessTable {
         (kept, older, cutoff)
     }
 
-    /// The processes the tool calls `calls` started (`_acpmux/process/list {calls}`): one list per
-    /// call, in the order given, each process with its slot (the order they started).
+    /// Rows of `calls` (`{calls}`): one list each, in order, with slots.
     fn call_snapshot(&self, calls: &[String]) -> Vec<Vec<(usize, Process)>> {
         let index: std::collections::HashMap<&str, usize> =
             calls.iter().enumerate().rev().map(|(at, call)| (call.as_str(), at)).collect();
@@ -861,8 +784,7 @@ impl ProcessTable {
         found
     }
 
-    /// A narrow append-order window from the same table the full list reads.
-    /// The id cursor survives status updates, because process slots never move.
+    /// Append-order page; fixed slots keep id cursors valid.
     fn page_snapshot(
         &self,
         limit: usize,
@@ -880,18 +802,17 @@ impl ProcessTable {
             None => 0,
         };
         let end = start.saturating_add(limit).min(self.processes.len());
-        // start <= len (an ID's slot + 1) and start <= end <= len, so the range is always in bounds.
+        // start <= end <= len: in bounds.
         let window = self.processes.get(start..end).unwrap_or_default().to_vec();
         Ok((window, end < self.processes.len()))
     }
 
-    /// Every running process ends `lost` for `reason`; returns them.
-    /// `logged`: their `process_update` is written now.
+    /// Marks running `lost`; `logged`: update written now.
     fn lose_running(&mut self, at: u64, reason: &str, logged: bool) -> Vec<Process> {
         let mut lost = Vec::new();
         // The ordered slots retain the original oldest-first notification order.
         for index in std::mem::take(&mut self.running) {
-            // A running slot always names a row (`insert`); a missing one has nothing to end.
+            // Never missing (`insert`).
             let Some(p) = self.processes.get_mut(index) else { continue };
             self.stopping.remove(&p.id);
             p.state = ProcessState::Lost;
@@ -908,14 +829,11 @@ impl ProcessTable {
 /// The origin of a daemon task's row (`Process::origin`).
 pub(super) const DAEMON_ORIGIN: &str = "daemon";
 
-/// The registry row of a daemon task of chat `session`, from its list view (`bg_tasks::bg_view`):
-/// `None` for a view with no id. Running, it carries nothing that changes while it runs, so the
-/// same task reads the same row until it ends ([`ProcessTable::daemon_upsert`]).
-/// A harness's own background process that ended on its own (it exited or failed: not killed,
-/// not lost with its harness) and whose harness starts no turn for that, so the hub brings the
-/// end to its chat (`harness_end_wake.rs`). Codex asks for it on each such end
-/// (`codex_app_server/background.rs` `END_WAKES`); Claude Code runs a turn of its own on its
-/// shells' task notifications (`background_turn.rs`), so its ends never ask.
+/// A daemon task's row from `bg_tasks::bg_view` (`None` without id), stable while running
+/// ([`ProcessTable::daemon_upsert`]).
+/// A harness process's own end that starts no turn, so the hub wakes its chat
+/// (`harness_end_wake.rs`). Codex asks (`codex_app_server/background.rs` `END_WAKES`);
+/// Claude Code never does (`background_turn.rs`).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct HarnessEnd {
     /// The process's id (`<sessionId>/<task>`).
@@ -933,7 +851,7 @@ pub(super) struct HarnessEnd {
 }
 
 impl HarnessEnd {
-    /// The end of `process` that update `params` folded, when its harness asked to bring it.
+    /// PROCESS's end, if its harness asked.
     fn of(process: &Process, params: &Value) -> Option<Self> {
         let update = params.get("update")?;
         let asked = update
@@ -993,7 +911,7 @@ pub(super) fn daemon_process(session: &Session, view: &Value) -> Option<Process>
             str::to_owned,
         ),
         started_at,
-        // A runner that died without a word wrote no end: it is lost by the time this is read.
+        // A silent dead runner wrote no end: lost.
         ended_at: ended.then(|| view.get("endedAt").and_then(Value::as_u64).unwrap_or(now)),
         state,
         exit_code: exit_code.filter(|_| ended),
@@ -1009,8 +927,7 @@ pub(super) fn daemon_process(session: &Session, view: &Value) -> Option<Process>
     })
 }
 
-/// Serialize a process-list snapshot after releasing the session's process-table mutex.
-/// Keep outputBytes live, even for completed tasks whose output file changes after exit.
+/// Serializes outside the lock; outputBytes stays live after exit.
 fn process_values(processes: Vec<Process>, length: impl Fn(&str) -> u64) -> Vec<Value> {
     processes
         .into_iter()
@@ -1021,14 +938,12 @@ fn process_values(processes: Vec<Process>, length: impl Fn(&str) -> u64) -> Vec<
         .collect()
 }
 
-/// When a process ended, for the `recent` window's split: an ended record with no end stamped
-/// counts as the oldest.
+/// End time for `recent`; unstamped ends count oldest.
 fn process_end(process: &Process) -> u64 {
     process.ended_at.unwrap_or(0)
 }
 
-/// A process as a reply row with its output length read now, a row too large alone as its
-/// [`process_stub`], and its size in bytes.
+/// Row, live length; [`process_stub`] if too big; size.
 fn reply_row(
     mut process: Process,
     budget: usize,
@@ -1044,14 +959,10 @@ fn reply_row(
     Some((row, bytes))
 }
 
-/// [`Hub::list_recent_processes`]'s reply: PROCESSES ([`ProcessTable::recent_snapshot`], start
-/// order) while they fit BUDGET, in start order. A reply cut to its size drops the ended rows that
-/// ended first, all rows of one end together, so the split stays one end: every ended row kept
-/// ended at or after `endedBefore`, every one left out before it. A process still running is kept
-/// before any ended one (a long-lived server is the oldest row of all). `omitted`: OLDER plus what
-/// the budget left out; `endedBefore` is sent while an ended one is left out. When the running rows
-/// alone cannot fit (or one cannot even as a stub), the recent read is refused (`too_large`), so the
-/// client falls back to bounded history pages rather than miss a running process.
+/// [`Hub::list_recent_processes`]'s reply: PROCESSES in start order while within BUDGET. A cut
+/// drops earliest-ended rows by whole end, so `endedBefore` splits kept from omitted; running
+/// rows go first. `omitted`: OLDER plus cut. If running rows (even as stubs) can't fit, it is
+/// `too_large`, so the client uses bounded history pages, never missing a running one.
 fn recent_values(
     processes: Vec<Process>,
     older: usize,
@@ -1124,10 +1035,8 @@ fn recent_values(
     Ok(Value::Object(reply))
 }
 
-/// [`Hub::list_call_processes`]'s reply: the processes of the first calls of FOUND (one list per
-/// call, [`ProcessTable::call_snapshot`]) whose rows fit BUDGET, in start order, and `answered`,
-/// how many of the calls they answer: always at least one (a call has a few rows, each at most a
-/// stub), so a client asking again for the rest always moves on.
+/// [`Hub::list_call_processes`]'s reply: rows of FOUND's first calls within BUDGET, in start
+/// order, and `answered` (at least one, so a re-ask moves on).
 fn call_values(
     found: Vec<Vec<(usize, Process)>>,
     budget: usize,
@@ -1157,8 +1066,7 @@ fn call_values(
     json!({"processes": processes, "answered": answered})
 }
 
-/// A process row too large for a reply alone: its identity and state, with its size, as a
-/// page's oversized row goes.
+/// Oversized row: identity, state and size.
 fn process_stub(row: &Value, full_bytes: usize) -> Value {
     // `get` serializes a missing field as null, as an index did.
     json!({
@@ -1171,10 +1079,8 @@ fn process_stub(row: &Value, full_bytes: usize) -> Value {
     })
 }
 
-/// The newest of `processes` (in the order given, oldest first) whose rows fit in `budget`
-/// bytes, oldest first, and `omitted`, how many older ones did not fit, when any. Walked from
-/// the newest and stopped at the first that does not fit: an unpaged list costs one reply's
-/// work, not the history's. A row too large alone goes as its [`process_stub`].
+/// Newest `processes` fitting `budget` bytes, oldest first, plus `omitted`. Stops at the
+/// first misfit: one reply's work. A row too big alone is its [`process_stub`].
 fn process_window_values(
     processes: Vec<Process>,
     budget: usize,
@@ -1206,10 +1112,8 @@ fn process_window_values(
     Value::Object(reply)
 }
 
-/// A byte-bounded process page. Resolve file sizes and serialize after releasing the
-/// table mutex, stopping as soon as the page fills. An oversized command/detail becomes
-/// an explicit identity-preserving stub; a cursor/identity too large even for a stub is
-/// reported as an ordinary RPC error.
+/// Byte-bounded page, built off the table mutex, stopping when full. Oversized rows become
+/// identity stubs; too big even so: an RPC error.
 fn process_page_values(
     processes: Vec<Process>,
     has_more: bool,
@@ -1245,10 +1149,8 @@ fn process_page_values(
     Ok(json!({"processes": rows, "nextCursor": if next { last_id } else { None }}))
 }
 
-/// Takes the output file a shell's session update names
-/// (`_meta.acpmux.outputFile`, `claude_stdio/inbound.rs`) off it, before it
-/// is logged: the update reaches every client of the chat, a remote one
-/// too, and the path is local state.
+/// Takes `_meta.acpmux.outputFile` (`claude_stdio/inbound.rs`) off before logging: a local
+/// path remotes would get.
 pub(super) fn take_output_file(msg: &mut Value) -> Option<String> {
     let meta = msg.pointer_mut("/params/_meta")?.as_object_mut()?;
     let acpmux = meta.get_mut("acpmux")?.as_object_mut()?;
@@ -1264,16 +1166,13 @@ pub(super) fn take_output_file(msg: &mut Value) -> Option<String> {
     file.as_str().map(str::to_owned)
 }
 
-/// The length of an output file; a missing one, or one that is not a
-/// regular file, is empty.
+/// Missing or non-regular files are empty.
 fn output_len(file: &str) -> u64 {
     std::fs::metadata(file).ok().filter(|m| m.is_file()).map_or(0, |m| m.len())
 }
 
-/// Up to `max` bytes of `file` from `from` (`None`: its last `max`), where
-/// they start, and the file's length. A missing file is empty, and so is
-/// anything but a regular file, which is never opened: a FIFO's open waits
-/// for a writer.
+/// `max` bytes at `from` (`None`: tail), offset, length. Missing or non-regular: empty,
+/// never opened (FIFOs block).
 async fn read_output(
     file: Option<&str>,
     from: Option<u64>,
@@ -1301,8 +1200,7 @@ async fn read_output(
     Ok((data, start, len))
 }
 
-/// Whether a record of `dir` and `kind` is one `Hub::read_processes` folds: each kind is in
-/// `INDEXED_KINDS`, so the read takes the log's copies where they are good.
+/// A record `Hub::read_processes` folds; each kind is in `INDEXED_KINDS`.
 fn folds_process(dir: &[u8], kind: &[u8]) -> bool {
     matches!(
         (dir, kind),
@@ -1315,14 +1213,14 @@ fn folds_process(dir: &[u8], kind: &[u8]) -> bool {
 enum Folded {
     /// A `background_task_update`: the params `ProcessTable::fold` reads, no more.
     Task { at: u64, params: Value },
-    /// A `process_update`'s process: `None` when it reads as none, whose seq still counts.
+    /// `None` reads as none; its seq counts.
     Update(Option<Box<Process>>),
     /// A harness that stopped or exited, or a new one.
     Harness { at: u64 },
 }
 
 impl Folded {
-    /// The record's seq and what is folded of it; `None` for a record nothing folds.
+    /// Seq and fold; `None`: nothing folds.
     fn of(mut e: EventRecord) -> Option<(u64, Self)> {
         let f = match (e.dir.as_str(), e.kind.as_str()) {
             ("in", "background_task_update") => {
@@ -1339,7 +1237,7 @@ impl Folded {
     }
 }
 
-/// The fields of a `background_task_update`'s params `ProcessTable::fold` reads.
+/// Params `ProcessTable::fold` reads.
 fn task_params(params: Option<&mut Value>) -> Value {
     const UPDATE: [&str; 10] = [
         "toolCallId",
@@ -1371,18 +1269,13 @@ fn task_params(params: Option<&mut Value>) -> Value {
 }
 
 impl Hub {
-    /// The session's table, read from its log's copies the first time, then shrunk: it holds its
-    /// running processes and the last to end ([`ProcessTable::shrink`]).
+    /// Read from the log's copies once, then shrunk ([`ProcessTable::shrink`]).
     ///
-    /// The log is read with the table's lock let go: `running_processes_read` and
-    /// `running_heavy_read` take that lock for every chat on each `daemon status` and row list
-    /// (`host_load.rs`, `idle.rs`) and promise never to wait on a log scan. On the coordinator Mac,
-    /// 2026-11-27 02:43Z to 03:20Z: a first read here waited in the store's fork view behind a cold
-    /// archive commit, which waited behind a whole-log pack at background priority; it held this
-    /// lock all the while, 15 of 32 tokio workers parked on it, and every acpmux delivery on the
-    /// host timed out (`tools/acpmux_delivery_probe.py`, 10 missed probes). Two first reads may
-    /// race: the first table put in wins and the other is dropped, and a record logged after a
-    /// read is folded by its `note_process` (its seq is past the table's `through`).
+    /// Read without the lock: `running_processes_read`/`running_heavy_read` take it per chat on
+    /// each `daemon status` (`host_load.rs`, `idle.rs`). 2026-11-27, coordinator Mac: a first
+    /// read holding it waited on a cold archive commit; 15 of 32 tokio workers parked, every
+    /// acpmux delivery timed out (`tools/acpmux_delivery_probe.py`). Racing reads: first in
+    /// wins; later records fold via `note_process`.
     pub(super) fn process_table<'a>(
         &self,
         session: &'a Session,
@@ -1395,7 +1288,7 @@ impl Hub {
         let mut read = self.read_processes_from(session, None, As::Shrunk);
         let mut table = session.processes.lock().unwrap_or_else(|e| e.into_inner());
         if !table.loaded {
-            // The preview watches started meanwhile stay the only ones (`rebuild_processes`).
+            // Keeps watches started meanwhile.
             read.watching = std::mem::take(&mut table.watching);
             *table = read;
             table.shrink(true);
@@ -1403,8 +1296,7 @@ impl Hub {
         table
     }
 
-    /// The session's table holding its whole history: a shrunk one is read back from the log
-    /// whole (once: it is held whole after), for a query that reaches past what it holds.
+    /// The table with whole history: a shrunk one is reread whole once, then kept whole.
     fn whole_process_table<'a>(
         &self,
         session: &'a Session,
@@ -1417,7 +1309,7 @@ impl Hub {
         table
     }
 
-    /// The session's table holding the process `id`, read whole when it may be a dropped one.
+    /// Read whole when `id` may be dropped.
     fn process_table_for<'a>(
         &self,
         session: &'a Session,
@@ -1431,8 +1323,7 @@ impl Hub {
         self.whole_process_table(session)
     }
 
-    /// Replaces `table` with the session's whole history from its log, keeping what only this
-    /// daemon knows: the stops a person asked for and the preview watches running.
+    /// Rereads the whole log, keeping daemon-only state: asked stops, running watches.
     fn read_whole(&self, session: &Session, table: &mut ProcessTable) {
         let mut whole = self.read_processes(session);
         whole.watching = std::mem::take(&mut table.watching);
@@ -1441,16 +1332,13 @@ impl Hub {
         *table = whole;
     }
 
-    /// The session's processes as its log says: each shell's updates, then
-    /// the `process_update` records, which win. A harness that stopped or
-    /// exited, or a new one, outlived none of the processes before it (a
-    /// power loss logs no end).
+    /// Shell updates, then winning `process_update`s. A harness exit/start ends all
+    /// before it: power loss logs no end.
     fn read_processes(&self, session: &Session) -> ProcessTable {
         self.read_processes_from(session, None, As::Whole)
     }
 
-    /// `read_processes`, from the table `saved` holds (its log's records through
-    /// `saved.through`) when there is one: only the records after it are read.
+    /// From `saved` if any: reads only records after `saved.through`.
     fn read_processes_from(
         &self,
         session: &Session,
@@ -1462,9 +1350,8 @@ impl Hub {
             None => ProcessTable { loaded: true, ..ProcessTable::default() },
         };
         let after = table.through;
-        // The log's last whole record, read from its end: a head alone could be a line a crash
-        // cut short, which a whole-record read skips. Read first, so a record logged meanwhile
-        // that the scan below does not fold is never counted as folded.
+        // Last whole record, from the end (a crash can cut a head). First, so a later record
+        // never counts as folded.
         let mut last = 0;
         let _ = self.store.scan_back(&session.id, 0, u64::MAX, &|_, _| false, &mut |e| {
             last = e.seq;
@@ -1472,25 +1359,20 @@ impl Hub {
         });
         table.through = table.through.max(last);
         if !self.fold_processes(session, &mut table, after, u64::MAX, held) {
-            // A record reached past what the saved or shrunk table holds: the whole log, whole.
+            // Past what's held: fold the whole log.
             table = ProcessTable { loaded: true, through: last, ..ProcessTable::default() };
             self.fold_processes(session, &mut table, 0, u64::MAX, As::Whole);
         }
         table
     }
 
-    /// Folds `session`'s records after `after` and before `before` into `table`. The kinds folded
-    /// here only, from the log's copies of them (`store/kind_index.rs`): the idle sweep and a
-    /// chat's first process read come here, and a long chat's log is a million records. Read
-    /// back, newest first, to `after`, then folded in order: a segment with no copy yet gets one
-    /// made by its lines' heads, never parsed whole (`scan_kinds` makes one by parsing every
-    /// line, which an adoption of many hosted chats paid for each: `hosts_tests.rs`
-    /// `adoption_reads_parse_only_the_records_they_fold`). Each record is cut to what the fold
-    /// reads as it is read: a record kept whole holds its command and every other field, so a
-    /// long chat's restart held every process record it ever logged, parsed (63 MB of a 1 GB
-    /// chat's, `god_daemon` `chat_size_sweep`).
-    /// False when a record may change a row `table` dropped ([`ProcessTable::shrink`]): it is
-    /// left part folded, for the caller to fold the whole log instead (never from a whole one).
+    /// Folds records in (`after`, `before`) from the log's kind copies
+    /// (`store/kind_index.rs`); long chats log a million. Reads newest first, folds in order;
+    /// a copyless segment gets one from line heads, not full parses
+    /// (`hosts_tests.rs` `adoption_reads_parse_only_the_records_they_fold`). Records are cut
+    /// to fold fields: whole, they held 63 MB of a 1 GB chat (`god_daemon` `chat_size_sweep`).
+    /// False if a record may change a row [`ProcessTable::shrink`] dropped: the caller folds
+    /// the whole log.
     fn fold_processes(
         &self,
         session: &Session,
@@ -1502,10 +1384,8 @@ impl Hub {
         self.fold_processes_by(session, table, after, before, FOLD_WINDOW, held)
     }
 
-    /// `fold_processes`, `window` seqs of the log at a time, oldest first: what is held read back
-    /// and not yet folded is one window's records, not the whole history's (a 1 GB chat's fold
-    /// held 29 MB of them at its peak, `god_daemon` `chat_size_sweep`). The records are folded
-    /// in the same order, so the table is the same.
+    /// `fold_processes`, `window` seqs at a time, oldest first: only one window's records are
+    /// held (a 1 GB chat peaked at 29 MB, `god_daemon` `chat_size_sweep`). Same order, same table.
     fn fold_processes_by(
         &self,
         session: &Session,
@@ -1515,8 +1395,7 @@ impl Hub {
         window: u64,
         held: As,
     ) -> bool {
-        // The log's last record now: the windows end at it, and the last one at `before`, so a
-        // record logged meanwhile is folded as one read would fold it.
+        // Windows end at the current last record, the final at `before`, like one read.
         let mut last = after;
         if before == u64::MAX {
             let _ = self.store.scan_back(&session.id, after, before, &|_, _| false, &mut |e| {
@@ -1541,14 +1420,14 @@ impl Hub {
             }
             from = to;
         };
-        // A fold of more than one window freed what it read: give those pages back once.
+        // Return pages several windows freed.
         if windows > 1 {
             crate::heap_return::return_freed();
         }
         whole
     }
 
-    /// The records after `after` and before `before`, read back and folded in order.
+    /// Reads back, folds in order.
     fn fold_processes_in(
         &self,
         session: &Session,
@@ -1591,8 +1470,7 @@ impl Hub {
                     table.lose_running(at, HARNESS_EXIT, false);
                 }
             }
-            // As the live table after each record (`note_process`): a row a later record needs
-            // back says so (`fold_needs_history`), and the caller folds the log whole instead.
+            // Like `note_process`: a needed dropped row trips `fold_needs_history`.
             if held == As::Shrunk {
                 table.shrink(false);
             }
@@ -1600,8 +1478,7 @@ impl Hub {
         true
     }
 
-    /// `session`'s processes through record `through` (whole: no append is under way before
-    /// it), from `saved` when it holds an earlier record: what an adoption checkpoint keeps.
+    /// Processes through `through` (whole), from `saved`: an adoption checkpoint.
     pub(super) fn processes_through(
         &self,
         session: &Session,
@@ -1622,9 +1499,7 @@ impl Hub {
         table.into_saved()
     }
 
-    /// Reads the session's processes from its log again: a daemon that adopted a running host
-    /// lists them again (`hosts.rs`). From the table `saved` holds (an adoption checkpoint's),
-    /// only the records after it are read.
+    /// Rereads processes after adopting a running host (`hosts.rs`), past `saved`'s checkpoint.
     pub(super) fn rebuild_processes_from(&self, session: &Session, saved: Option<SavedProcesses>) {
         let mut table = self.read_processes_from(session, saved, As::Shrunk);
         table.shrink(true);
@@ -1634,12 +1509,8 @@ impl Hub {
         *slot = table;
     }
 
-    /// A logged `background_task_update` (`tap.rs`), the session's own or a
-    /// subagent's, with the output file taken off it: a change is logged as
-    /// `process_update`.
-    ///
-    /// Answers the end it folded when the harness asked for it to be brought to the chat
-    /// ([`HarnessEnd`]); a record the table had folded already (a log read back) answers none.
+    /// A `background_task_update` (`tap.rs`), subagents' too; logs changes as `process_update`.
+    /// Returns a chat-bound [`HarnessEnd`]; none for a refolded record.
     pub(super) fn note_process(
         &self,
         session: &Session,
@@ -1656,16 +1527,13 @@ impl Hub {
                 }
                 table.through = table.through.max(rec.seq);
                 let i = table.fold(session, params, rec.at, output);
-                // A row it ended may take the table past what it holds; its update is logged
-                // first (`log` below reads the row by its slot).
+                // Log before shrinking: `log` reads by slot.
                 let changed = i.map(|i| table.log(i));
                 ended = changed.as_ref().and_then(|p| HarnessEnd::of(p, params));
                 table.shrink(false);
                 changed
             } else {
-                // The first read of the log folded this record already: its
-                // change is logged here, once. The log has no output file,
-                // so it is kept here.
+                // Folded by the first read: log once, keep the output file.
                 let tool = params.pointer("/update/toolCallId").and_then(Value::as_str);
                 if tool.is_some_and(|t| table.find_tool(t).is_none() && table.dropped.has_tool(t)) {
                     self.read_whole(session, &mut table);
@@ -1712,14 +1580,12 @@ impl Hub {
         self.running_processes(session) > 0
     }
 
-    /// How many of the session's background processes run (reading its log once if this
-    /// daemon has not yet).
+    /// Running count; reads the log once if unread.
     pub(super) fn running_processes(&self, session: &Session) -> usize {
         self.process_table(session).running.len()
     }
 
-    /// The session's running background processes as a move would interrupt them
-    /// (`move_interrupts.rs`): `(command, description, cwd, started_at, preview port)`.
+    /// `move_interrupts.rs`: `(command, description, cwd, started_at, preview port)`.
     pub(super) fn running_for_move(
         &self,
         session: &Session,
@@ -1736,15 +1602,13 @@ impl Hub {
             .collect()
     }
 
-    /// How many of the session's background processes run, from a table this
-    /// daemon has read already: never a log scan (`host_load.rs` asks for every chat).
+    /// Running count, never scanning (`host_load.rs` asks every chat).
     pub(super) fn running_processes_read(&self, session: &Session) -> usize {
         let table = session.processes.lock().unwrap_or_else(|e| e.into_inner());
         table.running.len()
     }
 
-    /// The heaviest known build or test the session's running background processes run
-    /// (`host_load::classify_command`), from a table this daemon has read already, as
+    /// Heaviest running build/test (`host_load::classify_command`), as
     /// [`Self::running_processes_read`].
     pub(super) fn running_heavy_read(&self, session: &Session) -> Option<crate::host_load::Heavy> {
         let table = session.processes.lock().unwrap_or_else(|e| e.into_inner());
@@ -1756,16 +1620,12 @@ impl Hub {
         })
     }
 
-    /// `_acpmux/process/list`: the session's processes; without one, those of
-    /// every chat whose processes this daemon has read (any chat that ran one
-    /// since it started, or that it adopted).
+    /// `_acpmux/process/list`: the session's; with none, every chat this daemon has read.
     pub fn list_processes(&self, session: Option<&Session>) -> Value {
         if let Some(session) = session {
             self.bg_reconcile(session);
         }
-        // Taking the snapshot is the only operation that needs the process-table lock.
-        // File metadata reads and JSON conversion must not hold it: process updates
-        // from a running harness need to acquire the same mutex.
+        // Only the snapshot holds the lock; metadata and JSON don't: harness updates need it.
         let processes: Vec<Process> = match session {
             Some(session) => self.whole_process_table(session).snapshot(),
             None => self
@@ -1780,15 +1640,12 @@ impl Hub {
         json!({"processes": process_values(processes, output_len)})
     }
 
-    /// `_acpmux/process/list` with no page (`limit`), as a client reads it: [`Self::list_processes`]
-    /// cut to the newest processes that fit one reply ([`PROCESS_PAGE_BUDGET`]), in the order they
-    /// started, with `omitted`, how many older ones it left out, when any. Across every chat
-    /// (no `session`) the newest are by start. Only the rows it keeps have their output file's
-    /// size read and are serialized: its cost is the reply's, however long the history.
+    /// Unpaged `_acpmux/process/list`: newest processes fitting [`PROCESS_PAGE_BUDGET`], by
+    /// start, with `omitted`. Only kept rows are sized and serialized: costs one reply.
     pub(crate) fn list_processes_reply(&self, session: Option<&Session>) -> Value {
         match session {
             Some(session) => self.bg_reconcile(session),
-            // Every chat whose table this daemon read: a chat with no live daemon row reads nothing.
+            // Only chats whose table was read.
             None => {
                 for s in self.sessions() {
                     let loaded = s.processes.lock().unwrap_or_else(|e| e.into_inner()).loaded;
@@ -1816,13 +1673,9 @@ impl Hub {
         process_window_values(processes, PROCESS_PAGE_BUDGET, output_len)
     }
 
-    /// `_acpmux/process/list {sessionId, recent, endedWithin?}`, what a chat's page holds: every
-    /// process still running, the `recent` that ended last and every one that ended in the last
-    /// `endedWithin` ms ([`ProcessTable::recent_snapshot`]), cut to one reply by [`recent_values`],
-    /// with `omitted` counting every one left out, `endedBefore` the end that splits them, and
-    /// `recent` echoed, so a client knows this acpmux read it (an older one ignores the key and
-    /// answers its unpaged list). A god chat's tens of thousands of ended shells stay in the
-    /// daemon, not in the page's heap.
+    /// `_acpmux/process/list {sessionId, recent, endedWithin?}`: running, the `recent` last
+    /// ended, all ended in `endedWithin` ms ([`ProcessTable::recent_snapshot`]), cut by
+    /// [`recent_values`]; `omitted`, `endedBefore` split, `recent` echoed (older acpmux ignore it).
     pub(crate) fn list_recent_processes(
         &self,
         session: &Session,
@@ -1843,10 +1696,8 @@ impl Hub {
         recent_values(processes, older, cutoff, recent, PROCESS_PAGE_BUDGET, output_len)
     }
 
-    /// `_acpmux/process/list {sessionId, calls}`: the processes those tool calls started, however
-    /// old ([`call_values`]). The agent pane holds only the recent ones and reads these for the
-    /// calls its transcript shows, so a shell the transcript names is the registry's record there
-    /// and its counts stay the whole history's.
+    /// `_acpmux/process/list {sessionId, calls}`: those calls' processes, however old
+    /// ([`call_values`]), for the agent pane's transcript; counts stay whole-history.
     pub(crate) fn list_call_processes(&self, session: &Session, calls: &[String]) -> Value {
         self.bg_reconcile(session);
         let found = {
@@ -1861,8 +1712,7 @@ impl Hub {
         call_values(found, PROCESS_PAGE_BUDGET, output_len)
     }
 
-    /// Optional byte-bounded process-list pages, scoped to one session. The caller
-    /// passes the last id it received, never a numeric offset that can shift.
+    /// Session byte-bounded pages, cursor is the last id, not an offset.
     pub(crate) fn list_processes_page(
         &self,
         session: &Session,
@@ -1883,11 +1733,8 @@ impl Hub {
         self.resolve(sid).ok().filter(|s| s.id == sid).ok_or_else(|| unknown_process(id))
     }
 
-    /// `_acpmux/process/tail`: up to `max` bytes (at most 1 MiB; default
-    /// 64 KiB) of the process's output from byte `from` (default: its last
-    /// `max`). `eof`: the process ended and this read reached the end of
-    /// its output. A file Claude Code has not named or written yet reads
-    /// empty. A Codex process is refused: its output is not kept yet.
+    /// `_acpmux/process/tail`: `max` bytes (≤1 MiB, 64 KiB default) from `from` (else tail);
+    /// `eof`: ended, fully read. Unnamed file: empty; Codex: refused.
     pub async fn tail_process(
         &self,
         id: &str,
@@ -1921,15 +1768,12 @@ impl Hub {
         }))
     }
 
-    /// `_acpmux/process/kill`: asks Claude Code to stop the process
-    /// (`stop_task`), or Codex (`thread/backgroundTerminals/terminate`); its
-    /// end arrives as a `process_update`. One that already ended is left
-    /// alone. Never starts a harness: with none running, the
-    /// process ended with it and is `lost`.
+    /// `_acpmux/process/kill`: `stop_task` or `thread/backgroundTerminals/terminate`
+    /// (Codex). Never starts a harness: none means `lost`.
     pub async fn kill_process(&self, id: &str) -> Result<Value, RpcError> {
         let unknown = || unknown_process(id);
         let session = self.process_session(id)?;
-        // A daemon task stops through its runner, whatever the harness (`bg_registry.rs`).
+        // Via its runner (`bg_registry.rs`).
         let daemon_task = self.process_table_for(&session, id).daemon_task_of(id);
         if let Some(task) = daemon_task {
             return self.bg_kill(&session, &task).await;
@@ -1970,8 +1814,7 @@ impl Hub {
         }
         let inserted = self.process_table(&session).stopping.insert(id.to_owned());
         let agent_session = session.read_meta(|m| m.agent_session_id.clone());
-        // Codex: the app-server's terminate (`codex_app_server/background.rs`),
-        // on the thread that runs it (a subagent's session is its thread).
+        // Codex terminate (`codex_app_server/background.rs`) on its thread.
         let (stop, params, harness) = if codex {
             let thread = subagent.or(agent_session);
             let params = json!({"threadId": thread, "processId": task});
@@ -1993,25 +1836,19 @@ impl Hub {
         Err(refused)
     }
 
-    /// How long Ctrl-B waits for Claude Code's `background_tasks` answer
-    /// (`STOP_TIMEOUT` until set; tests shorten it).
+    /// Ctrl-B's answer wait (`STOP_TIMEOUT` default).
     pub fn set_background_timeout(&self, timeout: std::time::Duration) {
         *self.background_timeout.lock().unwrap_or_else(|e| e.into_inner()) = timeout;
     }
 
-    /// `_acpmux/process/background` (Ctrl-B): asks Claude Code to move the
-    /// chat's running work to the background (`background_tasks`): the task
-    /// tool call `tool` started, or every foreground task. What moved
-    /// arrives as `process_update`s with origin `user_backgrounded`. Codex
-    /// moves long commands there itself, and other agents have no such
-    /// request: refused. With no turn running, nothing runs in the
-    /// foreground: `backgrounded: false`, and Claude Code is not asked.
+    /// `_acpmux/process/background` (Ctrl-B): `background_tasks` for `tool`'s task or all
+    /// foreground; moved ones are `user_backgrounded` `process_update`s. Non-Claude: refused.
+    /// No turn: `backgrounded: false`.
     pub async fn background_work(&self, key: &str, tool: Option<&str>) -> Result<Value, RpcError> {
         self.background_session(&self.resolve(key)?, tool, false).await
     }
 
-    /// [`Self::background_work`] for `session`. `auto`: acpmux moves it on its own
-    /// (`auto_background.rs`), not the person, so what moves keeps origin `auto_backgrounded`.
+    /// For `session`; `auto` (`auto_background.rs`) gives origin `auto_backgrounded`.
     pub(super) async fn background_session(
         &self,
         session: &Arc<Session>,
@@ -2049,8 +1886,7 @@ impl Hub {
             }
             Ok(Err(e)) => Err(e),
             Err(_) => {
-                // Logged, so an answer that comes later shows as Claude Code's delay, not
-                // hidden behind this wait (bg-8 of Leo's chat: 10 s here, 195.9 s to answer).
+                // Logged: a late answer shows as Claude's delay (bg-8: 10 s, 195.9 s).
                 self.append(
                     session,
                     "mux",
@@ -2063,12 +1899,8 @@ impl Hub {
     }
 }
 
-/// Whether `_acpmux/process/background` moves the foreground work of a
-/// chat whose harness started as `kind`: Claude Code (claude-stdio), whatever
-/// its profile's name (the `cmux` model router's too). Decided at each start
-/// (`Session::backgrounds_work`), so a config write or reload never flips it;
-/// every session summary says it (`backgroundsWork`), so a client offers
-/// Ctrl-B exactly where this takes it.
+/// Claude Code (claude-stdio) only, any profile (`cmux` router too). Fixed at start
+/// (`Session::backgrounds_work`); `backgroundsWork` tells clients where to offer Ctrl-B.
 pub(super) fn backgrounds_work(kind: crate::config::HarnessKind) -> bool {
     kind == crate::config::HarnessKind::ClaudeStdio
 }
