@@ -730,6 +730,20 @@ def ask_socket(path: str, method: str, params: dict, timeout: float = 30) -> dic
     return {"error": f"{path}: closed with no reply"}
 
 
+def socket_candidates(named: list[str]) -> list[str]:
+    """Where a daemon's listening socket may be, from the names lsof gives its unix sockets: once each, the
+    home's `acpmux.sock` first. A daemon binds at a short temporary name and renames it into place (lsof keeps
+    the bound name: `<home>/.bea0e0/s`, gone by the time anyone reads it, cmux20-bench 2026-12-01), so the
+    socket's own folder and the one above are asked for `acpmux.sock` too."""
+    out: list[str] = []
+    for path in named:
+        folder = os.path.dirname(path)
+        for candidate in (os.path.join(os.path.dirname(folder), "acpmux.sock"), os.path.join(folder, "acpmux.sock"), path):
+            if candidate not in out:
+                out.append(candidate)
+    return out
+
+
 def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dict]:
     """Who asked each acpmux daemon that woke for what over the measured time (`_acpmux/callers` on that daemon's
     own socket): an idle daemon that wakes because a client asks (both of an idle app's daemons woke in a burst
@@ -740,7 +754,7 @@ def daemon_callers(rows: list[dict], minutes: float, ask=ask_socket) -> list[dic
         if row.get("kind") != "acpmux-daemon" or not (row.get("wakeups_per_s") or 0) > 0:
             continue
         entry: dict = {"pid": row["pid"]}
-        sockets = lsof_sockets(row["pid"])
+        sockets = socket_candidates(lsof_sockets(row["pid"]))
         errors = []
         for path in sockets:
             got = ask(path, "_acpmux/callers", {"sinceSecs": since, "top": 30, "by": "requests"})

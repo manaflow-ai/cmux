@@ -2009,8 +2009,14 @@ def normalise_error(text: str) -> str:
     said = FILE_NAME.sub(keep_path, said)
     said = re.sub(r"\d+", "#", said)
     # Each marker back to its id in one pass (a replace per id read the whole line once per path on it: a PR's line
-    # of N paths took N^2, PrLogReadersScale).
+    # of N paths took N^2, PrLogReadersScale). A marker longer than the largest one written here is the log's own
+    # text, left as it is and never decoded: decoding a forged one (a NUL, many letters, a NUL) built an integer as
+    # long as it, N^2 in its letters (160,000 took 5 CPU s; #41220's follow-up, AdversarialInputsScale).
+    longest = len(_marker(len(kept) - 1)) - 2 if kept else 0
+
     def restore(match: re.Match[str]) -> str:
+        if len(match[1]) > longest:
+            return match[0]
         index = _marker_index(match[1])
         return kept[index] if index < len(kept) else match[0]
     return MARKER.sub(restore, said) if kept else said
@@ -6693,20 +6699,17 @@ GUARD_WORKFLOWS = {
         "tooling-tests-verdict": "push-only (its `if:`): saves tooling-tests' verdict to the cache "
                                  "(base_red_skip.py record); it checks nothing itself",
         "tooling-tests-fail-fast": _FAIL_FAST,
-        # egress-new-sites: a pull request into feat-cmux-next adds no outbound site outside the egress gate.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge commit's first "
-                            "parent (egress_new_sites.py), not a declared tree read",
         "tooling-tests-verdict": "push-only: saves tooling-tests' feat-cmux-next verdict for base_red_skip.py (its "
                                  "`if:`); it checks nothing itself",
         # #59643: on a full-ci or ready-to-land label, decides which tier the base merge reruns (head_tier.py).
         "full-carry": "decides which tier a labelled base merge reruns (head_tier.py), continue-on-error; it "
                       "checks nothing itself",
         # #56527: actionlint over the merge commit, failing only a finding the change adds against its first parent.
-        "workflow-start-lint": "judges the workflow findings the change's own diff adds against the base "
-                               "(workflow_start_lint.py), not a declared tree read",
-        # #67012: every pull request head's new outbound sites, against the merge commit's first parent.
-        "egress-new-sites": "judges the outbound sites the change's own diff adds against the merge's first parent "
-                            "(egress_new_sites.py), not a declared tree read",
+        # Its egress-new-sites step (#67012, a job of its own until 2026-11-30): every pull request head's new
+        # outbound sites, against the merge commit's first parent.
+        "workflow-start-lint": "judges the workflow findings and the outbound sites the change's own diff adds "
+                               "against the base (workflow_start_lint.py, egress_new_sites.py), not a declared tree "
+                               "read",
     },
     "ci-guards.yml": {
         "workflow-guard-submodule-forward-only": "reads the submodules' remote history, not only the tree",
@@ -6718,7 +6721,7 @@ GUARD_WORKFLOWS = {
         "guard-status": "a routed rollup (ROUTED_ROLLUPS), judged by the jobs under it",
     },
     "cmux-next.yml": {
-        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait",
+        **dict.fromkeys(("push-head-preflight", "path_route", "dev-daily-tree-wait", "same-tree-refill",
                          "macos-placement", "app-compile-placement",
                          "fast-tier-rerun-placement", "fast-tier-handback-placement", "dev-daily-place",
                          "dev-landing-place", "release-compile-fast-admission", "compile-status-handoff"), _PLACE),
