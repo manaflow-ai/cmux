@@ -951,6 +951,7 @@ scripts/ci/nightly-steps/legacy-identity-verify-build-source.sh
 scripts/ci/nightly-steps/live-code-variant.sh
 scripts/ci/nightly-steps/mobile-host-fallback.sh
 scripts/ci/nightly-steps/next-pkg.sh
+scripts/ci/nightly-steps/nightly-suspects.cjs
 scripts/ci/nightly-steps/notary-test-receipt.sh
 scripts/ci/nightly-steps/one-job-compile-deps.sh
 scripts/ci/nightly-steps/prebuild-gate.sh
