@@ -25,6 +25,12 @@ on:
         required: false
         default: ""
         type: string
+      move:
+        description: "The move to the Cloud: store (the owner's POST move, the app banner's) or chat (`cmux chat move --on cloud`, _acpmux/chat_move on the Mac daemon)"
+        required: false
+        default: store
+        type: choice
+        options: [store, chat]
       sleep_tries:
         description: Tries of the Mac stopping with no move (AutoCloud takes over by itself, auto-journey-sleep.ts), 0-20; 0 skips the leg
         required: false
@@ -152,6 +158,7 @@ jobs:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
           CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
+          AUTO_JOURNEY_MOVE: ${{ inputs.move || 'store' }}
         run: |
           set -euo pipefail
           if [ -z "${CMUX_DOGFOOD_STACK_EMAIL:-}" ] || [ -z "${CMUX_DOGFOOD_STACK_PASSWORD:-}" ]; then
