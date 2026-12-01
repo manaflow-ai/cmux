@@ -180,6 +180,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_risk_tier_freeze_status_post.py
 
+      - name: Validate no risk evidence step can turn the check red
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_risk_tier_never_red.py
+
       # No polling loops in scripts or workflows: waits go through one
       # glaeda-gh wait (or a single gh run watch --interval 300). A loop that
       # must stay needs an allowlist entry with its reason.
