@@ -1080,6 +1080,7 @@ pub(crate) const HUB_UNAVAILABLE: &str = "the team hub is unavailable";
 /// The waits between `resolve`'s looks at the list while the hub fails: 3 looks over 2 s.
 #[cfg(feature = "hub-carrier")]
 const HUB_RETRY_WAITS: [std::time::Duration; 2] =
+    // timeout: pauses between list reads while the hub fails, not a deadline; after them `resolve` answers the hub is unavailable.
     [std::time::Duration::from_millis(500), std::time::Duration::from_millis(1500)];
 
 /// `v[k]` without the indexing lint: Null when absent.
