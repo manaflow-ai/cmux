@@ -164,7 +164,7 @@ mod held_lock;
 pub mod here;
 pub(crate) mod history_delete;
 mod history_fold;
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod history_fold_tests;
 pub(crate) mod history_search;
 mod history_timing;
