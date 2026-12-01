@@ -1,31 +1,13 @@
 public import CMUXAuthCore
 public import Foundation
 
-/// The person's own calls on the cmux-next API Worker (`ownerAPIBaseURL`; cx-kvmz), outside the op path: the keyed
-/// acpmux start and its person_holds check on a Cloud machine of the app server link, a fork run, the person's
-/// hand-offs and their turns (CloudHandoffs.swift, CloudHandoffTurns.swift) and the GitHub App routes.
+/// The person's own calls on the cmux-next API Worker (`ownerAPIBaseURL`; cx-kvmz), outside the op path: the
+/// GitHub App routes and the Slack integration.
 ///
 /// Every call but the keyed start is the daemon's `cloud.owner.*` (cmux-cloud-api `owner.rs`, through the bundled
 /// cmux's `cmux cloud api`; ``daemon(_:_:timeout:)``): the requests, their deadlines and every refusal's reading are
 /// Rust's, and this type only forwards.
-///
-/// The keyed start carries the person key as the call's stdin tail, never an argv, JSON or env value (``acpmuxKeyedStart``).
 public struct CloudOwnerAPIClient: Sendable {
-    public struct ForkRunChild: Sendable, Equatable, Decodable {
-        public var id: String
-        public var harness: String
-        public var state: String
-        public var machineId: String?
-        public var error: String?
-
-        public init(id: String, harness: String, state: String, machineId: String?, error: String?) {
-            self.id = id
-            self.harness = harness
-            self.state = state
-            self.machineId = machineId
-            self.error = error
-        }
-    }
     public typealias AccessToken = @Sendable () async throws -> String
     /// The cmux team (`team_…`) whose machine this is: the install token's team claim.
     public typealias TeamID = @Sendable () async -> String?
@@ -64,47 +46,6 @@ public struct CloudOwnerAPIClient: Sendable {
 
     /// The daemon's bound for a call whose own deadline (Rust's) is `deadline`: its answer comes back before the child is killed.
     static func bound(_ deadline: Duration) -> Duration { deadline + .seconds(10) }
-
-    /// `cloud.owner.acpmux_keyed_start` (`POST /v1/cloud/machines/{machine}/acpmux/keyed-start`, 100 s): restarts the
-    /// machine's acpmux with this app's person key. `writeKey` writes the key line (`keyLineLength` bytes) from the
-    /// caller's own zeroed buffer; the bytes go to the `cmux cloud api` child as the call's stdin tail (never argv or
-    /// JSON) and Rust sends them as the request body only, wiping them after (`owner.rs`); this copy is zeroed once the
-    /// child has them. Answers the new daemon run (`personInstance`). The call is never retried.
-    public func acpmuxKeyedStart(_ machine: String, keyLineLength: Int, writeKey: (OutputStream) -> Bool) async throws -> String {
-        let stream = OutputStream.toMemory()
-        stream.open()
-        let wrote = writeKey(stream)
-        stream.close()
-        guard wrote, var key = stream.property(forKey: .dataWrittenToMemoryStreamKey) as? Data, key.count == keyLineLength else {
-            throw CloudAPIError.transport("the key did not reach the request body")
-        }
-        defer { key.resetBytes(in: 0..<key.count) }
-        struct Started: Decodable { var personInstance: String }
-        let data = try await daemon("owner.acpmux_keyed_start", ["machine": machine, "key_length": keyLineLength],
-                                    timeout: Self.bound(.seconds(100)), tail: key)
-        return try CloudMachineRules().answer(data, as: Started.self, context: "cloud.owner.acpmux_keyed_start").personInstance
-    }
-
-    /// `cloud.owner.acpmux_person_holds` (`POST /v1/cloud/machines/{machine}/acpmux/person-holds {nonce}`, 40 s): what
-    /// the machine's acpmux answers to `_acpmux/person_holds`. The caller checks the proof against its own key.
-    public func acpmuxPersonHolds(_ machine: String, nonce: String) async throws -> (instance: String, proof: String) {
-        struct Holds: Decodable { var instance: String; var proof: String }
-        let data = try await daemon("owner.acpmux_person_holds", ["machine": machine, "nonce": nonce], timeout: Self.bound(.seconds(40)))
-        let holds = try CloudMachineRules().answer(data, as: Holds.self, context: "cloud.owner.acpmux_person_holds")
-        return (holds.instance, holds.proof)
-    }
-
-    /// `cloud.owner.fork_run` (`POST /v1/workspaces/{workspace}/fork-runs`, 180 s): snapshots the source machine now and
-    /// creates one durable child for each requested harness. The platform intentionally has no checkpoint argument;
-    /// transcript cut is performed by the child acpmux after it is ready.
-    public func forkRun(workspace: String, clientKey: String, sourceMachine: String, session: String,
-                        harnesses: [String]) async throws -> [ForkRunChild] {
-        struct Run: Decodable { var children: [ForkRunChild] }
-        let args: [String: any Sendable] = ["verb": "start", "workspace": workspace, "clientKey": clientKey,
-                                            "sourceMachine": sourceMachine, "session": session, "harnesses": harnesses]
-        let data = try await daemon("owner.fork_run", args, timeout: Self.bound(.seconds(180)))
-        return try CloudMachineRules().answer(data, as: Run.self, context: "cloud.owner.fork_run").children
-    }
 }
 
 /// The Slack integration's calls (Settings' Slack page): cmux-cloud-api's `owner.slack` and `owner.slack_awake`

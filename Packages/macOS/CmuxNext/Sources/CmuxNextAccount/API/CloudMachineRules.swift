@@ -66,5 +66,3 @@ private struct ModelReadReply<T: Decodable>: Decodable {
     var error: String?
 }
 
-// The answers ``CloudDaemon`` reads through the crate, each with its `models::KINDS` kind.
-extension CloudExecResult: CloudServerModel { public static var cloudModelKind: String { "exec_result" } }
