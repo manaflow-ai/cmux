@@ -1,14 +1,7 @@
-//! The media engine every `cmux.rd/1` source shares (rd change C7 step 2;
-//! plans/cmux-next/remote-desktop-c7.md): the desktop host (cmux-rd-host)
-//! and the remote browser host (cmux-remote-browser) feed it damage, encoded
-//! frames and received datagrams; it answers with encode requests, datagrams
-//! to send and input to inject. It owns the frame gate (one frame in flight,
-//! fps cap, damage coalescing), the congestion controller, the packetizer
-//! with adaptive FEC, a bounded NACK history, loss measurement, rate-limited
-//! recovery keyframes and the exactly-once input applier. No I/O, no
-//! threads, no capture and no codec: every time is the caller's monotonic
-//! clock in microseconds, and each source keeps its own I/O loop, capture
-//! and encoder.
+//! Media engine shared by `cmux.rd/1` sources (rd C7 step 2; plans/cmux-next/remote-desktop-c7.md):
+//! cmux-rd-host and cmux-remote-browser feed damage, frames, datagrams; it returns encode
+//! requests, datagrams, input. Owns frame gate, congestion control, FEC packetizer, NACKs, loss,
+//! keyframes, exactly-once input. No I/O, threads, capture or codec; times in monotonic µs.
 
 mod outage;
 
@@ -33,8 +26,7 @@ pub use cmux_rd_core::loss::LossMeter;
 
 /// Frames kept for NACK resends.
 pub const HISTORY_FRAMES: usize = 16;
-/// Keep a short, bounded RTT history so queueing spikes do not set the window,
-/// and an earlier, faster route cannot constrain a slower route forever.
+/// Bounded so spikes and old faster routes don't pin the window.
 const ACK_RTT_WINDOW_US: u64 = 1_000_000;
 const ACK_RTT_SAMPLES: usize = 64;
 /// The ACK round trip the send window covers, as a percentile of that history.
@@ -43,31 +35,22 @@ const ACK_RTT_WINDOW_PERCENTILE: usize = 90;
 pub const MAX_RESENDS_PER_FEEDBACK: usize = 64;
 /// Shortest time between two forced keyframes.
 pub const MIN_FORCED_IDR_INTERVAL_US: u64 = 250_000;
-/// How long a stream's newest frame may go unacknowledged before the host
-/// resends it (a tail-loss probe). On a datagram path a frame whose every
-/// datagram was lost leaves the viewer nothing to NACK and the gate nothing
-/// to open on; the probe recovers it. A received frame's resend is dropped by
-/// the viewer's reassembler.
+/// Wait before resending an unacked newest frame (tail-loss probe): a fully lost frame leaves
+/// nothing to NACK. The viewer drops duplicate resends.
 pub const TAIL_PROBE_US: u64 = 250_000;
 /// Probes before the host stops resending and starts over from a keyframe.
 pub const TAIL_PROBES: u32 = 3;
-/// With [`EngineConfig::rtt_tail_probe`], the shortest wait before a tail probe.
+/// Minimum `rtt_tail_probe` wait.
 pub const TAIL_PROBE_MIN_US: u64 = 5_000;
-/// The window the idle-link copy measures the host's recent sends over (one
-/// second: its bytes compare with the target's bits per second).
+/// Idle-copy send window; one second to compare with target bps.
 pub const IDLE_COPY_WINDOW_US: u64 = 1_000_000;
-/// A frame of one data shard goes out with a parity copy while the last
-/// [`IDLE_COPY_WINDOW_US`]'s frame bytes stay under this share of the
-/// controller's target, in percent: losing either copy then costs no
-/// tail-probe wait, and the copy costs under 1 % of the link.
+/// Single-shard frames get a parity copy while recent frame bytes stay under this % of
+/// target: no tail-probe wait on loss, under 1 % cost.
 pub const IDLE_COPY_PERCENT: u64 = 1;
 /// Frames the idle-link copy remembers (more than a second at any frame rate).
 const IDLE_COPY_FRAMES: usize = 512;
-/// Most streams per peer (the viewer's CMUX_RD_SESSION_MAX_STREAMS).
-/// Measured: each popup stream runs its own video encoder on the host (`pump.rs` `add_stream`),
-/// and popups share [`POPUP_SHARE_PERCENT`] (20 %) of the target with a floor of
-/// [`MIN_POPUP_KBPS`] each: 16 x 300 kbps = 4.8 Mbps, the whole share of a 24 Mbps target. Past
-/// that every popup's floor takes from the main stream. Derived from these constants, not timed.
+/// Max streams per peer (CMUX_RD_SESSION_MAX_STREAMS); each popup runs a host encoder
+/// (`pump.rs` `add_stream`). 16 x 300 kbps floor = 4.8 Mbps, the 20 % share of 24 Mbps.
 pub const MAX_STREAMS: usize = 16;
 /// Share of the target that popup streams may take together, in percent.
 pub const POPUP_SHARE_PERCENT: u64 = 20;
@@ -75,11 +58,8 @@ pub const POPUP_SHARE_PERCENT: u64 = 20;
 pub const MIN_POPUP_KBPS: u32 = 300;
 /// Keep idle capacity fresh without making probes a background stream.
 const IDLE_PROBE_INTERVAL_US: u64 = 1_000_000;
-/// Keep the deliberate sender window to one quarter of the viewer's measured
-/// reassembly queue. The other three quarters remain available for frames held
-/// by loss and reordering. At the benchmark's <=512 KiB encoded-frame budget,
-/// 16 slots allocate at most 8 MiB; MAX_PENDING_BYTES remains the hard byte cap
-/// when larger keyframes are allowed.
+/// A quarter of the viewer's reassembly queue; the rest absorbs loss and reordering. At
+/// <=512 KiB frames that is <=8 MiB; MAX_PENDING_BYTES caps bigger keyframes.
 const MAX_FRAMES_IN_FLIGHT: u32 = (cmux_rd_core::reassembly::MAX_PENDING_FRAMES / 4) as u32;
 
 /// Limits of one media session.
@@ -91,8 +71,7 @@ pub struct EngineConfig {
     pub max_fps: u32,
     pub start_bps: u64,
     pub max_bps: u64,
-    /// The controller never targets below this. Equal to `max_bps`, it pins the target: a
-    /// measurement holds one rate however the path's delay and loss move.
+    /// Target floor; equal to `max_bps` pins the target.
     pub min_bps: u64,
     /// The link's datagram size for this session (1152 or 1332).
     pub max_datagram: usize,
@@ -102,26 +81,20 @@ pub struct EngineConfig {
     pub input_gap_timeout_us: u64,
     /// The main display stream (0 by convention); more with `add_stream`.
     pub stream: u16,
-    /// Frames of each display stream that may be unacknowledged at once (at least one):
-    /// one keeps the latency lowest on a short path; a path whose round trip spans
-    /// several frame intervals needs more (`frames_in_flight_for`).
+    /// Unacked frames per stream (>=1): one is lowest latency; long RTTs need more
+    /// (`frames_in_flight_for`).
     pub frames_in_flight: u32,
-    /// After injected input, frames skip the frame-rate cap for a short window
-    /// (`cmux_rd_core::flow::INPUT_FRAME_WINDOW_US`), so the input's effect goes out as soon
-    /// as the capture delivers it instead of on the next interval.
+    /// After input, skip the fps cap for `cmux_rd_core::flow::INPUT_FRAME_WINDOW_US` so its
+    /// effect ships at once.
     pub input_frame_now: bool,
-    /// Enable VideoToolbox long-term-reference recovery when the viewer negotiated it.
+    /// Negotiated VideoToolbox LTR recovery.
     pub ltr_enabled: bool,
-    /// Tail-loss probes wait a round trip, not [`TAIL_PROBE_US`] (design D6): the first
-    /// probe goes `max(2 x smoothed ack RTT + 4 x its deviation, TAIL_PROBE_MIN_US)`
-    /// after the frame's last datagram left (at most [`TAIL_PROBE_US`]), each later one
-    /// twice the one before (at most [`TAIL_PROBE_US`]), and the keyframe that ends the
-    /// probes comes when it does today, `(TAIL_PROBES + 1) x TAIL_PROBE_US` after the
-    /// frame went out. Off by default: probes sent sooner add resends to the path.
+    /// Tail probes wait `max(2 x ack SRTT + 4 x RTTVAR, TAIL_PROBE_MIN_US)` after the last
+    /// datagram, doubling, capped at [`TAIL_PROBE_US`] (design D6); the final keyframe stays at
+    /// `(TAIL_PROBES + 1) x TAIL_PROBE_US`. Off: early probes add resends.
     pub rtt_tail_probe: bool,
-    /// The resolution ladder for the main stream (design D5): below the bits-per-pixel
-    /// floor its encoded picture gets smaller, not blurrier, and each request carries the
-    /// picture and its QP ceiling. `None` (the default): every frame is the full stream.
+    /// Main-stream resolution ladder (design D5): under the bits-per-pixel floor, shrink not blur.
+    /// `None`: full stream.
     pub resolution_ladder: Option<LadderConfig>,
 }
 
@@ -166,13 +139,11 @@ pub struct EncodeRequest {
     pub idr_reason: Option<IdrReason>,
     /// The congestion controller's target for this frame.
     pub target_kbps: u32,
-    /// The picture to encode, from the resolution ladder: its size (the source scales the
-    /// stream to it) and QP ceiling. `None` without a ladder: the full stream, no ceiling.
+    /// Ladder picture: scaled size and QP ceiling; `None`: full stream.
     pub picture: Option<Picture>,
-    /// The encoder settings for this frame (`MediaEngine::set_profile`; standard by default).
+    /// From `MediaEngine::set_profile`.
     pub profile: EncodeProfile,
-    /// Ultra only: the screen went still, so this frame re-encodes the unchanged picture at a
-    /// low QP (visually lossless) instead of carrying new damage.
+    /// Ultra: still screen; re-encode it at low QP, no new damage.
     pub refine: bool,
 }
 
@@ -187,7 +158,7 @@ pub enum IdrReason {
     TailProbe,
     /// The last frame was too large to packetize and was dropped.
     TooLarge,
-    /// Frames queued in the host's pacer through an outage were dropped unsent (D12).
+    /// Pacer frames dropped by outage (D12).
     Outage,
     /// The resolution ladder changed the encoded size.
     Resize,
@@ -232,11 +203,9 @@ pub struct Output {
     pub encode: Option<EncodeRequest>,
     /// The last frame was too large to send: halve the encoder's bitrate.
     pub halve_bitrate: bool,
-    /// The path came back from an outage (D12): the controller held its rate and
-    /// every stream's gate stopped waiting for stale acknowledgements. Datagrams
-    /// still queued in the host's pacer are stale; the host may drop them.
+    /// Outage over (D12): rate held, gates reset; the host may drop stale pacer datagrams.
     pub outage_ended: Option<OutageEnd>,
-    /// Complete upstream media frames (stream, frame) from the viewer (rd change C4).
+    /// Viewer upstream frames (rd change C4).
     pub upstream: Vec<(u16, CompleteFrame)>,
 }
 
@@ -381,10 +350,9 @@ struct StreamState {
     last_frame: u32,
     /// The next frame is a keyframe, and why.
     force_idr: Option<IdrReason>,
-    /// The next frame is an LTR refresh: a P-frame from a reference the viewer acknowledged.
+    /// Next: P-frame from a viewer-acked LTR.
     force_ltr_refresh: bool,
-    /// The LTR refresh that went out and when, until the viewer acknowledges it. A
-    /// recovery ask after that lost it, and the stream starts over from a keyframe.
+    /// Unacked LTR refresh (frame, time); a recovery ask after it means keyframe.
     refresh_sent: Option<(u32, u64)>,
     last_acked_frame: u32,
     acknowledged_ltr_tokens: Vec<u64>,
@@ -393,28 +361,23 @@ struct StreamState {
     started: bool,
     /// A tile stream's surface stream (rd change C3).
     tile_of: Option<u16>,
-    /// When the newest frame went out, or was last probed, while it is unacknowledged.
+    /// Unacked newest frame's send or probe.
     probe_from_us: Option<u64>,
     /// Tail-loss probes sent for the newest frame.
     probes: u32,
-    /// When the newest frame went out (its encode), while it is unacknowledged:
-    /// with `rtt_tail_probe`, the probes end in a keyframe this long after as today.
+    /// Newest unacked frame's encode time: the probe keyframe's base.
     unacked_since_us: Option<u64>,
     /// The newest frame's last datagram: its departure starts the probe wait.
     last_seq: Option<u16>,
-    /// When each recent frame's last datagram first left, for the probe's RTT
-    /// samples (a probed frame's entry is dropped: its ack is ambiguous).
+    /// Last-datagram departures for RTT; probed frames dropped (ambiguous).
     departed_at_us: BTreeMap<u32, u64>,
-    /// Host monotonic send time for recent frames, used to measure the
-    /// viewer's cumulative acknowledgement round trip on carriers that do
-    /// not expose a path probe (the development socket/proxy path).
+    /// Send times, for ack RTT on carriers without a path probe (dev socket/proxy).
     sent_at_us: BTreeMap<u32, u64>,
     /// Bytes of the stream's last keyframe: what starting over costs (D12).
     last_keyframe_bytes: usize,
     /// The resolution ladder (main stream only, when the session asks for one).
     ladder: Option<ResolutionLadder>,
-    /// Ultra: when a refinement frame is due if no damage arrives first (one frame interval
-    /// after the newest frame was sent).
+    /// Ultra: refinement due time, one interval after the last send.
     refine_due_us: Option<u64>,
     /// The gate's pending damage is a refinement (no new damage joined it).
     refine_pending: bool,
@@ -449,8 +412,7 @@ impl StreamState {
         }
     }
 
-    /// Applies a new picture from the ladder: its frame-rate cap now, and a keyframe when
-    /// the size changed (the encoder starts a new session at the new size).
+    /// Sets the fps cap; a size change forces a keyframe (new encoder session).
     fn apply_picture(&mut self, before: Picture, after: Picture) {
         self.gate.set_max_fps(after.fps);
         if (after.width, after.height) != (before.width, before.height) {
@@ -458,10 +420,8 @@ impl StreamState {
         }
     }
 
-    /// Whether this stream can start over with an LTR refresh instead of a keyframe
-    /// (reference frame invalidation): LTR is on, the viewer acknowledged a decoded
-    /// reference, the stream predicts from its own frames, and no refresh is still
-    /// unanswered (a lost refresh falls back to a keyframe).
+    /// LTR refresh instead of keyframe: LTR on, a viewer-acked ref, self-predicting stream,
+    /// no refresh pending.
     fn can_refresh(&self, ltr_enabled: bool) -> bool {
         ltr_enabled
             && self.tile_of.is_none()
@@ -471,8 +431,7 @@ impl StreamState {
             && self.refresh_sent.is_none()
     }
 
-    /// The next frame starts the stream over: an LTR refresh when `refresh`, else a
-    /// keyframe for `reason`.
+    /// LTR refresh if `refresh`, else keyframe.
     fn restart(&mut self, refresh: bool, reason: IdrReason) {
         if refresh {
             self.force_ltr_refresh = true;
@@ -488,9 +447,7 @@ impl StreamState {
     }
 }
 
-/// The media state of one viewer of one source: several display streams
-/// (the main surface, popups) share one congestion controller, one
-/// transport sequence space and one input channel.
+/// One viewer of one source: streams share controller, sequences and input.
 #[derive(Debug)]
 pub struct MediaEngine {
     cfg: EngineConfig,
@@ -508,8 +465,7 @@ pub struct MediaEngine {
     ack_rtts: VecDeque<(u64, u64)>,
     /// The carrier's last path round trip, when it measures one.
     path_rtt_us: Option<u64>,
-    /// Smoothed frame-ack round trip and its deviation, from the frame's last
-    /// departure when the host reports it (`datagram_sent`), else its encode.
+    /// Ack SRTT/RTTVAR from last departure (`datagram_sent`), else encode.
     ack_srtt_us: Option<u64>,
     ack_rttvar_us: u64,
     /// Recent frames' send time and bytes (every stream), for the idle-link copy.
@@ -519,8 +475,7 @@ pub struct MediaEngine {
     upstreams: BTreeMap<u16, Upstream>,
     /// The encoder profile every request carries.
     profile: EncodeProfile,
-    /// Bounded startup/idle capacity probes share the media transport sequence
-    /// space and the controller's departure accounting.
+    /// Capacity probes share media sequences and departures.
     probe_planner: ProbePlanner,
     probe_generation: Option<u64>,
     last_probe_start_us: Option<u64>,
@@ -569,15 +524,12 @@ impl MediaEngine {
         }
     }
 
-    /// The viewer offered cap `fec.blocks`: frames over one FEC block keep their parity,
-    /// split across interleaved blocks (design D6). Off by default, since a viewer without
-    /// it refuses those headers.
+    /// Cap `fec.blocks` (D6): big frames' parity in interleaved blocks; off: old viewers refuse it.
     pub fn set_fec_blocks(&mut self, on: bool) {
         self.packetizer.set_fec_blocks(on);
     }
 
-    /// The encoder profile requests carry from now on. Leaving ultra drops any refinement
-    /// that was due.
+    /// Leaving ultra drops a due refinement.
     pub fn set_profile(&mut self, profile: EncodeProfile) {
         self.cc.configure_ultra(UltraConfig {
             max_wire_bps: u64::from(cmux_rd_core::profile::max_kbps(
@@ -600,8 +552,7 @@ impl MediaEngine {
         self.profile
     }
 
-    /// Adds a display stream (a popup surface) of `width` x `height`. Its
-    /// first damage covers the whole stream and is an IDR.
+    /// Popup stream; its first damage is a full IDR.
     pub fn add_stream(&mut self, stream: u16, width: u32, height: u32) -> Result<(), StreamError> {
         if self.streams.contains_key(&stream) || self.upstreams.contains_key(&stream) {
             return Err(StreamError::Exists(stream));
@@ -616,7 +567,7 @@ impl MediaEngine {
         Ok(())
     }
 
-    /// Changes the in-flight bound for every live display stream. New streams use the same bound.
+    /// New streams share the bound too.
     pub fn set_frames_in_flight(&mut self, frames_in_flight: u32) {
         let frames_in_flight = frames_in_flight.max(1);
         self.cfg.frames_in_flight = frames_in_flight;
@@ -625,13 +576,9 @@ impl MediaEngine {
         }
     }
 
-    /// Adapts the host's send window to its carrier RTT, or recent frame ACKs
-    /// while the carrier has no RTT measurement. The caller supplies its current
-    /// route's measurement each time, or None after falling back to a socket.
-    ///
-    /// The window covers the long round trips, not the shortest: on a jittery path the
-    /// shortest is the floor, and a window sized from it closes on every longer one, so
-    /// frames wait on the host for an ACK. The congestion controller still gets the floor.
+    /// Sizes the send window from carrier RTT (None: socket fallback), else frame ACKs. It covers
+    /// long round trips: one sized from the jittery floor makes frames wait for ACKs. The
+    /// controller still gets the floor.
     pub fn update_frames_in_flight_from_rtt(&mut self, path_rtt_us: Option<u64>) {
         self.path_rtt_us = path_rtt_us;
         let Some(floor_us) = path_rtt_us.or_else(|| self.ack_rtt_us()) else { return };
@@ -641,16 +588,14 @@ impl MediaEngine {
         self.cc.on_rtt(floor_us);
     }
 
-    /// A paced datagram from `encoded` really left now: the controller times it from
-    /// here, so pacing is not read as path delay. Other datagrams need no call.
+    /// Pacer release time of an `encoded` datagram, so pacing isn't path delay.
     pub fn datagram_sent(&mut self, datagram: &[u8], now_us: u64) {
         if let Ok((header, _)) = DatagramHeader::decode(datagram) {
             self.datagram_departed(&header, now_us);
         }
     }
 
-    /// A datagram left at `now_us`, known by its header: the form a carrier's departure
-    /// receipt (`DatagramDeparture`) gives, stamped at the transport write, not the enqueue.
+    /// Departure by header (`DatagramDeparture`), stamped at transport write.
     pub fn datagram_departed(&mut self, header: &DatagramHeader, now_us: u64) {
         if header.kind == DatagramKind::Probe {
             self.probe_planner.record_departure(header.transport_seq, now_us);
@@ -664,8 +609,7 @@ impl MediaEngine {
                 && header.frame == state.last_frame
                 && state.last_seq == Some(header.transport_seq)
             {
-                // The newest frame's last datagram (or a resend of it) left: the
-                // viewer can answer from here on, so the probe waits from here.
+                // Newest frame's last datagram left: probe waits from now.
                 if rtt_probe && state.probe_from_us.is_some() {
                     state.probe_from_us = Some(now_us);
                 }
@@ -686,8 +630,7 @@ impl MediaEngine {
         first.saturating_mul(1 << probes.min(16)).min(TAIL_PROBE_US)
     }
 
-    /// When a stream's tail probe (or the keyframe that ends the probes) is due,
-    /// while its newest frame is unacknowledged.
+    /// Due time of the next tail probe or final keyframe.
     fn tail_probe_due_us(&self, s: &StreamState) -> Option<u64> {
         let from = s.probe_from_us.filter(|_| s.gate.in_flight() > 0)?;
         if !self.cfg.rtt_tail_probe {
@@ -700,31 +643,24 @@ impl MediaEngine {
         })
     }
 
-    /// How long the newest frame stays unacknowledged before its probes end in a
-    /// keyframe: today's fixed schedule, `TAIL_PROBES` probes and one more wait.
+    /// Wait before probes end in a keyframe: `TAIL_PROBES` probes plus one.
     fn probe_give_up_us() -> u64 {
         TAIL_PROBE_US.saturating_mul(u64::from(TAIL_PROBES) + 1)
     }
 
     /// The controller's target now (all display streams together).
     pub fn target_bps(&self) -> u64 {
-        // The host passes this value to the pacer. Ultra's encoder target is
-        // media-only; pacing must reserve the same held budget for media,
-        // repairs, and probes. Standard: the controller's target.
+        // Pacer rate; Ultra's encoder target excludes repairs and probes.
         self.cc.wire_budget_bps()
     }
 
-    /// The rate the strict Ultra pacer releases datagrams at (the probed capacity; see
-    /// `CongestionController::pacing_bps`). Standard: [`Self::target_bps`].
+    /// Ultra pacer rate (probed capacity). Standard: [`Self::target_bps`].
     pub fn pacing_bps(&self) -> u64 {
         self.cc.pacing_bps()
     }
 
-    /// Adds a lossless tile stream (rd change C3) for surface stream `of`:
-    /// the source encodes tile top-offs of static regions into its requests'
-    /// access units; every frame carries `flags::TILE` and the surface
-    /// stream's latest frame as `ref_frame` (the frame the tiles apply on
-    /// top of). Send only when welcome lists the `tile` cap.
+    /// Lossless tile stream (rd C3) over surface `of`: static-region top-offs,
+    /// `flags::TILE`, `ref_frame` = its latest frame. Needs the `tile` cap.
     pub fn add_tile_stream(
         &mut self,
         stream: u16,
@@ -742,18 +678,14 @@ impl MediaEngine {
         Ok(())
     }
 
-    /// Accepts upstream media (microphone, camera, screen share; rd change
-    /// C4) from the viewer on `stream`. Upstream frames are released in
-    /// `Output::upstream` even without control (the service's permission
-    /// for mic and camera is the service's check, not rd's input gate).
+    /// Viewer upstream (mic, camera, share; rd C4) on `stream`, released
+    /// without control: permission is the service's check.
     pub fn add_upstream(&mut self, stream: u16) -> Result<(), StreamError> {
-        // One id names one stream in both directions: the viewer routes the
-        // host's feedback for this stream by its id (rd-ffi session).
+        // Ids are shared both ways: viewer routes feedback by id.
         if self.upstreams.contains_key(&stream) || self.streams.contains_key(&stream) {
             return Err(StreamError::Exists(stream));
         }
-        // Any number: an upstream is a reassembler whose frames wait at most
-        // UPSTREAM_DEADLINE_US.
+        // No cap: UPSTREAM_DEADLINE_US bounds.
         self.upstreams.insert(stream, Upstream::new());
         Ok(())
     }
@@ -763,9 +695,7 @@ impl MediaEngine {
         self.upstreams.remove(&stream);
     }
 
-    /// The next feedback datagram for an upstream stream (acknowledgement,
-    /// NACKs, arrivals for the viewer's congestion controller), or `None`
-    /// when none is due. Call again until it returns `None`.
+    /// Next upstream feedback datagram (ack, NACKs, arrivals); loop until `None`.
     pub fn upstream_feedback(&mut self, now_us: u64) -> Option<Vec<u8>> {
         self.upstreams.iter_mut().find_map(|(&stream, u)| u.feedback(stream, now_us))
     }
@@ -775,9 +705,8 @@ impl MediaEngine {
         self.streams.remove(&stream);
     }
 
-    /// The target of one stream: popups share at most
-    /// [`POPUP_SHARE_PERCENT`] of the controller's target (each at least
-    /// [`MIN_POPUP_KBPS`] when the target allows it); the main stream gets the rest.
+    /// Popups share ≤ [`POPUP_SHARE_PERCENT`] (each ≥ [`MIN_POPUP_KBPS`]);
+    /// main gets the rest.
     fn target_kbps(&self, stream: u16) -> u32 {
         let total = u32::try_from(self.cc.target_bps() / 1000).unwrap_or(u32::MAX);
         let popups = u32::try_from(self.streams.len().saturating_sub(1)).unwrap_or(u32::MAX);
@@ -795,8 +724,7 @@ impl MediaEngine {
         let state = self.streams.get_mut(&stream)?;
         match action {
             FlowAction::Encode { damage, frame } => {
-                // A refinement is only a refinement while no new damage joined it, and never
-                // stands in for a keyframe.
+                // No refining over new damage or a keyframe.
                 let refine = std::mem::take(&mut state.refine_pending)
                     && profile.is_ultra()
                     && state.force_idr.is_none();
@@ -818,17 +746,14 @@ impl MediaEngine {
         }
     }
 
-    /// Ultra: once a stream's refinement is due, its gate gets the whole surface as damage,
-    /// marked as a refinement; the gate releases it now or when its cap and in-flight bound
-    /// allow, as any frame.
+    /// Ultra: a due refinement sends the whole surface as damage, gated as any frame.
     fn gate_poll(&mut self, stream: u16, now_us: u64) -> Option<FlowAction> {
         let ultra = self.profile.is_ultra();
         let state = self.streams.get_mut(&stream)?;
         let due = state.refine_due_us.is_some_and(|due| now_us >= due);
         if ultra && due && state.tile_of.is_none() {
             state.refine_due_us = None;
-            // Damage already waiting in the gate means the screen is not still: that frame
-            // goes first, and its `encoded` schedules the refinement again.
+            // Pending damage first; its `encoded` reschedules refinement.
             if state.gate.has_pending() {
                 return Some(state.gate.poll(now_us));
             }
@@ -852,15 +777,14 @@ impl MediaEngine {
         let state = self.streams.get_mut(&stream)?;
         let rect = if state.started { rect } else { state.full() };
         state.started = true;
-        // New damage: this frame is not a refinement, and the next one waits for stillness.
+        // New damage cancels refinement.
         state.refine_pending = false;
         state.refine_due_us = None;
         let action = state.gate.damage(rect, now_us);
         self.request(stream, action)
     }
 
-    /// Advances time: a frame held by an fps cap may be due (the first one), or (ultra) a
-    /// still screen's refinement frame.
+    /// Due fps-capped frame or (ultra) refinement, if any.
     pub fn poll(&mut self, now_us: u64) -> Option<EncodeRequest> {
         let ids: Vec<u16> = self.streams.keys().copied().collect();
         for stream in ids {
@@ -889,9 +813,7 @@ impl MediaEngine {
         self.streams.get(&stream)?.ladder.as_ref().map(ResolutionLadder::picture)
     }
 
-    /// When `poll` or `tick` must run next: a frame held by an fps cap, or
-    /// input held behind a gap. `None` while nothing is pending (an idle
-    /// source needs no wakeup).
+    /// Next `poll`/`tick` time (capped frame, gapped input); `None` when idle.
     pub fn next_deadline_us(&self) -> Option<u64> {
         self.streams
             .values()
@@ -905,9 +827,7 @@ impl MediaEngine {
                     .filter(|_| self.profile.is_ultra())
                     .filter_map(|s| s.refine_due_us),
             )
-            // A startup probe is emitted by the caller's next tick. Once a
-            // refinement is scheduled, its media deadline wins so the probe
-            // train cannot mask the encoder's one-frame interval.
+            // Startup probe goes on next tick; a scheduled refinement's deadline wins.
             .chain(self.probe_due_us().filter(|_| {
                 self.profile.is_ultra()
                     && self.frames == 0
@@ -923,8 +843,7 @@ impl MediaEngine {
             .min()
     }
 
-    /// The source encoded `req` (`None` or an empty access unit: nothing to
-    /// send, the stream's gate opens again). Returns the frame's datagrams.
+    /// `req` encoded; `None`/empty reopens the gate. Returns datagrams.
     pub fn encoded(
         &mut self,
         req: &EncodeRequest,
@@ -942,9 +861,7 @@ impl MediaEngine {
         let target_bps = u64::from(self.target_kbps(req.stream)) * 1000;
         let Some(state) = self.streams.get_mut(&req.stream) else { return Ok(Output::default()) };
         let Some(enc) = encoded.filter(|e| !e.access_unit.is_empty()) else {
-            // The encoder dropped the frame: its change still has to reach the viewer. A drop
-            // is not a loss: no rate cut and no keyframe. With a ladder it says the picture is
-            // too large for the rate, so the ladder steps down (D3, D5).
+            // Encoder drop: requeue; no rate cut or keyframe. A ladder steps down (D3, D5).
             state.gate.clear_in_flight();
             state.gate.requeue(req.damage);
             if let Some(ladder) = state.ladder.as_mut() {
@@ -966,21 +883,17 @@ impl MediaEngine {
                 }
                 None => state.last_frame,
             },
-            // VideoToolbox returns a token whenever the OS has LTR; only a viewer that
-            // negotiated it reads the token-prefixed layout.
+            // VideoToolbox emits LTR tokens; keep only if negotiated.
             ltr_token: enc.ltr_token.filter(|_| self.cfg.ltr_enabled),
             access_unit: enc.access_unit,
         };
         let data_shards = body.encoded_len().div_ceil(self.packetizer.shard_len());
-        // Tile frames are standalone, so they get keyframe-grade protection.
-        // While the link is away (the controller is frozen through an outage), parity
-        // only adds bytes to the burst that waits for the link to come back.
+        // Standalone tiles get keyframe parity; frozen (outage): none, it only bloats the burst.
         let parity = if self.cc.frozen() {
             0
         } else {
             let parity = parity_for(data_shards, loss, enc.idr || tile);
-            // A one-datagram frame (a key press's) whose only copy is lost waits for
-            // the tail probe; on a nearly idle link a second copy is cheaper.
+            // One-datagram frame, idle link: a copy beats a tail probe.
             if data_shards == 1 && idle_link { parity.max(1) } else { parity }
         };
         let flags = if tile {
@@ -996,8 +909,7 @@ impl MediaEngine {
         let packets = match self.packetizer.packetize(req.frame, flags, &body, parity) {
             Ok(p) => p,
             Err(PacketizeError::FrameTooLarge) => {
-                // Drop it and start over from a keyframe at half the bitrate,
-                // instead of ending the session.
+                // Restart at half rate, keyframe; don't fail.
                 state.force_idr = Some(IdrReason::TooLarge);
                 state.gate.clear_in_flight();
                 return Ok(Output { halve_bitrate: true, ..Output::default() });
@@ -1038,11 +950,8 @@ impl MediaEngine {
         while state.history.len() > HISTORY_FRAMES {
             state.history.pop_first();
         }
-        // Only a frame asked for as a keyframe (or one that is independent anyway) answers a
-        // pending keyframe. A recovery that came in while an older P-frame request was still
-        // being encoded (or an outage drop that asked for one while a frame was finishing on
-        // the encode thread) stays pending, so the next request is the keyframe: clearing it
-        // here lost the recovery, and a viewer that moved routes waited for another ask.
+        // Only a keyframe (or independent frame) answers a pending keyframe. One asked
+        // while an older P-frame was encoding stays pending: clearing it lost the recovery.
         if req.force_idr || enc.idr || tile {
             state.force_idr = None;
         }
@@ -1056,8 +965,7 @@ impl MediaEngine {
             state.refresh_sent = Some((req.frame, now_us));
         }
         state.last_frame = req.frame;
-        // Ultra: a frame that carried damage is refined once the screen stays still for one
-        // frame interval; a refinement is the last word until new damage.
+        // Ultra: refine damaged frames after one still interval, once.
         state.refine_due_us = (self.profile.is_ultra() && !req.refine && !tile)
             .then(|| now_us.saturating_add(refine_after_us(self.cfg.max_fps)));
         state.probe_from_us = Some(now_us);
@@ -1067,8 +975,7 @@ impl MediaEngine {
         Ok(Output { datagrams: packets.datagrams, ..Output::default() })
     }
 
-    /// One datagram from the viewer. `may_inject` is the session table's
-    /// input gate for this viewer now.
+    /// A viewer datagram; `may_inject` is its input gate.
     pub fn on_datagram(&mut self, datagram: &[u8], may_inject: bool, now_us: u64) -> Output {
         let mut out = Output::default();
         let Ok((header, payload)) = DatagramHeader::decode(datagram) else { return out };
@@ -1080,9 +987,7 @@ impl MediaEngine {
                     out.release_all = self.applier.take_skipped_gap();
                     self.note_input(&out, now_us);
                 } else {
-                    // Discard and acknowledge: a view-only viewer stops
-                    // repeating, and a late repeat never applies after
-                    // control is granted.
+                    // Ack so the viewer stops; a late repeat never applies.
                     self.applier.refuse(&packet);
                 }
                 out.datagrams.push(self.input_ack());
@@ -1113,8 +1018,7 @@ impl MediaEngine {
         out
     }
 
-    /// Feedback of one stream: arrivals and loss feed the shared controller;
-    /// NACKs, acks and recovery requests apply to that stream.
+    /// Arrivals/loss: shared controller; NACKs/acks: this stream.
     fn on_feedback(&mut self, stream: u16, fb: &Feedback, now_us: u64, out: &mut Output) {
         let settled =
             self.loss_meter.on_arrivals(fb.arrivals.iter().map(|a| a.transport_seq), now_us);
@@ -1137,6 +1041,8 @@ impl MediaEngine {
             self.last_probe_start_us = Some(now_us);
         }
         self.last_feedback_us = now_us;
+        // Read before the stream borrow; the copy's receipt wait needs only a bound.
+        let repair_rtt_us = self.rtt_us();
         let ltr_enabled = self.cfg.ltr_enabled;
         let rtt_us = self.ack_rtt_us().unwrap_or(0);
         let Some(state) = self.streams.get_mut(&stream) else { return };
@@ -1145,24 +1051,21 @@ impl MediaEngine {
         if state.refresh_sent.is_some_and(|(frame, _)| fb.acked_frame >= frame) {
             state.refresh_sent = None;
         }
-        // The viewer sends its whole acknowledged set every time (its newest 16, oldest first)
-        // and empties it on a keyframe or decoder reset, so its newest feedback is the truth:
-        // merging kept stale tokens after a reset, and truncating kept the oldest 16.
+        // The viewer sends its newest 16 acked tokens each time, cleared on reset:
+        // replace, don't merge.
         state.acknowledged_ltr_tokens.clone_from(&fb.acked_ltr_tokens);
         if fb.acked_frame > 0
             && let Some(sent_at_us) = state.sent_at_us.remove(&fb.acked_frame)
         {
             let sample = now_us.saturating_sub(sent_at_us);
-            // The probe's round trip counts from the frame's last departure, so a
-            // large frame's pacing does not stretch it; a probed frame has no entry.
+            // Probe RTT counts from last departure; probed frames have no entry.
             let probed = state.probes > 0 && fb.acked_frame == state.last_frame;
             let probe_sample = match state.departed_at_us.get(&fb.acked_frame) {
                 Some(&departed) => Some(now_us.saturating_sub(departed)),
                 None if !probed => Some(sample),
                 None => None,
             };
-            // Sample each cumulative ACK once. Repeated keepalives and reordered
-            // feedback must not turn an old frame's age into a new RTT sample.
+            // Sample each cumulative ACK once; repeats must not add RTT.
             state.sent_at_us.retain(|frame, _| *frame > fb.acked_frame);
             state.departed_at_us.retain(|frame, _| *frame > fb.acked_frame);
             if let Some(s) = probe_sample {
@@ -1183,10 +1086,8 @@ impl MediaEngine {
                 self.ack_rtts.pop_front();
             }
         }
-        // While the path is away (D12) only the newest frame is repaired, as an outage
-        // end sends only the newest frame: an older frame's resend lands in the hold's
-        // burst behind it, while the newest one is what the viewer waits on (a key press's
-        // echo lost in the hold would otherwise wait for the path to be proven back).
+        // Away (D12): repair only the newest frame, the one the viewer waits on;
+        // older resends would sit behind it in the hold's burst.
         let away = self.cc.frozen();
         let mut budget = MAX_RESENDS_PER_FEEDBACK;
         for nack in &fb.nacks {
@@ -1201,9 +1102,8 @@ impl MediaEngine {
                 if let Some(d) = datagrams.get(usize::from(i)) {
                     if let Ok((header, _)) = DatagramHeader::decode(d) {
                         self.cc.on_retransmitted(header.transport_seq);
-                        // The viewer reports the repair under this sequence: count the
-                        // original as path loss now.
-                        self.loss_meter.on_resent(header.transport_seq);
+                        // Count the original as loss unless its receipt shows up.
+                        self.loss_meter.on_resent(header.transport_seq, now_us, repair_rtt_us);
                     }
                     out.datagrams.push(d.clone());
                     budget -= 1;
@@ -1213,19 +1113,14 @@ impl MediaEngine {
         let idr_allowed = state
             .last_forced_idr_us
             .is_none_or(|t| now_us.saturating_sub(t) >= MIN_FORCED_IDR_INTERVAL_US);
-        // While the path is away (D12) a keyframe would only join the hold; the viewer
-        // keeps asking until a frame it can decode arrives, so the ask waits for the path.
+        // Away (D12): a keyframe would join the hold; the viewer keeps asking.
         if fb.need_recovery && idr_allowed && !self.cc.frozen() {
-            // Set the keyframe up before the gate polls, so the one poll below hands it out.
-            // Polling twice (ack, then damage) let the ack hand pending damage a frame number
-            // and the second poll answer Wait over it: that frame was never encoded.
+            // Set the keyframe before the single poll: two polls (ack, damage) numbered a
+            // frame then answered Wait; it never encoded.
             //
-            // With LTR on and a reference the viewer acknowledged as decoded, the answer is a
-            // refresh P-frame from that reference (reference frame invalidation), not a
-            // keyframe: a keyframe per loss on a lossy path is the IDR storm. A refresh still
-            // being encoded, or sent less than a round trip ago, is the answer on its way; an
-            // ask after that means it was lost, and the stream starts over from a keyframe.
-            // A viewer that reset (acked frame 0, no tokens) can decode no refresh at all.
+            // LTR with an acked reference: refresh P-frame (RFI), avoiding an IDR storm.
+            // A refresh encoding or under an RTT old is in flight; a later ask: keyframe.
+            // A reset viewer (frame 0, no tokens) can't refresh.
             let usable = fb.acked_frame > 0 && !state.acknowledged_ltr_tokens.is_empty();
             let answering = usable
                 && (state.force_ltr_refresh
@@ -1245,12 +1140,9 @@ impl MediaEngine {
         out.encode = self.request(stream, action);
     }
 
-    /// Tail-loss recovery: a stream whose newest frame has gone unacknowledged
-    /// for [`TAIL_PROBE_US`] gets that frame resent, up to [`TAIL_PROBES`] times;
-    /// then the gate opens for a keyframe. With `rtt_tail_probe` the probes come a
-    /// round trip apart, backing off, and the keyframe at the same time as without.
-    /// An ack ends it (the gate has nothing in flight), so a stream that is
-    /// acknowledged never probes.
+    /// Tail loss: resend an unacked newest frame after [`TAIL_PROBE_US`],
+    /// up to [`TAIL_PROBES`] times, then a keyframe. `rtt_tail_probe`: RTT-spaced
+    /// backoff, same keyframe time. An ack ends it.
     fn probe_tails(&mut self, now_us: u64, out: &mut Output) {
         let ids: Vec<u16> = self.streams.keys().copied().collect();
         let rtt_probe = self.cfg.rtt_tail_probe;
@@ -1267,8 +1159,7 @@ impl MediaEngine {
                 continue;
             }
             if self.cc.frozen() {
-                // The path is away (D12): a probe would only join the hold. The wait
-                // starts over when it is back, and a long hold spends no probes.
+                // Away (D12): no probes; the wait restarts once back.
                 state.probe_from_us = Some(now_us);
                 if rtt_probe {
                     state.unacked_since_us = Some(now_us);
@@ -1304,8 +1195,7 @@ impl MediaEngine {
             state.probe_from_us = None;
             state.unacked_since_us = None;
             state.last_forced_idr_us = Some(now_us);
-            // The viewer still holds what it acknowledged: an LTR refresh from it recovers
-            // without a keyframe (a lost refresh is never acknowledged, so it falls back).
+            // Refresh from an acked LTR, no keyframe; a lost refresh falls back.
             let refresh = state.can_refresh(self.cfg.ltr_enabled);
             state.restart(refresh, IdrReason::TailProbe);
             state.gate.clear_in_flight();
@@ -1357,8 +1247,7 @@ impl MediaEngine {
         }
     }
 
-    /// When the active train's next datagram may leave; `None` once the whole train left
-    /// (it then only waits for feedback) or with no train.
+    /// Next train datagram's send time; `None` once sent or none.
     fn probe_due_us(&self) -> Option<u64> {
         self.probe_planner
             .active()
@@ -1366,12 +1255,9 @@ impl MediaEngine {
             .and_then(|_| self.probe_planner.next_deadline_us())
     }
 
-    /// Emits the whole due probe train in one tick. The host wakes at millisecond
-    /// granularity, so a train spaced below that would leave one datagram per wakeup and
-    /// measure the wakeup rate, not the path. The train leaves back to back instead (at
-    /// most `MAX_PROBE_BYTES`); the planner times each datagram from its socket departure
-    /// (`datagram_sent`) and reads the path's capacity from the arrival dispersion. The
-    /// planner's spacing then only orders the enqueue stamps.
+    /// Emits the whole due train back to back (≤ `MAX_PROBE_BYTES`); ms wakeups
+    /// would measure wakeup rate. Capacity: arrival dispersion vs `datagram_sent`
+    /// departures.
     fn emit_probe(&mut self, now_us: u64, out: &mut Output) {
         let Some(first) = self.probe_due_us() else { return };
         if now_us < first {
@@ -1385,8 +1271,7 @@ impl MediaEngine {
         }
     }
 
-    /// Input goes to the source now: with `input_frame_now`, every stream's gate opens its
-    /// input window.
+    /// With `input_frame_now`, input opens all gates.
     fn note_input(&mut self, out: &Output, now_us: u64) {
         if self.cfg.input_frame_now && !out.inject.is_empty() {
             for state in self.streams.values_mut() {
@@ -1395,14 +1280,12 @@ impl MediaEngine {
         }
     }
 
-    /// Forgets held input (control ended or the session stopped); the source
-    /// releases every key and button it holds.
+    /// Control ended: source releases all held input.
     pub fn reset_input(&mut self) {
         self.applier.reset();
     }
 
-    /// The viewer's latest clock estimate (host = viewer + offset), from its
-    /// pings (rd change C8); `None` until the viewer has one.
+    /// Viewer clock offset (host = viewer + offset; rd C8).
     pub fn clock(&self) -> Option<ClockEstimate> {
         self.clock
     }
@@ -1412,9 +1295,7 @@ impl MediaEngine {
         now_us.saturating_sub(self.last_feedback_us)
     }
 
-    /// Whether D12 has classified the feedback path as Away. While frozen, the
-    /// host keeps its bitrate and lets the bounded media queue apply newest-wins
-    /// replacement instead of holding the encoder behind stale queue depth.
+    /// D12 feedback path Away: keep bitrate; the media queue goes newest-wins.
     pub fn outage_frozen(&self) -> bool {
         self.cc.frozen()
     }
@@ -1428,12 +1309,8 @@ impl MediaEngine {
         }
     }
 
-    /// Returns the minimum recent cumulative frame-ack RTT. The history ages
-    /// out when a new ACK advances, so an earlier short route cannot constrain
-    /// a slower route for the rest of the session.
-    /// True while the frames sent over the last [`IDLE_COPY_WINDOW_US`] are
-    /// under [`IDLE_COPY_PERCENT`] of the controller's target, so a small
-    /// frame may go out with a copy. Forgets frames older than the window.
+    /// Whether frames sent over [`IDLE_COPY_WINDOW_US`] stay under
+    /// [`IDLE_COPY_PERCENT`] of target, so a small frame may get a copy. Prunes old ones.
     fn idle_link(&mut self, now_us: u64) -> bool {
         while let Some(&(at, bytes)) = self.recent_sends.front() {
             if now_us.saturating_sub(at) < IDLE_COPY_WINDOW_US {
@@ -1455,8 +1332,7 @@ impl MediaEngine {
         self.ack_rtts.iter().map(|(_, rtt)| *rtt).min()
     }
 
-    /// The long round trips of the same recent cumulative frame-ack history: its
-    /// [`ACK_RTT_WINDOW_PERCENTILE`] (nearest rank), so one outlier does not set the window.
+    /// [`ACK_RTT_WINDOW_PERCENTILE`] (nearest rank) of recent ack RTTs.
     pub fn ack_rtt_high_us(&self) -> Option<u64> {
         let mut rtts: Vec<u64> = self.ack_rtts.iter().map(|(_, rtt)| *rtt).collect();
         if rtts.is_empty() {
@@ -1467,13 +1343,9 @@ impl MediaEngine {
         Some(rtts[rank.clamp(1, rtts.len()) - 1])
     }
 
-    /// The round trip the viewer-input (upstream) NACK wait is sized from: the
-    /// larger of the carrier's path round trip and the smoothed frame-ack
-    /// round trip plus four times its variation (`ack_srtt_us`). The host's
-    /// own recovery timers ([`TAIL_PROBE_US`], [`MIN_FORCED_IDR_INTERVAL_US`])
-    /// stay fixed: sized from the round trip, the tail probe fired inside
-    /// 50-100 ms Wi-Fi holds and its resends and keyframes burst out when the
-    /// hold lifted (about +50 ms on slow presses).
+    /// Upstream NACK RTT: max(path RTT, `ack_srtt_us` + 4 var). [`TAIL_PROBE_US`]
+    /// and [`MIN_FORCED_IDR_INTERVAL_US`] stay fixed: RTT-sized, they fired in
+    /// 50-100 ms Wi-Fi holds and burst after (+50 ms slow presses).
     pub fn rtt_us(&self) -> Option<u64> {
         let acks = self.ack_srtt_us.map(|s| s.saturating_add(self.ack_rttvar_us.saturating_mul(4)));
         match (self.path_rtt_us, acks) {
@@ -1524,10 +1396,8 @@ impl MediaEngine {
     }
 }
 
-/// Frames in flight for a path with this round trip at this frame rate: enough to
-/// cover the round trip plus one being encoded, bounded by the viewer's measured
-/// reassembly queue. This is the frame-space equivalent of a BDP window. The
-/// bound leaves queue depth and pending-payload headroom for loss and reordering.
+/// Frames to cover the RTT plus one encoding (frame-space BDP), capped by the
+/// viewer's reassembly queue with headroom for loss and reordering.
 pub fn frames_in_flight_for(rtt_us: u64, max_fps: u32) -> u32 {
     let interval_us = 1_000_000 / u64::from(max_fps.max(1));
     let covering = rtt_us.div_ceil(interval_us.max(1));

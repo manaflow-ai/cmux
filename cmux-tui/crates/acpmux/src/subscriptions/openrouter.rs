@@ -1,5 +1,7 @@
 //! OpenRouter OAuth exchanges the loopback callback for a normal provider key.
 //! The code, verifier and returned key stay in the daemon.
+//! No request starts it yet; its tests drive it.
+#![cfg_attr(not(test), allow(dead_code))]
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -189,5 +191,5 @@ impl Service {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 mod tests;

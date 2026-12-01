@@ -17,7 +17,13 @@ compresses DAYS days into minutes; each simulated day is:
     person comes back to: its hibernated agent wakes and goes again);
   - an archive and unarchive of a few chats;
   - a sleep/wake: every process of both trees stopped (SIGSTOP) for SLEEP seconds and continued;
-  - the acpmux idle timer fast-forwarded (ACPMUX_IDLE_CHILD_SECS, default 2 min in the product);
+  - a day passing for the daemon's freeing timer (workspaces.freeing, on, a day idle): cmux-tui runs on the
+    measure clock (--measure-freeing-clock-fifo, idle_freeing.rs) and the bench advances it by
+    --day-clock-seconds (default 86400, one day) after the sleep, so a tab the day's switches started and
+    nobody looked at since is parked as the product parks it a day later; --day-clock-seconds=0 keeps the
+    wall clock (the bench before cmux#64135's follow-up: a day lasted seconds and the timer never came due);
+  - the acpmux idle timer fast-forwarded (ACPMUX_IDLE_CHILD_SECS, default 2 min in the product), and its
+    chat eviction too (ACPMUX_EVICT_IDLE_SECS, default 10 min in the product; --evict-idle-secs=0 is off);
 then it waits for the idle agents to hibernate and samples an idle window.
 
 Each sample is per process role (acpmux, agent-host, agent, acpmux-child, cmux-tui, terminal-host, holder,
@@ -295,13 +301,142 @@ def smaps_kinds(pid):
 TUI_LOG = []
 
 
+def thread_detail(pid):
+    """Each thread's wake counters and signal masks, Linux only: what woke an idle thread (a signal shows as a caught
+    signal unblocked on the thread; the scheduler's own counts say whether a waker was local or remote)."""
+    out = {}
+    if not (IS_LINUX and pid):
+        return out
+    try:
+        tids = os.listdir(f"/proc/{pid}/task")
+    except OSError:
+        return out
+    for tid in tids:
+        d = {}
+        try:
+            with open(f"/proc/{pid}/task/{tid}/status") as f:
+                for line in f:
+                    k, _, v = line.partition(":")
+                    if k in ("Name", "State", "SigPnd", "ShdPnd", "SigBlk", "SigIgn", "SigCgt"):
+                        d[k] = v.strip()
+                    elif k in ("voluntary_ctxt_switches", "nonvoluntary_ctxt_switches"):
+                        d[k[:4]] = int(v)
+        except OSError:
+            continue
+        try:
+            with open(f"/proc/{pid}/task/{tid}/sched") as f:
+                for line in f:
+                    k, _, v = line.partition(":")
+                    k = k.strip().rsplit(".", 1)[-1]
+                    if k.startswith("nr_wakeups") or k in ("nr_switches", "nr_voluntary_switches"):
+                        try:
+                            d[k] = int(float(v))
+                        except ValueError:
+                            pass
+        except OSError:
+            pass
+        out[tid] = d
+    return out
+
+
+def last_pid():
+    try:
+        with open("/proc/loadavg") as f:
+            return int(f.read().split()[-1])
+    except (OSError, ValueError):
+        return 0
+
+
+def thread_delta(before, after):
+    """The threads that woke between two `thread_detail`s, with their counters' deltas and masks."""
+    rows = []
+    for tid, a in after.items():
+        b = before.get(tid)
+        if not b:
+            continue
+        delta = {k: v - b.get(k, 0) for k, v in a.items() if isinstance(v, int) and v - b.get(k, 0)}
+        if delta.get("volu", 0) + delta.get("nonv", 0) > 0:
+            masks = {k: a[k] for k in ("State", "SigPnd", "ShdPnd", "SigBlk", "SigCgt") if k in a}
+            rows.append((a.get("Name", "?"), tid, delta, masks))
+    rows.sort(key=lambda r: -(r[2].get("volu", 0) + r[2].get("nonv", 0)))
+    return [{"name": n, "tid": t, "delta": d, **m} for n, t, d, m in rows[:10]]
+
+
+def wakers_start(tids, seconds):
+    """Who wakes `tids` over the next `seconds` (sudo bpftrace where the machine has it, else None): the waking
+    task's name and kernel stack at each sched_waking, and the signals made for them. A wake that never returns
+    to userspace (a futex sleep the kernel restarts) shows here and nowhere else. Read it with `wakers_read`."""
+    if not tids or not shutil.which("bpftrace"):
+        return None
+    tids = sorted(int(t) for t in tids)
+    # A long || chain fails the verifier (the default arm at day 1 has many threads): past 32 tids, the tid range,
+    # and `wakers_read` keeps only the tui's own.
+    cond = (" || ".join(f"args->pid == {t}" for t in tids) if len(tids) <= 32
+            else f"args->pid >= {tids[0]} && args->pid <= {tids[-1]}")
+    # sched_waking fires in the waker's own context (sched_wakeup can run later, from the target CPU's IPI).
+    prog = ("tracepoint:sched:sched_waking /" + cond + "/ { @w[args->pid, comm, kstack(8), ustack(4)] = count(); } "
+            "tracepoint:signal:signal_generate /" + cond + "/ { @s[args->pid, args->sig, comm] = count(); } "
+            f"interval:s:{int(seconds)} {{ exit(); }}")
+    try:
+        return subprocess.Popen(["sudo", "-n", "bpftrace", "-e", prog], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+    except OSError:
+        return None
+
+
+def wakers_read(proc, keep=(), timeout=60):
+    """`wakers_start`'s counts by (woken tid, waker, stack), only for the tids in `keep` when given; {} with no
+    bpftrace."""
+    if proc is None:
+        return {}
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.SubprocessError as exc:
+        proc.kill()
+        out, err = proc.communicate()
+        err = f"{exc} {err}"
+    found = {}
+    # Each map line starts "@" at a line start; a ustack symbol can hold "@" too (C++/Rust demangled names).
+    for block in ("\n" + out).split("\n@")[1:]:
+        head, _, count = block.rpartition("]:")
+        key = " ".join(x.strip() for x in head.split("\n") if x.strip()).replace("  ", " ")
+        tid = re.match(r"\w+\[(\d+)", key)
+        if keep and tid and int(tid.group(1)) not in keep:
+            continue
+        try:
+            found[key[:400]] = int(count.strip().split()[0])
+        except (ValueError, IndexError):
+            pass
+    if not found:
+        found["none " + ((err.strip() + " " + out.strip()).replace("\n", " | ")[-300:] or "no wakes")] = 0
+    return found
+
+
 def idle_window(top, seconds, disks):
     """Per-role totals: memory at the end, CPU and wakeups over `seconds` of nothing."""
+    tui_threads, pid_at = thread_detail(top.get("tui")), last_pid()
+    try:
+        with open(f"/proc/{top.get('tui')}/timers") as f:
+            tui_timers = f.read().strip().replace("\n", " | ")[:600]
+    except (OSError, TypeError):
+        tui_timers = "-"
     before = snapshot(top)
     log_at = os.path.getsize(TUI_LOG[0]) if TUI_LOG and os.path.exists(TUI_LOG[0]) else None
+    tracer = wakers_start(sorted(tui_threads), seconds)
+    # The window itself only sleeps: a sampler reading the threads' /proc files would wake them (it did: the
+    # output-store writer woke once per read). The futex states are read in a second window after this one.
     time.sleep(seconds)  # sleep-ok: the idle window itself, the span CPU and wakeups are measured over
     after = snapshot(top)
-    commits = {}
+    threads = thread_delta(tui_threads, thread_detail(top.get("tui")))
+    woken_by = wakers_read(tracer, {int(t) for t in tui_threads})
+    # The second window: each thread's futex state, read every 20 ms, and the wakes those reads make (INFINITE-SAMPLED
+    # is the sampled one, to compare with the window above).
+    quiet_at = thread_detail(top.get("tui"))
+    syncer = busy_thread_states(top.get("tui"), ("sqlite-wal-sync", "mux-output-stor"), seconds, every=0.02,
+                                futexes=True)
+    quiet = thread_delta(quiet_at, thread_detail(top.get("tui")))
+    pids_made = last_pid() - pid_at
+    commits, wakes, asked = {}, {}, set()
     if log_at is not None:
         with open(TUI_LOG[0], "rb") as f:
             f.seek(log_at)
@@ -309,6 +444,15 @@ def idle_window(top, seconds, disks):
                 m = re.search(r"registry-commit thread=(\S+)", line)
                 if m:
                     commits[m.group(1)] = commits.get(m.group(1), 0) + 1
+                # The debug seam's wake lines (who woke, why): the syncer's wakes by database, the output
+                # store's turns and the logs that asked it for another pass, with how many terminals asked.
+                w = re.search(r"idle-wake (\S+ \S+)(?: db=(\S+))?(?: owed=(\S+))?(?: terminal=(\S+))?", line)
+                if w:
+                    key = " ".join(x for x in (w.group(1), w.group(2), w.group(3) and f"owed={w.group(3)}",
+                                               w.group(4) and "terminal") if x)
+                    wakes[key] = wakes.get(key, 0) + 1
+                    if w.group(4):
+                        asked.add(w.group(4))
     roles = {}
     for pid, s in after.items():
         r = roles.setdefault(s["role"], {"count": 0, "threads": 0, "rss": 0, "pss": 0, "fds": 0, "cpu_s": 0.0,
@@ -360,7 +504,72 @@ def idle_window(top, seconds, disks):
     for r in roles.values():
         r["pss_mb"] = round(r.pop("pss") / 1048576, 2)
         r["rss_mb"] = round(r.pop("rss") / 1048576, 2)
-    return {"total": total, "roles": roles, "disk": disk, "files": file_groups(disks), "commits": commits, "window": seconds}
+    return {"total": total, "roles": roles, "disk": disk, "files": file_groups(disks), "commits": commits,
+            "syncer": syncer, "window": seconds,
+            "wakes": wakes, "wake_terminals": len(asked),
+            "threads": threads, "pids_made": pids_made, "timers": tui_timers, "wakers": woken_by, "settle": SETTLED[-1] if SETTLED else None,
+            "quiet": quiet}
+
+
+def busy_thread_states(pid, name, seconds, every=0.2, futexes=False):
+    """Sleeps `seconds` (the idle window) and meanwhile reads, every `every` s, what each thread of `pid` called
+    `name` is doing: its syscall number (or running) and kernel wait channel, with the WAL files' sizes at the end.
+    Names what a woken syncer thread was in (a checkpoint's I/O, a condvar wait) without strace."""
+    states, deadline = {}, time.monotonic() + seconds
+    while True:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        time.sleep(min(every, left))  # sleep-ok: the idle window itself, sampled in steps
+        if not (IS_LINUX and pid):
+            continue
+        try:
+            tids = os.listdir(f"/proc/{pid}/task")
+        except OSError:
+            continue
+        for tid in tids:
+            if futexes:
+                # Every thread's futex word and whether its wait has a deadline: two threads on one word, or a
+                # thread that moves between a condvar's word and its mutex's, name who wakes whom.
+                try:
+                    with open(f"/proc/{pid}/task/{tid}/comm") as f:
+                        comm = f.read().strip()
+                    with open(f"/proc/{pid}/task/{tid}/syscall") as f:
+                        fields = f.read().split()
+                    key = (f"{comm}/{tid}:{fields[0]}:{fields[1]}:{fields[2]}:t{int(fields[4], 16) != 0}"
+                           if fields and fields[0] == "202" and len(fields) > 4 else f"{comm}/{tid}:{fields[0] if fields else '?'}")
+                except OSError as exc:
+                    key = f"{tid}:err{exc.errno}"
+                except (IndexError, ValueError):
+                    continue
+                futex_states = states.setdefault("futex", {})
+                futex_states[key] = futex_states.get(key, 0) + 1
+                continue
+            try:
+                with open(f"/proc/{pid}/task/{tid}/comm") as f:
+                    if f.read().strip() not in name:
+                        continue
+                with open(f"/proc/{pid}/task/{tid}/syscall") as f:
+                    call = f.read().split()[0]
+                with open(f"/proc/{pid}/task/{tid}/wchan") as f:
+                    wchan = f.read().strip() or "-"
+            except OSError as exc:
+                # A running thread has no syscall to read (EAGAIN): say so instead of dropping the sample.
+                try:
+                    with open(f"/proc/{pid}/task/{tid}/comm") as f:
+                        if f.read().strip() in name:
+                            key = f"{tid}:err{exc.errno}"
+                            states[key] = states.get(key, 0) + 1
+                except OSError:
+                    pass
+                continue
+            except IndexError:
+                continue
+            key = f"{tid}:{call}:{wchan}"
+            states[key] = states.get(key, 0) + 1
+    if futexes:
+        return states.get("futex", {})
+    return dict(sorted(states.items(), key=lambda kv: -kv[1])[:12])
 
 
 # ------------------------------------------------------------------ sockets
@@ -426,6 +635,7 @@ class Run:
     def __init__(self, args, count):
         self.args, self.count = args, count
         self.root = tempfile.mkdtemp(prefix=f"inf{count}-", dir=args.root_dir)
+        self.clock_advanced = 0
         self.acp_home = os.path.join(self.root, "acpmux")
         self.tui_root = os.path.join(self.root, "tui")
         os.makedirs(self.acp_home, mode=0o700)
@@ -468,6 +678,10 @@ class Run:
             env["CMUX_TUI_TERMINAL_HOST_MODEL"] = self.args.terminal_host_model
         # The agent holder under test (acpmux agent_host/custody.rs), never the caller's.
         env["ACPMUX_AGENT_HOLDER"] = "1" if self.args.agent_holder == "on" else "0"
+        # Chat eviction under test (acpmux hub/evict.rs, on by default in acpmux), never the caller's: the
+        # product's period fast-forwarded like the idle timer, or 0, off. None (an older caller) is the
+        # binary's own default.
+        env.pop("ACPMUX_EVICT_IDLE_SECS", None)
         if self.args.evict_idle_secs is not None:
             env["ACPMUX_EVICT_IDLE_SECS"] = str(self.args.evict_idle_secs)
         # Lazy start under test (cmux-tui mux/terminal_respawn/lazy.rs, CMUX_TUI_LAZY_START, on by default in
@@ -502,7 +716,10 @@ class Run:
                                     "--terminal-reap-grace-seconds", str(self.args.reap_grace_secs)]
                                    # --free-idle-seconds: the daemon's own freeing timer (workspaces.freeing.*), shortened.
                                    + (["--freeing-idle-seconds", str(self.args.free_idle_seconds)]
-                                      if self.args.free_idle_seconds else []),
+                                      if self.args.free_idle_seconds else [])
+                                   # --day-clock-seconds: the freeing timer's measure clock, advanced once a day.
+                                   + (["--measure-freeing-clock-fifo", self.clock_fifo()]
+                                      if self.args.day_clock_seconds else []),
                                    stdout=log_file, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                    env=self.env(), start_new_session=True)
         self.procs.append(tui)
@@ -519,6 +736,42 @@ class Run:
         self.top = {"acpmux": acp.pid, "tui": tui.pid}
         self.disks = {"acpmux_home": self.acp_home, "tui_state": os.path.join(self.tui_root, "state"),
                       "tui_home": os.path.join(self.tui_root, "home")}
+
+    def clock_fifo(self):
+        path = os.path.join(self.root, "freeing-clock.fifo")
+        if not os.path.exists(path):
+            os.mkfifo(path, 0o600)
+        return path
+
+    def advance_day_clock(self):
+        """--day-clock-seconds: let a day pass for cmux-tui's freeing timer (the measure clock, idle_freeing.rs)
+        and wait for its pass: one on the clock as it was, then one a day later (tui.log says when done)."""
+        seconds = self.args.day_clock_seconds
+        if not seconds:
+            return
+        done = "measure freeing clock advanced"
+        before = open(TUI_LOG[0], errors="replace").read().count(done)
+        deadline = time.monotonic() + 120
+        fd = None
+        while fd is None:
+            try:
+                fd = os.open(self.clock_fifo(), os.O_WRONLY | os.O_NONBLOCK)
+            except OSError as exc:  # ENXIO: the daemon's reader is between two opens
+                if time.monotonic() >= deadline:
+                    self.error("measure clock open", exc)
+                    return
+                time.sleep(0.05)  # bench: the daemon reopens its FIFO right after a writer closes
+        try:
+            os.write(fd, f"{seconds}\n".encode())
+        finally:
+            os.close(fd)
+        while time.monotonic() < deadline:
+            if open(TUI_LOG[0], errors="replace").read().count(done) > before:
+                self.clock_advanced += seconds
+                log(f"N={self.count} freeing clock: advanced {seconds} s (total {self.clock_advanced} s), pass done")
+                return
+            time.sleep(0.25)  # bench: waiting for the daemon's freeing pass it asked for (bounded)
+        self.error("measure clock pass", RuntimeError(f"no '{done}' in tui.log within 120 s"))
 
     def wait_for(self, check, proc, what, seconds=60):
         deadline = time.monotonic() + seconds
@@ -686,8 +939,8 @@ class Run:
 
     def open_probe(self, k):
         """--open-probe K: opens K idle chats as the app does (attach, newest 400 records), each on a fresh
-        connection, after the last idle window so it moves no memory number. With --evict-idle-secs those
-        chats are evicted rows, so this is the open of an evicted chat; without it, of a resident one."""
+        connection, after the last idle window so it moves no memory number. With eviction on (the default) those
+        chats are evicted rows, so this is the open of an evicted chat; with --evict-idle-secs=0, of a resident one."""
         picks = random.Random(self.count).sample(self.idle, min(k, len(self.idle)))
         took = []
         for sid in picks:
@@ -744,7 +997,7 @@ class Run:
 
     def park_idle(self):
         """--park-idle: what the app's freeing tier does to a hibernated workspace (CmuxNextHibernation
-        WorkspaceFreeingPlanner, `workspaces.freeing.*`, off by default): `park-tabs` on every tab of the run's
+        WorkspaceFreeingPlanner, `workspaces.freeing.*`, on by default after a day idle): `park-tabs` on every tab of the run's
         workspaces. The shells end, the tabs stay (dead, `relaunch.on_show`); non-terminal tabs are left as they
         are. Headless cmux-tui has no app, so without this no shell is ever freed here."""
         if not self.args.park_idle or not self.workspaces:
@@ -768,7 +1021,8 @@ class Run:
     def report_freed(self):
         """--free-idle-seconds: how many of the run's terminal tabs the daemon's freeing timer parked (dead tabs
         that start again on show), logged after each settle; no request parks anything here."""
-        if not (self.args.free_idle_seconds or self.args.lazy_start == "on") or not self.workspaces:
+        if not (self.args.free_idle_seconds or self.args.day_clock_seconds or self.args.lazy_start == "on") \
+                or not self.workspaces:
             return
         tui = Tui(self.tui_sock, timeout=300)
         try:
@@ -778,7 +1032,9 @@ class Run:
                     for tab in pane.get("tabs", []) if tab.get("kind", "pty") == "pty"]
             freed = sum(1 for tab in tabs if tab.get("dead"))
             self.parked = freed
-            what = "freeing timer" if self.args.free_idle_seconds else "lazy start"
+            what = ("freeing timer" if self.args.free_idle_seconds else
+                    f"freeing timer (measure clock +{self.clock_advanced} s) and lazy start" if self.args.day_clock_seconds
+                    else "lazy start")
             log(f"N={self.count} {what}: {freed} of {len(tabs)} terminal tabs parked")
         except (OSError, RuntimeError, ValueError) as exc:
             self.error("list-workspaces", exc)
@@ -862,6 +1118,8 @@ class Run:
                     os.kill(pid, signal.SIGCONT)
                 except ProcessLookupError:
                     pass
+        # The day is over for the freeing timer too (a simulated day lasts seconds, the timer's idle time a day).
+        self.advance_day_clock()
         return self.turns
 
 
@@ -911,11 +1169,62 @@ def settle(args, top):
         same = same + 1 if now == last else 1
         last = now
         if same >= reads:
-            return
+            break
         if time.monotonic() >= deadline:
             log(f"settle: the process trees did not hold still for {args.settle} s within {bound:g} s; sampling anyway")
-            return
+            break
         time.sleep(0.25)  # the poll interval of the process trees
+    settle_io(args, top)
+
+
+SETTLED = []  # settle_io's last drain, for the next window's INFINITE-DAY line
+
+
+def tui_switches(tui):
+    """The tui's context switches summed over its threads, from /proc/<tid>/status (a read that wakes nothing;
+    /proc/<tid>/syscall did)."""
+    threads = thread_detail(tui)
+    return sum(d.get("volu", 0) + d.get("nonv", 0) for d in threads.values()) if threads else None
+
+
+# The product's deferred durability: the output store syncs every tail file written since the last sync together,
+# TAIL_SYNC_INTERVAL (cmux-tui-core output_store.rs, 30 s) after the first such write; the registry's WAL syncer
+# runs its checkpoint with it. Quiet that short of it says nothing: the sync is a timer still waiting.
+TAIL_SYNC_SECONDS = 30.0
+
+
+def settle_io(args, top):
+    """Then the durability work that parking or closing started: ~30 s after the park's tail writes, one pass
+    fsyncs every tail written (one per parked terminal) and the registry's WAL syncer checkpoints, and their
+    threads wake once per I/O completion (jbd2 commit, page write-back). A window opened before that counts a
+    one-off burst as idle wakeups (the parked arm's 63-87/s at n=1000). Wait until the tui has switched at most
+    3 times in 3 s for TAIL_SYNC_SECONDS + 3 s, from here and from its last busy span, bounded by 180 s.
+    INFINITE-SETTLE (and INFINITE-DAY settle=) logs the drain and the switches it waited out, so the burst stays
+    visible; bounded=yes means the tui never went quiet, and the window then counts it."""
+    tui = top.get("tui")
+    start = time.monotonic()
+    first = tui_switches(tui)
+    marks, busy_at, hold = [(start, first)], start, TAIL_SYNC_SECONDS + 3.0
+    while True:
+        time.sleep(0.25)  # the poll interval of the tui's switch counts
+        now, n = time.monotonic(), tui_switches(tui)
+        if n is None or first is None:
+            SETTLED.append("drain_s=0 switches=- bounded=no")
+            log("INFINITE-SETTLE " + SETTLED[-1])
+            return
+        marks.append((now, n))
+        while len(marks) > 1 and now - marks[1][0] >= 3.0:
+            marks.pop(0)
+        if now - marks[0][0] >= 3.0 and n - marks[0][1] > 3:
+            busy_at = now
+        if now - busy_at >= hold:
+            SETTLED.append(f"drain_s={now - start:.1f} switches={n - first} bounded=no")
+            log("INFINITE-SETTLE " + SETTLED[-1])
+            return
+        if now - start >= 180.0:
+            SETTLED.append(f"drain_s={now - start:.1f} switches={n - first} bounded=yes")
+            log("INFINITE-SETTLE " + SETTLED[-1])
+            return
 
 
 def dhat_mark(day):
@@ -935,7 +1244,8 @@ def dhat_mark(day):
 
 def run_count(args, count):
     run = Run(args, count)
-    result = {"count": count, "samples": []}
+    result = {"count": count, "samples": [], "freeing_clock": {
+        "kind": "measure" if args.day_clock_seconds else "wall", "advance_s_per_day": args.day_clock_seconds}}
     try:
         run.start()
         if args.heap_profile_at:
@@ -970,7 +1280,7 @@ def run_count(args, count):
             settle(args, run.top)
             run.report_freed()
             s = idle_window(run.top, args.window, run.disks)
-            s.update(day=number, turns=turns, seconds=spent)
+            s.update(day=number, turns=turns, seconds=spent, freeing_clock_s=run.clock_advanced)
             result["samples"].append(s)
             log(f"N={count} day {number} ({spent} s, {turns} turns): {json.dumps(s['total'])}")
             if number in args.dhat_mark_days:
@@ -1011,9 +1321,39 @@ def report(results):
         for s in r["samples"]:
             t_ = s["total"]
             print(f"INFINITE-DAY {n} day={s['day']} mb={t_['pss_mb']} cpu={t_['cpu_pct']} wk={t_['wakeups_per_s']} "
-                  f"procs={t_['procs']} thr={t_.get('threads')} fds={t_['fds']} disk={json.dumps(s['disk'])}", flush=True)
+                  f"procs={t_['procs']} thr={t_.get('threads')} fds={t_['fds']} disk={json.dumps(s['disk'])} "
+                  f"settle={s.get('settle')!r}", flush=True)
             print(f"INFINITE-COMMITS {n} day={s['day']} per_s={round(sum(s.get('commits', {}).values()) / max(1, s.get('window', 1)), 2)} "
                   f"by_thread={json.dumps(dict(sorted(s.get('commits', {}).items(), key=lambda kv: -kv[1])[:12]))}", flush=True)
+            print(f"INFINITE-SYNCER {n} day={s['day']} states={len(s.get('syncer', {}))} "
+                  f"wal={json.dumps({k: v for k, v in s.get('files', {}).items() if k.endswith('-wal')})}", flush=True)
+            print(f"INFINITE-WAKES {n} day={s['day']} terminals={s.get('wake_terminals', 0)} "
+                  f"by={json.dumps(dict(sorted(s.get('wakes', {}).items(), key=lambda kv: -kv[1])[:12]))}", flush=True)
+            print(f"INFINITE-THREADS {n} day={s['day']} pids_made={s.get('pids_made')} timers={s.get('timers')!r}",
+                  flush=True)
+            woke = set()
+            for row in s.get("threads", []):
+                woke.add(row["tid"])
+                print(f"INFINITE-THREAD {n} day={s['day']} {row['name']}/{row['tid']} {json.dumps(row['delta'])} "
+                      f"blk={row.get('SigBlk')} cgt={row.get('SigCgt')} pnd={row.get('SigPnd')}/{row.get('ShdPnd')}",
+                      flush=True)
+            for row in s.get("quiet", []):
+                print(f"INFINITE-SAMPLED {n} day={s['day']} {row['name']}/{row['tid']} {json.dumps(row['delta'])}",
+                      flush=True)
+            for key, count in sorted(s.get("wakers", {}).items(), key=lambda kv: -kv[1] if isinstance(kv[1], int) else 0)[:12]:
+                print(f"INFINITE-WAKER {n} day={s['day']} {count} {key}", flush=True)
+            # The woken threads' futex states first, then the rest of the words more than one thread sleeps on.
+            fx = s.get("syncer", {})
+            for key, count in sorted(fx.items(), key=lambda kv: -kv[1]):
+                if key.split(":")[0].split("/")[-1] in woke:
+                    print(f"INFINITE-FUTEX {n} day={s['day']} {key} {count}", flush=True)
+            words = {}
+            for key in fx:
+                parts = key.split(":")
+                if len(parts) >= 4:
+                    words.setdefault(parts[2], set()).add(parts[0])
+            print(f"INFINITE-FUTEX-SHARED {n} day={s['day']} "
+                  f"{json.dumps({w: sorted(t) for w, t in words.items() if len(t) > 1})}", flush=True)
             for k, v in (sorted(s["roles"].items()) if s is r["samples"][0] or s is r["samples"][-1] else []):
                 top_cmds = sorted(v.get("cmds", {}).items(), key=lambda kv: -kv[1])[:2]
                 print(f"INFINITE-ROLE {n} day={s['day']} {k} n={v['count']} thr={v.get('threads')} mb={v['pss_mb']} "
@@ -1079,8 +1419,8 @@ def main():
     p.add_argument("--idle-child-secs", type=int, default=5, help="ACPMUX_IDLE_CHILD_SECS (product: 120)")
     p.add_argument("--reap-grace-secs", type=int, default=5,
                    help="cmux-tui --terminal-reap-grace-seconds (the app's owner: 30)")
-    p.add_argument("--evict-idle-secs", type=int, default=None,
-                   help="ACPMUX_EVICT_IDLE_SECS: evict chats idle this long to a compact row (off when unset)")
+    p.add_argument("--evict-idle-secs", type=int, default=5,
+                   help="ACPMUX_EVICT_IDLE_SECS: evict chats idle this long to a compact row (product: 600; 0: off)")
     p.add_argument("--resident-cap", type=int, default=0,
                    help="ACPMUX_RESIDENT_CAP: keep at most this many chats in memory, the least recently used "
                         "evicted past it (off when 0)")
@@ -1102,11 +1442,17 @@ def main():
     p.add_argument("--browser-tabs", action="store_true", help="a browser tab in each workspace too (model only)")
     p.add_argument("--park-idle", action="store_true",
                    help="park every tab of the run's workspaces after the open and each day (park-tabs), as the app's "
-                        "freeing tier does to hibernated workspaces when workspaces.freeing is on (off by default)")
+                        "freeing tier does to hibernated workspaces (workspaces.freeing, on by default, after a day idle)")
     p.add_argument("--free-idle-seconds", type=int, default=0,
                    help="start cmux-tui with --freeing-idle-seconds N: the daemon's own freeing timer parks every "
-                        "terminal idle at its prompt with no client for N seconds (workspaces.freeing.*, off by "
-                        "default), with no park-tabs request; 0 (default) leaves it off")
+                        "terminal idle at its prompt with no client for N seconds (workspaces.freeing.*, on by default "
+                        "with a day's idle time, which a simulated day never reaches), with no park-tabs request; 0 "
+                        "(default) passes nothing, so the settings file decides")
+    p.add_argument("--day-clock-seconds", type=int, default=86400,
+                   help="start cmux-tui on the freeing timer's measure clock (--measure-freeing-clock-fifo) and advance "
+                        "it this many seconds at the end of each simulated day (default 86400: a day passes for the timer, "
+                        "at the product's idle time, workspaces.freeing.idleMinutes 1440); 0: the wall clock, on which "
+                        "a simulated day of seconds never reaches the timer")
     p.add_argument("--lazy-start", choices=("off", "on"), default="on",
                    help="CMUX_TUI_LAZY_START for cmux-tui: on, a never-shown plain shell (new-workspace, new-tab, "
                         "create-terminal in a workspace no client shows) gets no shell or host until its first need "
@@ -1137,6 +1483,11 @@ def main():
           f"counts={args.counts} days={args.days} terminal_host_model={args.terminal_host_model} agent_holder={args.agent_holder} "
           f"browser_tabs={int(args.browser_tabs)} park_idle={int(args.park_idle)} "
           f"free_idle_seconds={args.free_idle_seconds} lazy_start={args.lazy_start}", flush=True)
+    # Which clock the freeing timer ran on: "day 1" is a real day for it (measure) or seconds (wall).
+    print("INFINITE-CLOCK " + (f"freeing_clock=measure advance_s_per_day={args.day_clock_seconds} "
+                               f"idle=product(workspaces.freeing.idleMinutes)" if args.day_clock_seconds else
+                               "freeing_clock=wall advance_s_per_day=0")
+          + (f" idle_override_s={args.free_idle_seconds}" if args.free_idle_seconds else ""), flush=True)
     results = []
     for count in (int(c) for c in args.counts.split(",")):
         try:
