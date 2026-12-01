@@ -70,6 +70,31 @@ extension FeedWebEngineBoundTests {
         }
     }
 
+    /// At the cap, a body holding a web view goes with its screen: it is deallocated, never let go first, and its web
+    /// view goes with it. A body on screen waiting for one gets a new one at once (the web view's `deinit` serves the
+    /// waiters), with nothing else asked of the list: no layout pass, no scroll, no other body asking.
+    @Test func aWebViewDeallocatedAtTheCapServesABodyWaitingForOne() async {
+        // No copy of the array outlives `hosts`: the body removed from it below must be able to go.
+        let window: UIWindow
+        var hosts: [WebMarkdownUIView]
+        (window, hosts) = Self.standaloneHosts(Self.bound + 1, tag: String(UUID().uuidString.prefix(8)))
+        defer { Self.tearDown(window, hosts) }
+        for host in hosts { Self.setNeed(host, .visible) }
+        let waiting = hosts.filter { !$0.isShowing }
+        #expect(!waiting.isEmpty, "no body waits with \(Self.bound + 1) on screen at the cap of \(Self.bound)")
+        guard !waiting.isEmpty, let index = hosts.firstIndex(where: \.isShowing) else { return }
+        // Not let go first: the body and its web view simply go (a cell the table discards, a screen deallocated).
+        weak var gone = hosts[index]
+        hosts[index].removeFromSuperview()
+        hosts.remove(at: index)
+        let served = { waiting.filter(\.isShowing).count }
+        await Self.wait(seconds: 5) { gone == nil && served() == 1 }
+        Self.report("lease-dealloc", "gone=\(gone == nil) waited=\(waiting.count) served=\(served()) census{\(Self.renderer.census)}")
+        #expect(gone == nil, "the body that went was not deallocated")
+        #expect(served() == 1, "\(served()) of \(waiting.count) waiting bodies on screen took a web view after one was deallocated under the cap")
+        #expect(Self.renderer.census.live <= Self.bound)
+    }
+
     /// At the cap, a list out of its window (`kept`) gives its web views to bodies that need one more, the one used
     /// least recently first. The lowest demand goes first, then the least recently used: a body near the screen keeps
     /// its web view though it was used longer ago than the kept ones, and a body on screen never loses one.
@@ -105,6 +130,8 @@ extension FeedWebEngineBoundTests {
     /// its drawing from the first frame, in the same web view: no text stand-in and no new web view.
     @Test func aFeedThatLeavesItsWindowShowsItsDrawingsAtOnceWhenItComesBack() async {
         await Self.withRig(rows: 30, "return") { rig in
+            let rested = await Self.restingWithRowsShown(rig)
+            #expect(rested, "before the Feed left its window, a row on screen showed no painted web view at rest within 8 s")
             let table = rig.table
             let shown = Self.onScreenCells(table).compactMap { cell in Self.webHost(in: cell).map { (cell, $0) } }
             let views = shown.map { Self.heldView($0.1) }

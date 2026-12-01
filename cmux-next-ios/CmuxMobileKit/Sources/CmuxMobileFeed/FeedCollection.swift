@@ -2371,6 +2371,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             guard let self else { return }
             self.settleTask = nil
             self.rowsSettled = true
+            // The rows' web bodies are granted by where they are (`syncWebBodies`), not told the Feed settled.
             self.applyHeldHeights()
             self.syncWebBodies()
             self.scheduleSpare()
