@@ -513,6 +513,11 @@ pub fn vars(scratch: &Path, agents: Agents, tools: &[&str]) -> Vec<(String, Stri
     // Saved peers dial at start, as before they waited to be used (`peer_demand.rs`): a test
     // that writes a peer into config.json reads it linked.
     env.push((acpmux::peer::DIAL_AT_START_ENV.into(), "1".into()));
+    // The socket's control plane on or off as the runner says (`control_plane.rs`): one build
+    // benches its before and after (`ACPMUX_CONTROL_PLANE=0`).
+    if let Ok(v) = std::env::var(acpmux::control_plane::ENV) {
+        env.push((acpmux::control_plane::ENV.into(), v));
+    }
     env
 }
 

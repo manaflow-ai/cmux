@@ -30,6 +30,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 
+/// Off by `0`, `off`, `false` or `no`; on otherwise (the default).
+pub const ENV: &str = "ACPMUX_CONTROL_PLANE";
 /// The control runtime's worker threads: one serving, one for a handler that blocks in place.
 pub const CONTROL_WORKERS: usize = 2;
 /// How far below the daemon's rank the main runtime's threads sit (Linux nice, relative). A
@@ -54,8 +56,7 @@ pub fn mark_daemon_process() {
 
 /// Whether the daemon splits its socket off (`ACPMUX_CONTROL_PLANE`, default on).
 pub fn enabled() -> bool {
-    DAEMON_PROCESS.load(Ordering::Relaxed)
-        && env_allows(std::env::var("ACPMUX_CONTROL_PLANE").ok().as_deref())
+    DAEMON_PROCESS.load(Ordering::Relaxed) && env_allows(std::env::var(ENV).ok().as_deref())
 }
 
 /// `ACPMUX_CONTROL_PLANE`'s value allows the plane: unset or anything but an off word.
@@ -144,6 +145,12 @@ impl<F: Future> Future for OnMain<F> {
     }
 }
 
+/// The daemon socket's tasks off the plane (its accept loop and connections): their owner.
+fn socket_scope() -> &'static cmux_scope::Scope {
+    static SCOPE: OnceLock<cmux_scope::Scope> = OnceLock::new();
+    SCOPE.get_or_init(|| cmux_scope::Scope::new("daemon socket"))
+}
+
 /// Spawn a connection's future: on the control plane under the main handle, else as before.
 pub fn spawn_connection<F>(fut: F)
 where
@@ -154,7 +161,7 @@ where
             p.control.spawn(OnMain { main: p.main.clone(), inner: Box::pin(fut) });
         }
         None => {
-            tokio::spawn(fut);
+            socket_scope().spawn_named("socket connection", fut);
         }
     }
 }
@@ -167,13 +174,14 @@ pub fn spawn_serving(
     v2: Option<std::sync::Arc<acpmux_core::life::V2>>,
 ) -> tokio::task::JoinHandle<anyhow::Result<()>> {
     let Some(p) = plane() else {
-        return tokio::spawn(crate::server::serve_unix_with_v2(hub, listener, v2));
+        return socket_scope()
+            .spawn_named("socket accept", crate::server::serve_unix_with_v2(hub, listener, v2));
     };
     let std_listener = match listener.into_std() {
         Ok(l) => l,
         Err(e) => {
             tracing::warn!("control plane: listener not movable, serving on the main runtime: {e}");
-            return tokio::spawn(async move {
+            return socket_scope().spawn_named("socket accept", async move {
                 Err(anyhow::anyhow!("control plane: listener lost moving it: {e}"))
             });
         }

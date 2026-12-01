@@ -1444,7 +1444,6 @@ pub(crate) fn serve_accepted(
         tracing::warn!(uid = ?uid, cred_err = ?cred_err, "refused a socket peer that is not this user");
         return;
     }
-    // On the socket's control plane when the daemon runs one (`control_plane.rs`).
     crate::control_plane::spawn_connection(async move {
         // Named by its audit token, read once here, never by pid.
         let peer = {
