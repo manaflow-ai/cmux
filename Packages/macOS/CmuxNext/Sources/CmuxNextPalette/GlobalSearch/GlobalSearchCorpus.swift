@@ -231,12 +231,11 @@ package nonisolated struct GlobalSearchCorpus: Sendable {
 
 extension GlobalSearchCorpus {
     /// The Rust corpus (`cmux_global_search_*`) and the Swift text it maps answers back to.
-    /// Searches are serialized by `searchLock`; `apply` takes only `state`'s lock, so a read
-    /// landing on the main actor never waits for a search. A search takes the pending texts and
-    /// the documents in one step under its own lock, so the Rust corpus and the documents it
-    /// maps to are always the same text.
-    // crash-allow: the Rust handle is used only under `searchLock`; the rest is in a Mutex.
-    nonisolated final class Index: @unchecked Sendable {
+    /// Searches are serialized by `search`, the lock that holds the Rust handle; `apply` takes
+    /// only `state`'s lock, so a read landing on the main actor never waits for a search. A
+    /// search takes the pending texts and the documents in one step under its own lock, so the
+    /// Rust corpus and the documents it maps to are always the same text.
+    nonisolated final class Index: Sendable {
         nonisolated private struct State {
             var documents: [Document]
             var unreadable: Int
@@ -245,20 +244,21 @@ extension GlobalSearchCorpus {
         }
 
         private let state: Mutex<State>
-        private let searchLock = Mutex(())
-        // crash-allow: used only under `searchLock`.
-        nonisolated(unsafe) private let handle: OpaquePointer?
+        /// The Rust corpus: every call on it holds this lock.
+        private let search: Mutex<OpaquePointer?>
 
         init(documents: [Document], unreadable: Int) {
             state = Mutex(State(documents: documents, unreadable: unreadable))
             let titles = (try? JSONEncoder().encode(documents.map(\.title))) ?? Data("[]".utf8)
-            handle = titles.withUnsafeBytes { bytes in
+            search = Mutex(titles.withUnsafeBytes { bytes in
                 cmux_global_search_new(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count)
-            }
+            })
         }
 
         deinit {
-            if let handle { cmux_global_search_free(handle) }
+            search.withLock { handle in
+                if let handle { cmux_global_search_free(handle) }
+            }
         }
 
         var documents: [Document] { state.withLock { $0.documents } }
@@ -290,7 +290,7 @@ extension GlobalSearchCorpus {
         }
 
         func hits(_ words: [String], limit: Int) -> (hits: [Hit], limited: Bool, linesScanned: Int) {
-            searchLock.withLock { _ -> (hits: [Hit], limited: Bool, linesScanned: Int) in
+            search.withLock { handle -> (hits: [Hit], limited: Bool, linesScanned: Int) in
                 // A newer key cancelled this one while it waited for the lock: let that one run.
                 guard !Task.isCancelled, let handle else { return ([], false, 0) }
                 let (documents, landed) = state.withLock { state -> ([Document], [Int]) in
