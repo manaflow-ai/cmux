@@ -13,6 +13,7 @@ use serde_json::{Map, Value, json};
 
 use super::agent_session_attach::agent_session_link::{AcpmuxLink, Inbound, LinkError};
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// `identify` advertises it: this daemon serves `mobile-chat-sessions`,
 /// `mobile-chat-history` and `mobile-chat-send`, which the Mac's mobile host

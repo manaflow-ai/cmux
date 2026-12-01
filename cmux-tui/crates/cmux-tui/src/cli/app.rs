@@ -48,10 +48,12 @@ mod launch_times;
 mod live;
 mod mac_screen_replay;
 mod machine_ports;
+mod move_wait;
 mod nightly;
 mod open;
 mod open_link;
 mod page;
+mod perf_doctor;
 mod phone;
 mod published;
 mod record;
@@ -201,6 +203,9 @@ pub(super) enum AppCommand {
         params: Value,
         seconds: u64,
     },
+    /// `app perf doctor`: the perf probes, stalls, layout work and per-process CPU and memory over one
+    /// window, in one report (app/perf_doctor.rs).
+    PerfDoctor(perf_doctor::Command),
     /// `mac_screen.replay` + `.state` polls (app/mac_screen_replay.rs).
     MacScreenReplay(mac_screen_replay::Replay),
     /// `app chat memory`: `agent.chat.memory` pids, read here (app/chat_memory.rs).
@@ -368,6 +373,7 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "perf") => {
             chat_perf::parse(rest)?
         }
+        ("app", Some("perf")) => perf_doctor::parse(rest)?,
         // `mac_screen.replay`: a recording in a hostless tab, then Decode/Present.
         ("app", Some("mac-screen-replay")) => mac_screen_replay::parse(rest)?,
         ("app", Some("chat")) if rest.get(1).is_some_and(|verb| verb == "memory") => {
@@ -1104,6 +1110,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         AppCommand::ChatPerf { params, seconds } => {
             return Ran::Done(chat_perf::run(global, stream, params, seconds));
         }
+        AppCommand::PerfDoctor(command) => {
+            return Ran::Done(perf_doctor::run(global, stream, &command));
+        }
         AppCommand::MacScreenReplay(replay) => {
             return Ran::Done(mac_screen_replay::run(global, stream, replay));
         }
@@ -1207,6 +1216,7 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         .map(|state| super::mac_screen_view::keys(&state));
     let response = match wait::request(global, stream, method, &params, timeout)
         .and_then(|response| join_change(global, stream, method, &params, timeout, response))
+        .and_then(|response| settle_move(global, stream, method, &params, timeout, response))
     {
         Ok(response) => response,
         Err(error) => {
@@ -1304,6 +1314,32 @@ fn join_change(
             insert_run_key(&mut again, None).map_err(|error| json!({ "message": error }))?;
             wait::request(global, stream, method, &again, timeout)
         },
+    )
+}
+
+/// A Move to Cloud or Bring Back Local still going when the app's 40 s wait ended: joined under
+/// its own key until it ends (app/move_wait.rs), never run again.
+fn settle_move(
+    global: &GlobalArgs,
+    stream: &mut UnixStream,
+    method: &str,
+    params: &Value,
+    timeout: Option<Duration>,
+    response: Result<Value, Value>,
+) -> Result<Result<Value, Value>, Value> {
+    if !move_wait::waits(method, params) {
+        return Ok(response);
+    }
+    let again = move_wait::join_params(params);
+    move_wait::settle(
+        response,
+        move_wait::MOVE_LIMIT,
+        Instant::now,
+        || match global.output {
+            OutputMode::Human => eprintln!("{}", move_wait::note(params)),
+            OutputMode::Json | OutputMode::JsonLines | OutputMode::Quiet => {}
+        },
+        || wait::request(global, stream, method, &again, timeout),
     )
 }
 

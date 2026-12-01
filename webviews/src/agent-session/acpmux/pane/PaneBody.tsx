@@ -343,7 +343,7 @@ export type PaneBodyDeps = NewTabShown &
     setReplaying: React.Dispatch<React.SetStateAction<string | undefined>>;
     folds: Folds;
     minimapVisible: boolean;
-    columnEndReserve: 0 | 204;
+    columnEndReserve: number;
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
@@ -1152,7 +1152,6 @@ export function drawPaneBody({
                     {...(newTab.cloudStartedProject ? { cloudStartedProject: newTab.cloudStartedProject } : {})}
                     {...(newTab.startsRemote ? { startsRemote: true } : {})}
                     knownProjects={newTabKnownProjects}
-                    {...(newTab.openTabs ? { openTabs: newTab.openTabs } : {})}
                     // The field takes keys from its first render (the host's buffer hands them over at
                     // once); only a submit waits for acpmux (`whenHandshaken`).
                     inputToken={newTab.inputToken}
@@ -1639,9 +1638,6 @@ export function drawPaneBody({
                   )}
                   onMove={held("computerUse.move", (_session: string, move: ComputerUsePreviewMove) =>
                     ignoreFailure(callNative("chat.computerUsePreview", { action: "place", ...move })),
-                  )}
-                  onShow={held("computerUse.show", () =>
-                    ignoreFailure(callNative("chat.computerUsePreview", { action: "show" })),
                   )}
                 />
                 {environmentCardNode}

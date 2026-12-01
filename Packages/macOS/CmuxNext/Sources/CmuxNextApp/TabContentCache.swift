@@ -190,6 +190,7 @@ final class TabContentCache {
         browserTabs = BrowserTabService(daemon: daemon, cef: cef, privacy: BrowserTabPrivacy { [weak localhost] in
             localhost?.isSignInApprovalTab($0) == true
         })
+        browserTabs.onIncognitoStartURLStored = { [weak self] tabID in self?.pageInstalls.bump([tabID], installed: false) }
         wireNotices()
     }
 
