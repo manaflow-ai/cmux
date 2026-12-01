@@ -342,6 +342,25 @@ def _helper_walk_out_of_time() -> bool:
     return _walk_deadline is not None and time.monotonic() > _walk_deadline
 
 
+def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedProcess]:
+    """`git grep -I -l -F` for `tokens` over the tree, stopped at the walk's deadline.
+
+    The deadline was checked only between searches, so one search started just before it ran on:
+    with 31 other workers reading the tree, a search takes 50-100 s, and the walk answered at
+    300 s against a 150 s budget. None when the search fails or the deadline stops it, which the
+    walk reads as "could not search" and answers every area, as it did past the deadline before.
+    """
+    command = ["git", "-C", str(root), "grep", "-I", "-l", "-F"]
+    for token in tokens:
+        command += ["-e", token]
+    timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None
+    return result if result.returncode in (0, 1) else None
+
+
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     """Tracked files that name `token` as a whole name, not inside a longer one.
 
@@ -357,17 +376,54 @@ def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     return named
 
 
+def _prefetch_naming(root: Path, tokens: Iterable[str]) -> None:
+    """Fills the classification's cache for every token in `tokens` it lacks with one `git grep`.
+
+    One whole-tree `git grep` costs the same for one `-e` as for forty: it reads every tracked file
+    either way, and that read is the cost (3.4 s a token alone on a lane VM, 108 s with 31 others
+    running, 2026-11-30, which made the 32-worker test run pass the walk's budget). The batch's hits
+    map back to tokens by each file's bytes, as `git grep -F -e TOKEN` alone matches, then by the same
+    whole-name rule, so every token gets the answer _files_naming_uncached() would give. A failed
+    search or read fills nothing, and each token then searches alone, as before. Outside a
+    classification (no cache) it does nothing.
+    """
+    if _naming_cache is None:
+        return
+    todo = sorted({token for token in tokens if token and (str(root), token) not in _naming_cache})
+    if len(todo) < 2 or not _tree_is_complete(str(root)):
+        return
+    result = _grep_tree(root, todo)
+    if result is None:
+        return
+    hits: dict[str, list[str]] = {token: [] for token in todo}
+    for candidate in result.stdout.splitlines():
+        try:
+            data = (root / candidate).read_bytes()
+        except OSError:
+            return
+        matched = [token for token in todo if token.encode("utf-8") in data]
+        if not matched:
+            continue
+        text = data.decode("utf-8", errors="replace")
+        for token in matched:
+            if _whole_name(token).search(text):
+                hits[token].append(candidate)
+    for token in todo:
+        _naming_cache[(str(root), token)] = hits[token]
+
+
+def _whole_name(token: str) -> "re.Pattern[str]":
+    return re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+
+
 def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
     if not _tree_is_complete(str(root)):
         return None
-    result = subprocess.run(
-        # -I: a binary file (an image, an archive) names no helper.
-        ["git", "-C", str(root), "grep", "-I", "-l", "-F", "-e", token],
-        capture_output=True, text=True,
-    )
-    if result.returncode not in (0, 1):
+    # -I: a binary file (an image, an archive) names no helper.
+    result = _grep_tree(root, [token])
+    if result is None:
         return None
-    whole_name = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])")
+    whole_name = _whole_name(token)
     named = []
     for candidate in result.stdout.splitlines():
         try:
@@ -977,6 +1033,8 @@ def ci_helper_areas(
         visited_tokens.add(token)
         if _helper_walk_out_of_time():
             return every_area(f"the helper walk passed its {_helper_walk_budget_s():g} s budget ({HELPER_WALK_BUDGET_ENV})")
+        # The tokens still waiting are searched with this one: one tree read, not one each.
+        _prefetch_naming(root, [token, *tokens])
         referrers = _files_naming(root, token)
         if referrers is None:
             return every_area(f"could not search for {token}")
@@ -1042,6 +1100,7 @@ def ci_helper_areas(
                     tokens.append(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
+                    _prefetch_naming(root, [referrer, *tokens])
                     runners = _files_naming(root, referrer)
                     if runners is None:
                         return every_area(f"could not search for {referrer}")
@@ -2007,6 +2066,13 @@ def _classify_paths(paths, *, ci_workflow_areas, macos_workflow_areas, test_regi
                     macos, web, agent_session_web, release_build, swift_package_candidates,
                     test_references, helper_root, macos_ios_packages) -> ChangeAreas:
     """classify_files()'s per-path loop, inside one helper-walk scope."""
+    paths = list(paths)
+    # Every script the walk may start from is searched in one tree read before the loop (cmux#62625's
+    # 110 scripts were 110 reads); a stem no walk asks for costs nothing more than that read.
+    _prefetch_naming(helper_root, [
+        Path(path).stem for path in map(normalize_path, paths)
+        if path and (is_walkable_script(path) or is_unowned_ci_helper(path))
+    ])
     for raw_path in paths:
         path = normalize_path(raw_path)
         if not path:

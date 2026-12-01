@@ -2664,6 +2664,26 @@ def test_the_helper_walk_searches_each_token_once_and_ends_by_its_budget() -> No
             os.environ[module.HELPER_WALK_BUDGET_ENV] = previous
 
 
+def test_a_search_started_inside_the_budget_ends_at_it() -> None:
+    """The deadline was checked only between searches: under the 32-worker suite one search took
+    50-100 s, so a search started at 140 s ran the walk to ~300 s against its 150 s budget. Each
+    search now gets what is left of the budget as its timeout, and one stopped there answers every
+    area, as a walk past its budget did before."""
+    head = _helper_repo({**ROUTED_TREE, "scripts/ci/wrapper.sh": "python3 scripts/ci/helper.py\n"})
+    real_run = subprocess.run
+    timeouts: list[float] = []
+
+    def slow_grep(cmd, *args, **kwargs):
+        if isinstance(cmd, list) and "grep" in cmd and "-F" in cmd:
+            timeouts.append(kwargs.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout") or 0)
+        return real_run(cmd, *args, **kwargs)
+
+    with patch.object(module.subprocess, "run", slow_grep), module._helper_walk_scope():
+        assert module.ci_helper_areas("scripts/ci/helper.py", head, GUARD_ONLY_REFERENCES) is None
+    assert timeouts and all(t is not None and 0 <= t <= module._helper_walk_budget_s() for t in timeouts), timeouts
+
+
 def test_helper_a_test_only_unrouted_workflows_run_names_reaches_no_lane() -> None:
     """feat-cmux-next's cmux-next.yml and nightly.yml, outside ci.yml's call tree, run tests (the
     checks-workflow test, the nightly strip test) that name ci.yml helpers. Such a test is a dead end
