@@ -1,5 +1,6 @@
 import { MenuGroup, MenuItem, MenuRadioGroup, MenuRadioItem } from "../../../ui/Menu";
 import { CLOUD_PLANS, cloudSizeWords, isCloudSize, type CloudPlanId, type CloudPlanView } from "../cloudPlans";
+import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
 import { cloudSizeRows, cloudSizeShort } from "./cloudOptionsModel";
 import type { CloudOptionsSectionProps } from "./types";
@@ -7,8 +8,8 @@ import type { CloudOptionsSectionProps } from "./types";
 const DEFAULT = "";
 
 /// The machine a Cloud start takes: Default (Settings > Cloud > Default Machine Size, the host applies it) or a
-/// ladder size. Sizes past the plan's largest (`cloudMachine.list` `plan.max_size`) are disabled and say which plan
-/// includes them; the section ends with that plan's Upgrade, which opens its checkout (`cloud.plan.subscribe`).
+/// ladder size. Sizes past the plan's largest (`cloudMachine.list` `plan.max_size`), or every size with no Cloud plan,
+/// are disabled with a lock and say which plan includes them; the section ends with that plan's Upgrade, which opens its checkout (`cloud.plan.subscribe`).
 export function MachineSizeSection({
   value,
   onChange,
@@ -37,6 +38,7 @@ export function MachineSizeSection({
             <span className="acpmux-menu-description">{t("cloudOptions.sizeDefaultDetail")}</span>
           </span>
         </MenuRadioItem>
+        {/* visible-only-ok: fixed 5-item cloud size ladder (sm..2xl) */}
         {rows.map((row) => (
           <MenuRadioItem
             key={row.size}
@@ -48,8 +50,17 @@ export function MachineSizeSection({
           >
             <span className="acpmux-menu-text" data-cloud-size={row.size} data-locked={row.locked || undefined}>
               <span className="acpmux-menu-label">{cloudSizeShort(row.size)}</span>
-              <span className="acpmux-menu-description">{cloudSizeWords(row.size, t)}</span>
+              <span className="acpmux-menu-description">
+                {row.locked && row.upgradePlan
+                  ? `${cloudSizeWords(row.size, t)} · ${t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[row.upgradePlan].name })}`
+                  : cloudSizeWords(row.size, t)}
+              </span>
             </span>
+            {row.locked && (
+              <span className="acpmux-cloud-options-lock" data-plan-lock={row.upgradePlan ?? ""}>
+                <LockIcon />
+              </span>
+            )}
           </MenuRadioItem>
         ))}
       </MenuRadioGroup>

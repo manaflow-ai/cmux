@@ -1,4 +1,5 @@
 public import CmuxNextDaemon
+internal import CmuxNextHomeModel
 public import Foundation
 
 /// The idempotency key of one chief tab creation (`origin` + `mutation_id`
@@ -26,7 +27,7 @@ public final class HomeChiefTabKey {
     /// person may move the chief tab out of the home, and a moved tab still
     /// counts (a second chief tab is never created). `dock.chief_tab_open`.
     public static func isOpen(chief: String, in workspaces: [WorkspaceModel]) -> Bool {
-        dockRule("dock.chief_tab_open", OpenRequest(chief: chief, workspaces: workspaces.map(DockWorkspace.init)), fallback: false)
+        dockRule("dock.chief_tab_open", HomeRules.ChiefTabKeyOpenRequest(chief: chief, workspaces: workspaces.map(DockWorkspace.init)), fallback: false)
     }
 
     /// The key of the next creation: the pending one, else a new one.
@@ -39,7 +40,7 @@ public final class HomeChiefTabKey {
 
     /// `key`'s creation ended (the tab exists, or the store refused the key
     /// because its tab closed). A newer pending key stays.
-    func settle(_ key: String) { _ = step(.settleKey(key)) }
+    func settle(_ key: String) { _ = step(.settleKey(key: key)) }
 
     /// One connect: nothing while the chief tab is open; else one keyed
     /// create through `send`. A `frontend_browser_key_closed` refusal (the
@@ -63,70 +64,15 @@ public final class HomeChiefTabKey {
                 retried = true
                 continue
             }
-            return step(.sent(key)).created
+            return step(.sent(key: key)).created
         }
         return false
     }
 
-    private func step(_ event: KeyEvent) -> KeyStep {
-        let reply = dockRule("dock.chief_tab_key_step", StepRequest(state: .init(pending: pending), event: event),
-                             fallback: KeyStep(state: .init(pending: pending), send: nil, fail: true, created: false))
+    private func step(_ event: HomeRules.ChiefTabKeyEvent) -> HomeRules.ChiefTabKeyStep {
+        let reply = dockRule("dock.chief_tab_key_step", HomeRules.ChiefTabKeyStepRequest(state: .init(pending: pending), event: event),
+                             fallback: HomeRules.ChiefTabKeyStep(state: .init(pending: pending), send: nil, fail: true, created: false))
         pending = reply.state.pending
         return reply
-    }
-
-    private nonisolated struct OpenRequest: Encodable {
-        var chief: String
-        var workspaces: [DockWorkspace]
-    }
-
-    private nonisolated struct KeyState: Codable {
-        var pending: String?
-    }
-
-    private nonisolated enum KeyEvent: Encodable {
-        case begin(chiefTabOpen: Bool, fresh: String)
-        case sent(String)
-        case failed(key: String, code: String?, fresh: String, retried: Bool)
-        case settle
-        case settleKey(String)
-
-        private enum Keys: String, CodingKey { case type, chiefTabOpen, fresh, key, code, retried }
-
-        func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: Keys.self)
-            switch self {
-            case let .begin(open, fresh):
-                try c.encode("begin", forKey: .type)
-                try c.encode(open, forKey: .chiefTabOpen)
-                try c.encode(fresh, forKey: .fresh)
-            case let .sent(key):
-                try c.encode("sent", forKey: .type)
-                try c.encode(key, forKey: .key)
-            case let .failed(key, code, fresh, retried):
-                try c.encode("failed", forKey: .type)
-                try c.encode(key, forKey: .key)
-                try c.encodeIfPresent(code, forKey: .code)
-                try c.encode(fresh, forKey: .fresh)
-                try c.encode(retried, forKey: .retried)
-            case .settle:
-                try c.encode("settle", forKey: .type)
-            case let .settleKey(key):
-                try c.encode("settleKey", forKey: .type)
-                try c.encode(key, forKey: .key)
-            }
-        }
-    }
-
-    private nonisolated struct StepRequest: Encodable {
-        var state: KeyState
-        var event: KeyEvent
-    }
-
-    private nonisolated struct KeyStep: Decodable {
-        var state: KeyState
-        var send: String?
-        var fail: Bool
-        var created: Bool
     }
 }

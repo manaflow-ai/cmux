@@ -40,7 +40,7 @@ use crate::gesture::{Gesture, PermissionOptions};
 use crate::reply::filtered_reply;
 use crate::sessions::PaneSessions;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -212,6 +212,13 @@ impl Pane {
 ///   stripped|null, "initialize_keys": [..], "dropped": [..], "params":
 ///   cause|null, "answers": cause|null}` ([`frame_rules`]), the params and
 ///   answers rules for a host that keeps its own pane state.
+/// - `check_frame` `{text, is_first, remote_wire?, local_app_token?,
+///   mode_fields?, scope: {sessions, handoff_sources, owned_handoffs},
+///   denies: {permission: {option: deny}}, questions: {permission:
+///   [keys]|null}}`: the [`checked_json`] reply plus `initialize_keys`,
+///   `unknown_params`, `rule` and `session` ([`check_frame_op`]), the whole
+///   off-main check for a host that keeps its own pane state and decides the
+///   click itself ([`crate::check::check_frame_host_click`]).
 /// - `agent_pane_tunables` `{}`: `{"tunables": [..], "choices": {..}}`, the
 ///   agent pane's Debug Settings declarations ([`crate::agent_pane_tunables`]).
 /// - `agent_pane_document` `{top_strip, thought_header, thought_fold,
@@ -305,6 +312,7 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "session_routing" => crate::session_routing::call(request).ok_or(ERR_INVALID),
         "frame_rules" => frame_rules(request).ok_or(ERR_INVALID),
+        "check_frame" => check_frame_op(request).ok_or(ERR_INVALID),
         "agent_pane_tunables" => Ok(crate::agent_pane_tunables::table()),
         "agent_pane_document" => crate::agent_pane_tunables::document(request).ok_or(ERR_INVALID),
         "pull_request_view" => crate::pull_request::call_view(request).ok_or(ERR_INVALID),
@@ -830,6 +838,99 @@ pub fn frame_rules(request: &Value) -> Option<Value> {
         "params": params,
         "answers": answers,
     }))
+}
+
+/// The pane's sessions as a host sent them (Swift `AcpmuxPaneSessions`), read
+/// as [`PaneSessions`] reads its own.
+struct SentScope {
+    sessions: BTreeSet<String>,
+    handoff_sources: HashMap<String, String>,
+    owned_handoffs: BTreeSet<String>,
+}
+
+impl PaneScope for SentScope {
+    fn contains(&self, session: &str) -> bool {
+        self.sessions.contains(session)
+    }
+
+    fn holds_source(&self, params: &Map<String, Value>) -> bool {
+        if let Some(h) = params.get("handoffId").and_then(Value::as_str) {
+            return self.owned_handoffs.contains(h)
+                || self.handoff_sources.get(h).is_some_and(|src| self.sessions.contains(src));
+        }
+        params.get("sessionId").and_then(Value::as_str).is_some_and(|s| self.sessions.contains(s))
+    }
+}
+
+/// A list of strings; null or absent is None.
+fn string_set(value: Option<&Value>) -> Option<Option<BTreeSet<String>>> {
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned))
+            .collect::<Option<BTreeSet<String>>>()
+            .map(Some),
+        Some(_) => None,
+    }
+}
+
+/// An object of `T`s; absent is empty.
+fn object_of<T>(
+    value: Option<&Value>,
+    item: impl Fn(&Value) -> Option<T>,
+) -> Option<HashMap<String, T>> {
+    match value {
+        None | Some(Value::Null) => Some(HashMap::new()),
+        Some(Value::Object(map)) => map.iter().map(|(k, v)| Some((k.clone(), item(v)?))).collect(),
+        Some(_) => None,
+    }
+}
+
+/// The `check_frame` op: [`crate::check::check_frame_host_click`] on the
+/// state a host sent. None: a bad shape.
+pub fn check_frame_op(request: &Value) -> Option<Value> {
+    let text = request.get("text")?.as_str()?;
+    let is_first = request.get("is_first")?.as_bool()?;
+    let remote_wire = match request.get("remote_wire") {
+        None | Some(Value::Null) => false,
+        Some(value) => value.as_bool()?,
+    };
+    let token = match request.get("local_app_token") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_str()?),
+    };
+    let mode_fields = string_set(request.get("mode_fields"))?;
+    let scope = request.get("scope").filter(|s| !s.is_null());
+    if scope.is_some_and(|s| !s.is_object()) {
+        return None;
+    }
+    let field = |key: &str| scope.and_then(|s| s.get(key));
+    let scope = SentScope {
+        sessions: string_set(field("sessions"))?.unwrap_or_default(),
+        handoff_sources: object_of(field("handoff_sources"), |v| v.as_str().map(str::to_owned))?,
+        owned_handoffs: string_set(field("owned_handoffs"))?.unwrap_or_default(),
+    };
+    let denies = object_of(request.get("denies"), |v| object_of(Some(v), Value::as_bool))?;
+    let questions = object_of(request.get("questions"), |v| string_set(Some(v)))?;
+    let options = PermissionOptions::from_parts(denies, questions);
+    let state = FrameState {
+        is_first,
+        local_app_token: token,
+        mode_fields: mode_fields.as_ref(),
+        remote_wire,
+        gesture: Gesture::None,
+        scope: &scope,
+        options: &options,
+    };
+    let (checked, notes) = crate::check::check_frame_host_click(text, &state);
+    let mut reply = checked_json(checked);
+    let object = reply.as_object_mut()?;
+    object.insert("initialize_keys".into(), json!(notes.initialize_keys));
+    object.insert("unknown_params".into(), json!(notes.unknown_params));
+    object.insert("rule".into(), json!(notes.rule));
+    object.insert("session".into(), json!(notes.session));
+    Some(reply)
 }
 
 #[cfg(test)]
