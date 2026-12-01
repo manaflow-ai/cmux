@@ -243,8 +243,8 @@ final class WorkspacesHeightCache {
     /// Drops the heights of items the list no longer has, at every text size: a closed
     /// workspace's height never stays for the session.
     func prune(keeping ids: Set<String>) {
-        for size in Array(sizes.keys) {
-            sizes[size]?.entries = sizes[size]?.entries.filter { ids.contains($0.key) } ?? [:]
+        for (size, sized) in sizes {
+            sizes[size]?.entries = sized.entries.filter { ids.contains($0.key) }
         }
     }
 
