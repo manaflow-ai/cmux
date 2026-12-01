@@ -264,6 +264,7 @@ impl Hub {
             };
             match committed {
                 Ok(true) => {
+                    self.forget_history_fold(&session);
                     report.add(&session, stats);
                     if let Some(chat) = read_back {
                         report.read_back.push(json!({"sessionId": session.id,
