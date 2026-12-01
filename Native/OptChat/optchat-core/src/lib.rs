@@ -59,4 +59,3 @@ pub const MARKS: [usize; 3] = [50_000, 80_000, 100_000];
 /// it waited its bound (chief 2026-10-10: a user turn never waits more than
 /// 10 s on compaction; the spec's section 6 had no turn see it).
 pub const PLACEHOLDER: &str = "(not summarized yet: zoom it)";
-pub fn planted_optchat_break() -> u32 { "not a u32" }
