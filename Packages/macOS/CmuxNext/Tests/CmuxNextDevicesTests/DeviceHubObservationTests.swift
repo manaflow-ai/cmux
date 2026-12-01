@@ -134,6 +134,41 @@ import Testing
         #expect(hub.permissions[me.id] == keep, "a stale list pruned a device a newer list re-added")
     }
 
+    /// A list read that started first but lands after a newer one is dropped, with its prune: its older list would
+    /// overwrite the newer one and remove a viewer the newer list names.
+    @Test func anOlderListReadThatLandsLastIsDropped() async throws {
+        let reads = Locked(0)
+        let stub = StubHub { [me, host, viewer] request in
+            switch (request.method, request.url.path) {
+            case (_, "/v1/auth/stack"): return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#)
+            case ("GET", "/v1/devices"):
+                let index = reads.value
+                reads.set(index + 1)
+                let rows = [
+                    #"{"id":"\#(me.id)","name":"Studio","platform":"macos","agreementKey":"\#(me.agreementKey)","online":true,"macScreenShared":true}"#,
+                    #"{"id":"\#(host.id)","name":"Host","platform":"macos","agreementKey":"\#(host.agreementKey)","online":true,"macScreenShared":true}"#,
+                ]
+                if index == 0 {
+                    Thread.sleep(forTimeInterval: 0.5) // the first read answers last, without the viewer
+                    return (200, #"{"devices":[\#(rows.joined(separator: ","))]}"#)
+                }
+                let viewerRow = #"{"id":"\#(viewer.id)","name":"Phone","platform":"ios","agreementKey":"\#(viewer.agreementKey)","online":true}"#
+                return (200, #"{"devices":[\#((rows + [viewerRow]).joined(separator: ","))]}"#)
+            default: return (200, #"{"permissions":[]}"#)
+            }
+        }
+        let hub = DeviceHub(client: makeClient(stub, identity: me), secrets: MemoryRelaySecretStore(), deviceName: "Studio", now: fixedNow)
+        let keep = [HubPermission(viewerId: viewer.id, scope: .full)]
+        hub.permissions = [me.id: keep]
+        let older = Task { await hub.refreshDevices() }
+        let deadline = ContinuousClock.now + .seconds(10)
+        while reads.value == 0, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        await hub.refreshDevices()
+        await older.value
+        #expect(hub.devices.contains { $0.id == viewer.id }, "the older list overwrote the newer one")
+        #expect(hub.permissions[me.id] == keep, "the older list's prune removed a viewer the newer list names")
+    }
+
     /// A host whose list a permission read replaced while the walk ran is pruned from that newer list, not skipped.
     @Test func aHostReadDuringTheWalkIsStillPruned() async {
         let hub = hub(Locked(list(online: true, seen: 1)))

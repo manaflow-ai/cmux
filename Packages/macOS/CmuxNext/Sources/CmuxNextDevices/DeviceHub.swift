@@ -105,8 +105,11 @@ public final class DeviceHub {
     @ObservationIgnored var savedNotListed: Set<String> = []
     /// Bumped by start and stop: an answer from an older run is dropped.
     @ObservationIgnored private(set) var generation = 0
-    /// Bumped by each device list that lands: a prune for an older list is dropped (`generation`: start and stop).
+    /// The token of the newest device list read that landed: a prune for an older list is dropped, and so is an
+    /// older read that lands after a newer one (`generation`: start and stop).
     @ObservationIgnored var listedRead = 0
+    /// Device list reads started: each takes the next token before it waits, so reads that land out of order are told apart.
+    @ObservationIgnored private var listReadsStarted = 0
     /// Tests only: runs after a permission prune's walk, before its result is written (a read landing meanwhile).
     @ObservationIgnored var afterPermissionWalk: (@MainActor () async -> Void)?
 
@@ -457,18 +460,21 @@ public final class DeviceHub {
 
     public func refreshDevices() async {
         let run = generation
+        listReadsStarted += 1
+        let read = listReadsStarted
         do {
             let client = self.client
             let value = try await Self.within(listDeadline, what: "the device list") { try await client.devices() }
-            guard run == generation else { return }
+            // A read that started before one that already landed has the older list: drop it and its prune.
+            guard run == generation, read > listedRead else { return }
+            listedRead = read
             // An unchanged list writes nothing: each write wakes every observer of `devices`.
             if devices != value { devices = value }
-            listedRead += 1
             if !devicesListed { devicesListed = true }
             if devicesListError != nil { devicesListError = nil }
             let listsThis = value.contains { $0.id == identity.id }
             logger.info("device hub list read: \(value.count, privacy: .public) devices, this device listed: \(listsThis, privacy: .public)")
-            await forgetPermissions(notListedIn: value.map(\.id), run: run, read: listedRead)
+            await forgetPermissions(notListedIn: value.map(\.id), run: run, read: read)
         } catch {
             guard run == generation else { return }
             fail(error)
