@@ -390,7 +390,7 @@ async function main(): Promise<number> {
         throw new Error(`no reply from ${chief} in ${REPLY_DEADLINE_MS / 1000} s; newest rows ${await rowsSeen(api, conversation)}`);
       }
       return { value: null, detail: `reply in ${Math.round((Date.now() - sentAt) / 1000)} s: ${JSON.stringify(reply.text.slice(0, 200))}` };
-    }, (e) => e instanceof CredentialSpent).catch((e) => {
+    }, process.env, (e) => e instanceof CredentialSpent).catch((e) => {
       if (!(e instanceof CredentialSpent)) throw e;
       J.record({ step: appStep, status: "skip", ms: Date.now() - appT0, detail: e.message });
       J.skip(webStep, "the owner credential's usage window is spent (above)");
