@@ -67,6 +67,19 @@ class Values(unittest.TestCase):
         run["flings"].append({"error": "no transcript"})
         self.assertIsNone(csr.run_values(run)["scroll_frame_ms"])
 
+    def test_a_fling_that_went_less_far_than_asked_is_no_frame_time(self):
+        # A chat shorter than --fling-px flings slower than the rest: its frames would measure the speed.
+        run = launch(fling_px=20_000)
+        run["flings"][0]["distance_px"] = 20_000
+        self.assertEqual(csr.run_values(run)["scroll_frame_ms"], 9.0)
+        run["flings"][0]["distance_px"] = 12_000
+        self.assertIsNone(csr.run_values(run)["scroll_frame_ms"])
+        del run["flings"][0]["distance_px"]
+        self.assertIsNone(csr.run_values(run)["scroll_frame_ms"], "no distance read is no proof it went as far")
+
+    def test_a_launch_kept_before_fling_px_still_reads(self):
+        self.assertEqual(csr.run_values(launch())["scroll_frame_ms"], 9.0)
+
     def test_a_failed_launch_makes_every_axis_missing(self):
         values, why = csr.size_values({"runs": [launch(), {"error": "the app exited during the open"}]})
         self.assertTrue(all(v is None for v in values.values()))

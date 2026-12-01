@@ -22,6 +22,8 @@ public struct AgentPaneDebugAutomationArguments {
         case "fling":
             var options: [String: Any] = ["wait": params["wait"]?.boolValue == true]
             if let nominal = params["nominal_ms"]?.doubleValue { options["nominal_ms"] = nominal }
+            // How far up the fling goes (debug.ts `distance_px`), so chats of every length fling at one speed.
+            if let distance = params["distance_px"]?.doubleValue { options["distance_px"] = distance }
             return [params["seconds"]?.doubleValue ?? 3, options]
         case "perf_stats":
             return [["raw": params["raw"]?.boolValue == true] as [String: Any]]
