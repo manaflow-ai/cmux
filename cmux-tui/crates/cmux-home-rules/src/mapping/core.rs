@@ -554,6 +554,32 @@ fn summary_reply(request: SummaryRequest) -> Result<SummaryReply, OpError> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SummariesRequest {
+    summaries: Vec<wire::Summary>,
+    #[serde(default)]
+    chief_name: Option<String>,
+}
+
+#[derive(Serialize)]
+struct SummariesReply {
+    summaries: Vec<home::Summary>,
+}
+
+/// `mapping.summaries {summaries, chiefName?}` → `{summaries}`: `mapping.summary` for every head of
+/// an inbox read in one call (RFD 0226 slice 8), in the order given.
+pub fn summaries_op(request: &Value) -> Result<Value, OpError> {
+    ops::reply(&summaries_reply(ops::parse(request)?)?)
+}
+
+fn summaries_reply(request: SummariesRequest) -> Result<SummariesReply, OpError> {
+    let chief = chief_name(&request.chief_name);
+    Ok(SummariesReply {
+        summaries: request.summaries.iter().map(|head| summary(head, chief)).collect(),
+    })
+}
+
+#[derive(Deserialize)]
 struct ThreadRequest {
     summary: wire::ThreadSummary,
     #[serde(default)]
@@ -645,6 +671,7 @@ fn history_page_reply(request: PageRequest) -> Result<home::HistoryPage, OpError
 pub fn call_bytes(name: &str, bytes: &[u8]) -> Option<Result<Vec<u8>, OpError>> {
     match name {
         "summary" => ops::typed_bytes(bytes, summary_reply),
+        "summaries" => ops::typed_bytes(bytes, summaries_reply),
         "threadPage" => ops::typed_bytes(bytes, thread_page_reply),
         "conversationPage" => ops::typed_bytes(bytes, conversation_page_reply),
         "historyPage" => ops::typed_bytes(bytes, history_page_reply),
