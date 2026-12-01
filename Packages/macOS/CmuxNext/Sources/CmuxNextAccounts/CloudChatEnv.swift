@@ -6,70 +6,118 @@ import os
 
 private let chatEnvLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "cloud.chatEnv")
 
-/// A Cloud chat's picked variables (the composer's Cloud options, ``AgentPaneCloudEnvVar``) on its machine.
+/// A Cloud chat's picked variables (the composer's Cloud options, ``AgentPaneCloudEnvVar``) on its machine, in two
+/// ways (``plan(_:cwd:)``):
 ///
-/// They go the way a machine's declared secrets go (CloudHandlers+Machine `deliverSecrets`): sealed on this Mac to
-/// the machine's daemon key, written by it to `~/.config/cmux/machine-secrets.env`, which `machine.env` sources for
-/// the machine's shells and agents. That file holds exactly one set (`replace-machine-secrets`), so a chat's
-/// variables go together with the declared secrets this Mac holds for that machine, and ``Ledger`` keeps which ones
-/// chats added (names, folder and file; dependency values, which are plain and already on the platform) so a later
-/// `cmux cloud deliver-secrets` delivers them again (``withChatValues(_:machine:root:)``) instead of clearing them.
-/// A folder value is read from the folder's file at each delivery and never kept.
+/// - A folder value whose name looks like a credential (``AgentPaneCloudFolderEnv/looksSecret(_:)``) is a secret: it
+///   never reaches the machine. It goes into the vault pinned to its hosts (``CloudChatSecrets``, cmux-platform
+///   `/v1/machines/{id}/chat-secrets`), the machine's network adds it to requests toward them, and the machine gets a
+///   placeholder (`cmux-secret://NAME`). One with no known host, or a value that can't be a header, isn't sent: the
+///   start is refused naming it, so the person turns it off rather than it landing on the machine.
+/// - A plain folder value, a dependency environment's plain variable and each secret's placeholder go the way a
+///   machine's declared secrets go (CloudHandlers+Machine `deliverSecrets`): sealed on this Mac to the machine's daemon
+///   key and written to `~/.config/cmux/machine-secrets.env`, which `machine.env` sources for its shells and agents.
+///   That file holds exactly one set (`replace-machine-secrets`), so they go together with the declared secrets this
+///   Mac holds for the machine, and ``Ledger`` keeps which ones chats added (plain folder names and file, dependency
+///   values, placeholders; never a secret's value) so a later `cmux cloud deliver-secrets` delivers them again
+///   (``withChatValues(_:machine:root:)``) instead of clearing them.
+///
+/// Any failure is thrown as a retryable ``CloudMoveFailure`` naming variables, never values: the start's card shows it.
 public enum CloudChatEnv {
-    /// Delivers `vars` for a chat started in `cwd` (this Mac's folder) to machine `machineID`, throwing a retryable
-    /// ``CloudMoveFailure`` if the user picked variables and delivery failed or was refused by the machine.
-    @MainActor
-    public static func deliverOrThrow(_ vars: [AgentPaneCloudEnvVar], cwd: String?, machineID: String, api: CloudDaemon, root: URL) async throws {
-        guard !vars.isEmpty else { return }
-        let ledgerURL = Ledger.url(root)
-        let chat = await Task.detached(priority: .userInitiated) {
-            Ledger.record(vars, cwd: cwd, machine: machineID, at: ledgerURL)
-            return Ledger.values(machine: machineID, at: ledgerURL)
-        }.value
-        guard !chat.isEmpty else { return }
-        let declared = await declaredValues(machineID, api: api)
-        do {
-            let delivered = try await api.deliverSealedSecrets(machineID, values: Ledger.merged(declared: declared, chat: chat))
-            guard case .wrote = delivered else {
-                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): the machine refused")
-                throw CloudMoveFailure(message: deliveryFailed, sendAgain: true)
-            }
-        } catch let failure as CloudMoveFailure {
-            throw failure
-        } catch {
-            chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed")
-            throw CloudMoveFailure(message: deliveryFailed, sendAgain: true)
-        }
+    /// How a start's variables go: plain values as variables, secrets through the vault, and the names that can't go.
+    public struct Plan: Sendable {
+        public var plain: [(name: String, value: String)] = []
+        public var secrets: [CloudChatSecrets.Secret] = []
+        /// Secrets with no host to pin them to, or a value no header can carry: never sent.
+        public var unsendable: [String] = []
+        /// The folder names that are secrets (kept out of the ledger's plain names).
+        public var secretNames: Set<String> = []
     }
 
-    static let deliveryFailed = String(localized: "cloudStart.envDeliveryFailed",
-                                       defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
+    /// The largest secret value a header carries (the platform's limit).
+    static let maxSecretBytes = 16 * 1024
 
-    /// Delivers `vars` for a chat started in `cwd` (this Mac's folder) to machine `machineID`, with the machine's own
-    /// declared secrets. Answers the names delivered (none when it could not); never throws, never logs a value.
+    /// `vars` for a chat in `cwd`, the folder's values read now. Blocking file work: callers run it off the main actor.
+    public nonisolated static func plan(_ vars: [AgentPaneCloudEnvVar], cwd: String?) -> Plan {
+        var plan = Plan()
+        let folderNames = Set(vars.compactMap { v -> String? in if case .folder = v.source { return v.name }; return nil })
+        for (name, value) in AgentPaneCloudEnvVar.values(vars, cwd: cwd) {
+            guard folderNames.contains(name), AgentPaneCloudFolderEnv.looksSecret(name) else {
+                plan.plain.append((name, value))
+                continue
+            }
+            plan.secretNames.insert(name)
+            let hosts = AgentPaneCloudFolderEnv.hosts(for: name)
+            if hosts.isEmpty || !headerValue(value) { plan.unsendable.append(name) } else {
+                plan.secrets.append(.init(name: name, value: value, hosts: hosts))
+            }
+        }
+        return plan
+    }
+
+    /// Whether `value` can stand in an HTTP header (printable ASCII or tab, 1 to 16 KiB).
+    nonisolated static func headerValue(_ value: String) -> Bool {
+        !value.isEmpty && value.utf8.count <= maxSecretBytes && value.utf8.allSatisfy { $0 == 9 || (0x20...0x7e).contains($0) }
+    }
+
+    /// Delivers `vars` for a chat started in `cwd` (this Mac's folder) to machine `machineID`: secrets through
+    /// `grant` (``CloudCLICall/chatSecrets(machine:secrets:signedIn:socket:)``), the rest sealed with the machine's own
+    /// declared secrets. Answers the names delivered; throws a retryable ``CloudMoveFailure`` naming what didn't go.
     @MainActor
-    public static func deliver(_ vars: [AgentPaneCloudEnvVar], cwd: String?, machineID: String, api: CloudDaemon, root: URL) async -> [String] {
+    public static func deliver(_ vars: [AgentPaneCloudEnvVar], cwd: String?, machineID: String, api: CloudDaemon, root: URL,
+                               grant: @MainActor ([CloudChatSecrets.Secret]) async -> CloudChatSecrets.Outcome) async throws -> [String] {
+        // A start that picked none leaves what an earlier chat on the machine set, as it always has.
         guard !vars.isEmpty else { return [] }
         let ledgerURL = Ledger.url(root)
+        let (plan, hadRouted) = await Task.detached(priority: .userInitiated) {
+            (Self.plan(vars, cwd: cwd), !(Ledger.load(ledgerURL)[machineID]?.routed ?? [:]).isEmpty)
+        }.value
+        if !plan.unsendable.isEmpty { throw failure(Strings.noHost(plan.unsendable), code: "cloud.chat_env.no_host") }
+        var placeholders: [String: String] = [:]
+        if !plan.secrets.isEmpty || hadRouted {
+            switch await grant(plan.secrets) {
+            case .granted(let env, _): placeholders = env.filter { name, _ in plan.secrets.contains { $0.name == name } }
+            case .refused(let code, _):
+                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): secrets refused \(code, privacy: .public)")
+                let names = plan.secrets.map(\.name)
+                throw failure(code == CloudChatSecrets.unavailableCode ? Strings.vaultOff(names) : Strings.failed, code: "cloud.chat_env.secrets")
+            }
+        }
         let chat = await Task.detached(priority: .userInitiated) {
-            Ledger.record(vars, cwd: cwd, machine: machineID, at: ledgerURL)
+            Ledger.record(vars, cwd: cwd, secrets: plan.secretNames, routed: placeholders, machine: machineID, at: ledgerURL)
             return Ledger.values(machine: machineID, at: ledgerURL)
         }.value
-        guard !chat.isEmpty else { return [] }
+        let delivered = plan.plain.map(\.name) + plan.secrets.map(\.name)
+        guard !chat.isEmpty || hadRouted else { return delivered }
         // The machine's declared secrets this Mac holds, read as its own delivery does; none when the machine has not
         // applied its config yet or the index is unreadable, so the chat's variables still arrive.
         let declared = await declaredValues(machineID, api: api)
+        let sealed: CloudDaemon.SealedDelivery
         do {
-            let delivered = try await api.deliverSealedSecrets(machineID, values: Ledger.merged(declared: declared, chat: chat))
-            guard case .wrote = delivered else {
-                chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): the machine refused")
-                return []
-            }
-            return chat.map(\.name)
+            sealed = try await api.deliverSealedSecrets(machineID, values: Ledger.merged(declared: declared, chat: chat))
         } catch {
             chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): transport failed")
-            return []
+            throw failure(Strings.failed, code: "cloud.chat_env.delivery")
         }
+        guard case .wrote = sealed else {
+            chatEnvLogger.warning("deliver(\(machineID, privacy: .public)): the machine refused")
+            throw failure(Strings.failed, code: "cloud.chat_env.delivery")
+        }
+        return delivered
+    }
+
+    /// ``deliver(_:cwd:machineID:api:root:grant:)`` with secrets set by the bundled `cmux` (`cli`) as the signed-in person
+    /// of `auth`, through this Mac's daemon at `socket()`.
+    @MainActor
+    public static func deliver(_ vars: [AgentPaneCloudEnvVar], cwd: String?, machineID: String, api: CloudDaemon, root: URL, cli: CloudCLICall,
+                               auth: CloudAuth, socket: @MainActor () async -> String?) async throws -> [String] {
+        try await deliver(vars, cwd: cwd, machineID: machineID, api: api, root: root) { secrets in
+            await cli.chatSecrets(machine: machineID, secrets: secrets, signedIn: auth, socket: await socket())
+        }
+    }
+
+    static func failure(_ message: String, code: String) -> CloudMoveFailure {
+        CloudMoveFailure(message: message, code: code, sendAgain: true)
     }
 
     /// `declared` (a machine's declared secrets about to be delivered) with the variables chats added to `machine`.
@@ -94,14 +142,33 @@ public enum CloudChatEnv {
         return (try? await KeychainSecrets().values(items)) ?? []
     }
 
+    /// The start card's text: names only, never a value.
+    enum Strings {
+        static func noHost(_ names: [String]) -> String {
+            String(localized: "cloudStart.chatEnv.noHost", defaultValue: "\(names.joined(separator: ", ")) looks like a secret with no known host, so it can't reach the Cloud machine safely. Turn it off in Cloud options, or add it to a Cloud environment with the host it is for.", bundle: .localizedModule)
+        }
+
+        static func vaultOff(_ names: [String]) -> String {
+            String(localized: "cloudStart.chatEnv.vaultOff", defaultValue: "Cloud can't keep \(names.joined(separator: ", ")) off the machine yet, so nothing was sent. Turn it off in Cloud options and send again.", bundle: .localizedModule)
+        }
+
+        static var failed: String {
+            String(localized: "cloudStart.envDeliveryFailed", defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
+        }
+    }
+
     /// Which variables chats added to each machine (`chat-env.json` beside `secret-ledger.json`, 0600): per machine the
-    /// chat's folder and each folder name with its file, and each dependency name with its plain value. Never a
-    /// folder value. Blocking file work: callers run it off the main actor.
+    /// chat's folder and each plain folder name with its file, each dependency name with its plain value, and each
+    /// secret's placeholder. Never a folder value, and never a secret's name as a folder name. Blocking file work:
+    /// callers run it off the main actor.
     public nonisolated enum Ledger {
         nonisolated struct Entry: Codable, Equatable, Sendable {
             var cwd: String?
             var folder: [String: String]
             var dependency: [String: String]
+            /// Each secret's placeholder (`cmux-secret://NAME`); absent in a ledger written before secrets went
+            /// through the vault.
+            var routed: [String: String]?
         }
 
         public static func url(_ root: URL) -> URL { root.appendingPathComponent("chat-env.json", isDirectory: false) }
@@ -111,13 +178,15 @@ public enum CloudChatEnv {
             return (try? JSONDecoder().decode([String: Entry].self, from: data)) ?? [:]
         }
 
-        /// Replaces machine `machine`'s entry with `vars` (the latest start on it names its set).
-        public static func record(_ vars: [AgentPaneCloudEnvVar], cwd: String?, machine: String, at url: URL) {
+        /// Replaces machine `machine`'s entry with `vars` (the latest start on it names its set): folder names in
+        /// `secrets` are left out (their placeholders are `routed`).
+        public static func record(_ vars: [AgentPaneCloudEnvVar], cwd: String?, secrets: Set<String> = [], routed: [String: String] = [:],
+                                  machine: String, at url: URL) {
             var all = load(url)
-            var entry = Entry(cwd: cwd, folder: [:], dependency: [:])
+            var entry = Entry(cwd: cwd, folder: [:], dependency: [:], routed: routed.isEmpty ? nil : routed)
             for v in vars {
                 switch v.source {
-                case .folder(let file): entry.folder[v.name] = file
+                case .folder(let file): if !secrets.contains(v.name) { entry.folder[v.name] = file }
                 case .dependency(_, let value): entry.dependency[v.name] = value
                 }
             }
@@ -128,15 +197,22 @@ public enum CloudChatEnv {
             try? FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
 
-        /// Machine `machine`'s chat variables now: dependency values, then the folder's current values (the folder
-        /// wins), each a name the machine takes (``CloudMachineSecrets/isName(_:)``).
+        /// Machine `machine`'s chat variables now: dependency values, then the folder's current plain values (the
+        /// folder wins), then each secret's placeholder; each a name the machine takes (``CloudMachineSecrets/isName(_:)``).
+        /// A folder name that looks like a secret is never read here, even from a ledger written before secrets went
+        /// through the vault: its value never goes to the machine.
         public static func values(machine: String, at url: URL) -> [(name: String, value: String)] {
             guard let entry = load(url)[machine] else { return [] }
             var vars = entry.dependency.sorted { $0.key < $1.key }.map {
                 AgentPaneCloudEnvVar(name: $0.key, source: .dependency(environment: nil, value: $0.value))
             }
-            vars += entry.folder.sorted { $0.key < $1.key }.map { AgentPaneCloudEnvVar(name: $0.key, source: .folder(file: $0.value)) }
-            return AgentPaneCloudEnvVar.values(vars, cwd: entry.cwd).filter { CloudMachineSecrets.isName($0.name) }
+            vars += entry.folder.sorted { $0.key < $1.key }.filter { !AgentPaneCloudFolderEnv.looksSecret($0.key) }.map {
+                AgentPaneCloudEnvVar(name: $0.key, source: .folder(file: $0.value))
+            }
+            let plain = AgentPaneCloudEnvVar.values(vars, cwd: entry.cwd)
+            let routed = (entry.routed ?? [:]).sorted { $0.key < $1.key }.map { (name: $0.key, value: $0.value) }
+            let routedNames = Set(routed.map(\.name))
+            return (plain.filter { !routedNames.contains($0.name) } + routed).filter { CloudMachineSecrets.isName($0.name) }
         }
 
         /// `declared` with `chat` over it: a name the chat sets replaces the declared value (the person picked it for
