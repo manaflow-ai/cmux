@@ -3,9 +3,10 @@ import * as Schema from "effect/Schema";
 
 import { compareSemverVersions } from "./semver.ts";
 
-// cmux ships the engine inside the app and pushes it to SSH hosts; there is no public release
-// feed to read. TODO(lane S): an SSH host gets the engine bundle from the Mac over SSH (or from a
-// cmux-hosted mirror named by CMUX_ENGINE_RELEASE_BASE_URL), never from upstream releases.
+// cmux ships the engine inside the app and copies it to SSH hosts itself
+// (packages/ssh/src/bundle.ts, docs/ssh-remotes.md); there is no public release feed to read and
+// SSH hosts never download one. The archive helpers below remain for `update` and service
+// installs, which only work with a cmux mirror named by CMUX_ENGINE_RELEASE_BASE_URL.
 const CLI_RELEASE_REPOSITORY = "";
 export const CLI_RELEASES_PAGE_URL = "https://cmux.com/download";
 export const CLI_RELEASE_CHECKSUMS_FILE = "SHA256SUMS";
@@ -45,7 +46,7 @@ export function cliArchiveFileName(version: string, platformKey: CliArchivePlatf
   return `cmux-engine-${version}-${platformKey}.${platformKey.startsWith("win32") ? "zip" : "tar.gz"}`;
 }
 
-/** Empty: archive downloads need CMUX_ENGINE_RELEASE_BASE_URL (a cmux mirror). TODO(lane S). */
+/** Empty: archive downloads need CMUX_ENGINE_RELEASE_BASE_URL (a cmux mirror). SSH hosts never use it. */
 const CLI_RELEASE_DEFAULT_BASE_URL = "";
 
 export function cliReleaseDownloadBaseUrl(

@@ -7,6 +7,10 @@
       "types": "./src/auth.ts",
       "import": "./src/auth.ts"
     },
+    "./bundle": {
+      "types": "./src/bundle.ts",
+      "import": "./src/bundle.ts"
+    },
     "./command": {
       "types": "./src/command.ts",
       "import": "./src/command.ts"
