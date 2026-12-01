@@ -38,7 +38,8 @@ public nonisolated struct CloudSavedChat {
     }
 
     /// The chat pane's tail of chat `session` on machine `machine` (`tailCache.ts` `tailFromHost`'s shape), or nil
-    /// when cmux Cloud keeps no copy of it, or a read fails. At most ten requests.
+    /// when cmux Cloud keeps no copy of it, or a read fails. At most ten requests, each body encoded and each answer decoded
+    /// off the main actor.
     @concurrent public static func tail(machine: String, session: String, post: Post) async -> Data? {
         guard machine.hasPrefix("vm_"), !machine.contains("/"), !session.isEmpty, !session.contains("/") else { return nil }
         var reads = Reads()

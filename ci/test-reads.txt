@@ -291,7 +291,6 @@ Packages/Shared/CmuxGhosttyKit/Package.swift
 Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Attachments/AttachmentMedia.swift
 Packages/Shared/CmuxHomeCore/Sources/CmuxHomeCore/Attachments/AttachmentPolicy.swift
 Packages/Shared/CmuxHomeRender/**
-Packages/Shared/CmuxHomeRender/.build/**
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Cmux/PaneHost.swift
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/Vendor/catalyst/Fixture.swift
 Packages/Shared/CmuxMessagesLab/Sources/MessagesLabSidebar/Vendor/appkit-native/SidebarView.swift
@@ -314,7 +313,6 @@ Packages/iOS/CmuxMobileShellModel/Tests/CmuxMobileShellModelTests/MacSurfaceRend
 Packages/iOS/CmuxTabsKit/**
 Packages/iOS/CmuxTabsKit/Package.swift
 Packages/macOS/AGENTS.md
-Packages/macOS/CmuxNext/.build/**
 Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm
 Packages/macOS/CmuxNext/Package.resolved
 Packages/macOS/CmuxNext/Package.swift
@@ -546,6 +544,13 @@ cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/set-test-notes.sh
 cmux-next-ios/scripts/testflight-build.sh
 cmux-next-ios/scripts/try.sh
+cmux-next-ios/verify/ACCEPTANCE.md
+cmux-next-ios/verify/agent-cli-hybrid
+cmux-next-ios/verify/alignment/alignscan.swift
+cmux-next-ios/verify/design/terminal/ACCEPTANCE.md
+cmux-next-ios/verify/parity-mac.md
+cmux-next-ios/verify/tui-fast-scroll.md
+cmux-next-ios/verify/url-truncation.md
 cmux-tui/Cargo.lock
 cmux-tui/Cargo.toml
 cmux-tui/README.md
@@ -737,7 +742,6 @@ cmux-tui/docs/chatgpt-auth-refresh-remote-lifecycle.md
 cmux-tui/docs/protocol.md
 cmux-tui/frontends/web/**
 cmux-tui/frontends/web/e2e/ghostty-terminal.e2e.mjs
-cmux-tui/frontends/web/node_modules/**
 cmux-tui/frontends/web/package.json
 cmux-tui/frontends/web/src/App.tsx
 cmux-tui/persisted-formats/formats.toml
@@ -765,8 +769,6 @@ cmux-tui/spec/gui-capabilities.json
 cmux-tui/spec/inventory.json
 cmux-tui/spec/resource-operations-v2.json
 cmux-tui/spec/sdk-schema.json
-cmux-tui/target/**
-cmux-tui/target/debug/**
 cmux-tui/vendor/**
 cmux-tui/vendor/smoltcp/src/lib.rs
 cmux.xcodeproj/project.pbxproj
@@ -829,7 +831,9 @@ ios/scripts/resolve_testflight_distribution.py
 ios/scripts/upload-app-store.sh
 ios/scripts/upload-testflight.sh
 ios/scripts/validate-app-store-release.sh
+mux/README.md
 mux/host/src/acpmux-client.ts
+mux/package.json
 persisted-formats/formats.toml
 plans/cmux-next/action-catalog.json
 plans/cmux-next/action-surfaces.json
@@ -945,7 +949,6 @@ web/i18n/routing.ts
 web/messages/en.json
 web/messages/fr.json
 web/messages/ja.json
-web/node_modules/**
 web/orpc/server/dashboard/billing.ts
 web/orpc/server/dashboard/schemas/billing.ts
 web/orpc/server/dashboard/team-billing.ts
@@ -1008,7 +1011,6 @@ webviews/bench/streaming-text-frames.bench.ts
 webviews/bun.lock
 webviews/dev-server/**
 webviews/dev-server/galleryHost.ts
-webviews/node_modules/**
 webviews/package.json
 webviews/scripts/**
 webviews/scripts/acpmux-protocol-codegen.ts

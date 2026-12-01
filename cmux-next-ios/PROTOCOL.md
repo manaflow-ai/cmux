@@ -191,7 +191,7 @@ Worker was deployed before its database migration; the message names it), `membe
 | `DELETE /v1/me` | → `{deleted:{devices:n}}` (0.7.0): purges everything the Worker stores for the caller (devices with their push tokens, team prefs) and evicts the caller's sockets: the caller's hub closes every socket with 4002 `removed` and forgets its devices and sessions. The app calls it first when the user deletes their account, then deletes the Stack account through cmux's account deletion (`DELETE <cmux API>/api/account`, as the main cmux app) |
 | `POST /v1/me/bootstrap` | `{teamId, devices:[{deviceId,kind,name}]}` (at most 4) → `{devices:[{device}\|{error}], macs:{macs}\|{error}, myMacs:{macs}\|{error}, ice:{iceServers,ttl,turn}\|{error}}`: the phone's launch in one round trip (added in 0.8.0). Each part is the response of its own route (`POST /v1/devices` with `teamId`, `GET /v1/teams/:teamId/macs`, `GET /v1/me/macs`, `GET /v1/ice`), run at once; a part's error does not fail the others. A 404 means an older service: make the separate calls |
 | `POST /v1/diagnostics/connectivity-incidents` | One state of a major connectivity incident (0.15.0; "Connectivity incidents" below) → `202 {accepted:true, route:"team"\|"test", note?:"duplicate"\|"rate_limited"}`; `403 not_team` / `email_unverified` for anyone whose verified Stack email is not on a cmux team domain; `409 conflict` for an incident id another account used; `502 user_unavailable` when Stack cannot be asked (retry) |
-| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
+| `GET /v1/health` | → `{ok:true, version, capabilities, stackProjects:[projectId], colo}` (accepted Stack projects, primary first; `capabilities` includes `sealed-chunk-cache-v1` from API 0.19.0 and `mailbox-withdraw-v1` from 0.20.0; `colo` is the Cloudflare colo that received the request, added in 0.6.0) |
 | `GET /v1/teams/:teamId/hub` | → `{ingressColo, hubColo, locationHint}`: diagnostics added in 0.6.0. Where this request entered Cloudflare, where the caller's hub runs (since 0.10.0 the hub is the caller's, whatever `teamId` names; the caller must still be a member of it), and the region a hub created by this request would get (`null` when unknown) |
 
 Every response carries `Server-Timing` (0.8.0): the steps it waited on, for example
@@ -2067,7 +2067,7 @@ The phone's link line names the path: "WireGuard direct", "WireGuard relay
 (and the same for WebRTC's TURN). cmux-mobile-host reports the path as
 `direct`, `turn`, `turn-tls`, `hop`, `https-relay` or `none` (`phone_up`, `phone_path`).
 
-## Tailscale-only links (`tailnet`; added 2026-11-23, backward compatible)
+## Tailscale-only links (`tailnet`, `tailnet-v1`; added 2026-11-23, backward compatible)
 
 Settings → Transport → **Tailscale only**: the phone reaches its Macs at their
 tailnet addresses through the Tailscale app's VPN, and cmux's own WireGuard, STUN,
@@ -2755,6 +2755,31 @@ Mac keeps the reply mailbox above as it is.
   Items not acked are sent again on the next socket.
 - `GET /v1/devices/:macId/mailbox/:id` adds `seq` and `expiresAt` for an item
   that has them; `expired` is reported once `expiresAt` passed unsettled.
+
+**Withdraw (Stop; `mailbox-withdraw-v1` in `/v1/health`, API 0.20.0).**
+
+- `DELETE /v1/devices/:macId/mailbox/:id?from=<phoneId>` takes back one held
+  item before the Mac has it. `from` must be the caller's own phone and the
+  phone that posted the item (`403 not_owner` otherwise; `404` for no such
+  item).
+- An item no Mac socket was sent: its blob is dropped, it is never delivered,
+  and the answer is `200 {state:"withdrawn"}`; a repeat answers the same, and
+  `GET` reports `withdrawn`. Its `seq` stays used: the Mac already allows the
+  gap.
+- An item already sent on a Mac socket (acked or not), applied or rejected:
+  `409 already_delivered`. The Mac has it or may have it; its outcome comes
+  from `GET` as before.
+
+**Limits per plan (API 0.20.0).** The Worker reads the bounds of held items
+(longer than 600 s) from one table keyed by the account's plan, the
+`MAILBOX_PLAN_LIMITS` setting (JSON: `{"<plan>": {holdMaxSec, holdItems,
+holdBytes, perDay}}`, each field optional). Absent, unreadable, or a plan not
+listed: the free limits, which every signed-in account gets: a hold up to
+86400 s, 64 items and 524288 sealed characters per (Mac, phone), 500 held
+posts a UTC day per account. `holdMaxSec` is capped at 86400 (the Mac refuses
+longer); a longer `hold` is cut to the plan's and `expiresAt` says so. Past
+the daily count: `429 rate_limited`. Clients never branch on a plan. Until the
+Worker learns an account's plan, every account is `free`.
 
 **Mac (hostd).**
 

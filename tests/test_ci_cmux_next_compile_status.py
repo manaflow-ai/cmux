@@ -100,12 +100,14 @@ def job() -> dict:
 
 
 def main_step(j: dict) -> dict:
-    """The job's work step: its first run step past the setup steps (the JOB_END_EPOCH record #67214 puts first,
-    and the step-scripts checkout's retry, which drops a failed checkout's repository)."""
-    return next(step for step in j["steps"] if "run" in step and not SETUP_STEP.match(step.get("name", "")))
+    """The job's work step: its first run step past the setup ones, the JOB_END_EPOCH record #67214 puts first and
+    the failed checkout's cleanup the checkout retry runs (#70160, only when the first checkout failed)."""
+    return next(step for step in j["steps"] if "run" in step and not DEADLINE_STEP.match(step.get("name", ""))
+                and step.get("if") != CHECKOUT_FAILED)
 
 
-SETUP_STEP = re.compile(r"Record the job's deadline|Drop the failed checkout's repository")
+DEADLINE_STEP = re.compile(r"Record the job's deadline")
+CHECKOUT_FAILED = "steps.checkout.outcome == 'failure'"
 
 
 def step_script() -> str:
@@ -827,10 +829,11 @@ def assert_only_step_scripts_checked_out(case: unittest.TestCase, j: dict) -> No
     """#69420: the job reads its step scripts from a sparse scripts/ci checkout, no credentials kept; nothing else."""
     case.assertEqual(j["permissions"], {"contents": "read"})
     checkouts = [step for step in j["steps"] if "actions/checkout" in str(step.get("uses", ""))]
-    # One checkout, plus at most its retry, which runs only when that checkout failed and takes the same paths.
+    # One checkout, plus at most its retry (#70160: runs only when the first one failed).
     case.assertIn(len(checkouts), (1, 2))
+    case.assertNotIn("if", checkouts[0])
     for retry in checkouts[1:]:
-        case.assertEqual(retry.get("if"), f"steps.{checkouts[0]['id']}.outcome == 'failure'")
+        case.assertEqual(retry.get("if"), CHECKOUT_FAILED)
     for checkout in checkouts:
         case.assertEqual(checkout["with"]["sparse-checkout"].split(), ["scripts/ci"])
         case.assertIs(checkout["with"]["persist-credentials"], False)
