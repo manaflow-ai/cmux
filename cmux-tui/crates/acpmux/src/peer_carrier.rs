@@ -237,13 +237,16 @@ pub(crate) fn reasons_turn_offline() -> bool {
 /// no cause.
 ///
 /// TODO(carrier slice 3): decide `localNetwork` against `peerDown` with a test request over a
-/// second carrier (the hub or Cloud relay), and report `hubDown` from the hub carrier's probe.
-/// Until then `localNetwork` comes from an error that never left this host.
+/// second carrier (the hub or Cloud relay). Until then `localNetwork` comes from an error that
+/// never left this host; `hubDown` from a dial whose ticket ask the hub did not answer
+/// ([`HUB_DOWN`](crate::protocol::peer_state::HUB_DOWN), `hub_carrier_circuit.rs`).
 pub(crate) fn cause(link: MachineLink, error: Option<&str>) -> Option<DownCause> {
     match link {
         MachineLink::AuthFailed => Some(DownCause::Auth),
         MachineLink::Reconnecting | MachineLink::Offline => Some(if error.is_some_and(local) {
             DownCause::LocalNetwork
+        } else if error.is_some_and(|e| e.contains(crate::protocol::peer_state::HUB_DOWN)) {
+            DownCause::HubDown
         } else {
             DownCause::PeerDown
         }),

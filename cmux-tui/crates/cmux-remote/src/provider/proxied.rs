@@ -94,11 +94,11 @@ struct Observed {
 
 impl OuterPath {
     /// Keep how `socket` to `host` went out.
-    pub(crate) fn record(
+    pub(crate) fn record<S>(
         &self,
         host: &str,
         via: &Via,
-        socket: &WebSocketStream<MaybeTlsStream<TcpStream>>,
+        socket: &WebSocketStream<MaybeTlsStream<S>>,
     ) {
         let chain = match socket.get_ref() {
             MaybeTlsStream::Rustls(tls) => tls

@@ -49,9 +49,14 @@ mod credential_read;
 mod errors;
 #[path = "relay_liveness.rs"]
 mod liveness;
+#[path = "relay_mux_client.rs"]
+mod mux_client;
+#[path = "relay_io.rs"]
+mod relay_io;
 use credential_read::*;
 use errors::*;
 use liveness::retry_after_of;
+use relay_io::RelayIo;
 
 /// The last [`CREDENTIAL_COMMAND_STDERR_TAIL_BYTES`] a credential command
 /// wrote to stderr, read while it runs so a full pipe never stalls it. The
@@ -131,7 +136,7 @@ pub(crate) use registration_state::test_wall;
 use registration_state::wall_now;
 pub use standby::EARLY_CONNECT_NOT_INLINE;
 
-type RelaySocket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+type RelaySocket = WebSocketStream<MaybeTlsStream<RelayIo>>;
 type RelayCircuitSink = SplitSink<RelaySocket, Message>;
 type RelayCircuitStream = SplitStream<RelaySocket>;
 
@@ -2165,6 +2170,13 @@ async fn open_relay_socket(
         let value = bearer_header(credential).map_err(RelaySocketConnectError::Provider)?;
         request.headers_mut().insert(AUTHORIZATION, value);
     }
+    // `ACPMUX_HUB_MUX=1`: a stream on the relay's shared mux socket when it has one
+    // (`relay_mux_client.rs`); otherwise, and on a relay that predates the mux, a socket of its own.
+    if let Some(socket) =
+        mux_client::open(endpoint, authorization.is_some(), maximum_message_bytes, tls).await
+    {
+        return Ok(socket);
+    }
     let config = WebSocketConfig::default()
         .max_message_size(Some(maximum_message_bytes))
         .max_frame_size(Some(maximum_message_bytes));
@@ -2172,8 +2184,13 @@ async fn open_relay_socket(
         // The TCP connect is hedged (`hedge`): a relay host's black-holed SYN gets a new socket
         // in 400 ms instead of this whole budget. TLS and the upgrade run on the winner.
         let (socket, via) = connect_relay_tcp(endpoint, &tls.proxy).await?;
-        let opened =
-            client_async_tls_with_config(request, socket, Some(config), tls.connector()).await;
+        let opened = client_async_tls_with_config(
+            request,
+            RelayIo::Tcp(socket),
+            Some(config),
+            tls.connector(),
+        )
+        .await;
         if let Ok((socket, _)) = &opened {
             tls.outer.record(endpoint.host_str().unwrap_or(""), &via, socket);
         }

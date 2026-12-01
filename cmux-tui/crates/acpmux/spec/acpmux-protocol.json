@@ -4632,7 +4632,7 @@
         },
         {
           "const": "hubDown",
-          "description": "The team hub does not answer, so a relayed link cannot be made. Not sent yet: it needs\nthe hub carrier's probe (carrier slice 3).",
+          "description": "The team hub does not answer, so a relayed link cannot be made: the last dial could get\nno relay ticket because the hub did not answer or answered 408, 429 or 5xx\n([`HUB_DOWN`]).",
           "type": "string"
         },
         {
