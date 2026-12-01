@@ -4,7 +4,7 @@ public import CmuxNextDaemon
 public enum AgentPaneHostKind: Equatable, Sendable {
     /// This Mac's own engine (the app's chats).
     case local
-    /// This app's Chief home, where the Chief host runs its subagents (Chief engine port pending).
+    /// This app's Chief home, where the Chief host runs its subagents (threads of this app's engine).
     case chief
     /// Another machine's, through that tab's session daemon.
     case remote

@@ -5,8 +5,8 @@ public import Foundation
 /// The home of one build's Chief (plans/cmux-next/home-state-ownership.md):
 /// the OptChat memory and host state (`optchat/`, `state/host.lock`), the
 /// conversation owner that holds Home's conversations (`tui/`, its own
-/// cmux-tui daemon session). The Chief's turns and subagents wait for the
-/// cmux engine port (lane E); no agent daemon runs in this home.
+/// cmux-tui daemon session). The Chief's turns and subagents run on this
+/// app's cmux engine (``engineEndpointFile``); no agent daemon runs in this home.
 ///
 /// One Chief per build (Lawrence, 2026-10-14: "we need a chief per build,
 /// should not overlap"): every DEV and staging build, keyed by its bundle
@@ -83,6 +83,10 @@ public nonisolated struct ChiefHome: Sendable, Equatable {
     /// Written by `cmux chief shutdown` (cmux-tui `cli/chief/shutdown.rs`):
     /// while it is there the app starts no brain on its own, only when asked.
     var shutdownMarker: URL { root.appendingPathComponent("state/shutdown") }
+    /// Where the Chief finds this app's cmux engine (optchat-chief `engine_port/discovery.rs`): its
+    /// address and a bearer, mode 0600, kept current by the engine's `keepChiefEndpoint(file:)`.
+    /// The Chief host gets the path as `CMUX_ENGINE_ENDPOINT_FILE`.
+    public var engineEndpointFile: URL { root.appendingPathComponent("state/engine-endpoint.json") }
     /// While a turn waits for the compactor: how far it is (optchat-chief settle_status.rs).
     var settleStatusFile: URL { root.appendingPathComponent("state/settle.json") }
     /// The conversation owner's cmux-tui session (its socket name).

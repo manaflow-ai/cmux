@@ -6,17 +6,16 @@ import SQLite3
 /// Reads where the Chief's agents run now (plans/cmux-next/home-agent-pills-DESIGN.md, Identity): each
 /// agent's session, place and epoch from the Chief's spawn records (`host/spawns` in the Chief home's
 /// `optchat/memory.sqlite3`, a963), then its agent session's `movedTo` and `moveEpoch` (a964). Read at
-/// each call; nothing is cached. The session summary came from acpmux, which is gone: until the cmux
-/// engine port (lane E) gives it back, `init(home:)` reads no move and the spawn records' place stands.
+/// each call; nothing is cached. The session summary came from the old agent daemon, which is gone: the
+/// engine gives no move yet, so `init(home:)` reads none and the spawn records' place stands.
 nonisolated struct HomeAgentSessionReader: Sendable {
     /// The Chief home's memory database (`<home>/optchat/memory.sqlite3`).
     let memory: URL
     /// The agent session summary's move, by session id; nil when there is no such session.
     let move: @Sendable (String) async -> HomeAgentSessionMove?
 
-    /// The reader of `home`'s Chief: its memory database. Chief engine port pending (lane E): no
-    /// session summary source yet, so no move is read; lane E passes the engine's summary through
-    /// ``move(in:)`` here.
+    /// The reader of `home`'s Chief: its memory database. No session summary source yet, so no
+    /// move is read; the engine's summary goes through ``move(in:)`` here once it has one.
     init(home: ChiefHome) {
         memory = home.root.appendingPathComponent("optchat/memory.sqlite3")
         move = { _ in nil }

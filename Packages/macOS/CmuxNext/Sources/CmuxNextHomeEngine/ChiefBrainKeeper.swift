@@ -34,7 +34,7 @@ public final class ChiefBrainKeeper {
     private var starting = false
     /// The watch of the host this app keeps. Readable inside the package so the replacement path
     /// below is under test: reaching it through a real start would run `HomeBrainHost.start`,
-    /// which launches a real host (Chief engine port pending: it throws, lane E).
+    /// which launches a real host.
     private(set) var watch: ChiefBrainWatch?
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "home")
 

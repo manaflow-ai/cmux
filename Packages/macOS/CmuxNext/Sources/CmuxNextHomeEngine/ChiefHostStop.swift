@@ -61,7 +61,7 @@ public nonisolated enum ChiefHostStop {
 
     /// Quit, end sessions: the Chief home's brain host, so nothing of the Chief outlives the quit
     /// with ppid 1. The Chief owner ends through `ChiefConversationOwner`. `bundledBin` is unused:
-    /// the Chief's own agent daemon is gone, its turns wait for the cmux engine port (lane E).
+    /// the Chief has no agent daemon of its own; its sessions are threads of the app's engine.
     @concurrent public static func endChiefSessions(home: ChiefHome, bundledBin: URL?) async {
         _ = await stop(home: home)
     }
@@ -116,6 +116,12 @@ public nonisolated enum ChiefHostStop {
     /// names reaches this check, and only one of this user's processes (`processName`).
     static func isChiefHost(path: String?, processName: String?) -> Bool {
         hostProcess(path: path, processName: processName)?.isChiefHost ?? false
+    }
+
+    /// Whether `pid` runs an executable an update replaced: its file is gone, so `proc_pidpath`
+    /// fails (``isChiefHost(path:processName:)``).
+    static func runsReplacedExecutable(_ pid: pid_t) -> Bool {
+        executablePath(pid) == nil
     }
 
     /// The kernel's name of `pid` (`pbi_name`, else `pbi_comm`) when it is one of this user's

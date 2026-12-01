@@ -11,21 +11,18 @@ extension ChiefConversationOwner {
     /// person's name, its login PATH, the localized Chief title and the harness
     /// of its own environment. The default Chief's brain stays with Home
     /// (ChiefBrainKeeper), unchanged. `resources` is the app bundle's `Contents/Resources`.
-    ///
-    /// Chief engine port pending: the brains ran their turns on acpmux, which is gone, so while
-    /// ``HomeBrainHost/canStart(environment:bundledBinDirectory:bundledChiefAllowed:)`` is false this
-    /// is nil and the owner starts no named Chief's brain. Lane E re-enables it with the engine's
-    /// executable and CLI in `acpmuxBin`/`bundledCli`'s place (the Rust `owner_brains_value` fields).
+    /// Each brain finds this app's engine through the Chief home's endpoint file
+    /// (``ChiefHome/engineEndpointFile``), which the daemon's `CMUX_CHIEF_HOME` names; nil (no
+    /// brain) when no host executable resolves here.
     nonisolated static func brainsValue(home: ChiefHome, process: [String: String], resources: URL?) -> String? {
         let bin = resources?.appendingPathComponent("bin", isDirectory: true)
-        guard HomeBrainHost.canStart(environment: process, bundledBinDirectory: bin) else { return nil }
         guard let host = HomeBrainHost.resolve(daemonSocket: "", controlSocket: "", home: home, environment: process,
                                                bundledBinDirectory: bin) else {
             return nil
         }
         struct Request: Encodable {
             let executable, home, userName, chiefTitle: String
-            let binDir, path, acpmuxBin, bundledCli, harness: String?
+            let binDir, path, harness: String?
         }
         struct Reply: Decodable { let value: String }
         // The person's login PATH: a claude outside the fixed tool
@@ -33,7 +30,6 @@ extension ChiefConversationOwner {
         let request = Request(executable: host.executable.path, home: home.muxHome.path,
                               userName: HomeChiefName.localUserName, chiefTitle: HomeStrings.chiefName,
                               binDir: bin?.path, path: LoginEnvironment.shared.rememberedPath(),
-                              acpmuxBin: nil, bundledCli: nil,
                               harness: process["MUX_HARNESS"])
         let reply: Reply? = try? ChiefHomeRules().call("owner_brains_value", request)
         return reply?.value

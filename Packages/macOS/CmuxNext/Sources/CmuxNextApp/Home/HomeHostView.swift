@@ -83,7 +83,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         let id = ConversationID(conversation)
         transcript = HomeNativeTranscriptView(store: service.homeStore, conversation: id, me: service.homeSource.me.id, diagrams: service.diagrams,
                                               openPanel: services.openPanel, composerFocused: { DebugTimings.markLaunch($0.window?.isKeyWindow == true ? "window_usable" : "home.composer_focused_not_key") }) // window_usable: the next key goes in (piece 8)
-        transcript.approvals = nil // approvals through the agent engine wait for its port (Chief engine port pending)
+        transcript.approvals = nil // the Chief's approvals are answered in its agent's engine chat; no native decider yet
         let person = PersonInputCheck(sources: services.personInput.sources)
         transcript.isPersonApprovalEvent = { person.isPerson($0) }
         transcript.composerSpellCheckingEnabled = services.settings?.snapshot.agentPaneComposer.spellChecking ?? false
@@ -407,7 +407,7 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             self?.card.close()
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
         }
-        // The harness checks and list came from acpmux: the Chief engine port is pending.
+        // The harness checks and list came from the old agent daemon; the engine gives none here yet.
         settingsView.checkHarness = { _ in false }
         settingsView.listHarnesses = { [] }
         // One rename path for every Chief (HomeService.renameChief): every surface shows the new name at once.

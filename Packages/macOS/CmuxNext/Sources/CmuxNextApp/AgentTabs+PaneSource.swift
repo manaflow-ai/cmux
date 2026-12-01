@@ -1,6 +1,7 @@
 import CmuxNextAgentPane
 import CmuxNextCompat
 import CmuxNextControl
+import CmuxNextHomeEngine
 import CmuxNextSettings
 import Foundation
 
@@ -9,6 +10,8 @@ import Foundation
     /// The engine host every agent pane shares, set by ``resolvePane(build:environment:showcase:)``;
     /// the app's quit stops it (``AppDelegate/applicationWillTerminate(_:)``).
     private(set) static var engineHost: EngineHost?
+    /// Removes the Chief's engine endpoint file at the app's quit (``keepChiefEndpoint(_:build:environment:)``).
+    private static var removeChiefEndpoint: (@Sendable () -> Void)?
 
     /// The agent pane page and its host: the cmux engine's web client in `Contents/Resources/engine`
     /// and the engine sidecar (``EngineHost``). Debug builds may point at another engine bundle
@@ -28,12 +31,27 @@ import Foundation
             bundleResources: Bundle.main.resourceURL, tag: build?.tag, allowsOverride: allowsOverride,
             environment: environment, telemetry: { UserDefaults.standard.bool(forKey: consentKey) }
         )
+        if engineHost == nil, !showcase { keepChiefEndpoint(host, build: build, environment: environment) }
         engineHost = host
         return (host.pageSource, host)
     }
 
-    /// Stops the engine sidecar at the app's quit (a SIGTERM; the quit cannot await).
+    /// The Chief drives its agents through this engine (optchat-chief's engine port): when this
+    /// build can start a Chief host, the engine starts now, even with no agent pane open, and its
+    /// address and a bearer stay current in the Chief home's endpoint file
+    /// (``ChiefHome/engineEndpointFile``, the home the app passes as `CMUX_CHIEF_HOME`).
+    private static func keepChiefEndpoint(_ host: EngineHost, build: BuildIdentity?, environment: [String: String]) {
+        guard let engine = host.engine else { return }
+        let file = ChiefHome.resolve(tag: build?.tag, environment: environment).engineEndpointFile
+        removeChiefEndpoint = engine.keepChiefEndpoint(file: file) {
+            HomeBrainHost.canStart(environment: environment)
+        }
+    }
+
+    /// Stops the engine sidecar at the app's quit (a SIGTERM; the quit cannot await) and removes
+    /// the Chief's engine endpoint file.
     static func terminateForAppExit() {
+        removeChiefEndpoint?()
         engineHost?.terminateForAppExit()
     }
 }

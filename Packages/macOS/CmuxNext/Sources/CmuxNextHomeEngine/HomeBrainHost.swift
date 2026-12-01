@@ -7,14 +7,11 @@ import os
 
 /// Starts the local mux brain host (plans/cmux-next/home.md section 4) when
 /// Home first opens: a detached process (its own process group, adopted by
-/// launchd) that is a client of the daemon's conversation owner and listens on nothing.
-///
-/// Chief engine port pending: the brain ran its turns on acpmux, which this build no longer
-/// has. Until the brain runs on the cmux engine, ``canStart(environment:bundledBinDirectory:bundledChiefAllowed:)``
-/// answers false, ``start(mintToken:)`` throws ``ChiefEnginePortPending`` and launches nothing,
-/// and ``agentsDisabledNotice(environment:)`` shows the pending notice. The launch path below
-/// (resolve, arguments, environment, launch) is kept for the port. It outlives the app; its own pid lock keeps one
-/// instance per mux home, so starting it again is harmless.
+/// launchd) that is a client of the daemon's conversation owner and listens on nothing. Its
+/// turns and subagents run on this app's cmux engine, which it finds through the Chief home's
+/// engine endpoint file (``ChiefHome/engineEndpointFile``, `CMUX_ENGINE_ENDPOINT_FILE`). It
+/// outlives the app; its own pid lock keeps one instance per mux home, so starting it again is
+/// harmless.
 ///
 /// The host is the executable named by `CMUX_NEXT_MUX_HOST` (the TypeScript
 /// `mux`, or a local optchat-chief build), else the OptChat Chief that the app
@@ -62,17 +59,17 @@ public nonisolated struct HomeBrainHost: Sendable {
                                 bundledBinDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true),
                                 bundledChiefAllowed: Bool = HomeBrainHost.bundledChiefAllowed(bundleID: Bundle.main.bundleIdentifier,
                                                                                               isDebugBuild: DevTools.isDebugBuild)) -> Bool {
-        // Chief engine port pending: no brain host starts until the brain runs on the cmux engine.
-        _ = (environment, bundledBinDirectory, bundledChiefAllowed)
-        return false
+        // The build-session kill switch: no Chief host, so no brain starts (cx-9ettq); the rules
+        // name no candidate then.
+        let plan = resolvePlan(environment: environment, bundledBinDirectory: bundledBinDirectory,
+                               bundledChiefAllowed: bundledChiefAllowed)
+        return plan?.candidates.contains { FileManager.default.isExecutableFile(atPath: $0) } ?? false
     }
 
     private nonisolated struct ResolvePlanRequest: Encodable {
         var environment: [String: String]
         var bundledBinDirectory: String?
         var bundledChiefAllowed: Bool
-        var usesAppAcpmux: Bool
-        var acpmuxHome: String
     }
 
     private nonisolated struct ResolvePlan: Decodable {
@@ -81,11 +78,9 @@ public nonisolated struct HomeBrainHost: Sendable {
         var candidates: [String]
     }
 
-    private static func resolvePlan(environment: [String: String], bundledBinDirectory: URL?, bundledChiefAllowed: Bool,
-                                    usesAppAcpmux: Bool, acpmuxHome: String) -> ResolvePlan? {
+    private static func resolvePlan(environment: [String: String], bundledBinDirectory: URL?, bundledChiefAllowed: Bool) -> ResolvePlan? {
         try? HomeRules.chiefBrain("host_resolve_plan", ResolvePlanRequest(
-            environment: environment, bundledBinDirectory: bundledBinDirectory?.path, bundledChiefAllowed: bundledChiefAllowed,
-            usesAppAcpmux: usesAppAcpmux, acpmuxHome: acpmuxHome))
+            environment: environment, bundledBinDirectory: bundledBinDirectory?.path, bundledChiefAllowed: bundledChiefAllowed))
     }
 
     /// Home's notice on this Mac's Chief while the build-session kill switch
@@ -94,11 +89,11 @@ public nonisolated struct HomeBrainHost: Sendable {
         nonisolated struct Request: Encodable { var environment: [String: String] }
         nonisolated struct Reply: Decodable { var disabled: Bool }
         let reply = try? HomeRules.chiefBrain("agents_disabled", Request(environment: environment)) as Reply
-        // Chief engine port pending: the Chief cannot answer in this build either way.
-        return reply?.disabled == true ? HomeStrings.chiefAgentsDisabled : HomeStrings.chiefEnginePortPending
+        return reply?.disabled == true ? HomeStrings.chiefAgentsDisabled : nil
     }
 
-    /// - Parameter appBuild: unused until the engine port (kept for the caller's signature).
+    /// - Parameter appBuild: unused (kept for the caller's signature): every build's Chief uses the
+    ///   engine of the app that runs, through its Chief home's endpoint file.
     public static func resolve(daemonSocket: String, controlSocket: String, home: ChiefHome, appBuild: BuildIdentity? = nil,
                         environment: [String: String] = ProcessInfo.processInfo.environment,
                         bundledBinDirectory: URL? = Bundle.main.resourceURL?.appendingPathComponent("bin", isDirectory: true),
@@ -107,7 +102,7 @@ public nonisolated struct HomeBrainHost: Sendable {
                         filesHost: ([String: String]) -> FilesHost? = { FilesHost.current(environment: $0) }) -> HomeBrainHost? {
         _ = appBuild
         guard let plan = resolvePlan(environment: environment, bundledBinDirectory: bundledBinDirectory,
-                                     bundledChiefAllowed: bundledChiefAllowed, usesAppAcpmux: false, acpmuxHome: ""),
+                                     bundledChiefAllowed: bundledChiefAllowed),
               !plan.disabled,
               let path = plan.candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             return nil
@@ -145,17 +140,23 @@ public nonisolated struct HomeBrainHost: Sendable {
         // request's name and title (the owner refuses a different request under the same key),
         // ChiefAppLinks' constant links (the host outlives the app that started it), the
         // app's USER, TMPDIR, MUX_HARNESS, DO_NOT_TRACK and CMUX_BUILD_SPACE, then the analytics ids.
+        // Then the engine endpoint file's path (never the token, which only the file holds).
         let analytics = Self.analyticsEnvironment(bundle: .main)
         let request = EnvironmentRequest(
             process: process, home: FileManager.default.homeDirectoryForCurrentUser.path, muxHome: muxHome.path,
             bundledBinDirectory: Self.bundledBinPath, userName: HomeChiefName.localUserName, chiefTitle: HomeStrings.chiefName,
             appLinks: ChiefAppLinks.hostEnvironment(ChiefHome(root: muxHome, isolated: false)),
-            acpmuxEnvironment: nil, acpmuxExecutable: nil, usesAppAcpmux: false,
             buildSpaceKey: DaemonLauncher.buildSpaceKey, bundleId: analytics["CMUX_CHIEF_APP_BUNDLE_ID"],
             appVersion: analytics["CMUX_CHIEF_APP_VERSION"])
         nonisolated struct Reply: Decodable { var environment: [String: String] }
-        return (try? HomeRules.chiefBrain("host_environment", request) as Reply)?.environment ?? [:]
+        guard var environment = (try? HomeRules.chiefBrain("host_environment", request) as Reply)?.environment else { return [:] }
+        environment[Self.engineEndpointVariable] = ChiefHome(root: muxHome, isolated: false).engineEndpointFile.path
+        return environment
     }
+
+    /// The variable that names the engine endpoint file to the Chief host (optchat-chief
+    /// `engine_port/discovery.rs`).
+    static let engineEndpointVariable = "CMUX_ENGINE_ENDPOINT_FILE"
 
     private nonisolated struct EnvironmentRequest: Encodable {
         var process: [String: String]
@@ -165,9 +166,6 @@ public nonisolated struct HomeBrainHost: Sendable {
         var userName: String
         var chiefTitle: String
         var appLinks: [String: String]
-        var acpmuxEnvironment: [String: String]?
-        var acpmuxExecutable: String?
-        var usesAppAcpmux: Bool
         var buildSpaceKey: String?
         var bundleId: String?
         var appVersion: String?
@@ -219,13 +217,26 @@ public nonisolated struct HomeBrainHost: Sendable {
     /// Starts the host for a Home that opened. `mintToken` replaces the
     /// owner's agent_mux credential and revokes the binding of the host that
     /// runs, so it is called only when the host must start.
+    ///
+    /// A live host (it holds the home's lock) that reads the token file keeps its binding. One
+    /// whose executable an update replaced is asked to hand off when its turn ends, or stopped when
+    /// it is too old to take the ask; its exit brings the next start (``ChiefBrainWatch``), so an
+    /// update never cuts a Chief turn. Else a token is minted and a host launched.
     @concurrent public func start(mintToken: @Sendable () async throws -> String) async throws -> StartOutcome {
-        // Chief engine port pending (lane E): the brain's turns ran on acpmux, which this build no
-        // longer has. Nothing launches and no token is minted; the keeper never gets here while
-        // ``canStart`` answers false.
-        _ = mintToken
-        Logger(subsystem: "com.cmuxterm.app.next", category: "home").notice("Chief engine port pending: the brain host does not start")
-        throw ChiefEnginePortPending()
+        let chiefHome = ChiefHome(root: muxHome, isolated: false)
+        if runningHostHasToken {
+            let pid = ChiefHostStop.runningHostPID(home: chiefHome)
+            if let pid, ChiefHostStop.runsReplacedExecutable(pid) {
+                Logger(subsystem: "com.cmuxterm.app.next", category: "home")
+                    .notice("Chief host \(pid, privacy: .public) runs a replaced executable: handing off")
+                if ChiefHostStop.askToHandOffWhenIdle(home: chiefHome) == nil {
+                    await ChiefHostStop.stop(home: chiefHome)
+                }
+            }
+            return .reusedRunningHost(pid: pid)
+        }
+        let token = try await mintToken()
+        return .launched(pid: await launch(agentToken: token))
     }
 
     /// Whether a host holds this home's lock (`state/host.lock`) and the
@@ -272,10 +283,4 @@ public nonisolated struct HomeBrainHost: Sendable {
             return nil
         }
     }
-}
-
-/// The Chief's brain waits for the cmux engine port (lane E): ``HomeBrainHost/start(mintToken:)`` throws it.
-public nonisolated struct ChiefEnginePortPending: Error, CustomStringConvertible, Sendable {
-    public init() {}
-    public var description: String { "Chief engine port pending" }
 }

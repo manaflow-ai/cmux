@@ -97,8 +97,8 @@ public final class ChiefPetMini {
     }
 
     /// The reply box's message to `chat`. It went through the agent daemon this Mac ran, which is
-    /// gone; until the cmux engine port (lane E) sends it to `sendName(chat)` through the engine
-    /// (queued behind a running turn, one prompt id per message), the reply is not sent: false.
+    /// gone. The app has no engine message path of its own yet (the agent pane's page sends its own
+    /// messages), so the reply is not sent: false.
     public func send(_ text: String, to chat: ChiefPetSubject.Chat) async -> Bool {
         false
     }
