@@ -162,7 +162,10 @@ pub(crate) mod drill;
 pub(crate) mod drill_dial;
 pub(crate) mod fault;
 mod first_byte;
+mod github_login_carry;
+mod github_login_sync;
 mod held;
+pub(crate) mod link_split;
 mod net_kind;
 mod noise_key;
 mod progress;
@@ -619,6 +622,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     if args.first().is_some_and(|verb| verb == "secrets") {
         return secrets::run(args);
+    }
+    if args.first().is_some_and(|verb| verb == "github-login-plan") {
+        return github_login_sync::run(args);
     }
     if args.first().is_some_and(|verb| verb == "key") {
         return key(args);

@@ -15,6 +15,9 @@ use super::{
     remote_name, setup_state, too_broad, valid_environment, valid_key, valid_repo, valid_workspace,
 };
 
+#[path = "cloud_options_tests.rs"]
+mod cloud_options;
+
 const ME: &str = "user-leo";
 const TEAMMATE: &str = "user-austin";
 /// The account a send began in, as the App spells it: the user and the team.
@@ -2560,7 +2563,11 @@ fn claude_plans_keep_the_explicit_machine_and_environment() {
     request["machine"] = json!("vm_a");
     assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
     request["machine"] = Value::Null;
-    assert_eq!(plan(&path, &request.to_string())["machine"], "vm_d", "the send's retry keeps its pin");
+    assert_eq!(
+        plan(&path, &request.to_string())["machine"],
+        "vm_d",
+        "the send's retry keeps its pin"
+    );
     request["environment"] = json!("env_fedcba9876543210fedcba98");
     assert_eq!(plan(&path, &request.to_string())["error_code"], "environment_mismatch");
     request["key"] = json!(key());
@@ -2604,7 +2611,11 @@ fn a_cloud_route_keeps_the_default_plan_even_if_a_machine_has_a_claude_login() {
     request["key"] = json!(key());
     request["claude_machine_login"] = json!(true);
     let own = plan(&path, &request.to_string());
-    assert_eq!(own["machine"], Value::Null, "a Claude login on a machine never makes it reused: {own}");
+    assert_eq!(
+        own["machine"],
+        Value::Null,
+        "a Claude login on a machine never makes it reused: {own}"
+    );
 }
 
 #[test]

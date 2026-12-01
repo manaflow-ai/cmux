@@ -169,13 +169,22 @@ PAINT_MARK = {"chat": "agent_pane.painted", "terminal": "first_terminal_frame", 
 # LaunchTypeProbe found no key window at the first frame and took the front itself, as a Dock launch would: the app
 # was not active (a background runner's launch), or it was and no window was key. The round's `probe_focus` names it.
 PROBE_TOOK_FRONT = ("terminal.probe_app_inactive", "terminal.probe_window_not_key")
+# The chat's own path from the copy to the live page: `agent_pane.painted` is the saved copy's paint, and the chat
+# probe types only at `agent_pane.page_painted` (the live page's paint), so the copy-to-live wait is most of a chat
+# round's input_ms. These come late in launch order, so under KEPT_MARK_PREFIXES alone a round with many earlier
+# cef./home./after_open. marks hit KEPT_MARKS_MAX and dropped them, and the line could not say whether the wait was
+# the page load, the transport or the paint.
+CHAT_PATH_MARKS = ("agent_pane.view_created", "agent_pane.handshake_start", "agent_pane.handshake_end",
+                   "agent_pane.transport_open", "agent_pane.ready_received", "agent_pane.page_loaded",
+                   "agent_pane.page_painted", "agent_pane.painted_settled", "agent_pane.newtab_painted")
 KEPT_MARKS = ("main_start", "first_window_frame_committed", "reveal.pane", "reveal.home", "agent_pane.painted",
               CHAT_MARK, "first_terminal_surface_created", *TERMINAL_PAINT_MARKS, "terminal_input_accepted",
               "terminal_echo", PROBE_TYPED, PROBE_NO_KEY_WINDOW, *PROBE_TOOK_FRONT, BROWSER_PAINT,
               BROWSER_INPUT, CHAT_PROBE_TYPED, CHAT_PROBE_NO_KEY_WINDOW, "chat.probe_app_inactive",
               "chat.probe_window_not_key",
               "agent_pane.launch_images_read", "agent_pane.launch_image_shown", "agent_pane.launch_image_missed",
-              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end")
+              "agent_pane.launch_image_cleared", "launch_snapshot_shown", "window.restore_wait_end",
+              *CHAT_PATH_MARKS)
 LOADS = ("none", "busy")
 BROWSER_PAGE = (b"<!doctype html><html><head><meta charset=utf-8><title>tti page</title></head><body>"
                 b"<h1>launch tti</h1><input id=q autofocus placeholder=type></body></html>")
@@ -197,6 +206,17 @@ KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "agent_pane.", "h
                       "daemon.", FIRST_KEY_PREFIX, "main.", "dfl.", "window.", "services.", "launch.", "app.",
                       "frame.", "launch_shell.", "layout_cache.", "cloud_env.")
 KEPT_MARKS_MAX = 200  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
+
+
+def _readable(fds, timeout=None):
+    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
+    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
+    import select
+    poller = select.poll()
+    for f in fds:
+        poller.register(f, select.POLLIN)
+    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
+    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def kept_marks(marks: dict) -> dict:
@@ -453,7 +473,7 @@ def put_front(inst: rr.Instance, which: str, made: dict) -> str | None:
         return "no browser tab recorded at seed"
     for step in (("workspace", ws, "focus"), ("tab", tab, "focus")):
         answer = inst.cmux(*step)
-        if isinstance(answer, dict) and answer.get("error"):
+        if isinstance(answer, dict) and answer.get("error") and not rr.still_running(answer["error"]):
             return f"putting browser in front failed: {answer['error']}"
     if not rr.wait(lambda: browser_fronted(rr.front(inst.topology())), 10, 0.1):
         return f"browser never showed in the front window: {json.dumps(rr.front(inst.topology()))[:300]}"
@@ -579,6 +599,21 @@ def input_path(post_access: bool, chosen: str = "auto") -> str:
     if chosen in ("posted", "in_app"):
         return chosen
     return "posted" if post_access else "in_app"
+
+
+KEEP_HELPERS_VARIABLE = "CMUX_DEV_KEEP_HELPERS"
+
+
+def keep_helpers(env: dict) -> dict:
+    """Keep the app's terminal owner and its shells across each measured quit (DevBuildReaper.swift). launch-tti.sh's
+    app is a tagged DEV build (`ttilaunch`), and a tagged DEV build starts `cmux-tui __dev-reaper` at launch: once the
+    app's process is gone it SIGTERMs, then SIGKILLs, the terminal owner, its holders and every shell. A warm round then
+    measured a daemon the reaper had ended, not a warm one, and the reaper racing the next launch lost the front
+    workspace: round 3 never painted its terminal and rounds 4-8 read `selector.not_found` for it (steps
+    f7ea450811ad312edc17a298 and b23935f8, 2026-11-30). restore-journey.py refuses such an app for the same reason.
+    launch-tti.sh's own teardown (tag_teardown.py) still ends the build's processes when the step ends."""
+    env[KEEP_HELPERS_VARIABLE] = "1"
+    return env
 
 
 def launch_env(env: dict, probe: Path, path: str, delay_ms: int = 0, which: str = "terminal") -> dict:
@@ -1038,7 +1073,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     drain_end = time.monotonic() + 2.0
     while time.monotonic() < drain_end:
         try:
-            ready, _, _ = select.select([fd], [], [], 0.2)
+            ready, _, _ = (_readable([fd], 0.2), [], [])
         except (OSError, ValueError):
             break
         if not ready:
@@ -1266,6 +1301,7 @@ def check(args) -> int:
     smoke.AFTER_RENDER = journey
 
     def prepare(env):
+        keep_helpers(env)
         smoke.login_keychain(env)
         rr.write_harness(env["HOME"], args.fake_agent)
 

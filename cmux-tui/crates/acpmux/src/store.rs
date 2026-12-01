@@ -31,6 +31,7 @@ pub use superseded::{Superseded, starts_prompt};
 mod kind_heads;
 mod kind_index;
 mod sealed_segments;
+mod segment_kinds;
 mod segment_starts;
 #[cfg(test)]
 pub(crate) use kind_heads::KEYED_KINDS;
@@ -842,7 +843,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub use log_line::RecordHead;
+pub use log_line::{RecordHead, line_head};
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
 /// (`Store::scan_heads_from`).
@@ -857,7 +858,7 @@ pub(crate) use log_line::PARSED_LINES;
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
-    parse_record, record_dir, record_kind, record_seq, start_of_seq,
+    parse_record, record_dir, record_kind, record_reads, record_seq, start_of_seq,
 };
 
 pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {
@@ -965,6 +966,8 @@ pub struct LocalStore {
     kind_index_checks: kind_index::Checked,
     /// Each segment's first seq, once read (`store/segment_starts.rs`).
     pub(crate) segment_starts: segment_starts::SegmentStarts,
+    /// The kinds of the segments a read back walked whole (`store/segment_kinds.rs`).
+    segment_kinds: segment_kinds::SegmentKinds,
     segment_table: segment_table::SegmentTable,
     #[cfg(test)]
     pub(crate) meta_saves: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -1008,6 +1011,7 @@ impl LocalStore {
             kind_heads: Default::default(),
             kind_index_checks: Default::default(),
             segment_starts: Default::default(),
+            segment_kinds: Default::default(),
             segment_table: Default::default(),
             #[cfg(test)]
             meta_saves: Default::default(),
@@ -2132,6 +2136,7 @@ impl Store for LocalStore {
         self.kind_heads.forget(id);
         self.kind_index_checks.forget(id);
         self.segment_starts.forget(id);
+        self.segment_kinds.forget(id);
         self.segment_table.forget(id);
         let dir = self.dir(id);
         // macOS returns ENOTEMPTY when a file lands mid-removal; retry briefly.

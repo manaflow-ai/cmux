@@ -197,6 +197,7 @@ struct ServeLine {
     /// `projection-extend-v1`: the manifest is a head, and the folder's sync barrier is held at
     /// its head until the extend.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     head: bool,
     /// `projection-extend-v1`: the manifest is the whole folder's, for the mount of `name`.
     #[serde(default)]
@@ -204,7 +205,13 @@ struct ServeLine {
     /// The folder on the Mac this projects, as that Mac names it. The mount table carries it
     /// ([`fsname_for`]), so the agent's `this_folder` tool can say which Mac folder it mirrors.
     #[serde(default)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     from: Option<String>,
+    /// RFD 0211, read-only projection: mount with no upper layer, so every write in the folder
+    /// answers `EROFS` and nothing the machine does is there to come back. The answer says
+    /// `"read_only": true` once it is; a machine that answers without it ignored this field.
+    #[serde(default)]
+    read_only: bool,
 }
 
 /// A revision in the person's store, and the read grant to fetch it with.
@@ -425,6 +432,8 @@ struct Projected {
     /// extend, the full manifest's.
     digest: AtomicU64,
     at: PathBuf,
+    /// Mounted with no upper layer ([`ServeLine::read_only`]).
+    read_only: bool,
     /// What the mount serves: its pins are read and changed here.
     #[cfg(target_os = "linux")]
     overlay: Arc<cmux_projection::overlay::Overlay>,
@@ -516,10 +525,10 @@ fn serve_dial<R: Read, W: Write + Send + 'static, F: Write + Send + 'static>(
     let projected = match attach(first, &mut reader, roots) {
         Ok((projected, mut data)) => {
             // The Mac packs its answers (and writes binary lines) once it reads this.
-            if wants_wire(first) {
-                if let Some(object) = data.as_object_mut() {
-                    object.insert("wire".into(), json!(WIRE));
-                }
+            if wants_wire(first)
+                && let Some(object) = data.as_object_mut()
+            {
+                object.insert("wire".into(), json!(WIRE));
             }
             if send_line(&mut writer, &json!({"id": id, "ok": true, "data": data})).is_err() {
                 return;
@@ -950,7 +959,7 @@ fn free(cmd: &str, line: &WayBackLine, state: &Path) -> Result<Value, Refusal> {
         .or_else(|| table.get(&line.name).map(|projected| projected.at.clone()))
         .unwrap_or_default();
     // Detach gave up this path. Only the state directory still belongs to this projection.
-    let at = (!recorded_at.as_os_str().is_empty() && !record.is_some_and(|r| r.detached.is_some()))
+    let at = (!recorded_at.as_os_str().is_empty() && record.is_none_or(|r| r.detached.is_none()))
         .then_some(recorded_at.as_path());
     let why = if cmd == BROUGHT_BACK {
         let Some(mark) = line.mark.as_deref() else {
@@ -1300,7 +1309,7 @@ pub fn start_reaper(acpmux_socket: Option<PathBuf>) {
     if let Some(state) = crate::platform::workspace_state_dir() {
         match git_stat::heal(&state.join("projections")) {
             Ok(true) => {
-                eprintln!("cmux projection: git settings: dropped a torn mounts file's tail")
+                eprintln!("cmux projection: git settings: dropped a torn mounts file's tail");
             }
             Ok(false) => {}
             Err(error) => eprintln!("cmux projection: git settings: heal: {error}"),
@@ -1392,11 +1401,13 @@ fn attach(
     }
     let existing = existing.filter(|projected| projected.at == at);
     if let Some(projected) = existing.filter(|projected| {
-        encoded.is_empty() || projected.digest.load(Ordering::Relaxed) == digest
+        (encoded.is_empty() || projected.digest.load(Ordering::Relaxed) == digest)
+            && projected.read_only == line.read_only
     }) {
         attached_in(&state, &at);
         drop(table);
-        return Ok((projected.clone(), with_pins(json!({"at": at, "attached": true}), &projected)));
+        let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
+        return Ok((projected.clone(), with_pins(data, &projected)));
     }
     drop(table);
     let mut from_store = None;
@@ -1417,10 +1428,10 @@ fn attach(
     let entries = manifest.len();
     // The upper layer and the cache: this daemon's own state, beside the folder roots, never in them.
     let projected = mount(&line, manifest, &state, &at, digest)?;
-    if let (Some(dir), Some(home)) = (state.parent(), std::env::var_os("HOME")) {
-        if let Err(error) = git_stat::keep(dir, Path::new(&home), &at) {
-            eprintln!("cmux-tui: projection {}: git settings: {error}", line.name);
-        }
+    if let (Some(dir), Some(home)) = (state.parent(), std::env::var_os("HOME"))
+        && let Err(error) = git_stat::keep(dir, Path::new(&home), &at)
+    {
+        eprintln!("cmux-tui: projection {}: git settings: {error}", line.name);
     }
     let data = json!({
         "at": at,
@@ -1429,6 +1440,7 @@ fn attach(
         "bytes": bytes,
         "mount_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
         "revision_ms": from_store,
+        "read_only": projected.read_only,
     });
     Ok((projected.clone(), with_pins(data, &projected)))
 }
@@ -1646,15 +1658,21 @@ fn mount(
     let replay = std::env::var_os("CMUX_PROJECTION_REPLAY").is_none_or(|value| value != "0");
     let overlay = if replay { overlay.with_replay("start") } else { overlay };
     let overlay = Arc::new(overlay);
-    let named =
-        cmux_projection::mount::Options { fsname: Some(fsname_for(from)), ..Default::default() };
+    let read_only = line.read_only;
+    let named = cmux_projection::mount::Options {
+        read_only,
+        fsname: Some(fsname_for(from)),
+        ..Default::default()
+    };
     let mounted = match cmux_projection::mount::mount_with(overlay.clone(), at, named) {
         Ok(mounted) => Ok(mounted),
         // The Mac folder's name in the mount table is a label only: a mount that refuses it
         // mounts as before, under the plain name.
         Err(error) if from.is_some() => {
             eprintln!("cmux-tui: projection {name}: mounting with its Mac folder named: {error:#}");
-            cmux_projection::mount::mount(overlay.clone(), at)
+            // Still read-only when asked: the label is what goes, never the guard.
+            let plain = cmux_projection::mount::Options { read_only, ..Default::default() };
+            cmux_projection::mount::mount_with(overlay.clone(), at, plain)
         }
         Err(error) => Err(error),
     }
@@ -1703,6 +1721,7 @@ fn mount(
         link,
         digest: AtomicU64::new(digest),
         at: at.to_path_buf(),
+        read_only,
         overlay: overlay.clone(),
         ext: Mutex::new(None),
         barrier: Mutex::new(None),
@@ -1738,6 +1757,54 @@ fn mount(
         }
     } else if let Some(barrier) = old_barrier.take() {
         let _ = barrier.complete();
+    } else {
+        // A head sync whose daemon ended before its extend (the machine paused, a restart or a
+        // handover) left the marker short of ready, and this process holds no barrier to open.
+        // The Mac sends the whole manifest to a machine that forgot its mount
+        // (`project_head.rs` `extend`, `serve_until_gone`), so the folder is whole now: open it.
+        // Before, every later turn in the chat was refused "repository sync did not complete".
+        use cmux_git::sync_barrier::{Reopen, reopen_ended};
+        match reopen_ended(at) {
+            Ok(Reopen::Marked) => eprintln!(
+                "cmux projection {name}: mounted whole again; the sync an ended head left open is ready"
+            ),
+            Ok(Reopen::Nothing) => {}
+            // The old daemon still holds the head's sync (an overlapping handover drains it):
+            // wait for it to go, off the table's lock, while this mount stays the live one.
+            Ok(Reopen::Held) => {
+                let (named, folder, mine) = (name.to_owned(), at.to_path_buf(), projected.clone());
+                let _ = std::thread::Builder::new().name("projection-barrier-reopen".into()).spawn(
+                    move || {
+                        let until = std::time::Instant::now() + REOPEN_WAIT;
+                        while std::time::Instant::now() < until {
+                            std::thread::sleep(std::time::Duration::from_secs(1));
+                            let live = projections()
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .get(&named)
+                                .is_some_and(|current| Arc::ptr_eq(current, &mine));
+                            if !live {
+                                return;
+                            }
+                            match reopen_ended(&folder) {
+                                Ok(Reopen::Held) => continue,
+                                Ok(Reopen::Marked) => eprintln!(
+                                    "cmux projection {named}: the ended head's sync is ready, after its holder went"
+                                ),
+                                Ok(Reopen::Nothing) => {}
+                                Err(error) => eprintln!(
+                                    "cmux projection {named}: could not open the ended head's sync: {error}"
+                                ),
+                            }
+                            return;
+                        }
+                    },
+                );
+            }
+            Err(error) => {
+                eprintln!("cmux projection {name}: could not open the ended head's sync: {error}");
+            }
+        }
     }
     // RFD 0007, seed bundles: carry is on by default. The sender's live git probe adds a depth-1
     // pack and base to the manifest, and the machine switches from projection to that repository.
@@ -1831,6 +1898,11 @@ pub fn fsname_for(from: Option<&str>) -> String {
     }
     name
 }
+
+/// How long a whole remount waits for an old daemon that still holds an ended head's sync (an
+/// overlapping handover) before it leaves that sync to its holder.
+#[cfg(target_os = "linux")]
+const REOPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 /// The mount table's source of every projection, alone or before `:` and its Mac folder.
 pub const FSNAME: &str = "cmux-projection";
@@ -1972,6 +2044,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 /// Whether a projected start copies the rest of its tree behind the mount: on unless
 /// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
     !value.is_some_and(|value| {
         let value = value.to_string_lossy();
@@ -1980,6 +2053,7 @@ fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 /// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn bulk_copy_line(
     report: &cmux_projection::overlay::bulk::BulkReport,
     took: std::time::Duration,

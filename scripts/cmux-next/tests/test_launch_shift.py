@@ -58,6 +58,29 @@ class LaunchShiftTests(unittest.TestCase):
         self.assertEqual(w["blank_frames"], 1)
         self.assertEqual(w["pixel_frames"], 2)  # into the flash and out of it
 
+    def test_a_chat_pane_gone_white_counts_as_blank_while_the_sidebar_draws(self):
+        """relaunch-shift frames 857786b9 at d790eb02, round 1: the launch picture cleared at a frame the page drew
+        headless, and the chat pane showed white in frames 34 to 41 while the sidebar and the tab row drew. The whole
+        window is not flat, so blank_frames read 0; frame 42 shows the chat and is not blank."""
+        data = json.loads((Path(__file__).resolve().parent / "fixtures" / "launch-shift-white-pane-d790.json").read_text())
+        cells = [ls.grid(c) for c in data["cells"]]
+        bg, content = ls.content_cells(cells[-1])
+        verdicts = {n: ls.pane_blank(c, bg, content) for n, c in zip(data["frames"], cells)}
+        self.assertEqual([n for n, blank in verdicts.items() if blank], list(range(34, 42)), verdicts)
+        self.assertFalse(verdicts[42], "frame 42 shows the chat")
+        self.assertFalse(any(ls.flat(c) for c in cells), "the whole window is never flat: the old detector's miss")
+        w = ls.window(data)
+        self.assertEqual((w["pane_blank_frames"], w["blank_frames"]), (8, 8))
+
+    def test_a_pane_scrolled_or_restyled_is_not_blank(self):
+        # A settled frame with content in its first 64 cells on a 252 ground; the same content shifted by a row draws.
+        settled = [200 if k < 64 else 252 for k in range(256)]
+        shifted = [252] * 16 + settled[:240]
+        bg, content = ls.content_cells(settled)
+        self.assertFalse(ls.pane_blank(shifted, bg, content))
+        self.assertFalse(ls.pane_blank(settled, bg, content))
+        self.assertTrue(ls.pane_blank([252] * 256, bg, content))
+
     def test_moved_views_and_a_moved_window_count_once_per_frame(self):
         moved = [0, 0, 3, 0, 0]
         window = [[80, 220, 1100, 700]] * 4 + [[80, 220, 1200, 700]]
@@ -155,6 +178,15 @@ class PerceivedTests(unittest.TestCase):
         w = ls.window(rec)
         self.assertGreater(w["shift_score"], 0)
         self.assertEqual(w["settled_match_ms"], round(900 + 2 * 16.7))
+
+    def test_a_view_moving_in_from_off_the_window_appears_it_does_not_shift(self):
+        n = 40
+        rec = recording([PAGE] * n, window=[[80, 220, 1100, 700]] * n)
+        rec["movedRects"] = [[] for _ in range(n)]
+        rec["movedRects"][29] = [{"name": "CEFHostView", "from": [-99684, -99996, 780, 696], "to": [316, 4, 780, 696]}]
+        self.assertEqual(ls.window(rec)["shift_score"], 0)
+        rec["movedRects"][29] = [{"name": "CEFHostView", "from": [216, 4, 780, 696], "to": [316, 4, 780, 696]}]
+        self.assertGreater(ls.window(rec)["shift_score"], 0)
 
     def test_an_older_recording_approximates_the_score(self):
         w = ls.window(recording([PAGE] * 10, moved=[0, 1, 0, 1, 0, 0, 0, 0, 0, 0]))

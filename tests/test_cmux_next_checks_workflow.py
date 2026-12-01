@@ -1819,10 +1819,12 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
                     self.assertIn(RESET_STALE_SUBMODULES, following.get("run", ""),
                                   "the step after checkout must drop stale submodule checkouts")
         # checks, path_route, the nightly-next requests and the web bundles take the one Linux label (cmux-linux)
-        # now and never land on a mini.
-        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "daemon-test-fleet", "dev-landing-compile",
-                                           "dev-release-fleet", "fast-tier", "fast-tier-fleet-mac", "generated-files",
-                                           "release-compile", "swift-canary", "swift-test", "swift-test-fleet"])
+        # now and never land on a mini. daemon-test-fleet, dev-release-fleet and swift-test-fleet name the frozen
+        # gateway label since cmux#68646 (no variable picks it), and release-compile-fleet since cmux#70823, so no
+        # mini's reused workspace reaches them either.
+        self.assertEqual(sorted(checked), ["cmux-scheme-compile", "daemon-test", "dev-landing-compile",
+                                           "fast-tier", "fast-tier-fleet-mac", "generated-files",
+                                           "release-compile", "swift-canary", "swift-test"])
 
 
 
@@ -2063,7 +2065,8 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         mac, cargo = jobs["fast-tier"], jobs["fast-tier-cargo"]
         runs_on = one_runs_on(cargo)
         self.assertTrue(runs_on.startswith("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "), runs_on)
-        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404'", runs_on)
+        # cmux#68244 retired the Blacksmith labels: a fork pull request takes the hosted label.
+        self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
         # Its size is the one .github/runners.json linux_sizes names: linux_16, GCP-led with no Freestyle member, so
         # no failover pool (#59548: on linux_8's Freestyle lead 243 of 653 runs timed out). That pool read is frozen
         # to the label it resolved to (scripts/ci/one_linux_label.py), and no variable picks the route.
@@ -2339,6 +2342,10 @@ def index_of(steps: list[dict], predicate) -> int:
 
 JOB_PASS_DIR = ".ci-job-pass"
 REUSE_GUARD = "steps.reuse.outputs.hit != 'true'"
+# cmux#68568 serves owned-runner checkouts from the host's git mirror; this teardown drops the borrowed store whatever
+# ran, so it follows the pass's save and runs on a hit.
+MIRROR_STORE_CLEANUP = "Drop the mirror-borrowing git store"
+MIRROR_STORE_CLEANUP_IF = "always() && steps.mirror-action.outputs.ready == 'true'"
 SAME_REPOSITORY = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
 # Steps that build, test or regenerate: none may run before a job's reuse lookup.
 HEAVY_MARKERS = ("swift build", "swift-test-with-hang-sampler", "fast-tier.py", "check-release-compile.sh",
@@ -2470,6 +2477,10 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
                         continue
                     if step.get("name") == "Request nightly-next promotion after this gate":
                         continue
+                    if step.get("name") == MIRROR_STORE_CLEANUP:
+                        # cmux#68568's teardown: it builds nothing, and a hit borrowed the host's mirror too.
+                        self.assertEqual(condition, MIRROR_STORE_CLEANUP_IF)
+                        continue
                     with self.subTest(step=step.get("name") or step.get("uses")):
                         self.assertTrue(REUSE_GUARD in condition or any(name in guarded for name in ran),
                                         f"{condition!r} runs on a hit: it needs {REUSE_GUARD} or a guarded step's run")
@@ -2496,7 +2507,10 @@ class JobsReuseAPassOnTheSameInputs(unittest.TestCase):
                 record = steps[index_of(steps, lambda s: s.get("name") == "Record this pass for the same inputs")]
                 save = steps[index_of(steps, lambda s: s.get("name") == "Save the pass")]
                 self.assertEqual(steps.index(save), steps.index(record) + 1)
-                self.assertEqual(steps.index(save), len(steps) - 1, "the save is the job's last step")
+                # The save is the job's last step but for cmux#68568's mirror-store teardown, which runs always().
+                self.assertEqual([s.get("name") for s in steps[steps.index(save) + 1:]],
+                                 [MIRROR_STORE_CLEANUP] * (len(steps) - 1 - steps.index(save)),
+                                 "the save is the job's last step but for the mirror-store teardown")
                 for step in (record, save):
                     self.assertIn("success()", step["if"])
                     self.assertIn("steps.reuse-key.outputs.key != ''", step["if"])
@@ -2774,14 +2788,15 @@ class FastTierStartsWarm(unittest.TestCase):
         pools = {p["pool"]: p for p in json.loads(job_env(self.seed()["jobs"]["due"])["SEED_POOLS"])}
         # 6 vCPU, not 12: the 12 vCPU label runs about five jobs at once and the
         # cascade fills it first, so a seed pinned there sat queued (run 39351410275).
-        self.assertEqual(pools["blacksmith"]["runner"], "blacksmith-6vcpu-macos-26")
+        # cmux#68244 moved the seed pools off Blacksmith onto the owned cmux-mac label.
+        self.assertEqual(pools["blacksmith"]["runner"], "cmux-mac")
         # blacksmith-root2: the same seed at the owned minis' second seed root's path (owned_spm_scratch).
         self.assertEqual(set(pools), {"blacksmith", "blacksmith-root2", "blacksmith-root3"}, "no GitHub-hosted seed pool")
         self.assertEqual(pools["blacksmith-root3"]["workspace"], "/Users/runner/_work/cmux-3/cmux")
-        self.assertEqual(pools["blacksmith-root3"]["runner"], "blacksmith-6vcpu-macos-26")
+        self.assertEqual(pools["blacksmith-root3"]["runner"], "cmux-mac")
         self.assertEqual(pools["blacksmith"]["workspace"], "/Users/runner/_work/cmux/cmux")
         self.assertEqual(pools["blacksmith-root2"]["workspace"], "/Users/runner/_work/cmux-2/cmux")
-        self.assertEqual(pools["blacksmith-root2"]["runner"], "blacksmith-6vcpu-macos-26")
+        self.assertEqual(pools["blacksmith-root2"]["runner"], "cmux-mac")
 
     def test_a_seed_key_names_the_path_its_restore_writes(self):
         """fast-tier-cache-key.sh keys the path in CMUX_FAST_CACHE_WORKSPACE (else GITHUB_WORKSPACE); its ROOT
@@ -3083,7 +3098,7 @@ class NightlyControlPushAdmission(unittest.TestCase):
 
 FAST_TIER_FORK_CLAUSE = (
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository "
-    "&& 'blacksmith-6vcpu-macos-26' || "
+    "&& 'macos-26' || "
 )
 FAST_LANE_CLAUSE = (
     "needs.macos-placement.outputs.fast_runner != '' && "
@@ -3230,7 +3245,7 @@ class GeneratedFilesRunner(unittest.TestCase):
         context["github.event.pull_request.head.repo.full_name"] = "manaflow-ai/cmux"
         self.assertEqual(evaluate(one_runs_on(job), context), "glaeda-side-std-xcode-26.6")
         context["github.event.pull_request.head.repo.full_name"] = "outside/cmux"
-        self.assertEqual(evaluate(one_runs_on(job), context), "blacksmith-6vcpu-macos-26")
+        self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         context["github.repository_owner"] = "outside"
         self.assertEqual(evaluate(one_runs_on(job), context), "macos-26")
         self.assertEqual(job_env(job)["CMUX_NEXT_RUNNER"], label_copy(one_runs_on(job)))
@@ -3266,7 +3281,7 @@ class ChecksAndRouterTakeOneLabel(unittest.TestCase):
                                  "ubuntu-24.04")
                 fork_pr = self.context(**{"github.event.pull_request.head.repo.full_name": "someone/cmux"})
                 self.assertEqual(evaluate(runs_on, fork_pr), "ubuntu-24.04")
-        self.assertEqual(evaluate(str(jobs[JOB]["timeout-minutes"]), self.context()), 20)
+        self.assertEqual(evaluate(str(jobs[JOB]["timeout-minutes"]), self.context()), 30)
 
 
 class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
@@ -3339,7 +3354,7 @@ class ReleaseCompileOnCmuxNextSwiftPullRequests(unittest.TestCase):
         fork = self.context(changed, head_repo="someone/cmux")
         self.assertEqual(fork["needs.path_route.outputs.cmuxnext_swift"], "true")
         self.assertTrue(self.runs(fork))
-        self.assertEqual(evaluate(one_runs_on(self.job()), fork), "blacksmith-6vcpu-macos-26")
+        self.assertEqual(evaluate(one_runs_on(self.job()), fork), "macos-26")
         # A same-repository PR compiles Release only with full-ci (the base push compiles every merge).
         self.assertFalse(self.runs(self.context(changed)))
         labeled = self.context(changed, labels=("full-ci",))
@@ -3618,7 +3633,7 @@ printf 200
                 self.assertEqual(context["needs.path_route.outputs.swift_canary"], "false")
                 self.assertEqual(context["needs.path_route.outputs.cmuxnext_swift"], "true")
                 self.assertTrue(self.runs(context))
-                self.assertEqual(evaluate(one_runs_on(self.job()), context), "blacksmith-6vcpu-macos-26")
+                self.assertEqual(evaluate(one_runs_on(self.job()), context), "macos-26")
 
     def test_a_web_only_pr_skips_the_release_compile(self):
         for changed in (["web/app/page.tsx"], ["webviews/src/app/Thing.tsx"]):
@@ -5029,7 +5044,7 @@ esac
         self.assertEqual(evaluate(side, {"github.event_name": "pull_request", "github.repository": "manaflow-ai/cmux",
                                          "github.event.pull_request.head.repo.full_name": "someone/cmux",
                                          "vars.CI_SIDE_LANE_RUNNER": "glaeda-side-std-xcode-26.6"}),
-                         "blacksmith-6vcpu-macos-26")
+                         "macos-26")
         self.assertIn("^def handback_main", step["run"])
         # A verdict, or no verdict for any other reason, is still only reported.
         for verdict in ("pass", "fail", "unavailable", ""):

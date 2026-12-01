@@ -59,6 +59,12 @@ on:
       - "schemas/ownership-mirror/**"
       - "backend/packages/ownership/src/**"
       - "backend/packages/ownership/scripts/export-mirror-vectors.ts"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - "scripts/ci/toolchain-r2.sh"
+      - "scripts/ci/warnings_policy.py"
+      - "scripts/cmux-next/check-mobile-ffi-pin.sh"
+      - "scripts/cmux-next/publish-mobile-ffi-repin.sh"
+      - "scripts/select-ci-xcode.sh"
   workflow_dispatch:
     inputs:
       ref:
@@ -77,8 +83,8 @@ env:
   # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
   # keep them errors. scripts/ci/warnings_policy.py.
   CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CARGO_TERM_COLOR: always
   # Every job installs the toolchain pinned in cmux-tui/rust-toolchain.toml.
   CMUX_MOBILE_FFI_CRATE: cmux-mobile-ffi
@@ -376,6 +382,23 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
           set -euo pipefail
+          # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
+          # device (run 46481369884: "no available iPhone simulator"). Install the
+          # platform as ios-e2e.yml does, and create an iPhone on the newest iOS runtime when
+          # none exists, instead of failing the publish chain on the host it landed on.
+          xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
+          if ! xcrun simctl list devices available | grep -q 'iPhone'; then
+            read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)
+          rts = [r for r in d["runtimes"] if r.get("isAvailable") and r.get("platform", r["name"]).startswith("iOS")]
+          phones = [t for t in d["devicetypes"] if t["name"].startswith("iPhone")]
+          rt = max(rts, key=lambda r: [int(x) for x in r["version"].split(".")])
+          ok = {t["identifier"] for t in rt.get("supportedDeviceTypes", [])} or {t["identifier"] for t in phones}
+          print(rt["identifier"], [t for t in phones if t["identifier"] in ok][-1]["identifier"])')
+            echo "no iPhone device; creating one: $devtype on $runtime"
+            xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime" >/dev/null
+          fi
           udid="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
@@ -604,8 +627,17 @@ jobs:
       run_id: ${{ format('{0}', github.run_id) }}
       source: ${{ needs.apple.outputs.source }}
       checksum: ${{ needs.apple.outputs.checksum }}
-    # The base pin's push identity only (repo-level, not signing material); the
-    # FFI release App credentials stay in the called jobs' ffi-release environment.
+    # The base pin's push identity (repo-level, not signing material), and the
+    # FFI release App credentials by name only. A called workflow's secrets are
+    # what its caller passes; a passed name that the called job's own
+    # environment also holds takes that environment's value. This job has no
+    # environment and the credentials live only in ffi-release, so here they
+    # are empty: the value exists only inside the called publish and repin jobs,
+    # on feat-cmux-next (the environment's branch policy). Not passed, the
+    # called job's secrets.CMUX_FFI_RELEASE_APP_ID is "" and the publish fails
+    # with no app-id (runs 46247187514, 46298962770).
     secrets:
       CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
       CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
+      CMUX_FFI_RELEASE_APP_ID: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
+      CMUX_FFI_RELEASE_APP_KEY: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}

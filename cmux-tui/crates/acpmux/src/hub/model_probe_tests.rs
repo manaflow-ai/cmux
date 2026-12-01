@@ -298,24 +298,24 @@ async fn a_kept_lists_background_probe_waits_for_the_first_read() {
 
     let next = hub(&["acme-acp"]);
     next.begin_startup(false);
-    // No list yet: its probe starts at once.
+    // No list yet: its background probe waits too (a new VM's first seconds).
     assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_err());
 
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Stale);
     // Served from disk: the background probe waits; a probe someone waits on (Refresh) does not.
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_err());
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", true)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_err());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(true)).await.is_ok());
 
     // The picker reads the lists (served from disk at once): the probe may start now.
     let waiting = {
         let hub = next.clone();
-        tokio::spawn(async move { hub.wait_kept_list_probe("acme", false).await })
+        tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
     };
     assert_eq!(model_ids(&next).await, vec!["m-one".to_owned()]);
     assert!(tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.is_ok());
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_ok());
 }
 
 /// Nobody reads the lists: the kept list's probe starts `KEPT_LIST_PROBE_DEFER` after startup.
@@ -328,9 +328,54 @@ async fn a_kept_lists_probe_starts_after_the_startup_bound_unread() {
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
     let early = KEPT_LIST_PROBE_DEFER - std::time::Duration::from_secs(1);
-    assert!(tokio::time::timeout(early, next.wait_kept_list_probe("acme", false)).await.is_err());
+    assert!(tokio::time::timeout(early, next.wait_kept_list_probe(false)).await.is_err());
     let rest = std::time::Duration::from_secs(2);
-    assert!(tokio::time::timeout(rest, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(rest, next.wait_kept_list_probe(false)).await.is_ok());
+}
+
+/// A new 2-CPU Cloud VM has no kept list: its `gemini` model probe started at once and held a
+/// whole core 19 s into the machine's life. With an empty cache and nobody reading the lists, no
+/// background probe starts before the startup bound; at the bound it does.
+#[tokio::test(start_paused = true)]
+async fn an_empty_caches_probe_waits_for_the_startup_bound_unread() {
+    let next = hub(&["acme-acp"]);
+    next.begin_startup(false);
+    assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
+    let waiting = {
+        let hub = next.clone();
+        tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
+    };
+    tokio::task::yield_now().await;
+    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+    tokio::time::sleep(KEPT_LIST_PROBE_DEFER - std::time::Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "an empty cache's probe started before the bound, unread");
+    assert!(tokio::time::timeout(std::time::Duration::from_secs(2), waiting).await.is_ok());
+}
+
+/// Empty cache, and a read of the lists arrives (a picker, a chat's start): the probe starts at
+/// once, and the read itself is answered at once ("default" until the probe answers).
+#[tokio::test]
+async fn an_empty_caches_probe_starts_at_once_on_the_first_read() {
+    let short = std::time::Duration::from_millis(50);
+    for read_by_chat_start in [false, true] {
+        let next = hub(&["acme-acp"]);
+        next.begin_startup(false);
+        next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+        assert_eq!(next.model_lists.acp_freshness("acme"), Freshness::Missing);
+        let waiting = {
+            let hub = next.clone();
+            tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiting.is_finished());
+        if read_by_chat_start {
+            assert!(tokio::time::timeout(short, next.catalog_ids("acme")).await.is_ok());
+        } else {
+            assert!(tokio::time::timeout(short, next.models_catalog()).await.is_ok());
+        }
+        assert!(tokio::time::timeout(std::time::Duration::from_secs(5), waiting).await.is_ok());
+        assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_ok());
+    }
 }
 
 /// Outside a daemon start (a test hub, a library caller) nothing waits.
@@ -341,7 +386,7 @@ async fn without_a_daemon_start_a_kept_lists_probe_never_waits() {
     let next = hub(&["acme-acp"]);
     next.load_acp_cache_from(dir.path().to_path_buf()).await;
     let short = std::time::Duration::from_millis(50);
-    assert!(tokio::time::timeout(short, next.wait_kept_list_probe("acme", false)).await.is_ok());
+    assert!(tokio::time::timeout(short, next.wait_kept_list_probe(false)).await.is_ok());
 }
 
 fn hub_with_harnesses(harnesses: Value) -> Arc<Hub> {
@@ -501,4 +546,142 @@ async fn acp_disk_cache_restores_efforts_and_binary_identity() {
     let neon =
         row["models"].as_array().unwrap().iter().find(|m| m["id"] == "gemini-4-neon").unwrap();
     assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+}
+
+/// Issue 57125: Antigravity's picker lists exactly what `agy acp` reports, nothing cmux
+/// hardcodes. The reply below is agy 1.5.16's own `session/new` (trimmed to the model fields):
+/// two Gemini releases (its High/XHigh/Medium/Low variants are the `thought_level` option, the
+/// effort picker) plus the Claude and GPT-OSS models agy runs itself. Every one answered a prompt
+/// through `agy acp` on 2026-11-25, so none is hidden. The harness draws the Gemini mark.
+#[tokio::test]
+async fn antigravity_lists_agys_own_models_under_the_gemini_mark() {
+    let profile: toml::Value =
+        toml::from_str(include_str!("../../harnesses/antigravity.toml")).unwrap();
+    assert_eq!(profile["icon"].as_str(), Some("gemini"));
+    assert!(profile.get("models").is_none(), "Antigravity's models come from agy, not the profile");
+
+    let reported = json!({
+        "configOptions": [{"id": "model", "category": "model", "type": "select",
+            "currentValue": "gemini-4-hydrogen", "options": [
+            {"value": "gemini-4-hydrogen", "name": "Gemini 4 Hydrogen"},
+            {"value": "gemini-3.8-flash", "name": "Gemini 3.8 Flash"},
+            {"value": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6 (Thinking)"},
+            {"value": "claude-opus-4-6-thinking", "name": "Claude Opus 4.6 (Thinking)"},
+            {"value": "gpt-oss-120b-medium", "name": "GPT-OSS 120B (Medium)"}]},
+            {"id": "thought_level", "category": "thought_level", "type": "select",
+            "currentValue": "high", "options": [
+            {"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium"},
+            {"value": "high", "name": "High"}, {"value": "xhigh", "name": "Extra"}]}],
+        "models": {"availableModels": [
+            {"modelId": "gemini-4-hydrogen-high", "name": "Gemini 4 Hydrogen (High)"},
+            {"modelId": "gemini-3.8-flash-high", "name": "Gemini 3.8 Flash (High)"}]}
+    });
+    let mut cfg: Config =
+        serde_json::from_value(json!({"harnesses": {"antigravity": {"argv": ["agy", "acp"]}}}))
+            .unwrap();
+    cfg.store.mode = StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(cfg, store);
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from(
+        "antigravity",
+        reported.get("configOptions"),
+        reported.get("models"),
+        now,
+    ));
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|h| h["harness"] == "antigravity")
+        .cloned()
+        .unwrap();
+    let ids: Vec<&str> =
+        row["models"].as_array().unwrap().iter().filter_map(|m| m["id"].as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "claude-sonnet-4-6",
+            "claude-opus-4-6-thinking",
+            "gpt-oss-120b-medium"
+        ]
+    );
+}
+
+/// The startup bound slept in a task of its own whether or not a probe waited (daemon_idle on the
+/// fleet, 2026-11-29: `kept-list-probes-open` ran at 60 s in a daemon with no kept list). The bound
+/// is a deadline the waiting probes sleep to; with none waiting nothing runs.
+#[tokio::test(start_paused = true)]
+async fn idle_wake_the_startup_bound_runs_nothing_while_no_probe_waits() {
+    let next = hub(&["acme-acp"]);
+    next.begin_startup(false);
+    let before = next.scope.len();
+    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+    assert_eq!(next.scope.len(), before, "a task sleeps the bound out with no probe waiting");
+}
+
+/// A probe that waits from before startup set the bound starts at the bound too.
+#[tokio::test(start_paused = true)]
+async fn idle_wake_a_probe_waiting_before_the_bound_is_set_starts_at_the_bound() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(probed(&hub(&["acme-acp"]), dir.path(), &["m-one"]).await);
+    let next = hub(&["acme-acp"]);
+    next.begin_startup(false);
+    next.load_acp_cache_from(dir.path().to_path_buf()).await;
+    let waiting = {
+        let hub = next.clone();
+        tokio::spawn(async move { hub.wait_kept_list_probe(false).await })
+    };
+    tokio::task::yield_now().await;
+    next.open_kept_list_probes_after(KEPT_LIST_PROBE_DEFER);
+    let bound = KEPT_LIST_PROBE_DEFER + std::time::Duration::from_secs(1);
+    assert!(tokio::time::timeout(bound, waiting).await.is_ok());
+}
+
+/// Recording or clearing a probe/sign-in error updates `models_catalog` and announces
+/// `_acpmux/harnesses_changed` only when the recorded error actually changes.
+#[tokio::test]
+async fn record_and_clear_probe_error_announces_harness_changes() {
+    let h = hub(&["acme-acp"]);
+    let mut changes = h.subscribe_harness_changes();
+
+    h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
+    assert!(changes.try_recv().is_ok(), "new probe error should announce");
+    let catalog = h.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "acme")
+        .unwrap();
+    assert_eq!(row["probeError"], json!("Gemini API key is missing or not configured."));
+
+    // Repeating the same error does not re-announce.
+    h.record_probe_error("acme", "Gemini API key is missing or not configured.".into()).await;
+    assert!(changes.try_recv().is_err(), "unchanged probe error should not re-announce");
+
+    // A different error announces again; repeating that one does not.
+    h.record_probe_error("acme", "Antigravity sign-in expired.".into()).await;
+    assert!(changes.try_recv().is_ok(), "changed probe error should announce");
+    h.record_probe_error("acme", "Antigravity sign-in expired.".into()).await;
+    assert!(changes.try_recv().is_err(), "unchanged updated probe error should not re-announce");
+
+    // Clearing the error announces once and removes `probeError` from `models_catalog`.
+    h.clear_probe_error("acme").await;
+    assert!(changes.try_recv().is_ok(), "clearing probe error should announce");
+    let catalog = h.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "acme")
+        .unwrap();
+    assert!(row.get("probeError").is_none());
+
+    // Clearing when none is set is a no-op.
+    h.clear_probe_error("acme").await;
+    assert!(changes.try_recv().is_err());
 }
