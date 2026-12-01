@@ -24,6 +24,8 @@ self-hosted-runner:
     # The persistent Linux runner pool every same-repository Linux job names
     # (cmuxterm-hq decisions/junctions.md, 2026-11-20).
     - cmux-linux
+    # The owned lane hosts' Linux pool for Python/git-only guard jobs (#70563 on feat-cmux-next).
+    - cmux-lane-host-linux
     # The one-job secret JIT VM the reconciler boots per job, for jobs that
     # hold a secret (coderouter-release.yml's x64 matrix row names it bare).
     - cmux-gcp-secret-jit-x64
