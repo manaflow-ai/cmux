@@ -317,6 +317,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// The latest model, applied once per run-loop turn.
     private var pending: WorkspacesListModel?
     private var pendingAnimated = false
+    /// The animation is the person's (a pin, a group, a filter: an animated transaction), not the Mac's.
+    private var pendingByPerson = false
     private var applyScheduled = false
     private var membershipKey: Int?
     /// Pull to refresh under the search field (`ListPullToRefresh` says why not `UIRefreshControl`).
@@ -328,6 +330,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// moving (tests and the rig read them).
     private(set) var animatedApplyCount = 0
     private(set) var unanimatedWhileScrollingCount = 0
+    /// At rest, changes above the row being read applied without animation to keep it in place (tests).
+    private(set) var heldReaderCount = 0
     /// Snapshots and reconfigures applied (tests and the rig read them).
     private(set) var applyCount = 0
     /// Passes that applied waiting changes (one per run-loop turn however many updates came).
@@ -462,7 +466,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         // Rows coming or going animate; a live reorder or a content change does not.
         if let previous = self.membershipKey, previous != membershipKey { pendingAnimated = true }
         self.membershipKey = membershipKey
-        if animated { pendingAnimated = true }
+        if animated {
+            pendingAnimated = true
+            pendingByPerson = true
+        }
         // A model updated from the one shown (or from the one already waiting), with the same
         // sections: only its changed items need applying. Anything else compares the whole list.
         let base = pending?.version ?? shownVersion
@@ -506,6 +513,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         shownVersion = next.version
         var animated = pendingAnimated && !UIAccessibility.isReduceMotionEnabled && collectionView?.window != nil
         pendingAnimated = false
+        let byPerson = pendingByPerson
+        pendingByPerson = false
         // Never an animated whole-list snapshot under a moving list (a new workspace or a Needs
         // You change from a busy Mac, mid-scroll): it animated every row, and the frame it ran
         // in dropped. The change shows at once instead; at rest, rows still animate in.
@@ -513,7 +522,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             animated = false
             unanimatedWhileScrollingCount += 1
         }
-        if animated { animatedApplyCount += 1 }
         #if DEBUG
         ListApplyProbe.shared.applied("workspaces")
         #endif
@@ -561,6 +569,16 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             // At the top, at rest: a row moving to the top slides there.
             animated = !UIAccessibility.isReduceMotionEnabled
         }
+        // At rest below the top, rows the Mac adds, removes or moves above the row being read would
+        // slide it: an animated apply keeps no anchor. They show at once, and the row being read
+        // stays where it is (gap audit A, SH-11). A change below it still animates, and so does the
+        // person's own change (a pin, a group, a filter).
+        if animated, !byPerson, plan.orderChanged, let anchor = readingAnchor(),
+           Self.changesAbove(anchor, old: shownSections, new: sections) {
+            animated = false
+            heldReaderCount += 1
+        }
+        if animated { animatedApplyCount += 1 }
         applyOrder(sections, plan: plan, moved: changedItems != nil && !held ? movedItems : nil, animated: animated)
         // Changed rows: the cells on screen take their new value in place (only a
         // cell whose height changes asks the layout again); every other cell is
@@ -774,6 +792,23 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
         // Apply from the end, so each "before" item is already where it belongs.
         return moves.reversed()
+    }
+
+    /// Whether anything above the row being read differs between `old` and `new`: a row or a
+    /// section that comes, goes or changes place before it. The row being read going itself is not
+    /// a change above it: the rows below close its gap, as for any row removed below (WS-15).
+    static func changesAbove(_ anchor: ReadingAnchor, old: [ListSectionIDs], new: [ListSectionIDs]) -> Bool {
+        // Sections count too: a new section brings its own spacing.
+        func sequence(_ sections: [ListSectionIDs]) -> [String] {
+            sections.flatMap { ["section." + $0.id] + $0.items }
+        }
+        let before = sequence(old), after = sequence(new)
+        guard let reader = anchor.ids.first?.id, let oldIndex = before.firstIndex(of: reader) else { return true }
+        // Where the row being read is in `new`, or where it was: the next row on screen that stays.
+        let listed = Set(after)
+        guard let place = anchor.ids.first(where: { listed.contains($0.id) })?.id,
+              let newIndex = after.firstIndex(of: place) else { return true }
+        return before[..<oldIndex] != after[..<newIndex]
     }
 
     /// The items both lists show that changed place, across sections (a row into Needs You, the
