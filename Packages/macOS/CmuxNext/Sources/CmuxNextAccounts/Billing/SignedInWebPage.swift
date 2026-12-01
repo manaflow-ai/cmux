@@ -115,7 +115,8 @@ public struct SignedInWebPage {
 
 /// The rows of a Chromium `Cookies` database read without their values: name, host (lowercased) and expiry
 /// (nil: a session cookie). Empty when the file is missing or unreadable.
-public nonisolated enum ChromiumCookieRows {
+public nonisolated struct ChromiumCookieRows {
+    public nonisolated init() {}
     public static func read(_ file: URL) -> [(name: String, host: String, expires: Date?)] {
         guard FileManager.checked.fileExists(atPath: file.path), let db = try? SQLiteSnapshot(copying: file) else { return [] }
         var rows: [(name: String, host: String, expires: Date?)] = []
