@@ -94,6 +94,7 @@ dependencies = [
  "cmux-tailnet-local",
  "cmux-tcp-listeners",
  "cmux-team-messaging",
+ "cmux-tier-caps",
  "cmux-transport",
  "cmux-transport-rewrite",
  "cmux-tui-hooks",

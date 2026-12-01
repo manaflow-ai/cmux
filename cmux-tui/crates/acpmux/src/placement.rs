@@ -68,6 +68,7 @@ pub mod run_vm_tree;
 pub mod sub_fork;
 pub mod sub_fork_run;
 pub mod sub_fork_wire;
+pub mod tier_gate;
 pub mod work_place;
 pub mod work_vm_login;
 pub mod work_wire;
