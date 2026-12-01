@@ -276,16 +276,21 @@ impl Shape {
     }
 
     fn first_leaf_mut(&mut self) -> &mut Self {
+        // Decide with a shared borrow whether `self` is its own first leaf, then take the one
+        // mutable path: returning `self` from a branch that holds a `columns` borrow (an else
+        // or a failed match guard) is E0499 under today's borrow checker (#72029).
+        let is_leaf = match self {
+            Self::Leaf { .. } => true,
+            Self::Columns(columns) => columns.is_empty(),
+            Self::Split { .. } => false,
+        };
+        if is_leaf {
+            return self;
+        }
         match self {
-            Self::Leaf { .. } => self,
             Self::Split { first, .. } => first.first_leaf_mut(),
-            Self::Columns(columns) => {
-                if let Some(first) = columns.first_mut() {
-                    first.shape.first_leaf_mut()
-                } else {
-                    self
-                }
-            }
+            Self::Columns(columns) => columns[0].shape.first_leaf_mut(),
+            Self::Leaf { .. } => self,
         }
     }
 
