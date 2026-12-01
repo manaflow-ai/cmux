@@ -294,6 +294,7 @@ fn owner(socket: &std::path::Path, home: &std::path::Path, user: &str) -> OwnerS
         owner_team: "team_a".into(),
         socket: socket.to_path_buf(),
         brain_home: home.to_path_buf(),
+        remote_daemon: None,
     }
 }
 
@@ -377,6 +378,84 @@ async fn a_non_owner_or_a_non_brain_socket_gets_no_owner_session() {
     )
     .await;
     assert_eq!(refused, Err(InboundRefused::Owner(OwnerRefused::NotABrain)));
+}
+
+/// RED (security): `--via-machine` over the link. The owner reaches the loopback remote daemon
+/// its owner_session names, at that port only; a paired peer that is not the owner, or a
+/// server that names no remote daemon, gets a refusal line and nothing else.
+#[tokio::test]
+async fn only_the_owner_reaches_the_named_loopback_remote_daemon() {
+    let directory = cmux_unix_socket::short_test_dir("ownrd");
+    let home = directory.path().join("brain");
+    let session = directory.path().join("s.sock");
+    let daemon = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = daemon.local_addr().unwrap();
+    let echo = tokio::spawn(async move {
+        let (stream, _) = daemon.accept().await.ok()?;
+        let mut stream = BufReader::new(stream);
+        let mut first = String::new();
+        stream.read_line(&mut first).await.ok()?;
+        stream.get_mut().write_all(first.as_bytes()).await.ok()?;
+        Some(first)
+    });
+    let serve = |config: Option<OwnerSession>, request: String| {
+        let session = session.clone();
+        async move {
+            let (mut peer, link_side) = tokio::io::duplex(64 * 1024);
+            peer.write_all(format!("{{\"service\":\"remote_daemon\"}}\n{request}").as_bytes())
+                .await
+                .unwrap();
+            let task = tokio::spawn(async move {
+                serve_inbound(
+                    link_side,
+                    [2; 32],
+                    peer_addr("inst_b"),
+                    &pairings(),
+                    &session,
+                    config.as_ref(),
+                )
+                .await
+            });
+            let mut peer = BufReader::new(peer);
+            let mut answer = String::new();
+            tokio::time::timeout(super::lines::HANDSHAKE_TIMEOUT, peer.read_line(&mut answer))
+                .await
+                .unwrap()
+                .unwrap();
+            (answer, peer, task)
+        }
+    };
+    let with_daemon = |user: &str| OwnerSession {
+        remote_daemon: Some(address),
+        ..owner(&home.join("s.sock"), &home, user)
+    };
+    let port = |port: u16| format!("{{\"port\":{port}}}\n");
+
+    let (answer, mut peer, task) = serve(Some(with_daemon("42")), port(address.port())).await;
+    assert_eq!(answer, "{\"ok\":true}\n");
+    peer.get_mut().write_all(b"GET / HTTP/1.1\n").await.unwrap();
+    let mut echoed = String::new();
+    tokio::time::timeout(super::lines::HANDSHAKE_TIMEOUT, peer.read_line(&mut echoed))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(echoed, "GET / HTTP/1.1\n");
+    assert_eq!(echo.await.unwrap().as_deref(), Some("GET / HTTP/1.1\n"));
+    drop(peer);
+    task.await.unwrap().unwrap();
+
+    let (answer, _peer, task) = serve(Some(with_daemon("42")), port(1)).await;
+    assert!(answer.contains("\"reason\":\"service.port\""), "{answer}");
+    task.await.unwrap().unwrap();
+
+    let (answer, _peer, task) = serve(Some(with_daemon("someone_else")), port(address.port())).await;
+    assert!(answer.contains("\"reason\":\"not_owner\""), "{answer}");
+    assert_eq!(task.await.unwrap(), Err(InboundRefused::Owner(OwnerRefused::NotOwner)));
+
+    let unset = owner(&home.join("s.sock"), &home, "42");
+    let (answer, _peer, task) = serve(Some(unset), port(address.port())).await;
+    assert!(answer.contains("\"reason\":\"remote_daemon.unset\""), "{answer}");
+    task.await.unwrap().unwrap();
 }
 
 /// RED (security): revoking the owner's pairing while its owner session is

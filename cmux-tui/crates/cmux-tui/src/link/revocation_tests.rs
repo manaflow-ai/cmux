@@ -202,6 +202,7 @@ async fn a_stale_pairing_snapshot_cannot_reopen_a_revoked_daemon_or_owner() {
             owner_team: "team_a".into(),
             socket: brain,
             brain_home: home,
+            remote_daemon: None,
         };
         let served = within(serve_inbound_watched(
             stream,
@@ -247,6 +248,7 @@ async fn revocation_during_owner_identification_closes_the_probe_before_session_
         owner_team: "team_a".into(),
         socket,
         brain_home: home,
+        remote_daemon: None,
     };
     let session = directory.path().join("s.sock");
     let (sender, view) = tokio::sync::watch::channel(Arc::new(pairings()));

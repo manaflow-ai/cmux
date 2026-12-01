@@ -205,6 +205,16 @@ where
             .await,
             true,
         ),
+        Some(ServiceHello { service: Service::RemoteDaemon, link_token: None, epoch: None }) => (
+            while_paired(
+                revocations.as_mut(),
+                peer_key,
+                &peer,
+                super::owner_services::serve_remote_daemon(&mut stream, &peer, owner),
+            )
+            .await,
+            true,
+        ),
         // The peer's link adopted its node key: its record moves to the key it names.
         Some(ServiceHello { service: Service::Rekey, link_token: None, epoch: None }) => (
             while_paired(

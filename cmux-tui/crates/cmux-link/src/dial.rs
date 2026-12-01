@@ -41,7 +41,61 @@ pub enum Service {
     /// ([`RekeyRequest`]), over its old key's session, when it adopts this
     /// machine's node key. A local caller cannot dial it.
     Rekey,
+    /// The paired server's cmux-tui remote daemon on its own loopback (`cmux remote connect
+    /// --via-machine`). Only the server's owner (as [`Service::OwnerSession`]), and only to the
+    /// address its `owner_session.remote_daemon` names. The dialer writes one
+    /// [`RemoteDaemonRequest`] line after the hello; the receiving link answers one
+    /// [`OwnerServiceAnswer`] line, then carries the bytes. The daemon's own Noise handshake and
+    /// device enrollment run inside: reaching it lets nobody run anything.
+    RemoteDaemon,
+    /// Computer Use calls on the paired server (a Computer Use tool's `machine`). Only the
+    /// server's owner. The receiving link answers one [`OwnerServiceAnswer`] line after the
+    /// hello; then each request is one JSON line `{"id","method","params"}` and each answer one
+    /// line `{"id","result"}` or `{"id","error":{"code","message"}}`.
+    ComputerUse,
 }
+
+/// The line a dialer writes after a [`Service::RemoteDaemon`] hello: the loopback port its
+/// route names (`ws://127.0.0.1:PORT/...` on the server).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+// skew: strict: one port, nothing else belongs in it
+#[serde(deny_unknown_fields)]
+pub struct RemoteDaemonRequest {
+    pub port: u16,
+}
+
+/// The receiving link's first line on an owner service ([`Service::RemoteDaemon`],
+/// [`Service::ComputerUse`]): `ok`, or a `reason` code no redial changes (except
+/// [`SERVICE_UNREACHABLE`]) and what to do, in words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnerServiceAnswer {
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+impl OwnerServiceAnswer {
+    pub fn ok() -> Self {
+        Self { ok: true, reason: None, error: None }
+    }
+
+    pub fn refused(reason: &str, error: impl Into<String>) -> Self {
+        Self { ok: false, reason: Some(reason.to_owned()), error: Some(error.into()) }
+    }
+}
+
+/// The server's `server.json` has no `owner_session` block: it serves its owner nothing.
+pub const OWNER_UNSET: &str = "owner_session.unset";
+/// The dialer is not the server's owner (user and team of its pairing record).
+pub const NOT_OWNER: &str = "not_owner";
+/// The owner session names no `remote_daemon`.
+pub const REMOTE_DAEMON_UNSET: &str = "remote_daemon.unset";
+/// The route names another port than the one the server's remote daemon listens on.
+pub const SERVICE_PORT: &str = "service.port";
+/// The server's remote daemon is not listening (it may be restarting: worth a redial).
+pub const SERVICE_UNREACHABLE: &str = "service.unreachable";
 
 /// The one line a link writes after a [`Service::Rekey`] hello: its new
 /// WireGuard public key, standard base64 of 32 bytes. The answer is one

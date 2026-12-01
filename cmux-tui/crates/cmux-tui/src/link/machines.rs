@@ -37,3 +37,28 @@ pub(crate) fn find(name: &str) -> Option<PairingRecord> {
 pub(crate) fn link_socket() -> PathBuf {
     super::dial_cli::link_socket()
 }
+
+/// This machine's own link key (standard base64), the name a paired machine's invitation
+/// route carries for it; None without an initialized link.
+pub(crate) fn own_key() -> Option<String> {
+    let dir = super::state::default_dir()?;
+    if !dir.join("config.json").exists() {
+        return None;
+    }
+    let state = super::state::LinkState::open(Some(dir)).ok()?;
+    state.own_public_key().ok().map(|key| STANDARD.encode(key))
+}
+
+/// A dialer that reaches `machine`'s loopback remote daemon through this machine's link
+/// (`--via-machine`), or why it cannot.
+pub(crate) fn remote_daemon_dialer(
+    machine: &str,
+) -> anyhow::Result<cmux_remote::provider::LinkMachineDialer> {
+    let record = find(machine).ok_or_else(|| {
+        anyhow::anyhow!(
+            "--via-machine {machine}: this machine's cmux link pairs no machine by that name or key \
+             (`cmux link peer list` lists the paired machines; `cmux link peer add` pairs one)"
+        )
+    })?;
+    Ok(cmux_remote::provider::LinkMachineDialer::new(link_socket(), record.install))
+}

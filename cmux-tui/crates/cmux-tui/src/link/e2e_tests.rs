@@ -253,6 +253,7 @@ async fn a_revoke_closes_the_owner_session_on_the_dialing_side() {
         owner_team: "team_a".into(),
         socket: brain_socket,
         brain_home: home,
+        remote_daemon: None,
     };
     let session = directory.path().join("s.sock");
     let listener = overlay_a.listen(cmux_link::LINK_PORT).await.unwrap();

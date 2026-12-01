@@ -302,7 +302,7 @@ struct ConnectFlags {
     /// stdin, so it never appears in argv, the environment or a file.
     wireguard_hub_token_stdin: bool,
     /// `--via-machine M`: dial the route, a loopback daemon on machine M, through this
-    /// machine's acpmux and its hub carrier (`MachinePipeDialer`).
+    /// machine's `cmux link` to M (`LinkMachineDialer`): M's install id or link key.
     via_machine: Option<String>,
     /// Dial `ws`/`wss` routes with carrier authentication: no enrollment, no
     /// invitation. Only a daemon serving a trusted-network listener accepts it.
@@ -863,10 +863,8 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
                 }))
             }
             (None, None) => match flags.via_machine.take() {
-                // The machine hub carrier went with the old agent daemon (engine port pending).
-                Some(_machine) => {
-                    return Err(anyhow!(catalog().remote_client.acpmux_socket_unknown));
-                }
+                // M's loopback daemon through this machine's link (`link/machines.rs`).
+                Some(machine) => Some(Arc::new(crate::link::machines::remote_daemon_dialer(&machine)?)),
                 None => None,
             },
         };
