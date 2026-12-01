@@ -1,6 +1,7 @@
 import AppKit
 public import CmuxNextActions
 import CmuxNextDesign
+import CmuxNextHomeModel
 
 /// One Cloud machine the card's Computer picker offers (cmux issue 36047).
 public nonisolated struct HomeChiefCloudComputer: Equatable, Sendable {
@@ -78,7 +79,10 @@ extension HomeChiefSettingsView {
 
     /// The Cloud machine id the Chief uses as its computer (engine.json's `machine:<id>`); nil: this Mac or its own computer (`chief:<id>`).
     public var attachedMachine: String? {
-        shownComputer.flatMap { $0.hasPrefix("machine:") ? String($0.dropFirst("machine:".count)) : nil }
+        struct Request: Encodable { var computer: String? }
+        struct Reply: Decodable { var machine: String? }
+        let reply: Reply? = try? HomeRules.call("hosted_chief.attachedMachine", Request(computer: shownComputer))
+        return reply?.machine
     }
 
     /// Makes `target` (engine.json's `computer`: the Chief's own computer, `chief:<id>`) the Chief's Computer Use
