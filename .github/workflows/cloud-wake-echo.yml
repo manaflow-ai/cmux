@@ -64,6 +64,7 @@ jobs:
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
           PR_BODY: ${{ github.event.pull_request.body }}
           DISPATCH_PROFILE: ${{ inputs.profile }}
+          ROW3_PROVIDER: ${{ vars.WAKE_ECHO_ROW3_PROVIDER }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/$WAKE_ECHO_SUBDIR"
@@ -83,9 +84,12 @@ jobs:
           # (cloud-journey.ts --machine-provider): staging's provider "paused" did not stop the guest (cmuxterm-hq#41054,
           # run 46249026786: 0 of 8 holds held), so its wakes time a machine that never slept.
           provider=$(printf '%s\n' "$PR_BODY" | tr -d '\r' | sed -n 's/^wake-echo-provider: *\([a-z][a-z0-9-]\{0,31\}\) *$/\1/p' | head -n 1)
-          # `wake-echo-profile: row3` alone on a body line: RFD 0167 row 3's run (dev backend, our own hosts, the dev test
-          # team) without naming the provider in a public PR body (public-body-guard refuses it).
-          profile=""; if printf '%s\n' "$PR_BODY" | tr -d '\r' | grep -qx 'wake-echo-profile: row3'; then profile=row3; provider=own-host; echo "wake-echo: profile row3"; fi
+          # `wake-echo-profile: row3` alone on a body line: RFD 0167 row 3's run (dev backend, the dev test team) on the
+          # provider the WAKE_ECHO_ROW3_PROVIDER repository variable names, so neither the PR body nor this file names it.
+          profile=""; if printf '%s\n' "$PR_BODY" | tr -d '\r' | grep -qx 'wake-echo-profile: row3'; then
+            profile=row3; provider="${ROW3_PROVIDER}"; echo "wake-echo: profile row3"
+            if [ -z "$provider" ]; then echo "::error::the row3 profile needs the WAKE_ECHO_ROW3_PROVIDER repository variable"; exit 1; fi
+          fi
           printf '%s' "$profile" > "$out/profile"
           provider_arg=""; if [ -n "$provider" ]; then provider_arg="--machine-provider $provider"; echo "wake-echo: provider ${provider}"; fi
           # `wake-echo-backend: dev` alone on a body line runs against cmux-platform-development, whose own-host settings
