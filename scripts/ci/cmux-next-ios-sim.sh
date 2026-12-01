@@ -200,12 +200,6 @@
 #           com.apple/cmuxflap, `sudo -n pfctl`; one row per flip, time from
 #           unblock to the phone attached again, p50/p95/max, flaps.json; no
 #           root pf is NOT RUN, a failure).
-#           grid-parity (in place of the theme, upload, attach and restart legs; or the commit's
-#           Pair-E2E-Grid-Parity: 1 trailer): the phone's terminal is the Mac's grid. A colored shell
-#           screen and a full-screen app (less) on the Mac; the phone opens that terminal with its DEBUG
-#           grid probe; the Mac's render-state and the phone's Ghostty surface must have the same rows
-#           and columns, the same text and colors cell by cell, and a one-row drag must scroll the Mac's
-#           terminal by one row (scripts/ci/ios_grid_parity.py; grid-parity.json, screens/grid-parity-*).
 #           webpane (in place of the theme, upload, attach and restart legs): the
 #           Mac's React agent pane on the paired phone (AgentPaneWebView, DEBUG
 #           -cmux-mobile-web-pane) against the rig Mac's acpmux; passes when the
@@ -481,7 +475,6 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         pair_upload+=(--upload-wait "$n") ;;
       upload-random) pair_upload+=(--upload-random) ;;
       webpane|webpane=1) pair_upload+=(--web-pane) ;;
-      grid-parity) pair_upload+=(--grid-parity) ;;
       upload-relay) pair_upload+=(--upload-relay-only) ;;
       upload-block-udp) pair_upload+=(--upload-block-udp) ;;
       reconnect-drops=*)
@@ -492,7 +485,7 @@ if [[ "$mode" == pair-e2e && $# -gt 1 ]]; then
         n="${word#flaps=}"
         [[ "$n" =~ ^([1-9][0-9]?|duration:[1-9][0-9]{1,3},every:[1-9][0-9]?-[1-9][0-9]?)$ ]] || { echo "cmux-next-ios-sim.sh: flaps= wants 1-99 flips or duration:S,every:A-B (seconds), got '$n'" >&2; exit 2; }
         pair_upload+=(--flaps "$n") ;;
-      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S, flaps=N|duration:S,every:A-B, webpane and grid-parity, got '$word'" >&2; exit 2 ;;
+      *) echo "cmux-next-ios-sim.sh: pair-e2e takes upload-mb=N, upload-wait=S, upload-random, upload-relay, upload-block-udp, reconnect-drops=S,S, flaps=N|duration:S,every:A-B and webpane, got '$word'" >&2; exit 2 ;;
     esac
   done
 fi
@@ -2809,8 +2802,6 @@ if [[ "$mode" == pair-e2e ]]; then
     exit 1
   fi
   note "- Mac app: $((SECONDS - t0)) s (reload.sh --tag $mac_tag, Debug)"
-  # The grid parity leg builds ghostty-vt's phone_grid with the same Zig as the Mac app's ghostty-vt-sys.
-  export CMUX_GRID_PARITY_ZIG="$vt_zig"
   set +e
   python3 -I scripts/ci/cmux_next_pair_e2e.py --mac-app "$mac_app" --ios-app "$app" --sims "$sims" \
     --udid "$udid" --bundle-id "$bundle_id" --work "$work" --out "$out" --summary "$summary" \

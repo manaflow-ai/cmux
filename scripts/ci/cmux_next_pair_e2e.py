@@ -182,6 +182,12 @@ def mac_workspace(app, sock, home, session=None, rpc=None):
     return f"created {str(ws)[:8]}, terminal {str(term)[:8] if term else 'none'} (CLI; app newTab: {why})"
 
 
+def grid_parity_zig():
+    """The Zig ghostty-vt-sys needs (0.17), as cmux-next-ios-sim.sh picks it for the Mac app: ZIG, else the fleet's."""
+    fleet = "/Users/Shared/cmux-build-fleet/tools/bin/zig"
+    return os.environ.get("ZIG") or (fleet if os.access(fleet, os.X_OK) else None)
+
+
 def grid_cli_env(sock):
     """The app CLI's environment for the grid parity leg, as mac_workspace runs it: the app's TMPDIR."""
     env = {"HOME": pwd.getpwuid(os.getuid()).pw_dir, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
@@ -524,8 +530,9 @@ def main():
     ap.add_argument("--screens", action="store_true")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
-    # The grid parity leg (cmux-next-ios-sim.sh pair-e2e's grid-parity word, or the commit's Pair-E2E-Grid-Parity: 1
-    # trailer; scripts/ci/ios_grid_parity.py): only that leg after pairing. The phone's terminal is the Mac's grid.
+    # The grid parity leg (the commit's Pair-E2E-Grid-Parity: 1 trailer, since cmux-next-ios-sim.sh and the controller's
+    # word allowlist are reviewed-only; scripts/ci/ios_grid_parity.py): only that leg after pairing. The phone's
+    # terminal is the Mac's grid.
     ap.add_argument("--grid-parity", action="store_true")
     a = ap.parse_args()
     drops = [int(x) for x in a.reconnect_drops.split(",") if x.strip()]
@@ -821,7 +828,7 @@ def main():
                         root=ROOT, rpc=rpc, simctl=simctl, udid=a.udid, bundle_id=a.bundle_id, phone_env=phone_env,
                         mac_cli=os.path.join(a.mac_app, "Contents/Resources/bin/cmux"), app_sock=sock,
                         session=home_session, tag=tag, mac_env=grid_cli_env(sock), out=a.out, screens=screens,
-                        note=note, zig=os.environ.get("CMUX_GRID_PARITY_ZIG") or None)
+                        note=note, zig=grid_parity_zig())
                 except Exception as error:  # noqa: BLE001  the leg fails; teardown still runs
                     grid_ok = False
                     note(f"- grid parity: FAIL ({type(error).__name__}: {redact(str(error))[:300]})")

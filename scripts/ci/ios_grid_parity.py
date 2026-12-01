@@ -1,4 +1,5 @@
-"""The iOS grid parity leg of pair-e2e (cmux-next-ios-sim.sh `pair-e2e grid-parity`).
+"""The iOS grid parity leg of pair-e2e (a `Pair-E2E-Grid-Parity: 1` trailer on the commit under test, or
+`cmux_next_pair_e2e.py --grid-parity`).
 
 Leo, 2026-11-30: "it was scrolling line by line, the phone got the resized like 59 or whatever 72 38 39 32 etc
 thing from the mac and then the mac itself was feeding that representation to the phone". The phone's terminal is
