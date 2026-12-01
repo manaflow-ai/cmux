@@ -1,30 +1,11 @@
 #if DEBUG
+import CmuxMobileModel
 import SwiftUI
 
-/// `-cmux-hold-external-opens`: a link the app would hand to Safari (or another app) is held and
-/// shown in a probe instead. The App Review gate's dead-control walk judges a link by what its tap
-/// changed; handing off launched Safari, and Safari crashes on the slim simulators the gate runs on,
-/// so `testSettingsHaveNoDeadControls` failed on every PR (#67616, #63553, #38805) for a reason in
-/// no app code. Held, the tap still changes the tree (this probe appears), so a live link is judged
-/// live, and a link that opens nothing still reads dead.
-@MainActor
-@Observable
-final class ExternalOpenHold {
-    static let isRequested = ProcessInfo.processInfo.arguments.contains("-cmux-hold-external-opens")
-    static let shared = ExternalOpenHold()
-
-    private(set) var opened: [String] = []
-
-    var action: OpenURLAction {
-        OpenURLAction { url in
-            // SwiftUI runs an OpenURLAction on the main thread.
-            MainActor.assumeIsolated { self.opened.append(url.absoluteString) }
-            return .handled
-        }
-    }
-}
-
-/// The held opens, newest last, for the walk's signature (`debug.external-opens`).
+/// The app root's half of `-cmux-hold-external-opens` (CmuxMobileModel's ExternalOpenHold): a
+/// link SwiftUI would open is held, and the held opens show in `debug.external-opens` for the UI
+/// tests. Held, a tap still changes the tree (this probe appears), so a live link is judged live,
+/// and a link that opens nothing still reads dead.
 struct ExternalOpenHoldProbe: View {
     var body: some View {
         let hold = ExternalOpenHold.shared
@@ -47,7 +28,11 @@ extension View {
     @ViewBuilder
     func holdingExternalOpens() -> some View {
         if ExternalOpenHold.isRequested {
-            environment(\.openURL, ExternalOpenHold.shared.action)
+            environment(\.openURL, OpenURLAction { url in
+                // SwiftUI runs an OpenURLAction on the main thread.
+                MainActor.assumeIsolated { _ = ExternalOpenHold.shared.hold(url) }
+                return .handled
+            })
         } else {
             self
         }
