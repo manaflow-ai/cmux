@@ -25,6 +25,8 @@
 //! - [`welcome`]: first run (the welcome script and its timing, intros, switch keys, mascot picks, pet
 //!   notices, Chief views' feeds, usage and memory tools, chat colors).
 //! - [`mapping`]: owner, cloud and live wire rows mapped to Home rows (the projection the Mac and iOS share).
+//! - [`home_source`]: the Home sources' decisions around their reads (replay, coalesced reads, submit
+//!   routes, deleted conversations, read timeouts).
 
 pub mod chief_brain;
 pub mod chief_home;
@@ -32,6 +34,7 @@ pub mod chief_settings;
 pub mod cloud;
 pub mod compose;
 pub mod dock;
+pub mod home_source;
 pub mod inbox;
 pub mod mapping;
 pub mod ops;

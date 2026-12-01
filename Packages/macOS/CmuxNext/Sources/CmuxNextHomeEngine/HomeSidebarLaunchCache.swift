@@ -59,7 +59,8 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
     private struct State: Sendable {
         var pending: HomeSidebarLaunchSnapshot?
         var written: HomeSidebarLaunchSnapshot?
-        var scheduled = false
+        /// The coalesced write: one is scheduled (`home_source.readQueue`).
+        var writes = HomeReadQueue()
     }
     private let state = Mutex(State())
 
@@ -122,9 +123,7 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
         let schedule: Bool = state.withLock { state in
             guard snapshot != state.written else { state.pending = nil; return false }
             state.pending = snapshot
-            if state.scheduled { return false }
-            state.scheduled = true
-            return true
+            return state.writes.step(.request)
         }
         guard schedule else { return }
         // task-owner: one coalesced write; ends after it (a save meanwhile replaces what it writes)
@@ -134,7 +133,7 @@ public nonisolated final class HomeSidebarLaunchCache: Sendable {
     /// Writes the pending snapshot now (app quit, tests). The file is written outside the lock.
     public func flush() {
         let snapshot: HomeSidebarLaunchSnapshot? = state.withLock { state in
-            state.scheduled = false
+            _ = state.writes.step(.stopped)
             defer { state.pending = nil }
             return state.pending
         }

@@ -89,18 +89,26 @@ nonisolated struct HomeAttachmentCache: Sendable {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey]
         guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys),
                                                                         options: [.skipsHiddenFiles]) else { return }
-        var entries = files.compactMap { url -> (url: URL, used: Date, size: Int)? in
-            guard let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true else { return nil }
-            return (url, values.contentModificationDate ?? .distantPast, values.fileSize ?? 0)
+        // Which files go is `welcome.attachmentTrim`; a failed call removes nothing.
+        var byPath: [String: URL] = [:]
+        let entries = files.compactMap { url -> TrimFile? in
+            guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
+            let path = url.standardizedFileURL.path
+            byPath[path] = url
+            return TrimFile(path: path, used: values.contentModificationDate?.timeIntervalSince1970, size: values.fileSize ?? 0,
+                            regular: values.isRegularFile == true, hidden: false)
         }
-        var total = entries.reduce(0) { $0 + $1.size }
-        guard total > limit else { return }
-        entries.sort { $0.used < $1.used }
-        let keptPath = kept.standardizedFileURL.path
-        for entry in entries where total > limit && entry.url.standardizedFileURL.path != keptPath {
-            if (try? FileManager.default.removeItem(at: entry.url)) != nil { total -= entry.size }
+        let plan: TrimPlan = welcomeRule("welcome.attachmentTrim",
+                                         TrimRequest(files: entries, limit: limit, kept: kept.standardizedFileURL.path),
+                                         fallback: TrimPlan(remove: []))
+        for path in plan.remove {
+            if let url = byPath[path] { try? FileManager.default.removeItem(at: url) }
         }
     }
+
+    private struct TrimFile: Encodable { var path: String; var used: Double?; var size: Int; var regular: Bool; var hidden: Bool }
+    private struct TrimRequest: Encodable { var files: [TrimFile]; var limit: Int; var kept: String }
+    private struct TrimPlan: Decodable { var remove: [String] }
 
     /// A JPEG whose longer side is at most `maxPixel`, EXIF orientation applied.
     static func thumbnailJPEG(of url: URL, maxPixel: Int) throws -> Data {
