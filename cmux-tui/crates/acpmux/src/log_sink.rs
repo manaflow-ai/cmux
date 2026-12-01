@@ -177,6 +177,8 @@ fn write_lines<W: Write>(rx: Receiver<Queued>, mut out: W, shared: &Shared) {
         shared.queued_bytes.fetch_sub(bytes, Ordering::AcqRel);
         shared.written.fetch_add(lines, Ordering::AcqRel);
         shared.written_bytes.fetch_add(bytes as u64, Ordering::Relaxed);
+        crate::perf_slots::slot::LOG_LINES.add(lines as u64);
+        crate::perf_slots::slot::LOG_BYTES.add(bytes as u64);
         // Taken after the count: a `flush` that read the old count is waiting by now.
         drop(shared.wake_lock());
         shared.woken.notify_all();
