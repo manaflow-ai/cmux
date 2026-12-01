@@ -517,6 +517,14 @@ impl Grace {
     }
 }
 
+// Benches of the changed-row and accept paths; declared here so `hub/mod.rs` does not grow.
+#[cfg(test)]
+#[path = "accept_cost_bench.rs"]
+mod accept_cost_bench;
+#[cfg(test)]
+#[path = "changed_row_bench.rs"]
+mod changed_row_bench;
+
 #[cfg(test)]
 mod tests {
     use super::run_shares;
