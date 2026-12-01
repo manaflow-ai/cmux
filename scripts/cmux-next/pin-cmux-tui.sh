@@ -239,13 +239,49 @@ download() {
 # cmux-tui-tree-inputs.txt, so changes such as the layout-reducer FFI build
 # script cannot silently reuse a stale publication.
 tree_key() {
-  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2 "${1:-HEAD}"
+  tree_key_of v2 "${1:-HEAD}"
 }
 # The compatibility key of <rev> using the pre-docs v2 algorithm. Trees
 # published before docs-only filtering may exist only under this key.
 legacy_tree_key() {
-  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v2-legacy "${1:-HEAD}" 2>/dev/null || true
-  python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version v1 "${1:-HEAD}" 2>/dev/null || true
+  tree_key_of v2-legacy "${1:-HEAD}" 2>/dev/null || true
+  tree_key_of v1 "${1:-HEAD}" 2>/dev/null || true
+}
+# tree_key_of <version> <rev>: cmux_tui_tree_key.py's key, memoized in CMUX_TUI_TREE_KEY_CACHE (a
+# directory; scripts/reload.sh sets it) when that is set. A key is a function of the commit, the
+# key script and the checkout's inputs list (read for a revision without its own), so the cache is
+# addressed by all three and a change to any of them computes afresh. One reload computed the same
+# keys about ten times (fetch, fetch-acpmux, the bundle phase's key and path), each a Python and git
+# pass of most of a second (dev-loop-ceiling startup_loop: "Python 12.6 s" unattributed per round).
+# Unset (tests, CI, a hand run), every call runs the script as before.
+tree_key_cache_tag=""
+tree_key_of() {
+  local version="$1" rev="$2" dir="${CMUX_TUI_TREE_KEY_CACHE:-}" commit file key tmp
+  local script="$repo_root/scripts/ci/cmux_tui_tree_key.py"
+  if [[ -n "$dir" ]] && commit="$(GIT_NO_LAZY_FETCH=1 git -C "$repo_root" rev-parse -q --verify "$rev^{commit}" 2>/dev/null)" &&
+    [[ "$commit" =~ ^[0-9a-f]{40}$ ]]; then
+    if [[ -z "$tree_key_cache_tag" ]]; then
+      tree_key_cache_tag="$(git -C "$repo_root" hash-object "$script" "$repo_root/scripts/cmux-next/cmux-tui-tree-inputs.txt" 2>/dev/null |
+        tr '\n' '-')" || tree_key_cache_tag=""
+      [[ "$tree_key_cache_tag" =~ ^[0-9a-f]{40}-[0-9a-f]{40}-$ ]] || tree_key_cache_tag=none
+    fi
+    if [[ "$tree_key_cache_tag" != none ]]; then
+      file="$dir/$tree_key_cache_tag$version-$commit"
+      if [[ -f "$file" ]] && key="$(cat "$file" 2>/dev/null)" && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
+        echo "$key"
+        return 0
+      fi
+      local rc=0
+      key="$(python3 "$script" --version "$version" "$commit")" || rc=$?
+      [[ -z "$key" ]] || echo "$key"
+      (( rc == 0 )) || return "$rc"
+      if [[ "$key" =~ ^[0-9a-f]{40}$ ]] && mkdir -p "$dir" 2>/dev/null && tmp="$(mktemp "$dir/.key.XXXXXX" 2>/dev/null)"; then
+        printf '%s\n' "$key" > "$tmp" && mv -f "$tmp" "$file" 2>/dev/null || rm -f "$tmp"
+      fi
+      return 0
+    fi
+  fi
+  python3 "$script" --version "$version" "$rev"
 }
 # The tree this checkout fetches and bundles: its own, or CMUX_TUI_TREE_KEY.
 # cmux-next path routing sets that for a pull request that changes no
@@ -2419,7 +2455,7 @@ PY
       esac
     done
     if [[ -z "$rev" && "$version" == v2 ]]; then checkout_tree_key; exit 0; fi
-    python3 "$repo_root/scripts/ci/cmux_tui_tree_key.py" --version "$version" "${rev:-HEAD}"
+    tree_key_of "$version" "${rev:-HEAD}"
     ;;
   show)
     read_pin
