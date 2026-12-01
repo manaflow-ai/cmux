@@ -1,4 +1,5 @@
 import CmuxConversationCore
+import CmuxMobileAgentChat
 @testable import CmuxMobileLive
 import Foundation
 import Testing
