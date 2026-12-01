@@ -35,7 +35,12 @@ final class MacSession {
     let creation: LiveWorkspaceCreationBackend
 
     /// The last tree this Mac sent.
-    var tree: DaemonTree?
+    var tree: DaemonTree? {
+        didSet { if tree?.surfaces != oldValue?.surfaces { onSurfacesChanged?() } }
+    }
+    /// The tabs this Mac serves as terminals changed (`tree.surfaces`): a terminal page waiting
+    /// on a placeholder for one of them attaches now, on any Mac, not only the focused one.
+    var onSurfacesChanged: (@MainActor () -> Void)?
     /// The acpmux sessions' open asks go to the workspace rows at the next display frame
     /// (`LiveCoordinator.wire`): one mapping per frame, not per watch event.
     var pendingSyncScheduled = false

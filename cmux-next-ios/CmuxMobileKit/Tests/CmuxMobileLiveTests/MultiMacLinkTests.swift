@@ -236,6 +236,38 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
 
     /// A notification names the originating Mac. A stale push cannot use a
     /// tab on another Mac, including when the same surface id exists on both.
+    /// A terminal page of a Mac that is not the focused one, restored at launch on a placeholder
+    /// ("Connecting…"), attaches once that Mac's tree lists its surface. The shell's upgrade watched
+    /// only the focused Mac's surfaces and the store's row revision, which does not move when the
+    /// live rows match the saved ones: the page waited on "Connecting…" for good (Leo,
+    /// 2026-12-01: "Like it's not giving the resized screen and I can't scroll up").
+    @Test func anyMacsTerminalSurfacesChangingIsObservable() async throws {
+        let key = "cmuxMobile.live.mac.t-multimac"
+        UserDefaults.standard.removeObject(forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+        let store = emptyStore()
+        let live = coordinator(store: store, dialer: PerMacDialer(screens: ["m1": "first Mac", "m2": "second Mac"]))
+        defer { live.stop() }
+        live.showing(macIDs: nil)
+        await settle { live.hasLiveSession(tabID: "s1", macID: "m1") && live.hasLiveSession(tabID: "s1", macID: "m2") }
+        live.select(macID: "m1")
+        await drain()
+        #expect(live.focusedMacID == "m1")
+        // Both Macs' first trees moved it: the second Mac's too, though it is not focused.
+        #expect(live.terminalSurfacesRevision >= 2)
+        let other = try #require(live.sessions["m2"])
+        var tree = try #require(other.tree)
+        let before = live.terminalSurfacesRevision
+        // The same surfaces again (rows that match): no churn.
+        other.tree = tree
+        #expect(live.terminalSurfacesRevision == before)
+        // A surface the unfocused Mac adds: the shell hears it.
+        tree.surfaces["s42"] = 42
+        other.tree = tree
+        #expect(live.terminalSurfacesRevision == before + 1)
+        #expect(live.hasLiveSession(tabID: "s42", macID: "m2"))
+    }
+
     @Test func notificationDestinationIsScopedToItsMac() async throws {
         let key = "cmuxMobile.live.mac.t-multimac"
         UserDefaults.standard.removeObject(forKey: key)
