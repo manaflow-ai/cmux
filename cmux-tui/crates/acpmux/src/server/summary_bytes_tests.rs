@@ -53,7 +53,8 @@ const READERS: &[(&str, Readers, Sent)] = &[
     // These three tell `peer_text.rs` an object is a row whose text it masks for a peer.
     ("sessionId", &["web", "mac", "ios", "cli", "daemon"], Always),
     ("name", &["web", "mac", "ios", "cli"], Always),
-    ("nameGiven", &["cli"], WhenSet),
+    // Listed even when false, so every row lists the same keys (`mesh_book.rs` `ROW_KEYS`).
+    ("nameGiven", &["cli", "daemon"], Always),
     ("harness", &["web", "mac", "ios", "cli", "daemon"], Always),
     ("family", &["web", "mac", "ios", "cli"], Always),
     ("cwd", &["web", "mac", "ios", "cli"], Always),
@@ -153,6 +154,38 @@ const READERS: &[(&str, Readers, Sent)] = &[
     ("hostBuild", &["cli"], WhenSet),
     ("respawnPending", &["cli"], WhenSet),
     ("usageWarnings", &["mac", "cli"], WhenSet),
+    // Keys the target added after this table was written (searched in each client, 2026-12-01).
+    ("autoSession", &["web", "mac", "daemon"], Always),
+    ("bgTasksRunning", &["daemon"], Always),
+    // `rebalance.rs` reads it absent as "none known", so any task holds the session.
+    ("bgWaits", &["cli", "daemon"], Always),
+    ("inboxOverdue", &["cli"], Always),
+    ("inboxDueAt", &["cli"], WhenSet),
+    // An older acpmux leaves it unset; the pane then falls back to the family.
+    ("forksAnyTurn", &["web", "ios"], Always),
+    // The protocol type sends it null when clear (`protocol/session.rs`); `session_liveness.rs`
+    // reads absent and null alike.
+    ("harnessSandboxError", &["ios", "daemon"], Always),
+    ("approvedPlan", &["web", "ios"], SetOnly),
+    ("capacityWait", &["web", "ios"], SetOnly),
+    ("close", &["web", "cli"], SetOnly),
+    ("composerStatus", &["web", "ios"], SetOnly),
+    ("credentialOnlyHere", &["ios"], WhenSet),
+    ("displayName", &["web", "mac", "ios", "cli"], SetOnly),
+    ("ephemeral", &["web", "mac", "ios", "cli"], SetOnly),
+    ("formerNames", &["web", "mac", "ios"], SetOnly),
+    ("handle", &["web", "mac", "ios", "cli", "daemon"], SetOnly),
+    ("hasDraft", &["web", "mac", "ios"], SetOnly),
+    ("icon", &["web", "mac", "ios", "cli"], SetOnly),
+    ("pendingEffort", &["web", "ios"], SetOnly),
+    ("pinned", &["web", "mac", "ios", "cli"], SetOnly),
+    ("rateLimitParked", &["ios", "cli"], WhenSet),
+    ("rateLimitedUntil", &["web", "ios"], SetOnly),
+    ("recentSubagents", &["mac"], WhenSet),
+    ("subagentsSeen", &["mac"], WhenSet),
+    ("residency", &["mac", "ios", "daemon"], WhenSet),
+    ("taint", &["web", "mac", "ios"], SetOnly),
+    ("workingBelow", &["mac", "ios"], WhenSet),
 ];
 
 /// The bytes of a row of a chat with nothing set ([`default_row`]): 1,884 on base bf96eb2dfe1.
