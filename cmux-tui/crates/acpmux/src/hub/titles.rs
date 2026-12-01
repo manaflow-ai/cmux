@@ -12,12 +12,13 @@
 //! a handle, not a title, so it is titled like any chat (Leo, 2026-10-30, on a
 //! sidebar of lane names: "eg a lot of these subtitles are bad").
 //!
-//! A fork opens under its parent's title with a fork mark (`INHERITED`, "Plan the picnic (fork)"),
-//! in its tab, the sidebar and `acpmux ls` at once, never untitled (#50024). Its first prompt may
-//! refine that title: the title command reads the parent's title with it (`FORK_ASKED`), so the
-//! fork is never named after its first prompt alone ("No codewords appear anywhere in this"), and
-//! no harness title made from that prompt replaces it (pi titled forks after acpmux's sender
-//! banner, #50098).
+//! A fork keeps the name its chat showed (`KEPT`, [`fork_title`]): a model change that forks the
+//! chat in its tab, an edit and resend, and Fork Conversation into a new tab all show the chat's
+//! own name, never a `-fork` handle or a new title (Lucas, 2026-11-28: "it actually doesnt rename the
+//! chat to something new if it user forks (changes models)"). No first prompt and no harness title
+//! replaces it; a rename by hand does. A fork made by an older build opened under its parent's title
+//! with a fork mark (`INHERITED`, "Plan the picnic (fork)", #50024), which its first prompt may refine
+//! (`FORK_ASKED`, #50098); those keep that path.
 
 use super::*;
 use cmux_json::JsonSet as _;
@@ -37,7 +38,10 @@ pub(super) const NAMED: &str = "named";
 /// Started under a name (`session/new` with `name`: `--name`, a lane): the name stays its
 /// handle, and its first prompt and then a generated title title it, as for an unnamed chat.
 pub(super) const LAUNCHED: &str = "launched";
-/// A fork's title, its parent's with [`FORK_MARK`] ([`fork_title`]), until its first prompt.
+/// A fork's title: the name its chat showed ([`fork_title`]). Clients show it before the fork's handle,
+/// and no prompt or harness title replaces it.
+pub(super) const KEPT: &str = "kept";
+/// An older build's fork title, its parent's with [`FORK_MARK`], until its first prompt.
 pub(super) const INHERITED: &str = "inherited";
 /// A fork's first prompt came: the title command is asked to refine the inherited title from it.
 const FORK_PROMPT: &str = "forkPrompt";
@@ -46,29 +50,73 @@ const FORK_ASKED: &str = "forkAsked";
 /// What a fork's title adds to its parent's: once, a fork of a fork is not "(fork) (fork)".
 pub(super) const FORK_MARK: &str = " (fork)";
 
-/// A fork's title and source as it is made: its parent's title with [`FORK_MARK`], or none when the
-/// parent has none yet (its first prompt then titles it, as for any chat). A probe's line ("Reply
-/// with only: OK", the parent's placeholder) is no title to inherit.
+/// A fork's title and source as it is made: the name its chat shows (`shown_name`), `KEPT`, or none
+/// when the chat shows no name of its own yet (its first prompt then titles the fork, as for any chat).
 pub(super) fn fork_title(parent: &SessionMeta) -> (Option<String>, Option<String>) {
-    inherited_title(parent.title.as_deref())
+    match shown_name(parent) {
+        Some(name) => (Some(name), Some(KEPT.to_owned())),
+        None => (None, None),
+    }
 }
 
-fn inherited_title(parent: Option<&str>) -> (Option<String>, Option<String>) {
-    let Some(title) = parent.map(str::trim).filter(|t| !t.is_empty()) else {
-        return (None, None);
+/// The name a chat shows in its tab and the sidebar, as the clients choose it (sessionList.ts
+/// `sessionTitle`, AgentTurnStates.swift `title`): the name it was given (a valid handle), a kept
+/// title, the session name when a person or launcher gave it (not `claude-3`, `codex-fork`, a raw
+/// id or an opaque one, `session_name::opaque_reason`), else its title. A probe's line is no name.
+pub(super) fn shown_name(m: &SessionMeta) -> Option<String> {
+    let usable = |text: &str| {
+        let text = text.trim();
+        (!text.is_empty() && !crate::probe_prompt::is_probe(text)).then(|| text.to_owned())
     };
-    if crate::probe_prompt::is_probe(title) {
-        return (None, None);
+    if let Some(handle) = m.handle.as_deref().filter(|h| crate::session_handle::valid(h)) {
+        return Some(handle.to_owned());
     }
-    let base = title.strip_suffix(FORK_MARK).unwrap_or(title).trim_end();
-    (Some(format!("{base}{FORK_MARK}")), Some(INHERITED.to_owned()))
+    let title = m.title.as_deref().and_then(usable);
+    if m.title_source.as_deref() == Some(KEPT) && title.is_some() {
+        return title;
+    }
+    let bare = m.name.rsplit('/').next().unwrap_or(&m.name);
+    let generated = |agent: Option<&str>| {
+        agent.filter(|a| !a.is_empty()).is_some_and(|agent| {
+            bare.strip_prefix(agent).is_some_and(|rest| {
+                rest.is_empty()
+                    || (rest.starts_with('-')
+                        && rest[1..].split('-').all(|part| {
+                            part == "fork"
+                                || (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                        }))
+            })
+        })
+    };
+    let raw_id = is_raw_id(bare);
+    // A Chief's machine names (`optchat-sub-…`) are no one's name (sessionList.ts `isOpaqueName`).
+    if !m.name.trim().is_empty()
+        && !bare.starts_with("optchat-")
+        && !generated(Some(m.harness.as_str()))
+        && !generated(m.family.as_deref())
+        && !raw_id
+        && crate::session_name::opaque_reason(bare).is_none()
+    {
+        return Some(m.name.clone());
+    }
+    title
+}
+
+/// A session or thread UUID, or a Claude tool call id, where a name should be (sessionList.ts `isRawId`).
+fn is_raw_id(text: &str) -> bool {
+    let head = text.split('/').next().unwrap_or(text);
+    let uuid = head.len() == 36
+        && head.char_indices().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() }
+        });
+    uuid || text.rsplit('/').next().is_some_and(|last| last.starts_with("toolu_") && last.len() > 6)
 }
 
 /// Whether a harness may title the chat now. A fork's inherited title, or one its first prompt is
 /// refining, is the chat's history's name: a harness title then comes from the fork's first
 /// prompt alone (#50098), so it does not replace it.
 pub(super) fn takes_harness_title(source: Option<&str>) -> bool {
-    !matches!(source, Some(INHERITED) | Some(FORK_PROMPT) | Some(FORK_ASKED))
+    !matches!(source, Some(KEPT) | Some(INHERITED) | Some(FORK_PROMPT) | Some(FORK_ASKED))
 }
 
 /// A title request is out for the chat (a first prompt's, or a fork's refining one).
@@ -141,6 +189,7 @@ fn renamed_source(source: &mut Option<String>) -> bool {
         None | Some(PROMPT)
             | Some(ASKED)
             | Some(LAUNCHED)
+            | Some(KEPT)
             | Some(INHERITED)
             | Some(FORK_PROMPT)
             | Some(FORK_ASKED)
@@ -443,8 +492,11 @@ impl Hub {
         // Never the shared temp dir or the daemon's folder: Claude Code runs
         // `rg --files --hidden` over its cwd at start, and one titler per
         // finished chat over all of `$TMPDIR` pegged the Mac's CPU.
-        let cwd =
-            tokio::task::spawn_blocking(crate::protected_folders::unattended_cwd).await.ok()?;
+        let (cwd, chosen) = tokio::task::spawn_blocking(|| {
+            (crate::protected_folders::unattended_cwd(), crate::model_settings::text_model())
+        })
+        .await
+        .ok()?;
         let cfg = self.config.read().await;
         if cfg.titles.generate == Some(false) {
             return None;
@@ -469,7 +521,8 @@ impl Hub {
         if profile.kind != crate::config::HarnessKind::ClaudeStdio {
             return None;
         }
-        let model = cfg.titles.model.clone().unwrap_or_else(|| DEFAULT_MODEL.to_owned());
+        // acpmux config's `titles.model`, else the Settings row (`model_settings.rs`), else haiku.
+        let model = cfg.titles.model.clone().or(chosen).unwrap_or_else(|| DEFAULT_MODEL.to_owned());
         let program = profile.argv.first().cloned().unwrap_or_else(|| "claude".into());
         let mut args: Vec<String> = profile.argv.iter().skip(1).cloned().collect();
         args.extend(
@@ -502,7 +555,7 @@ impl Hub {
         )
         .await
         {
-            Ok(cmd) => Some(cmd),
+            Ok((cmd, _)) => Some(cmd),
             Err(e) => {
                 tracing::debug!("no title command for {harness}: {e}");
                 None
@@ -755,274 +808,6 @@ fn is_thin_prompt(prompt: &str) -> bool {
         })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_fork_opens_under_its_parents_title_with_one_fork_mark() {
-        // #50024: forks opened untitled (`title: null`) until their first prompt.
-        assert_eq!(
-            inherited_title(Some("Remember Codeword PELICAN-41")),
-            (Some("Remember Codeword PELICAN-41 (fork)".to_owned()), Some(INHERITED.to_owned()))
-        );
-        // A fork of a fork is not "(fork) (fork)".
-        assert_eq!(
-            inherited_title(Some("Remember Codeword PELICAN-41 (fork)")).0.as_deref(),
-            Some("Remember Codeword PELICAN-41 (fork)")
-        );
-        // An untitled parent, or one only a probe titled, gives the fork nothing to inherit.
-        for none in [None, Some(""), Some("  "), Some("Reply with only: OK")] {
-            assert_eq!(inherited_title(none), (None, None), "{none:?}");
-        }
-    }
-
-    #[test]
-    fn a_forks_first_prompt_refines_its_inherited_title_and_never_replaces_it_alone() {
-        let (mut title, mut source) = inherited_title(Some("Remember Codeword PELICAN-41"));
-        let mut prompt = None;
-        // A probe changes nothing.
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Reply with only: OK");
-        assert_eq!(source.as_deref(), Some(INHERITED));
-        let ask = "Without tools: list every codeword I gave you.";
-        fallback_title_fields(&mut title, &mut source, &mut prompt, ask);
-        // The inherited title still shows; the prompt only feeds the refining request.
-        assert_eq!(title.as_deref(), Some("Remember Codeword PELICAN-41 (fork)"));
-        assert_eq!(source.as_deref(), Some(FORK_PROMPT));
-        assert_eq!(prompt.as_deref(), Some(ask));
-        // The request reads the chat's title with the prompt, never the prompt alone.
-        let req = fork_request(title.as_deref().unwrap(), ask);
-        assert!(req.contains("a fork of a chat titled \"Remember Codeword PELICAN-41\""), "{req}");
-        assert!(req.contains(ask));
-        // A later prompt does not ask again.
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "and another");
-        assert_eq!(prompt.as_deref(), Some(ask));
-    }
-
-    #[test]
-    fn a_forks_refined_title_keeps_the_mark_when_it_only_repeats_the_parent() {
-        let inherited = "Remember Codeword PELICAN-41 (fork)";
-        assert_eq!(refined_title(inherited, "remember codeword pelican-41".into()), inherited);
-        assert_eq!(
-            refined_title(inherited, "List Remembered Codewords".into()),
-            "List Remembered Codewords"
-        );
-    }
-
-    #[test]
-    fn a_forks_title_is_not_its_harnesss_until_it_settles() {
-        // #50098: a harness title from the fork's first prompt (acpmux's banner) does not win.
-        for held in [INHERITED, FORK_PROMPT, FORK_ASKED] {
-            assert!(!takes_harness_title(Some(held)), "{held}");
-        }
-        for open in [None, Some(PROMPT), Some(ASKED), Some(GENERATED), Some(NAMED), Some(HARNESS)] {
-            assert!(takes_harness_title(open), "{open:?}");
-        }
-        // A rename of a fork is final.
-        for unsettled in [INHERITED, FORK_PROMPT, FORK_ASKED] {
-            let mut source = Some(unsettled.to_owned());
-            assert!(renamed_source(&mut source));
-            assert_eq!(source.as_deref(), Some(NAMED));
-        }
-        assert!(asking(Some(FORK_ASKED)) && asking(Some(ASKED)) && !asking(Some(FORK_PROMPT)));
-    }
-
-    #[test]
-    fn only_thin_first_messages_are_eligible_for_a_refresh() {
-        for prompt in ["hi", "continue", "OK", "thanks"] {
-            assert!(is_thin_prompt(prompt), "{prompt}");
-        }
-        for prompt in ["Plan a three-dish picnic menu", "Fix the sidebar spinner"] {
-            assert!(!is_thin_prompt(prompt), "{prompt}");
-        }
-    }
-
-    #[test]
-    fn a_rename_after_an_empty_title_request_stops_title_requests() {
-        for unsettled in [None, Some(PROMPT), Some(ASKED), Some(LAUNCHED)] {
-            let mut source = unsettled.map(str::to_owned);
-            assert!(renamed_source(&mut source));
-            assert_eq!(source.as_deref(), Some(NAMED), "{unsettled:?} renamed title is final");
-        }
-        for done in [GENERATED, HARNESS, ADOPTED] {
-            let mut source = Some(done.to_owned());
-            assert!(!renamed_source(&mut source));
-            assert_eq!(source.as_deref(), Some(done));
-        }
-    }
-
-    #[test]
-    fn a_retried_title_reads_the_latest_prompt() {
-        assert!(
-            request("Reply with only: OK", "", true)
-                .contains("first message:\nReply with only: OK")
-        );
-        assert!(
-            request("Fix the sidebar spinner", "", false)
-                .contains("latest message:\nFix the sidebar spinner")
-        );
-    }
-
-    #[test]
-    fn a_named_subsession_is_titled_by_its_name_not_its_prompt() {
-        // The session name made it NAMED (`lifecycle.rs`); the requested name titles it.
-        let (mut title, mut source) = (None, Some(NAMED.to_owned()));
-        subsession_title_fields(&mut title, &mut source, Some("  sidebar-cleanup "));
-        assert_eq!(title.as_deref(), Some("sidebar-cleanup"));
-        assert_eq!(source.as_deref(), Some(NAMED));
-    }
-
-    #[test]
-    fn an_unnamed_subsession_gets_a_generated_title() {
-        // Not NAMED: the first prompt's line is only the fallback, and a title is generated after it.
-        for started in [NAMED, LAUNCHED] {
-            let (mut title, mut source) = (None, Some(started.to_owned()));
-            subsession_title_fields(&mut title, &mut source, Some(" "));
-            assert_eq!((title, source), (None, None), "{started}");
-        }
-    }
-
-    #[test]
-    fn a_chat_started_under_a_name_is_titled_by_its_first_prompt_and_asks_for_a_title() {
-        // `--name` (a lane) is a handle: its first prompt titles it and is what the title
-        // request reads, as for an unnamed chat (`title_after_prompt` asks only from PROMPT).
-        let (mut title, mut source, mut prompt) = (None, Some(LAUNCHED.to_owned()), None);
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Reply with only: OK");
-        assert_eq!(source.as_deref(), Some(LAUNCHED), "a probe settles nothing");
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Fix the sidebar spinner");
-        assert_eq!(title.as_deref(), Some("Fix the sidebar spinner"));
-        assert_eq!(source.as_deref(), Some(PROMPT));
-        assert_eq!(prompt.as_deref(), Some("Fix the sidebar spinner"));
-        // A renamed chat keeps the line and asks for nothing.
-        let (mut title, mut source, mut prompt) = (None, Some(NAMED.to_owned()), None);
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Fix the sidebar spinner");
-        assert_eq!(
-            (title.as_deref(), source.as_deref()),
-            (Some("Fix the sidebar spinner"), Some(NAMED))
-        );
-        assert_eq!(prompt, None);
-    }
-
-    #[test]
-    fn a_chat_adopted_under_a_name_keeps_the_title_it_came_with() {
-        let mut source = Some(LAUNCHED.to_owned());
-        assert!(adopted_source(&mut source));
-        assert_eq!(source.as_deref(), Some(ADOPTED));
-        let mut source = Some(NAMED.to_owned());
-        assert!(!adopted_source(&mut source), "a name given before adoption stays");
-    }
-
-    #[test]
-    fn a_probe_titles_no_chat_and_the_first_real_message_does() {
-        let (mut title, mut source, mut prompt) = (None, None, None);
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Reply with only: OK");
-        assert_eq!((title.as_deref(), source.as_deref()), (None, None), "a probe titles nothing");
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Fix the sidebar spinner");
-        assert_eq!(title.as_deref(), Some("Fix the sidebar spinner"));
-        assert_eq!(source.as_deref(), Some(PROMPT));
-        assert_eq!(
-            prompt.as_deref(),
-            Some("Fix the sidebar spinner"),
-            "the title request reads it"
-        );
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Now add a test");
-        assert_eq!(title.as_deref(), Some("Fix the sidebar spinner"), "a later message keeps it");
-    }
-
-    #[test]
-    fn a_chat_a_probe_titled_before_takes_the_first_real_message() {
-        let mut title = Some("Reply with only: OK".to_owned());
-        let mut source = Some(PROMPT.to_owned());
-        let mut prompt = None;
-        fallback_title_fields(&mut title, &mut source, &mut prompt, "Fix the sidebar spinner");
-        assert_eq!(title.as_deref(), Some("Fix the sidebar spinner"));
-        assert_eq!(prompt.as_deref(), Some("Fix the sidebar spinner"));
-        // A title the person or a model gave stays, even one that reads like a probe.
-        for kept in [NAMED, GENERATED, HARNESS] {
-            let mut title = Some("Reply with only: OK".to_owned());
-            let mut source = Some(kept.to_owned());
-            fallback_title_fields(&mut title, &mut source, &mut None, "Fix the sidebar spinner");
-            assert_eq!(title.as_deref(), Some("Reply with only: OK"), "{kept}");
-        }
-    }
-
-    #[test]
-    fn a_plain_prompt_is_titled_by_its_first_line() {
-        let gist = prompt_gist("\n  Plan a three-dish picnic menu\nwith dessert");
-        assert_eq!(gist.line, "Plan a three-dish picnic menu");
-    }
-
-    #[test]
-    fn a_chief_subagent_prompt_is_titled_by_its_task_title_not_its_chat_view() {
-        let text = "<chat>\n0+512|user: merge PR 17453\n</chat>Your task:\n\nTitle: ACP agent tab names\nGroup: cmux-next app\nUser (msg 5944): rename the tabs";
-        let gist = prompt_gist(text);
-        assert_eq!(gist.line, "ACP agent tab names");
-        assert!(
-            !gist.body.contains("<chat>"),
-            "the title command reads the task, not the chat view: {}",
-            gist.body
-        );
-        assert!(gist.body.contains("rename the tabs"));
-    }
-
-    #[test]
-    fn a_task_without_a_title_header_skips_its_label_and_group() {
-        let gist = prompt_gist(
-            "<chat>\nview\n</chat>\nYour task:\nGroup: Performance\nMake create and close fast",
-        );
-        assert_eq!(gist.line, "Make create and close fast");
-    }
-
-    #[test]
-    fn an_unclosed_context_block_gives_no_title() {
-        assert_eq!(prompt_gist("<chat> 0+512|user: merge cmux PR 17453 (outcome?)…").line, "");
-    }
-
-    #[test]
-    fn a_line_that_only_looks_like_a_tag_still_titles() {
-        assert_eq!(prompt_gist("<3 this app, make it faster").line, "<3 this app, make it faster");
-        assert_eq!(prompt_gist("a < b: why").line, "a < b: why");
-    }
-
-    /// The standing block a fleet brief opens with (leo-workspace `tools/session_restrictions.py`):
-    /// a heading tagged `[slug]`, a paragraph and a list, then a blank line and the task.
-    const RESTRICTIONS: &str = "## Restrictions you will hit [session-restrictions]\n\nAny of these ends a session mid-work: usage limits, a NIGHTLY install,\nhost drains and reboots.\n- Push a draft PR within 15 minutes of your first edit. Push again\n  at least every 30 minutes.\n- Post a one-line check-in every 30 minutes.\n";
-
-    #[test]
-    fn a_standing_rules_preamble_never_titles_a_chat() {
-        // 2026-11-20: dozens of sessions were titled "Session restrictions and stalled PR batch"
-        // or the preamble's heading itself, from the block every brief opens with.
-        let text = format!("{RESTRICTIONS}\nTask: rename live sessions after their task.\nMore.");
-        let gist = prompt_gist(&text);
-        assert_eq!(gist.line, "Task: rename live sessions after their task.");
-        assert!(
-            !gist.body.contains("Restrictions"),
-            "the title model never reads it: {}",
-            gist.body
-        );
-        assert!(gist.body.contains("More."));
-    }
-
-    #[test]
-    fn several_tagged_blocks_and_context_blocks_are_all_skipped() {
-        let text = format!(
-            "<chat>\nview\n</chat>\n{RESTRICTIONS}\n# Building what Leo asks [build-what-named]\n\n- Build exactly what he named.\n\nFix the sidebar spinner"
-        );
-        assert_eq!(prompt_gist(&text).line, "Fix the sidebar spinner");
-    }
-
-    #[test]
-    fn a_prompt_that_is_only_a_preamble_gives_no_title() {
-        assert_eq!(prompt_gist(RESTRICTIONS).line, "");
-    }
-
-    #[test]
-    fn an_untagged_heading_or_a_mere_mention_still_titles() {
-        assert_eq!(prompt_gist("## Fix the sidebar\n\nIt spins").line, "## Fix the sidebar");
-        assert_eq!(
-            prompt_gist("fix [session-restrictions] parsing").line,
-            "fix [session-restrictions] parsing"
-        );
-        assert_eq!(prompt_gist("## Ship it [wip]\n\nnow").line, "## Ship it [wip]");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "titles_tests.rs"]
+mod tests;

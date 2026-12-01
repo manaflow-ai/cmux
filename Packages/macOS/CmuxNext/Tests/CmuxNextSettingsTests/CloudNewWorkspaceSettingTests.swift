@@ -20,6 +20,54 @@ struct CloudNewWorkspaceSettingTests {
         #expect(setting.folder(in: bad) == .inherit)
     }
 
+    @Test func personalGitHubLoginIsOnUnlessTurnedOff() throws {
+        let setting = CloudNewWorkspaceSetting()
+        let on = JSONValue.object(["cloud": .object(["useMyGitHubLogin": .bool(true)])])
+        let off = JSONValue.object(["cloud": .object(["useMyGitHubLogin": .bool(false)])])
+        // cmux#66109: unset is on, so a Cloud machine's git and gh use the person's own login.
+        #expect(setting.useMyGitHubLogin(personal: .object([:]), effective: .object([:])))
+        #expect(setting.useMyGitHubLogin(personal: on, effective: on))
+        // The person's own off, or an administrator's (it reaches `effective`), turns it off.
+        #expect(!setting.useMyGitHubLogin(personal: off, effective: off))
+        #expect(!setting.useMyGitHubLogin(personal: .object([:]), effective: off))
+        #expect(!setting.useMyGitHubLogin(personal: on, effective: off))
+        // A value that is not a boolean is no answer: the default stands.
+        for value in [JSONValue.string("false"), .null] {
+            let root = JSONValue.object(["cloud": .object(["useMyGitHubLogin": value])])
+            #expect(setting.useMyGitHubLogin(personal: root, effective: root))
+        }
+        let row = try #require(SettingsSchema.all.first { $0.id == "cloud.useMyGitHubLogin" })
+        #expect(row.defaultValue == .bool(true))
+        #expect(row.isShownOnSettingsPage)
+        #expect(SettingsSchema.agentRefusedKeys[row.id] == .userOnly)
+    }
+
+    @Test func personalGitHubLoginPolicyCanDisableSharingButCannotForceIt() {
+        let key = "cloud.useMyGitHubLogin"
+        let setting = CloudNewWorkspaceSetting()
+        let path = CloudNewWorkspaceSetting.useMyGitHubLoginPath
+        let granted = JSONValue.object([:]).setting(.bool(true), at: path)
+        let declined = JSONValue.object([:]).setting(.bool(false), at: path)
+        let policyOn = [key: JSONValue.bool(true)]
+        let policyOff = [key: JSONValue.bool(false)]
+        let managersOn = ManagedPreferences(forced: policyOn, recommended: policyOn)
+        let teamOn = TeamPolicyLayer(defaults: policyOn, enforced: policyOn)
+        // A policy's on never overrides the person's file: their off stays off.
+        for file in [JSONValue.object([:]), declined, granted] {
+            let result = EffectiveSettings.merge(file: file, managed: managersOn, team: teamOn)
+            #expect(result.root.value(at: path) == file.value(at: path))
+            #expect(result.managedKeys[key] == nil)
+            #expect(setting.useMyGitHubLogin(personal: result.fileRoot, effective: result.root) == (file != declined))
+        }
+        let teamOff = TeamPolicyLayer(teamName: "Team", enforced: policyOff)
+        let disabled = EffectiveSettings.merge(file: granted, managed: managersOn, team: teamOff)
+        #expect(disabled.managedKeys[key] == .team("Team"))
+        #expect(!setting.useMyGitHubLogin(personal: disabled.fileRoot, effective: disabled.root))
+        let deviceOff = EffectiveSettings.merge(file: JSONValue.object([:]), managed: ManagedPreferences(forced: policyOff), team: teamOn)
+        #expect(deviceOff.managedKeys[key] == .device)
+        #expect(!setting.useMyGitHubLogin(personal: deviceOff.fileRoot, effective: deviceOff.root))
+    }
+
     /// `cloud.defaultImage` (Settings > Cloud > Default Image): Auto unless an environment id is set,
     /// and the chat page follows it, so a new Cloud chat starts from it.
     @Test func defaultImageIsAutoUnlessSetAndTheChatFollowsIt() throws {
@@ -50,5 +98,13 @@ struct CloudNewWorkspaceSettingTests {
         // An agent can't turn on copying the person's folders to a paid machine.
         #expect(SettingsSchema.agentRefusedKeys["cloud.newWorkspacesInCloud"] != nil)
         #expect(SettingsSchema.agentRefusedKeys["cloud.newWorkspaceFolder"] != nil)
+    }
+
+    /// Leo, 2026-11-27: "remember we need to be able to toggle a chat on and off of autocloud"; 2026-11-29: "local to autocloud/forced cloud".
+    @Test func autoCloudAndCloudToggleEachOfferLocalCloudAndAuto() {
+        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: false, autoCloud: false).isEmpty)
+        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: false, autoCloud: true) == ["local", "cloud", "auto"])
+        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: true, autoCloud: false) == ["local", "cloud", "auto"])
+        #expect(CmuxConfigSnapshot.placeModes(cloudToggle: true, autoCloud: true) == ["local", "cloud", "auto"])
     }
 }

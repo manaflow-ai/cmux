@@ -119,7 +119,8 @@ def manifest_target_paths() -> set[str]:
     (CmuxNextTestExitTrace lives in Tests/Support), else the SwiftPM default directory."""
     manifest = (ROOT / PACKAGE / "Package.swift").read_text(encoding="utf-8")
     paths = set()
-    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\(\s*name:\s*"([^"]+)"', manifest):
+    # Comment lines may sit between `.testTarget(` and `name:` (CmuxScreenKitTests has three).
+    for start in re.finditer(r'\.(target|testTarget|executableTarget|plugin)\((?:\s*//[^\n]*)*\s*name:\s*"([^"]+)"', manifest):
         # Only the target's own top-level `path:` argument: the last target in the list must not read one further
         # down (the package dependencies' `.package(path:)` follow it since #24978), nor one in a nested call.
         arguments = call_arguments(manifest, start.end())
@@ -168,6 +169,9 @@ NOT_A_BUILD_INPUT = {
     # local-build-cache-preflight.py (reload.sh) hashes it into the SwiftPM cache key: it picks which cache a
     # build restores, never what the build makes.
     "scripts/ci/swiftpm-cache-layout",
+    # daemon_capability_needs.py (the bundle step's static capability check) names it in its docstring as
+    # its other caller: nightly_fallback_covers.py imports that script, the app build never runs it.
+    "scripts/ci/nightly_fallback_covers.py",
 }
 
 
@@ -349,6 +353,31 @@ class GraphGenerator(unittest.TestCase):
                 self.assertEqual(generator.literal_reads(Path(directory)), ["plans/cmux-next/actions.md"])
 
 
+class CefShimInputs(unittest.TestCase):
+    """cef_shim: what only scripts/cmux-next/build-cef-shim.sh compiles (CEF_SHIM_INPUTS). #66874 merged a shim that
+    did not compile with the fleet's app compile green; the nightly was the first thing to compile it."""
+
+    def test_a_shim_compile_input_asks_for_the_mac_release_compile(self):
+        for changed in ([f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], [f"{PACKAGE}/CEFShim/src/download_state.h"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/Shim/cmux_cef_shim.h"],
+                        ["scripts/cmux-next/build-cef-shim.sh"], ["scripts/cmux-next/cef-manifest.json"]):
+            for labels in (set(), {"full-ci"}):
+                with self.subTest(changed=changed, labels=labels):
+                    values = outputs(route(ROOT, "pull_request", changed, labels))
+                    self.assertEqual((values["cef_shim"], values["mac_release"], values["native"], values["macos"]),
+                                     ("true", "true", "true", "true"))
+
+    def test_nothing_else_sets_it(self):
+        for changed in ([f"{PACKAGE}/CEFShim/tests/download_state_test.cpp"], [f"{PACKAGE}/Package.swift"],
+                        [f"{PACKAGE}/Sources/CmuxNextBrowser/CEF/CEFShimABI.swift"], ["scripts/cmux-next/ensure-cef.sh"],
+                        ["webviews/src/main.tsx"]):
+            with self.subTest(changed=changed):
+                self.assertEqual(outputs(route(ROOT, "pull_request", changed, set()))["cef_shim"], "false")
+        # The push run is as it was: its Release compile path does not read this.
+        self.assertEqual(outputs(route(ROOT, "push", [f"{PACKAGE}/CEFShim/src/shim_history_actor.mm"], set()))["cef_shim"],
+                         "false")
+
+
 class MacReleaseInputs(unittest.TestCase):
     """mac_release: what the Mac Release compile (the package through xcodebuild) sees and the fleet SwiftPM compile check does not."""
 
@@ -373,6 +402,25 @@ class MacReleaseInputs(unittest.TestCase):
         self.assertEqual(outputs(route(ROOT, "push", [], set()))["mac_release"], "true")
         source = f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"
         self.assertEqual(outputs(route(ROOT, "pull_request", [source], {"full-ci"}))["mac_release"], "true")
+
+    def test_full_ci_runs_it_only_when_the_diff_reaches_an_app_compile(self):
+        # ready-to-land adds full-ci; a daemon-Rust- or iOS-only head reaches no app compile, so the PR skips the
+        # Release compile and the feat-cmux-next push runs it. The other full-ci tiers stay.
+        for changed in (["cmux-tui/crates/acpmux/src/hub/queue.rs"],
+                        ["cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileKit/Placeholder.swift"]):
+            with self.subTest(changed=changed):
+                result = route(ROOT, "pull_request", changed, {"full-ci", "ready-to-land"})
+                values = outputs(result)
+                self.assertEqual((values["native"], values["mac_release"]), ("false", "false"))
+                self.assertEqual((values["full"], values["scheme"], values["swift"]), ("true", "true", "true"))
+                self.assertIn(cmux_next_route.FULL_CI_NO_APP_COMPILE_REASON, result.reasons)
+        for changed in ([f"{PACKAGE}/Sources/CmuxNextApp/WorkspaceSpawn.swift"], ["webviews/src/main.tsx"],
+                        ["scripts/ci/xcode-pins.txt"], ["unplaced/new-input.bin"]):
+            with self.subTest(changed=changed):
+                values = outputs(route(ROOT, "pull_request", changed, {"full-ci"}))
+                self.assertEqual((values["native"], values["mac_release"]), ("true", "true"))
+        self.assertEqual(outputs(route(ROOT, "push", ["cmux-tui/crates/acpmux/src/hub/queue.rs"], set()))["mac_release"],
+                         "true")
 
 
 class PullRequestTiers(unittest.TestCase):
@@ -625,7 +673,10 @@ class PullRequestTiers(unittest.TestCase):
                          Loader=yaml.BaseLoader)["jobs"]
         clause = ("needs.path_route.outputs.macos == 'true' && (github.event_name != 'pull_request'"
                   " || github.event.pull_request.base.ref != 'feat-cmux-next'"
-                  " || contains(github.event.pull_request.labels.*.name, 'full-ci')"
+                  " || (contains(github.event.pull_request.labels.*.name, 'full-ci')"
+                  " && (github.event.pull_request.base.ref != 'feat-cmux-next'"
+                  " || (github.event.action == 'labeled' && github.event.label.name == 'full-ci')"
+                  " || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))"
                   " || contains(github.event.pull_request.labels.*.name, 'dev-build')"
                   " || needs.path_route.outputs.mac_release == 'true'"
                   " || needs.path_route.outputs.daemon == 'true' && needs.path_route.outputs.tree_state == 'ready'"
@@ -644,7 +695,7 @@ class PullRequestTiers(unittest.TestCase):
             # The PR's Release compile fallback: the clause's mac_release.
             "release-compile": "needs.path_route.outputs.mac_release == 'true'",
             # Never on a feat-cmux-next PR (not even full-ci): other bases only.
-            "swift-test": "github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next')",
+            "swift-test": "github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/'))",
             # Dev-build only on a feat-cmux-next PR: the label branch of the clause.
             "cmux-scheme-compile": "contains(needs.path_route.outputs.labels, ',dev-build,')",
             # Push only.
@@ -912,7 +963,7 @@ class EveryTier(unittest.TestCase):
         # push skips it (push CI is the app build).
         condition = next(line for line in swift_test.splitlines() if line.startswith("    if: "))
         self.assertNotIn("github.event.pull_request.head.repo.full_name == github.repository", condition)
-        self.assertIn("(github.event_name != 'pull_request' || !startsWith(github.event.pull_request.base.ref, 'feat-cmux-next'))",
+        self.assertIn("(github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')))",
                       condition)
         self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", condition)
         self.assertIn("    continue-on-error: false\n", swift_test)
@@ -1389,7 +1440,7 @@ class WorkflowRoute(unittest.TestCase):
             "daemon-test": ({"daemon", "generated"}, {"swift", "native", "scheme", "mac_release"}),
             "generated-files": ({"generated"}, {"swift", "daemon", "native", "scheme"}),
             "release-compile": ({"native", "mac_release"}, {"swift", "daemon", "generated", "scheme"}),
-            "app-compile-fleet": ({"native"}, {"swift", "daemon", "generated", "scheme", "mac_release"}),
+            "app-compile-fleet": ({"native", "mac_release"}, {"swift", "daemon", "generated", "scheme"}),
             "cmux-scheme-compile": ({"native", "scheme"}, {"swift", "daemon", "generated", "mac_release"}),
         }
         for job, (run, skip) in cases.items():

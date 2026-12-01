@@ -66,6 +66,21 @@ pub struct Client {
     print_admission_waiting: Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// The error a client returns for a daemon whose ABI range it shares nothing with: a
+/// [`DaemonError`] typed `version.incompatible`, as the daemon's own refusal would be.
+fn incompatible_daemon(
+    ours: crate::protocol::range::AbiRange,
+    theirs: crate::protocol::range::AbiRange,
+) -> anyhow::Error {
+    let (message, recovery, details) =
+        crate::protocol::range::incompatible(ours, theirs, "the daemon");
+    anyhow::Error::new(DaemonError(crate::rpc::RpcError::new(-32600, message).with_data(json!({
+        "errorKind": crate::recovery::kind::VERSION_INCOMPATIBLE,
+        "recovery": recovery,
+        "details": details,
+    }))))
+}
+
 impl Client {
     pub async fn connect(path: &Path) -> Result<Arc<Self>> {
         Self::open_socket(path).await?.initialize(true).await
@@ -224,13 +239,33 @@ impl Client {
         // Whether it runs in an acpmux session's environment, said positively: only a terminal
         // declaration may be the owner's own send (`cli_caller.rs`).
         crate::cli_caller::declare(&mut meta, caller);
+        // The ABI hello (`abi_hello.rs`): this build's revision and build id; with the oldest
+        // revision it speaks (`protocol/range.rs`), a daemon that shares none with it refuses the
+        // hello typed, and one from before the check ignores the keys.
+        crate::abi_hello::stamp(&mut meta);
         hello.set("_meta", json!({"acpmux": meta}));
-        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`).
-        let init = crate::slow_notice::noted(
-            "the connection's hello",
-            self.request(method::INITIALIZE, hello),
+        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`),
+        // and past the client bound the call ends with that error (`client_deadline.rs`): one that
+        // accepts and never answers held 515 `ls` clients on cmux16.
+        let bound = crate::client_deadline::bound();
+        let init = match tokio::time::timeout(
+            bound,
+            crate::slow_notice::noted(
+                "the connection's hello",
+                self.request(method::INITIALIZE, hello),
+            ),
         )
-        .await?;
+        .await
+        {
+            Ok(init) => init?,
+            Err(_) => {
+                return Err(crate::client_deadline::not_answering(
+                    &format!("the hello at {}", self.socket.display()),
+                    bound,
+                    crate::client_deadline::holder_pid(),
+                ));
+            }
+        };
         if let Some(session) = init.pointer("/_meta/acpmux/callerSessionId").and_then(Value::as_str)
         {
             let _ = self.proven_caller_session.set(session.to_owned());
@@ -242,6 +277,13 @@ impl Client {
             .and_then(Value::as_str)
             .filter(|path| std::path::Path::new(path).is_absolute())
             .map(std::path::PathBuf::from);
+        // A daemon from before the range check answers any hello: this side refuses one it
+        // shares no ABI with, typed, so the caller reads which side to update.
+        let (ours, theirs) =
+            (crate::protocol::range::AbiRange::ours(), crate::protocol::range::AbiRange::of(&init));
+        if init.pointer("/_meta/acpmux/abi").is_some() && ours.common(theirs).is_none() {
+            return Err(incompatible_daemon(ours, theirs));
+        }
         self.daemon_abi
             .store(crate::protocol::peer_abi(&init), std::sync::atomic::Ordering::Relaxed);
         if let Some(Value::Array(features)) = init.pointer("/_meta/acpmux/features") {
@@ -329,14 +371,26 @@ impl Client {
     }
 
     /// Take the notification stream. The first call gets the original
-    /// receiver; later calls get a fresh one and the previous holder stops
-    /// receiving, so one command can stream several turns in sequence.
+    /// receiver; a later call gets a fresh one once the previous holder has
+    /// dropped its own, so one command can stream several turns in sequence.
+    /// While an earlier receiver is still held, the call is refused (`None`,
+    /// logged): it used to replace that receiver silently, so the earlier
+    /// holder waited on a stream that no longer got anything and a test read
+    /// that as a missing event, not as two readers of one connection.
     pub async fn notifications(&self) -> Option<mpsc::Receiver<Message>> {
         if let Some(rx) = self.notifications.lock().await.take() {
             return Some(rx);
         }
+        let mut current = self.notif_tx.lock().await;
+        if !current.is_closed() {
+            tracing::error!(
+                socket = %self.socket.display(),
+                "notifications() refused: an earlier receiver of this connection is still held; drop it first"
+            );
+            return None;
+        }
         let (tx, rx) = mpsc::channel::<Message>(4096);
-        *self.notif_tx.lock().await = tx;
+        *current = tx;
         Some(rx)
     }
 
@@ -458,7 +512,24 @@ impl Client {
         if self.out.send(Message::request(id, m, params).to_line()).await.is_err() {
             return Err(self.closed(&context));
         }
-        match rx.await {
+        // A one-shot read (`acpmux ls`) bounds each reply (`client_deadline.rs`).
+        let reply = match crate::client_deadline::armed() {
+            Some(crate::client_deadline::Kind::Read) => {
+                let bound = crate::client_deadline::bound();
+                match tokio::time::timeout(bound, rx).await {
+                    Ok(reply) => reply,
+                    Err(_) => {
+                        return Err(crate::client_deadline::not_answering(
+                            m,
+                            bound,
+                            crate::client_deadline::holder_pid(),
+                        ));
+                    }
+                }
+            }
+            _ => rx.await,
+        };
+        match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(DaemonError(e).into()),
             Err(_) => Err(self.closed(&format!("waiting for the reply to {m}"))),
@@ -706,14 +777,14 @@ fn admission_waiting_text(params: Option<&Value>) -> Option<String> {
     Some(format!("acpmux: {warning}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "client_closed_tests.rs"]
 mod closed_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "client_cancel_tests.rs"]
 mod cancel_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "client_lineage_tests.rs"]
 mod lineage_tests;

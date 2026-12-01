@@ -96,6 +96,7 @@ impl Gauges {
             "uptimeMs": millis(self.born.elapsed()),
             "startup": phases,
             "memory": memory(),
+            "coldRehydrates": cold_rehydrates().status(),
             "peerLists": peer_lists().status(),
             "peerNotices": peer_notices().status(),
             "recordWrites": record_writes().status(),
@@ -104,6 +105,8 @@ impl Gauges {
             "links": links().status(),
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
+            "hookAnswers": hook_answers().status(),
+            "promptLegs": prompt_legs().status(),
         })
     }
 }
@@ -169,6 +172,51 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
+    /// Copies a bound took before they were written (`Store::trim_kept`, `Store::trim_memory`):
+    /// each one is counted here, and the log tells them once a minute.
+    pub snapshot_bound_evictions: AtomicU64,
+    /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
+    /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
+    /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
+    /// last reply grows with its send order is one of these queues (sessions-2000-attached).
+    pub stages: NoticeStages,
+}
+
+/// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
+#[derive(Default)]
+pub struct NoticeStages {
+    /// The notice loop's waits on a full shard queue (every other shard waits with it).
+    pub dispatch_blocked: Latencies,
+    pub shard_wait: Latencies,
+    pub build: Latencies,
+    pub lock_wait: Latencies,
+    pub lock_hold: Latencies,
+    pub announce: Latencies,
+    pub run: Latencies,
+    pub runs: AtomicU64,
+    pub run_rows: AtomicU64,
+}
+
+impl NoticeStages {
+    /// A run of `rows` changed rows was applied.
+    pub fn ran(&self, rows: usize) {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        self.run_rows.fetch_add(rows as u64, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "dispatchBlocked": self.dispatch_blocked.status(),
+            "shardWait": self.shard_wait.status(),
+            "build": self.build.status(),
+            "lockWait": self.lock_wait.status(),
+            "lockHold": self.lock_hold.status(),
+            "announce": self.announce.status(),
+            "run": self.run.status(),
+            "runs": self.runs.load(Ordering::Relaxed),
+            "runRows": self.run_rows.load(Ordering::Relaxed),
+        })
+    }
 }
 
 const KINDS_KEPT: usize = 64;
@@ -219,6 +267,8 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
+            "snapshotBoundEvictions": self.snapshot_bound_evictions.load(Ordering::Relaxed),
+            "stages": self.stages.status(),
         })
     }
 }
@@ -238,6 +288,9 @@ pub struct PeerLists {
     bytes: AtomicU64,
     peak_lists: AtomicU64,
     peak_bytes: AtomicU64,
+    /// Whole lists a newer list of the same peer replaced before the hub applied them
+    /// (`peer_notice_outbox.rs`), since the daemon started.
+    superseded: AtomicU64,
 }
 
 impl PeerLists {
@@ -256,8 +309,16 @@ impl PeerLists {
         let _ = self.bytes.fetch_update(Ordering::Relaxed, Ordering::Relaxed, less(bytes));
     }
 
+    /// A waiting list of `bytes` was replaced by a newer one of its peer: it is no longer
+    /// waiting, and is never applied.
+    pub fn superseded(&self, bytes: u64) {
+        self.taken(bytes);
+        self.superseded.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn status(&self) -> Value {
         json!({
+            "superseded": self.superseded.load(Ordering::Relaxed),
             "lists": self.lists.load(Ordering::Relaxed),
             "bytes": self.bytes.load(Ordering::Relaxed),
             "peakLists": self.peak_lists.load(Ordering::Relaxed),
@@ -377,7 +438,7 @@ impl Latencies {
         }
     }
 
-    /// `{count, window, p50Ms, p95Ms, maxMs}`: `count` is every sample taken, `window` how many
+    /// `{count, window, p50Ms, p95Ms, p99Ms, maxMs}`: `count` is every sample taken, `window` how many
     /// of the latest the quantiles cover (at most [`LATENCY_RING`]); the quantiles are
     /// nearest-rank over that window, null before the first sample.
     pub fn status(&self) -> Value {
@@ -400,8 +461,46 @@ impl Latencies {
             "window": window,
             "p50Ms": rank(0.50),
             "p95Ms": rank(0.95),
+            "p99Ms": rank(0.99),
             "maxMs": sorted.last().map(|&m| ms(m)),
         })
+    }
+}
+
+/// `gauges.hookAnswers`: the hook callbacks Claude Code asks acpmux itself to answer
+/// (`claude_stdio/hook_callback.rs`): each answer's wall time, and `misses`, the answers that hit
+/// their deadline and went out as the hook's safe default instead. A miss is a "hook didn't
+/// answer in time" notice acpmux kept from the person.
+pub fn hook_answers() -> &'static HookAnswers {
+    static ANSWERS: OnceLock<HookAnswers> = OnceLock::new();
+    ANSWERS.get_or_init(HookAnswers::default)
+}
+
+#[derive(Default)]
+pub struct HookAnswers {
+    latency: Latencies,
+    misses: AtomicU64,
+}
+
+impl HookAnswers {
+    pub fn answered(&self, took: Duration) {
+        self.latency.record(took);
+    }
+
+    pub fn missed(&self) {
+        self.misses.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn misses(&self) -> u64 {
+        self.misses.load(Ordering::Relaxed)
+    }
+
+    fn status(&self) -> Value {
+        let mut status = self.latency.status();
+        if let Some(fields) = status.as_object_mut() {
+            fields.insert("misses".into(), json!(self.misses()));
+        }
+        status
     }
 }
 
@@ -411,6 +510,81 @@ impl Latencies {
 pub fn attach_latency() -> &'static Latencies {
     static RING: OnceLock<Latencies> = OnceLock::new();
     RING.get_or_init(Latencies::default)
+}
+
+/// `gauges.promptLegs`: where one `session/prompt` spends its time on this daemon, by leg
+/// (sessions-2000-attached: a fan-out round's latency grows with its send order, and the
+/// controller's notice stages are under 1 ms, so the queue is on the prompt's way out).
+/// From the request's read on its connection: `serveWait` to its handler's start; from there
+/// `toForward` to a peer forward's start, `toAdmitted` to the host's admitted run, `toTurnStarted`
+/// to its `turn_started` record, `toAgent` to the hand-off to the agent. On a forward:
+/// `linkIn`, its wait to enter the link's queue; `linkWrite`, queued to written on the socket;
+/// `linkNoticeBlock`, the link task's wait to hand an inbound notice on (it writes nothing then).
+#[derive(Default)]
+pub struct PromptLegs {
+    pub serve_wait: Latencies,
+    pub to_forward: Latencies,
+    pub to_admitted: Latencies,
+    pub to_turn_started: Latencies,
+    pub to_agent: Latencies,
+    pub link_in: Latencies,
+    pub link_write: Latencies,
+    /// Prompt frames queued on a link and not yet written, by (peer, request key).
+    queued: Mutex<std::collections::HashMap<(String, String), Instant>>,
+    queued_n: AtomicUsize,
+}
+
+impl PromptLegs {
+    /// A prompt's frame `key` entered `peer`'s link queue.
+    pub fn queued(&self, peer: &str, key: &str) {
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        // Bounded: a link that never writes them keeps at most this many.
+        if q.len() < 65_536 {
+            q.insert((peer.to_owned(), key.to_owned()), Instant::now());
+            self.queued_n.store(q.len(), Ordering::Relaxed);
+        }
+    }
+
+    /// The frame `key` was written on `peer`'s link.
+    pub fn written(&self, peer: &str, key: &str) {
+        if self.queued_n.load(Ordering::Relaxed) == 0 {
+            return;
+        }
+        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(at) = q.remove(&(peer.to_owned(), key.to_owned())) {
+            self.link_write.record(at.elapsed());
+        }
+        self.queued_n.store(q.len(), Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "serveWait": self.serve_wait.status(),
+            "toForward": self.to_forward.status(),
+            "toAdmitted": self.to_admitted.status(),
+            "toTurnStarted": self.to_turn_started.status(),
+            "toAgent": self.to_agent.status(),
+            "linkIn": self.link_in.status(),
+            "linkWrite": self.link_write.status(),
+        })
+    }
+}
+
+pub fn prompt_legs() -> &'static PromptLegs {
+    static LEGS: OnceLock<PromptLegs> = OnceLock::new();
+    LEGS.get_or_init(PromptLegs::default)
+}
+
+tokio::task_local! {
+    /// When this task's `session/prompt` was read on its connection ([`PromptLegs`]).
+    pub static PROMPT_READ: Option<Instant>;
+}
+
+/// Records `ring` as the time since this task's prompt was read, when it serves one.
+pub fn prompt_leg(ring: fn(&PromptLegs) -> &Latencies) {
+    if let Ok(Some(read)) = PROMPT_READ.try_with(|read| *read) {
+        ring(prompt_legs()).record(read.elapsed());
+    }
 }
 
 /// A request that opens a chat's view, timed in [`attach_latency`].
@@ -468,12 +642,12 @@ impl FanoutClock {
     }
 
     /// One connection's fan-out task queued the event; the last one records the sample.
-    pub fn taken(&self) {
-        self.taken_into(fanout_latency());
+    /// Returns whether it was the last one (the event's rows can go: `EventRow::release`).
+    pub fn taken(&self) -> bool {
+        self.taken_into(fanout_latency())
     }
 
     /// Connections' fan-out tasks yet to take the event.
-    #[cfg(test)]
     pub fn owed(&self) -> usize {
         self.left.load(Ordering::Acquire)
     }
@@ -483,14 +657,16 @@ impl FanoutClock {
         self.sent_ns.load(Ordering::Relaxed) > 0
     }
 
-    fn taken_into(&self, ring: &Latencies) {
+    fn taken_into(&self, ring: &Latencies) -> bool {
         let less = |left: usize| left.checked_sub(1);
         if self.left.fetch_update(Ordering::AcqRel, Ordering::Acquire, less) == Ok(1) {
             let sent = Duration::from_nanos(self.sent_ns.load(Ordering::Relaxed));
             if !sent.is_zero() {
                 ring.record(global().born.elapsed().saturating_sub(sent));
             }
+            return true;
         }
+        false
     }
 }
 
@@ -551,18 +727,26 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     false
+}
+
+/// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
+/// to the root on Linux (a file open per level), too dear for a check a timer runs.
+#[cfg(unix)]
+fn host_cores() -> usize {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    *CORES
+        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
 }
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-fn host_overloaded() -> bool {
+pub(crate) fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    overloaded(got.then_some(load[0]), cores)
+    overloaded(got.then_some(load[0]), host_cores())
 }
 
 /// The span `gauges.workerLag` summarizes, in seconds.
@@ -714,13 +898,19 @@ async fn canary_from(
             tokio::time::sleep(period).await;
             asked.elapsed().saturating_sub(period)
         };
+        // The workers' busy time is read at the wake, before this task's own work below: the
+        // load probe a late wake runs cost 3 ms of cgroup reads on Linux (8 file opens for
+        // `available_parallelism`), read as the runtime working, so a late wake kept the canary
+        // at 10 ms for good and an idle daemon woke about 60 times a second (fs-agent-lane-12,
+        // 2026-11-27).
+        let worked = busy().saturating_sub(busy_before);
         ring.record(late);
         ring.period_ms
             .store(u64::try_from(period.as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
         // The load is read only for a wake late enough to count (a sysctl, not every wake).
         let judged =
             if late > CANARY_TIMER_SLACK { canary_late(late, host_overloaded()) } else { late };
-        (period, quiet) = canary_next(period, judged, busy().saturating_sub(busy_before), quiet);
+        (period, quiet) = canary_next(period, judged, worked, quiet);
     }
 }
 
@@ -841,6 +1031,7 @@ pub fn daemon_status() -> Value {
     let mut status = global().status();
     if let Some(fields) = status.as_object_mut() {
         fields.insert("queues".into(), crate::server::queue_gauge::status());
+        fields.insert("log".into(), crate::log_repeats::status());
     }
     status
 }
@@ -853,6 +1044,48 @@ pub fn memory() -> Value {
         "peakRssBytes": peak_rss_bytes(),
         "closedRows": closed_rows().status(),
     })
+}
+
+/// The cold archive's churn (`hub/cold_archive.rs` `Recent`): chats brought back from their
+/// archive, how many the hub remembers as brought back lately and its bound, the ones it let go
+/// to stay under it, and the archives the automatic passes held back for a chat brought back
+/// lately, since the daemon started.
+pub fn cold_rehydrates() -> &'static ColdRehydratesGauge {
+    static COLD: OnceLock<ColdRehydratesGauge> = OnceLock::new();
+    COLD.get_or_init(ColdRehydratesGauge::default)
+}
+
+#[derive(Default)]
+pub struct ColdRehydratesGauge {
+    rehydrates: AtomicU64,
+    recent: AtomicU64,
+    cap: AtomicU64,
+    evicted: AtomicU64,
+    held_back: AtomicU64,
+}
+
+impl ColdRehydratesGauge {
+    pub fn rehydrated(&self, recent: usize, cap: usize, evicted: u64) {
+        let n = |v: usize| u64::try_from(v).unwrap_or(u64::MAX);
+        self.rehydrates.fetch_add(1, Ordering::Relaxed);
+        self.recent.store(n(recent), Ordering::Relaxed);
+        self.cap.store(n(cap), Ordering::Relaxed);
+        self.evicted.fetch_add(evicted, Ordering::Relaxed);
+    }
+
+    pub fn held_back(&self, chats: u64) {
+        self.held_back.fetch_add(chats, Ordering::Relaxed);
+    }
+
+    fn status(&self) -> Value {
+        json!({
+            "rehydrates": self.rehydrates.load(Ordering::Relaxed),
+            "recent": self.recent.load(Ordering::Relaxed),
+            "cap": self.cap.load(Ordering::Relaxed),
+            "evicted": self.evicted.load(Ordering::Relaxed),
+            "heldBack": self.held_back.load(Ordering::Relaxed),
+        })
+    }
 }
 
 /// The closed rows' cached bytes (`hub/closed_rows.rs`): the forms kept, their bytes, their
@@ -941,6 +1174,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "gauges_tests.rs"]
 mod tests;

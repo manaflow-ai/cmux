@@ -13,6 +13,9 @@ python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
+# rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
+[[ "\$1 \$2" != "nextest --version" ]] || exit 1
+[[ "\$1" != metadata ]] || exit 0
 echo "cargo \$(basename "\$PWD") \${CARGO_TARGET_DIR:-unset} \$*" >> "$TMP/calls"
 [[ "\${CARGO_RED:-}" != "\$1" ]]
 STUB
@@ -110,6 +113,8 @@ rm -f "$TMP/calls"
 mkdir -p "$TMP/toolchain"
 cat >"$TMP/toolchain/cargo" <<STUB
 #!/bin/bash
+[[ "\$1 \$2" != "nextest --version" ]] || exit 1
+[[ "\$1" != metadata ]] || exit 0
 echo "toolchain-cargo \$(basename "\$PWD") \$*" >> "$TMP/calls"
 STUB
 chmod +x "$TMP/toolchain/cargo"
@@ -282,7 +287,7 @@ git -C "$O" checkout -q -; for i in $(seq 1 20); do oc "base $i"; done
 tip=$(git -C "$O" rev-parse HEAD)
 P="$TMP/pool"
 git_fixture_init "$P" && git -C "$P" remote add origin "file://$O"
-git -C "$P" fetch -q --no-tags --depth=1 origin "$head" && git -C "$P" checkout -q --detach FETCH_HEAD
+git -C "$P" fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$head" && git -C "$P" checkout -q --detach FETCH_HEAD
 ARGS=(react-doctor "$tip")
 out=$( (cd "$P" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" "${ARGS[@]}") 2>&1) || true
 grep -q "^base: $fork$" <<<"$out" || fail "a depth-1 HEAD must be compared with its merge base $fork, not the tip $tip: $out"
@@ -299,6 +304,7 @@ PY
 printf 'import sys\nsys.exit(0)\n' >"$C/.github/scripts/test_cmux_tui_clippy_changed.py"
 : >"$C/.github/scripts/cmux-tui-fmt-changed.py"
 printf 'import sys\nsys.exit(1)\n' >"$C/scripts/ci/cargo_test_verdict.py"
+printf '#!/bin/bash\necho "clippy-base-seed $*" >> "%s/calls"\n' "$TMP" >"$C/scripts/ci/clippy-base-seed.sh"
 : >"$C/ghostty-next/build.zig"
 echo 1.24.0 >"$C/cmux-tui/crates/cmux-tailnet/go-version"
 git_fixture_init "$C" && git -C "$C" add -A && git -C "$C" -c user.email=t@t -c user.name=t commit -qm base
@@ -326,6 +332,8 @@ grep -q '^Rust panic ratchet on changed cmux-tui packages *skip (clippy red)' <<
 out=$(crun) || fail "clippy-changed with a green clippy step: $out"
 grep -q -- '--panic-ratchet' "$TMP/calls" || fail "the ratchet did not run after a green clippy step: $(calls)"
 grep -q '^Rust panic ratchet on changed cmux-tui packages *pass' <<<"$out" || fail "no ratchet row: $out"
+# A cold target is seeded from the base's build before clippy runs.
+[[ "$(grep -n -m1 -e '^clippy-base-seed restore' -e '^clippy-changed' "$TMP/calls" | cut -d: -f2 | cut -c1-17)" == 'clippy-base-seed ' ]] || fail "clippy-base-seed must run before clippy: $(calls)"
 # Not incremental: sccache cannot cache an incremental unit, so each workspace crate would be checked from nothing.
 [[ "$(grep -c '^clippy-changed incremental=0 ' "$TMP/calls")" == 2 ]] || fail "clippy and the ratchet must run with CARGO_INCREMENTAL=0: $(calls)"
 rm -f "$TMP/bin/go" "$TMP/bin/zig" "$TMP/calls"

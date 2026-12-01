@@ -35,6 +35,19 @@ struct AAMacScreenViewerGalleryTests {
         var oldHost = false
         /// The toolbar's Record button shows a file being written (red, Stop Recording).
         var recording = false
+        /// A reveal state: how the bar comes back (``MacScreenTopBarReveal``).
+        var reveal: MacScreenTopBarReveal?
+        /// The reveal state draws the bar faded (live and idle), as a person sees it after 2.5 s.
+        var barFaded = false
+    }
+
+    /// The `macScreen.topBarReveal` variants (Leo 2026-11-29: "idk how to get the top bar to appear when i want it"),
+    /// live in control, each with its bar shown and with its bar faded.
+    static let revealStates: [State] = MacScreenTopBarReveal.allCases.flatMap { reveal in
+        [false, true].map { faded in
+            State(name: "reveal-\(reveal.rawValue)\(faded ? "-faded" : "")", scope: .full, phase: .connected, hasFrame: true,
+                  readout: .inline, bar: .row, reveal: reveal, barFaded: faded)
+        }
     }
 
     /// An ultra session (D10): the host streams at 148 Mbps, 120 of 120 fps, direct, 3 ms.
@@ -143,6 +156,7 @@ struct AAMacScreenViewerGalleryTests {
         pane.model.hasFrame = state.hasFrame
         pane.model.qualityReadoutOverride = state.readout
         pane.model.toolbarBarOverride = state.bar
+        pane.model.topBarRevealOverride = state.reveal
         // The readout states show the host's numbers; the stats panel is the one Show Stats turns on.
         if state.readout == .hud { pane.session?.preferences.showStats = true }
         if state.recording {
@@ -172,6 +186,13 @@ struct AAMacScreenViewerGalleryTests {
             picture.frame = video.bounds
             picture.autoresizingMask = [.width, .height]
             video.addSubview(picture)
+        }
+        if state.barFaded, state.reveal?.rules.autoHide == true {
+            // What the idle timer does after 2.5 s live (it runs only in a key window): the bar fades, the handle shows.
+            pane.view.chrome.overlay.fadeForGallery()
+            // The reveals with a handle leave it at the top center; the others leave nothing.
+            let rules = try #require(state.reveal).rules
+            #expect(pane.view.chrome.overlay.handleShown == rules.handle, "\(state.name): handle shown")
         }
         pane.view.chrome.toolbar.resolveColors()
         pane.view.chrome.card.resolveColors()
@@ -306,6 +327,18 @@ struct AAMacScreenViewerGalleryTests {
             }
         }
         try AAGroupHeaderDensityGalleryTests.write(try Self.strip(bars), to: out.appending(path: "a-bars.png"))
+        // The reveal variants at Leo's width, bar shown and faded, light and dark, and one sheet of their top bands.
+        var reveals: [CGImage] = []
+        for state in Self.revealStates {
+            for (mode, theme, dark) in [("light", "Soft Blue Light", false), ("dark", "Soft Blue", true)] {
+                let size = Self.barWidths[0]
+                let image = try await Self.render(look: .a, state: state, size: size, theme: theme, dark: dark)
+                try AAGroupHeaderDensityGalleryTests.write(image, to: out.appending(path: "a-\(state.name)-\(mode).png"))
+                let scale = CGFloat(image.height) / size.height
+                reveals.append(try #require(image.cropping(to: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: 56 * scale))))
+            }
+        }
+        try AAGroupHeaderDensityGalleryTests.write(try Self.strip(reveals), to: out.appending(path: "a-reveals.png"))
         let tar = Process()
         tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         tar.currentDirectoryURL = AANestedGroupsGalleryTests.packageRoot

@@ -35,8 +35,8 @@ export function stageClock(ms: number): string {
 function elapsed(startedAt: number | undefined, finishedAt: number | undefined, now = Date.now()): string | undefined {
   if (startedAt === undefined) return undefined;
   const ms = Math.max(0, (finishedAt ?? now) - startedAt);
-  // A finished step that took under a second reads "<1s", not a floored "0s".
-  return finishedAt !== undefined && ms < 1000 ? "<1s" : stageClock(ms);
+  // A step under a second reads "0s", never "<1s", like the turn's Working for (#60596).
+  return stageClock(ms);
 }
 
 function operationStatus(operation: CloudStartupOperation | undefined): ChecklistStatus | undefined {
@@ -170,7 +170,8 @@ const DEFAULT_STARTUP_STRINGS: Record<string, string> = {
   "cloudStartup.phase.submodules": "Getting submodules",
   "cloudStartup.phase.lfs": "Getting large files",
   "cloudStart.stage.machine": "Starting your Cloud machine",
-  "cloudStart.stage.clone": "Copying your project",
+  "cloudStart.stage.clone": "Copying your folder",
+  "cloudStart.stage.project": "Linking your folder",
   "cloudStart.stage.setup": "Running your setup script",
   "cloudStart.eta.longer": "taking longer than usual",
   "cloudStartup.leftOnMac": "{count} files stayed on this Mac",
@@ -257,7 +258,13 @@ export function startupChecklist(
           ...(start.setup.logTail ? { logTail: start.setup.logTail } : {}),
         }
       : {}),
-    ...(hasScript === false ? { detail: t("cloudStartup.setupHint"), action: true } : {}),
+    ...(hasScript === false ||
+    (start.state === "failed" && setupState === "error" && Boolean(start.environmentId ?? start.environment))
+      ? {
+          detail: hasScript === false ? t("cloudStartup.setupHint") : start.setup?.logTail || start.setup?.error,
+          action: true,
+        }
+      : {}),
   };
   const harnessStatus: ChecklistStatus =
     failedStep === "harness" ? "error" : start.initialized ? "done" : oldStep === 2 ? "running" : "pending";
@@ -315,15 +322,18 @@ export function quietStage(
     current.id === "clone" && current.status === "running" && current.detail && !start.clone?.error
       ? current.detail
       : undefined;
+  // One clock for the whole start, from the Send (`startedAt`), so the line never drops back to 0s as the host names
+  // the next stage (cmux#66059); a start with no Send time (an older host's resume) counts each stage from its own start.
   const since =
-    current.id === "machine"
+    start.startedAt ??
+    (current.id === "machine"
       ? start.machineStartedAt
       : current.id === "clone"
         ? // A copy whose lines carry no start time began when the machine was done.
           (start.clone?.startedAt ?? start.machineFinishedAt)
         : current.id === "setup"
           ? start.setup?.startedAt
-          : start.harnessStartedAt;
+          : start.harnessStartedAt);
   const label =
     current.id === "machine"
       ? (current.detail ?? t("cloudStart.stage.machine"))
@@ -331,7 +341,13 @@ export function quietStage(
         ? // A GitHub repository is cloned on the machine, nothing of this Mac copied: the line says so (cmux#53226).
           githubFolderRepo(start.cwd)
           ? t("cloudStartup.phase.clone")
-          : t("cloudStart.stage.clone")
+          : // A folder of this Mac is projected by default (cmux-tui `link project`, cmux#45782): nothing is copied,
+            // its files are read from this Mac on first use, so the line says it links the folder (cmux#66260: the
+            // person picked a folder, never a "project"). Only a seed or a copy under way (its phase, a projection's
+            // fallback included, or its file counts) says it copies the folder.
+            start.clone?.phase || start.clone?.progress?.filesTotal !== undefined
+            ? t("cloudStart.stage.clone")
+            : t("cloudStart.stage.project")
         : current.id === "setup"
           ? t("cloudStart.stage.setup")
           : current.label;

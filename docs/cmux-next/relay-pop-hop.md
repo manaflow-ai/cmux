@@ -28,6 +28,10 @@ address and receives WireGuard from it. A Mac that speaks hop/1 wraps its datagr
 DATA so it can tag class-1 records (R5) and the PoP repairs the Mac leg too. Plain WireGuard and hop/1 are told apart
 by the first byte (WireGuard's is 1-4, STUN's top two bits are 00, hop/1's is `0xC1`).
 
+The control port also answers a STUN binding request (RFC 5389, no ticket) with the sender's address as
+XOR-MAPPED-ADDRESS, so each PoP is its region's reflexive-address server: the regional broker of RFD 0223
+(direct UDP first, relay fallback), with no third-party STUN needed for a candidate.
+
 The relay sees: WireGuard ciphertext (unchanged), the hop sequence numbers of each leg (counts and timing it could
 infer anyway) and, for class-1 records only, `(stream key id, key seq)`: an opaque per-session id and a counter. It
 holds no key. A receiver ignores a tag that disagrees with the authenticated inner one (the tag only steers

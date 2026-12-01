@@ -1,5 +1,5 @@
 //! The listener: `CONNECT` only. Intercepted hosts get the header rewrite;
-//! every other host a blind tunnel.
+//! every other host a blind tunnel (never the held hub, [`Hold`]).
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -9,16 +9,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
+use cmux_scope::Scope;
 use http::{HeaderValue, Method, Request, Response, StatusCode, header};
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::body::Incoming;
+use hyper::client::conn::http1::SendRequest;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore, oneshot};
+use tokio::task::AbortHandle;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
 use crate::ca::Authority;
+use crate::hold::Hold;
 use crate::substitute::{Policy, dns_name};
 
 const HEADER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -43,6 +47,14 @@ pub struct Config {
     /// The upstream TLS client: OS roots ([`upstream_tls_from_os`]).
     pub upstream_tls: Arc<rustls::ClientConfig>,
     pub resolver: Resolver,
+    /// Model requests to these hosts are held through refusals ([`Hold`]).
+    pub hold: Option<Hold>,
+}
+
+impl Config {
+    fn holds(&self, host: &str, port: u16) -> bool {
+        self.hold.as_ref().is_some_and(|h| (h.applies)(host, port))
+    }
 }
 
 /// A TLS client verifying servers against the OS trust store, HTTP/1.1.
@@ -117,7 +129,7 @@ pub async fn serve(listener: TcpListener, config: Arc<Config>) -> io::Result<()>
     }
 }
 
-type Body = BoxBody<Bytes, hyper::Error>;
+pub(crate) type Body = BoxBody<Bytes, hyper::Error>;
 
 fn status(code: StatusCode, reason: &'static str) -> Response<Body> {
     let mut response = Response::new(
@@ -152,12 +164,25 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    let intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    // A held host (the joined hub) is always intercepted, even when the policy does not serve
+    // its credential just now (a daemon restart before the flag is back, a credential that does
+    // not read): its model requests then wait for the fill and are answered 503 with
+    // `Retry-After` when it never comes (`vault.egress_unfilled`). A blind tunnel there carried
+    // the placeholder on every request for the connection's life, each answered 503 "sent the
+    // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
+    // sessions, retried every 5-6 min for 40 min, after one daemon restart).
+    let held = dns_name(&host) && config.holds(&host, port);
+    let served = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    if held && !served {
+        tracing::warn!(host = %host, port, code = "vault.egress_hub_not_served", "vault egress: hub CONNECT intercepted before its credential is served");
+    }
+    let intercept = served || held;
     let upstream = match open(&config.resolver, &host, port, intercept).await {
-        Ok(stream) => stream,
+        Ok(stream) => Some(stream),
         Err(Refused::Denied) => {
             return Ok(status(StatusCode::FORBIDDEN, "destination is not a public address\n"));
         }
+        Err(Refused::Unreachable) if held => None,
         Err(Refused::Unreachable) => {
             return Ok(status(StatusCode::BAD_GATEWAY, "destination unreachable\n"));
         }
@@ -166,10 +191,9 @@ async fn connect(
         let Ok(upgraded) = hyper::upgrade::on(req).await else { return };
         let client = TokioIo::new(upgraded);
         if intercept {
-            let _ = intercepted(client, upstream, host, port, config).await;
-        } else {
+            let _ = intercepted(client, upstream, held, host, port, config).await;
+        } else if let Some(mut upstream) = upstream {
             let mut client = client;
-            let mut upstream = upstream;
             let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
         }
     });
@@ -277,41 +301,157 @@ async fn open(
 }
 
 /// The intercepted connection: upstream TLS first (a failure closes the
-/// client before it sends anything), then the client handshake with this
-/// host's leaf, then one request at a time, rewritten and forwarded.
+/// client before it sends anything, unless the host is held), then the client
+/// handshake with this host's leaf, then one request at a time, rewritten and
+/// forwarded.
 async fn intercepted(
     client: TokioIo<hyper::upgrade::Upgraded>,
-    upstream: TcpStream,
+    upstream: Option<TcpStream>,
+    held: bool,
     host: String,
     port: u16,
     config: Arc<Config>,
 ) -> io::Result<()> {
-    let name = rustls::pki_types::ServerName::try_from(host.clone()).map_err(io::Error::other)?;
-    let upstream = tokio::time::timeout(
-        TLS_TIMEOUT,
-        TlsConnector::from(config.upstream_tls.clone()).connect(name, upstream),
-    )
-    .await
-    .map_err(io::Error::other)??;
+    // The connection's tasks (its upstream connection, held requests) end with it.
+    let scope = Arc::new(Scope::new("vault-egress connection"));
+    let served = serve_intercepted(client, upstream, held, host, port, config, scope.clone()).await;
+    let _ = scope.close(Duration::from_secs(1)).await;
+    served
+}
+
+async fn serve_intercepted(
+    client: TokioIo<hyper::upgrade::Upgraded>,
+    upstream: Option<TcpStream>,
+    held: bool,
+    host: String,
+    port: u16,
+    config: Arc<Config>,
+    scope: Arc<Scope>,
+) -> io::Result<()> {
+    let host = Arc::new(host);
+    let mut link = Upstream {
+        sender: None,
+        task: None,
+        host: host.clone(),
+        port,
+        config: config.clone(),
+        scope: scope.clone(),
+    };
+    if let Some(tcp) = upstream {
+        match link.handshake(tcp).await {
+            Ok(()) => {}
+            Err(_) if held => link.reset(),
+            Err(e) => return Err(e),
+        }
+    }
     let leaf = config.authority.server_config(&host)?;
     let client = tokio::time::timeout(TLS_TIMEOUT, TlsAcceptor::from(leaf).accept(client))
         .await
         .map_err(io::Error::other)??;
-    let (sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(upstream))
-        .await
-        .map_err(io::Error::other)?;
-    let upstream_task = tokio::spawn(connection);
-    let sender = Arc::new(Mutex::new(sender));
-    let host = Arc::new(host);
-    let service =
-        service_fn(move |req| forward(req, sender.clone(), host.clone(), port, config.clone()));
-    let served = hyper::server::conn::http1::Builder::new()
+    let link = Arc::new(Mutex::new(link));
+    let service = service_fn(move |req| {
+        forward(req, link.clone(), host.clone(), port, config.clone(), scope.clone())
+    });
+    hyper::server::conn::http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_TIMEOUT)
         .serve_connection(TokioIo::new(client), service)
-        .await;
-    upstream_task.abort();
-    served.map_err(io::Error::other)
+        .await
+        .map_err(io::Error::other)
+}
+
+/// The upstream side of an intercepted connection: one HTTP/1.1 connection,
+/// dialed again when a held request needs it ([`Hold`]).
+pub(crate) struct Upstream {
+    sender: Option<SendRequest<Body>>,
+    task: Option<AbortHandle>,
+    host: Arc<String>,
+    port: u16,
+    config: Arc<Config>,
+    scope: Arc<Scope>,
+}
+
+impl Upstream {
+    /// TLS and HTTP/1.1 on `tcp`.
+    async fn handshake(&mut self, tcp: TcpStream) -> io::Result<()> {
+        self.reset();
+        let name = rustls::pki_types::ServerName::try_from(self.host.as_str().to_owned())
+            .map_err(io::Error::other)?;
+        let tls = tokio::time::timeout(
+            TLS_TIMEOUT,
+            TlsConnector::from(self.config.upstream_tls.clone()).connect(name, tcp),
+        )
+        .await
+        .map_err(io::Error::other)??;
+        let (sender, connection) = tokio::time::timeout(
+            TLS_TIMEOUT,
+            hyper::client::conn::http1::handshake(TokioIo::new(tls)),
+        )
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+        self.task = Some(
+            self.scope.spawn_until_cancelled("vault-egress upstream", connection).abort_handle(),
+        );
+        self.sender = Some(sender);
+        Ok(())
+    }
+
+    /// A fresh connection, through the same address checks as a `CONNECT`.
+    async fn dial(&mut self) -> io::Result<()> {
+        let tcp = open(&self.config.resolver, &self.host, self.port, true)
+            .await
+            .map_err(|_| io::Error::other("upstream unreachable"))?;
+        self.handshake(tcp).await
+    }
+
+    /// Drop the connection; the next held send dials a new one.
+    pub(crate) fn reset(&mut self) {
+        self.sender = None;
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+
+    /// Send `req`; with `redial`, on a new connection when this one is gone.
+    /// `Err` is a transport failure: no answer came.
+    pub(crate) async fn send(
+        &mut self,
+        req: Request<Body>,
+        redial: bool,
+    ) -> Result<Response<Incoming>, Gone> {
+        if let Some(sender) = self.sender.as_mut()
+            && sender.ready().await.is_err()
+        {
+            self.reset();
+        }
+        if self.sender.is_none() && (!redial || self.dial().await.is_err()) {
+            return Err(Gone::Closed);
+        }
+        let Some(sender) = self.sender.as_mut() else { return Err(Gone::Closed) };
+        match sender.send_request(req).await {
+            Ok(response) => Ok(response),
+            Err(_) => {
+                self.reset();
+                Err(Gone::Failed)
+            }
+        }
+    }
+}
+
+impl Drop for Upstream {
+    fn drop(&mut self) {
+        self.reset();
+    }
+}
+
+/// Why an upstream send got no answer.
+#[derive(Debug)]
+pub(crate) enum Gone {
+    /// No connection, or it closed before the request went.
+    Closed,
+    /// The connection failed while the request was out.
+    Failed,
 }
 
 /// Whether `text` (a Host header or request-target authority) names
@@ -326,10 +466,11 @@ fn same_authority(text: &str, host: &str, port: u16) -> bool {
 
 async fn forward(
     mut req: Request<Incoming>,
-    sender: Arc<Mutex<hyper::client::conn::http1::SendRequest<Incoming>>>,
+    upstream: Arc<Mutex<Upstream>>,
     host: Arc<String>,
     port: u16,
     config: Arc<Config>,
+    scope: Arc<Scope>,
 ) -> Result<Response<Body>, Infallible> {
     // The request must be for the host it was connected to: a shared front
     // end would otherwise route it (and a value) to whoever Host names. One
@@ -344,20 +485,115 @@ async fn forward(
             "Host does not match the CONNECT target\n",
         ));
     }
-    let policy = (config.policy)();
+    let held =
+        config.hold.as_ref().filter(|h| h.wants(req.method(), req.uri().path(), &host, port));
+    // A held request keeps its placeholders, so a retry after a hub 401 puts in the credential
+    // as it is then (a rotated or re-read machine key; `hold.rs`, `Fresh`).
+    let placeholders = held.is_some().then(|| req.headers().clone());
+    let mut used = match fill(req.headers_mut(), &(config.policy)(), &host, port) {
+        Ok(used) => used,
+        Err(answer) => return Ok(*answer),
+    };
+    // A held model request toward the hub whose machine credential this daemon could not read
+    // just now (a heartbeat rewriting it, a fingerprint read that failed once) would go out with
+    // its placeholder, and the hub answers that 401: the agent counts it as a refused sign-in
+    // and acpmux ends the turn signed out (lane VMs 2026-11-29 02:08Z). It is waited out:
+    // re-read (the policy's own cache is short), and still unfilled it is answered 503, which
+    // the agent retries, never sent.
+    if let Some(hold) = held
+        && unfilled(req.headers())
+    {
+        let deadline = tokio::time::Instant::now() + hold.timings.unfilled_wait;
+        while unfilled(req.headers()) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(hold.timings.unfilled_step).await;
+            match fill(req.headers_mut(), &(config.policy)(), &host, port) {
+                Ok(more) => {
+                    for n in more {
+                        if !used.contains(&n) {
+                            used.push(n);
+                        }
+                    }
+                }
+                Err(answer) => return Ok(*answer),
+            }
+        }
+        if unfilled(req.headers()) {
+            tracing::warn!(host = %host, port, "vault.egress_unfilled");
+            let mut answer = status(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the machine credential is not readable yet\n",
+            );
+            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
+            return Ok(answer);
+        }
+        tracing::info!(host = %host, port, "vault.egress_refilled");
+    }
+    for secret in &used {
+        tracing::info!(secret = %secret, host = %host, port, "vault.egress_substituted");
+    }
+    if let Some(hold) = held
+        && let Some(length) = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<usize>().ok())
+        && length <= hold.timings.max_body
+    {
+        let timings = hold.timings;
+        let (parts, body) = req.into_parts();
+        let Ok(body) = body.collect().await.map(|c| c.to_bytes()) else {
+            return Ok(status(StatusCode::BAD_REQUEST, "request body failed\n"));
+        };
+        let (head, answer) = oneshot::channel();
+        let fresh: Option<crate::hold::Fresh> = placeholders.map(|placeholders| {
+            let (config, host) = (config.clone(), host.clone());
+            Box::new(move || {
+                let mut headers = placeholders.clone();
+                fill(&mut headers, &(config.policy)(), &host, port)
+                    .ok()
+                    .filter(|_| !unfilled(&headers))
+                    .map(|_| headers)
+            }) as crate::hold::Fresh
+        });
+        scope.spawn_until_cancelled(
+            "vault-egress hold",
+            crate::hold::run(upstream, parts, body, timings, head, host, fresh),
+        );
+        return Ok(answer
+            .await
+            .unwrap_or_else(|_| status(StatusCode::BAD_GATEWAY, "upstream request failed\n")));
+    }
+    let mut upstream = upstream.lock().await;
+    match upstream.send(req.map(BodyExt::boxed), false).await {
+        Ok(response) => Ok(response.map(BodyExt::boxed)),
+        Err(Gone::Closed) => Ok(status(StatusCode::BAD_GATEWAY, "upstream closed\n")),
+        Err(Gone::Failed) => Ok(status(StatusCode::BAD_GATEWAY, "upstream request failed\n")),
+    }
+}
+
+/// `headers`' placeholders filled from `policy` for `host:port`, in place; the names it used.
+/// Err: the answer when a value is not a valid header value.
+// The Err is the response sent back as is; boxing it only moves the allocation (clippy 1.95).
+#[allow(clippy::result_large_err)]
+fn fill(
+    headers: &mut http::HeaderMap,
+    policy: &Policy,
+    host: &str,
+    port: u16,
+) -> Result<Vec<String>, Box<Response<Body>>> {
     let mut used: Vec<String> = Vec::new();
     let mut rewritten = Vec::new();
-    for (name, value) in req.headers().iter() {
+    for (name, value) in headers.iter() {
         if name == header::HOST {
             continue;
         }
         let Ok(text) = value.to_str() else { continue };
-        if let Some((new, names)) = policy.substitute_header(text, &host, port) {
+        if let Some((new, names)) = policy.substitute_header(text, host, port) {
             let Ok(mut new) = HeaderValue::from_str(&new) else {
-                return Ok(status(
+                return Err(Box::new(status(
                     StatusCode::BAD_GATEWAY,
                     "a vault value is not a valid header value\n",
-                ));
+                )));
             };
             new.set_sensitive(true);
             rewritten.push((name.clone(), value.clone(), new));
@@ -368,10 +604,9 @@ async fn forward(
             }
         }
     }
-    drop(policy);
     // Headers can repeat: replace each rewritten value in place.
     for (name, old, new) in rewritten {
-        if let header::Entry::Occupied(mut entry) = req.headers_mut().entry(&name) {
+        if let header::Entry::Occupied(mut entry) = headers.entry(&name) {
             for value in entry.iter_mut() {
                 if *value == old {
                     *value = new.clone();
@@ -379,17 +614,15 @@ async fn forward(
             }
         }
     }
-    for secret in &used {
-        tracing::info!(secret = %secret, host = %host, port, "vault.egress_substituted");
-    }
-    let mut sender = sender.lock().await;
-    if sender.ready().await.is_err() {
-        return Ok(status(StatusCode::BAD_GATEWAY, "upstream closed\n"));
-    }
-    match sender.send_request(req).await {
-        Ok(response) => Ok(response.map(BodyExt::boxed)),
-        Err(_) => Ok(status(StatusCode::BAD_GATEWAY, "upstream request failed\n")),
-    }
+    Ok(used)
+}
+
+/// Whether a header still holds a vault placeholder (`cmux-secret://`) after the fill.
+fn unfilled(headers: &http::HeaderMap) -> bool {
+    headers.iter().any(|(name, value)| {
+        name != header::HOST
+            && value.to_str().is_ok_and(|v| v.contains(crate::substitute::PLACEHOLDER_PREFIX))
+    })
 }
 
 #[cfg(test)]

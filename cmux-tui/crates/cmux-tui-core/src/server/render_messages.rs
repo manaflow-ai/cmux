@@ -91,7 +91,7 @@ impl RgbHex {
     fn bytes(self) -> [u8; 7] {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
         let Rgb { r, g, b } = self.0;
-        let digit = |value: u8| DIGITS[usize::from(value & 0x0f)];
+        let digit = |value: u8| DIGITS.get(usize::from(value & 0x0f)).copied().unwrap_or(b'0');
         [b'#', digit(r >> 4), digit(r), digit(g >> 4), digit(g), digit(b >> 4), digit(b)]
     }
 
