@@ -215,6 +215,9 @@ impl FrameLink for GroupLink {
     fn maximum_frame_bytes(&self) -> usize {
         self.inner.maximum_frame_bytes()
     }
+    fn closed_by(&self) -> Option<String> {
+        self.inner.closed_by()
+    }
     fn terminal_control_drain_active(&self) -> bool {
         self.inner.terminal_control_drain_active()
     }
