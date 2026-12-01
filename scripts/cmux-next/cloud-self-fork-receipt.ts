@@ -37,7 +37,9 @@ export const REAP_BUDGET_MS = 15 * 60_000;
 export function selfForkCommand(platform: string, targets: { label: string; machine: string; clientKey: string }[]): string {
   const lines = [
     "set +e",
-    `ans=$(curl -sS -m 30 -X POST -H 'content-type: application/json' -d '{}' -w '\\n%{http_code}' ${EDGE_TOKEN_URL})`,
+    `echo "edge_resolve=$(getent hosts platform.cmux.internal | head -n1 | tr -s ' ' ' ')"`,
+    `ans=$(curl -sS -m 30 -X POST -H 'content-type: application/json' -d '{}' -w '\\n%{http_code}' ${EDGE_TOKEN_URL} 2>/tmp/sf-curl.err)`,
+    `echo "token_curl_err=$(tr -d '\\n' < /tmp/sf-curl.err | cut -c1-300)"`,
     `echo "token_status=$(printf '%s' "$ans" | tail -n1)"`,
     `body=$(printf '%s' "$ans" | sed '$d')`,
     `tok=$(printf '%s' "$body" | sed -n 's/.*"access_token" *: *"\\([^"]*\\)".*/\\1/p')`,
@@ -132,10 +134,11 @@ async function main(): Promise<number> {
     for (let t0 = Date.now(); ; ) {
       const r = await exec(selfForkCommand(platform, targets), 300_000);
       f = facts(scrub(r.stdout, secrets));
+      say({ exec_code: r.code, edge_resolve: f.edge_resolve ?? null, token_status: f.token_status ?? null, token_curl_err: f.token_curl_err ?? null, stderr: scrub(String(r.stderr ?? ""), secrets).slice(0, 300) });
       if (f.own_status !== "404" || Date.now() - t0 > 60_000) break;
       await sleep(5000);
     }
-    out.token = { request: `POST ${EDGE_TOKEN_URL} {} (inside ${P}, no bearer: the edge names the machine)`, status: Number(f.token_status), answer: json(f.token_fields), claims: json(f.token_claims) };
+    out.token = { request: `POST ${EDGE_TOKEN_URL} {} (inside ${P}, no bearer: the edge names the machine)`, status: Number(f.token_status), curl_error: f.token_curl_err || null, edge_resolve: f.edge_resolve || null, answer: json(f.token_fields), claims: json(f.token_claims) };
     say({ token: out.token });
     const ownBody = json(f.own_body);
     if (ownBody?.id) C = String(ownBody.id);
