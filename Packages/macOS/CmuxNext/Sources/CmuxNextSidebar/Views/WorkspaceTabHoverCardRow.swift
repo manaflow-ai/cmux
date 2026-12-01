@@ -108,7 +108,7 @@ final class WorkspaceTabHoverCardRow: NSView {
             ?? NSImage.icon(tab.kind.icon, size: side)
         let line = WorkspaceTabHoverCardLine(tab, style: style, now: now, machine: machine)
         self.line = line
-        let shownTitle = WorkspaceTabHoverCardLine.title(tab)
+        let shownTitle = line.title
         title.stringValue = shownTitle
         detail.stringValue = line.detail
         // A tab with no fact worth a line shows its title alone, centered (no "Tab" under "New Tab").

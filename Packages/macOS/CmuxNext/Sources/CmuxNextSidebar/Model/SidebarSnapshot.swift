@@ -99,52 +99,25 @@ package nonisolated struct SidebarSnapshot: Codable, Hashable, Sendable {
     package var sidebarActiveProfileID: ProfileKey? { activeProfileID.map(ProfileKey.init) }
 
     /// Every saved workspace id, in order.
-    package var workspaceIDs: [String] {
-        sections.flatMap(\.nodes).flatMap { node in node.workspace.map { [$0] } ?? node.group?.workspaces ?? [] }.map(\.id)
-    }
+    package var workspaceIDs: [String] { rust("workspace_ids")?.ids ?? [] }
 
     /// How many workspace rows are saved.
-    package var rowCount: Int {
-        sections.reduce(0) { total, section in
-            section.nodes.reduce(total) { $0 + ($1.workspace != nil ? 1 : $1.group?.workspaces.count ?? 0) }
-        }
-    }
+    package var rowCount: Int { rust("row_count")?.count ?? 0 }
 
     /// Every row reduced to what places it (`SidebarWorkspaceSnapshot.compacted`).
-    package func compactingRows() -> SidebarSnapshot {
-        var copy = self
-        for s in copy.sections.indices {
-            copy.sections[s].nodes = copy.sections[s].nodes.map { node in
-                Node(workspace: node.workspace?.compacted, group: node.group.map { group in
-                    var group = group
-                    group.workspaces = group.workspaces.map(\.compacted)
-                    return group
-                })
-            }
-        }
-        return copy
-    }
+    package func compactingRows() -> SidebarSnapshot { rust("compact_rows")?.snapshot ?? self }
 
     /// The first `limit` rows in sidebar order (top first, what the first frame shows); a group past
     /// the limit goes with its rows.
-    package func keepingFirstRows(_ limit: Int) -> SidebarSnapshot {
-        var copy = self
-        var left = max(0, limit)
-        for s in copy.sections.indices {
-            var kept: [Node] = []
-            for node in copy.sections[s].nodes where left > 0 {
-                if node.workspace != nil {
-                    left -= 1
-                    kept.append(node)
-                } else if var group = node.group {
-                    group.workspaces = Array(group.workspaces.prefix(left))
-                    left -= group.workspaces.count
-                    kept.append(Node(workspace: nil, group: group))
-                }
-            }
-            copy.sections[s].nodes = kept
-        }
-        return copy
+    package func keepingFirstRows(_ limit: Int) -> SidebarSnapshot { rust("keep_first_rows", limit: limit)?.snapshot ?? self }
+
+    private struct RustRequest: Encodable { var rule: String; var snapshot: SidebarSnapshot; var limit: Int? }
+    private struct RustReply: Decodable { var ids: [String]?; var count: Int?; var snapshot: SidebarSnapshot? }
+
+    /// One `sidebar_snapshot` call on this snapshot's file format (cmux-layout-reducer sidebar_snapshot.rs). They run
+    /// once per load or on a save over the file's size limit, never per row. A refused call changes nothing.
+    private func rust(_ rule: String, limit: Int? = nil) -> RustReply? {
+        RustSidebarClient.call("sidebar_snapshot", RustRequest(rule: rule, snapshot: self, limit: limit), as: RustReply.self)
     }
 
     private static func node(_ node: SidebarNode) -> Node? {

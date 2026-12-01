@@ -21,7 +21,7 @@ final class WorkspaceTabHoverCardView: NSView, HoverCardInteractiveBody, HoverCa
     private var tabs: [SidebarTab] = []
     private var workspace = ""
     private var now = Date()
-    /// The workspace's machine, which agent chat and terminal rows name (`WorkspaceTabHoverCardLine.machineText`).
+    /// The workspace's machine, which agent chat and terminal rows name (the `sidebar_tab_hover_line` rule's `machine_text`).
     private var machine: SidebarMachine?
     private var selectedIndex = 0
     private var showsKeyboardSelection = false

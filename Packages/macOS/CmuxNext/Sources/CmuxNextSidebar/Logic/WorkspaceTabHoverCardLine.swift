@@ -14,32 +14,23 @@ struct WorkspaceTabHoverCardLine: Equatable {
     var trailing: String?
     /// The status word the line shows, for its tint; nil when idle.
     var stateWord: String?
+    /// The row's title (`title(_:)`).
+    var title = ""
 
     static let separator = " · "
 
-    /// `machine`: where the tab's workspace runs, as the card names it (`machineWord`); nil leaves the
-    /// machine out (a tab elsewhere still names its own).
+    /// `machine`: where the tab's workspace runs, as the card names it; nil leaves the machine out (a tab
+    /// elsewhere still names its own). The rules are cmux-layout-reducer's `sidebar_tab_hover_line`: the
+    /// detail parts in the style's order, never the title or a part twice, the chat's running work first
+    /// (Leo 2026-11-01, #30439), no bare kind word ("New Tab" over "Tab", Leo 2026-11-01). A refused call
+    /// leaves the line empty under the tab's own title.
     init(_ tab: SidebarTab, style: WorkspaceTabHoverCardStyle, now: Date, machine: SidebarMachine? = nil) {
-        var parts: [String] = []
-        var placeIndex: Int?
-        let title = Self.title(tab)
-        for field in style.detail where field != style.trailing {
-            guard let text = Self.text(field, of: tab, now: now, machine: machine, style: style),
-                  // Never the same text twice: a part that repeats the title ("~" under "~") says nothing.
-                  text.caseInsensitiveCompare(title) != .orderedSame, !parts.contains(text) else { continue }
-            if field == .place { placeIndex = parts.count }
-            parts.append(text)
-        }
-        // The chat's running subagents and commands come first and never shorten (Leo 2026-11-01, #30439).
-        if let work = WorkspaceHoverCardWork.counts(subagents: tab.subagentsRunning, commands: tab.commandsRunning) {
-            parts.insert(work, at: 0)
-            placeIndex = placeIndex.map { $0 + 1 }
-        }
-        // No fact, no line: never a bare kind word ("New Tab" over "Tab", Leo 2026-11-01).
-        self.parts = parts
-        self.placeIndex = placeIndex
-        trailing = style.trailing.flatMap { Self.text($0, of: tab, now: now, machine: machine, style: style) }
-        stateWord = Self.stateWord(tab.state)
+        let line = Self.rust(tab, style: style, now: now, machine: machine)
+        parts = line?.parts ?? []
+        placeIndex = line?.place_index
+        trailing = line?.trailing
+        stateWord = line?.state_word
+        title = line?.title ?? tab.title
     }
 
     /// The detail line in at most `width` points of `font`: only the place shortens (Lawrence msg 19245:
@@ -85,95 +76,77 @@ struct WorkspaceTabHoverCardLine: Equatable {
         ceil((text as NSString).size(withAttributes: [.font: font]).width)
     }
 
-    /// One fact of `tab` as the card writes it; nil when the tab has none.
+    /// One fact of `tab` as the card writes it; nil when the tab has none (the rule's trailing column, which
+    /// skips no repeat).
     static func text(_ field: WorkspaceTabHoverCardStyle.Field, of tab: SidebarTab, now: Date, machine: SidebarMachine? = nil,
                      style: WorkspaceTabHoverCardStyle = .standard) -> String? {
-        switch field {
-        case .kind: kindWord(tab.kind)
-        case .place: tab.kind == .browser ? pagePlace(tab) : nonEmpty(tab.folder)
-        case .branch: nonEmpty(tab.branch)
-        // A working tab's spinner says it already, beside its title: no "Working" in the line too.
-        case .state: tab.state.isWorking || tab.state.isLoading ? nil : stateWord(tab.state)
-        case .time: tab.lastActivity.flatMap { WorkspaceHoverCardContent.age(since: $0, now: now) }
-        case .model: tab.kind == .agentChat || tab.kind == .conversation ? nonEmpty(tab.model) : nil
-        case .command: tab.kind == .terminal || tab.kind == .remoteTerminal ? nonEmpty(tab.command) : nil
-        case .machine: machineText(tab, workspace: machine, namesLocal: style.namesLocalMachine)
-        }
+        var one = style
+        (one.detail, one.trailing) = ([], field)
+        return rust(tab, style: one, now: now, machine: machine)?.trailing
     }
 
-    /// A page's place: its host and path ("github.com/manaflow-ai/cmux/pull/12"), or only the path when
-    /// the title already is the host (a page whose title never loaded), so the line never repeats the title.
-    static func pagePlace(_ tab: SidebarTab) -> String? {
-        guard let host = nonEmpty(tab.host) else { return nil }
-        let path = tab.path ?? ""
-        if host.caseInsensitiveCompare(title(tab)) == .orderedSame { return nonEmpty(path) }
-        return host + path
-    }
-
-    /// Where an agent chat or terminal tab runs; nil for pages and New Tab pages, which run here. A Cloud
-    /// or remote workspace's card names its machine once, in its header, so a tab there names a machine
-    /// only when it runs somewhere else (Leo 2026-11-02: "the repeated cloud cloud cloud").
-    static func machineText(_ tab: SidebarTab, workspace: SidebarMachine?, namesLocal: Bool) -> String? {
-        switch tab.kind {
-        case .terminal, .remoteTerminal, .agentChat, .conversation: break
-        case .browser, .newTab, .other: return nil
-        }
-        if let workspace, workspace.kind != .local {
-            guard let own = nonEmpty(tab.machine) else { return nil }
-            let header = machineWord(workspace)
-            let same = [header, workspace.name].contains { $0.caseInsensitiveCompare(own) == .orderedSame }
-            return same ? nil : own
-        }
-        if let own = nonEmpty(tab.machine) { return own }
-        guard workspace != nil else { return nil }
-        return namesLocal ? Strings.hoverCardThisMac : nil
-    }
-
-    /// A machine as the card names it: "This Mac", "Cloud", or its name (the words of the card's header).
-    static func machineWord(_ machine: SidebarMachine) -> String {
-        switch machine.kind {
-        case .local: Strings.hoverCardThisMac
-        case .cloud: Strings.hoverCloud
-        case .ssh, .server: machine.name
-        }
-    }
-
-    /// The status a tab's row says: nothing for an idle tab (a shell at rest is not "Done").
-    static func stateWord(_ state: StatusIndicatorState) -> String? {
-        if case .paused = state { return Strings.activityPaused }
-        if state.isWorking || state.isLoading { return Strings.priorityWorking }
-        if case .success = state { return Strings.activityDone }
-        return Strings.activity(state)
-    }
-
-    /// What the tab is, in words.
-    static func kindWord(_ kind: SidebarTabKind) -> String {
-        switch kind {
-        case .terminal: Strings.hoverCardKindTerminal
-        case .remoteTerminal: Strings.hoverCardKindRemoteTerminal
-        case .browser: Strings.hoverCardKindBrowser
-        case .conversation, .agentChat: Strings.hoverCardKindAgentChat
-        case .newTab, .other: Strings.hoverCardKindTab
-        }
-    }
-
-    /// The title a tab row shows: a blank page reads "New Tab" (the owner, on the gallery).
+    /// The title a tab row shows: a blank page reads "New Tab" (the owner, on the gallery); an agent chat's
+    /// session name without its lane prefix, a title with spaces whole (Leo 2026-11-02).
     static func title(_ tab: SidebarTab) -> String {
-        if tab.kind == .browser && tab.title == "about:blank" { return Strings.hoverCardNewTab }
-        return shortSessionName(tab) ?? tab.title
+        var none = WorkspaceTabHoverCardStyle.standard
+        none.detail = []
+        return rust(tab, style: none, now: nil, machine: nil)?.title ?? tab.title
     }
 
-    /// An agent chat's session name without its lane prefix ("gcp-codex-swarm-11/nightly-rollback" reads
-    /// "nightly-rollback"); a title with spaces is a sentence, not a session name, and stays whole (Leo
-    /// 2026-11-02, on that row's clipped line: "THE PLACEMENT LOOKS LIKE SHIT").
-    static func shortSessionName(_ tab: SidebarTab) -> String? {
-        guard tab.kind == .agentChat || tab.kind == .conversation, !tab.title.contains(" "),
-              let last = tab.title.split(separator: "/").last, String(last) != tab.title else { return nil }
-        return String(last)
+    private struct Wire: Encodable {
+        struct Tab: Encodable {
+            var title: String, kind: String, state: String, folder: String?, host: String?, path: String?, branch: String?
+            var model: String?, command: String?, machine: String?, age: String?, work: String?
+        }
+        struct Style: Encodable { var detail: [String]; var trailing: String?; var names_local_machine: Bool }
+        struct Machine: Encodable { var kind: String; var name: String }
+        struct Words: Encodable {
+            var this_mac = Strings.hoverCardThisMac, cloud = Strings.hoverCloud, new_tab = Strings.hoverCardNewTab
+            var paused = Strings.activityPaused, working = Strings.priorityWorking, done = Strings.activityDone
+            var activity: String?
+            var kind_terminal = Strings.hoverCardKindTerminal, kind_remote_terminal = Strings.hoverCardKindRemoteTerminal
+            var kind_browser = Strings.hoverCardKindBrowser, kind_agent_chat = Strings.hoverCardKindAgentChat
+            var kind_tab = Strings.hoverCardKindTab
+        }
+        var tab: Tab, style: Style, machine: Machine?, words: Words
     }
 
-    private static func nonEmpty(_ text: String?) -> String? {
-        guard let text, !text.isEmpty else { return nil }
-        return text
+    private struct Reply: Decodable { var parts: [String]; var place_index: Int?; var trailing: String?; var state_word: String?; var title: String }
+
+    /// One `sidebar_tab_hover_line` call; the app makes the age text and the running-work line, the rules the rest.
+    private static func rust(_ tab: SidebarTab, style: WorkspaceTabHoverCardStyle, now: Date?, machine: SidebarMachine?) -> Reply? {
+        let wire = Wire(
+            tab: .init(title: tab.title, kind: kindName(tab.kind), state: stateName(tab.state), folder: tab.folder, host: tab.host,
+                       path: tab.path, branch: tab.branch, model: tab.model, command: tab.command, machine: tab.machine,
+                       age: now.flatMap { now in tab.lastActivity.flatMap { WorkspaceHoverCardContent.age(since: $0, now: now) } },
+                       work: WorkspaceHoverCardWork.counts(subagents: tab.subagentsRunning, commands: tab.commandsRunning)),
+            style: .init(detail: style.detail.map { String(describing: $0) }, trailing: style.trailing.map { String(describing: $0) },
+                         names_local_machine: style.namesLocalMachine),
+            machine: machine.map { .init(kind: $0.kind.rawValue, name: $0.name) }, words: .init(activity: Strings.activity(tab.state)))
+        return RustSidebarClient.call("sidebar_tab_hover_line", wire, as: Reply.self)
+    }
+
+    private static func kindName(_ kind: SidebarTabKind) -> String {
+        switch kind {
+        case .terminal: "terminal"
+        case .browser: "browser"
+        case .remoteTerminal: "remote_terminal"
+        case .conversation: "conversation"
+        case .agentChat: "agent_chat"
+        case .newTab: "new_tab"
+        case .other: "other"
+        }
+    }
+
+    private static func stateName(_ state: StatusIndicatorState) -> String {
+        switch state {
+        case .idle: "idle"
+        case .busy: "busy"
+        case .paused: "paused"
+        case .working: "working"
+        case .waiting: "waiting"
+        case .error: "error"
+        case .success: "success"
+        }
     }
 }
