@@ -72,5 +72,27 @@ class ReadsSelectTests(unittest.TestCase):
         self.assertIn("python-tests-reading-changes", got["linux"])
 
 
+    def test_the_base_run_selects_what_the_head_run_selected(self) -> None:
+        """new_red_only.sh reruns the step in the base's own tree with CMUX_GUARDS_HEAD_SHA: the paths are the base's
+        diff to that head, not the base's own last commit (which selected none, so the base passed and each red it
+        already had read as the change's own)."""
+        import os
+        from unittest import mock
+        import python_tests_reading_changes as step
+        root = tree({"a.txt": "a\n"})
+        git = lambda *args: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                                           check=True, capture_output=True, text=True).stdout.strip()
+        git("commit", "-qm", "one")
+        (root / "base.txt").write_text("b\n"); git("add", "-A"); git("commit", "-qm", "base")
+        base = git("rev-parse", "HEAD")
+        (root / "head.txt").write_text("h\n"); git("add", "-A"); git("commit", "-qm", "head")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "--detach", base)
+        with mock.patch.object(step, "ROOT", root), mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": head}):
+            self.assertEqual(step.changed(None), ["head.txt"])
+        with mock.patch.object(step, "ROOT", root), mock.patch.dict(os.environ, {"CMUX_GUARDS_HEAD_SHA": ""}):
+            self.assertEqual(step.changed(None), ["base.txt"])
+
+
 if __name__ == "__main__":
     unittest.main()
