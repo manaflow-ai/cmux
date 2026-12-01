@@ -79,7 +79,7 @@ pub(super) fn denied() -> anyhow::Error {
 /// Who a conversation request comes from (section 2). There is no default:
 /// a remote connection without a peer record has no principal.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Principal {
+pub enum Principal {
     /// The Mac's own user (`user_local`) on a trusted local connection.
     Local,
     /// A local connection bound to an agent or another person `participant`
