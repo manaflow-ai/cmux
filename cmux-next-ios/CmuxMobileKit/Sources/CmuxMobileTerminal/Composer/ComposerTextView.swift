@@ -33,7 +33,8 @@ struct ComposerTextView: UIViewRepresentable {
     var onPasteAttachments: (() -> Void)?
 
     /// Classic cmux iOS's 14 lines (#41900 cut it to six; the iOS owner
-    /// kept the classic design, 2026-11-13).
+    /// kept the classic design, 2026-11-13, and asked to undo #55892's six,
+    /// 2026-11-28).
     static let maxLines = 14
     /// Read so a live text size change updates the view (Codex QA F10): the
     /// insets follow the new line height and SwiftUI measures it again.
@@ -78,6 +79,10 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ComposerUITextView, context: Context) {
+        ComposerKeyStamp.viewUpdate(view) { update(view, context: context) }
+    }
+
+    private func update(_ view: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
@@ -86,7 +91,7 @@ struct ComposerTextView: UIViewRepresentable {
             view.invalidateIntrinsicContentSize()
             view.setNeedsLayout()
         }
-        if view.text != text { view.text = text }
+        if view.differs(from: text) { view.takeDraft(text) }
         view.placeholder = placeholder
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
@@ -125,9 +130,11 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text
+            // A native copy, so a long draft compares as a buffer downstream (`draftText()`).
+            parent.text = (textView as? ComposerReturnTextView)?.draftText() ?? textView.text
             (textView as? ComposerUITextView)?.updatePlaceholder()
-            textView.invalidateIntrinsicContentSize()
+            // The height is settled once per edit, and SwiftUI asked again only when it changed.
+            (textView as? ComposerReturnTextView)?.settleAfterEdit()
             (textView as? ComposerUITextView)?.followCaret()
         }
 
