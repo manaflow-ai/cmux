@@ -61,7 +61,7 @@ fn roundtrip(doc: &mut Doc, live: &[LiveWorkspace], ops: serde_json::Value) -> u
     run(doc, ops);
     let after = projected(doc, live);
     let delta = diff(&before, &after);
-    let mut folded = before.clone();
+    let mut folded = before;
     assert!(apply(&mut folded, &delta), "the delta fits the projection it came from");
     assert_eq!(normalized(&folded), normalized(&after));
     assert!(diff(&after, &after).is_empty(), "no change, no delta");
