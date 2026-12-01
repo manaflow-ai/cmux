@@ -237,6 +237,6 @@ impl TransferDial for CarrierDial {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "transfer_service_tests.rs"]
 mod tests;

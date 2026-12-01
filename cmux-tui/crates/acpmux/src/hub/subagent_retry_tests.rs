@@ -11,8 +11,23 @@ use tokio::sync::mpsc;
 /// A hub with one chat (a stand-in agent) and `delays` as `autoResumeDelaysMs`.
 async fn chat(delays: Vec<u64>) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    chat_argv(delays, json!(["python3", fake])).await
+}
+
+/// A chat whose every prompt fails (a bad request, which no turn retry takes up): a retry's turn
+/// that never answered it, so its next attempt comes (an answered one declines the retries).
+async fn failing_chat(delays: Vec<u64>) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let error = "FAKE_PROMPT_ERROR=API Error: 400 invalid_request_error";
+    chat_argv(delays, json!(["env", error, "python3", fake])).await
+}
+
+async fn chat_argv(
+    delays: Vec<u64>,
+    argv: Value,
+) -> (Arc<Hub>, Arc<Session>, mpsc::Sender<String>) {
     let mut cfg: Config = serde_json::from_value(json!({
-        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "harnesses": {"fake": {"argv": argv}},
         "defaultHarness": "fake",
     }))
     .unwrap();
@@ -626,7 +641,7 @@ fn none_in_flight(entry: &Value) -> bool {
 /// failed ends it (here: given up, the attempts used up).
 #[tokio::test]
 async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
-    let (hub, session, _conn) = chat(vec![0]).await;
+    let (hub, session, _conn) = failing_chat(vec![0]).await;
     hub.observe_subagents(&session, &[dropped("s/t1")]);
     for _ in 0..100 {
         if outcomes(&hub, &session).iter().any(|o| o == "exhausted") {
@@ -653,7 +668,7 @@ async fn an_automatic_attempt_is_in_flight_from_its_fire_until_its_turn_ends() {
 /// coordinator resumed it by hand.
 #[tokio::test]
 async fn an_outage_failed_subagent_is_retried_past_the_configured_attempts() {
-    let (hub, session, _conn) = chat(vec![0]).await;
+    let (hub, session, _conn) = failing_chat(vec![0]).await;
     hub.observe_subagents(&session, &[failed("s/t1")]);
     for _ in 0..100 {
         if outcomes(&hub, &session).iter().filter(|o| *o == "fired").count() >= 3 {
@@ -670,6 +685,30 @@ async fn an_outage_failed_subagent_is_retried_past_the_configured_attempts() {
         .expect("a third attempt in flight");
     assert_eq!(third["retryInFlight"]["of"], json!(3), "{third}");
     hub.stop_subagent_retries(&session, true);
+}
+
+/// A retry its chat's agent answered (the turn ended well) with the subagent still failed: the
+/// agent left it stopped on purpose. Its attempts end (`declined`), even an outage's, and its
+/// entry stays failed and retryable for a person: one prompt, not one every few minutes.
+#[tokio::test]
+async fn an_answered_retry_with_the_subagent_left_failed_declines_the_rest() {
+    let (hub, session, _conn) = chat(vec![0]).await;
+    hub.observe_subagents(&session, &[failed("s/t1")]);
+    for _ in 0..100 {
+        if outcomes(&hub, &session).iter().any(|o| o == "declined") {
+            break;
+        }
+        settle().await;
+    }
+    for _ in 0..5 {
+        settle().await;
+    }
+    assert_eq!(outcomes(&hub, &session), ["scheduled", "fired", "declined"]);
+    let last = entries(&hub, &session, "s/t1").pop().unwrap();
+    assert_eq!((&last["state"], &last["retryable"]), (&json!("failed"), &json!(true)), "{last}");
+    assert!(none_in_flight(&last), "{last}");
+    assert!(last["retry"].is_null(), "{last}");
+    assert!(!retry_open(&session), "nothing left open for a load to settle");
 }
 
 /// A person's attempt is in flight from its fire (a second retry meanwhile is busy) until the
@@ -947,4 +986,62 @@ async fn a_restored_paused_queue_loses_an_unsent_subagent_retry_prompt() {
     hub.shutdown_all().await;
     drop((hub, session));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A subagent `attempts` retries in, its run of failures begun `ago` ms back.
+fn seed(hub: &Hub, session: &Session, attempts: usize, ago: u64) {
+    let since = Some(crate::store::now_ms() - ago);
+    let sub = Sub { attempts, since, ..Sub::default() };
+    hub.subagent_retries
+        .lock()
+        .subs
+        .entry(session.id.clone())
+        .or_default()
+        .insert("s/t1".into(), sub);
+}
+
+/// An attempt's resume that fails again is the same outage: its horizon counts from the first
+/// failure, so it ends. Before, each new failure restarted the 6 h and a chat was asked to
+/// resume the same helper every 5 min for good (attempt 39 at 16:13Z, failed at 08:46Z).
+#[tokio::test]
+async fn a_resume_that_fails_again_keeps_the_outages_horizon() {
+    let past = super::outage::OUTAGE_HORIZON_MS + 60_000;
+    let (hub, session, _conn) = chat(vec![60_000]).await;
+    seed(&hub, &session, 3, past);
+    hub.observe_subagents(&session, &[failed("s/t1")]);
+    settle().await;
+    assert_eq!(outcomes(&hub, &session), ["exhausted"]);
+    // A first failure (no attempt yet) starts its own horizon, whatever came before.
+    let (hub, session, _conn) = chat(vec![60_000]).await;
+    seed(&hub, &session, 0, past);
+    hub.observe_subagents(&session, &[failed("s/t1")]);
+    settle().await;
+    assert_eq!(outcomes(&hub, &session), ["scheduled"]);
+    hub.stop_subagent_retries(&session, true);
+}
+
+/// A restart's re-arm keeps the failure's first time from the log, not the load's.
+#[tokio::test]
+async fn a_rearmed_subagent_keeps_its_first_failures_time() {
+    let (hub, session, _conn) = chat(vec![60_000]).await;
+    let mut since = 0;
+    for (state, at) in [("running", 1), ("failed", 10), ("running", 20), ("failed", 30)] {
+        note_run(&mut since, Some(state), at);
+    }
+    assert_eq!(since, 10, "a resume keeps the run of failures");
+    note_run(&mut since, Some("completed"), 40);
+    note_run(&mut since, Some("failed"), 50);
+    assert_eq!(since, 50, "an end between starts a new one");
+    let first = crate::store::now_ms() - super::outage::OUTAGE_HORIZON_MS - 60_000;
+    let settled = Settled {
+        state: json!("failed"),
+        agent_id: json!("agent-s/t1"),
+        error: json!("API Error: 503 no non-exhausted claude accounts available"),
+        attempts: 30,
+        since: first,
+        ..Settled::default()
+    };
+    assert!(hub.rearm(&session, "s/t1", &settled));
+    let at = hub.subagent_retries.lock().subs[&session.id]["s/t1"].failed.as_ref().unwrap().at;
+    assert_eq!(at, first);
 }
