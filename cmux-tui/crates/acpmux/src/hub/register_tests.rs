@@ -305,6 +305,20 @@ fn only_a_send_from_the_chats_own_shell_gets_an_automatic_code() {
     assert_eq!(from_script.err(), Some(NOT_OWN_SEND));
 }
 
+/// Repro (2026-11-22): desktop-leo's Claude Code restarted (now process 35713,
+/// launched with `--resume=03214b87-...`) and its row said `registration stale ... run
+/// acpmux register desktop-leo`, then a `--code` step. Its next automatic step takes the chat
+/// over at once; any other caller still gets the code.
+#[test]
+fn a_restarted_registered_chat_is_taken_over_in_one_step() {
+    let conv = "03214b87-953d-4ecf-98ae-93d337878273";
+    assert!(takes_over_in_one_step(true, false, Some(conv), conv));
+    assert!(!takes_over_in_one_step(false, false, Some(conv), conv), "never registered");
+    assert!(!takes_over_in_one_step(true, true, Some(conv), conv), "its process still runs");
+    assert!(!takes_over_in_one_step(true, false, None, conv), "not started for it");
+    assert!(!takes_over_in_one_step(true, false, Some("other"), conv), "another one");
+}
+
 #[test]
 fn auto_is_the_first_step_only() {
     let first = json!({"name": "claude-desktop-0321", "socket": "/s", "token": "t", "auto": true});
@@ -320,10 +334,14 @@ fn auto_is_the_first_step_only() {
 /// waited on `bridge.registration_stale` until a person ran `acpmux register` in it.
 #[test]
 fn only_a_registered_chat_resumed_for_its_own_conversation_renews() {
-    assert!(renewable(true, Some("6e0bad7d"), "6e0bad7d"));
-    assert!(!renewable(false, Some("6e0bad7d"), "6e0bad7d"), "never registered");
-    assert!(!renewable(true, None, "6e0bad7d"), "a launch that names no conversation");
-    assert!(!renewable(true, Some("other"), "6e0bad7d"), "another conversation");
+    let conv = "6e0bad7d";
+    assert!(takes_over_in_one_step(true, false, Some(conv), conv));
+    assert!(!takes_over_in_one_step(false, false, Some(conv), conv), "never registered");
+    assert!(
+        !takes_over_in_one_step(true, false, None, conv),
+        "a launch that names no conversation"
+    );
+    assert!(!takes_over_in_one_step(true, false, Some("other"), conv), "another conversation");
 }
 
 #[test]

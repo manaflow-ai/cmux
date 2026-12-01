@@ -102,6 +102,7 @@ mod digest;
 pub(crate) mod dispatch;
 pub(crate) mod draft_attachments;
 mod drafts;
+mod live_chat;
 // RFD 0002 steps 1 and 2: nothing consumes the rung until step 3's row field.
 mod acp_version;
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1398,15 +1399,15 @@ pub struct Hub {
     /// The model ids Codex chats reported that each live list lacked, by profile name, each
     /// already probed again for once (`recheck_live_models`).
     pub(super) live_rechecks: StdMutex<HashMap<String, std::collections::HashSet<String>>>,
-    /// When each live list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
+    /// When each live list's probe last started (`live_ages.rs`): a read probes an old one again.
     pub(super) live_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the live lists' programs is running (`revalidate_live_models`): one at a time.
     pub(super) live_binary_check: std::sync::atomic::AtomicBool,
-    /// When each ACP list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
+    /// When each ACP list's probe last started (`live_ages.rs`): a read probes an old one again.
     pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
-    /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
+    /// Set while `revalidate_acp_models` checks the ACP lists' binaries and auth files: one at a time.
     pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
-    /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
+    /// (harness, model) pairs their backend refused, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
     /// launcher checks) in the background. Session creation and agent

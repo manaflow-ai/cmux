@@ -201,7 +201,8 @@ pub(crate) struct Handoff {
 }
 
 /// The outbox's answers for one send (`send_queue`, then the first `send_status`): a hand-off,
-/// or the refusal the target gave at once (exit 4 for no such session, 7 for any other).
+/// or the refusal the target gave at once (exit 4 for no such session, 7 for any other), or
+/// `not_delivered` for a registered chat its daemon cannot reach ([`unreached_chat`]).
 pub(crate) fn handed_off(key: &str, queued: &Value, status: &Value) -> Result<Handoff> {
     let state = status.get("status").and_then(Value::as_str).unwrap_or("queued");
     // A refusal the target gave at once (its folder's trust, a bad prompt, a paused or full agent
@@ -222,6 +223,25 @@ pub(crate) fn handed_off(key: &str, queued: &Value, status: &Value) -> Result<Ha
         let detail = status.get("reason").and_then(Value::as_str).unwrap_or("delivery_refused");
         return Err(errors::AppError::new(errors::Code::Refused, detail, error)
             .with_session(key)
+            .into());
+    }
+    // Queued because the target is a registered chat its daemon cannot reach now (its app is not
+    // running it, or Claude Code restarted and the new process has not registered): not
+    // delivered, so this send fails loudly with the daemon's why (the live process, the
+    // transcript, the step that ends it), instead of a plain `queued` read as sent. The delivery
+    // stays queued and is tried again, so the caller must not send it again.
+    if let Some(why) = unreached_chat(state, status) {
+        let id = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default();
+        let program = crate::cli::entry::program();
+        let message = format!(
+            "{key}: NOT delivered: {why}. It stays queued as {id} and goes in once the chat is reachable; do not send it again (`{program} send --status {id}`)"
+        );
+        return Err(errors::AppError::new(errors::Code::Runtime, "not_delivered", message)
+            .with_session(key)
+            .with_data(json!({
+                "reason": "not_delivered", "deliveryId": id, "status": state,
+                "error": why, "queued": true,
+            }))
             .into());
     }
     // Queued because the target's machine is down: said, so a sender knows it waits for it.
@@ -298,6 +318,20 @@ pub(crate) fn handoff_json(
             accepted.get("replacedPromptIds").cloned().unwrap_or(Value::Null);
     }
     out
+}
+
+/// The refusals of a registered chat its daemon cannot reach (`hub/bridge.rs`).
+const UNREACHED_REASONS: [&str; 3] =
+    ["bridge.not_running", "bridge.registration_stale", "bridge.registration_contested"];
+
+/// The daemon's why, when a queued delivery's first attempt found a registered chat it cannot
+/// reach ([`UNREACHED_REASONS`]); None for any other state or error.
+pub(crate) fn unreached_chat(state: &str, status: &Value) -> Option<String> {
+    if state != "queued" {
+        return None;
+    }
+    let error = status.get("error").and_then(Value::as_str)?;
+    UNREACHED_REASONS.iter().any(|r| error.contains(r)).then(|| error.trim().to_owned())
 }
 
 /// The daemon answered that it has no such method: it is older than this CLI.

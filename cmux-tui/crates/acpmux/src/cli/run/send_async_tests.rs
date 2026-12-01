@@ -104,6 +104,26 @@ fn a_delivery_with_no_such_session_reads_failed_no_session() {
     assert_eq!(state_label(&json!({"status": "queued", "reason": null})), "queued");
 }
 
+/// Repro (2026-11-22): `acpmux send --no-wait desktop-leo` printed `queued` while
+/// the chat's registration was stale, and the sender took it as sent. A first attempt that
+/// found a registered chat unreachable is that send's error now; any other queued one is not.
+#[test]
+fn a_queued_send_to_an_unreachable_registered_chat_is_not_delivered() {
+    let stale = json!({"status": "queued", "error": "bridge.registration_stale: desktop-leo is unreachable, registration stale: Claude Code restarted (now process 35713) (transcript /x.jsonl); the message waits and is tried again"});
+    let why = unreached_chat("queued", &stale).expect("not delivered");
+    assert!(why.contains("now process 35713") && why.contains("/x.jsonl"), "{why}");
+    let r = handed_off("desktop-leo", &json!({"deliveryId": "d9"}), &stale);
+    let app = errors::classify(r.as_ref().unwrap_err());
+    assert_eq!(app.detail, "not_delivered");
+    assert!(app.message.contains("NOT delivered") && app.message.contains("d9"), "{}", app.message);
+    let closed = json!({"status": "queued", "error": "bridge.not_running: resumed-chat's app is not running it now"});
+    assert!(unreached_chat("queued", &closed).is_some());
+    let down = json!({"status": "queued", "error": "peer_unreachable"});
+    assert_eq!(unreached_chat("queued", &down), None, "a machine that is down still queues");
+    assert_eq!(unreached_chat("queued", &json!({"status": "queued"})), None);
+    assert_eq!(unreached_chat("delivered", &stale), None);
+}
+
 #[test]
 fn list_lines_show_state_target_age_and_the_waiting_ones_error() {
     assert_eq!(
