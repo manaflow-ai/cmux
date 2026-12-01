@@ -53,11 +53,19 @@ build_start=$SECONDS
 # info, as a miss builds, rather than a red that judged no listing.
 status=0
 shelf_tests || status=$?
-if (( status != 0 )) && [[ "${CARGO_PROFILE_DEV_DEBUG:-}" != 0 ]] && grep -q 'signal: 9, SIGKILL' "$log"; then
-  echo "::warning title=App Store shelf::a rustc was SIGKILLed (memory) on the warm line-tables build; retrying without debug info"
-  export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
-  status=0
-  shelf_tests || status=$?
+if (( status != 0 )) && grep -q 'signal: 9, SIGKILL' "$log"; then
+  if [[ "${CARGO_PROFILE_DEV_DEBUG:-}" != 0 ]]; then
+    echo "::warning title=App Store shelf::a rustc was SIGKILLed (memory) on the warm line-tables build; retrying without debug info"
+    export CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    status=0
+    shelf_tests || status=$?
+  fi
+  if (( status != 0 )) && [[ "${CARGO_BUILD_JOBS:-}" != 1 ]] && grep -q 'signal: 9, SIGKILL' "$log"; then
+    echo "::warning title=App Store shelf::a rustc was SIGKILLed (memory) under parallel cargo jobs; retrying with CARGO_BUILD_JOBS=1"
+    export CARGO_BUILD_JOBS=1
+    status=0
+    shelf_tests || status=$?
+  fi
 fi
 (( status == 0 )) || exit "$status"
 echo "app store shelf: cargo build and test $((SECONDS - build_start)) s, $(grep -cE '^ +Compiling ' "$log" || true) crates compiled"

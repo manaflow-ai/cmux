@@ -126,6 +126,8 @@ OWNED_SECRET_JOBS = {
     'published-build': "the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917) in ci-routing-agent; attempt 1 the "
                        "reserved nightly label, a rerun decide's nightly-only route",
     'build-nightly-deltas': "the CI pool tokens (ci-routing-agent) for its artifact reads; the nightly-only Mac pool",
+    'retry-nightly-next': "the CI pool tokens as GH_TOKEN_SPARES (ci-routing-agent) so failure recovery never sleeps 45 min on an exhausted github.token; the nightly-only Mac pool",
+    'report-nightly-failure': "the CI pool tokens as GH_TOKEN_SPARES (ci-routing-agent) so failure issue reporting never stalls a failed run for 45 min on an exhausted github.token; the nightly-only Mac pool",
     'visual-gate-nightly': "ci-cache-writer on main only, for the GhosttyKit R2 read; route-visual-gate-nightly's "
                            "pick, an owned visual-gate mini",
     'build-nightly-app': 'cache, CEF and Sentry credentials for the build itself; the nightly-only Mac pool',
