@@ -166,8 +166,23 @@ if [[ "$rust" == 1 ]]; then
   command -v cargo >/dev/null || { echo "UPL no cargo on this Mac to build the head's daemon (the plan has a rust layer)"; exit 3; }
   t1=$SECONDS
   git -C "$root" worktree add -q --detach "$work/onto" "$onto" || exit 1
+  # A worktree checks out no submodule, and cmux-tui links libghostty-vt from ghostty-next (crates/ghostty-vt-sys
+  # panics on an empty one: cmux#68944's look, step f92f800e, 2026-12-01). The step's own checkout at the commit
+  # onto pins is used as is; else the submodule goes into the worktree, borrowing that checkout's objects.
+  pin="$(git -C "$root" rev-parse -q --verify "$onto:ghostty-next" 2>/dev/null || true)"
+  ghostty_src=""
+  if [[ -n "$pin" && -f "$root/ghostty-next/build.zig" && "$(git -C "$root/ghostty-next" rev-parse -q HEAD 2>/dev/null)" == "$pin" ]]; then
+    ghostty_src="$root/ghostty-next"
+  else
+    ref_args=()
+    [[ -d "$root/ghostty-next/.git" || -f "$root/ghostty-next/.git" ]] && ref_args=(--reference "$root/ghostty-next")
+    git -C "$work/onto" -c protocol.file.allow=always submodule update --init --depth 1 ${ref_args[@]+"${ref_args[@]}"} ghostty-next \
+      >"$out/ghostty-next.log" 2>&1 || { echo "UPL the onto tree's ghostty-next submodule did not check out:"; tail -20 "$out/ghostty-next.log"; exit 1; }
+    ghostty_src="$work/onto/ghostty-next"
+  fi
+  echo "UPL ghostty-next pin=${pin:-none} src=$ghostty_src"
   target="${CMUX_UI_PROOF_LOOK_TARGET:-$HOME/Library/Caches/cmux-next/ui-proof-look/target}" # warm across runs
-  (cd "$work/onto/cmux-tui" && CARGO_TARGET_DIR="$target" cargo build --release -p cmux-tui --bin cmux-tui) \
+  (cd "$work/onto/cmux-tui" && CMUX_GHOSTTY_SRC="$ghostty_src" CARGO_TARGET_DIR="$target" cargo build --release -p cmux-tui --bin cmux-tui) \
     >"$out/cargo.log" 2>&1 || { tail -30 "$out/cargo.log"; exit 1; }
   cp "$target/release/cmux-tui" "$work/cmux-tui"
   if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("daemon_from") else 1)' "$out/plan.json"; then

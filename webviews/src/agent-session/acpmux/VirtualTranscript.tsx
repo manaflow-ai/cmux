@@ -5625,10 +5625,16 @@ function TranscriptView({
   // A fold copy no playing fold owns goes at the next commit (turnFold.ts `sweepFoldCopies`) and is flicker-logged: each fold removes its own copies at its end, so one found here was left behind. O(1) while the thread holds no copy (recorded where they go in).
   useLayoutEffect(() => {
     const end = turnEnd.current;
+    const fold = turnFold.current;
+    const foldActive = fold !== undefined && fold.until > 0;
     const taken = sweepFoldCopies(
       thread.current,
-      (copy) => (end?.done !== true && end?.copies.has(copy) === true) || foldGhosts.current.has(copy),
+      (copy) => (end?.done !== true && end?.copies.has(copy) === true) || (foldActive && foldGhosts.current.has(copy)),
     );
+    if (!foldActive && foldGhosts.current.size > 0) {
+      for (const ghost of foldGhosts.current) ghost.remove();
+      foldGhosts.current.clear();
+    }
     if (taken > 0) noteFoldCopyOrphan(taken, end === undefined ? "none" : end.done ? "settled" : "running");
   });
   // What this pass gave the room of the tray's open list (`trayHold`), and the rows it measured.
@@ -5719,16 +5725,33 @@ function TranscriptView({
     settleTurnFold(thread.current, fold, foldGhosts.current);
     turnFold.current = undefined;
   });
-  // Unmounted: the playing fold stops, releases its rows and copies.
-  useEffect(
-    () => () => {
-      settleTurnFold(thread.current, turnFold.current, foldGhosts.current);
+  // Unmounted or hidden: the playing fold stops, releases its rows and copies (a Cloud chat page
+  // stays alive/frozen rather than being released when hidden, so a fold must not freeze with ghosts
+  // still in the thread).
+  useEffect(() => {
+    const host = thread.current;
+    const ghosts = foldGhosts.current;
+    const doc = host?.ownerDocument ?? document;
+    const onVisibility = () => {
+      if (doc.visibilityState !== "hidden") return;
+      if (turnFold.current) {
+        settleTurnFold(thread.current, turnFold.current, ghosts);
+        turnFold.current = undefined;
+      }
+      if (ghosts.size > 0) {
+        for (const ghost of ghosts) ghost.remove();
+        ghosts.clear();
+      }
+    };
+    doc.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      doc.removeEventListener("visibilitychange", onVisibility);
+      settleTurnFold(host, turnFold.current, ghosts);
       turnFold.current = undefined;
-      for (const ghost of foldGhosts.current) ghost.remove();
-      foldGhosts.current.clear();
-    },
-    [],
-  );
+      for (const ghost of ghosts) ghost.remove();
+      ghosts.clear();
+    };
+  }, []);
   // After each commit, before paint: a placement under a disclosure plays its rows from where they
   // were drawn (O(mounted rows under the toggle), only while the flip's clock runs). Folds that move
   // rows themselves (turnFold.ts, turnEndFold.ts) land the flip at once, so no row plays two motions.
