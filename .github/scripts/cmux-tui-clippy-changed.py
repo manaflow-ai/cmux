@@ -446,12 +446,15 @@ def with_dependents(changed: set[str], dependents: dict[str, set[str]]) -> set[s
 
 
 SEED_MARKER = ".cmux-clippy-workspace-seed"
+# cargo-hakari's workspace-hack member (cmux-tui/.config/hakari.toml): the workspace's unified dependency features.
+HACK = "cmux-workspace-hack"
 # Written beside the target's seed marker when the clippy step consumes it: the panic ratchet's run after it, in the
-# same job, lints the same `--workspace` resolve (ratchet_scope), and consumes this in turn.
+# same job, lints the same resolve (ratchet_scope: `workspace`, or `hack` for the selection plus HACK), and consumes
+# this in turn.
 SEED_SCOPE = ".cmux-clippy-workspace-scope"
 
 
-def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
+def seeded_scope(packages: list[str], skipped: list[str], hack: bool = False) -> list[str]:
     """The cargo package arguments for a clippy run over a target the base's whole-workspace build seeded.
 
     SEED_MARKER in CARGO_TARGET_DIR (scripts/ci/clippy-base-seed.sh restore writes it) says the target holds
@@ -464,6 +467,14 @@ def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
     141538072537, each to the step limit). `--workspace` is the seed's own resolve: a member the change does not
     reach stays Fresh, so cargo rechecks only the changed members and their dependents, the same set `-p` names.
     A base red the run skips stays out (`--exclude`): cargo caches no failed unit, so it would recompile and fail.
+
+    With the workspace-hack member (HACK, cargo-hakari's), the selection names it too: it depends on every shared
+    dependency with the workspace's unified features, so `-p` over the selection plus HACK resolves what the seed's
+    `--workspace` did, and cargo checks only the selection. `--workspace` checked every member in the same graph
+    (dependents' test targets too): after #68986 the step's median went 850 s to 1,227 s, 77 of 217 jobs failed, and
+    seeded runs took 12 to 35 min of cargo, with killed compilers in 4 of 12 sampled (jobs 141614199298,
+    141623898236, 141630802534), against about 12 min for `-p` (job 141501601792).
+
     Consuming the marker leaves SEED_SCOPE for the panic ratchet's run after it (ratchet_scope); a run without the
     marker clears it."""
     target = os.environ.get("CARGO_TARGET_DIR", "")
@@ -472,12 +483,16 @@ def seeded_scope(packages: list[str], skipped: list[str]) -> list[str]:
         if target:
             (Path(target) / SEED_SCOPE).unlink(missing_ok=True)
         return packages
-    (Path(target) / SEED_SCOPE).write_text("workspace\n")
+    (Path(target) / SEED_SCOPE).write_text("hack\n" if hack else "workspace\n")
     # CMUX_CLIPPY_SEED_MARKER_KEEP=1: the caller runs this command again (cmux-next-fast-gates.yml reruns it at -j1
     # after a SIGKILL) and removes the marker itself. Consumed here, the rerun saw no marker and linted `-p`: other
     # dependency features than the seed, 135 units at one job, the step's 25-min cap (job 141608623019, #68584).
     if os.environ.get("CMUX_CLIPPY_SEED_MARKER_KEEP") != "1":
         marker.unlink(missing_ok=True)
+    if hack:
+        print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: the selection plus "
+              f"{HACK} keeps its dependency features", flush=True)
+        return packages if HACK in packages else [*packages, "-p", HACK]
     print("cmux-tui-clippy-changed: the target holds the base's whole-workspace seed: --workspace keeps its "
           "dependency features (the members this change does not reach stay Fresh)", flush=True)
     return ["--workspace", *[arg for name in skipped for arg in ("--exclude", name)]]
@@ -494,7 +509,12 @@ def ratchet_scope(packages: list[str], skipped: list[str]) -> list[str]:
     handoff = Path(target) / SEED_SCOPE if target else None
     if handoff is None or not handoff.is_file():
         return packages
+    seeded = handoff.read_text(encoding="utf-8", errors="replace").strip()
     handoff.unlink(missing_ok=True)
+    if seeded == "hack":
+        print(f"cmux-tui-clippy-changed: the clippy step linted this target as the selection plus {HACK} (its base "
+              "seed): the panic ratchet lints the same resolve", flush=True)
+        return packages if HACK in packages else [*packages, "-p", HACK]
     print("cmux-tui-clippy-changed: the clippy step linted this target as --workspace (its base seed): the panic "
           "ratchet lints the same resolve and judges only the selected packages and the members they build",
           flush=True)
@@ -559,6 +579,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size-out", type=Path, metavar="FILE",
                         help="write how many packages would be linted (the whole workspace counts every member) and exit "
                              "without linting: the workflow sizes the compile step's time bound from it")
+    parser.add_argument("--selected-out", type=Path, metavar="FILE",
+                        help="with --size-out: also write the member names that would be linted, one a line (the whole "
+                             "workspace lists every member): the workflow sizes the first pass's jobs from it")
     parser.add_argument("--compare-base", action="store_true",
                         help="with --panic-ratchet: lint the base too; a count the base reaches is the base's red")
     parser.add_argument("--lints-on-changed-lines", action="store_true",
@@ -637,16 +660,21 @@ def main(argv: list[str] | None = None) -> int:
                 report_base_red_skips(skipped, base_reds, dependents, base, verdict_sha, "", True)
                 return 0
         packages = [arg for name in selected for arg in ("-p", name)]
+        # Under a seeded `--workspace` resolve every base red stays out, not only the selected ones (base_red_outside).
+        excluded = sorted({*skipped, *base_red_outside(selected, changed, base_reds, dependents)})
         if args.panic_ratchet:
-            if (scope_args := ratchet_scope(packages, skipped)) != packages:
+            if (scope_args := ratchet_scope(packages, excluded)) != packages:
                 return panic_ratchet(repo, scope_args, True, ", ".join(selected), args.panic_ratchet, compare, libs,
                                      only=ratchet_reach(repo, selected))
             return panic_ratchet(repo, packages, any(name in libs for name in selected), ", ".join(selected),
                                  args.panic_ratchet, compare, libs)
-        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, skipped), *args_for_lint]
+        command = ["cargo", "clippy", "--locked", "--keep-going", *seeded_scope(packages, excluded, HACK in workspace.values()), *args_for_lint]
         scope = ", ".join(selected)
     if args.size_out:
+        names = sorted(set(workspace.values())) if scope.startswith("the whole") else list(selected)
         args.size_out.write_text(f"{len(workspace) if scope.startswith('the whole') else len(selected)}\n")
+        if args.selected_out:
+            args.selected_out.write_text("".join(f"{name}\n" for name in names))
         return 0
     print(f"cmux-tui-clippy-changed: linting {scope}", flush=True)
     print(" ".join(command), flush=True)
@@ -1201,13 +1229,28 @@ def trusted_base_reds(repo: Path, base: str, workspace: dict[str, str]) -> tuple
     return trusted, sha
 
 
+def base_red_reach(changed: set[str], reds: dict[str, dict], dependents: dict[str, set[str]]) -> set[str]:
+    """Every member this change does not touch that the base already fails to compile: a recorded red member, or a
+    user of a recorded red member's library."""
+    roots = {name for name in reds if name not in changed}
+    return (set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)) - changed
+
+
 def base_red_skips(selected: list[str], changed: set[str], reds: dict[str, dict],
                    dependents: dict[str, set[str]]) -> list[str]:
     """The selected members this change does not touch that the base already fails to compile: a recorded red
     member, or a user of a recorded red member's library. A member the change touches is always linted."""
-    roots = {name for name in reds if name not in changed}
-    down = set(roots) | with_dependents({name for name in roots if reds[name].get("lib")}, dependents)
-    return sorted((set(selected) - changed) & down)
+    return sorted(set(selected) & base_red_reach(changed, reds, dependents))
+
+
+def base_red_outside(selected: list[str], changed: set[str], reds: dict[str, dict],
+                     dependents: dict[str, set[str]]) -> list[str]:
+    """The base reds this change neither touches nor selects. A `-p` run never builds them; a seeded `--workspace`
+    run (seeded_scope) does, since the base moved them after the seed, and cargo caches no failed unit, so it
+    rechecks each and fails on the base's red: the base red of 16:16-18:18Z 2026-11-30 (#68156) failed
+    cmux-next-fast-gates.yml compile jobs on changes that never reached that crate (job 142022365354, 838 s). They are
+    left out with `--exclude` like a selected base red."""
+    return sorted(base_red_reach(changed, reds, dependents) - set(selected))
 
 
 def report_base_red_skips(skipped: list[str], reds: dict[str, dict], dependents: dict[str, set[str]],
