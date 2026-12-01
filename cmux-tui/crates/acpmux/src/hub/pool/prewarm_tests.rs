@@ -102,8 +102,13 @@ async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts(
     // the pool when it reaches `pool_want_checked` with its stale epoch.
     let stale_spec = PoolSpec {
         key: claude_key,
-        spawn: HarnessProfile::default(),
-        draft: SessionMeta::default(),
+        // Neither type derives Default; read them from their stored JSON as other tests do.
+        spawn: serde_json::from_value(serde_json::json!({ "argv": [] })).unwrap(),
+        draft: serde_json::from_value(serde_json::json!({
+            "schema": crate::store::META_SCHEMA, "id": "stale", "name": "stale", "harness": "claude",
+            "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
+        }))
+        .unwrap(),
         answer: crate::agent_tools::CodexAnswer::default(),
     };
     assert!(
