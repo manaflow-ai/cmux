@@ -30,6 +30,8 @@ class IosFastSkip(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         os.environ.pop("CI_IOS_FAST_ROUTER_SKIP", None)
+        # These cover the simulator gate's verdict runner; the dev-build gate skips it (test_ci_ios_dev_build_gate.py).
+        os.environ["CI_IOS_GATE"] = "sim"
 
     def test_a_head_that_reaches_no_ios_target_skips(self):
         with mock.patch.object(ios_fast_verdict, "affects", return_value=False):

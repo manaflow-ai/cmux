@@ -22,7 +22,8 @@ import test_ci_edit_events_start_no_runner as gh  # noqa: E402
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/cmux-next-ios-verify-auto.yml"
 DOC = yaml.safe_load(WORKFLOW.read_text())
 REQUEST_IF = gh.condition(DOC["jobs"]["request"]["if"])
-LIVE_VARS = {"CI_EVAL_STEP_GATEWAY": "mac-gateway"}
+# The auto verify runs only under the simulator gate (vars.CI_IOS_GATE=sim, scripts/ci/ios_dev_build_gate.py).
+LIVE_VARS = {"CI_EVAL_STEP_GATEWAY": "mac-gateway", "CI_IOS_GATE": "sim"}
 
 
 def requests(action: str, label: str | None = None, draft: bool = False, **variables: str) -> bool:

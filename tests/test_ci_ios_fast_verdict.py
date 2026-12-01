@@ -532,6 +532,12 @@ class ReuseTest(unittest.TestCase):
 class RouterStatusTest(unittest.TestCase):
     """pr_router.ios_status: the `cmux/ios-fast` state the route posts."""
 
+    # The simulator gate's verdict (vars.CI_IOS_GATE=sim); the dev-build gate is test_ci_ios_dev_build_gate.py's.
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ, {"CI_IOS_GATE": "sim"})
+        env.start()
+        self.addCleanup(env.stop)
+
     @classmethod
     def setUpClass(cls) -> None:
         import pr_router
@@ -587,6 +593,12 @@ class LandAffectedRouteTest(unittest.TestCase):
     """pr_router.route on a landing head the hourly full tier rule keeps on the affected tier: an iOS-affecting one
     starts pr-pipeline.yml for the ios fast verdict alone, so nothing iOS merges uncompiled (Leo, 2026-11-27: "like
     idk if he just kept getting bottled on random stuff that we can juts fix fundamentally")."""
+
+    # The simulator gate's verdict (vars.CI_IOS_GATE=sim); the dev-build gate is test_ci_ios_dev_build_gate.py's.
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ, {"CI_IOS_GATE": "sim"})
+        env.start()
+        self.addCleanup(env.stop)
 
     @classmethod
     def setUpClass(cls) -> None:
