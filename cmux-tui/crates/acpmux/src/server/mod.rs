@@ -111,6 +111,7 @@ mod github_lane;
 mod github_prs;
 mod github_write;
 mod github_write_leaks;
+mod github_write_pr_target;
 mod goal;
 mod harness_admin;
 mod harness_enable;
@@ -182,6 +183,8 @@ mod outbound;
 #[cfg(test)]
 mod outbound_queue_tests;
 pub(crate) mod outbox;
+/// A delivery the hub does not list, handed to the send relay that does (`outbox_broker.rs`).
+mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
@@ -221,6 +224,7 @@ mod requests;
 mod review_queue;
 mod routes;
 mod run_elsewhere;
+pub(crate) mod script_fanout;
 mod secrets;
 mod send_check;
 mod send_hop;

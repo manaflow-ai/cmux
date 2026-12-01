@@ -491,8 +491,11 @@ pub struct Layout {
     configs: HashMap<PathBuf, Option<Rc<Profiles>>>,
     /// Per directory: a file a sibling declares with `#[path = "file.rs"] mod name;`, mapped to
     /// that sibling and `name`.
-    path_mods: HashMap<PathBuf, Rc<HashMap<String, (PathBuf, String)>>>,
+    path_mods: HashMap<PathBuf, Rc<PathMods>>,
 }
+
+/// A directory's `#[path]` files: each file name mapped to the declaring sibling and module name.
+type PathMods = HashMap<String, (PathBuf, String)>;
 
 impl Layout {
     /// The package and lib name of the crate whose Cargo.toml is in `dir`, if it has a [package].
@@ -523,7 +526,7 @@ impl Layout {
     /// The files of `dir` its `.rs` files declare by `#[path = "<file>"] mod <name>;` (a path
     /// beside the declaring file, the `*_tests.rs` layout): file name to (declaring file, name).
     /// A file it cannot read declares nothing.
-    fn path_mods_in(&mut self, dir: &Path) -> Rc<HashMap<String, (PathBuf, String)>> {
+    fn path_mods_in(&mut self, dir: &Path) -> Rc<PathMods> {
         if let Some(known) = self.path_mods.get(dir) {
             return known.clone();
         }

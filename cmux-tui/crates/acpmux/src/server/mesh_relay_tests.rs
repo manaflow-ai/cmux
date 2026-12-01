@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 use super::*;
 use crate::mesh::{AckState, Sender, Target};
 use futures::future::BoxFuture;
@@ -473,4 +474,92 @@ async fn a_read_from_another_users_device_is_refused() {
     // The same person's device passes the check; the read then runs (no such session here).
     let own = hook.control(&hub, &read("person-1")).await.unwrap();
     assert_ne!(own.detail.as_deref(), Some("mesh.control_not_allowed"), "{own:?}");
+}
+
+/// The address book read runs past the heartbeat pause: one inside the pause was dropped when a
+/// move's requested beat ended it, so a hub slower than that never refreshed the machine list
+/// (offload-roundtrip-echo 2026-11-29 16:52Z). A second read waits for the first to end.
+#[tokio::test(start_paused = true)]
+async fn a_book_read_outlives_the_pause_and_runs_one_at_a_time() {
+    let done = Arc::new(AtomicBool::new(false));
+    let mut reads = BookRead::default();
+    let slow = {
+        let done = done.clone();
+        async move {
+            tokio::time::sleep(Duration::from_secs(8)).await;
+            done.store(true, Ordering::SeqCst);
+        }
+    };
+    assert!(reads.start(slow), "the first read starts");
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!reads.start(async {}), "no second read while the first runs");
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    assert!(done.load(Ordering::SeqCst), "the read finished past a 2.5 s pause");
+    assert!(reads.start(async {}), "the next read starts once the last ended");
+}
+
+/// The relay's end stops a read still running, so it cannot fill the book the end clears.
+#[tokio::test(start_paused = true)]
+async fn a_book_read_ends_with_the_relay() {
+    let done = Arc::new(AtomicBool::new(false));
+    let mut reads = BookRead::default();
+    let flag = done.clone();
+    reads.start(async move {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        flag.store(true, Ordering::SeqCst);
+    });
+    drop(reads);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!done.load(Ordering::SeqCst));
+}
+
+/// The target of a `move_out` asked with `to: "local"` is the asker as the hub stamped it, in the
+/// shape `transfer_hub {resolve}` answers.
+#[test]
+fn a_local_move_out_targets_the_stamped_asker() {
+    assert_eq!(
+        local_move_target("key-a", Some("machine-a")),
+        json!({"daemonId": "key-a", "host": "machine-a"})
+    );
+    assert_eq!(local_move_target("key-a", None), json!({"daemonId": "key-a"}));
+    assert_eq!(local_move_target("key-a", Some("")), json!({"daemonId": "key-a"}));
+}
+
+/// A `move_out` that asks for the chat here (`to: "local"`) is never refused for this daemon's
+/// copy of the hub's machine list: on 2026-11-30 a move-ring benchmark's hub moves into one lane
+/// host were refused "this daemon has not read the team hub's
+/// machine list since it started" (after a 30 s wait) and "... is not one of your machines the
+/// team hub lists", by the asker's own stamped key. A daemon that never read the list answers at
+/// once, with whatever the move itself says.
+#[cfg(feature = "hub-carrier")]
+#[tokio::test]
+async fn a_local_move_out_does_not_wait_for_or_consult_the_machine_list() {
+    let mut config: crate::config::Config = serde_json::from_value(json!({})).unwrap();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
+    let hub = Hub::new(config, store);
+    let meta: crate::store::SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "chat-1", "name": "chat-1", "harness": "claude",
+        "cwd": "/nonexistent/chat-1", "status": "idle", "createdAt": 1,
+        "updatedAt": crate::store::now_ms(),
+    }))
+    .unwrap();
+    hub.insert_test_session(meta);
+    let mut message = from("asker-host", "");
+    message.kind = Kind::Control;
+    message.op = Some(crate::mesh_relay_config::MOVE_OUT_OP.into());
+    message.from.daemon_id = Some("asker-key".into());
+    message.body = json!({"version": 1, "sessionId": "chat-1", "to": "local"}).to_string();
+    let began = std::time::Instant::now();
+    let ack = tokio::time::timeout(
+        Duration::from_secs(20),
+        run_control(&hub, &message, crate::config::PermissionPolicy::Ask, true),
+    )
+    .await
+    .expect("answers well inside the 30 s first-read wait")
+    .expect("an ack");
+    assert!(began.elapsed() < Duration::from_secs(20));
+    let said = format!("{:?}", ack.detail);
+    assert!(!said.contains("has not read the team hub"), "{said}");
+    assert!(!said.contains("is not one of your machines"), "{said}");
 }
