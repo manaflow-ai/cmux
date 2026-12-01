@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct FeatureRootView: View {
@@ -113,3 +114,5 @@ private struct FeatureLoadingView: View {
         .accessibilityElement(children: .combine)
     }
 }
+
+#endif

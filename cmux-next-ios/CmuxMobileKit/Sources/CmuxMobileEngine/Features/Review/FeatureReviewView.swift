@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -708,3 +709,5 @@ private struct FeatureDiffLineRow: View {
         }
     }
 }
+
+#endif

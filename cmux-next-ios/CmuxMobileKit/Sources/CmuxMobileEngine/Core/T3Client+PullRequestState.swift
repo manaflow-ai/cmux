@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension T3Client {
@@ -9,3 +10,5 @@ extension T3Client {
         )
     }
 }
+
+#endif

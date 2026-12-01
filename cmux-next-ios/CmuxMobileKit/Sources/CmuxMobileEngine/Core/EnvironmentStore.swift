@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum SavedConnectionEditError: LocalizedError, Equatable {
@@ -166,3 +167,5 @@ extension EnvironmentStore {
         return updated
     }
 }
+
+#endif

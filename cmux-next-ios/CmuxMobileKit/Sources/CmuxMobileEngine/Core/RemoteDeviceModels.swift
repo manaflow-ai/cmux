@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum RemoteDevicePlatform: String, Codable, Sendable {
@@ -138,3 +139,5 @@ enum RemoteDeviceError: LocalizedError {
             .contains(where: value.contains)
     }
 }
+
+#endif

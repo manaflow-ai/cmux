@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureEnvironmentUsageLimits: Identifiable, Equatable, Sendable {
@@ -260,3 +261,5 @@ struct UsageResetCreditState: Equatable {
         statusMessage = error.localizedDescription
     }
 }
+
+#endif

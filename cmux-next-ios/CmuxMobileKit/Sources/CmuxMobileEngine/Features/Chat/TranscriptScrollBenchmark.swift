@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 enum TranscriptDebug {
@@ -156,4 +157,6 @@ final class TranscriptScrollBenchmark: NSObject {
         Self.active = nil
     }
 }
+#endif
+
 #endif

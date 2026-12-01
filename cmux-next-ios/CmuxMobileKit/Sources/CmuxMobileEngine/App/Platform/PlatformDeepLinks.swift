@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct PlatformLinkedPrompt: Codable, Hashable, Sendable {
@@ -728,3 +729,5 @@ private extension FeatureThreadDestination {
         }
     }
 }
+
+#endif

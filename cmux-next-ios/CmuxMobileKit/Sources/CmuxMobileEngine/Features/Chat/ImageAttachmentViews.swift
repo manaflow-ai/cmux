@@ -1,3 +1,4 @@
+#if os(iOS)
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
@@ -673,3 +674,5 @@ enum FeatureAttachmentIntakeError: LocalizedError {
         }
     }
 }
+
+#endif

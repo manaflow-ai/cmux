@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 private extension JSONValue {
@@ -184,3 +185,5 @@ public extension ServerSettingsSnapshot {
         return resolved
     }
 }
+
+#endif

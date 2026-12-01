@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureCapabilityUnavailable: LocalizedError, Sendable, Equatable {
@@ -1155,3 +1156,5 @@ public struct FeatureTerminalSnapshot: Sendable, Equatable, Codable {
         lifecycleVersion = try container.decodeIfPresent(Int.self, forKey: .lifecycleVersion) ?? 0
     }
 }
+
+#endif

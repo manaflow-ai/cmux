@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct DatabaseStorageStatus: Codable, Equatable, Sendable {
@@ -112,3 +113,5 @@ extension T3Client {
         try await rpc.request("server.runStorageCleanup", payload: .object([:]), as: StorageCleanupReport.self)
     }
 }
+
+#endif

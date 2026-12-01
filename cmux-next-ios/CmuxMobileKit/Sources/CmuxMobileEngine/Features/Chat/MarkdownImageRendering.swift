@@ -1,3 +1,4 @@
+#if os(iOS)
 import ImageIO
 import SwiftUI
 import UIKit
@@ -73,3 +74,5 @@ enum MarkdownImageLoadingError: Error {
     case invalidImage
     case invalidResponse
 }
+
+#endif

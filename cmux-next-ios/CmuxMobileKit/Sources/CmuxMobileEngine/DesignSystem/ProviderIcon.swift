@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 enum ProviderInstanceDisplay {
@@ -99,7 +100,7 @@ struct ProviderIcon: View {
                 providerID: providerID,
                 providerName: fallbackName
             ) {
-                Image(brand.rawValue)
+                Image(brand.rawValue, bundle: .module)
                     .resizable()
                     .renderingMode(brand.usesTemplateRendering ? .template : .original)
                     .foregroundStyle(T3Colors.textSecondary)
@@ -145,3 +146,5 @@ struct ProviderIcon: View {
         return Color(red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255)
     }
 }
+
+#endif

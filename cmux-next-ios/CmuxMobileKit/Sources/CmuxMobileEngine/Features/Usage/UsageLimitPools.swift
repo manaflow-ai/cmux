@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct UsageLimitAccount: Identifiable, Equatable, Sendable {
@@ -263,3 +264,5 @@ enum UsageLimitPooling {
         return trimmed.isEmpty ? nil : trimmed
     }
 }
+
+#endif

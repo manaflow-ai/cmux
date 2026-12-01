@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureSubagentRequestBanner: View {
@@ -27,3 +28,5 @@ struct FeatureSubagentRequestBanner: View {
         }
     }
 }
+
+#endif

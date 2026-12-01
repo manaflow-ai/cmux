@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Shell facts used by the Working beta. Preserve the authored field's presence:
@@ -175,3 +176,5 @@ struct FeatureInboxReturnTracker {
         returns[Key(thread)]
     }
 }
+
+#endif

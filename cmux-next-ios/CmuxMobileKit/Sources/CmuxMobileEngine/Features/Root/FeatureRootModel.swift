@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -2345,3 +2346,5 @@ private extension FeatureDraftAttachment {
         FeatureUploadAttachment(self)
     }
 }
+
+#endif

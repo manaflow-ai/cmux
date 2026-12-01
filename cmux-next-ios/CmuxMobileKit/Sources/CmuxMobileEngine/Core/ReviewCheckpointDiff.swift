@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ReviewCheckpointDiff: Codable, Equatable, Sendable {
@@ -42,3 +43,5 @@ struct ReviewCheckpointDiffQuery: Sendable {
         }
     }
 }
+
+#endif

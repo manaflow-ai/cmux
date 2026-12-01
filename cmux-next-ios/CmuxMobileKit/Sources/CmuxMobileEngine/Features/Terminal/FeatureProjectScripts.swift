@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import SwiftUI
 
@@ -182,3 +183,5 @@ public struct FeatureProjectScriptsMenu: View {
         }
     }
 }
+
+#endif

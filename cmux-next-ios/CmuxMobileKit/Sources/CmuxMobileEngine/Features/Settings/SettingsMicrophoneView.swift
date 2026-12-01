@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 import SwiftUI
 import UIKit
@@ -140,3 +141,5 @@ private extension FeatureMicrophoneKind {
         }
     }
 }
+
+#endif

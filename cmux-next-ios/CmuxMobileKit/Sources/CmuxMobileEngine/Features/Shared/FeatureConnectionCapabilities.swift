@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureSavedConnectionEditResult: Sendable, Equatable {
@@ -13,3 +14,5 @@ public protocol FeatureSavedConnectionEditing: AnyObject {
     ) async throws -> FeatureSavedConnectionEditResult
 }
 
+
+#endif

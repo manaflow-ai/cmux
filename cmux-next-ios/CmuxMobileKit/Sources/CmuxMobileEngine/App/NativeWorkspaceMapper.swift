@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum NativeWorkspaceMapper {
@@ -495,3 +496,5 @@ struct NativeSourceControlStatusAccumulator {
         }
     }
 }
+
+#endif

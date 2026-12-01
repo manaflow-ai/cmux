@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Network
 
@@ -175,3 +176,5 @@ public actor LocalNetworkProbe {
         return false
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -163,3 +164,5 @@ final class FeatureScheduledTaskListModel {
         loadError = error.localizedDescription
     }
 }
+
+#endif

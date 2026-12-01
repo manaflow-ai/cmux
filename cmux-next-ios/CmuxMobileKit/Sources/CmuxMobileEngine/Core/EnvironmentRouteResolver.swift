@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ResolvedEnvironmentRoute<Connection: Sendable>: Sendable {
@@ -105,3 +106,5 @@ public actor EnvironmentRouteResolver {
         return false
     }
 }
+
+#endif

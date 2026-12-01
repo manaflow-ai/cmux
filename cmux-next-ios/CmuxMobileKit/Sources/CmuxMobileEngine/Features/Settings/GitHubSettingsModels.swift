@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureGitHubHostChange: Sendable, Equatable {
@@ -91,3 +92,5 @@ enum GitHubSettingsHosts {
         }
     }
 }
+
+#endif

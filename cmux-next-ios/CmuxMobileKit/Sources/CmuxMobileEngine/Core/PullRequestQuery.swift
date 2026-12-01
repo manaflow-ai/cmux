@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct PullRequestQuery: Equatable, Sendable {
@@ -88,3 +89,5 @@ public struct PullRequestQuery: Equatable, Sendable {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct UsageLimitsView: View {
@@ -569,3 +570,5 @@ struct UsageResetCreditsView: View {
 private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }
+
+#endif

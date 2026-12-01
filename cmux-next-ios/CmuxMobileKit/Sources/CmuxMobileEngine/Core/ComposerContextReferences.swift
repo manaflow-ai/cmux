@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Matches packages/shared/src/composerContextReferences.ts. Labels are never identities.
@@ -193,3 +194,5 @@ public enum ComposerContextReferences {
         }
     }
 }
+
+#endif

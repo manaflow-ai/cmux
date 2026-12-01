@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct PlatformRootView: View {
@@ -378,3 +379,5 @@ struct PlatformRootView: View {
         }
     }
 }
+
+#endif

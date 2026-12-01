@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -165,3 +166,5 @@ struct FeatureThreadPullRequestsView: View {
     }
   }
 }
+
+#endif

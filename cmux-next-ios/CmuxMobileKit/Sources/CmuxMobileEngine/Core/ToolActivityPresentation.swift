@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ToolNativeAppReference: Codable, Hashable, Sendable {
@@ -39,3 +40,5 @@ public struct ToolActivityPresentation: Codable, Hashable, Sendable {
         return url
     }
 }
+
+#endif

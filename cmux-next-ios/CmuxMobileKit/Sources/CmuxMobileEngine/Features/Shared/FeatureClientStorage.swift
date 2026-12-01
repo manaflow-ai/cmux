@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Disposable saved reads only. Clearing storage preserves all user-authored data.
@@ -24,3 +25,5 @@ struct FeatureEnvironmentStorageSummary: Identifiable, Equatable, Sendable {
 
     var id: String { environmentID }
 }
+
+#endif

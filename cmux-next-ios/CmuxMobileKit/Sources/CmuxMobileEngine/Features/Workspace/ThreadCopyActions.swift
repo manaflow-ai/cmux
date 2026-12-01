@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import UIKit
 
@@ -142,3 +143,5 @@ enum ThreadCopyClipboard {
         )
     }
 }
+
+#endif

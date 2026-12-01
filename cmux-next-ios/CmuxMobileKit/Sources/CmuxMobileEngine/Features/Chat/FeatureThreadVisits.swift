@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 @MainActor
@@ -96,3 +97,5 @@ public final class FeatureThreadVisitCoordinator {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct FeatureEnvironmentRoutes: Sendable, Equatable {
@@ -197,3 +198,5 @@ private struct AddEnvironmentRouteView: View {
         }
     }
 }
+
+#endif

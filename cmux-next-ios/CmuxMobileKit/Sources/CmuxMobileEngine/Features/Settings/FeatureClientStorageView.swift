@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 @MainActor
@@ -179,3 +180,5 @@ struct FeatureClientStorageView: View {
         }
     }
 }
+
+#endif

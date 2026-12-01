@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 enum EnvironmentReleaseIndex {
@@ -124,3 +125,5 @@ struct EnvironmentUpdatesView: View {
         } catch is CancellationError {} catch { notice = error.localizedDescription }
     }
 }
+
+#endif

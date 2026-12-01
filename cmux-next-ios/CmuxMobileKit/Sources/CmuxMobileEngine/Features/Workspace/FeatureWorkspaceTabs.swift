@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import Observation
 
@@ -18,7 +19,7 @@ struct FeatureWorkspaceKeyboardRequest: Equatable {
 /// never checks the device. Each tab keeps its own navigation state.
 struct FeatureWorkspaceTabs: View {
     private enum Selection: Hashable {
-        case chats, pullRequests, usage, settings
+        case chats, pullRequests, usage, mac, settings
     }
 
     let model: FeatureRootModel
@@ -28,6 +29,7 @@ struct FeatureWorkspaceTabs: View {
     @State private var selection = Selection.chats
     @State private var activity = FeatureWorkspaceActivity()
     @State private var fallbackKeyboard = FeatureKeyboardDispatcher()
+    @SwiftUI.Environment(\.cmuxEngineMacEntry) private var macEntry
 
     init(
         model: FeatureRootModel,
@@ -62,6 +64,9 @@ struct FeatureWorkspaceTabs: View {
                 Tab("Chats", systemImage: "text.bubble", value: .chats) { chats }
                 Tab("PRs", systemImage: "arrow.triangle.pull", value: .pullRequests) { pullRequests }
                 Tab("Usage", systemImage: "chart.bar.xaxis", value: .usage) { usage }
+                if let macEntry {
+                    Tab("Mac", systemImage: "desktopcomputer", value: .mac) { macEntry.makeView() }
+                }
                 Tab("Settings", systemImage: "gearshape", value: .settings) { settings }
             }
         } else {
@@ -75,6 +80,11 @@ struct FeatureWorkspaceTabs: View {
                 usage
                     .tabItem { Label("Usage", systemImage: "chart.bar.xaxis") }
                     .tag(Selection.usage)
+                if let macEntry {
+                    macEntry.makeView()
+                        .tabItem { Label("Mac", systemImage: "desktopcomputer") }
+                        .tag(Selection.mac)
+                }
                 settings
                     .tabItem { Label("Settings", systemImage: "gearshape") }
                     .tag(Selection.settings)
@@ -118,3 +128,5 @@ struct FeatureWorkspaceTabs: View {
         SettingsView(model: model, initialDestination: nil, showsCloseButton: false)
     }
 }
+
+#endif

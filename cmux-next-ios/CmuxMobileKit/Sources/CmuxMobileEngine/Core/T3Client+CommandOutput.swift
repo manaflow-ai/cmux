@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// The ephemeral stream is independent of persisted thread events.
@@ -16,3 +17,5 @@ public extension T3Client {
         ]), as: CommandOutputFrame.self)
     }
 }
+
+#endif

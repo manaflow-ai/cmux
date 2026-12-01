@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ServerProviderUsageWindow: Codable, Identifiable, Equatable, Sendable {
@@ -203,3 +204,5 @@ public struct ProviderConsumeResetCreditResult: Codable, Equatable, Sendable {
         self.warning = warning
     }
 }
+
+#endif

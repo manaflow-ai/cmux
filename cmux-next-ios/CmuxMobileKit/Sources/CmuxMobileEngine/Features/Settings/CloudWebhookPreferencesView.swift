@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import Observation
 
@@ -121,3 +122,5 @@ private struct CloudWebhookPreferencesSection: View {
             && environment.permissions?.grants("relay:write") == true
     }
 }
+
+#endif

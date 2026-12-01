@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Validates the host for one environment. A saved descriptor is only
@@ -58,3 +59,5 @@ actor OrchestrationConnection {
         }
     }
 }
+
+#endif

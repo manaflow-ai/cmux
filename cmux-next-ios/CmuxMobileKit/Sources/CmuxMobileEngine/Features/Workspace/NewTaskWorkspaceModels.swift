@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureWorkspaceMode: String, CaseIterable, Sendable, Codable {
@@ -115,3 +116,5 @@ enum NewTaskWorkspaceDefaults {
         return path
     }
 }
+
+#endif

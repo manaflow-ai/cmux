@@ -1,3 +1,4 @@
+#if os(iOS)
 /// Stores feature-scoped IDs, never wire IDs, so environments cannot share a route.
 struct WorkspaceThreadSelection: Equatable {
     private(set) var selectedID: String?
@@ -63,3 +64,5 @@ struct WorkspaceThreadSelection: Equatable {
         selectedID = nil
     }
 }
+
+#endif

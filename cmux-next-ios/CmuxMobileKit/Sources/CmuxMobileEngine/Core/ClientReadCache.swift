@@ -1,3 +1,4 @@
+#if os(iOS)
 import CryptoKit
 import Foundation
 
@@ -364,3 +365,5 @@ actor ClientReadCache {
         return files.filter { $0.pathExtension == "json" }.compactMap { readDocument(at: $0) }
     }
 }
+
+#endif

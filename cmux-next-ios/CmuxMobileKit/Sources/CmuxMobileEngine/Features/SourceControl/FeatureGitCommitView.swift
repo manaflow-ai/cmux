@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureGitCommitView: View {
@@ -78,3 +79,5 @@ struct FeatureGitCommitView: View {
         submit(.init(action: action, message: message, filePaths: selection.filePaths(in: status.files), featureBranch: featureBranch))
     }
 }
+
+#endif

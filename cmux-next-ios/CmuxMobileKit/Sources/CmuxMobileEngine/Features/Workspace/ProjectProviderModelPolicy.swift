@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum ProjectProviderModelPolicy {
@@ -59,3 +60,5 @@ enum ProviderUpdateRequiredNotice {
         return "Update \(runtime) to \(version) or newer to use \(model.name)."
     }
 }
+
+#endif

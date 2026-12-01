@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureEnvironmentUsage: Identifiable, Equatable, Sendable {
@@ -760,3 +761,5 @@ enum UsageFormat {
         return formatted + suffix
     }
 }
+
+#endif

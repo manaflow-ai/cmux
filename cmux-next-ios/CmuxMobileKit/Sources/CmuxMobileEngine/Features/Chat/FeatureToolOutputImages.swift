@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import ImageIO
 import SwiftUI
@@ -181,3 +182,5 @@ private struct FeatureToolOutputImageView: View {
         try await context.resolver.toolOutputImageURL(threadID: context.threadID, source: source, index: image.index)
     }
 }
+
+#endif

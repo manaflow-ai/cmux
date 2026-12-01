@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum ServerProviderModelSelectionError: LocalizedError, Sendable {
@@ -57,3 +58,5 @@ public enum ServerProviderModelAvailability {
         return ModelSelection(instanceId: provider.instanceId, model: model.slug)
     }
 }
+
+#endif

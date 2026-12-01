@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureScheduledTaskManaging {
@@ -77,3 +78,5 @@ extension NativeFeatureClient: FeatureScheduledTaskManaging {
         try await client.deleteScheduledTask(id: target.taskID)
     }
 }
+
+#endif

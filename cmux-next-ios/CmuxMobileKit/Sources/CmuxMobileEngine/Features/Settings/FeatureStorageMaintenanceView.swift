@@ -1,3 +1,4 @@
+#if os(iOS)
 import Observation
 import SwiftUI
 import UIKit
@@ -285,3 +286,5 @@ private struct FeatureStorageMaintenanceSections: View {
         ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .file)
     }
 }
+
+#endif

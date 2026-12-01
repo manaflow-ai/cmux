@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// A route owns a credential or borrows one from an explicitly paired route.
@@ -237,3 +238,5 @@ extension Environment {
         return result.selectingRoute(result.routes.first(where: { $0.id == activeRouteID }) ?? fallback)
     }
 }
+
+#endif

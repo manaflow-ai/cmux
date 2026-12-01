@@ -1,3 +1,4 @@
+#if os(iOS)
 @preconcurrency import UserNotifications
 import UIKit
 import Observation
@@ -300,3 +301,5 @@ final class PlatformNotificationService: NSObject, UNUserNotificationCenterDeleg
         }
     }
 }
+
+#endif

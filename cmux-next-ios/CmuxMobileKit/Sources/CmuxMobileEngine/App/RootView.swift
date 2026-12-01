@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Owns app-wide presentation while the injected feature root owns product navigation.
@@ -14,3 +15,5 @@ struct RootView<Content: View>: View {
             .tint(T3Colors.accent)
     }
 }
+
+#endif

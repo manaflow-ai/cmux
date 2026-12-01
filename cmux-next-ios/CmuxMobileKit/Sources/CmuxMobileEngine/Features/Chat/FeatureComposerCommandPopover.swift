@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureComposerCommandPopover: View {
@@ -142,3 +143,5 @@ private struct FeatureComposerCommandRow: View {
         return item.label
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum ProjectClonePhase: String, Codable, Sendable {
@@ -67,3 +68,5 @@ public enum ProjectCloneAction: String, Sendable {
 public struct ProjectCloneActionResult: Codable, Equatable, Sendable {
     public let applied: Bool
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureConnection: Sendable, Equatable, Codable {
@@ -1645,3 +1646,5 @@ public enum FeatureEvent: Sendable {
     case threadSync(id: String, state: FeatureThreadSyncState?)
     case failure(String)
 }
+
+#endif

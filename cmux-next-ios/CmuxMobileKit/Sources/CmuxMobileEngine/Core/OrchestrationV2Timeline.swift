@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Original wire identity is retained even when native display IDs are scoped for inherited rows.
@@ -53,3 +54,5 @@ public struct OrchestrationV2TimelineRow: Codable, Equatable, Sendable {
     public var messageID: String?
     public var activityIDs: [String]
 }
+
+#endif

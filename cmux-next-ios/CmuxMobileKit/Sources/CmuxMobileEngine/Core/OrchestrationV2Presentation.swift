@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct OrchestrationV2DisplayRow: Sendable {
@@ -605,3 +606,5 @@ extension OrchestrationV2Presentation {
             canResume: goal.status != .active && goal.status != .complete)
     }
 }
+
+#endif

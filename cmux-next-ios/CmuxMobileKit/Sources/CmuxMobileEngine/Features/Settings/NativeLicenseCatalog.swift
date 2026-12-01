@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct NativeLicense: Decodable, Identifiable {
@@ -19,10 +20,12 @@ struct NativeLicense: Decodable, Identifiable {
 
 enum NativeLicenseCatalog {
     /// These notices ship in the app so they remain available without an environment.
-    static func load(bundle: Bundle = .main) throws -> [NativeLicense] {
+    static func load(bundle: Bundle = .module) throws -> [NativeLicense] {
         guard let url = bundle.url(forResource: "NativeLicenses", withExtension: "json") else {
             throw CocoaError(.fileNoSuchFile)
         }
         return try JSONDecoder().decode([NativeLicense].self, from: Data(contentsOf: url))
     }
 }
+
+#endif

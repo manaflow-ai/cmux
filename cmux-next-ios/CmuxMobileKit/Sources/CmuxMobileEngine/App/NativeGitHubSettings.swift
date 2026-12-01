@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient {
@@ -21,3 +22,5 @@ extension NativeFeatureClient {
         try? await client.invalidatePullRequests()
     }
 }
+
+#endif

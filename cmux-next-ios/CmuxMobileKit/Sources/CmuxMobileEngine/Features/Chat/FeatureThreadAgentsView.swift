@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureThreadAgentsView: View {
@@ -229,3 +230,5 @@ struct FeatureThreadOpenParentButton: View {
         }
     }
 }
+
+#endif

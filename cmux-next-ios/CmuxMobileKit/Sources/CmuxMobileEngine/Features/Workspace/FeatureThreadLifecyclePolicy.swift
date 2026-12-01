@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Shared by list classification and lifecycle actions.
@@ -102,3 +103,5 @@ enum FeatureThreadLifecyclePolicy {
         return Date(timeIntervalSince1970: (parsed.timeIntervalSince1970 * 1_000).rounded() / 1_000)
     }
 }
+
+#endif

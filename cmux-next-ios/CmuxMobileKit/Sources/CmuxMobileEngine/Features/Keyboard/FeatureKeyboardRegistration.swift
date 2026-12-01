@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -230,3 +231,5 @@ extension UIView {
         return nil
     }
 }
+
+#endif

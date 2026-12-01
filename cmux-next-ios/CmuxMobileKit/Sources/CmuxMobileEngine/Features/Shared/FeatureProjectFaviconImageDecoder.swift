@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import UIKit
 import WebKit
@@ -90,3 +91,5 @@ private final class FeatureProjectSVGRenderSession: NSObject, WKNavigationDelega
         continuation.resume(returning: image)
     }
 }
+
+#endif

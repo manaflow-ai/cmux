@@ -1,3 +1,4 @@
+#if os(iOS)
 import ImageIO
 import SwiftUI
 import UIKit
@@ -5307,3 +5308,5 @@ private struct FeatureLinkedMediaPreview: Identifiable {
         }
     }
 }
+
+#endif

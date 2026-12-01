@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Arrays sent by the server are allowed to grow new element variants before a
@@ -873,3 +874,5 @@ public enum ThreadStreamItem: Decodable, Sendable {
         }
     }
 }
+
+#endif

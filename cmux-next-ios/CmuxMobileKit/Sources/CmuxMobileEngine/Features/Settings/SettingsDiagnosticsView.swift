@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct SettingsDiagnosticsView: View {
@@ -99,3 +100,5 @@ private struct DiagnosticReportView: View {
         .t3NavigationChrome()
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureModelPreferencesClient {
@@ -29,3 +30,5 @@ extension NativeFeatureClient: FeatureModelPreferencesClient {
         return preferences
     }
 }
+
+#endif

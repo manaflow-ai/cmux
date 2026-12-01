@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureV2WorkItem: Identifiable, Codable, Equatable, Hashable, Sendable {
@@ -219,3 +220,5 @@ final class FeatureV2TimelineRenderer {
         return messages
     }
 }
+
+#endif

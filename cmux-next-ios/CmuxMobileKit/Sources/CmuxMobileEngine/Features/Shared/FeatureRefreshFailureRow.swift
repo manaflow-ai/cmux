@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureRefreshFailureRow: View {
@@ -18,3 +19,5 @@ struct FeatureRefreshFailureRow: View {
         .accessibilityElement(children: .contain)
     }
 }
+
+#endif

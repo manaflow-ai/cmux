@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum ProviderModelPreferencesPolicy {
@@ -30,3 +31,5 @@ enum ProviderModelPreferencesPolicy {
             && preferences?.providerModelPreferences?[option.provider.id]?.hiddenModels.contains(option.model.id) == true
     }
 }
+
+#endif

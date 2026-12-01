@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum FeatureComposerContext {
@@ -27,3 +28,5 @@ enum FeatureComposerContext {
         return records.isEmpty ? nil : OrchestrationMessageContext(records: records)
     }
 }
+
+#endif

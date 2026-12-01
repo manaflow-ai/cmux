@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 public enum FeatureComposerEnterBehavior: String, CaseIterable, Sendable, Codable {
@@ -64,3 +65,5 @@ enum FeatureComposerHardwareReturnPolicy {
         }
     }
 }
+
+#endif

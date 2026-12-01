@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// The link owns position. A record owns the captured data behind that link.
@@ -285,3 +286,5 @@ public enum PastedTextAttachmentSource: String, Codable, Equatable, Hashable, Se
         try values.encode(rawValue, forKey: .tag)
     }
 }
+
+#endif

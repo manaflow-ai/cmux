@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureRevertedMessage: Sendable {
@@ -55,3 +56,5 @@ enum FeatureConversationRewind {
         return recovered
     }
 }
+
+#endif

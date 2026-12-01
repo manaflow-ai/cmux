@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 enum FeatureSourceControlDestinationPolicy {
@@ -543,3 +544,5 @@ private extension FeatureSourceControlFileState {
         }
     }
 }
+
+#endif

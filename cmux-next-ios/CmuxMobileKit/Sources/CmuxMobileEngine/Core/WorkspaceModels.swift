@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ProjectCreateNewResult: Codable, Equatable, Sendable {
@@ -611,3 +612,5 @@ public struct TerminalMetadataEvent: Codable, Equatable, Sendable {
     public let threadId: String?
     public let terminalId: String?
 }
+
+#endif

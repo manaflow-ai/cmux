@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct OrchestrationV2ApplyResult: Equatable, Sendable {
@@ -448,3 +449,5 @@ private struct V2Visibility {
         return true
     }
 }
+
+#endif

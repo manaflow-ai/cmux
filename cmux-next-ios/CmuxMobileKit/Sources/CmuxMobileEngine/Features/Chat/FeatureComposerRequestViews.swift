@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureComposerApprovalPanel: View {
@@ -648,3 +649,5 @@ enum FeatureComposerQuestionReconciliation {
         return answers.filter { liveIDs.contains($0.key) }
     }
 }
+
+#endif

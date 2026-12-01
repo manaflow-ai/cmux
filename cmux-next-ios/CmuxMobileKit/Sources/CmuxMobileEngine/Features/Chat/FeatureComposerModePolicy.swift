@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureFollowUpBehavior: String, CaseIterable, Sendable, Codable {
@@ -111,3 +112,5 @@ enum FeatureProviderHandoffPolicy {
         }
     }
 }
+
+#endif

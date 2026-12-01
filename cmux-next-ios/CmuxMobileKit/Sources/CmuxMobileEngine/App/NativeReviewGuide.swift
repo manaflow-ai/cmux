@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureReviewGuideClient {
@@ -28,3 +29,5 @@ extension NativeFeatureClient: FeatureReviewGuideClient {
         return try await client.generatePullRequestReviewGuide(target.reference)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Network
 import OSLog
@@ -1103,3 +1104,5 @@ public actor WebSocketRPCClient {
         return nextRequestID
     }
 }
+
+#endif

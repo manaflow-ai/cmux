@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ProviderVersionAdvisory: Codable, Equatable, Hashable, Sendable {
@@ -165,3 +166,5 @@ enum ProviderSettingsPatch {
         return .object(patch)
     }
 }
+
+#endif

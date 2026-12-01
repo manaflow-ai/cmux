@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum WorkflowScript {
@@ -7,3 +8,5 @@ enum WorkflowScript {
                           options: .regularExpression) != nil
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Read models accept legacy intervals below one minute so those tasks can still be managed.
@@ -160,3 +161,5 @@ public struct ScheduledTaskUpsertInput: Codable, Equatable, Sendable {
     public var createdBy: ScheduledTaskCreator?
     public var creationSource: ScheduledTaskCreationSource?
 }
+
+#endif

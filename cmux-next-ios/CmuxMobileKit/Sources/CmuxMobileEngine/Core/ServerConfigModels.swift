@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ServerProviderAuthSnapshot: Codable, Equatable, Sendable {
@@ -639,3 +640,5 @@ public struct ServerGitHubHostSettings: Codable, Equatable, Sendable {
         enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
     }
 }
+
+#endif

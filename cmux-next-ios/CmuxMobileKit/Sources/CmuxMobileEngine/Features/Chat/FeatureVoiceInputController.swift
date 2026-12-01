@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -418,3 +419,5 @@ final class FeatureVoiceInputController {
         setPhase(.idle)
     }
 }
+
+#endif

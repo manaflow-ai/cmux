@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureRemoteDeviceManaging {
@@ -58,3 +59,5 @@ extension NativeFeatureClient: FeatureRemoteDeviceManaging {
         }
     }
 }
+
+#endif

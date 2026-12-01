@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ServerModelFavorite: Codable, Hashable, Sendable {
@@ -101,3 +102,5 @@ public enum ServerModelPreferencesChange: Equatable, Sendable {
         .array(favorites.map { .object(["provider": .string($0.provider), "model": .string($0.model)]) })
     }
 }
+
+#endif

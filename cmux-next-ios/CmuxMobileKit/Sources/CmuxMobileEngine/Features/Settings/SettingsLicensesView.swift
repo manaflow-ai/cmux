@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct SettingsLicensesView: View {
@@ -91,3 +92,5 @@ private struct LicenseNoticeView: View {
         .t3NavigationChrome()
     }
 }
+
+#endif

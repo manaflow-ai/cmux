@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureUsageLimitRecoveryChoice: String, Sendable, Equatable {
@@ -146,3 +147,5 @@ public struct FeatureThreadRecovery: Sendable, Equatable, Codable {
         return number
     }
 }
+
+#endif

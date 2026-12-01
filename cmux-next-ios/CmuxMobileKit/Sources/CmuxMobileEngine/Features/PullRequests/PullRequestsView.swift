@@ -1,3 +1,4 @@
+#if os(iOS)
 import Observation
 import SwiftUI
 import UIKit
@@ -1990,3 +1991,5 @@ private extension PullRequestEditor.Kind {
         }
     }
 }
+
+#endif

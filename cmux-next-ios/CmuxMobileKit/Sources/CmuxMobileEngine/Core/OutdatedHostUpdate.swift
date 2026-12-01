@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum OutdatedHostUpdateError: LocalizedError, Equatable, Sendable {
@@ -306,3 +307,5 @@ private actor SingleUseUpdateConnector: WebSocketConnecting {
         return try await base.connect(to: url)
     }
 }
+
+#endif

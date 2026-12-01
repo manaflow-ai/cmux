@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureUsageLimitRecoveryView: View {
@@ -87,3 +88,5 @@ struct FeatureQueuedRunEditBanner: View {
         .buttonStyle(.plain)
     }
 }
+
+#endif

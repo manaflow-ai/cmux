@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Ephemeral RPC input. Never store this in a message, draft, or command outbox.
@@ -58,3 +59,5 @@ extension T3Client {
         }
     }
 }
+
+#endif

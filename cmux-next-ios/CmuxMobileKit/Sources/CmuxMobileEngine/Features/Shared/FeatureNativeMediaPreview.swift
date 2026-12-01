@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVKit
 import Foundation
 import QuickLook
@@ -509,3 +510,5 @@ private struct FeatureNativeZoomableImageView: UIViewRepresentable {
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
     }
 }
+
+#endif

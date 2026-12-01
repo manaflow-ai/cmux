@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum FeaturePastedText {
@@ -69,3 +70,5 @@ enum FeaturePastedText {
         return "pasted-text-\(sequence).txt"
     }
 }
+
+#endif

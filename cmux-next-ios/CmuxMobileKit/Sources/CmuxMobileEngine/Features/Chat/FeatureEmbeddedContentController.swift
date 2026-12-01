@@ -1,3 +1,4 @@
+#if os(iOS)
 import Combine
 import Foundation
 import SwiftUI
@@ -482,3 +483,5 @@ private final class EmbeddedSizedWebView: WKWebView {
     var onLayout: ((WKWebView) -> Void)?
     override func layoutSubviews() { super.layoutSubviews(); onLayout?(self) }
 }
+
+#endif

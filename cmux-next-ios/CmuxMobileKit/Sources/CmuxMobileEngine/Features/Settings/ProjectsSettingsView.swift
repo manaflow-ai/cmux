@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct DefaultRuntimeModePicker: View {
@@ -464,3 +465,5 @@ struct StorageCleanupControls: View {
         }
     }
 }
+
+#endif

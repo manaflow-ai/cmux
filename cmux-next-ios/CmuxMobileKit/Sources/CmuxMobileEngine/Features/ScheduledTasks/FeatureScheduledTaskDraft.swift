@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct FeatureScheduledTaskDraft: Equatable {
@@ -219,3 +220,5 @@ extension ScheduledTaskSchedule {
         }
     }
 }
+
+#endif

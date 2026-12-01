@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum ImageAttachmentError: LocalizedError, Equatable, Sendable {
@@ -287,3 +288,5 @@ public struct ResolvedAssetURL: Equatable, Sendable {
     public let expiresAt: Date
     public var imageDimensions: AssetImageDimensions? = nil
 }
+
+#endif

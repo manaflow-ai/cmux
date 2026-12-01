@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -1279,3 +1280,5 @@ private final class HomeThreadListView: UICollectionView {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct FeatureComposerPullRequestSuggestion: Equatable, Sendable {
@@ -52,3 +53,5 @@ enum FeatureComposerPullRequests {
         }
     }
 }
+
+#endif

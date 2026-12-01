@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension T3Client {
@@ -15,3 +16,5 @@ extension T3Client {
         return try .ticketed(environmentURL: environment.httpBaseURL, ticket: ticket.ticket)
     }
 }
+
+#endif

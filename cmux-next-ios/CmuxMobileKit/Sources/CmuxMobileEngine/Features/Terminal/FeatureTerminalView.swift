@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 private enum TerminalFontSize {
@@ -719,3 +720,5 @@ public struct FeatureTerminalView: View {
         }
     }
 }
+
+#endif

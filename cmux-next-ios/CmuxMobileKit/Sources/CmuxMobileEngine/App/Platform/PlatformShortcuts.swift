@@ -1,3 +1,4 @@
+#if os(iOS)
 import AppIntents
 import Foundation
 
@@ -161,3 +162,5 @@ struct T3PlatformShortcuts: AppShortcutsProvider {
         )
     }
 }
+
+#endif

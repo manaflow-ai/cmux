@@ -1,3 +1,4 @@
+#if os(iOS)
 /// The composer traits menu is derived from the selected model's option
 /// descriptors. It deliberately knows nothing about which providers expose
 /// which sections: select descriptors use their advertised choices, boolean
@@ -217,3 +218,5 @@ struct FeatureComposerTraitsControl: Equatable {
         return (labels.isEmpty ? "Provider default" : labels.joined(separator: " · "), fastModeEnabled)
     }
 }
+
+#endif

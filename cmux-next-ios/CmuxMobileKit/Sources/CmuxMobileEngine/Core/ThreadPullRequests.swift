@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct PullRequestReportStateInput: Encodable, Equatable, Sendable {
@@ -255,3 +256,5 @@ public enum ThreadPullRequests {
         return legacy.map { ["#\($0.number)", "\($0.repository)#\($0.number)", $0.url] } ?? []
     }
 }
+
+#endif

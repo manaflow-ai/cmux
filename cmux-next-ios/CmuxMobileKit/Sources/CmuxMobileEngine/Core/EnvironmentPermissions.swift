@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Presence of the update scope identifies servers with exact permission grants.
@@ -107,3 +108,5 @@ public enum EnvironmentPermissionRequirements {
         }
     }
 }
+
+#endif

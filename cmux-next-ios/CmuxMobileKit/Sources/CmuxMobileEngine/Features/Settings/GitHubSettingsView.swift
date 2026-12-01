@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct GitHubSettingsView: View {
@@ -156,3 +157,5 @@ struct GitHubSettingsView: View {
         }
     }
 }
+
+#endif

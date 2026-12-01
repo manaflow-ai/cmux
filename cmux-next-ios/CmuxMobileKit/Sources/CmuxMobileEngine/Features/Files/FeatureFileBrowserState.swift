@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -71,3 +72,5 @@ final class FeatureFileBrowserState {
         }
     }
 }
+
+#endif

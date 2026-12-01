@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Gates workspace discovery on composer use. All times after the first cache
@@ -61,3 +62,5 @@ struct FeatureWorkspaceProviderFreshness {
         return age >= 0 && age < interval
     }
 }
+
+#endif

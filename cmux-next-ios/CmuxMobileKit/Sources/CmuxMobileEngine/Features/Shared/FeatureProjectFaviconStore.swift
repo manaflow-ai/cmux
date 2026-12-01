@@ -1,3 +1,4 @@
+#if os(iOS)
 import CryptoKit
 import Foundation
 
@@ -234,3 +235,5 @@ actor FeatureProjectFaviconStore {
         }
     }
 }
+
+#endif

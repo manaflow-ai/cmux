@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct ProviderModelPicker: View {
@@ -1856,3 +1857,5 @@ private struct ModelOptionLabel: View {
             .foregroundStyle(T3Colors.textSecondary)
     }
 }
+
+#endif

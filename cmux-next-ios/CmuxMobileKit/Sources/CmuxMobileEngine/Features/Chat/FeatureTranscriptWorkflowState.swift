@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Tracks only workflow values used by displayed transcript rows.
@@ -39,3 +40,5 @@ struct FeatureTranscriptWorkflowState {
         return changedIDs
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Keep the last started selection, since queued selections have no context to hand off.
@@ -82,3 +83,5 @@ struct FeatureComposerHandoffPreview: View {
         return provider?.models.first { $0.id == selection.modelID }?.name ?? selection.modelID
     }
 }
+
+#endif

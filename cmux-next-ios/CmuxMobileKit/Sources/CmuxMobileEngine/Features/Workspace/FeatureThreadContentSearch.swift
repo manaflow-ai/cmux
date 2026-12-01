@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -150,3 +151,5 @@ enum FeatureThreadSearchFanout {
         }
     }
 }
+
+#endif

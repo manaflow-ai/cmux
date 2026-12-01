@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// The shell owns list lifecycle state. Do not reconstruct this from V1 session/turn labels.
@@ -164,3 +165,5 @@ public struct OrchestrationV2ThreadLifecycle: Codable, Equatable, Sendable {
             ?? (try? Date.ISO8601FormatStyle().parse(value)))?.timeIntervalSince1970 ?? -.infinity
     }
 }
+
+#endif

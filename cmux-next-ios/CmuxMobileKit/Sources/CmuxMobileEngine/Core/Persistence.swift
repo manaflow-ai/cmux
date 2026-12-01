@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Security
 
@@ -352,3 +353,5 @@ public actor EnvironmentStore {
         cached = document
     }
 }
+
+#endif

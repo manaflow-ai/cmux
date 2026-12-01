@@ -1,3 +1,4 @@
+#if os(iOS)
 import CryptoKit
 import Foundation
 
@@ -47,3 +48,5 @@ enum NativeReviewSources {
         return values
     }
 }
+
+#endif

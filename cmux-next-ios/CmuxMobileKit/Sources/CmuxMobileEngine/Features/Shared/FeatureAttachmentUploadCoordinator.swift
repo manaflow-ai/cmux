@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 import OSLog
@@ -413,3 +414,5 @@ private enum CoordinatorError: LocalizedError {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 @MainActor
@@ -307,3 +308,5 @@ struct ProjectCreationValidationError: LocalizedError, Equatable {
 
     var errorDescription: String? { message }
 }
+
+#endif

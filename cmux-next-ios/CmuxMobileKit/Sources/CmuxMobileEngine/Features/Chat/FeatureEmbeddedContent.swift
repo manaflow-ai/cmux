@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct FeatureHTMLReference: Equatable, Sendable {
@@ -173,3 +174,5 @@ struct FeatureEmbeddedContentContext {
     let sendMessage: @MainActor (String) async throws -> Void
     var canEnterFullscreen: Bool
 }
+
+#endif

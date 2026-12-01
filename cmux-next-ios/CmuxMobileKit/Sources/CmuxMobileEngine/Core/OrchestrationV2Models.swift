@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// V2 wire records retain unknown fields for command context and forward compatibility.
@@ -1252,3 +1253,5 @@ private func decodeKnownV2Items<Item: Decodable>(
     }
     return result
 }
+
+#endif

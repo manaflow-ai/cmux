@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Swift port of the order-key math shared by web and React Native
@@ -201,3 +202,5 @@ enum ThreadOrderPlanner {
         return String(digits[digitA]) + midpoint(String(a.dropFirst()), "")
     }
 }
+
+#endif

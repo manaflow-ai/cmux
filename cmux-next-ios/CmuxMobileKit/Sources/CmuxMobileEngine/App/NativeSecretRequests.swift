@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureSecretRequestAnswering {
@@ -13,3 +14,5 @@ extension NativeFeatureClient: FeatureSecretRequestAnswering {
         }
     }
 }
+
+#endif

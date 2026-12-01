@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct EnvironmentPreferencesView: View {
@@ -277,3 +278,5 @@ struct EnvironmentPreferencesView: View {
         }
     }
 }
+
+#endif

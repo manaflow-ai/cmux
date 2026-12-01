@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum MobileClientMetadata {
@@ -2806,3 +2807,5 @@ public enum OrchestrationCommands {
     /// Commands are built on several actors, so their shared formatter must be Sendable.
     private static let iso8601 = Date.ISO8601FormatStyle()
 }
+
+#endif

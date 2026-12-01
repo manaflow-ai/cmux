@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 @MainActor
@@ -45,3 +46,5 @@ enum FeatureSubagentStopPolicy {
         ])
     }
 }
+
+#endif

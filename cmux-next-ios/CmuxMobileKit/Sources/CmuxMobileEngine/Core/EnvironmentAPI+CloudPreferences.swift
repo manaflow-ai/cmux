@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension EnvironmentAPI {
@@ -12,3 +13,5 @@ extension EnvironmentAPI {
                              body: JSONEncoder.t3.encode(preferences), as: EnvironmentCloudLinkState.self)
     }
 }
+
+#endif

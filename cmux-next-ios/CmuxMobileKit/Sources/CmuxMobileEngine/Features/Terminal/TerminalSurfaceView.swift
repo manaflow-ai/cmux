@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxMobileTerminal
 import GhosttyNextKit
 import QuartzCore
@@ -1372,3 +1373,5 @@ private struct GhosttySurfaceHandle: @unchecked Sendable {
     let surface: ghostty_surface_t
     init(_ surface: ghostty_surface_t) { self.surface = surface }
 }
+
+#endif

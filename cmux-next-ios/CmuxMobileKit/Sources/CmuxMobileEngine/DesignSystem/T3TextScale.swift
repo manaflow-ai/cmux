@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -108,3 +109,5 @@ private struct T3CodeTextSize: ViewModifier {
         content.dynamicTypeSize(dynamicTypeSize.t3Shifted(by: isEnabled ? codeSteps : 0))
     }
 }
+
+#endif

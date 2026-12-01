@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureReviewTarget: Sendable, Equatable, Hashable, Codable {
@@ -17,3 +18,5 @@ public struct FeatureReviewSource: Identifiable, Sendable, Equatable, Hashable, 
         self.target = target
     }
 }
+
+#endif

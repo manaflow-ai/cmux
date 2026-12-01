@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -102,3 +103,5 @@ extension View {
             .toolbarBackground(.visible, for: .navigationBar)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum FeatureDeviceType: String, Sendable, Equatable, Codable {
@@ -145,3 +146,5 @@ enum DeviceManagementErrorCopy {
         return "Device access could not be updated. Try again in a moment."
     }
 }
+
+#endif

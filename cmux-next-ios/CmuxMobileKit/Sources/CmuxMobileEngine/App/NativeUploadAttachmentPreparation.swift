@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import ImageIO
 
@@ -57,3 +58,5 @@ enum NativeUploadAttachmentPreparation {
         )
     }
 }
+
+#endif

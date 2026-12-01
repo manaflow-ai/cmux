@@ -1,3 +1,4 @@
+#if os(iOS)
 import Observation
 import SwiftUI
 
@@ -306,3 +307,5 @@ private struct DeviceSessionRow: View {
         return "Last seen \(session.lastSeenAt.formatted(.relative(presentation: .named)))"
     }
 }
+
+#endif

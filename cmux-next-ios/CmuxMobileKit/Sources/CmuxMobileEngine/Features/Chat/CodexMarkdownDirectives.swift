@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum CodexArtifactTemplateKind: String, Equatable, Sendable {
@@ -367,3 +368,5 @@ enum CodexMarkdownDirectives {
                           options: .regularExpression) != nil
     }
 }
+
+#endif

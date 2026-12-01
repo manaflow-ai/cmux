@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureThreadWorkflowClient {
@@ -68,3 +69,5 @@ public enum FeatureThreadWorkflowError: LocalizedError, Sendable {
         }
     }
 }
+
+#endif

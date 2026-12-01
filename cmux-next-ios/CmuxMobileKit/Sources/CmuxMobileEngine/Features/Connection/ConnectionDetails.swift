@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct ConnectionDetails: Equatable, Sendable {
@@ -260,3 +261,5 @@ enum ConnectionErrorCopy {
         return "T3 Code could not complete pairing. Check the server address and use a fresh pairing code."
     }
 }
+
+#endif

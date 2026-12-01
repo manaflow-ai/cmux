@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -140,3 +141,5 @@ final class TranscriptTextMessageCell: UICollectionViewCell {
         return max(1, ceil(y))
     }
 }
+
+#endif

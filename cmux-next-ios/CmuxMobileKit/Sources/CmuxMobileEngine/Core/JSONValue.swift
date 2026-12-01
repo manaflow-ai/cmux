@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// A lossless, Sendable JSON representation used at protocol boundaries that
@@ -123,3 +124,5 @@ extension JSONEncoder {
 extension JSONDecoder {
     public static let t3 = JSONDecoder()
 }
+
+#endif

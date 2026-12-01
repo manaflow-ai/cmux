@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 enum PlatformFeedbackKind: Equatable, Sendable {
@@ -64,3 +65,5 @@ final class PlatformHapticEngine {
         generator.selectionChanged()
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct NewThreadView: View {
@@ -2336,3 +2337,5 @@ private final class NewTaskProjectGroupCache {
         return value
     }
 }
+
+#endif

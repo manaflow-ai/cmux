@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct PullRequestReviewGuideAttention: Codable, Equatable, Sendable {
@@ -126,3 +127,5 @@ extension T3Client {
                               as: PullRequestReviewGuideResult.self)
     }
 }
+
+#endif

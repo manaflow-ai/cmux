@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// V2 queue commands. IDs identify wire runs; the client resolves the scoped thread ID.
@@ -367,3 +368,5 @@ private extension FeatureThreadExecution {
         let supportsInterrupt: Bool
     }
 }
+
+#endif

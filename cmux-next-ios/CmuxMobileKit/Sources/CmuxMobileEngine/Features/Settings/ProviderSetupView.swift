@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct ProviderSetupContext {
@@ -328,3 +329,5 @@ private struct ProviderSetupView: View {
         }
     }
 }
+
+#endif

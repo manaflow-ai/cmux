@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum FeaturePullRequestLinkInput {
@@ -53,3 +54,5 @@ enum FeaturePullRequestLinkInput {
         return url
     }
 }
+
+#endif

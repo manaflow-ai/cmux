@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Formats the original item, never the shortened work-log label.
@@ -217,3 +218,5 @@ struct FeatureV2FormattedItem: Sendable {
         [call, output, body, exitLabel].compactMap(FeatureV2ItemDetail.nonempty).joined(separator: "\n\n")
     }
 }
+
+#endif

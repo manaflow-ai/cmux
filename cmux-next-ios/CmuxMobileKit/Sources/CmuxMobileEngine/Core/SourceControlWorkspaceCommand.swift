@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum SourceControlWorkspaceCommand {
@@ -11,3 +12,5 @@ enum SourceControlWorkspaceCommand {
         ])
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -1430,3 +1431,5 @@ private enum MarkdownCopyErrorAlert {
         top.present(alert, animated: true)
     }
 }
+
+#endif

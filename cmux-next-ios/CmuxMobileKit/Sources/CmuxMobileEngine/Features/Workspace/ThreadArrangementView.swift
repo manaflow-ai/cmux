@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -411,3 +412,5 @@ private struct ThreadArrangementCollection: UIViewRepresentable {
         }
     }
 }
+
+#endif

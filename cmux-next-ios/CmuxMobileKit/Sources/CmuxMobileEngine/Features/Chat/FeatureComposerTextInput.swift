@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -906,3 +907,5 @@ enum FeatureComposerTextInputSizing {
         return min(contentHeight, maximumHeight, max(0, availableHeight))
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureServerBrowserManaging {
@@ -62,3 +63,5 @@ extension NativeFeatureClient: FeatureServerBrowserManaging {
               current.client === route.client else { throw RPCError.disconnected }
     }
 }
+
+#endif

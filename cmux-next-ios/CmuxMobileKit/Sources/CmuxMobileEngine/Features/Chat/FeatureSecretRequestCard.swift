@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 @MainActor
@@ -120,3 +121,5 @@ struct FeatureSecretRequestCard: View {
         .onDisappear { controller.clear() }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -438,3 +439,5 @@ class FeatureInlineSkillTextView: UITextView {
         return FeatureInlineSkillProjection.plainText(from: selected)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum ThreadArrangementSection: String, CaseIterable, Hashable {
@@ -142,3 +143,5 @@ enum ThreadArrangementPlanner {
         return Plan(section: section, orderedIDs: ordered.map(\.id), assignments: assignments)
     }
 }
+
+#endif

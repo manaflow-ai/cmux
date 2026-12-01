@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 /// A message can contain many screens of text. A character stays in place
@@ -41,3 +42,5 @@ struct TranscriptTextAnchor {
         return view.subviews.flatMap { textViews(in: $0) }
     }
 }
+
+#endif

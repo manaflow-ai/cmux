@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureServerBrowserView: View {
@@ -154,3 +155,5 @@ private struct ServerBrowserViewer: View {
         }.padding()
     }
 }
+
+#endif

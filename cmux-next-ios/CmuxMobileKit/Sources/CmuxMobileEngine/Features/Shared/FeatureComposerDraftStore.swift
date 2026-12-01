@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureComposerDraft: Sendable, Equatable {
@@ -619,3 +620,5 @@ public actor FeatureComposerDraftStore {
         try JSONEncoder.t3.encode(document).write(to: fileURL, options: .atomic)
     }
 }
+
+#endif

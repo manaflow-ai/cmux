@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -153,3 +154,5 @@ final class FeatureProjectCloneController {
         }
     }
 }
+
+#endif

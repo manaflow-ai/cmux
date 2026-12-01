@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 enum FeatureKeyboardCommand: Hashable {
@@ -280,3 +281,5 @@ enum FeatureKeyboardPresentation {
         return true
     }
 }
+
+#endif

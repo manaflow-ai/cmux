@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -154,3 +155,5 @@ private struct FeatureCommandOutputText: UIViewRepresentable {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 /// Lines shown by a review diff while its full file contents load. A failed
 /// load keeps the lines already on screen and reports the error for Retry;
 /// a completion from a superseded attempt is ignored.
@@ -35,3 +36,5 @@ struct FeatureDiffHydration {
         isLoading = false
     }
 }
+
+#endif

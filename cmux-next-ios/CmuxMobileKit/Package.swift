@@ -30,6 +30,7 @@ let package = Package(
         .library(name: "CmuxMobileRealtime", targets: ["CmuxMobileRealtime"]),
         .library(name: "CmuxMobileNotifications", targets: ["CmuxMobileNotifications"]),
         .library(name: "CmuxMobileScreenSharing", targets: ["CmuxMobileScreenSharing"]),
+        .library(name: "CmuxMobileEngine", targets: ["CmuxMobileEngine"]),
     ],
     dependencies: [
         .package(path: "../../Packages/Shared/CmuxEgress"),
@@ -276,6 +277,20 @@ let package = Package(
                 // The window's layout at its size (one pane or two), decided in Rust.
                 .target(name: "CmuxMobileLinkFFI", condition: .when(platforms: [.iOS])),
             ]
+        ),
+        // The engine client: the native SwiftUI client for the cmux engine server (threads, turns,
+        // approvals, diffs, terminals over its RPC), paired over the LAN or a tailnet. A fork of an
+        // MIT-licensed client (LICENSE in its directory), kept in Swift 5 language mode.
+        .target(
+            name: "CmuxMobileEngine",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxMobileDesign",
+                "CmuxMobileTerminal",
+                .product(name: "CmuxGhosttyKit", package: "CmuxGhosttyKit", condition: .when(platforms: [.iOS])),
+            ],
+            exclude: ["LICENSE"],
+            resources: [.process("Resources")],
+            swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(name: "CmuxMobileRealtimeTests", dependencies: ["CmuxMobileRealtime"]),
         .testTarget(name: "CmuxMobileDesignCoreTests", dependencies: ["CmuxMobileDesignCore"]),

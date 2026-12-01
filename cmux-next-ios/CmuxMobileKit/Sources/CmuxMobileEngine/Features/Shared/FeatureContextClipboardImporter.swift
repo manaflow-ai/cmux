@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Resolve in the source environment. Its attachment IDs never enter the destination upload queue.
@@ -170,3 +171,5 @@ struct FeatureContextClipboardImporter {
         return FeatureDraftAttachment(id: id, ownedFile: file, thumbnailData: thumbnail, filename: binding.name, mimeType: binding.mimeType, source: source)
     }
 }
+
+#endif

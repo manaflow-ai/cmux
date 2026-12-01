@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureStorageMaintenance {
@@ -56,3 +57,5 @@ private enum NativeStorageCleanupFlights {
     }
     static var running: Set<Key> = []
 }
+
+#endif

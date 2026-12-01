@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Wire response from orchestration.searchThreads. IDs are local to its server.
@@ -12,3 +13,5 @@ public struct ThreadContentSearchResult: Decodable, Sendable {
 
     public let matches: [Match]
 }
+
+#endif

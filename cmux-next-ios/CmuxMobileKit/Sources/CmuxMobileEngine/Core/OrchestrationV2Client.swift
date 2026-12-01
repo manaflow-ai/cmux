@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum OrchestrationV2SynchronizationError: LocalizedError {
@@ -309,3 +310,5 @@ actor OrchestrationV2Client {
         return "/api/orchestration/threads/\(encoded)"
     }
 }
+
+#endif

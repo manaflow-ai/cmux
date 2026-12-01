@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// The app-owned adapter between the native feature layer and T3's WebSocket/Core runtime.
@@ -663,3 +664,5 @@ public extension FeatureClient {
         throw FeatureCapabilityUnavailable("Terminal")
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Network
 
@@ -110,3 +111,5 @@ private extension NWError {
         }
     }
 }
+
+#endif

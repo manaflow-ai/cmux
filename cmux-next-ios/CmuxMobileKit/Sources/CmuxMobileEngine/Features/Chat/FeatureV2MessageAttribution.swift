@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureV2MessageAttribution: View {
@@ -57,3 +58,5 @@ struct FeatureV2MessageAttribution: View {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct AddProjectView: View {
@@ -1118,3 +1119,5 @@ private extension View {
             }
     }
 }
+
+#endif

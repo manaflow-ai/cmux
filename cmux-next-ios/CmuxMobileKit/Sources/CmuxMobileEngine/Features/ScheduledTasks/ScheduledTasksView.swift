@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct ScheduledTasksView: View {
@@ -225,3 +226,5 @@ private struct ScheduledTasksEnvironmentView: View {
         }
     }
 }
+
+#endif

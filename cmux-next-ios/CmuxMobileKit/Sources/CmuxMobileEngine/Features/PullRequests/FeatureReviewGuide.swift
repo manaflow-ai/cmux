@@ -1,3 +1,4 @@
+#if os(iOS)
 import Observation
 import SwiftUI
 
@@ -468,3 +469,5 @@ private extension PullRequestReviewGuideAttention.Kind {
         }
     }
 }
+
+#endif

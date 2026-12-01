@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct TokenExchangeResult: Decodable, Sendable {
@@ -176,3 +177,5 @@ public actor PairingService {
         return try JSONDecoder.t3.decode(TokenExchangeResult.self, from: data)
     }
 }
+
+#endif

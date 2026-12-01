@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -127,3 +128,5 @@ final class FeatureMicrophonePreferences {
         update(FeatureMicrophonePriority.remembering(inputs, in: entries))
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -319,3 +320,5 @@ struct MarkdownTextRunView: UIViewRepresentable, Equatable {
         return CGSize(width: width, height: uiView.size(fitting: width).height)
     }
 }
+
+#endif

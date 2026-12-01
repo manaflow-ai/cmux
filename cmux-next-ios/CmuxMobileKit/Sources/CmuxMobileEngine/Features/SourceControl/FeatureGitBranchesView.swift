@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct FeatureGitBranchesView: View {
@@ -148,3 +149,5 @@ public struct FeatureGitBranchesView: View {
         } catch is CancellationError {} catch { errorMessage = error.localizedDescription }
     }
 }
+
+#endif

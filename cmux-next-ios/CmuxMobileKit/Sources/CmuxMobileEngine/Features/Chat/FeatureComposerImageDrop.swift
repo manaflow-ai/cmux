@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -102,3 +103,5 @@ private struct FeatureComposerImageDropDelegate: DropDelegate {
         return onDropImages(info.itemProviders(for: [.image]))
     }
 }
+
+#endif

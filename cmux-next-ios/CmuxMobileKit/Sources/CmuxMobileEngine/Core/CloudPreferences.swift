@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct EnvironmentCloudLinkState: Codable, Equatable, Sendable {
@@ -50,3 +51,5 @@ public enum EnvironmentCloudPreferencesError: LocalizedError {
         }
     }
 }
+
+#endif

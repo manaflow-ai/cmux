@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Wire identity of a response. Inherited replies keep the original thread, item and run.
@@ -283,3 +284,5 @@ extension FeatureThreadWorkflows {
         }
     }
 }
+
+#endif

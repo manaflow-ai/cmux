@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// The server message and the composer's new files have separate ownership.
@@ -111,3 +112,5 @@ public extension FeatureComposerDraftStore {
         try consumeQueuedRunEdit(edit, recovery: recovery, for: threadKey)
     }
 }
+
+#endif

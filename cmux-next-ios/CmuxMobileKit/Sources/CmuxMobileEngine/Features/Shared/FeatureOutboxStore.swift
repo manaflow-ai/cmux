@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Stable wire identities make an outbox retry idempotent across app launches,
@@ -403,3 +404,5 @@ public actor FeatureOutboxStore {
         cached = document
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import UIKit
 
 /// Real, accessible controls own palette interaction. UIKit calls the pending
@@ -258,3 +259,5 @@ final class FeatureCommandPaletteController: UIViewController,
         didFinish(action)
     }
 }
+
+#endif

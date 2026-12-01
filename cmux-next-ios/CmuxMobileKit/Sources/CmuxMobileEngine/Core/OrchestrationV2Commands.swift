@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Translates the native client's existing intents at the protocol boundary.
@@ -900,3 +901,5 @@ public enum OrchestrationV2Commands {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import WebKit
 
@@ -114,3 +115,5 @@ struct ServerBrowserStreamWebView: UIViewRepresentable {
         }
     }
 }
+
+#endif

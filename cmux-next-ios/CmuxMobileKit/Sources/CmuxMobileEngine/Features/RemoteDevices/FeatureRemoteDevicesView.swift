@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct FeatureRemoteDevicesView: View {
@@ -224,3 +225,5 @@ struct FeatureRemoteDevicesView: View {
         ]).filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 }
+
+#endif

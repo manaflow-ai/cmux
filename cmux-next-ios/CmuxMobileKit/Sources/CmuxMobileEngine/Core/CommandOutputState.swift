@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct CommandOutputStyle: Sendable, Equatable {
@@ -323,3 +324,5 @@ struct CommandOutputState: Sendable, Equatable {
         styles.append(next)
     }
 }
+
+#endif

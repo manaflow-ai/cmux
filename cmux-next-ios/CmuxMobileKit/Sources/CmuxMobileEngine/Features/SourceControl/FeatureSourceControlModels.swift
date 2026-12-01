@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Home rows observe cached remote data. Visible repository views retain remote refreshes.
@@ -153,3 +154,5 @@ enum FeatureGitBranchName {
         return "\(base)-\(suffix)"
     }
 }
+
+#endif

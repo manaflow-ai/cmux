@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureUploadedAttachmentReference: Sendable, Equatable, Codable {
@@ -190,3 +191,5 @@ public struct ManagedAttachmentFileStore: Sendable {
             && pathExtension.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 import Foundation
 import OSLog
@@ -417,3 +418,5 @@ private final class AppleVoiceInputAdapter: FeatureVoiceInputAdapter {
         }
     }
 }
+
+#endif

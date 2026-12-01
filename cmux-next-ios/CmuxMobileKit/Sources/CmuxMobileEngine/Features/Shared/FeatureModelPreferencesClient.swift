@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 @MainActor
@@ -8,3 +9,5 @@ public protocol FeatureModelPreferencesClient {
         change: ServerModelPreferencesChange
     ) async throws -> ServerModelPreferencesSnapshot
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import WebKit
 
@@ -152,3 +153,5 @@ struct RemoteDeviceStreamWebView: UIViewRepresentable {
         }
     }
 }
+
+#endif

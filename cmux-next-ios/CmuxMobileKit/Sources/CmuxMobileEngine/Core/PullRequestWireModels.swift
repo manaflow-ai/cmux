@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum PullRequestInvolvement: String, Codable, CaseIterable, Sendable {
@@ -621,3 +622,5 @@ public struct FeaturePullRequestTarget: Hashable, Sendable {
         self.reference = reference
     }
 }
+
+#endif

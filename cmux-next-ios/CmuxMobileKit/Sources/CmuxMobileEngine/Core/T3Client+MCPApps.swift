@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension T3Client {
@@ -23,3 +24,5 @@ extension T3Client {
         return try await rpc.request("mcpApps.\(operation.rawValue)", payload: .object(fields), as: JSONValue.self)
     }
 }
+
+#endif

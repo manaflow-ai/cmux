@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct ComposerContextClipboardFragment: Codable, Equatable, Sendable {
@@ -152,3 +153,5 @@ public enum ComposerContextClipboard {
         return Content(text: text, fragment: .init(source: selected.fragment.source, records: records))
     }
 }
+
+#endif

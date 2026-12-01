@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Optional display folds. The authoritative message array stays unchanged;
@@ -80,3 +81,5 @@ enum FeatureV2TurnFolding {
             ?? (try? Date.ISO8601FormatStyle().parse(value))
     }
 }
+
+#endif

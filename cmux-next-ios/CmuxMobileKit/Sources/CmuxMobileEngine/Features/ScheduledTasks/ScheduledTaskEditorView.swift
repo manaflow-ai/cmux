@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -301,3 +302,5 @@ struct ScheduledTaskEditorView: View {
         }
     }
 }
+
+#endif

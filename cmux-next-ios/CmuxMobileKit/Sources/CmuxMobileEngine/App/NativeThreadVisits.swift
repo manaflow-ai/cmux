@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureThreadVisiting {
@@ -12,3 +13,5 @@ extension NativeFeatureClient: FeatureThreadVisiting {
         ]))
     }
 }
+
+#endif

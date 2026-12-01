@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -36,3 +37,5 @@ final class PlatformVisibleThreadTracker {
         }
     }
 }
+
+#endif

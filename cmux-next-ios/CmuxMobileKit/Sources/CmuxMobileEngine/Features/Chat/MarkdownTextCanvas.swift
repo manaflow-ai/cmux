@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -108,3 +109,5 @@ private extension NSAttributedString {
         return found
     }
 }
+
+#endif

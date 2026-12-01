@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Each environment can update its limits without waiting for the other computers.
@@ -39,3 +40,5 @@ actor NativeUsageLimitsCollector {
         continuation.yield(rows)
     }
 }
+
+#endif

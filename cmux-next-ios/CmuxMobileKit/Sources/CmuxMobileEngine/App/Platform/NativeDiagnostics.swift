@@ -1,3 +1,4 @@
+#if os(iOS)
 import CryptoKit
 import Foundation
 import MetricKit
@@ -144,3 +145,5 @@ final class NativeDiagnostics: NSObject, MXMetricManagerSubscriber {
         }
     }
 }
+
+#endif

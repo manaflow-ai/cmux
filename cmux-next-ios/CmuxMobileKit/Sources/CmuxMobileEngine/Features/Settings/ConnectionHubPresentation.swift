@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum ConnectionHubStatus: Equatable {
@@ -70,3 +71,5 @@ enum ConnectionHubPresentation {
     }
 
 }
+
+#endif

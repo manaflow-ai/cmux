@@ -1,3 +1,4 @@
+#if os(iOS)
 struct FeatureAsyncGeneration {
     private var value: UInt64 = 0
 
@@ -10,3 +11,5 @@ struct FeatureAsyncGeneration {
         generation == value
     }
 }
+
+#endif

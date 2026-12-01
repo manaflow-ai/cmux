@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 enum ProjectIconPresentation {
@@ -44,3 +45,5 @@ enum ProjectIconPresentation {
         }
     }
 }
+
+#endif

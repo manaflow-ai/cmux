@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import SwiftUI
 
@@ -134,3 +135,5 @@ struct FeatureCustomSnoozeSheet: View {
         dismiss()
     }
 }
+
+#endif

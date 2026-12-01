@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureToolOutputImageResolving {
@@ -11,3 +12,5 @@ extension NativeFeatureClient: FeatureToolOutputImageResolving {
         ))
     }
 }
+
+#endif

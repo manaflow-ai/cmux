@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Visible attachment rows resolve their own URLs. Opening a thread does not
@@ -21,3 +22,5 @@ struct FeatureAttachmentContext: Equatable {
             && lhs.environmentID == rhs.environmentID && lhs.wireThreadID == rhs.wireThreadID
     }
 }
+
+#endif

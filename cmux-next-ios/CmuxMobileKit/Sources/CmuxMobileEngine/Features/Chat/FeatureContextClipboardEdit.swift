@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 @MainActor
@@ -49,3 +50,5 @@ enum FeatureContextClipboardEdit {
                       cursor: selection.location + imported.text.utf16.count)
     }
 }
+
+#endif

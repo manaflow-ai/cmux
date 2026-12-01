@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct MarkdownEmbeddedMedia: Equatable, Sendable {
@@ -53,3 +54,5 @@ struct MarkdownEmbeddedMedia: Equatable, Sendable {
         }
     }
 }
+
+#endif

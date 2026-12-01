@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct PairingTarget: Equatable, Sendable {
@@ -287,3 +288,5 @@ private extension URLComponents {
         return copy
     }
 }
+
+#endif

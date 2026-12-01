@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 @MainActor
@@ -11,3 +12,5 @@ extension OrchestrationV2TimelineMetadata {
         return FeatureThreadWorkflowSource(itemID: itemID, threadID: sourceThreadID, runID: runID)
     }
 }
+
+#endif

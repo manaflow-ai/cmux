@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public let usageContractVersion = 6
@@ -169,3 +170,5 @@ public struct UsageSummary: Codable, Equatable, Sendable {
     public let pricing: UsagePricing
     public let scanDurationMs: Int
 }
+
+#endif

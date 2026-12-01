@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Queue previews expand citations for reading; editing and sending retain the original links.
@@ -43,3 +44,5 @@ enum AssistantCitationText {
         return number
     }
 }
+
+#endif

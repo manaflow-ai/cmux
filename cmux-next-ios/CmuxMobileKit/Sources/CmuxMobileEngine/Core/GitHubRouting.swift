@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum GitHubRoutingPermission: String, Codable, CaseIterable, Sendable {
@@ -44,3 +45,5 @@ public struct GitHubRoutingGrant: Codable, Equatable, Sendable {
         return write ? source == .readWrite && target == .readWrite : source != .off && target != .off
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 @MainActor
@@ -82,3 +83,5 @@ struct FeatureThreadUsageLimitsView: View {
         .background(T3Colors.background)
     }
 }
+
+#endif

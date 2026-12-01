@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Observation
 
@@ -165,3 +166,5 @@ final class FeatureServerBrowserModel {
         if stream.streaming { refusals = 0 }
     }
 }
+
+#endif

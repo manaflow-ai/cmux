@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public protocol HTTPTransport: Sendable {
@@ -723,3 +724,5 @@ func endpoint(_ baseURL: URL, path: String, queryItems: [URLQueryItem] = []) -> 
     components.fragment = nil
     return components.url!
 }
+
+#endif

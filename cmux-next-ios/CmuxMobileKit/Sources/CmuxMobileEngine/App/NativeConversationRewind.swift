@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum NativeConversationRewind {
@@ -102,3 +103,5 @@ enum NativeConversationRewind {
         }
     }
 }
+
+#endif

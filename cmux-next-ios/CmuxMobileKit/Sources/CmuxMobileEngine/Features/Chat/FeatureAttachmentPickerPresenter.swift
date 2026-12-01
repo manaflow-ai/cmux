@@ -1,3 +1,4 @@
+#if os(iOS)
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -255,3 +256,5 @@ struct FeatureAttachmentPickerPresenter: UIViewControllerRepresentable {
         }
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 @available(iOS 27, *)
@@ -74,3 +75,5 @@ private struct FeatureThreadToolbarBehavior: ViewModifier {
         }
     }
 }
+
+#endif

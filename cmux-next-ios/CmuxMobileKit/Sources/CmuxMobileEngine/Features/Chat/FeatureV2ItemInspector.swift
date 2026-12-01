@@ -1,3 +1,4 @@
+#if os(iOS)
 import Observation
 import SwiftUI
 import UIKit
@@ -460,3 +461,5 @@ struct FeatureV2TurnFoldButton: View {
         .accessibilityValue(state.expandedIDs.contains(id) ? "Expanded" : "Collapsed")
     }
 }
+
+#endif

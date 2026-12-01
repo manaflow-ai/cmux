@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 public struct PermissionNoticeEnvironment: Identifiable, Equatable, Sendable {
@@ -51,3 +52,5 @@ public struct PermissionUpdateNotice: View {
         }
     }
 }
+
+#endif

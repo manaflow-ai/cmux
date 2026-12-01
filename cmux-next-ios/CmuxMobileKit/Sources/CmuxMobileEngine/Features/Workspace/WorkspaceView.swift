@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -2224,3 +2225,5 @@ private struct ThreadDetailSlot: View, Equatable {
 
     var body: some View { content() }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Charts
 import SwiftUI
 
@@ -695,3 +696,5 @@ extension UsageProviderKind {
         }
     }
 }
+
+#endif

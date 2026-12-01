@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// A small block-level Markdown model used by chat messages.
@@ -811,3 +812,5 @@ private extension Character {
         self == " " || self == "\t"
     }
 }
+
+#endif

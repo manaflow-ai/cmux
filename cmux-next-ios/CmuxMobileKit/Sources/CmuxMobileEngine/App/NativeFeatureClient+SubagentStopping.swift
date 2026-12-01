@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureSubagentStopping {
@@ -24,3 +25,5 @@ extension NativeFeatureClient: FeatureSubagentStopping {
         _ = try await route.client.dispatch(command)
     }
 }
+
+#endif

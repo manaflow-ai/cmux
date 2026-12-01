@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct ServerBrowserNavigation: Decodable, Equatable, Sendable {
@@ -168,3 +169,5 @@ enum ServerBrowserError: LocalizedError {
         }
     }
 }
+
+#endif

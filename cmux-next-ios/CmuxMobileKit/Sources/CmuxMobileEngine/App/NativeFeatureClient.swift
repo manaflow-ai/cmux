@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import OSLog
 
@@ -9317,3 +9318,5 @@ private extension T3Client {
         )
     }
 }
+
+#endif

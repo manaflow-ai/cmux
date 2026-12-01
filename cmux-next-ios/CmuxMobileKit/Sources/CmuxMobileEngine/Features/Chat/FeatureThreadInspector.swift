@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// The workspace places this stack outside the thread's navigation container,
@@ -73,3 +74,5 @@ struct FeatureToolCloseToolbar: ToolbarContent {
         }
     }
 }
+
+#endif

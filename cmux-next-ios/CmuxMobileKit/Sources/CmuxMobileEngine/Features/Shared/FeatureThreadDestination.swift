@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// A destination within a thread. Thread identity stays with the owning route.
@@ -11,3 +12,5 @@ public enum FeatureThreadDestination: Codable, Hashable, Sendable {
     case gitCommit
     case gitBranches
 }
+
+#endif

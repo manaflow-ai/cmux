@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import UIKit
 import UniformTypeIdentifiers
@@ -92,3 +93,5 @@ enum FeatureContextClipboard {
         return result as String
     }
 }
+
+#endif

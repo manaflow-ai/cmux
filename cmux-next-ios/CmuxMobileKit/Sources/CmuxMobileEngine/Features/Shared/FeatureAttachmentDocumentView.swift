@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 import WebKit
@@ -350,3 +351,5 @@ private struct FeatureHTMLPreviewView: UIViewRepresentable {
         }
     }
 }
+
+#endif

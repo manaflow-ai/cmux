@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// A local draft, separate from the delivery queue. Keeping the original
@@ -146,3 +147,5 @@ private extension FeatureQueuedAttachment {
         return upload
     }
 }
+
+#endif

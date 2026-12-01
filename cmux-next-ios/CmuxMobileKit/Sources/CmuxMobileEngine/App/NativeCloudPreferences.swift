@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureCloudPreferencesManaging {
@@ -12,3 +13,5 @@ extension NativeFeatureClient: FeatureCloudPreferencesManaging {
         return try await client.setHoldWebhooksWhileOffline(enabled)
     }
 }
+
+#endif

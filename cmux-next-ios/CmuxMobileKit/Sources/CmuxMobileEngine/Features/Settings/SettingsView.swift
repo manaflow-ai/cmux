@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 enum FeatureSettingsDestination: Hashable {
@@ -656,3 +657,5 @@ private struct SettingsToggleRow: View {
         .frame(minHeight: 56)
     }
 }
+
+#endif

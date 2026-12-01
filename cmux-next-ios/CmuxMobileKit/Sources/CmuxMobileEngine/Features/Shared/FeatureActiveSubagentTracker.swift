@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Keeps only the small part of subagent state that mobile displays. The
@@ -89,3 +90,5 @@ struct FeatureActiveSubagentTracker {
         return Status(rawValue: rawValue)
     }
 }
+
+#endif

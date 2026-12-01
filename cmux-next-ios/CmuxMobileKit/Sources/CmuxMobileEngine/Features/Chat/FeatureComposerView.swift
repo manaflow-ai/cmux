@@ -1,3 +1,4 @@
+#if os(iOS)
 import AVFoundation
 import SwiftUI
 import UIKit
@@ -1730,3 +1731,5 @@ private struct FeatureContextMeter: View {
         min(max(usage, 0), 1)
     }
 }
+
+#endif

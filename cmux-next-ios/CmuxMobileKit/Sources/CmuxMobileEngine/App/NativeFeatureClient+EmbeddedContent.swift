@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureEmbeddedContentClient {
@@ -22,3 +23,5 @@ extension NativeFeatureClient: FeatureEmbeddedContentClient {
             conversationThreadID: context.wireID, payload: payload)
     }
 }
+
+#endif

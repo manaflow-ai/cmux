@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureThreadRecoveryClient {
@@ -70,3 +71,5 @@ extension NativeFeatureClient: FeatureThreadRecoveryClient {
         return recovered
     }
 }
+
+#endif

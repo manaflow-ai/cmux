@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import SwiftUI
 import UIKit
@@ -475,3 +476,5 @@ final class MarkdownRenderCache: @unchecked Sendable {
         max(256, document.revision.utf8Count * 3)
     }
 }
+
+#endif

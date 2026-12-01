@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 extension NativeFeatureClient: FeatureCommandOutputStreaming {
@@ -12,3 +13,5 @@ extension NativeFeatureClient: FeatureCommandOutputStreaming {
         return await route.client.commandOutput(threadID: source.sourceThreadID, itemID: source.itemID)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// An operation on a tool surface that can fail recoverably and be retried unchanged.
@@ -166,3 +167,5 @@ public struct FeatureToolRunState<Operation: Equatable & Sendable>: Sendable, Eq
         self.operation = nil
     }
 }
+
+#endif

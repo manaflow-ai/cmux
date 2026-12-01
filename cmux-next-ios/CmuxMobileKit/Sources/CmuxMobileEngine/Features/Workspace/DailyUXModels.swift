@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public struct FeatureDraftAttachment: Identifiable, Sendable, Equatable {
@@ -1604,3 +1605,5 @@ enum DailyUXModelOptions {
         return model.imageSupportIsUnknown == true || model.supportsImages
     }
 }
+
+#endif

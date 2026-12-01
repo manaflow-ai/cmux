@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum PlatformRouteResolver {
@@ -237,3 +238,5 @@ enum PlatformInAppLinkRouter {
         return snapshot.environments.contains { $0.id == id }
     }
 }
+
+#endif

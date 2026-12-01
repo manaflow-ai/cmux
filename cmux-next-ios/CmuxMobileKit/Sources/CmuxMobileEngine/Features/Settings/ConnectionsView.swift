@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 struct ConnectionsView: View {
@@ -31,7 +32,7 @@ struct ConnectionsView: View {
         .sheet(isPresented: $showingAddConnection) {
             ConnectionOnboardingView(
                 model: model,
-                showsT3ConnectOption: false,
+                showsMacEntry: false,
                 onConnected: {
                     showingAddConnection = false
                     Task { await model.reloadAfterConnection() }
@@ -408,7 +409,7 @@ private struct ConnectionDetailView: View {
         .sheet(isPresented: $showingPairAgain) {
             ConnectionOnboardingView(
                 model: model,
-                showsT3ConnectOption: false,
+                showsMacEntry: false,
                 initialEndpoint: environment?.endpoint,
                 onConnected: {
                     showingPairAgain = false
@@ -578,3 +579,5 @@ private struct SavedConnectionEditView: View {
         .interactiveDismissDisabled(saving)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Also used outside Add Project so a reopened draft retains clone controls.
@@ -55,3 +56,5 @@ struct FeatureProjectCloneStatusView: View {
         Task { await controller.perform(action, clone: clone, client: client) }
     }
 }
+
+#endif

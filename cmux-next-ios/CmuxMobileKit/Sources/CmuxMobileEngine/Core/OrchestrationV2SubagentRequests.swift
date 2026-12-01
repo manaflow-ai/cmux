@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum OrchestrationV2PendingSubagentRequest: String, Codable, Hashable, Sendable {
@@ -78,3 +79,5 @@ public struct OrchestrationV2SubagentRequests: Sendable {
         return children.count == 1 ? "Subagent needs \(need)" : "\(children.count) subagents need \(need)"
     }
 }
+
+#endif

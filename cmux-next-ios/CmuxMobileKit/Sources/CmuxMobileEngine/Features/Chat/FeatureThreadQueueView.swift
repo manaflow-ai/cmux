@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 /// Queue management delegates rich editing to the thread's existing composer.
@@ -150,3 +151,5 @@ struct FeatureThreadQueueView: View {
         Task { _ = await performAction(action) }
     }
 }
+
+#endif

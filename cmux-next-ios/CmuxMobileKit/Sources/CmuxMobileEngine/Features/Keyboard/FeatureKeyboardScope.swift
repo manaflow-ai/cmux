@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -240,3 +241,5 @@ private extension UIResponder {
         FeatureKeyboardScopeRelay.registrations.object(forKey: id as NSString)?.perform(sender)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum FeatureFileViewingMode: Hashable {
@@ -100,3 +101,5 @@ enum FeatureWorkspacePreviewPath {
         return segments.isEmpty ? nil : segments.joined(separator: "/")
     }
 }
+
+#endif

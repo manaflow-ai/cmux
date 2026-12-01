@@ -1,3 +1,4 @@
+#if os(iOS)
 @preconcurrency import AVFoundation
 import SwiftUI
 import UIKit
@@ -330,3 +331,5 @@ private final class QRScannerViewController: UIViewController {
         }
     }
 }
+
+#endif

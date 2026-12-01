@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 public enum OrchestrationProtocolVersion: Int, Codable, Sendable {
@@ -33,3 +34,5 @@ public struct OrchestrationProtocolSelection: Equatable, Sendable {
         version = .v2
     }
 }
+
+#endif

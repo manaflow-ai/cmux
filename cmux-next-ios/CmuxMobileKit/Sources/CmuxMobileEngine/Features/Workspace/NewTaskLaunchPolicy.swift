@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// A branch action targets the selected physical project, even when its repository is grouped.
@@ -68,3 +69,5 @@ enum NewTaskLaunchPolicy {
             : NewTaskWorkspaceDefaults.worktreeBase(in: branches)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 enum RemoteDeviceStreamStatus: String, Sendable {
@@ -74,3 +75,5 @@ enum RemoteDeviceStreamDocument {
         """
     }
 }
+
+#endif

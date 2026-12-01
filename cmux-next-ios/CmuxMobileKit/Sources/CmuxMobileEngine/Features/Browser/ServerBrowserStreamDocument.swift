@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct ServerBrowserControl: Decodable, Equatable, Sendable {
@@ -133,3 +134,5 @@ enum ServerBrowserStreamDocument {
         """
     }
 }
+
+#endif

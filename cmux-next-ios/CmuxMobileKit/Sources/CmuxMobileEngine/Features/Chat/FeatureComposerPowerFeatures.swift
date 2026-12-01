@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Provider- and project-scoped data used by the composer command menu.
@@ -502,3 +503,5 @@ private extension Array where Element == FeatureComposerPathEntry {
         return filter { seen.insert($0.path).inserted }
     }
 }
+
+#endif

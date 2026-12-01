@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 
 extension EnvironmentValues {
@@ -10,3 +11,5 @@ enum FeatureThreadViewport {
         return min(preferred, max(44, viewportHeight * 0.35))
     }
 }
+
+#endif

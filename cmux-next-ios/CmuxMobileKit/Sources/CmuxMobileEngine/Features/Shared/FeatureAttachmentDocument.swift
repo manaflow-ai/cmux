@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 /// Captured files are classified from their recorded MIME type before their name.
@@ -241,3 +242,5 @@ struct FeatureAttachmentText: Equatable, Sendable {
         return try decode(bytes)
     }
 }
+
+#endif

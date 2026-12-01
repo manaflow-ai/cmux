@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 
 struct FeatureWebhookAddress: Equatable {
@@ -28,3 +29,5 @@ struct FeatureWebhookAddress: Equatable {
         }
     }
 }
+
+#endif
