@@ -3666,3 +3666,31 @@ fn cursor_is_hidden_when_target_window_is_behind_cmux_or_offscreen() {
     // No target window (Show Cursor spotlight): floats on top.
     assert_eq!(placement_for(Point { x: 300.0, y: 200.0 }, None, &stack, 999), Placement::AlwaysOnTop);
 }
+
+#[test]
+fn a_call_with_no_window_pins_the_cursor_to_the_window_under_its_point() {
+    use cgwindows::CgWindow;
+    use overlay::window_at;
+
+    let win = |id, pid, layer, frame, alpha| CgWindow {
+        id,
+        pid,
+        layer,
+        frame,
+        title: String::new(),
+        on_screen: true,
+        alpha,
+    };
+    let own = win(30, 999, 0, Rect { x: 0.0, y: 0.0, width: 24.0, height: 24.0 }, 1.0);
+    let clear = win(40, 300, 0, Rect { x: 0.0, y: 0.0, width: 2000.0, height: 2000.0 }, 0.0);
+    let cmux = win(10, 100, 0, Rect { x: 0.0, y: 0.0, width: 800.0, height: 600.0 }, 1.0);
+    let calc = win(20, 200, 0, Rect { x: 100.0, y: 100.0, width: 900.0, height: 400.0 }, 1.0);
+    let stack = vec![own, clear, cmux, calc];
+
+    // The frontmost window under the point, skipping our own panel and invisible windows.
+    assert_eq!(window_at(Point { x: 10.0, y: 10.0 }, &stack, 999), Some(10));
+    // Calc where it shows beside cmux.
+    assert_eq!(window_at(Point { x: 900.0, y: 200.0 }, &stack, 999), Some(20));
+    // The desktop: no window, the cursor floats.
+    assert_eq!(window_at(Point { x: 1500.0, y: 1500.0 }, &stack, 999), None);
+}

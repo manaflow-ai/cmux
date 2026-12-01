@@ -39,6 +39,17 @@ pub const SIZE: f64 = 24.0;
 const TIP: Point = Point { x: 2.5, y: 2.5 };
 /// 120 Hz frame step matching `CmuxAgentCursor` `GlideMotion.dt`.
 const FRAME: Duration = Duration::from_millis(8);
+/// How often a resting cursor checks its window again. The cursor has to be
+/// shown exactly while its window is: when the app is hidden, minimized,
+/// moved to another Space or covered, the cursor goes too, and when the app
+/// comes to the front, which lifts its window over the panel, the panel goes
+/// back above it. Nothing reports those changes to this process, so it reads
+/// the window list (one `CGWindowListCopyWindowInfo`) this often, only while
+/// a cursor is up.
+const REPLACE: Duration = Duration::from_millis(100);
+/// Session-key prefix of Show Cursor's spotlight (`worker.rs`): the only
+/// cursor drawn above every window, since it exists to be found.
+const SPOTLIGHT_PREFIX: &str = "spotlight:";
 /// Pixels per point the kite is drawn at (sharp on Retina, scaled on 1x).
 const SCALE: f64 = 2.0;
 
@@ -310,6 +321,27 @@ pub(super) enum Placement {
     AlwaysOnTop,
 }
 
+/// The window an action at `tip` lands on: the frontmost window under it in
+/// `on_screen` (front to back), not this process's own panel. A call with
+/// no window (a click by screen coordinates) pins the cursor above this
+/// window, so it is hidden and shown with it instead of floating over
+/// every window for as long as it lingers.
+pub(super) fn window_at(tip: Point, on_screen: &[CgWindow], own_pid: i32) -> Option<u32> {
+    on_screen
+        .iter()
+        .find(|w| {
+            w.pid != own_pid
+                && w.alpha > 0.0
+                && w.frame.width >= 2.0
+                && w.frame.height >= 2.0
+                && tip.x >= w.frame.x
+                && tip.x <= w.frame.x + w.frame.width
+                && tip.y >= w.frame.y
+                && tip.y <= w.frame.y + w.frame.height
+        })
+        .map(|w| w.id)
+}
+
 /// Decides whether and at what z-order to show the cursor at `tip`, given `on_screen`
 /// windows ordered front-to-back (`cgwindows::on_screen()`).
 pub(super) fn placement_for(
@@ -356,7 +388,11 @@ fn glide_loop(rx: Receiver<Msg>) {
         let wait = match (glide_to.is_some(), track.shown()) {
             (true, _) => FRAME,
             // A drawn cursor's backstop (classic cmux's feed freshness): see LINGER.
-            (false, true) => LINGER.saturating_sub(last_event.elapsed()),
+            // A cursor on a window checks that window again meanwhile: see REPLACE.
+            (false, true) => {
+                let linger = LINGER.saturating_sub(last_event.elapsed());
+                if tip.is_some() && active_window.is_some() { linger.min(REPLACE) } else { linger }
+            }
             (false, false) => Duration::from_secs(3600),
         };
         let received = rx.recv_timeout(wait);
@@ -374,7 +410,15 @@ fn glide_loop(rx: Receiver<Msg>) {
                 let target_window = session_windows.get(&session).copied();
                 match track.apply(&event) {
                     Draw::Glide(at) => {
-                        active_window = target_window;
+                        // No window named (a click by screen coordinates): the
+                        // window under the point, the one the action lands on.
+                        active_window = target_window.or_else(|| {
+                            if session.starts_with(SPOTLIGHT_PREFIX) {
+                                None
+                            } else {
+                                window_at(at, &cgwindows::on_screen(), std::process::id() as i32)
+                            }
+                        });
                         match tip {
                             // First show: appear at the point, no glide from nowhere.
                             None => {
@@ -413,6 +457,12 @@ fn glide_loop(rx: Receiver<Msg>) {
                     tip = None;
                     active_window = None;
                     on_main(Op::Hide);
+                } else if glide_to.is_none()
+                    && track.shown()
+                    && let (Some(at), Some(window_id)) = (tip, active_window)
+                {
+                    // At rest: follow the window's visibility and z-order (REPLACE).
+                    on_main(Op::Show { tip: at, window_id: Some(window_id) });
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
