@@ -758,12 +758,7 @@ impl Engine {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.app_of(&window);
                 self.authorize(&config, ctx, Access::Observe, Some(&app), false)?;
-                self.cursor.show(CursorEvent::Look {
-                    session: ctx.session.clone(),
-                    label: ctx.label.clone(),
-                    at: Some(center(&window.frame)),
-                    rect: Some(window.frame),
-                });
+                self.show_look(ctx, Some(&window.id), Some(window.frame));
                 let max_nodes = args
                     .get("max_nodes")
                     .and_then(Value::as_u64)
@@ -842,6 +837,7 @@ impl Engine {
             "scroll" => {
                 let window = self.window(need(args, "window_id")?)?;
                 let app = self.act_on(&config, ctx, &window, Delivery::Background, true)?;
+                self.sync_preview_window(ctx, &window, &app);
                 let guarded = self.guard(ctx, "scroll", &window, args, None)?;
                 let target = match guarded.element {
                     Some(element_id) => PointerTarget::Element { window_id: window.id, element_id },
@@ -873,6 +869,7 @@ impl Engine {
                 let window = self.window(need(args, "window_id")?)?;
                 let delivery = parse_delivery(args)?;
                 let app = self.act_on(&config, ctx, &window, delivery, true)?;
+                self.sync_preview_window(ctx, &window, &app);
                 let g = self.pixel_geometry(ctx, &window)?;
                 let from = g.to_global(need_f64(args, "from_x")?, need_f64(args, "from_y")?);
                 let to = g.to_global(need_f64(args, "to_x")?, need_f64(args, "to_y")?);
@@ -1185,6 +1182,7 @@ impl Engine {
     ) -> Result<TargetApp, ToolOutput> {
         let app = self.app_of(window);
         self.authorize(config, ctx, Access::Act, Some(&app), delivery == Delivery::Foreground)?;
+        self.cursor.set_target_window(&ctx.session, Some(&window.id));
         self.sync_menu_policy(config);
         // Background input meets the person's own only where theirs goes:
         // foreground input is system-wide; keys posted to an app reach its key
@@ -1353,6 +1351,7 @@ impl Engine {
             ));
         }
         let app = self.act_on(config, ctx, &window, delivery, true)?;
+        self.sync_preview_window(ctx, &window, &app);
         let target = match target {
             Some(t) => t,
             None => self.pointer_target(ctx, &window, args)?,
@@ -1889,12 +1888,11 @@ impl Engine {
             }
         };
         if look {
-            self.cursor.show(CursorEvent::Look {
-                session: ctx.session.clone(),
-                label: ctx.label.clone(),
-                at: look_rect.as_ref().map(center),
-                rect: look_rect,
-            });
+            let wid = match &target {
+                CaptureTarget::Window(id) => Some(id.as_str()),
+                CaptureTarget::Display(_) => None,
+            };
+            self.show_look(ctx, wid, look_rect);
         }
         // Denied, protected and Never apps never reach an agent's screenshot.
         // Where the display capture can leave whole processes out (macOS:

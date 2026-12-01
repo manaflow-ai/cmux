@@ -24,6 +24,29 @@
  ],
  "strings": {
   "AccountsActions": {
+   "action.accounts.createTeam": {
+    "ar": "إنشاء الفريق…",
+    "bs": "Kreiraj tim…",
+    "da": "Opret team…",
+    "de": "Team erstellen…",
+    "en": "Create Team…",
+    "es": "Crear equipo…",
+    "fr": "Créer l'équipe…",
+    "it": "Crea team…",
+    "ja": "チームを作成…",
+    "km": "បង្កើតក្រុម…",
+    "ko": "팀 만들기…",
+    "nb": "Opprett team…",
+    "pl": "Utwórz zespół…",
+    "pt-BR": "Criar equipe…",
+    "ru": "Создать команду…",
+    "th": "สร้างทีม…",
+    "tr": "Ekip Oluştur…",
+    "uk": "Створити команду…",
+    "vi": "Tạo nhóm…",
+    "zh-Hans": "创建团队…",
+    "zh-Hant": "建立團隊…"
+   },
    "action.accounts.githubConnect": {
     "ar": "ربط GitHub",
     "bs": "Poveži GitHub",
