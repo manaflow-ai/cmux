@@ -537,6 +537,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_ios_fast_cold_mac.py
 
+      - name: Validate the CI iPhone pick takes the pinned or newest iOS runtime, not only iOS 26
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_sim_udid.py
+
       - name: Validate reload-build neither builds acpmux cold nor waits past its deadline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_reload_build_no_cold_wait.py
@@ -1196,7 +1200,7 @@ jobs:
         run: python3 tests/test_ci_workflow_paths_cover_inputs.py
 
       # A fix to a script a push-filtered workflow runs re-runs it on the base (2026-11-29: #67615 fixed
-      # scripts/ci/r2-ephemeral-token.py and cmux-vmd host artifacts stayed red, its filter did not name it).
+      # scripts/ci/r2-ephemeral-token.py and a publish workflow stayed red, its filter did not name it).
       - name: Check that push-filtered workflows start for the scripts they run
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/ci/check-workflow-paths-cover-scripts.py
@@ -2408,18 +2412,6 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_binaries_prune.py
 
-      - name: Validate the cmux-vmd autocloud template bake
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cmux_vmd_autocloud_template.py
-
-      - name: Validate the cmux-vmd host artifacts bundle
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cmux_vmd_host_artifacts.py
-
-      - name: Validate the cmux-vmd patch-reboot drain gate
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_cmux_vmd_patch_reboot.py
-
       - name: Validate the Actions artifact pruner
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_actions_artifact_prune.py
@@ -2809,6 +2801,9 @@ jobs:
       - name: Validate a tree request re-runs a failed run's failed jobs only and stops at 3 attempts
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_rerun.py
+      - name: Validate a tree request re-checks the published tree after its API waits, before any re-run
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_tui_tree_request_rechecks_after_wait.py
       - name: Validate a tree request for a commit with no run of its own takes a same-key neighbour's run
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: python3 tests/test_cmux_tui_tree_request_same_key_neighbour.py

@@ -133,6 +133,7 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
+            ci/test-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
