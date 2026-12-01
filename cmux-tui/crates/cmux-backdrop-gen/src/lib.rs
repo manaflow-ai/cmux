@@ -100,3 +100,8 @@ pub fn encode_png(canvas: &Canvas, seed: u64) -> Result<Vec<u8>, png::EncodingEr
 
 #[cfg(test)]
 mod tests;
+
+// PLANTED compile break (fast-gates proof, cmux-break-plant). Do not merge.
+pub fn planted_rust_break() -> u32 {
+    "not a u32"
+}

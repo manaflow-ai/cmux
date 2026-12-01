@@ -211,3 +211,6 @@ public final class AccountsModel {
         rows[index].reduce(event)
     }
 }
+
+// PLANTED compile break (fast-gates proof, cmux-break-plant). Do not merge.
+let plantedSwiftBreak: Int = "not an int"
