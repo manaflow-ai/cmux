@@ -61,6 +61,34 @@ fn a_hub_move_says_whether_it_carried_the_running_turn() {
     assert_eq!(timing(false).value(80)["carriedRunningTurn"], false);
 }
 
+/// The round-trip probe's board rows offload_{outbound,return}_{transfer,thaw,blackout}_ms read
+/// these from the receipt; it named only the freeze before.
+#[test]
+fn a_hub_move_receipt_names_transfer_thaw_and_blackout() {
+    let timing = Timing {
+        started: std::time::Instant::now(),
+        begin_ms: 100,
+        begun_ms: 220,
+        sent_ms: 260,
+        answer_ms: 610,
+        carried: false,
+        waits: vec![],
+        target: json!({}),
+    };
+    let mut timings = timing.value(650);
+    assert_eq!(timings["freezeMs"], 550);
+    assert_eq!(timings["transferMs"], 350);
+    // Listed after the commit: the chat resolves there at the listing.
+    timing.ready(&mut timings, 720);
+    assert_eq!(timings["thawMs"], 110);
+    assert_eq!(timings["blackoutMs"], 620);
+    // Listed before the answer: the commit ends both.
+    let mut timings = timing.value(650);
+    timing.ready(&mut timings, 650);
+    assert_eq!(timings["thawMs"], 40);
+    assert_eq!(timings["blackoutMs"], 550);
+}
+
 #[test]
 fn a_hub_move_asks_about_the_recorded_env_and_keeps_what_its_target_lacks() {
     let info = json!({"manifestEnv": {"names": ["OPENAI_API_KEY"], "preset": "fast"}});
