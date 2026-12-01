@@ -33,8 +33,7 @@ typedef struct CmuxScreenshotsListing CmuxScreenshotsListing;
 typedef struct CmuxScreenshotsPane CmuxScreenshotsPane;
 
 /*
- Where an environment callback writes its answer (`cmux_screenshots_reply_set`); no call means
- none (nil).
+ A callback's answer (`cmux_screenshots_reply_set`); unset is nil.
  */
 typedef struct CmuxScreenshotsReply CmuxScreenshotsReply;
 
@@ -53,7 +52,7 @@ typedef struct CmuxScreenshotsWalk CmuxScreenshotsWalk;
  */
 typedef struct {
     /*
-     0 nothing to tell (the person's own run), 1 a new tab opened behind, 2 the tab was there.
+     0 nothing (person's run), 1 new tab behind, 2 tab existed.
      */
     uint32_t opened;
     /*
@@ -61,7 +60,7 @@ typedef struct {
      */
     bool listing;
     /*
-     0 none, 1 opened in the background, 2 open but waiting for the person's click.
+     0 none, 1 opened behind, 2 awaits a click.
      */
     uint32_t note;
 } CmuxScreenshotsOpen;
@@ -101,7 +100,7 @@ typedef struct {
  */
 typedef struct {
     /*
-     The path's UTF-8 bytes (the item's identity; its last component is the name).
+     Path UTF-8 bytes (identity; last component is the name).
      */
     const uint8_t *path;
     /*
@@ -123,8 +122,8 @@ typedef struct {
 } CmuxScreenshotsItem;
 
 /*
- What `cmux_screenshots_detect` reads from this Mac. Each callback may be null (no answer).
- Strings are UTF-8 bytes and a length; answers go through `cmux_screenshots_reply_set`.
+ What `cmux_screenshots_detect` reads; null callbacks answer nothing.
+ Answers go via `cmux_screenshots_reply_set`.
  */
 typedef struct {
     /*
@@ -154,42 +153,39 @@ typedef struct {
 } CmuxScreenshotsEnvironment;
 
 /*
- Frees a string this library returned; null does nothing.
+ Frees a returned string.
 
  # Safety
- `string` is null or a string from this library, freed once.
+ Null or ours, freed once.
  */
 void cmux_screenshots_string_free(char *string);
 
 /*
- Whether `url` is the Screenshots page (`cmux://screenshots`, any case).
+ Is `url` `cmux://screenshots` (any case).
 
  # Safety
- `url` is null or `url_len` readable bytes.
+ Null or `url_len` bytes.
  */
 bool cmux_screenshots_page_matches(const uint8_t *url, size_t url_len);
 
 /*
- Whether a preference key names a save folder (`exportPath`, `SaveLocation`; not `NS...` or
- `recent...`).
+ Key names a save folder (`exportPath`, `SaveLocation`; not `NS...`/`recent...`).
 
  # Safety
- `key` is null or `key_len` readable bytes.
+ Null or `key_len` bytes.
  */
 bool cmux_screenshots_looks_like_folder_key(const uint8_t *key, size_t key_len);
 
 /*
- Whether a source whose origin case is `origin` (`system`, `systemPreview`, `tool`,
- `toolHistory`, `custom`) takes dropped files; false for any other name.
+ Whether origin (`system`, `systemPreview`, `tool`, `toolHistory`, `custom`) takes drops.
 
  # Safety
- `origin` is null or `origin_len` readable bytes.
+ Null or `origin_len` bytes.
  */
 bool cmux_screenshots_origin_accepts_drops(const uint8_t *origin, size_t origin_len);
 
 /*
- What a `screenshots.open` run is told once the tab is open (`existing`: it was already there;
- `listing`: it lists). A run's note before the tab opens is its answer for a new tab.
+ The `screenshots.open` note once the tab opens; before, its new-tab answer.
  */
 CmuxScreenshotsOpen cmux_screenshots_open(bool persons_run, bool existing, bool listing);
 
@@ -204,10 +200,10 @@ char *cmux_screenshots_dropped_name(int32_t year,
                                     uint32_t second);
 
 /*
- The name a rename gives the file (the typed name trimmed), or null when it is the current name.
+ Trimmed typed name, or null if unchanged.
 
  # Safety
- `current` and `typed` are null or their lengths' readable bytes.
+ Null or their lengths' bytes.
  */
 char *cmux_screenshots_rename_target(const uint8_t *current,
                                      size_t current_len,
@@ -215,29 +211,27 @@ char *cmux_screenshots_rename_target(const uint8_t *current,
                                      size_t typed_len);
 
 /*
- A rule from its JSON (`{kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}`, a
- source's `rule` from `cmux_screenshots_detect`; a missing field takes the default); null when
- the JSON is not an object. Free it with `cmux_screenshots_rule_free`.
+ A rule from a source's `rule` JSON (missing fields default); null if not an object.
+ Free with `cmux_screenshots_rule_free`.
 
  # Safety
- `json` is null or `json_len` readable bytes.
+ `json` is null or `json_len` bytes.
  */
 CmuxScreenshotsRule *cmux_screenshots_rule_new(const uint8_t *json, size_t json_len);
 
 /*
- Frees a rule; null does nothing.
+ Frees a rule.
 
  # Safety
- `rule` is null or from `cmux_screenshots_rule_new`, freed once.
+ Null or ours, freed once.
  */
 void cmux_screenshots_rule_free(CmuxScreenshotsRule *rule);
 
 /*
- The kind the grid shows a directory entry as (1 image, 2 video, 3 other), or 0 when the rule
- does not list it. `system_kind` is what the system says its extension is.
+ An entry's grid kind (0 unlisted); `system_kind` is its extension's system kind.
 
  # Safety
- `rule` is null or a live rule; `name` is null or `name_len` readable bytes.
+ `rule` null or live; `name` null or `name_len` bytes.
  */
 uint32_t cmux_screenshots_rule_item_kind(const CmuxScreenshotsRule *rule,
                                          uint32_t entry_kind,
@@ -247,10 +241,10 @@ uint32_t cmux_screenshots_rule_item_kind(const CmuxScreenshotsRule *rule,
                                          uint32_t system_kind);
 
 /*
- The position of the newest picture among `entries` (the first listed wins a tie), or -1.
+ Newest picture's index (first wins ties), or -1.
 
  # Safety
- `entries` is null or `count` readable entries whose names are readable.
+ Null or `count` readable entries.
  */
 int64_t cmux_screenshots_newest_picture(const CmuxScreenshotsEntry *entries, size_t count);
 
@@ -260,18 +254,18 @@ int64_t cmux_screenshots_newest_picture(const CmuxScreenshotsEntry *entries, siz
 CmuxScreenshotsListing *cmux_screenshots_listing_new(void);
 
 /*
- Frees a listing; null does nothing.
+ Frees a listing.
 
  # Safety
- `listing` is null or from `cmux_screenshots_listing_new`, freed once.
+ Null or ours, freed once.
  */
 void cmux_screenshots_listing_free(CmuxScreenshotsListing *listing);
 
 /*
- Adds a file of `source`, or moves it to its new place when its path is listed.
+ Adds a `source` file, or moves it if listed.
 
  # Safety
- `listing` is null or a live listing; `path` and `source` are null or their lengths' bytes.
+ Listing null or live; strings null or their bytes.
  */
 void cmux_screenshots_listing_upsert(CmuxScreenshotsListing *listing,
                                      const uint8_t *path,
@@ -283,19 +277,18 @@ void cmux_screenshots_listing_upsert(CmuxScreenshotsListing *listing,
                                      size_t source_len);
 
 /*
- Removes the file at `path`.
+ Removes `path`.
 
  # Safety
- `listing` is null or a live listing; `path` is null or `path_len` readable bytes.
+ Listing null or live; `path` null or its bytes.
  */
 void cmux_screenshots_listing_remove(CmuxScreenshotsListing *listing, const uint8_t *path, size_t path_len);
 
 /*
- Swaps every file of `source` for `items` (a fresh scan of that folder; `count` 0 drops them).
+ Replaces `source`'s files with a fresh scan (`count` 0 drops them).
 
  # Safety
- `listing` is null or a live listing; `source` is null or `source_len` bytes; `items` is null
- or `count` readable items whose paths are readable.
+ Listing null or live; `source` null or its bytes; `items` null or `count` readable.
  */
 void cmux_screenshots_listing_replace(CmuxScreenshotsListing *listing,
                                       const uint8_t *source,
@@ -303,40 +296,30 @@ void cmux_screenshots_listing_replace(CmuxScreenshotsListing *listing,
                                       const CmuxScreenshotsItem *items,
                                       size_t count);
 
-/*
- The number of files listed.
-
- # Safety
- `listing` is null or a live listing.
- */
 size_t cmux_screenshots_listing_count(const CmuxScreenshotsListing *listing);
 
 /*
- The position of the file at `path`, newest first, or -1 when it is not listed.
+ `path`'s index (newest first), or -1.
 
  # Safety
- `listing` is null or a live listing; `path` is null or `path_len` readable bytes.
+ Listing null or live; `path` null or its bytes.
  */
 int64_t cmux_screenshots_listing_position(const CmuxScreenshotsListing *listing, const uint8_t *path, size_t path_len);
 
 /*
- The path of the file at `index` (newest first): its UTF-8 bytes, length in `*len`, valid until
- the listing changes; null (and `*len` 0) past the end.
+ Path at `index` (newest first), lent until changed; null, `*len` 0, past end.
 
  # Safety
- `listing` is null or a live listing; `len` is null or writable.
+ Listing null or live; `len` null or writable.
  */
 const uint8_t *cmux_screenshots_listing_path_at(const CmuxScreenshotsListing *listing, size_t index, size_t *len);
 
 /*
- Writes the positions of the files whose name contains `query` (case- and diacritic-insensitive)
- and whose source is one of `sources` (newline-separated ids; null means every source) into
- `out`, up to `capacity`, newest first. Returns how many match (more than `capacity`: call again
- with a bigger buffer).
+ Writes up to `capacity` positions (newest first) of names containing `query` (case/diacritic
+ blind) from `sources` (newline ids; null: all). Returns the match count; retry if larger.
 
  # Safety
- `listing` is null or a live listing; `query` and `sources` are null or their lengths' bytes;
- `out` is null or `capacity` writable positions.
+ Listing null or live; strings null or their bytes; `out` null or `capacity` writable.
  */
 size_t cmux_screenshots_listing_filter(const CmuxScreenshotsListing *listing,
                                        const uint8_t *query,
@@ -347,11 +330,10 @@ size_t cmux_screenshots_listing_filter(const CmuxScreenshotsListing *listing,
                                        size_t capacity);
 
 /*
- How many files each source lists, as a JSON object of source id to count; null for a null
- listing.
+ JSON source id to file count; null for null.
 
  # Safety
- `listing` is null or a live listing.
+ Null or live.
  */
 char *cmux_screenshots_listing_counts(const CmuxScreenshotsListing *listing);
 
@@ -361,43 +343,42 @@ char *cmux_screenshots_listing_counts(const CmuxScreenshotsListing *listing);
 CmuxScreenshotsGate *cmux_screenshots_gate_new(void);
 
 /*
- Frees a gate; null does nothing.
+ Frees a gate.
 
  # Safety
- `gate` is null or from `cmux_screenshots_gate_new`, freed once.
+ Null or ours, freed once.
  */
 void cmux_screenshots_gate_free(CmuxScreenshotsGate *gate);
 
 /*
- Unlocks the pane `key` (the app then remembers access).
+ Unlocks pane `key`; app remembers access.
 
  # Safety
- `gate` is null or a live gate; `key` is null or `key_len` readable bytes.
+ Gate null or live; `key` null or its bytes.
  */
 void cmux_screenshots_gate_unlock(CmuxScreenshotsGate *gate, const uint8_t *key, size_t key_len);
 
 /*
- Whether the pane `key` was unlocked this launch.
+ Pane `key` unlocked this launch.
 
  # Safety
- `gate` is null or a live gate; `key` is null or `key_len` readable bytes.
+ Gate null or live; `key` null or its bytes.
  */
 bool cmux_screenshots_gate_is_unlocked(const CmuxScreenshotsGate *gate, const uint8_t *key, size_t key_len);
 
 /*
- Whether sources may be detected (some pane is unlocked).
+ Some pane unlocked.
 
  # Safety
- `gate` is null or a live gate.
+ Null or live.
  */
 bool cmux_screenshots_gate_may_detect(const CmuxScreenshotsGate *gate);
 
 /*
- Whether the pane `key`, shown now, starts listing on its own: access is remembered and it is
- not unlocked yet.
+ Pane `key` lists when shown: access remembered, not yet unlocked.
 
  # Safety
- `gate` is null or a live gate; `key` is null or `key_len` readable bytes.
+ Gate null or live; `key` null or its bytes.
  */
 bool cmux_screenshots_gate_starts_when_shown(const CmuxScreenshotsGate *gate,
                                              const uint8_t *key,
@@ -405,22 +386,19 @@ bool cmux_screenshots_gate_starts_when_shown(const CmuxScreenshotsGate *gate,
                                              bool remembers_access);
 
 /*
- Answers an environment callback with `value`'s UTF-8 bytes (the last call wins).
+ Sets a callback's answer (last wins).
 
  # Safety
- `reply` is null or the reply the callback was given; `value` is null or `value_len` bytes.
+ `reply` null or the given one; `value` null or its bytes.
  */
 void cmux_screenshots_reply_set(CmuxScreenshotsReply *reply, const uint8_t *value, size_t value_len);
 
 /*
- The sources the pane lists, in menu order, as JSON: an array of `{id, folder, origin (system,
- systemPreview, tool, toolHistory, custom), tool, toolName, acceptsDrops, rule}`; null when
- `env` is null. `extra_folders` is a JSON array of path strings (anything else: none);
- `find_tools` false lists only macOS's folders and those.
+ Sources in menu order, JSON `[{id, folder, origin, tool, toolName, acceptsDrops, rule}]`;
+ null if `env` is. `extra_folders`: JSON path array. `find_tools` false: macOS's and extras only.
 
  # Safety
- `env` is null or readable with callbacks safe to call during this call; the strings are null or
- their lengths' readable bytes.
+ `env` null or readable, callbacks safe now; strings null or their bytes.
  */
 char *cmux_screenshots_detect(const CmuxScreenshotsEnvironment *env,
                               const uint8_t *home,
@@ -432,7 +410,7 @@ char *cmux_screenshots_detect(const CmuxScreenshotsEnvironment *env,
                               size_t extra_folders_len);
 
 /*
- macOS's screenshot folder: the `location` preference when it is a folder, else the Desktop.
+ The `location` preference if a folder, else Desktop.
 
  # Safety
  As `cmux_screenshots_detect`.
@@ -440,54 +418,48 @@ char *cmux_screenshots_detect(const CmuxScreenshotsEnvironment *env,
 char *cmux_screenshots_system_folder(const CmuxScreenshotsEnvironment *env, const uint8_t *home, size_t home_len);
 
 /*
- A pane with no sources; `listing` reads and watches as soon as sources are set. Free it with
- `cmux_screenshots_pane_free`.
+ Empty pane; `listing` reads once sources are set. Free with `cmux_screenshots_pane_free`.
  */
 CmuxScreenshotsPane *cmux_screenshots_pane_new(bool listing);
 
 /*
- Frees a pane; null does nothing.
+ Frees a pane.
 
  # Safety
- `pane` is null or from `cmux_screenshots_pane_new`, freed once.
+ Null or ours, freed once.
  */
 void cmux_screenshots_pane_free(CmuxScreenshotsPane *pane);
 
 /*
- Starts reading and watching; false when it already was. On true the app reads every source
- and watches the state's `watched` folders.
+ Starts; false if started. On true the app reads all and watches `watched`.
 
  # Safety
- `pane` is null or a live pane.
+ Null or live.
  */
 bool cmux_screenshots_pane_start(CmuxScreenshotsPane *pane);
 
 /*
- Stops reading and watching (access was taken back): forgets failed reads and entered
- subfolders.
+ Access revoked: stops, forgets failures and subfolders.
 
  # Safety
- `pane` is null or a live pane.
+ Null or live.
  */
 void cmux_screenshots_pane_pause(CmuxScreenshotsPane *pane);
 
 /*
- Shows these sources: `json` is an array, in menu order, of `{id, label, folder, acceptsDrops,
- rule: {kinds, extraImageExtensions, namePrefixes, depth, folderPrefix}}` (an entry without an
- id or a folder is skipped). Returns `{changed, removed: [id], read: [id]}`: when changed, the
- app drops the removed sources' reads and files and reads the `read` ones (when listing).
+ Sets sources (JSON array, menu order, `{id, label, folder, acceptsDrops, rule}`; no id or
+ folder: skipped). Returns `{changed, removed: [id], read: [id]}` for the app to act on.
 
  # Safety
- `pane` is null or a live pane; `json` is null or `json_len` readable bytes.
+ Pane null or live; `json` null or its bytes.
  */
 char *cmux_screenshots_pane_set_sources(CmuxScreenshotsPane *pane, const uint8_t *json, size_t json_len);
 
 /*
- Takes a finished read of source `id`: `folders_json` is the JSON array of the folders it
- covered (read when `readable`). False when `id` is no longer a source (the app drops the read).
+ Takes source `id`'s read (`folders_json`); false if `id` is gone.
 
  # Safety
- `pane` is null or a live pane; `id` and `folders_json` are null or their lengths' bytes.
+ Pane null or live; strings null or their bytes.
  */
 bool cmux_screenshots_pane_read_done(CmuxScreenshotsPane *pane,
                                      const uint8_t *id,
@@ -497,40 +469,35 @@ bool cmux_screenshots_pane_read_done(CmuxScreenshotsPane *pane,
                                      size_t folders_json_len);
 
 /*
- The pane's state: `{listing, accessMissing, unreadable: [id], watched: [path] or null}`
- (`watched` null when not listing: the app keeps its watches as they are).
+ `{listing, accessMissing, unreadable, watched}`; `watched` null: keep watches.
 
  # Safety
- `pane` is null or a live pane.
+ Null or live.
  */
 char *cmux_screenshots_pane_state(const CmuxScreenshotsPane *pane);
 
 /*
- The id of the source a drop is saved into: `selected` (null or empty for none) when it takes
- drops, else the first that does; null when none does.
+ Drop target: `selected` if it takes drops, else the first that does, or null.
 
  # Safety
- `pane` is null or a live pane; `selected` is null or `selected_len` readable bytes.
+ Pane null or live; `selected` null or its bytes.
  */
 char *cmux_screenshots_pane_drop_source(const CmuxScreenshotsPane *pane, const uint8_t *selected, size_t selected_len);
 
 /*
- The id of the source whose folder holds `path` (the deepest), or null.
+ Deepest source holding `path`, or null.
 
  # Safety
- `pane` is null or a live pane; `path` is null or `path_len` readable bytes.
+ Pane null or live; `path` null or its bytes.
  */
 char *cmux_screenshots_pane_source_containing(const CmuxScreenshotsPane *pane, const uint8_t *path, size_t path_len);
 
 /*
- What a watch event of `folder` asks: `names_json` is the JSON array of the changed entries'
- names, null for an event that is not a list of names. Returns null for nothing,
- `{"rescan": id}` to read the source again, or `{"source": id, "relist": bool, "paths": [path]}`
- to look at each path alone (`cmux_screenshots_pane_entry_action`) and then read the source
- again when `relist`.
+ A `folder` event (`names_json`: changed names, or null): null, `{"rescan": id}`, or
+ `{"source", "relist", "paths"}` for `cmux_screenshots_pane_entry_action` then a reread.
 
  # Safety
- `pane` is null or a live pane; `folder` and `names_json` are null or their lengths' bytes.
+ Pane null or live; strings null or their bytes.
  */
 char *cmux_screenshots_pane_change(const CmuxScreenshotsPane *pane,
                                    const uint8_t *folder,
@@ -539,14 +506,11 @@ char *cmux_screenshots_pane_change(const CmuxScreenshotsPane *pane,
                                    size_t names_json_len);
 
 /*
- What a looked-at `path` of a watch event of `folder` in source `id` does to the listing:
- 0 remove it, 1 read the source again (a subfolder the rule enters), 2 list it. `entry` is
- what the disk says is at `path` now (its name, kind, hidden flag and system kind), null when
- it is gone.
+ For an event `path`: 0 remove, 1 reread (entered subfolder), 2 list. `entry`: disk now,
+ null if gone.
 
  # Safety
- `pane` is null or a live pane; `id`, `folder` and `path` are null or their lengths' bytes;
- `entry` is null or one readable entry whose name is readable.
+ Pane null or live; strings null or their bytes; `entry` null or readable.
  */
 uint32_t cmux_screenshots_pane_entry_action(const CmuxScreenshotsPane *pane,
                                             const uint8_t *id,
@@ -558,39 +522,35 @@ uint32_t cmux_screenshots_pane_entry_action(const CmuxScreenshotsPane *pane,
                                             const CmuxScreenshotsEntry *entry);
 
 /*
- A read of the folder at `root` under `rule` (the rule is copied). Free it with
- `cmux_screenshots_walk_free`; null when `rule` is null.
+ Reads `root` under a copied `rule`; null if `rule` is. Free: `cmux_screenshots_walk_free`.
 
  # Safety
- `rule` is null or a live rule; `root` is null or `root_len` readable bytes.
+ `rule` null or live; `root` null or its bytes.
  */
 CmuxScreenshotsWalk *cmux_screenshots_walk_new(const CmuxScreenshotsRule *rule, const uint8_t *root, size_t root_len);
 
 /*
- Frees a walk; null does nothing.
+ Frees a walk.
 
  # Safety
- `walk` is null or from `cmux_screenshots_walk_new`, freed once.
+ Null or ours, freed once.
  */
 void cmux_screenshots_walk_free(CmuxScreenshotsWalk *walk);
 
 /*
- The next folder to list (the caller frees it), or null when the read is done. Hand its
- listing to `cmux_screenshots_walk_listed` before asking again.
+ Next folder (caller frees), null when done; answer via `cmux_screenshots_walk_listed`.
 
  # Safety
- `walk` is null or a live walk.
+ Null or live.
  */
 char *cmux_screenshots_walk_next(CmuxScreenshotsWalk *walk);
 
 /*
- Takes the listing of the folder `cmux_screenshots_walk_next` named (`readable` false: it could
- not be read) and writes into `kinds` the kind each entry is listed as (1 image, 2 video,
- 3 other; 0: not listed, or a subfolder the walk reads next).
+ Takes the named folder's listing (`readable` false: unreadable); writes kinds (0: unlisted
+ or subfolder next).
 
  # Safety
- `walk` is null or a live walk; `entries` is null or `count` readable entries whose names are
- readable; `kinds` is null or `count` writable values.
+ `walk` null or live; `entries`, `kinds` null or `count` long.
  */
 void cmux_screenshots_walk_listed(CmuxScreenshotsWalk *walk,
                                   bool readable,
@@ -599,12 +559,10 @@ void cmux_screenshots_walk_listed(CmuxScreenshotsWalk *walk,
                                   uint32_t *kinds);
 
 /*
- What the read found, as JSON `{"folders": [...], "readable": bool}` (the caller frees it):
- every folder listed (the source's and each subfolder entered), and false when the source's
- own folder could not be read. Null when `walk` is null.
+ JSON `{"folders", "readable"}` (caller frees): folders listed; false if root unreadable.
 
  # Safety
- `walk` is null or a live walk.
+ Null or live.
  */
 char *cmux_screenshots_walk_result(const CmuxScreenshotsWalk *walk);
 
