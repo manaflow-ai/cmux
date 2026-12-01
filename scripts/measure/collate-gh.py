@@ -93,7 +93,7 @@ def run_pass(name, root, acpmux, agents, rounds, collate):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--acpmux", required=True)
+    ap.add_argument("--acpmux", required=True, type=os.path.abspath)
     ap.add_argument("--agents", type=int, default=10)
     ap.add_argument("--rounds", type=int, default=6)
     a = ap.parse_args()

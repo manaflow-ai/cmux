@@ -93,6 +93,9 @@ pub const SCAN_SLOTS_ENV: &str = "ACPMUX_COLLATE_SCAN_SLOTS";
 pub const SCAN_CPU_ENV: &str = "ACPMUX_COLLATE_SCAN_CPU_S";
 /// The shim folder's name under `$ACPMUX_HOME`.
 pub const SHIM_DIR: &str = "collate-shims";
+/// The shim folder a shim was written in, which it hands acpmux: the folder it leaves off `PATH`
+/// whatever `ACPMUX_HOME` the caller has.
+pub const SHIM_DIR_ENV: &str = "CMUX_COLLATE_SHIM_DIR";
 /// The programs that get a shim.
 pub const SHIMMED: &[&str] = &["git", "gh", "rg", "ugrep", "ug", "find"];
 /// The `git` subcommands the `git` shim hands to acpmux; every other `git` call never starts it.
@@ -104,7 +107,7 @@ const DEFAULT_SCAN_CPU_S: u64 = 1800;
 /// The longest a caller waits for another's fetch or list before it runs its own beside it.
 const LOCK_WAIT: Duration = Duration::from_secs(900);
 /// The longest a scan waits for a slot before it runs anyway (fail open).
-const SLOT_WAIT: Duration = Duration::from_secs(600);
+const SLOT_WAIT: Duration = Duration::from_secs(30);
 /// The most output one shared result keeps; a bigger one is not shared.
 const MAX_KEPT: usize = 4 << 20;
 /// A depth limit at or under this keeps a search light.
@@ -162,7 +165,8 @@ pub fn shim_script(bin: &Path, dir: &Path, program: &str) -> String {
         "[ -z \"${{{DONE_ENV}:-}}\" ] && [ \"${{{KILL_ENV}:-}}\" != 0 ] && [ \"${{{KILL_ENV}:-}}\" != off ] && [ \"${{{KILL_ENV}:-}}\" != false ]"
     );
     let shim_prog = sh_word(&format!("{SHIM_PREFIX}{program}"));
-    let to_acpmux = format!("exec {bin} run-vm --shim {shim_prog} -- \"$@\"");
+    let to_acpmux =
+        format!("{SHIM_DIR_ENV}={dir_w} exec {bin} run-vm --shim {shim_prog} -- \"$@\"");
     let decide = if program == "git" {
         let words = GIT_WORDS.join("|");
         format!(
@@ -246,7 +250,10 @@ pub fn session_path(current: &str) -> Option<String> {
 /// `ugrep` and `find` read none of them.
 pub fn shim_main(program: &str, args: &[String]) -> i32 {
     let path = std::env::var("PATH").unwrap_or_default();
-    let path_env = crate::placement::exec_router::strip(&path, &shim_dir().to_string_lossy());
+    let mut path_env = crate::placement::exec_router::strip(&path, &shim_dir().to_string_lossy());
+    if let Ok(written_in) = std::env::var(SHIM_DIR_ENV) {
+        path_env = crate::placement::exec_router::strip(&path_env, &written_in);
+    }
     // The real program, found on the PATH without the shims.
     let real = which(program, &path_env).unwrap_or_else(|| PathBuf::from(program));
     let real_s = real.to_string_lossy().into_owned();
@@ -330,17 +337,23 @@ fn which(program: &str, path: &str) -> Option<PathBuf> {
     if program.contains('/') {
         return Some(PathBuf::from(program));
     }
-    path.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join(program)).find(|p| {
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        }
-        #[cfg(not(unix))]
-        {
-            p.is_file()
-        }
-    })
+    // Never a collate shim, whichever acpmux home wrote it: a shim that found itself would run
+    // itself again, forever.
+    path.split(':')
+        .filter(|d| !d.is_empty() && Path::new(d).file_name().is_none_or(|n| n != SHIM_DIR))
+        .map(|d| Path::new(d).join(program))
+        .find(|p| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::metadata(p)
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            }
+            #[cfg(not(unix))]
+            {
+                p.is_file()
+            }
+        })
 }
 
 /// Runs `program args` as asked: on Unix this process becomes it (`exec_replace`, exactly this
