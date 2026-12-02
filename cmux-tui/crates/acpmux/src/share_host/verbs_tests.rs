@@ -107,7 +107,7 @@ fn a_refused_move_says_why_in_words_and_sends_nothing_else() {
     let err = move_share(&|m, p, b| hub.call(m, p, b), OWN, SESSION, Side::Viewer, "laptop")
         .expect_err("refused")
         .to_string();
-    assert!(err.contains("Laptop") && err.contains("allow it first"), "{err}");
+    assert!(err.starts_with("The current host must allow Laptop first"), "{err}");
     assert_eq!(hub.writes().len(), 1, "no end and no retry after a refusal");
 }
 
@@ -134,6 +134,23 @@ fn start_shares_this_machine_to_the_named_device() {
             Some(json!({"hostId": OWN, "viewerId": LAPTOP, "scope": "view"}))
         )]
     );
+}
+
+#[test]
+fn sharing_off_names_the_proposed_host_for_start_and_both_moves() {
+    let hub =
+        FakeHub::new(|m, p, b| if m == "POST" { refusal("not_shared") } else { account(m, p, b) });
+    let call = |m: &str, p: &str, b: Option<&Value>| hub.call(m, p, b);
+    for (result, host) in [
+        (start(&call, OWN, "Laptop", true), "This device"),
+        (move_share(&call, OWN, SESSION, Side::Viewer, "Studio"), "The current host"),
+        (move_share(&call, OWN, SESSION, Side::Host, "Studio"), "Studio"),
+    ] {
+        assert_eq!(
+            result.expect_err("sharing is off").to_string(),
+            format!("{host} does not share its screen")
+        );
+    }
 }
 
 #[test]
