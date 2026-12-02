@@ -16,7 +16,7 @@ extension FeedWebEngineBoundTests {
         for attempt in 0 ..< 3 {
             await Self.withRig(rows: 48, "rest-\(attempt)", salt: " (\(UUID().uuidString.prefix(8)))", waitsForRest: false) { rig in
                 let rest = await Self.restingWithRowsShown(rig, seconds: 30)
-                Self.report("rest-\(attempt)", "rest=\(rest.line) marks=\(rig.list.movingMarks) "
+                Self.report("rest-\(attempt)", "rest=\(rest.line) \(rest.load) marks=\(rig.list.movingMarks) "
                     + "heights=[\(rig.list.heightReports.joined(separator: " "))] timeline: \(rest.timeline.joined(separator: " | "))")
                 #expect(rest.rested, "attempt \(attempt): the Feed was not at rest within 30 s: \(rest.why)")
             }

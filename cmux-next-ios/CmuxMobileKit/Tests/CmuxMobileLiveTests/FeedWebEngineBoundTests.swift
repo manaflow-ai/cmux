@@ -110,14 +110,24 @@ import UIKit
         var rest = Rest()
         var failedChecks: [String: Int] = [:]
         var checks = 0
+        var lastCheck = start
+        var lastNow = ""
+        let createdBefore = renderer.census.created
         await wait(seconds: seconds, in: rig.window) {
             rest.blockers = restBlockers(rig)
             checks += 1
-            // Each change in what stands in the way (cmux#72002), the first 30.
+            // The longest gap between two checks: a main thread other suites starve (load) leaves long gaps; a list
+            // that keeps itself from resting (a loop) does not.
+            let checked = Date()
+            rest.maxGap = max(rest.maxGap, checked.timeIntervalSince(lastCheck))
+            lastCheck = checked
+            // Each change in what stands in the way (cmux#72002), the first 30, with the web views made since the
+            // wait began.
             let now = rest.blockers.isEmpty ? "rest" : rest.blockers.joined(separator: " ")
-            if now != rest.timeline.last.map({ String($0.drop { $0 != " " }.dropFirst()) }), rest.timeline.count < 30 {
-                rest.timeline.append(String(format: "t=%.2f ", Date().timeIntervalSince(start)) + now)
+            if now != lastNow, rest.timeline.count < 30 {
+                rest.timeline.append(String(format: "t=%.2f made=%d ", checked.timeIntervalSince(start), renderer.census.created - createdBefore) + now)
             }
+            lastNow = now
             // Each condition once per check, however many rows it blocks.
             for name in Set(rest.blockers.map { String($0.prefix { $0 != "=" && $0 != "[" && $0 != "(" }) }) { failedChecks[name, default: 0] += 1 }
             guard rest.blockers.isEmpty else { return false }
@@ -126,6 +136,8 @@ import UIKit
             return true
         }
         rest.failedChecks = failedChecks.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)/\(checks)" }.joined(separator: ", ")
+        rest.checks = checks
+        rest.made = renderer.census.created - createdBefore
         return rest
     }
 
@@ -138,6 +150,12 @@ import UIKit
         var failedChecks = ""
         /// Each change in the blockers during the wait, timed from its start.
         var timeline: [String] = []
+        /// Checks the wait made, the longest gap between two (seconds), and the web views made during it.
+        var checks = 0
+        var maxGap: Double = 0
+        var made = 0
+        /// For the log: how the wait went.
+        var load: String { String(format: "checks=%d maxGap=%.2fs madeDuringWait=%d", checks, maxGap, made) }
         var why: String { rested ? "" : "\(blockers.joined(separator: " ")) (failed checks: \(failedChecks))" }
         /// For the log: `yes(1.23s)` or `none`.
         var line: String { rested ? String(format: "yes(%.2fs)", seconds ?? 0) : "none" }
@@ -339,7 +357,7 @@ import UIKit
             let made = after.created - before.created
             let rows = Self.holders(rig.table)
             // "rest=none": the Feed was not at rest within 30 s, and the walk was judged by `tookOnScreen`.
-            Self.report("ax-walk", "rows=\(n) rest=\(rest.line) restWhy=[\(rest.why)] restTimeline=[\(rest.rested ? "" : rest.timeline.joined(separator: " | "))] visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
+            Self.report("ax-walk", "rows=\(n) rest=\(rest.line) restWhy=[\(rest.why)] restTimeline=[\(rest.rested ? "" : rest.timeline.joined(separator: " | "))] restLoad=[\(rest.load)] heights=[\(rest.rested ? "" : rig.list.heightReports.joined(separator: " "))] visible=\(visible) shownHolding=\(shownHolding) tookOnScreen=\(tookOnScreen) kept=\(kept.count) heldWhenMade=\(heldWhenMade) made=\(made) offScreenHolders=\(offScreenHolders) feedHosts=\(Self.feedHosts) before{\(before)} after{\(after)} \(rows) hosts: \(Self.hostPlaces(rig.table))")
             // Not at rest in cmux#72002's state (every row on screen holding its web view, nothing waiting): a known
             // issue until that is settled. Any other way of not resting (a host waiting, a row on screen holding none)
             // fails.
