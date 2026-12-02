@@ -78,7 +78,9 @@ struct AgentPaneDocumentCoverTests {
         if !withoutCover, cover.isShown, cover.view.superview === view, !cover.view.isHidden {
             return cover.showsPicture && cover.view.layer?.contents != nil ? .picture : .loading
         }
-        if view.loadingView.superview === view, !view.loadingView.isHidden { return .loading }
+        // A loading state that fades out shows the page through it (the page is opaque under it): only one that
+        // stays is the loading state. On a Mac with a display its 120 ms fade outlived the tests' next look.
+        if view.loadingView.superview === view, !view.loadingView.isHidden, !view.loadingView.isLeaving { return .loading }
         // The cover's own hiding of the page does not count in the before.
         let hiddenByCover = withoutCover && cover.isShown
         let pageVisible = hiddenByCover || (view.pageContent.alphaValue > 0 && !view.holdsPageAway)
