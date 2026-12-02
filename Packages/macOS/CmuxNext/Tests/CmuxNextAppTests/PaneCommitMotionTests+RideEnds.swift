@@ -11,18 +11,14 @@ import Testing
 /// (Aziz, 2026-12-01: "the terminal disappears briefly towards the end of the full screen transition ... should keep
 /// terminal alive until the very end of the transition"). Panes that do not move (a zoom's covered panes) hear nothing.
 extension PaneCommitMotionTests {
-    /// What each harness content heard, by view, in order (``PaneLayoutCommitTests/Content``).
-    static var rides: [ObjectIdentifier: [String]] = [:]
-
     /// What the content of `pane` heard since its rides were last forgotten; "no content" for a pane with none.
     static func heard(_ harness: Commit.Harness, _ pane: PaneID) -> [String] {
-        guard let content = harness.provider.contents[pane] else { return ["no content"] }
-        return rides[ObjectIdentifier(content)] ?? []
+        harness.provider.contents[pane]?.rideLog ?? ["no content"]
     }
 
-    /// Forgets what the contents of `harness` heard (a view's identifier can be an earlier test's).
+    /// Forgets what the contents of `harness` heard so far.
     static func forgetRides(_ harness: Commit.Harness) {
-        for content in harness.provider.contents.values { rides[ObjectIdentifier(content)] = nil }
+        for content in harness.provider.contents.values { content.rideLog = [] }
     }
 
     /// A zoom: the pane that zooms hears its move begin in the frame that shows the zoom and end once at the motion's
