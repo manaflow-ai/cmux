@@ -1,8 +1,7 @@
 // l10n-allow-file: test fixtures, not shipped UI.
-// Cmd+N, Cmd+D and Cmd+Shift+D open a New Tab page that starts as the chat the person last sent in: its
-// agent, model, place and folder (Austin 2026-12-01: Cmd+N from a chat on Fable 5.2 opened on Opus 5.5,
-// New Tab's own last pick, because a pick in a started chat was never remembered after #63966; then
-// "instead of cmd N doing it from the last selected workspace, maybe we just do the last used one").
+// Cmd+N, Cmd+D and Cmd+Shift+D open a New Tab page that starts as the chat the person is on, else the
+// chat they were on last (Austin 2026-12-01: Cmd+N from a chat on Fable 5.2 opened on Opus 5.5, New
+// Tab's own last pick, because a pick in a started chat was never remembered after #63966).
 import { beforeEach, expect, test } from "bun:test";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { importWithDom } from "./support/importWithDom";
@@ -18,9 +17,6 @@ const { HELD_EFFORT_ID, HELD_FAST_ID } = await importWithDom(() => import("../sr
 const { newTabStart } = await importWithDom(() => import("../src/agent-session/acpmux/newtab/chipDefaults"));
 const { noteSelectedChat, selectedChatPlace } = await importWithDom(
   () => import("../src/agent-session/acpmux/selectedChatPick"),
-);
-const { cloudPickChoices, startedProjectChoices } = await importWithDom(
-  () => import("../src/agent-session/acpmux/newtab/startedProject"),
 );
 
 const store = new Map<string, string>();
@@ -84,41 +80,8 @@ test("Cmd+N from a chat on Fable starts on Fable, not New Tab's last pick", () =
   noteSelectedChat({ harness: "claude-sr2", model: "claude-fable-5-2", folder: FOLDER, place: { kind: "local" } });
   expect(nextNewTab()).toEqual({ harness: "claude-sr2", model: "claude-fable-5-2" });
   // The app keeps it for the next launch and for pages it seeds.
-  expect(sent).toContainEqual({ agent: "claude-sr2", model: "claude-fable-5-2", folder: FOLDER });
+  expect(sent.at(-1)).toEqual({ agent: "claude-sr2", model: "claude-fable-5-2", folder: FOLDER });
   expect(lastNewChatPlace()).toEqual({ kind: "local" });
-});
-
-test("a send in a local chat makes its folder the next New Tab's folder", () => {
-  noteSelectedChat({
-    harness: "claude",
-    model: "claude-opus-5-5",
-    folder: "/Users/you/src/a",
-    place: { kind: "local" },
-  });
-  noteSelectedChat({
-    harness: "claude",
-    model: "claude-opus-5-5",
-    folder: "/Users/you/src/b/",
-    place: { kind: "local" },
-  });
-  expect(startedProjectChoices(undefined)[0]).toBe("/Users/you/src/b");
-  // The app keeps it across launches (`newTab.remember` `started`).
-  expect(sent).toContainEqual({ started: "/Users/you/src/b" });
-});
-
-test("a send in a Cloud chat on a repository makes it Cloud's next folder; a machine path does not", () => {
-  noteSelectedChat({ harness: "codex", model: "gpt-6.2-sol", folder: "github:acme/api", place: { kind: "cloud" } });
-  expect(cloudPickChoices()[0]).toBe("github:acme/api");
-  expect(sent).toContainEqual({ cloudStarted: "github:acme/api" });
-  // A Cloud machine's own checkout is no folder of this Mac: Cloud keeps its last repository.
-  noteSelectedChat({
-    harness: "codex",
-    model: "gpt-6.2-sol",
-    folder: "/home/cmux/work/api-1",
-    place: { kind: "cloud" },
-  });
-  expect(cloudPickChoices()[0]).toBe("github:acme/api");
-  expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
 });
 
 test("a New Tab opened from no chat starts as the chat the person was on last", () => {
@@ -141,13 +104,12 @@ test("a model saved by a chat pick does not override the chat the person is on",
   expect(nextNewTab(FOLDER, catalog)).toEqual({ harness: "claude", model: "claude-fable-5-2" });
 });
 
-test("sending in the same chat again remembers nothing new", () => {
+test("focusing the same chat again remembers nothing new", () => {
   const chat = { harness: "claude", model: "claude-fable-5-2", folder: FOLDER, place: { kind: "local" as const } };
   noteSelectedChat(chat);
   const before = store.get("cmux.acpmux.lastPick");
-  const posted = sent.length;
   noteSelectedChat(chat);
-  expect(sent).toHaveLength(posted);
+  expect(sent).toHaveLength(1);
   expect(store.get("cmux.acpmux.lastPick")).toBe(before);
 });
 
