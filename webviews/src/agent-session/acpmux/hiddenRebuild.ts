@@ -23,7 +23,7 @@
 // leaves it to its own visibility, as before.
 
 import { pageDrawn } from "../../pages/shared/drawnAway";
-import { isPageError } from "../../pages/shared/pageClient";
+import { isPageError, type PageClient } from "../../pages/shared/pageClient";
 import { prepareSwap } from "../../pages/shared/swapHandoff";
 import { pageReleaseHold } from "../../pages/shared/webSwap";
 import { pageHostClient } from "./pageHostClient";
@@ -75,15 +75,22 @@ export interface HiddenRebuildOptions {
   askHost?: () => Promise<boolean | null>;
 }
 
+/** Host answers that mean "no such op here": the app's router (`cmux.protocol.unknown_op`) and the browser and dev
+ * host (../../dev-host/host.ts `unsupported`, `native.unsupported`), which every page in a browser tab and
+ * chat-100k-flat's pages run on. Before, the dev host's answer read as a failed ask: grown x5 hid 4 pages of ~200k
+ * frames, each look said block=null then "cmux.page.sight needs the cmux host", and none rebuilt. */
+const NO_SIGHT_OP = new Set(["cmux.protocol.unknown_op", "native.unsupported"]);
+
 /** `cmux.page.sight` on the page host: true in sight, false out of sight, null for a host without the op. */
-export async function askHostSight(): Promise<boolean | null> {
-  const client = pageHostClient();
+export async function askHostSight(
+  client: Pick<PageClient, "call"> | null = pageHostClient(),
+): Promise<boolean | null> {
   if (!client) return null;
   try {
     const reply = await client.call<{ inSight?: unknown }>(PAGE_SIGHT_OP, {});
     return reply?.inSight !== false;
   } catch (error) {
-    if (isPageError(error) && error.code === "cmux.protocol.unknown_op") return null;
+    if (isPageError(error) && NO_SIGHT_OP.has(error.code)) return null;
     throw error;
   }
 }
@@ -117,7 +124,7 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
   const recheckMs = options.recheckMs ?? RECHECK_MS;
   const minGapMs = options.minGapMs ?? MIN_GAP_MS;
   const now = options.now ?? Date.now;
-  const askHost = options.askHost ?? askHostSight;
+  const askHost = options.askHost ?? (() => askHostSight());
   const reload = options.reload ?? (() => view.location.reload());
   const timers: HiddenRebuildTimers = options.timers ?? {
     set: (run, ms) => view.setTimeout(run, ms),
@@ -138,7 +145,8 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     timer = undefined;
     const block = rebuildBlock(doc, grownFrames, minGapMs, now());
     if (block === "shown") return;
-    if (block && block !== "small" && block !== held) {
+    // "small" too: chat-100k-flat grown x5 hid 4 pages of ~200k records each and read neither a rebuild nor a hold.
+    if (block && block !== held) {
       held = block;
       console.info(`cmux.hiddenRebuildHeld ${block} frames=${frames}`);
     }
@@ -151,6 +159,11 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
         rebuild();
       },
       () => {
+        // Said once too: a host whose every answer fails kept every grown page silently before.
+        if (held !== "sight") {
+          held = "sight";
+          console.info(`cmux.hiddenRebuildHeld sight frames=${frames}`);
+        }
         if (asked === epoch) timer = timers.set(look, recheckMs);
       },
     );
@@ -161,9 +174,13 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     try {
       view.sessionStorage.setItem(LAST_REBUILD_KEY, String(now()));
     } catch {
+      console.info(`cmux.hiddenRebuildHeld storage frames=${frames}`);
       return;
     }
-    if (!prepareSwap(doc)) return;
+    if (!prepareSwap(doc)) {
+      console.info(`cmux.hiddenRebuildHeld swap frames=${frames}`);
+      return;
+    }
     console.info(`cmux.hiddenRebuild frames=${frames}`);
     reload();
   };
