@@ -3,7 +3,6 @@
 
 /// `server.loopback_forward` from cmux-tui.json. An invalid value turns
 /// forwarding off instead of widening access.
-use cmux_tui_core::server::loopback_forward::MuxLoopbackForwardExt;
 pub(crate) fn loopback_forward_policy(
     value: Option<&serde_json::Value>,
 ) -> cmux_tui_core::server::LoopbackForwardPolicy {

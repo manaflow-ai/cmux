@@ -55,6 +55,11 @@ export interface ChooseResult {
   path: string;
 }
 
+export interface DiffOpenParams {
+  path: string;
+  source: DiffSource;
+}
+
 /** One row of a `cmux.picker.list` listing. */
 export interface PickerEntry {
   name: string;

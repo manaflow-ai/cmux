@@ -2,7 +2,6 @@
 //! test surface runtime; actual updater execution/exit needs a native journey.
 
 use super::*;
-use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 
 #[path = "agent_cli_intent_tests.rs"]
 mod intents;

@@ -27,21 +27,10 @@ test("a dropped connection reads as unreachable, with Retry", () => {
     "premature close",
     "other side closed",
     "504 Gateway Timeout",
-    "There was a network issue connecting to the server, please try again.",
   ]) {
     expect(failureKind(message), message).toBe("unreachable");
   }
   expect(failureRecovery("unreachable")).toBe("retry");
-});
-
-test("Antigravity executor model-not-found errors read as model-not-found with Switch model", () => {
-  for (const message of [
-    "agent executor error: generating and executing: unknown model key MODEL_PLACEHOLDER_M532: model not found",
-    "failed to construct executor: unknown model key MODEL_PLACEHOLDER_M532: model not found",
-  ]) {
-    expect(failureKind(message), message).toBe("model-not-found");
-  }
-  expect(failureRecovery("model-not-found")).toBe("switch-model");
 });
 
 test("sign-in words in the request's address are not a sign-in", () => {

@@ -169,8 +169,12 @@ extension PinCommands {
             guard let op = ops.first else { return }
             return try sendLayout(op, title: title, origin: origin)
         }
-        if let reject = SidebarLayoutReducer.append(ops, to: [], over: layout.document).reject { // one call (RFD 0226 row 2)
-            throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue))
+        var checked = layout.document
+        for op in ops {
+            switch SidebarLayoutReducer.reduce(checked, op) {
+            case .success(let next): checked = next
+            case .failure(let reject): throw ActionFailure(message: SidebarSectionStrings.rejected(reject.rawValue))
+            }
         }
         var inverses: [SidebarLayoutOp] = []
         for op in ops {

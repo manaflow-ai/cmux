@@ -11,21 +11,12 @@ public struct DaemonEndpoint: Hashable, Sendable {
     /// (``DaemonBridge``: a paired server's owner session through `cmux link
     /// dial`). `socketPath` then only names what to watch for changes.
     public var bridge: DaemonBridge?
-    /// True when `socketPath` is bridged to another machine (`cmux carrier serve`
-    /// or `cmux-tui remote connect`), where `cmux-remote`'s line-oriented
-    /// `MuxControl` bridge sits behind the local Unix socket.
-    public var isRemote: Bool
 
-    /// Only a direct local daemon Unix socket preserves `attach-frames-v1` binary frames.
-    public var isByteClean: Bool { bridge == nil && !isRemote }
-
-    public init(socketPath: String, pid: Int32? = nil, generation: DaemonGeneration? = nil, bridge: DaemonBridge? = nil,
-                isRemote: Bool = false) {
+    public init(socketPath: String, pid: Int32? = nil, generation: DaemonGeneration? = nil, bridge: DaemonBridge? = nil) {
         self.socketPath = socketPath
         self.pid = pid
         self.generation = generation
         self.bridge = bridge
-        self.isRemote = isRemote
     }
 }
 
@@ -85,12 +76,11 @@ extension DaemonCapability {
     /// `sharedSizing` is not either: a terminal attachment that names its device adds it
     /// (`TerminalAttachment.attach(device:)`); other connections only read it from `identify`.
     /// `placementShift` only with the sidebar document (`handshakeCapabilities`).
-    /// `attachFrames` only on a byte-clean local Unix terminal attachment (`TerminalAttachment.attach`).
     public static let advertised: [String] = (required + optional + unservedByBundledDaemon).filter {
         !notAdvertised.contains($0)
     }
     private static let notAdvertised: Set<String> = Set(names([.terminalFrontendShellIntegration, .placementShift,
-                                                               .sharedSizing, .agentSessionPresence, .attachFrames]))
+                                                               .sharedSizing, .agentSessionPresence]))
 
     private static func names(_ capabilities: [DaemonCapability]) -> [String] { capabilities.map(\.rawValue) }
     private static func names(in tier: Tier) -> [String] { names(allCases.filter { $0.tier == tier }) }

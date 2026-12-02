@@ -53,8 +53,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     private var reachedHost = false
     /// What waits to run in the page, in order.
     private var scripts: [Push] = []
-    /// False once a page call could not be sent or was not answered: this bridge pushes over DevTools from then on.
-    private var pageCallsWork = true
     /// The page's `globalThis` handle (`Runtime.evaluate` result `objectId`) that pushes call their
     /// function on, for the document of ``senderEpoch``; nil until a push asks for it.
     private var globalObject: (id: String, epoch: Int)?
@@ -269,16 +267,6 @@ public final class ChromiumPageHostBridge: PageHostBridge {
     /// `declaration` called on the document's `globalThis` with `texts` as its one argument. A handle
     /// of a document that went (an error answer or a thrown call) is asked for again, once.
     private func call(_ declaration: String, texts: [String], on page: any PageChromiumPage) async {
-        // The renderer gets the texts as bytes; only a host or renderer that cannot (or a call that failed) goes over
-        // DevTools, whose envelope Chromium parses on the main thread (RFD 0226).
-        if pageCallsWork {
-            do {
-                if try await page.pageCall(declaration, texts: texts) { return }
-                pageCallsWork = false
-            } catch {
-                pageCallsWork = false
-            }
-        }
         for attempt in 0..<2 {
             guard let object = await globalObjectID(of: page, fresh: attempt > 0) else { return }
             let answer = try? await page.devTools("Runtime.callFunctionOn", params: [

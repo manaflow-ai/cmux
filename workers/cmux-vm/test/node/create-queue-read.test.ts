@@ -25,7 +25,7 @@ describe("CreateAdmissionQueue.snapshot", () => {
     const queue = new CreateAdmissionQueue(memoryLedgerStorage());
     expect(await queue.snapshot()).toEqual({
       inFlight: 0, inFlightInteractive: 0, inFlightBackground: 0, queued: 0, queuedInteractive: 0, queuedBackground: 0,
-      tenantsHolding: 0, meanHoldMs: expect.any(Number), oldestHoldMs: 0, oldestWaitMs: 0, lastHour: expect.any(Object),
+      tenantsHolding: 0, meanHoldMs: expect.any(Number), oldestHoldMs: 0, oldestWaitMs: 0,
     });
     await queue.admit("a", SETTINGS, false, "team-1");
     vi.setSystemTime(1_000);
@@ -51,46 +51,6 @@ describe("CreateAdmissionQueue.snapshot", () => {
   });
 });
 
-describe("CreateAdmissionQueue last hour", () => {
-  const refused = (over: Partial<Record<string, number>> = {}) => ({ queue_full: 0, wait_expired: 0, address_reserve: 0, past_deadline: 0, ...over });
-
-  it("counts each answer once: at once, after a wait, a wait's end, a deadline and a queue too long", async () => {
-    vi.setSystemTime(1_000);
-    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
-    await queue.admit("a", SETTINGS, false, "team-1");
-    await queue.admit("b", SETTINGS, false, "team-2");
-    const c = queue.admit("c", SETTINGS, false, "team-3"); // waits for a slot
-    const d = queue.admit("d", SETTINGS, false, "team-4"); // its caller gives up while it waits
-    for (let i = 0; i < 5; i++) await Promise.resolve();
-    vi.setSystemTime(6_000);
-    await queue.release("d");
-    expect(await d).toMatchObject({ admitted: false, reason: "wait_expired" });
-    await queue.release("a");
-    expect(await c).toMatchObject({ admitted: true });
-    expect(await queue.admit("e", { ...SETTINGS, queueWaitMs: -1 }, false, "team-5")).toMatchObject({ reason: "past_deadline" });
-    expect(await queue.admit("f", { ...SETTINGS, queueWaitMs: 0 }, false, "team-6")).toMatchObject({ reason: "queue_full" });
-    queue.countRefusal("address_reserve");
-    const { lastHour } = await queue.snapshot();
-    expect(lastHour).toEqual({
-      windowMs: 3_600_000, sinceMs: 1_000, admitted: 3, admittedAfterWait: 1,
-      refused: refused({ wait_expired: 1, past_deadline: 1, queue_full: 1, address_reserve: 1 }),
-      peakInFlight: 2, peakQueued: 2, maxWaitMs: 5_000,
-    });
-  });
-
-  it("drops what is older than the hour and starts the window an hour back", async () => {
-    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
-    await queue.admit("a", SETTINGS, false, "team-1");
-    await queue.release("a");
-    vi.setSystemTime(30 * 60_000);
-    await queue.admit("b", SETTINGS, false, "team-1");
-    vi.setSystemTime(61 * 60_000);
-    expect((await queue.snapshot()).lastHour).toMatchObject({ sinceMs: 60_000, admitted: 1 });
-    vi.setSystemTime(95 * 60_000);
-    expect((await queue.snapshot()).lastHour).toMatchObject({ admitted: 0, peakInFlight: 0, refused: refused() });
-  });
-});
-
 describe("GET /v1/internal/create-queue", () => {
   const request = (token?: string, method = "GET") =>
     new Request(`https://vm.example${CREATE_QUEUE_READ_PATH}`, { method, headers: token === undefined ? {} : { authorization: `Bearer ${token}` } });
@@ -104,18 +64,6 @@ describe("GET /v1/internal/create-queue", () => {
     const response = await handleCreateQueueRead(request(PLATFORM), await deps());
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ enabled: true, generated_at_ms: 42, cap: 2, background_cap: 1, in_flight: 0, queued: 0, queued_interactive: 0 });
-  });
-
-  it("answers the last hour as counts, never an id", async () => {
-    const queue = new CreateAdmissionQueue(memoryLedgerStorage());
-    await queue.admit("vm_secret_holder", SETTINGS, false, "team-secret");
-    const body: unknown = await (await handleCreateQueueRead(request(PLATFORM), await deps(() => queue.snapshot()))).json();
-    expect(body).toHaveProperty("last_hour", {
-      window_ms: 3_600_000, since_ms: 0, admitted: 1, admitted_after_wait: 0,
-      refused: { queue_full: 0, wait_expired: 0, address_reserve: 0, past_deadline: 0 },
-      peak_in_flight: 1, peak_queued: 0, max_wait_ms: 0,
-    });
-    expect(JSON.stringify(body)).not.toMatch(/secret/u);
   });
 
   it("is a 404 for no credential, a team-bound key, an unknown key and a write", async () => {

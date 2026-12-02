@@ -29,7 +29,6 @@ import time
 import unittest
 import unittest.mock
 from pathlib import Path
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 _git_fixture_spec = importlib.util.spec_from_file_location(
@@ -40,15 +39,6 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 ROOT = Path(__file__).resolve().parents[1]
 # A CI or pull-request environment would point the tools elsewhere (GITHUB_BASE_REF) or turn the fetch off.
 CLEARED = ("GITHUB_ACTIONS", "GITHUB_BASE_REF", "CI", "CMUX_PREPUSH_RUN")
-
-
-# tests/process_gone.py by path: `python3 -I` puts no script folder on sys.path.
-import importlib.util as _process_gone_importlib  # noqa: E402
-from os import path as _process_gone_path  # noqa: E402
-_process_gone_spec = _process_gone_importlib.spec_from_file_location(
-    "process_gone", _process_gone_path.join(_process_gone_path.dirname(_process_gone_path.abspath(__file__)), "process_gone.py"))
-process_gone = _process_gone_importlib.module_from_spec(_process_gone_spec)
-_process_gone_spec.loader.exec_module(process_gone)
 
 
 def load(name: str, relative: str):
@@ -560,8 +550,22 @@ class BaseFetchFailsOnceAndNeverPrompts(StaleBaseFixture):
 
     def assert_fetch_gone(self, started: list[int], why: str) -> None:
         """Every ssh in STARTED exits within 5 s (one the test started itself and finds alive is then killed)."""
-        deadline = time.monotonic() + 5  # one deadline for all of them; an unreaped orphan counts as gone
-        left = [pid for pid in started if not process_gone.died(pid, within=max(0.0, deadline - time.monotonic()))]
+        def alive(pid: int) -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            except PermissionError:
+                return True
+            try:  # an orphan its reaper has not collected yet is gone too
+                return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+            except (OSError, IndexError):
+                return True
+
+        deadline = time.monotonic() + 5
+        while any(alive(pid) for pid in started) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        left = [pid for pid in started if alive(pid)]
         for pid in left:
             os.kill(pid, 9)
         self.assertEqual(left, [], why)
@@ -671,7 +675,20 @@ class FetchGuardCancelRace(unittest.TestCase):
         self.assertTrue(pid_file.exists(), "the fetch started")
         pid = int(pid_file.read_text())
 
-        left = not process_gone.died(pid, within=10)  # killed but not yet reaped by the keeper is gone too
+        def alive() -> bool:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            try:  # killed but not yet reaped by the keeper is gone too
+                return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
+            except (OSError, IndexError):
+                return True
+
+        deadline = time.monotonic() + 10
+        while alive() and time.monotonic() < deadline:
+            time.sleep(0.1)
+        left = alive()
         if left:
             os.kill(pid, signal.SIGKILL)
         self.assertFalse(left, "the fetch outlived a guard whose reader closed before the deadline")

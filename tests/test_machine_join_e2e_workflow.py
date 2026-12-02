@@ -54,22 +54,11 @@ class MachineJoinE2EWorkflow(unittest.TestCase):
     def test_manual_dispatch_only(self) -> None:
         self.assertEqual(list(load()["on"].keys()), ["workflow_dispatch"])
         inputs = load()["on"]["workflow_dispatch"]["inputs"]
-        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "build_space", "calls", "join_channel", "name", "share", "share_install", "suite"])
+        self.assertEqual(sorted(inputs), ["acpmux_ref", "bench", "calls", "join_channel", "model", "name", "share", "share_install", "suite"])
         self.assertEqual((inputs["suite"]["default"], inputs["suite"]["options"]), ("machine-vault", ["billing", "machine-join", "machine-vault"]))
         bench = load()["on"]["workflow_dispatch"]["inputs"]["bench"]
         self.assertEqual(bench["default"], "none")
         self.assertEqual(bench["options"], ["none", "deps", "deps-slow", "remote-commands-hold"])
-
-    def test_a_dev_build_space_reaches_the_join(self) -> None:
-        # The timing run's tagged app sees only its dev:<tag> hub space, so its target joins in it
-        # (run 46546421017: "device hub 404 not_found: device not found").
-        self.assertEqual(load()["on"]["workflow_dispatch"]["inputs"]["build_space"]["default"], "")
-        run = [s for s in steps() if "machine-join-e2e.ts" in s.get("run", "")][0]
-        self.assertEqual(run["env"]["BUILD_SPACE"], "${{ inputs.build_space }}")
-        self.assertIn('space=(--build-space "$BUILD_SPACE")', run["run"])
-        self.assertIn('"${space[@]}"', run["run"])
-        rct = (ROOT / ".github/workflows/screen-share-remote-commands-timing.yml").read_text(encoding="utf-8")
-        self.assertIn('-f "inputs[build_space]=dev:$RCT_TAG"', rct)
 
     def test_feat_cmux_next_only(self) -> None:
         job = load()["jobs"][JOB]

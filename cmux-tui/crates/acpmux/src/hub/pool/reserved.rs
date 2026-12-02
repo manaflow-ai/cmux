@@ -166,53 +166,26 @@ pub(super) fn ensure_folder(home: &Path) -> Option<PathBuf> {
 }
 
 impl Hub {
-    /// `_acpmux/prewarm` with `reserveHome` (`server/requests.rs`): this machine's own socket only.
-    pub async fn reserve_home_from_params(
-        self: &Arc<Self>,
-        params: &Value,
-        local: bool,
-        caller: Option<&str>,
-    ) -> Result<Value, RpcError> {
-        if !local {
-            return Err(RpcError::invalid_params(
-                "reserveHome is asked on this machine's own socket only",
-            ));
-        }
-        let wait = params.get("wait").and_then(Value::as_bool) == Some(true);
-        // The harnesses and models the person set up (personal spares, ask-30d56720f6).
-        let shapes = parse_shapes(params.get("shapes"))?;
-        let claude_auth = crate::claude_cloud_auth::requested_env(Some(params), false)?;
-        if !claude_auth.is_empty() {
-            crate::agent_credentials::admit(local, caller)?;
-        }
-        self.reserve_home_warm(wait, shapes, claude_auth).await
-    }
-
     /// `_acpmux/prewarm` with `reserveHome`: make the reserved first home-chat folder of this
     /// machine and start a pooled agent in it. Idempotent: a folder not yet taken is kept and
     /// its entry wanted again. `wait`: answer once the agent is ready (or failed, or the wait
     /// ran out). Local, trusted callers only (the handler checks).
     /// `shapes`: the harnesses and models the person set up, warmed beside it when personal
     /// spares are on (the module doc).
-    /// `claude_auth`: explicit Claude auth choice (`claude_cloud_auth::requested_env`), applied
-    /// only to Claude-family entries (`pool_spec_in`) and remembered for refills.
     pub async fn reserve_home_warm(
         self: &Arc<Self>,
         wait: bool,
         shapes: Vec<HomeShape>,
-        claude_auth: std::collections::BTreeMap<String, String>,
     ) -> Result<Value, RpcError> {
-        *lock(&self.pool.reserved_claude_auth) = claude_auth.clone();
-        self.reserve_home_warm_after(None, wait, shapes, claude_auth).await
+        self.reserve_home_warm_after(None, wait, shapes).await
     }
 
     /// A home chat just took the reserved entry for `taken`: reserve the next folder and warm it,
     /// in the background.
     pub(super) fn refill_reserved_home(&self, taken: PathBuf) {
         let Some(hub) = self.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
-        let claude_auth = lock(&self.pool.reserved_claude_auth).clone();
         self.scope.spawn_named("pool-reserve-refill", async move {
-            match hub.reserve_home_warm_after(Some(taken), false, Vec::new(), claude_auth).await {
+            match hub.reserve_home_warm_after(Some(taken), false, Vec::new()).await {
                 Ok(answer) => tracing::info!(%answer, "the next home chat's folder is reserved"),
                 Err(error) => {
                     tracing::info!(?error, "the next home chat's folder was not reserved")
@@ -228,7 +201,6 @@ impl Hub {
         taken: Option<PathBuf>,
         wait: bool,
         shapes: Vec<HomeShape>,
-        claude_auth: std::collections::BTreeMap<String, String>,
     ) -> Result<Value, RpcError> {
         if crate::launch_policy::agent_launch_disabled() {
             return Ok(
@@ -259,19 +231,15 @@ impl Hub {
         }
         self.wait_startup().await;
         // The default harness and model, as a home chat's `session/new` with no pick takes them.
-        let shape = PrewarmShape { claude_auth: claude_auth.clone(), ..PrewarmShape::default() };
-        let spec = self.pool_spec_in(None, None, folder.clone(), None, &shape).await?;
+        let spec =
+            self.pool_spec_in(None, None, folder.clone(), None, &PrewarmShape::default()).await?;
         let key = spec.key.clone();
         self.pool_want(Role::Reserved, spec).await;
-        // A small machine (a fresh lease runs at its spare size until it is resized) warms the
-        // reserved entry alone: personal spares beside it pegged its cores while the person's
-        // first chat started (three harnesses at once on two cores, load 7).
-        let personal =
-            if crate::config::spare_personal_enabled() && !too_small_for_personal_spares() {
-                self.spare_home_shapes(&home, &folder, &key, shapes, &claude_auth).await
-            } else {
-                Vec::new()
-            };
+        let personal = if crate::config::spare_personal_enabled() {
+            self.spare_home_shapes(&home, &folder, &key, shapes).await
+        } else {
+            Vec::new()
+        };
         let mut state = self.reserved_state(&key);
         let mut states: Vec<_> = personal.iter().map(|k| self.reserved_state(k)).collect();
         if wait {
@@ -335,11 +303,3 @@ impl Hub {
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "reserved_tests.rs"]
 mod tests;
-
-/// The fewest cores a machine warms personal spares on beside its reserved entry.
-const PERSONAL_SPARE_MIN_CORES: usize = 4;
-
-/// Whether this machine has fewer than [`PERSONAL_SPARE_MIN_CORES`] online now.
-fn too_small_for_personal_spares() -> bool {
-    std::thread::available_parallelism().is_ok_and(|n| n.get() < PERSONAL_SPARE_MIN_CORES)
-}

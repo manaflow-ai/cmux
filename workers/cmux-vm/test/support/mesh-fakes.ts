@@ -43,8 +43,6 @@ export interface MeshFakeOptions {
   readonly tenants?: ReadonlyArray<string>;
   readonly services?: ReadonlyArray<string>;
   readonly budgets?: Partial<MeshBudgets>;
-  /** RFD 0250: start and resume put a released mesh VM back on its network (CMUX_VM_ADDRESS_RELEASE). */
-  readonly reattachAddresses?: boolean;
 }
 
 const json = (body: unknown, status = 200) => Response.json(body, { status });
@@ -419,12 +417,7 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
       if (!vpcs.has(vpc)) return json({ message: "no such network" }, 404);
       vmNetworks.set(vmId, vpc);
       const block = vpcs.get(vpc)!.cidr.split(".").slice(0, 3).join(".");
-      // An explicit address (RFD 0250 re-attach) is honored when free; one another VM holds answers 409, as the provider does.
-      const requested = typeof first === "object" && first !== null && "ipv4" in first && typeof first.ipv4 === "string" ? first.ipv4 : null;
-      if (requested !== null && [...provider.vms.entries()].some(([id, other]) => id !== vmId && (other.vpcs ?? []).some((a) => a.vpc === vpc && a.ipv4 === requested))) {
-        return json({ message: "address in use" }, 409);
-      }
-      const attachments = [{ vpc, vpcId: vpc, ipv4: requested ?? `${block}.${hostCounter++}` }];
+      const attachments = [{ vpc, vpcId: vpc, ipv4: `${block}.${hostCounter++}` }];
       const vm = provider.vms.get(vmId); if (vm !== undefined) vm.vpcs = attachments;
       return json({ id: vmId, vpcs: attachments });
     }
@@ -445,7 +438,6 @@ export function makeMeshFakes(provider: FakeUpstream, options: MeshFakeOptions =
         tenantIds: options.tenants ?? ["team_alpha", "team_bravo"],
         ...(options.services === undefined ? {} : { serviceIds: options.services }),
         ...(options.budgets === undefined ? {} : { budgets: options.budgets }),
-        ...(options.reattachAddresses === undefined ? {} : { reattachAddresses: options.reattachAddresses }),
       }),
     ));
   };

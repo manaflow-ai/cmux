@@ -130,14 +130,7 @@ export function CreateSheet({
           })}
         </p>
       )}
-      {draft.refusal && (
-        <PlanNotice
-          refusal={draft.refusal}
-          strings={strings}
-          onCheckout={(plan) => void store.checkoutPlan(plan)}
-          paymentOff={state.paymentOff}
-        />
-      )}
+      {draft.refusal && <PlanNotice refusal={draft.refusal} strings={strings} />}
       {draft.offer && !draft.waitingFor && (
         // At a machines cap: free the machine the platform names (or the oldest paused one), then create.
         // At the running-machines limit with nothing idle: pause the running one used longest ago.

@@ -71,7 +71,7 @@
       "title": "The terminal key row shows only with the keyboard, sits over it and above the composer, never over terminal text",
       "source": ["regression:2"],
       "kit": [],
-      "ui": ["TerminalComposerDockUITests"],
+      "ui": ["TerminalKeyRowOnDemandUITests", "TerminalComposerDockUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "Packages/iOS/CmuxTabsKit/**"
@@ -127,7 +127,7 @@
       "title": "Both composers grow upward, scroll past six lines, and keep the approved control layout",
       "source": ["regression:21"],
       "kit": ["CmuxMobileAgentChatTests/ComposerFieldHeightTests"],
-      "ui": ["ComposerGrowUpUITests"],
+      "ui": ["ComposerGrowUpUITests", "ComposerControlsGalleryUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
@@ -310,7 +310,7 @@
         "CmuxMobileTerminalTests/TerminalComposerFieldTests",
         "CmuxMobileTerminalTests/TerminalKeyRowTests"
       ],
-      "ui": ["TerminalKeyboardNoResizeUITests", "TerminalComposerBarUITests", "TerminalTUIDragScrollsTheAppUITests"],
+      "ui": ["TerminalKeyboardNoResizeUITests", "TerminalComposerBarUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesignCore/TerminalScrollDefault.swift",
@@ -429,42 +429,6 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
-      ]
-    },
-    {
-      "id": "chat-send-glides-once",
-      "title": "A sent message glides into the chat once on the composer's spring, never up then down",
-      "source": [
-        "regression:23"
-      ],
-      "kit": [
-        "CmuxMobileAgentChatTests/SendGlideTests"
-      ],
-      "ui": [
-        "ChatSendMotionUITests"
-      ],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatSendSettle.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
-        "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/SendGlideTests.swift",
-        "cmux-next-ios/UITests/ChatSendMotionUITests.swift"
-      ]
-    },
-    {
-      "id": "new-workspace-toolbar-enables",
-      "title": "The Workspaces New Workspace toolbar button enables once daemon setup answers, after channel loss and rebind, and when a live link brings an offline Mac online",
-      "source": ["pr:71601"],
-      "kit": ["CmuxMobileLiveTests/NewWorkspaceToolbarButtonTests"],
-      "ui": [],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift"
       ]
     }
   ]
