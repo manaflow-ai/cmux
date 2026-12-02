@@ -1708,6 +1708,11 @@ class WebLintPrePushTests(unittest.TestCase):
         real = subprocess.run
         lock = threading.Lock()
         running, peak, overlapped = set(), {}, []
+        # The schedule decision, not wall-clock overlap: a type-aware check holds its slot until a light check has
+        # started (or 20 s pass), so a light check queued behind the type-aware gate never starts and the test fails;
+        # one free to run beside it starts at once. The old 0.3 s window could close before the other thread was
+        # scheduled under load (cmux#71067's red, and cmux#72814's three).
+        light_started = threading.Event()
 
         def weighty(words):
             return words[:2] in (["vp", "lint"], ["vp", "check"]) or "check:nested" in words
@@ -1728,11 +1733,18 @@ class WebLintPrePushTests(unittest.TestCase):
                 peak["heavy"] = max(peak.get("heavy", 0), len(heavy_now))
                 peak["all"] = max(peak.get("all", 0), len(running))
                 peak["seen"] = peak.get("seen", 0) + 1
-                if not weighty(words) and heavy_now:
-                    overlapped.append(name)
-            # sleep-ok: a simulated command run time, the window the pool's overlap is measured in:
-            # long enough for the pool to start whatever it would run beside this one.
-            time.sleep(0.3)
+                if not weighty(words):
+                    light_started.set()
+                    if heavy_now:
+                        overlapped.append(name)
+            if weighty(words):
+                # A light check that is not held behind this one starts while it waits here.
+                if light_started.wait(20):
+                    with lock:
+                        overlapped.append(f"{name}: a light check started while it held its slot")
+            else:
+                # sleep-ok: a simulated command run time; the light check stays running a moment.
+                time.sleep(0.3)
             with lock:
                 running.discard(name)
             return subprocess.CompletedProcess(command, 0, "", "")
@@ -1741,6 +1753,7 @@ class WebLintPrePushTests(unittest.TestCase):
         for ci in ("true", ""):
             peak.clear()
             overlapped.clear()
+            light_started.clear()
             with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": ci, "CI": ""}), \
                     mock.patch.object(lint.subprocess, "run", spy), \
                     mock.patch.object(lint.os, "sched_getaffinity", lambda pid: {0, 1}, create=True), \
