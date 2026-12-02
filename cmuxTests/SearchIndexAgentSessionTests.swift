@@ -356,18 +356,45 @@ struct SearchIndexAgentSessionTests {
         #expect(session.map(\.kind) == [.agentSession])
     }
 
+    @MainActor
+    @Test
+    func aRefreshOvertakenByANewerOneDoesNotPutItsOlderTitleBack() async throws {
+        let (directory, index) = try makeIndex()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let panel = StubAgentPanePanel()
+        let before = makeTerminalContext(workspaceTitle: "orchard", panel: panel)
+        let after = makeTerminalContext(workspaceTitle: "vineyard", panel: panel)
+        let transcripts = StubSessionTranscripts(revision: 1, text: "the quince harvest plan")
+        let manager = makeCaptureManager(index: index, transcripts: transcripts)
+        // The workspace is renamed and refreshed again while the first
+        // refresh still waits on its transcript read.
+        await transcripts.setDuringRefresh { @MainActor in
+            await manager.refreshPanelContent(for: after, index: index)
+        }
+
+        await manager.refreshPanelContent(for: before, index: index)
+
+        let hits = try await index.search("quince", limit: 10)
+        #expect(hits.map(\.title) == ["vineyard"])
+        #expect(hits.map(\.location) == [after.location])
+    }
+
     // MARK: - Fixtures
 
     @MainActor
-    private func makeTerminalContext() -> GlobalSearchPanelContext {
-        GlobalSearchPanelContext(
+    private func makeTerminalContext(
+        workspaceTitle: String = "orchard",
+        panel: StubAgentPanePanel? = nil
+    ) -> GlobalSearchPanelContext {
+        let panel = panel ?? StubAgentPanePanel()
+        return GlobalSearchPanelContext(
             windowID: windowID,
             windowTitle: "Window 1",
             workspaceID: workspaceID,
-            workspaceTitle: "orchard",
-            panelID: UUID(),
+            workspaceTitle: workspaceTitle,
+            panelID: panel.id,
             panelTitle: "Terminal",
-            panel: StubAgentPanePanel()
+            panel: panel
         )
     }
 
@@ -451,7 +478,7 @@ private final class StubAgentPanePanel: Panel {
 private actor StubSessionTranscripts: AgentSessionTranscriptStore {
     private let revision: Int
     private let text: String
-    private var duringRefresh: (@MainActor @Sendable () -> Void)?
+    private var duringRefresh: (@MainActor @Sendable () async -> Void)?
     private(set) var retainedSessionIDs: Set<String>?
 
     init(revision: Int, text: String) {
@@ -459,13 +486,15 @@ private actor StubSessionTranscripts: AgentSessionTranscriptStore {
         self.text = text
     }
 
-    func setDuringRefresh(_ action: @escaping @MainActor @Sendable () -> Void) {
+    /// Runs `action` once, while the next refresh waits on its read.
+    func setDuringRefresh(_ action: @escaping @MainActor @Sendable () async -> Void) {
         duringRefresh = action
     }
 
     func refreshedRevision(for source: AgentSessionSearchSource) async -> Int? {
-        if let duringRefresh {
-            await duringRefresh()
+        if let action = duringRefresh {
+            duringRefresh = nil
+            await action()
         }
         return revision
     }
