@@ -93,10 +93,15 @@ import Testing
                 "the reserved workspace is not at the window's size after the resize: \(rig.reserved.frame.size), window \(rig.host.bounds.size)")
         #expect(!rig.reserved.frame.intersects(rig.host.bounds), "the reserved workspace came into the window's content")
         #expect(rig.page.sizes.count == 1, "the end gave the reserved page \(rig.page.sizes.count) sizes, not one: \(rig.page.sizes)")
+
+        // The drag's last layout can come after its end (`LayoutRootView.whenSettled`): it adds only its own change.
+        rig.step(width: 1120)
+        #expect(rig.reserved.frame.size == rig.host.bounds.size,
+                "a resize after the end left the reserved workspace off the window's size")
     }
 
-    /// A live resize whose end never reaches the view (a full screen transition counts as one): the next resize gives it
-    /// the window's whole size, not its own change added to the held size.
+    /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
+    /// change added to the held size.
     @Test func aResizeAfterAHoldWithNoEndTakesTheWindowsWholeSize() {
         let rig = makeRig()
         defer { rig.window.close() }
@@ -135,7 +140,14 @@ import Testing
         rig.reserved.setParked(false)
         rig.reserved.frame = rig.host.bounds
         rig.reserved.autoresizingMask = [.width, .height]
+        rig.host.layoutSubtreeIfNeeded()
         rig.page.forget()
+
+        rig.step(width: 1460)
+        #expect(rig.reserved.frame == rig.host.bounds, "the shown workspace did not follow the drag's next step")
+        #expect(!rig.page.sizes.isEmpty, "the shown workspace's page did not follow the drag's next step")
+        rig.page.forget()
+
         rig.endLiveResize()
         #expect(rig.reserved.frame == rig.host.bounds)
         #expect(rig.page.sizes.isEmpty, "the end resized a workspace shown in the drag: \(rig.page.sizes)")
