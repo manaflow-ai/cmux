@@ -435,6 +435,7 @@ on:
       - scripts/ghostty-zig-version.sh
       - scripts/cmux-next/cef-license/LICENSE.txt
       - scripts/ci/macho_minos.py
+      - scripts/ci/macos-floor/swift-exports-15.bin
       - scripts/ci/cmux_tui_tree_key.py
       - scripts/ci/lib/signing-runtime-guard.sh
       - scripts/ci/swift_incremental_diagnostics.py
@@ -1344,6 +1345,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
