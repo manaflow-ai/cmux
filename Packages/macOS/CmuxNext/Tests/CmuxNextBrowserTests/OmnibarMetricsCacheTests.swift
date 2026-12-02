@@ -6,58 +6,80 @@ import Testing
 
 /// `OmnibarMetrics.current` is kept (`TokenMemo`) until an input changes: a browser pane's layout read it about ten
 /// times (the toolbar's button size, inset, gaps and each collapse level's width), and each read re-derived it from
-/// density tokens, Interface Size and cmux.json's overrides, on every pane, every step of a live window resize. The kept
-/// value must never differ from a fresh derivation, and a read answered from it must still register the Observation
-/// dependency a view laid out with it relies on to lay out again when density or an override changes.
+/// density tokens, Interface Size and cmux.json's overrides, on every pane, every step of a live window resize. Each input
+/// must drop the kept value: a read answered from it registers only the memo's own Observation access, so a view laid out
+/// with it lays out again only when the memo drops. A drop's recompute after it settles is `TokenMemoTests`' part.
 @MainActor @Suite(.serialized) struct OmnibarMetricsCacheTests {
     // Nonisolated: onChange runs outside the main actor (this target is main-actor by default).
     private nonisolated final class Flag: @unchecked Sendable { var raised = false }
 
+    private static var memo: TokenMemo<OmnibarMetrics> { OmnibarGlassAppearance.shared.metricsMemo }
+
+    /// Waits until a read of `current` is answered from the memo, at most 5 main-queue turns: a change (this suite's last
+    /// test, or another suite's on the shared settings) settles on the main queue's next turn (`TokenMemo`), and until
+    /// then every read derives afresh. True when the memo holds the value; the caller then stays synchronous, so nothing
+    /// else runs between this check and its own reads.
+    private func untilKept() async -> Bool {
+        for _ in 0..<5 {
+            await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+            _ = OmnibarMetrics.current
+            let derivations = Self.memo.computes
+            for _ in 0..<50 { _ = OmnibarMetrics.current }
+            if derivations > 0, Self.memo.computes == derivations { return true }
+        }
+        return false
+    }
+
     @Test func repeatedReadsWithNoChangeDeriveOnce() async {
-        // A change an earlier test made settles on the main queue's next turn (`TokenMemo`); until then reads are fresh.
-        await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
-        let memo = OmnibarGlassAppearance.shared.metricsMemo
-        _ = OmnibarMetrics.current
-        let derivations = memo.computes
-        #expect(derivations > 0, "OmnibarMetrics.current is not kept: every read derives it afresh")
-        for _ in 0..<50 { _ = OmnibarMetrics.current }
-        #expect(memo.computes == derivations, "50 reads with unchanged inputs derived \(memo.computes - derivations) times")
+        #expect(await untilKept(), "OmnibarMetrics.current is not kept: 50 reads with unchanged inputs derived it again")
     }
 
-    /// Synchronous on purpose: the shared settings it changes are back before any other suite runs on the main actor.
-    @Test func theKeptValueIsAFreshDerivationAfterEveryKindOfChange() {
-        let design = DesignSettings.shared, appearance = OmnibarGlassAppearance.shared
-        let density = design.densityTokens, text = design.overrides[.chromeFontSize]
-        let height = appearance.height, fontSize = appearance.fontSize
-        defer {
-            design.densityTokens = density
-            design.setOverride(.chromeFontSize, text)
-            appearance.applySize(height: height, fontSize: fontSize)
-        }
-        design.densityTokens = .compact
-        design.setOverride(.chromeFontSize, nil)
-        appearance.applySize(height: nil, fontSize: nil)
+    /// Each input `OmnibarMetrics.derived` reads that a person changes, and how to change and restore it.
+    nonisolated enum Input: String, CaseIterable, Sendable {
+        case density, chromeTextSize, barHeight, barFontSize
 
-        let changes: [(String, () -> Void)] = [
-            ("density", { design.densityTokens = DensityPreset.comfortable.tokens }),
-            ("density back", { design.densityTokens = .compact }),
-            ("text size", { design.setOverride(.chromeFontSize, 18) }),
-            ("text size cleared", { design.setOverride(.chromeFontSize, nil) }),
-            ("bar height", { appearance.applySize(height: 44, fontSize: nil) }),
-            ("bar text size", { appearance.applySize(height: 44, fontSize: 20) }),
-            ("bar size cleared", { appearance.applySize(height: nil, fontSize: nil) }),
-        ]
-        for (name, change) in changes {
-            let before = OmnibarMetrics.current  // kept from here on
-            change()
-            #expect(OmnibarMetrics.derived != before, "\(name) does not change the metrics, so it proves nothing")
-            #expect(OmnibarMetrics.current == OmnibarMetrics.derived, "after \(name) the kept value is stale")
+        /// Changes the input and returns its restore.
+        @MainActor func change() -> () -> Void {
+            let design = DesignSettings.shared, appearance = OmnibarGlassAppearance.shared
+            let height = appearance.height, fontSize = appearance.fontSize
+            switch self {
+            case .density:
+                let old = design.densityTokens
+                design.densityTokens = old == .compact ? DensityPreset.comfortable.tokens : .compact
+                return { design.densityTokens = old }
+            case .chromeTextSize:
+                let old = design.overrides[.chromeFontSize]
+                design.setOverride(.chromeFontSize, (old ?? Metrics.tokens.bodySize) + 4)
+                return { design.setOverride(.chromeFontSize, old) }
+            case .barHeight:
+                appearance.applySize(height: (height ?? 30) + 8, fontSize: fontSize)
+                return { appearance.applySize(height: height, fontSize: fontSize) }
+            case .barFontSize:
+                appearance.applySize(height: height, fontSize: (fontSize ?? 14) + 4)
+                return { appearance.applySize(height: height, fontSize: fontSize) }
+            }
         }
     }
 
-    @Test func aScopedDensityOrAppearanceIsNeverServedTheAppsValue() {
-        _ = OmnibarMetrics.current  // the app's value is kept
-        let app = OmnibarMetrics.derived
+    /// A read answered from the memo, tracked as a layout tracks it, is dropped by each input's change, and the next read
+    /// is the new metrics. Synchronous after the wait: the shared settings it changes are back before any other job runs.
+    @Test(arguments: Input.allCases)
+    func aKeptReadIsDroppedByEachInput(_ input: Input) async throws {
+        try #require(await untilKept(), "the memo never held the metrics, so a read is not answered from it")
+        let before = OmnibarMetrics.current
+        let dropped = Flag()
+        withObservationTracking { _ = OmnibarMetrics.current } onChange: { dropped.raised = true }
+        let restore = input.change()
+        defer { restore() }
+        #expect(OmnibarMetrics.derived != before, "changing \(input) does not change the metrics, so it proves nothing")
+        #expect(dropped.raised, "a toolbar laid out with the kept metrics would not lay out again when \(input) changes")
+        #expect(OmnibarMetrics.current == OmnibarMetrics.derived, "after \(input) changed, a read served the old metrics")
+    }
+
+    /// A preview's density and a test's appearance are read fresh, never served the app's kept metrics.
+    @Test func aScopedDensityOrAppearanceIsNeverServedTheAppsValue() async throws {
+        try #require(await untilKept(), "the memo never held the metrics")
+        let app = OmnibarMetrics.current
         DensityTokens.$scoped.withValue(DensityPreset.comfortable.tokens) {
             #expect(OmnibarMetrics.current == OmnibarMetrics.derived, "a preview's density was served the app's metrics")
             #expect(OmnibarMetrics.current != app)
@@ -68,25 +90,5 @@ import Testing
             #expect(OmnibarMetrics.current.barHeight == 50, "a scoped appearance was served the app's bar")
         }
         #expect(OmnibarMetrics.current == app, "after the scopes the app's metrics came back")
-    }
-
-    @Test func aKeptReadStillTracksADensityOrSizeChange() {
-        let design = DesignSettings.shared, appearance = OmnibarGlassAppearance.shared
-        let density = design.densityTokens, height = appearance.height, fontSize = appearance.fontSize
-        defer {
-            design.densityTokens = density
-            appearance.applySize(height: height, fontSize: fontSize)
-        }
-        _ = OmnibarMetrics.current  // the next read is a hit
-        let densityChanged = Flag()
-        withObservationTracking { _ = OmnibarMetrics.current } onChange: { densityChanged.raised = true }
-        design.densityTokens = density == .compact ? DensityPreset.comfortable.tokens : .compact
-        #expect(densityChanged.raised, "a toolbar laid out with the kept metrics would not lay out again on a density change")
-
-        _ = OmnibarMetrics.current
-        let sizeChanged = Flag()
-        withObservationTracking { _ = OmnibarMetrics.current } onChange: { sizeChanged.raised = true }
-        appearance.applySize(height: (height ?? 30) + 6, fontSize: fontSize)
-        #expect(sizeChanged.raised, "a toolbar laid out with the kept metrics would not lay out again on a browser.omnibar.height change")
     }
 }
