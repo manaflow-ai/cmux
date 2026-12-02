@@ -61,6 +61,10 @@ FAILURE_ONLY = {
         HEAD_FAIL_FAST,
     ("cmux-next-fast-gates.yml", "cargo-locks-fail-fast", "cargo-locks"):
         HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-cargo-workspaces-fail-fast", "compile-cargo-workspaces"):
+        HEAD_FAIL_FAST,
+    ("cmux-next-fast-gates.yml", "compile-ts-fail-fast", "compile-ts"):
+        HEAD_FAIL_FAST,
     ("cmux-next-guards.yml", "tooling-tests-fail-fast", "tooling-tests"):
         HEAD_FAIL_FAST,
     ("cmux-next.yml", "app-compile-fleet-fail-fast", "app-compile-fleet"):
