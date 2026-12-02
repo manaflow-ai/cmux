@@ -560,6 +560,7 @@ tests/test_install_zig_ci_tree_cache.sh
 tests/test_ios_live_lease_owner.py
 tests/test_ios_live_person_slot.sh
 tests/test_ios_sim_set_volume.py
+tests/test_ios_sim_warm_dd.py
 tests/test_nightly_cmux_tui_resolve.py
 tests/test_nightly_mini_gate_timeouts.py
 tests/test_nightly_never_blacksmith.py
@@ -598,6 +599,7 @@ tests/test_testbox_keepalive_busy.sh
 tests/test_testbox_setup_identity.sh
 tests/test_testbox_target_prune.sh
 tests/test_upload_sentry_dsyms.sh
+tests/test_verify_cmux_tui_hosted.py
 tests/test_web_url_handler_rank.py
 tests/test_workflow_file_size.py
 web/app/lib/native-callback.ts
