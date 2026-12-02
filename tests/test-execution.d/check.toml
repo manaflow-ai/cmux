@@ -6,6 +6,11 @@ path = "tests/test_check_bridge_on_main.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_check_concurrency_app_opens.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_check_concurrency_app_opens.py"
+
+[[test]]
 path = "tests/test_check_concurrency_caller_isolated.py"
 lane = "linux-guard"
 

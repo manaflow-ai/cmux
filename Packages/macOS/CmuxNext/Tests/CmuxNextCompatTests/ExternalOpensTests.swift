@@ -38,5 +38,33 @@ struct ExternalOpensTests {
         #expect(!opened)
         #expect(!NSWorkspace.shared.openInForeground(url))
     }
+
+    /// No app here exists, so even an open the gate let through would launch nothing; the call's own `false`
+    /// (LaunchServices never asked) is what says the gate refused it.
+    private static let noSuchApp = URL(fileURLWithPath: "/nonexistent/cmux-external-opens-test/NoSuchApp.app", isDirectory: true)
+
+    /// An open that names its app refuses the same way (cmux#73000's review: Open With, the default browser link,
+    /// the crash log in TextEdit, editors and reply browsers called `NSWorkspace.open(_:withApplicationAt:)` straight).
+    @MainActor @Test func aRefusedOpenWithAnAppAnswersNotOpened() async throws {
+        try #require(ExternalOpens.refusedHere)
+        let url = try #require(URL(string: "https://example.invalid/cmux-test"))
+        #expect(!NSWorkspace.shared.openInBackground([url], withApplicationAt: Self.noSuchApp))
+        let opened = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            _ = NSWorkspace.shared.openInBackground([url], withApplicationAt: Self.noSuchApp) { done.resume(returning: $0) }
+        }
+        #expect(!opened)
+        #expect(await !NSWorkspace.shared.openAwaitingResult([url], withApplicationAt: Self.noSuchApp))
+    }
+
+    /// An app launch refuses the same way (the terminal link opener's profile launch, the Passwords export step, Now
+    /// Playing's app button called `NSWorkspace.openApplication(at:)` straight).
+    @MainActor @Test func aRefusedAppLaunchAnswersNotLaunched() async throws {
+        try #require(ExternalOpens.refusedHere)
+        #expect(!NSWorkspace.shared.openApplicationInBackground(at: Self.noSuchApp))
+        let launched = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            _ = NSWorkspace.shared.openApplicationInBackground(at: Self.noSuchApp) { done.resume(returning: $0) }
+        }
+        #expect(!launched)
+    }
 }
 #endif
