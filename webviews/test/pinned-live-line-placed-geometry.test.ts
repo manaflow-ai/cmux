@@ -47,10 +47,17 @@ function fixture() {
     topAt: (index) => tops[index]!,
     heightAt: (index) => heights[index]!,
   };
-  return { dom, thread, rows, placed, reads: () => reads, grow: (px: number) => {
-    heights[1]! += px;
-    tops[2]! += px;
-  } };
+  return {
+    dom,
+    thread,
+    rows,
+    placed,
+    reads: () => reads,
+    grow: (px: number) => {
+      heights[1]! += px;
+      tops[2]! += px;
+    },
+  };
 }
 
 async function run(usePlaced: boolean) {
