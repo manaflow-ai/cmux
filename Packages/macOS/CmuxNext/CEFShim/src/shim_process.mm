@@ -335,6 +335,11 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(profile_passkey_delete, "cmux_profile_passkey_delete");
   CMUX_BIND(tab_set_webauthn_mode, "cmux_tab_set_webauthn_mode");
   CMUX_BIND(tab_set_history_actor, "cmux_tab_set_history_actor");
+  CMUX_BIND(set_external_capture_handler, "cmux_set_external_capture_handler");
+  CMUX_BIND(browser_set_display_capture_source, "cmux_browser_set_display_capture_source");
+  CMUX_BIND(external_capture_frame, "cmux_external_capture_frame");
+  CMUX_BIND(external_capture_error, "cmux_external_capture_error");
+  CMUX_BIND(browser_stop_capture, "cmux_browser_stop_capture");
   CMUX_BIND(password_list, "cmux_password_list");
   CMUX_BIND(password_remove, "cmux_password_remove");
   CMUX_BIND(password_exception_remove, "cmux_password_exception_remove");
@@ -534,6 +539,8 @@ int cmux_shim_initialize(const char* framework_dir, const char* main_bundle_path
     switches.emplace_back(*it);
   }
   CefMainArgs args(0, nullptr);
+  // The fork reads its capture handler when Chromium starts.
+  InstallExternalCapture();
   if (!CefInitialize(args, settings, MakeApp(std::move(switches)), nullptr)) {
     return 0;
   }
@@ -597,6 +604,7 @@ void cmux_shim_shutdown(void) {
   // Download callbacks hold Chromium objects: release them first.
   ForgetDownloads();
   ForgetPermissionPrompts();
+  ForgetCaptures();
   StopDeferredPageRequests();
   CefShutdown();
 }

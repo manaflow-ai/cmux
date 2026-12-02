@@ -7,6 +7,7 @@
 // Chromium persists Accept and Deny in its own content settings.
 
 #include <map>
+#include <string>
 
 #include "cmux_page_path.h"
 #include "include/cef_permission_handler.h"
@@ -41,6 +42,8 @@ static_assert(kMediaDesktopVideoCapture == CEF_MEDIA_PERMISSION_DESKTOP_VIDEO_CA
 struct DisplayCaptureRequest {
   uint32_t grant;
   CefRefPtr<CefMediaAccessCallback> callback;
+  int browser_id;
+  std::string origin;
 };
 std::map<int, DisplayCaptureRequest>& displayCaptures() {
   static auto* table = new std::map<int, DisplayCaptureRequest>();
@@ -88,7 +91,8 @@ class Handler : public CefPermissionHandler {
       return true;
     }
     const int token = ++nextDisplayCaptureToken;
-    displayCaptures()[token] = {DisplayCaptureGrant(requested_permissions), callback};
+    displayCaptures()[token] = {DisplayCaptureGrant(requested_permissions), callback, browser->GetIdentifier(),
+                                requesting_origin.ToString()};
     Emit(CMUX_SHIM_PERMISSION_PROMPT, browser->GetIdentifier(), token, kPermissionDisplayCapture, 0,
          requesting_origin.ToString());
     return true;
@@ -145,6 +149,28 @@ int ContinueAuthPrompt(int token, const char* user, const char* password) {
 void ForgetAuthPrompts() {
   for (auto& entry : authPrompts()) entry.second->Cancel();
   authPrompts().clear();
+}
+
+bool PeekDisplayCapture(int token, int* browser_id, std::string* origin) {
+  auto it = displayCaptures().find(token);
+  if (it == displayCaptures().end()) return false;
+  *browser_id = it->second.browser_id;
+  *origin = it->second.origin;
+  return true;
+}
+
+bool ContinueDisplayCapture(int token, uint32_t grant) {
+  auto it = displayCaptures().find(token);
+  if (it == displayCaptures().end()) return false;
+  DisplayCaptureRequest request = it->second;
+  displayCaptures().erase(it);
+  const uint32_t granted = request.grant & grant;
+  if (granted) {
+    request.callback->Continue(granted);
+  } else {
+    request.callback->Cancel();
+  }
+  return granted != 0;
 }
 
 void ForgetPermissionPrompts() {
