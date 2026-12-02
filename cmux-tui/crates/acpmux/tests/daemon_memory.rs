@@ -31,6 +31,7 @@ const BENCH_VARS: &[&str] = &[
     "ACPMUX_OUTBOX_MAX_KEPT",
     "ACPMUX_OUTBOX_RECEIPTS",
     "ACPMUX_OUTBOX_PLAIN",
+    "ACPMUX_OUTBOX_OPEN",
 ];
 
 use serde_json::{Value, json};

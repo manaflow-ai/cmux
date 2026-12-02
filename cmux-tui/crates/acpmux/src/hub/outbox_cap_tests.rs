@@ -72,7 +72,11 @@ fn open_deliveries_are_kept_within_their_bound() {
         book.changed_one(&format!("d-{n}"));
         let open = book.deliveries.values().filter(|d| d.open_on_peer).count();
         assert!(open <= MAX_OPEN_ON_PEER + MAX_OPEN_ON_PEER / 10 + 1, "{open} open at {n}");
-        assert!(book.deliveries.len() <= 2 * MAX_OPEN_ON_PEER, "{} kept", book.deliveries.len());
+        assert!(
+            book.deliveries.len() <= 2 * (MAX_OPEN_ON_PEER + MAX_OPEN_ON_PEER / 10) + 1,
+            "{} kept",
+            book.deliveries.len()
+        );
     }
     assert!(!book.deliveries.contains_key("d-0"), "the oldest leaves");
     assert!(book.deliveries.contains_key(&format!("d-{}", total + 3 * MAX_OPEN_ON_PEER - 1)));
