@@ -79,11 +79,27 @@ fn a_page_hang_round_trips_through_the_c_abi() {
         m.call("tick", json!({"nowMs": 10000})),
         json!({"actions": [], "nextTickMs": 60000, "nextTickId": id})
     );
+    // The hold ends with one last probe; the page misses that one too.
     assert_eq!(
         m.call("tick", json!({"nowMs": 60000})),
         json!({
             "actions": [{
-                "id": id, "kind": "page", "action": "reloadPage", "attempt": 1, "token": 2,
+                "id": id, "kind": "page", "action": "probePage", "attempt": 0, "token": 2,
+                "label": "Agent chat", "cause": "Not answering for 60 s."
+            }],
+            "nextTickMs": 62000,
+            "nextTickId": id
+        })
+    );
+    m.call(
+        "repairResult",
+        json!({"id": id, "action": "probePage", "token": 2, "ok": false, "nowMs": 60000}),
+    );
+    assert_eq!(
+        m.call("tick", json!({"nowMs": 60000})),
+        json!({
+            "actions": [{
+                "id": id, "kind": "page", "action": "reloadPage", "attempt": 1, "token": 3,
                 "label": "Agent chat", "cause": "Not answering for 60 s."
             }],
             "nextTickMs": 90000,
