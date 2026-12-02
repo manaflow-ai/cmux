@@ -505,6 +505,10 @@ jobs:
           # status posts above; a missing one drops out. tests/test_ci_pr_dispatch_pool.py refuses a pull request's
           # dispatch on github.token alone: that hour is every workflow's, and a spent one dropped the report.
           TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          # This step hands a spent identity to the next itself, one POST each. The gh shim's pace
+          # (scripts/ci/api_call_log/gh) would first sleep up to 120 s on a spent github.token, past this 2-minute
+          # step, so no pool token would ever be tried.
+          API_CALL_LOG_PACE: 'off'
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           SHA: ${{ github.event.pull_request.head.sha }}
