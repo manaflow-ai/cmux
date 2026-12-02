@@ -4,6 +4,7 @@ public import CmuxNextActions
 public import CmuxNextAgentActivity
 public import CmuxNextBridge
 public import CmuxNextDesign
+import CmuxNextHomeModel
 public import CmuxNextSidebar
 public import Foundation
 import os
@@ -67,6 +68,56 @@ public final class AgentPriorityChats {
         self.unarchiveRequest = unarchive
     }
 
+    /// Rust `chat_pages.priority_*`: the merge of the stores' and machines' chats, a row's move, a folder's name.
+    private enum Rules {
+        struct Item: Encodable {
+            var id: String
+            var skip = false
+            var peer: String?
+            var peerName: String?
+        }
+
+        struct Group: Encodable {
+            var sort: Bool
+            var tag: String?
+            var items: [Item]
+        }
+
+        struct Merged: Decodable {
+            var ids: [String]
+            var tags: [String: String]
+        }
+
+        static func merge(_ groups: [Group]) -> Merged {
+            struct Request: Encodable { var groups: [Group] }
+            let fallback = Merged(ids: groups.first?.items.map(\.id) ?? [], tags: [:])
+            return (try? HomeRules.call("chat_pages.priority_merge", Request(groups: groups))) ?? {
+                assertionFailure("chat_pages.priority_merge: no reply")
+                return fallback
+            }()
+        }
+
+        static func move(_ order: [String], id: String, by step: Int) -> (found: Bool, order: [String]?) {
+            struct Request: Encodable { var order: [String]; var id: String; var step: Int }
+            struct Reply: Decodable { var found: Bool; var order: [String]? }
+            guard let reply: Reply = try? HomeRules.call("chat_pages.priority_move", Request(order: order, id: id, step: step)) else {
+                assertionFailure("chat_pages.priority_move: no reply")
+                return (false, nil)
+            }
+            return (reply.found, reply.order)
+        }
+
+        static func project(_ cwd: String?) -> String? {
+            struct Request: Encodable { var cwd: String? }
+            struct Reply: Decodable { var name: String? }
+            guard let reply: Reply = try? HomeRules.call("chat_pages.priority_project", Request(cwd: cwd)) else {
+                assertionFailure("chat_pages.priority_project: no reply")
+                return nil
+            }
+            return reply.name
+        }
+    }
+
     /// The chats as they are now, built once for everything that reads them at one change (the
     /// rows, the next wake, the prune): every lane, each one's machine tag, the Red CI ones and
     /// the other machines they came from.
@@ -80,21 +131,24 @@ public final class AgentPriorityChats {
     /// Every lane of every store, then of every other machine's tree, this Mac's first when an id
     /// repeats (a peer's chat that its machine's tree shows too), and each one's machine tag.
     public func snapshot() -> Snapshot {
-        var seen = Set<String>()
-        var tags: [String: String] = [:]
         let localTag = machines.local()
-        var lanes = stores.flatMap { $0.lanes.values.sorted { $0.id < $1.id } }.filter { seen.insert($0.id).inserted }
-        for lane in lanes {
-            tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
-        }
         let remote = machines.remote()
-        for machine in remote {
-            for lane in machine.lanes() where seen.insert(lane.id).inserted {
-                lanes.append(lane)
-                tags[lane.id] = machine.name ?? localTag
-            }
+        var byID: [String: AgentActivityLane] = [:]
+        var groups = stores.map { store -> Rules.Group in
+            let lanes = Array(store.lanes.values)
+            for lane in lanes where byID[lane.id] == nil { byID[lane.id] = lane }
+            return Rules.Group(sort: true, tag: localTag, items: lanes.map { lane in
+                Rules.Item(id: lane.id, peer: lane.peer, peerName: lane.peer.flatMap { machines.peer($0) })
+            })
         }
-        return Snapshot(lanes: lanes, tags: tags, failingChecks: failingChecks, machines: remote)
+        for machine in remote {
+            let lanes = machine.lanes()
+            for lane in lanes where byID[lane.id] == nil { byID[lane.id] = lane }
+            groups.append(Rules.Group(sort: false, tag: machine.name ?? localTag, items: lanes.map { Rules.Item(id: $0.id) }))
+        }
+        // Which chats, in which order and under which machine tag: Rust `chat_pages.priority_merge`.
+        let merged = Rules.merge(groups)
+        return Snapshot(lanes: merged.ids.compactMap { byID[$0] }, tags: merged.tags, failingChecks: failingChecks, machines: remote)
     }
 
     /// Every chat the view ranks.
@@ -150,20 +204,21 @@ public final class AgentPriorityChats {
     /// every lane's row: this runs on the action's own turn and for the menu bar's count. A
     /// session an earlier store lists is that store's, as in ``snapshot()``.
     public func needingInput(now: Date = Date()) -> [AgentActivityLane] {
-        var waiting: [AgentActivityLane] = []
-        var seen = Set<String>()
-        for (index, store) in stores.enumerated() {
+        var byID: [String: AgentActivityLane] = [:]
+        var groups = stores.enumerated().map { index, store -> Rules.Group in
             let lanes = store.lanes
-            for id in store.waiting.sorted() where !stores[..<index].contains(where: { $0.lanes[id] != nil }) {
-                if let lane = lanes[id], seen.insert(id).inserted { waiting.append(lane) }
-            }
+            return Rules.Group(sort: true, items: store.waiting.map { id in
+                if let lane = lanes[id] { byID[id] = lane }
+                return Rules.Item(id: id, skip: lanes[id] == nil || stores[..<index].contains(where: { $0.lanes[id] != nil }))
+            })
         }
         for machine in machines.remote() {
-            for lane in machine.waitingLanes() where seen.insert(lane.id).inserted
-                && !stores.contains(where: { $0.lanes[lane.id] != nil }) {
-                waiting.append(lane)
-            }
+            groups.append(Rules.Group(sort: false, items: machine.waitingLanes().map { lane in
+                if byID[lane.id] == nil { byID[lane.id] = lane }
+                return Rules.Item(id: lane.id, skip: stores.contains(where: { $0.lanes[lane.id] != nil }))
+            }))
         }
+        let waiting = Rules.merge(groups).ids.compactMap { byID[$0] }
         return AgentPriorityRanking.needingInput(waiting, marks: marks.state, now: now)
     }
 
@@ -199,15 +254,15 @@ public final class AgentPriorityChats {
 
     /// The lanes of each store's `index`, a session an earlier store lists being that store's.
     private func indexed(_ index: KeyPath<AgentLaneStore, Set<String>>) -> [AgentActivityLane] {
-        var out: [AgentActivityLane] = []
-        var seen = Set<String>()
-        for (position, store) in stores.enumerated() {
+        var byID: [String: AgentActivityLane] = [:]
+        let groups = stores.enumerated().map { position, store -> Rules.Group in
             let lanes = store.lanes
-            for id in store[keyPath: index] where !stores[..<position].contains(where: { $0.lanes[id] != nil }) {
-                if let lane = lanes[id], seen.insert(id).inserted { out.append(lane) }
-            }
+            return Rules.Group(sort: false, items: store[keyPath: index].map { id in
+                if let lane = lanes[id] { byID[id] = lane }
+                return Rules.Item(id: id, skip: lanes[id] == nil || stores[..<position].contains(where: { $0.lanes[id] != nil }))
+            })
         }
-        return out
+        return Rules.merge(groups).ids.compactMap { byID[$0] }
     }
 
     /// The chat's row, nil when the view does not list it (archived, snoozed, idle too long).
@@ -234,13 +289,9 @@ public final class AgentPriorityChats {
     /// False when the view does not list the chat.
     @discardableResult
     public func move(_ id: String, by step: Int, now: Date = Date()) -> Bool {
-        var order = entries(now: now).map(\.id)
-        guard let from = order.firstIndex(of: id) else { return false }
-        let to = from + step
-        guard order.indices.contains(to) else { return true }
-        order.swapAt(from, to)
-        marks.place(id, in: order)
-        return true
+        let moved = Rules.move(entries(now: now).map(\.id), id: id, by: step)
+        if let order = moved.order { marks.place(id, in: order) }
+        return moved.found
     }
 
     @discardableResult
@@ -284,7 +335,7 @@ public final class AgentPriorityChats {
     /// The Archived fold's rows: the `limit` newest archives, each with its folder's name.
     public func archivedEntries(limit: Int) -> [SidebarArchivedChat] {
         archivedChats.newest(limit: limit).map { chat in
-            let folder = chat.cwd.map { ($0 as NSString).lastPathComponent }.flatMap { $0.isEmpty || $0 == "/" ? nil : $0 }
+            let folder = Rules.project(chat.cwd)
             return SidebarArchivedChat(id: chat.id, title: chat.title, project: folder,
                                        archivedAt: chat.archivedAtMs.map { Date(timeIntervalSince1970: Double($0) / 1000) })
         }
