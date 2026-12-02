@@ -19,6 +19,9 @@ open class LiveResizeHoldingView: NSView {
     /// The view's live resize ended (`viewDidEndLiveResize`) and no new one started: a later layout holds nothing.
     private var liveResizeEnded = false
 
+    /// Nonisolated, as NSView's own: a subclass's `nonisolated deinit` (`WorkspaceContentView`) overrides it.
+    nonisolated deinit {}
+
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {
             isHoldingSize = false
