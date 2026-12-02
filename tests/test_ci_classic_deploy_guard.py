@@ -404,6 +404,16 @@ class LiveProductionBaselineTests(unittest.TestCase):
         self.assertEqual(self.run_live(api)[0], 0)
         self.assertFalse([url for _m, url in api.calls if f"commits/{A}" in url])
 
+    def test_the_pushs_own_live_deploy_does_not_pass_it(self) -> None:
+        # Review of #72548: B's refused deploy is READY before the check reads Vercel. B is still judged.
+        api = live_api(production(B), {f"{BASE}...{B}": "ahead", f"{B}...{B}": "identical"}, [A, B])
+        api.routes[rf"commits/{B}/pulls"] = [pr(2, sha=B)]
+        api.routes[rf"commits/{B}\?"] = {"files": [{"filename": API}]}
+        api.routes[rf"compare/{B}\.\.\.{B}\?per_page=100"] = {"status": "identical", "total_commits": 0, "commits": []}
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"commits/{B}/pulls", " ".join(url for _m, url in api.calls))
+
     def test_a_live_deploy_of_another_vercel_project_keeps_the_green_baseline(self) -> None:
         api = live_api(production(A, name="cmux-next-site"), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"},
                        [A, B])
