@@ -28,6 +28,6 @@ for pass in $(seq 1 "${PASSES:-2}"); do
     i=$((i + 1))
     echo "=== pass $pass ref $i ($ref)"
     (cd "$work/$i/webviews" && ORCH_ROUNDS="${ORCH_ROUNDS:-3}" timeout 900 bun bench/orchestrator-16.bench.ts 16 "${SECONDS_PER_ROUND:-20}" 2>&1 \
-      | grep -E "PERF_ROW|round|self|incl|^ +[0-9.]+ ms|top" | head -80) || echo "bench failed: $?"
+      | grep -E "PERF_ROW|round|self|incl|^ +[0-9.]+ ms|top" | head -400) || echo "bench failed: $?"
   done
 done
