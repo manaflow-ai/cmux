@@ -300,3 +300,11 @@ fn an_interrupted_claude_turn_leaves_no_tokens_to_the_next() {
     assert!(!turn_end(&ops).contains_key("tokens"));
     assert_eq!(state.counters().line_errors, 0);
 }
+
+#[test]
+fn a_turn_result_keeps_its_harness() {
+    let mut state = State::default();
+    let failed = r#"{"turnId":"p","status":"failed","errorText":"429","harness":"claude"}"#;
+    let ops = run(&mut state, Harness::V1, &[prompt(1, "p"), mux(2, "turn_result", failed)]);
+    assert_eq!(turn_end(&ops).get("harness").map(String::as_str), Some("\"claude\""));
+}

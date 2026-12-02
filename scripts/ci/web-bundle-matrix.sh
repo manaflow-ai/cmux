@@ -115,6 +115,10 @@ first_error() { # <log>: prints "file<TAB>line<TAB>message"
   # The message: the first line that is an error by form (Oxlint ` x rule`, esbuild `[ERROR]`, tsc/Babel/Vite `error`
   # and `has already been declared`), else the log's last line.
   msg="$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^[[:space:]]*(x |[✘×] |error|Error|\[ERROR\]|.*\[ERROR\]|.*already been declared|.*error TS[0-9]+|.*TS[0-9]{4}:)' | head -n 1 | sed 's/^[[:space:]]*//' | cut -c1-300)"
+  # No error by form, and the host killed a tool: the message is the kill, never the log's last line. esbuild's
+  # service dumps its goroutines when a worker is killed, and its last line, a Go stack frame ("bundler.go:1630
+  # +0xd65"), read as the finding (2026-12-01, a lane VM under its memory cap).
+  if [ -z "$msg" ] && grep -qE '^[[:space:]]*Killed[[:space:]]*$|^fatal error: runtime: out of memory' "$log"; then msg="Killed"; fi
   [ -n "$msg" ] || msg="$(tail -n 1 "$log" | cut -c1-300)"
   printf '%s|%s|%s\n' "$file" "$line" "$msg"
 }

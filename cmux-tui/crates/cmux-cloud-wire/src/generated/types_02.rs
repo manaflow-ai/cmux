@@ -5,6 +5,17 @@
 use super::*;
 
 wire_enum! {
+    CloudSessionActivity {
+        Working = "working",
+        NeedsAttention = "needs_attention",
+        Idle = "idle",
+    }
+}
+
+/// The chat's acpmux session id, or the workspace's id on its VM.
+pub type CloudSessionId = String;
+
+wire_enum! {
     CloudSessionKind {
         Workspace = "workspace",
         Chat = "chat",
@@ -887,10 +898,4 @@ wire_enum! {
         Audio = "audio",
         File = "file",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct HomeInboxEntryPreviewAttachments {
-    pub kind: HomeInboxEntryPreviewAttachmentsKind,
-    pub count: i64,
 }
