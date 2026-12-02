@@ -201,8 +201,8 @@ NIGHTLY_WORKFLOWS = ("nightly.yml", "nightly-next-train.yml")
 DEV_DAILY_TITLE = "cmux NEXT DEV daily"
 
 # One fleet part = one step through the allowlisted scripts/measure/split-spring.sh on a measure host. The first
-# part builds the app once per measurement (--build-only) and leaves it in the host's app cache; every other fleet
-# part reuses it (--app-cache) and asks for a 120 Hz virtual display as the main display (--vdisplay=120; the
+# part for each requested configuration builds the app (--build-only) and leaves it in the host's app cache.
+# The suites reuse their configuration's app (--app-cache) and ask for a 120 Hz virtual display (--vdisplay=120; the
 # report's `display` says whether it came up; after a VDISPLAY-FALLBACK it carries the real main display's measured
 # rate, so a fallback run's frame rows are compared with rows of the same refresh only, and dropped frames on any
 # display). No cron run has confirmed the 120 Hz display on cmux20-bench yet (2026-10-23). The `linux` part runs on a
@@ -213,6 +213,9 @@ PARTS = [
     # A cold tagged build: 323 s on cmux20-bench, 620 s on cmux7s (2026-10-23).
     {"name": "build", "args": ["--build-only"], "artifact": "artifacts/split-spring/report.json", "kind": "build",
      "run_seconds": 1200},
+    # Optimized compilation has its own budget so a suite can spend its cap measuring.
+    {"name": "build-bench", "args": ["--build-only", "--config=bench"],
+     "artifact": "artifacts/split-spring/report.json", "kind": "build", "run_seconds": 2700},
     # STRESS: 1 round. With 2 rounds the session build and the rounds took ~900 s (cmux7s, 9e875493c37e); 1 round
     # plus the app-cache copy and the virtual display is not timed yet, so it keeps 0b05a9b73bd's 25-minute cap
     # until a cron tick records its `seconds` (each part's time is in the state's parts entries).
@@ -1609,10 +1612,21 @@ def is_linux_part(name):
     return PART_BY_NAME[name].get("where") == "linux"
 
 
+def is_build_part(name):
+    return PART_BY_NAME.get(name, {}).get("kind") == "build"
+
+
+def app_build_for_part(name):
+    if is_linux_part(name) or is_build_part(name):
+        return None
+    return "build-bench" if "--config=bench" in PART_BY_NAME[name]["args"] else "build"
+
+
 def with_build(parts):
-    """A measurement's parts in order: the build first whenever a fleet part needs the app."""
-    fleet = [p for p in parts if p != "build" and not is_linux_part(p)]
-    return (["build"] if fleet else []) + [p for p in parts if p != "build"]
+    """Plan one app build for each configuration used by the selected Mac suites."""
+    suites = [p for p in parts if not is_build_part(p)]
+    builds = {app_build_for_part(p) for p in suites}
+    return [p["name"] for p in PARTS if p["name"] in builds] + suites
 
 
 def unread_parts(state):
@@ -1626,7 +1640,7 @@ def unread_parts(state):
     for key in ("part_rows", "row_history"):
         if isinstance(state.get(key), dict):
             read |= {part_for_row(name) for name in state[key] if isinstance(name, str)}
-    return [p["name"] for p in PARTS if p["name"] != "build" and p["name"] not in read]
+    return [p["name"] for p in PARTS if not is_build_part(p["name"]) and p["name"] not in read]
 
 
 def build_failed_tip(cur):
@@ -1634,10 +1648,16 @@ def build_failed_tip(cur):
     waits to run again after the fleet failed it (BUILD_INFRA_RE): a newer tip is as good a retry (pure)."""
     if not (isinstance(cur, dict) and cur.get("kind") == "tip" and not cur.get("superseded")):
         return False
-    build = (cur.get("parts") or {}).get("build")
-    if isinstance(build, dict) and build.get("infra_retried") and build.get("state") == "failed":
-        return True
-    return any(isinstance(p, dict) and p.get("state") == "build_failed" for p in (cur.get("parts") or {}).values())
+    parts = cur.get("parts") or {}
+    if any(not is_build_part(name) and not is_linux_part(name) and part.get("state") == "done"
+           for name, part in parts.items() if isinstance(part, dict)):
+        return False
+    retrying = {name for name, part in parts.items() if is_build_part(name) and isinstance(part, dict)
+                and part.get("infra_retried") and part.get("state") == "failed"}
+    mac_todo = [name for name in cur.get("parts_todo", ()) if not is_linux_part(name)]
+    if mac_todo:
+        return all(name in retrying or app_build_for_part(name) in retrying for name in mac_todo)
+    return any(isinstance(part, dict) and part.get("state") == "build_failed" for part in parts.values())
 
 
 # A build part's failure that ran nothing of the commit: the fleet could not fetch its source (NOT_STARTED_RE, and the
@@ -1671,11 +1691,12 @@ def last_tip_build_failed(state):
     2026-11-26) before the controller's NOT_STARTED_RE yield existed, and the next tip, 60a23ed3, whose source fetch
     the controller's git proxy answered 503, then took it for a broken base and held the Mac behind its Linux parts."""
     entry = next((e for e in reversed(state.get("history") or []) if isinstance(e, dict) and e.get("kind") == "tip"), None)
-    if not entry:
+    if not entry or entry.get("mac_part_done"):
         return False
-    if BUILD_INFRA_RE.search(str((entry.get("failed_why") or {}).get("build") or "")):
+    failed_why = entry.get("failed_why") or {}
+    if any(is_build_part(name) and BUILD_INFRA_RE.search(str(why)) for name, why in failed_why.items()):
         return False
-    return bool(entry.get("build_failed")) or "build_failed" in (entry.get("failed_why") or {}).values()
+    return bool(entry.get("build_failed")) or "build_failed" in failed_why.values()
 
 
 def tree_waiting(cur):
@@ -1686,9 +1707,10 @@ def tree_waiting(cur):
 
 def build_never_ran(cur):
     """The tip in flight's build part failed before it ran anything of the commit (BUILD_NEVER_RAN_RE) (pure)."""
-    build = (cur.get("parts") or {}).get("build") if isinstance(cur, dict) else None
-    return isinstance(build, dict) and build.get("state") == "failed" and bool(
-        build.get("infra_retried") or BUILD_NEVER_RAN_RE.search(str(build.get("why") or "")))
+    parts = (cur.get("parts") or {}) if isinstance(cur, dict) else {}
+    return any(is_build_part(name) and isinstance(part, dict) and part.get("state") == "failed"
+               and (part.get("infra_retried") or BUILD_NEVER_RAN_RE.search(str(part.get("why") or "")))
+               for name, part in parts.items())
 
 
 # A budgets part whose app never came up: it measured no row and each of its benches exited nonzero within this many
@@ -1729,7 +1751,7 @@ def mark_launch_dead(cur, state_dir):
         return False
     marked = False
     for name, entry in (cur.get("parts") or {}).items():
-        if (not isinstance(entry, dict) or entry.get("state") != "done" or is_linux_part(name) or name == "build"
+        if (not isinstance(entry, dict) or entry.get("state") != "done" or is_linux_part(name) or is_build_part(name)
                 or "launch_dead" in entry):
             continue
         try:
@@ -2002,7 +2024,7 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
     # which saw no Mac part done, gave way at once for web-ui-ladder-500, and dropped chat-anim, tabs and
     # memory-agents when they came (NOW's chat_typing_key_to_work_p95_ms kept its 11-28 08:05Z reading).
     mac_done = bool(controller_done) or any(
-        name != "build" and not is_linux_part(name) and (rec or {}).get("state") == "done"
+        not is_build_part(name) and not is_linux_part(name) and (rec or {}).get("state") == "done"
         for name, rec in cur.get("parts", {}).items())
     if mac_done and hours_between(parse_iso(cur["started_at"]), t) < SUPERSEDE_AFTER_HOURS:
         return None
@@ -2027,8 +2049,8 @@ def supersede_for_unread(state, t, newest, supported_parts, changed=None, side_r
 
 
 def part_order(state, todo, t, tail_by_age=False):
-    """The order a tick takes a measurement's parts to do in (pure): the build first (every other Mac part reuses its
-    app), then each part whose newest stored rows (state['part_stored'], store_part_rows) are older than
+    """The order a tick takes a measurement's parts to do in (pure): Debug build first, then each part whose
+    newest stored rows (state['part_stored'], store_part_rows) are older than
     PART_STALE_HOURS, oldest first, then the rest in their PARTS order (tail_by_age, for a batch's tail: those that
     feed a goal first, each group oldest store first, ties in their PARTS order). A part with no stored rows yet goes
     before the stale ones, and one with no row at all before those. A yielded part stays first in todo, so without this a part that keeps
@@ -2036,9 +2058,10 @@ def part_order(state, todo, t, tail_by_age=False):
     38 h without a row (2026-11-19), and terminal-scroll, added last, kept its place behind every stale part and never
     ran (2026-11-21)."""
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
+    builds = {name for name in todo if is_build_part(name)}
     never, stale = [], []
     for i, name in enumerate(todo):
-        if name == "build":
+        if name in builds:
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
@@ -2069,18 +2092,23 @@ def part_order(state, todo, t, tail_by_age=False):
     lead = [n for n in unseen if n not in failing and not PART_BY_NAME.get(n, {}).get("goal")]
     goal = [n for n in first if PART_BY_NAME.get(n, {}).get("goal")]
     first = lead + goal + [n for n in first if n not in lead and n not in goal]
-    if not tail_by_age:
-        return [n for n in todo if n == "build"] + first + [n for n in todo if n != "build" and n not in first]
-    # The parts not due yet in a batch: a goal's part first, then the part furthest past its last store, so the order
-    # of a batch cut short does not decide which rows age. On 2026-11-28 every Mac part had stored at 08:05Z (870585ff),
-    # a preempted batch restarted from launch, and chat-size (goal infinite-chats) sat 18th of 19, about 11 h out.
-    rest = [(i, n) for i, n in enumerate(todo) if n != "build" and n not in first]
+    # The parts not due yet in a batch: a goal's part first, then the part furthest past its last store.
+    rest = [(i, n) for i, n in enumerate(todo) if n not in builds and n not in first]
     def rest_key(item):
         i, n = item
         e = stored.get(n)
         at = parse_iso(e.get("at")) if isinstance(e, dict) else None
         return (not PART_BY_NAME.get(n, {}).get("goal"), at.timestamp() if at else 0.0, i)
-    return [n for n in todo if n == "build"] + first + [n for _, n in sorted(rest, key=rest_key)]
+    if tail_by_age:
+        rest.sort(key=rest_key)
+    ordered = first + [n for _, n in rest]
+    if "build" in builds:
+        ordered.insert(0, "build")
+    if "build-bench" in builds:
+        # Keep the suite priority intact and compile Release before its first consumer.
+        index = next((i for i, name in enumerate(ordered) if app_build_for_part(name) == "build-bench"), len(ordered))
+        ordered.insert(index, "build-bench")
+    return ordered
 
 
 def goal_rows_missing(state, name, stored):
@@ -2743,7 +2771,7 @@ def controller_done_parts(raw, cur):
         value = controller_result(json.dumps(v)) if isinstance(v, dict) else None
         if not value or value["sha"] != cur.get("sha") or value["state"] != "done":
             continue
-        if value["part"] == "build" or is_linux_part(value["part"]):
+        if is_build_part(value["part"]) or is_linux_part(value["part"]):
             continue
         ended = controller_ended_at(value)
         if ended and ended >= started:
@@ -4394,7 +4422,9 @@ def finish_measurement(state, part_rows, refresh_ms, host, run_url, t, budgets_m
     # The parts that ran and failed (not those never run): part_order puts them after the stale parts next time.
     entry["ran_failed"] = [n for n in failed if cur["parts"][n].get("state") == "failed"]
     if any(cur["parts"][n].get("state") == "build_failed" for n in failed):
-        entry["build_failed"] = True  # its app did not build (last_tip_build_failed)
+        entry["build_failed"] = True
+        entry["mac_part_done"] = any(p.get("state") == "done" and app_build_for_part(name)
+                                     for name, p in cur["parts"].items())
     dead = sorted(n for n, p in cur["parts"].items() if isinstance(p, dict) and p.get("launch_dead"))
     if dead:
         entry["launch_dead"] = dead  # its app never launched (last_tip_launch_dead)
@@ -5650,8 +5680,8 @@ def refresh_issue_body(repo, state, now):
 def record_part(cur, part, result, run_url, t=None):
     """Fold one part's run into the measurement in flight (pure). A yielded part stays to do; after MAX_YIELDS it
     ends as 'yielded_out' (not run: the fleet was busy, not a failure of the commit). A part whose app build failed
-    (split-spring.sh's BUILD_FAILED_MARK, or result['build_failed']) ends the measurement's other fleet parts as
-    'build_failed' (each would build the same); the Linux part still runs. A pre-empted build part is no build
+    (split-spring.sh's BUILD_FAILED_MARK, or result['build_failed']) ends the other suites of that configuration
+    as 'build_failed'. A pre-empted build part is no build
     failure: the next part builds the app itself (split-spring.sh --app-cache builds on a cache miss)."""
     if t is not None and not is_linux_part(part):
         end_yield(cur, t)
@@ -5699,14 +5729,14 @@ def record_part(cur, part, result, run_url, t=None):
              and setup_failure(result))
     if retry:
         entry["setup_retried"] = retry[:200]  # runs once more on the same commit; a second failure ends it
-    if (not retry and entry["state"] == "failed" and result.get("timed_out") and part != "build"
+    if (not retry and entry["state"] == "failed" and result.get("timed_out") and not is_build_part(part)
             and not is_linux_part(part) and not entry.get("cap_retried")):
         # A Mac part cancelled at its cap runs once more on the same commit; a second timeout ends it. The first try
         # often spent the cap on the host's cold bench build, which the second reuses: chat-snappy's step 5813fce8
         # (2026-11-30, 1b98b229) built for its whole 1800 s, left parts_todo, and the goal row stayed stale behind
         # the measurement's 14 other Mac parts.
         retry = entry["cap_retried"] = "ran past its cap"
-    infra = (part == "build" and entry["state"] == "failed" and not result.get("timed_out")
+    infra = (is_build_part(part) and entry["state"] == "failed" and not result.get("timed_out")
              and entry.get("infra_retries", 0) < BUILD_INFRA_RETRIES and build_infra_failure(result))
     if infra:
         # The fleet failed the build, not the commit (BUILD_INFRA_RE): it runs again at this tip, and the Mac parts
@@ -5715,7 +5745,7 @@ def record_part(cur, part, result, run_url, t=None):
         entry["infra_retried"] = infra
         entry["reason"] = infra  # the fleet's, not the commit's (commit_failed)
         retry = infra
-    elif part == "build" and entry.get("infra_retried") and not (entry["state"] == "failed" and build_infra_failure(result)):
+    elif is_build_part(part) and entry.get("infra_retried") and not (entry["state"] == "failed" and build_infra_failure(result)):
         # This run's result is its own (built, or failed on the commit): the fleet's earlier failure no longer speaks for it.
         if entry.get("reason") == entry["infra_retried"]:
             entry.pop("reason")
@@ -5725,9 +5755,11 @@ def record_part(cur, part, result, run_url, t=None):
     cur["parts"][part] = entry
     build_failed = bool(result.get("build_failed")) or any(BUILD_FAILED_MARK in line for line in result.get("tail") or [])
     if entry["state"] == "failed" and build_failed and not infra:
-        for other in [p for p in cur["parts_todo"] if not is_linux_part(p)]:
-            cur["parts"][other] = {"state": "build_failed", "run_url": run_url}
-            cur["parts_todo"].remove(other)
+        failed_build = part if is_build_part(part) else app_build_for_part(part)
+        if failed_build:
+            for other in [p for p in cur["parts_todo"] if app_build_for_part(p) == failed_build]:
+                cur["parts"][other] = {"state": "build_failed", "run_url": run_url}
+                cur["parts_todo"].remove(other)
     return entry
 
 
@@ -5822,7 +5854,7 @@ def store_part_rows(state, cur, name, p, report, mod, budgets, run_url, t):
     transcript-replay-god timed out at 420 s and the 87 rows its four other benches measured (the rest-wakeup rows
     among them) were dropped, so those rows read 3 days old while each tick measured them. part_stored names what
     was missing, and its date still moves, so a part that keeps failing one bench does not take every Linux turn."""
-    if cur.get("kind") != "tip":
+    if cur.get("kind") != "tip" or is_build_part(name):
         return 0
     named, _ = part_rows_named(cur, name, p, report, mod, budgets, p.get("worker"))
     store = state.setdefault("part_rows", {})
@@ -6678,8 +6710,8 @@ NOT_STARTED_RE = re.compile(r"source download failed \d+ times?, before the job 
 
 
 def result_files(value):
-    """result.json for record_part from the controller's result (pure): a failed build part ends the other Mac
-    parts (build_failed), a step past its cap is timed out, a pre-empted or unstarted one yielded. A step that
+    """result.json for record_part from the controller's result (pure): a failed build part ends its configuration's
+    Mac parts (build_failed), a step past its cap is timed out, a pre-empted or unstarted one yielded. A step that
     failed before it started (NOT_STARTED_RE: the fleet could not fetch the source) ran nothing of the commit: it is
     a yield, so the part runs again (MAX_YIELDS bounds it), and a build part's is no build failure."""
     tail = [line for line in (value.get("error"),) if line]
@@ -6689,7 +6721,7 @@ def result_files(value):
             "exit": value.get("exit_code"), "yielded_to": value.get("preempted_by"),
             "worker": LINUX_FLEET_CLASS if is_linux_part(value.get("part")) else value.get("worker"),
             "timed_out": bool(value.get("timed_out")), "tail": tail, "host_gone": bool(value.get("host_gone")),
-            "build_failed": value.get("part") == "build" and value["state"] == "failed" and not value.get("timed_out")}
+            "build_failed": is_build_part(value.get("part")) and value["state"] == "failed" and not value.get("timed_out")}
 
 
 def cmd_fetch_result(o):
