@@ -5,7 +5,7 @@ import { projects } from "../api/features.ts";
 import * as github from "../api/github.ts";
 import { useResource } from "../api/http.ts";
 import * as usage from "../api/usage.ts";
-import { type Choice, EFFORTS, HARNESSES, loadDefaults, MODELS, MODES, parseRepo, SIZE_CHOICES } from "../catalog.ts";
+import { type Choice, EFFORTS, HARNESSES, loadDefaults, modelsOf, MODES, parseRepo, SIZE_CHOICES } from "../catalog.ts";
 import { Composer } from "../composer.tsx";
 import { navigate } from "../router.tsx";
 import { store, useLists } from "../store.ts";
@@ -57,7 +57,7 @@ export function NewThreadPage() {
 
   const models: Choice[] = useMemo(() => {
     const served = catalog.data?.models.filter((m) => m.agent === agent).map((m) => ({ value: m.id, label: m.label }));
-    const base = served?.length ? [{ value: "", label: "Default" }, ...served] : MODELS[agent];
+    const base = served?.length ? [{ value: "", label: "Default" }, ...served] : modelsOf(agent);
     return [...base, ...(model && !base.some((c) => c.value === model) ? [{ value: model, label: model }] : []), { value: CUSTOM, label: "Other…" }];
   }, [catalog.data, agent, model]);
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { AgentKind, Effort, MachineSize, PermissionMode } from "@cloud-ts/protocol";
 import * as accounts from "../api/accounts.ts";
 import { invalidate, setToken, token, useResource } from "../api/http.ts";
-import { type Defaults, EFFORTS, FACTORY_DEFAULTS, HARNESSES, loadDefaults, MODELS, MODES, saveDefaults, SIZE_CHOICES } from "../catalog.ts";
+import { type Defaults, EFFORTS, FACTORY_DEFAULTS, HARNESSES, loadDefaults, modelsOf, MODES, saveDefaults, SIZE_CHOICES } from "../catalog.ts";
 import { navigate } from "../router.tsx";
 import { dateTime, Empty, ErrorNote, Field, Loaded, Page, Section, Tabs, useAction } from "../ui.tsx";
 
@@ -329,7 +329,7 @@ function DefaultsTab() {
         </Field>
         <Field label="Model" hint="Leave empty for the agent's own default.">
           <input className="input" list="default-models" value={d.model} placeholder="Default" onChange={(e) => set("model", e.target.value.trim())} />
-          <datalist id="default-models">{MODELS[d.agent].filter((m) => m.value).map((m) => <option key={m.value} value={m.value} />)}</datalist>
+          <datalist id="default-models">{modelsOf(d.agent).filter((m) => m.value).map((m) => <option key={m.value} value={m.value} />)}</datalist>
         </Field>
         <Field label="Effort">
           <select className="input" value={d.effort} onChange={(e) => set("effort", e.target.value as Effort | "")}>

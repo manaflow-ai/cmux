@@ -1,23 +1,43 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { AgentKind, ChatEvent } from "@cloud-ts/protocol";
+import type { HarnessInfo, SessionOptions, SlashCommand } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
+import { type Json, slashCommands } from "./map.ts";
+import { type AcpState, applyUpdate, stateFrom, toOptions } from "./options.ts";
+import { type AcpKind, HARNESSES, type Harness, harnessAvailable, harnessCommand } from "./registry.ts";
+import { AcpSession } from "./session.ts";
 import type { AgentHost, AgentSession, Emit, McpServerEntry, StartOpts } from "./types.ts";
+
+export { mapUpdate } from "./map.ts";
 
 // A minimal ACP (JSON-RPC 2.0 over ndjson stdio) client. ACP is the harness boundary the
 // current Cloud uses too (claude-agent-acp, codex-acp), so every harness it hosts works here.
 
-type Json = Record<string, unknown>;
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void };
 
-class AcpProcess {
+export class AcpError extends Error {
+  constructor(
+    message: string,
+    readonly code?: number,
+    readonly data?: unknown,
+  ) {
+    super(message);
+  }
+}
+
+export type AcpCaps = NonNullable<HarnessInfo["caps"]>;
+
+export class AcpProcess {
   private nextId = 1;
   private pending = new Map<number, Pending>();
   private buf = "";
   readonly proc: ReturnType<typeof Bun.spawn>;
   onNotify: (method: string, params: Json) => void = () => {};
   onRequest: (method: string, params: Json) => Promise<unknown> = async () => ({});
+  onExit: () => void = () => {};
   exited = false;
+  /** The `initialize` result. */
+  init: Json = {};
 
   constructor(cmd: string[], env: Record<string, string | undefined>, cwd: string) {
     this.proc = Bun.spawn(cmd, { stdin: "pipe", stdout: "pipe", stderr: "pipe", env: env as Record<string, string>, cwd });
@@ -27,7 +47,23 @@ class AcpProcess {
       this.exited = true;
       for (const p of this.pending.values()) p.reject(new Error("agent process exited"));
       this.pending.clear();
+      this.onExit();
     });
+  }
+
+  get caps(): AcpCaps {
+    const ac = (this.init.agentCapabilities ?? {}) as Json;
+    const pc = (ac.promptCapabilities ?? {}) as Json;
+    const sc = (ac.sessionCapabilities ?? {}) as Json;
+    const steering = ((this.init._meta ?? {}) as Json).steering as Json | undefined;
+    return {
+      images: pc.image === true,
+      audio: pc.audio === true,
+      embeddedContext: pc.embeddedContext === true,
+      load: ac.loadSession === true,
+      resume: sc.resume != null,
+      steer: steering?.supported === true,
+    };
   }
 
   private async drainStderr() {
@@ -67,7 +103,7 @@ class AcpProcess {
       if (msg.id !== undefined) {
         this.onRequest(msg.method, (msg.params ?? {}) as Json).then(
           (result) => this.write({ jsonrpc: "2.0", id: msg.id, result }),
-          (e: Error) => this.write({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: e.message } }),
+          (e: Error) => this.write({ jsonrpc: "2.0", id: msg.id, error: { code: e instanceof AcpError && e.code ? e.code : -32603, message: e.message } }),
         );
       } else this.onNotify(msg.method, (msg.params ?? {}) as Json);
       return;
@@ -75,17 +111,28 @@ class AcpProcess {
     const p = this.pending.get(msg.id as number);
     if (!p) return;
     this.pending.delete(msg.id as number);
-    if (msg.error) p.reject(new Error((msg.error as Json).message as string));
-    else p.resolve(msg.result);
+    if (msg.error) {
+      const err = msg.error as Json;
+      // Adapters put the readable reason in `data` ("Internal error" + data.message).
+      const data = err.data as Json | string | undefined;
+      const detail = typeof data === "string" ? data : typeof data?.message === "string" ? data.message : typeof data?.details === "string" ? data.details : undefined;
+      p.reject(new AcpError(detail ?? String(err.message ?? "agent error"), err.code as number | undefined, err.data));
+    } else p.resolve(msg.result);
   }
 
   private write(obj: Json) {
-    const sink = this.proc.stdin as import("bun").FileSink;
-    sink.write(`${JSON.stringify(obj)}\n`);
-    sink.flush();
+    if (this.exited) return;
+    try {
+      const sink = this.proc.stdin as import("bun").FileSink;
+      sink.write(`${JSON.stringify(obj)}\n`);
+      sink.flush();
+    } catch {
+      // The process is going away; its exit rejects what is pending.
+    }
   }
 
   request<T = Json>(method: string, params: Json): Promise<T> {
+    if (this.exited) return Promise.reject(new Error("agent process exited"));
     const id = this.nextId++;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, { resolve: resolve as (v: unknown) => void, reject });
@@ -102,65 +149,151 @@ class AcpProcess {
   }
 }
 
-type Warm = { acp: AcpProcess; acpSessionId: string; cwd: string; startedAt: number };
+/** A created session on a live adapter process, with what it said about itself so far. */
+export type Live = { acp: AcpProcess; acpSessionId: string; cwd: string; state: AcpState; commands?: SlashCommand[] };
+type Warm = Live & { startedAt: number };
 
-// The adapter from this checkout's node_modules when present (development), else from PATH (image).
-function bin(name: string): string {
-  const local = resolve(import.meta.dir, "../../../../node_modules/.bin", name);
-  return existsSync(local) ? local : name;
-}
-
-const COMMANDS: Record<Exclude<AgentKind, "echo">, () => string[]> = {
-  claude: () => (process.env.CLOUD_TS_CLAUDE_ACP ?? bin("claude-agent-acp")).split(" "),
-  codex: () => (process.env.CLOUD_TS_CODEX_ACP ?? bin("codex-acp")).split(" "),
+/** What we tell every adapter we can do. */
+const CLIENT_CAPABILITIES = {
+  fs: { readTextFile: false, writeTextFile: false },
+  terminal: false,
+  // Ask-user questions arrive as form elicitations (`question` chat events).
+  elicitation: { form: {} },
+  // claude-agent-acp then streams a command's output (`tool_output` chat events).
+  _meta: { terminal_output: true },
 };
 
 /**
  * Hosts one ACP harness kind. Keeps `target` instances fully warm: the adapter process
- * spawned, `initialize` answered, and `session/new` done in a fresh chat folder. A start
- * that names its own cwd can't use a warm session (ACP fixes cwd at session/new) but still
- * skips the spawn and initialize by taking an initialized process.
+ * spawned, `initialize` answered, and `session/new` done in a fresh chat folder. A warm
+ * session starts with the harness's default model and mode; `start` then applies what the
+ * thread asked for before its first prompt, so a warm hit is correct for any choice. A start
+ * that names its own cwd can't use the warm session (ACP fixes cwd at session/new) but still
+ * skips the spawn and initialize: it creates its session on the warm process.
  */
 export class AcpHost implements AgentHost {
   private warm: Warm[] = [];
   private filling = 0;
   private target = 0;
-  /** Called when the warm count changes, so the control plane learns of a refill. */
+  readonly harness: Harness;
+  private known: { options?: SessionOptions; commands?: SlashCommand[]; version?: string; caps?: AcpCaps; auth?: string; error?: string } = {};
+  /** Called when the warm count or what is known about the harness changes, so the control plane learns of it. */
   onWarmChange: () => void = () => {};
   constructor(
-    readonly kind: Exclude<AgentKind, "echo">,
-    private readonly chatsDir: string,
+    readonly kind: AcpKind,
+    readonly chatsDir: string,
     private readonly env: Record<string, string | undefined> = process.env,
     /** MCP servers every session of this host is configured with (machine extensions add them). */
-    private readonly mcpServers: (cwd: string) => McpServerEntry[] = () => [],
-  ) {}
+    readonly mcpServers: (cwd: string) => McpServerEntry[] = () => [],
+  ) {
+    this.harness = HARNESSES[kind];
+  }
 
   get ready() {
     return this.warm.length;
   }
 
-  fill(target: number) {
-    this.target = target;
-    while (this.warm.length + this.filling < this.target) {
-      this.filling++;
-      this.spawnWarm()
-        .then((w) => {
-          this.warm.push(w);
-          this.onWarmChange();
-        })
-        .catch((e) => process.stderr.write(`[machine] warm ${this.kind} failed: ${(e as Error).message}\n`))
-        .finally(() => this.filling--);
-    }
+  info(): HarnessInfo {
+    const cmd = harnessCommand(this.harness, this.env);
+    const out: HarnessInfo = { id: this.kind, name: this.harness.name, available: harnessAvailable(this.harness, this.env), command: cmd.join(" ") };
+    const k = this.known;
+    if (k.version) out.version = k.version;
+    if (k.options) out.options = k.options;
+    if (k.commands) out.commands = k.commands;
+    if (k.caps) out.caps = k.caps;
+    if (k.auth) out.auth = k.auth;
+    if (k.error) out.error = k.error;
+    return out;
   }
 
-  private async spawnInitialized(cwd: string, caps?: { loadSession?: boolean }): Promise<AcpProcess> {
-    const acp = new AcpProcess(COMMANDS[this.kind](), { ...this.env }, cwd);
-    const r = await acp.request<{ agentCapabilities?: { loadSession?: boolean } }>("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    });
-    if (caps) caps.loadSession = !!r?.agentCapabilities?.loadSession;
+  /** Remember what a session said about the harness (its pickers, its commands). */
+  note(n: { options?: SessionOptions; commands?: SlashCommand[]; auth?: string }) {
+    let changed = false;
+    for (const k of ["options", "commands", "auth"] as const) {
+      if (n[k] === undefined || JSON.stringify(n[k]) === JSON.stringify(this.known[k])) continue;
+      (this.known as Json)[k] = n[k];
+      changed = true;
+    }
+    if (changed) this.onWarmChange();
+  }
+
+  fill(target: number) {
+    this.target = target;
+    while (this.warm.length + this.filling < this.target) this.addWarm();
+  }
+
+  /** Starts one instance when nothing is known yet, so the pickers can be shown before a thread exists. */
+  probe() {
+    if (this.known.options || this.warm.length + this.filling > 0) return;
+    this.addWarm();
+  }
+
+  private addWarm() {
+    this.filling++;
+    this.spawnWarm()
+      .then((w) => {
+        this.warm.push(w);
+        delete this.known.error;
+      })
+      .catch((e) => {
+        this.known.error = (e as Error).message;
+        process.stderr.write(`[machine] warm ${this.kind} failed: ${(e as Error).message}\n`);
+      })
+      .finally(() => {
+        this.filling--;
+        this.onWarmChange();
+      });
+  }
+
+  async spawnInitialized(cwd: string, env?: Record<string, string>): Promise<AcpProcess> {
+    const acp = new AcpProcess(harnessCommand(this.harness, this.env), { ...this.env, ...env }, cwd);
+    acp.onNotify = (method, params) => this.preNotify(method, params);
+    try {
+      acp.init = await acp.request("initialize", {
+        protocolVersion: 1,
+        clientInfo: { name: "cmux-cloud", title: "cmux Cloud", version: "0.1.0" },
+        clientCapabilities: CLIENT_CAPABILITIES,
+      });
+    } catch (e) {
+      acp.kill();
+      throw e;
+    }
+    const info = acp.init.agentInfo as Json | undefined;
+    if (typeof info?.version === "string") this.known.version = info.version;
+    this.known.caps = acp.caps;
     return acp;
+  }
+
+  private preNotify(method: string, params: Json) {
+    if (method === "auth/status_update" && typeof params.state === "string") this.note({ auth: params.state });
+  }
+
+  /** `session/new` on a process, collecting what the adapter says before a thread owns the session. */
+  async newSession(acp: AcpProcess, cwd: string): Promise<Live> {
+    const live: Live = { acp, acpSessionId: "", cwd, state: {} };
+    const early: Json[] = [];
+    acp.onNotify = (method, params) => {
+      if (method !== "session/update") return this.preNotify(method, params);
+      const u = (params.update ?? {}) as Json;
+      if (!live.acpSessionId) return void early.push(u);
+      if (params.sessionId !== live.acpSessionId) return;
+      if (u.sessionUpdate === "available_commands_update") {
+        live.commands = slashCommands(u.availableCommands);
+        this.note({ commands: live.commands });
+      } else if (applyUpdate(live.state, u)) this.note({ options: toOptions(live.state, this.harness) });
+    };
+    const r = await acp.request<Json>("session/new", { cwd, mcpServers: this.mcpServers(cwd) });
+    live.acpSessionId = String(r.sessionId);
+    live.state = stateFrom(r);
+    for (const u of early.splice(0)) acp.onNotify("session/update", { sessionId: live.acpSessionId, update: u });
+    this.note({ options: toOptions(live.state, this.harness) });
+    return live;
+  }
+
+  /** Best effort: free a session nobody will use (a warm one replaced by a session elsewhere). */
+  discard(acp: AcpProcess, acpSessionId: string) {
+    const sc = ((acp.init.agentCapabilities ?? {}) as Json).sessionCapabilities as Json | undefined;
+    if (sc?.close != null) acp.request("session/close", { sessionId: acpSessionId }).catch(() => {});
   }
 
   private async spawnWarm(): Promise<Warm> {
@@ -168,147 +301,80 @@ export class AcpHost implements AgentHost {
     mkdirSync(cwd, { recursive: true });
     const t = performance.now();
     const acp = await this.spawnInitialized(cwd);
-    const r = await acp.request<{ sessionId: string }>("session/new", { cwd, mcpServers: this.mcpServers(cwd) });
-    return { acp, acpSessionId: r.sessionId, cwd, startedAt: performance.now() - t };
+    try {
+      // The same object, not a copy: the adapter keeps filling it in (its commands arrive later).
+      return Object.assign(await this.newSession(acp, cwd), { startedAt: performance.now() - t });
+    } catch (e) {
+      acp.kill();
+      throw e;
+    }
+  }
+
+  private takeWarm(): Warm | undefined {
+    let w: Warm | undefined;
+    while ((w = this.warm.shift()) && w.acp.exited) {}
+    return w;
   }
 
   async start(opts: StartOpts, emit: Emit): Promise<{ session: AgentSession; warmHit: boolean }> {
-    let w: Warm | undefined;
-    let warmHit = false;
-    // A warm session is usable when no cwd/model/env is asked for that differs from it.
-    if (!opts.cwd && !opts.env && !opts.load) {
-      while ((w = this.warm.shift()) && w.acp.exited) {}
-      warmHit = !!w;
-    }
-    if (!w && opts.load) {
-      // Resume a moved session: the harness reads its own transcript and replays the history.
-      const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
-      mkdirSync(cwd, { recursive: true });
-      const caps: { loadSession?: boolean } = {};
-      const acp = await this.spawnInitialized(cwd, caps);
-      try {
-        if (!caps.loadSession) throw new Error(`the ${this.kind} harness cannot load a session`);
-        acp.onNotify = replayFilter(emit, opts.load.skipUserTurns ?? 0);
-        await acp.request("session/load", { sessionId: opts.load.agentSessionId, cwd, mcpServers: this.mcpServers(cwd) });
-      } catch (e) {
-        acp.kill();
-        throw e;
-      }
-      w = { acp, acpSessionId: opts.load.agentSessionId, cwd, startedAt: 0 };
-      emit({ t: "status", status: "ready" });
-    }
-    if (!w) {
-      const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
-      mkdirSync(cwd, { recursive: true });
-      const acp = await this.spawnInitialized(cwd);
-      const r = await acp.request<{ sessionId: string }>("session/new", { cwd, mcpServers: this.mcpServers(cwd) });
-      w = { acp, acpSessionId: r.sessionId, cwd, startedAt: 0 };
-    }
+    // Env is fixed at spawn, so a start with its own env needs its own process.
+    const w = opts.env ? undefined : this.takeWarm();
     this.fill(this.target); // refill in the background
-    const { acp, acpSessionId, cwd } = w;
-    if (opts.model) {
-      // Best effort: adapters that support it switch models without a restart.
-      acp.request("session/set_model", { sessionId: acpSessionId, modelId: opts.model }).catch(() => {});
-    }
-    const permissionWaiters = new Map<string, (optionId: string) => void>();
-    acp.onNotify = (method, params) => {
-      if (method !== "session/update") return;
-      const ev = mapUpdate(params.update as Json);
-      if (ev) emit(ev);
-    };
-    acp.onRequest = async (method, params) => {
-      if (method === "session/request_permission") {
-        const requestId = newId("perm");
-        const tc = (params.toolCall ?? {}) as Json;
-        const options = ((params.options ?? []) as Json[]).map((o) => ({ id: String(o.optionId), label: String(o.name) }));
-        emit({ t: "permission", id: requestId, title: String(tc.title ?? "Permission"), options });
-        const optionId = await new Promise<string>((res) => permissionWaiters.set(requestId, res));
-        return optionId === "__cancel__" ? { outcome: { outcome: "cancelled" } } : { outcome: { outcome: "selected", optionId } };
+    const want = { model: opts.model, effort: opts.effort, mode: opts.mode, config: opts.config };
+    const session = new AcpSession(this, opts.sessionId, emit, want, opts.env);
+    try {
+      if (opts.load || opts.resume) {
+        // An existing harness session, loaded on the warm process when there is one: a chat moved
+        // here (`load`: its replay past what the thread has is shown, and it must load), or one this
+        // machine lost in a restart (`resume`). Both are AcpSession.revive, which also applies the
+        // thread's model, effort and mode: a loaded session starts from the harness's defaults.
+        if (w) this.discard(w.acp, w.acpSessionId);
+        const cwd = (opts.load ? undefined : opts.resume?.cwd) ?? opts.cwd ?? join(this.chatsDir, opts.sessionId);
+        if (opts.load) {
+          await session.revive("the chat moved here", { acp: w?.acp, acpSessionId: opts.load.agentSessionId, cwd, replay: { skipUserTurns: opts.load.skipUserTurns ?? 0 } });
+          emit({ t: "status", status: "ready" });
+        } else await session.revive("the machine restarted", { acp: w?.acp, acpSessionId: opts.resume!.acpSessionId, cwd });
+        return { session, warmHit: !!w };
       }
-      throw new Error(`unsupported client method ${method}`);
-    };
-    const session: AgentSession = {
-      cwd,
-      agentSessionId: acpSessionId,
-      async prompt(text: string) {
-        emit({ t: "status", status: "working" });
+      let live: Live;
+      if (w && opts.cwd && resolve(opts.cwd) !== resolve(w.cwd)) {
+        mkdirSync(opts.cwd, { recursive: true });
+        live = await this.newSession(w.acp, opts.cwd);
+        this.discard(w.acp, w.acpSessionId);
+      } else if (w) live = w;
+      else {
+        const cwd = opts.cwd ?? join(this.chatsDir, opts.sessionId);
+        mkdirSync(cwd, { recursive: true });
         try {
-          const r = await acp.request<{ stopReason: string }>("session/prompt", {
-            sessionId: acpSessionId,
-            prompt: [{ type: "text", text }],
-          });
-          emit({ t: "turn_end", stop: r.stopReason });
+          const acp = await this.spawnInitialized(cwd, opts.env);
+          try {
+            live = await this.newSession(acp, cwd);
+          } catch (e) {
+            acp.kill();
+            throw e;
+          }
         } catch (e) {
-          emit({ t: "error", message: (e as Error).message });
-          emit({ t: "turn_end", stop: "error" });
+          this.known.error = (e as Error).message; // the harness itself does not start here
+          this.onWarmChange();
+          throw e;
         }
-        emit({ t: "status", status: "idle" });
-      },
-      cancel() {
-        acp.notify("session/cancel", { sessionId: acpSessionId });
-        for (const res of permissionWaiters.values()) res("__cancel__");
-        permissionWaiters.clear();
-      },
-      answerPermission(requestId, optionId) {
-        permissionWaiters.get(requestId)?.(optionId);
-        permissionWaiters.delete(requestId);
-      },
-      close() {
-        acp.kill();
-      },
-    };
-    return { session, warmHit };
+      }
+      session.adopt(live);
+      // The thread's model, effort and mode are in place before its first prompt, or the start fails:
+      // a turn never runs on a setting the thread did not ask for.
+      const errors = await session.applyInitial();
+      if (errors.length) throw new Error(errors.join("; "));
+      delete this.known.error;
+      return { session, warmHit: !!w };
+    } catch (e) {
+      session.close();
+      w?.acp.kill();
+      throw e;
+    }
   }
 
   shutdown() {
     for (const w of this.warm) w.acp.kill();
     this.warm = [];
-  }
-}
-
-/**
- * The notify handler for a session/load replay. It turns the replayed history into chat events
- * (user turns included) and drops the first `skipUserTurns` user turns with their answers.
- */
-function replayFilter(emit: Emit, skipUserTurns: number): (method: string, params: Json) => void {
-  let turns = 0;
-  let user: string | null = null;
-  return (method, params) => {
-    if (method !== "session/update") return;
-    const u = params.update as Json | undefined;
-    if (u?.sessionUpdate === "user_message_chunk") {
-      if (user === null) turns++;
-      user = (user ?? "") + contentText(u.content);
-      return;
-    }
-    if (user !== null && turns > skipUserTurns) emit({ t: "user", text: user });
-    user = null;
-    const ev = mapUpdate(u);
-    if (ev && turns > skipUserTurns) emit(ev);
-  };
-}
-
-function contentText(c: unknown): string {
-  if (!c || typeof c !== "object") return "";
-  const o = c as Json;
-  if (o.type === "text") return String(o.text ?? "");
-  return "";
-}
-
-export function mapUpdate(u: Json | undefined): ChatEvent | null {
-  if (!u) return null;
-  switch (u.sessionUpdate) {
-    case "agent_message_chunk":
-      return { t: "text", text: contentText(u.content) };
-    case "agent_thought_chunk":
-      return { t: "thinking", text: contentText(u.content) };
-    case "tool_call":
-    case "tool_call_update": {
-      const s = String(u.status ?? "pending");
-      const status = s === "completed" ? "done" : s === "failed" ? "failed" : s === "in_progress" ? "running" : "pending";
-      return { t: "tool", id: String(u.toolCallId), title: String(u.title ?? ""), status };
-    }
-    default:
-      return null;
   }
 }

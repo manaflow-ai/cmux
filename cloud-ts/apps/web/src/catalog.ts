@@ -12,15 +12,20 @@ export const HARNESSES: Choice<AgentKind>[] = [
   { value: "echo", label: "Echo", hint: "Test agent: answers with your words" },
 ];
 
-export const MODELS: Record<AgentKind, Choice[]> = {
+const DEFAULT_ONLY: Choice[] = [{ value: "", label: "Default" }];
+
+/** The static list for a harness; the others (the registry has ten) offer their own once a machine reports them. */
+export const modelsOf = (agent: AgentKind): Choice[] => MODELS[agent] ?? DEFAULT_ONLY;
+
+export const MODELS: Partial<Record<AgentKind, Choice[]>> = {
   claude: [
     { value: "", label: "Default" },
     { value: "opus", label: "Opus" },
     { value: "sonnet", label: "Sonnet" },
     { value: "haiku", label: "Haiku" },
   ],
-  codex: [{ value: "", label: "Default" }],
-  echo: [{ value: "", label: "Default" }],
+  codex: DEFAULT_ONLY,
+  echo: DEFAULT_ONLY,
 };
 
 export const EFFORTS: Choice<Effort | "">[] = [
