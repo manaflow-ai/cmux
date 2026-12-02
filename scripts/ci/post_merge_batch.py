@@ -1367,7 +1367,7 @@ def first_parent_back(sha: str, n: int) -> str:
 
 
 def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list[dict], verdict_of, back,
-                  gap=None, family: str = "") -> tuple[str, int, str]:
+                  gap=None) -> tuple[str, int, str]:
     """Where a red with no green in reach gallops: (sha, commits back, kind). kind 'green': a finished probe of this
     suite job there was green, so sha is its last green and good..first_red is bisected as a stuck red; 'probe': no
     finished probe there yet, so that is the next gallop probe; '' (sha empty): the history or GALLOP_MAX_COMMITS ends
@@ -1392,11 +1392,11 @@ def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list
             if lo == last_red:
                 return back(first_red, hi) or at, hi, "tooling"
             n, at = lo, back(first_red, lo)
-        titles = {f"{PROBE} {suite} {selector or 'all'} at {at}" for selector in (only, family or only)}
+        prefix = f"{PROBE} {suite} {only or 'all'} at {at}"
         verdict = ""
         for p in probes:
             title = p.get("display_title") or ""
-            if p.get("status") == "completed" and title.partition(" states ")[0] in titles:
+            if p.get("status") == "completed" and (title == prefix or title.startswith(prefix + " states ")):
                 verdict = verdict_of(p, at)
                 if verdict in ("success", "failure"):
                     break
@@ -1491,7 +1491,7 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
                 step = STEP_SEP.join(sorted(red_step_names(steps, name))) if steps else ""
                 return probe_conclusion(got, Probe(suite, name, only, at, at, first["head_sha"], "", step=step),
                                         steps_of(p["id"]) if steps_of else None)
-            at, n, kind = gallop_target(suite, name, only, first["head_sha"], probes, verdict_of, back, gap, family)
+            at, n, kind = gallop_target(suite, name, only, first["head_sha"], probes, verdict_of, back, gap)
             if kind == "":
                 skip[name] = f"{reach}; no green galloping back {n} commits"
                 continue

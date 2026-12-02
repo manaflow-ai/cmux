@@ -882,6 +882,8 @@ class WiringTest(unittest.TestCase):
     def test_simulation_legs_share_the_legacy_bisect_group_and_cap(self) -> None:
         key = "acpmux-sim-sweep"
         suite = self.suites[key]
+        self.assertIn("inputs.suite == 'acpmux-sim-sweep' && startsWith(inputs.only, 'sweep-') && 'sweep' || inputs.only",
+                      self.workflow["concurrency"]["group"])
         names = [f"{key} / acpmux simulation sweep ({leg})" for leg in suite.named_leg_probes["sweep"]]
         red = {name: (key, "failure") for name in names}
         green = {name: (key, "success") for name in names}
