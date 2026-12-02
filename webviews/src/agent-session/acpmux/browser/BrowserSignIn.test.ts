@@ -42,10 +42,20 @@ class FakeSocket {
 
 const dom = new JSDOM("<!doctype html>", { url: "https://hub.example/app/", pretendToBeVisual: true });
 const scope = globalThis as Record<string, unknown>;
-const saved = { window: scope.window, document: scope.document };
+const globals = {
+  window: dom.window,
+  document: dom.window.document,
+  Node: dom.window.Node,
+  HTMLElement: dom.window.HTMLElement,
+  Element: dom.window.Element,
+  KeyboardEvent: dom.window.KeyboardEvent,
+  MutationObserver: dom.window.MutationObserver,
+  getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+};
+const saved = new Map<string, unknown>();
 beforeAll(() => {
-  scope.window = dom.window;
-  scope.document = dom.window.document;
+  for (const key of Object.keys(globals)) saved.set(key, scope[key]);
+  Object.assign(scope, globals);
   dom.window.document.documentElement.dataset.cmuxBrowserPane = "";
 });
 beforeEach(() => {
@@ -57,9 +67,9 @@ afterEach(() => {
   clearBrowserDeviceIdentity();
 });
 afterAll(() => {
-  for (const key of ["window", "document"] as const)
-    if (saved[key] === undefined) delete scope[key];
-    else scope[key] = saved[key];
+  for (const [key, value] of saved)
+    if (value === undefined) delete scope[key];
+    else scope[key] = value;
 });
 
 describe("browser sign-in", () => {
