@@ -248,6 +248,14 @@ CefRefPtr<CefRequestContext> ExistingRequestContext(const std::string& cache_pat
 }
 
 static void ForkObserver(void*, int event, int window_id, int browser_id, int a) {
+  // A tab that had no URL at its creation (a Command-click's), inserted: who opened it and how (CMUX_SHIM_POPUP with request -1), before the
+  // insertion that places it (CEFOrphanTabs.placeUnplaced).
+  if (event == 0) {
+    std::string features, url;
+    if (const int64_t created = TakeInsertedCreatedBy(browser_id, &features, &url)) {
+      Emit(CMUX_SHIM_POPUP, browser_id, -1, window_id, created, url, features);
+    }
+  }
   Emit(CMUX_SHIM_TAB_EVENT, browser_id, event, window_id, a);
 }
 
@@ -352,6 +360,9 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(set_keychain_item, "cmux_set_keychain_item");
   CMUX_BIND(browser_set_draw_on_input, "cmux_browser_set_draw_on_input");
   CMUX_BIND(draw_on_input_key_frames, "cmux_draw_on_input_key_frames");
+  CMUX_BIND(browser_set_in_tree_hosting, "cmux_browser_set_in_tree_hosting");
+  CMUX_BIND(browser_in_tree_content_view, "cmux_browser_in_tree_content_view");
+  CMUX_BIND(browser_in_tree_widget_drawing, "cmux_browser_in_tree_widget_drawing");
 #undef CMUX_BIND
 }
 
