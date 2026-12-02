@@ -690,47 +690,46 @@ jobs:
         # billing's pick puts this job on an iOS simulator host (an owned
         # glaeda-ios-sim mini or Blacksmith macOS 26); before it, a side-lane
         # Mac had no ready-made iPhone simulator (push run 44618497833 on
-        # ultra2) and no iOS runtime (run 45151017348). An existing iPhone is used
-        # (scripts/ci/ios_sim_udid.py: the pinned runtime, else the newest);
-        # else this step makes one (ios_sim_runtime.py picks the runtime,
-        # honoring CMUX_CI_IOS_SIM_RUNTIME, and the iPhone type) and deletes it
-        # when the step ends. No iOS runtime fails the step, naming the
-        # runtimes the host has: the slot never passes skipped.
+        # ultra2) and no iOS runtime (run 45151017348). This step always makes
+        # its own iPhone (ios_sim_runtime.py --prefer-pin: the pinned runtime,
+        # else the newest; honoring CMUX_CI_IOS_SIM_RUNTIME) and deletes it when
+        # the step ends. It never reuses the host's iPhone: StoreKit Testing
+        # keeps its transactions per simulator, and a shared, used iPhone failed
+        # 3 of 10 cases (run 46621826022: a billing retry made a renewal, an
+        # interrupted purchase kept its token, an approval after dismissal read
+        # idle) after scripts/ci/ios_sim_udid.py's pick came in (#69532). No iOS
+        # runtime fails the step, naming the runtimes the host has: the slot
+        # never passes skipped.
         run: |
           set -euo pipefail
-          udid="$(python3 -I scripts/ci/ios_sim_udid.py 2>/dev/null || true)"
-          if [[ -z "$udid" ]]; then
-            listing="$(xcrun simctl list -j runtimes devicetypes)"
-            if ! choice="$(printf '%s' "$listing" | python3 -I scripts/ci/ios_sim_runtime.py)"; then
-              have="$(printf '%s' "$listing" | python3 -I -c '
+          listing="$(xcrun simctl list -j runtimes devicetypes)"
+          if ! choice="$(printf '%s' "$listing" | python3 -I scripts/ci/ios_sim_runtime.py --prefer-pin)"; then
+            have="$(printf '%s' "$listing" | python3 -I -c '
           import json, sys
           runtimes = json.load(sys.stdin).get("runtimes", [])
           print(", ".join("%s (%s)" % (r.get("name"), r.get("buildversion")) for r in runtimes if r.get("platform") == "iOS" and r.get("isAvailable")) or "none")
           ')"
-              echo "::error::no usable iOS simulator runtime on this runner (see above; iOS runtimes: $have)"
-              exit 1
-            fi
-            read -r runtime device_type <<< "$choice"
-            # A step killed past its EXIT trap leaves its simulator: delete those first.
-            for stale in $(xcrun simctl list devices -j | python3 -I -c '
+            echo "::error::no usable iOS simulator runtime on this runner (see above; iOS runtimes: $have)"
+            exit 1
+          fi
+          read -r runtime device_type <<< "$choice"
+          # A step killed past its EXIT trap leaves its simulator: delete those first.
+          for stale in $(xcrun simctl list devices -j | python3 -I -c '
           import json, sys
           for items in json.load(sys.stdin)["devices"].values():
               for device in items:
                   if device["name"].startswith("billing-storekit-"):
                       print(device["udid"])
           '); do
-              xcrun simctl shutdown "$stale" >/dev/null 2>&1 || true
-              xcrun simctl delete "$stale" || true
-            done
-            udid="$(xcrun simctl create "billing-storekit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$device_type" "$runtime")"
-            trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" || true' EXIT
-            # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
-            trap 'exit 143' TERM
-            trap 'exit 130' INT
-            echo "Made simulator $udid ($device_type, $runtime) for this step."
-          else
-            echo "Using simulator $udid."
-          fi
+            xcrun simctl shutdown "$stale" >/dev/null 2>&1 || true
+            xcrun simctl delete "$stale" || true
+          done
+          udid="$(xcrun simctl create "billing-storekit-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$device_type" "$runtime")"
+          trap 'xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true; xcrun simctl delete "$udid" || true' EXIT
+          # A cancelled step gets SIGTERM: exit, so the EXIT trap cleans up.
+          trap 'exit 143' TERM
+          trap 'exit 130' INT
+          echo "Made simulator $udid ($device_type, $runtime) for this step."
           log_path="$RUNNER_TEMP/storekit-tests.log"
           iterations=()
           if [[ ! "$STOREKIT_ITERATIONS" =~ ^[1-9][0-9]?$ ]] || (( STOREKIT_ITERATIONS > 25 )); then
