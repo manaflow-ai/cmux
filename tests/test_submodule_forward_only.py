@@ -298,7 +298,8 @@ class GitHubRelationTests(unittest.TestCase):
             return json.dumps(self.payload).encode()
 
     def relation(self, payload: dict) -> str | None:
-        with patch.object(submodule_forward_only, "urlopen", return_value=self.Response(payload)) as opener:
+        answer = (200, self.Response(payload).read(), {})
+        with patch.object(submodule_forward_only.gh_http, "request", return_value=answer) as opener:
             relation = submodule_forward_only.github_relation(
                 "https://github.com/example/sample.git", "newsha", "basesha"
             )

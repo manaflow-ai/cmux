@@ -11,7 +11,12 @@ import sys
 import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+# gh_http.py and deadline_http.py sit beside this script; a run with -I leaves this directory off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
+import gh_http  # noqa: E402
 
 # Run as a script, this directory is already first on sys.path; under `python3 -I` or imported, it is not.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -214,8 +219,10 @@ def github_relation(url: str, new: str, base: str) -> str | None:
         request.add_header("Authorization", f"Bearer {token}")
     try:
         import json
-        with urlopen(request, timeout=15) as response:
-            data = json.load(response)
+        # The whole call ends within 15 s,
+        # asked again on a refusal that can change (gh_http); its RequestTimeout is an OSError.
+        _, body, _ = gh_http.request(request, 15, raise_errors=True)
+        data = json.loads(body)
     except (HTTPError, URLError, OSError, ValueError):
         return None
     status = data.get("status")

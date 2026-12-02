@@ -22,6 +22,10 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 
+# deadline_http.py sits beside this script; a run with -I leaves this directory off sys.path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadline_http  # noqa: E402
+
 ORIGIN = "https://cmux.com"
 NAMESPACE = "{http://www.sitemaps.org/schemas/sitemap/0.9}"
 
@@ -31,13 +35,16 @@ def request(url: str, *, data: bytes | None = None) -> tuple[int, bytes]:
     req = urllib.request.Request(url, data=data, headers=headers)
     for attempt in range(3):
         try:
-            with urllib.request.urlopen(req, timeout=30) as response:
-                return response.status, response.read()
+            # The whole call ends within 30 s, a trickled answer included (deadline_http).
+            status, body, _ = deadline_http.request(req, 30, raise_errors=True)
+            return status, body
         except urllib.error.HTTPError as error:
             if error.code not in (408, 429) and error.code < 500:
                 raise
             if attempt == 2:
                 raise
+        # timeout-retry-ok: IndexNow takes a resubmitted URL list as the same submission, so a POST that
+        # landed before its answer timed out does no harm sent again.
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             if attempt == 2:
                 raise
