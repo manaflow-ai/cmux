@@ -36,7 +36,6 @@ pub struct GitStatusParams {
 /// letters for the staged and unstaged side: ` ` unmodified, `M`, `A`,
 /// `D`, `R`, `C`, `U`, and `?` for untracked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GitFileStatus {
     pub path: String,
     pub index: String,
@@ -45,7 +44,6 @@ pub struct GitFileStatus {
 
 /// Working tree status.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 #[schemars(transform = crate::ir::require_all)]
 pub struct GitStatus {
     /// The checked-out branch; null when HEAD is detached.
@@ -72,7 +70,6 @@ pub struct GitDiffParams {
 
 /// One changed file. A binary file has 0 additions and 0 deletions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GitDiffFile {
     pub path: String,
     pub additions: u64,
@@ -83,7 +80,6 @@ pub struct GitDiffFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct GitDiff {
     pub files: Vec<GitDiffFile>,
 }
@@ -141,4 +137,24 @@ pub fn register<B: GitBackend>(provider: &mut Provider, backend: Arc<B>) {
         let backend = backend.clone();
         async move { backend.diff(params).await }
     });
+}
+
+#[cfg(test)]
+mod compat_tests {
+    use super::*;
+
+    /// A newer pane's status with fields this build does not know still decodes
+    /// (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_panes_git_fields_are_ignored() {
+        let status: GitStatus = serde_json::from_str(
+            r#"{"branch":"main","upstream":"origin/main","files":[{"path":"a","index":"M","worktree":" ","score":90}]}"#,
+        )
+        .unwrap();
+        assert_eq!(status.branch.as_deref(), Some("main"));
+        assert_eq!(
+            status.files,
+            vec![GitFileStatus { path: "a".into(), index: "M".into(), worktree: " ".into() }]
+        );
+    }
 }

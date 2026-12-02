@@ -167,6 +167,8 @@ fn loopback_endpoint(endpoint: &Endpoint) -> bool {
                 .iter()
                 .any(|prefix| url.starts_with(prefix))
         }),
+        // A transport a newer app names that this build cannot dial is no loopback endpoint.
+        EndpointKind::Unknown => false,
     }
 }
 

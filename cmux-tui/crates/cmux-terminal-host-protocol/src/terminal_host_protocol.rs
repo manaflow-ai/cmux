@@ -158,7 +158,7 @@ pub const CLEAR_HISTORY_ACK_FALLBACK_WRITE_TIMEOUT: u8 = 6;
 /// strict so sidecar recovery, terminal snapshots, session events, and
 /// `terminal.wait_exit` cannot disagree about success or signal semantics.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TerminalExitOutcome {
     Exit { code: i32 },
     Signal { signal: i32, core_dumped: bool },
@@ -166,7 +166,6 @@ pub enum TerminalExitOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct TerminalExit {
     pub outcome: TerminalExitOutcome,
     pub exited_at_ms: u64,

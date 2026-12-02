@@ -67,7 +67,7 @@ pub struct StaticConfig {
 
 /// A peer's key, UDP endpoint and virtual service address. No private material.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct StaticPeer {
     pub public_key: String,
     pub endpoint: String,

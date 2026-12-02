@@ -279,7 +279,6 @@
       ]
     },
     "GitDiff": {
-      "additionalProperties": false,
       "properties": {
         "files": {
           "items": {
@@ -294,7 +293,6 @@
       "type": "object"
     },
     "GitDiffFile": {
-      "additionalProperties": false,
       "description": "One changed file. A binary file has 0 additions and 0 deletions.",
       "properties": {
         "additions": {
@@ -354,7 +352,6 @@
       "type": "object"
     },
     "GitFileStatus": {
-      "additionalProperties": false,
       "description": "One changed path. `index` and `worktree` are git's porcelain v1 status\nletters for the staged and unstaged side: ` ` unmodified, `M`, `A`,\n`D`, `R`, `C`, `U`, and `?` for untracked.",
       "properties": {
         "index": {
@@ -375,7 +372,6 @@
       "type": "object"
     },
     "GitStatus": {
-      "additionalProperties": false,
       "description": "Working tree status.",
       "properties": {
         "branch": {
@@ -479,7 +475,6 @@
       "type": "object"
     },
     "HelloResult": {
-      "additionalProperties": false,
       "properties": {
         "message": {
           "type": "string"

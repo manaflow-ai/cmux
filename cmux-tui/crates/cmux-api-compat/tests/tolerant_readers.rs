@@ -30,19 +30,9 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "intended strict: a newer field must not weaken authentication, generation migration or flow control (module doc)",
     ),
     (
-        "cmux-tui/crates/cmux-remote-browser/src/proto.rs",
-        6,
-        "MenuKind, DialogKind, PermissionKind, SurfaceKind, PointerKind, InputEvent: each becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-pane-protocol/src/git/mod.rs",
-        4,
-        "GitFileStatus, GitStatus, GitDiffFile, GitDiff: drop deny_unknown_fields",
-    ),
-    (
         "cmux-tui/crates/chatmux-relay/src/relay_wire.rs",
         3,
-        "TagFsWatchEvent, FsTreeEntryKind, FsWatchChangeKind: each becomes `#[serde(other)] Unknown`",
+        "TagFsWatchEvent, FsTreeEntryKind, FsWatchChangeKind: a vendored copy (DO NOT EDIT); the catch-all goes in chatmux's packages/protocol/scripts/emit-rust.ts, then re-vendor",
     ),
     (
         "cmux-tui/crates/cmux-tui-machine-protocol/src/lib.rs",
@@ -50,80 +40,14 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "intended strict: TransportHandshake is the auth frame (a bearer token and ticket; nothing else is read before auth)",
     ),
     (
-        "cmux-tui/crates/acpmux/src/protocol/composer_status.rs",
-        2,
-        "StatusKind, FactKind: become `#[serde(other)] Unknown` once renderers skip it",
-    ),
-    (
         "cmux-tui/crates/cmux-pane-protocol/src/token.rs",
         2,
         "intended strict: signed token Header and Claims",
     ),
     (
-        "cmux-tui/crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs",
-        2,
-        "TerminalExitOutcome, TerminalExit: drop deny_unknown_fields",
-    ),
-    ("cmux-tui/crates/acpmux/src/wireguard.rs", 1, "StaticPeer: drop deny_unknown_fields"),
-    (
-        "cmux-tui/crates/acpmux/src/placement/sub_fork_wire.rs",
+        "cmux-tui/crates/cmux-wire-lockstep/src/lib.rs",
         1,
-        "Frame: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/acpmux/src/protocol/auth.rs",
-        1,
-        "SessionAuthLoginKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/acpmux/src/protocol/here.rs",
-        1,
-        "HereKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/acpmux/src/protocol/session.rs",
-        1,
-        "RetryKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-auto-session/src/wire/owner.rs",
-        1,
-        "AssignmentKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-home-rules/src/mapping/wire.rs",
-        1,
-        "ReactionKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-layout-reducer/src/geometry/wire.rs",
-        1,
-        "RectKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-pane-protocol/src/example.rs",
-        1,
-        "HelloResult: drop deny_unknown_fields",
-    ),
-    (
-        "cmux-tui/crates/cmux-pane-protocol/src/router/ops.rs",
-        1,
-        "EndpointKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-tui-core/src/protocol_key.rs",
-        1,
-        "ProtocolModifiers: drop deny_unknown_fields",
-    ),
-    (
-        "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/wireguard_multipath.rs",
-        1,
-        "InterfaceKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/wireguard_roam.rs",
-        1,
-        "RoamMessage: becomes `#[serde(other)] Unknown`",
+        "intended strict: Manifest is a committed spec/wire manifest read by this repo's own checks, never a peer's message",
     ),
 ];
 

@@ -92,3 +92,20 @@ fn launch_failure_has_a_stable_bounded_wire_format() {
         Err(ProtocolError::MalformedLaunchFailurePayload)
     ));
 }
+
+/// A newer host's exit with fields this build does not know still decodes, and the known
+/// fields read as before (compat rules: readers ignore what they do not know).
+#[test]
+fn a_newer_hosts_exit_fields_are_ignored() {
+    let exit: TerminalExit = serde_json::from_str(
+        r#"{"outcome":{"kind":"exit","code":3,"cgroup":"oom"},"exited_at_ms":7,"wall_ms":9}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        exit,
+        TerminalExit { outcome: TerminalExitOutcome::Exit { code: 3 }, exited_at_ms: 7 }
+    );
+    let signal: TerminalExitOutcome =
+        serde_json::from_str(r#"{"kind":"signal","signal":9,"core_dumped":false}"#).unwrap();
+    assert_eq!(signal, TerminalExitOutcome::Signal { signal: 9, core_dumped: false });
+}

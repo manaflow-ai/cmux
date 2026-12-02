@@ -158,7 +158,6 @@ protocol_keys! {
 }
 
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 struct ProtocolModifiers {
     shift: bool,
     control: bool,

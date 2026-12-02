@@ -87,6 +87,10 @@ pub struct HereParams {
 pub enum HereKind {
     Person,
     Agent,
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
 }
 
 /// Best first.

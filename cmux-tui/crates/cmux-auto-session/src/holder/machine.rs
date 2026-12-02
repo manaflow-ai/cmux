@@ -52,7 +52,7 @@ fn lost(out: &mut Out) {
 
 /// The store assigned the chat at `epoch`: import it. A tick tries a failed import again.
 fn take(out: &mut Out, kind: AssignmentKind, epoch: u64, now: u64) {
-    let reason = ImportReason::from(kind);
+    let Some(reason) = ImportReason::of(kind) else { return };
     out.rest();
     give::forget(out);
     out.chat.needs_run = false;
@@ -90,6 +90,7 @@ fn assigned_while_running(out: &mut Out, epoch: u64, kind: AssignmentKind, at: u
             AssignmentKind::Takeover | AssignmentKind::Create => {
                 out.push(Effect::AckAssignment { epoch });
             }
+            AssignmentKind::Unknown => {}
         }
     }
 }

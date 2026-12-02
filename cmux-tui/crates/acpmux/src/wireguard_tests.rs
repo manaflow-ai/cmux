@@ -638,3 +638,15 @@ fn a_restart_runs_the_mesh_with_the_new_key_on_the_same_port() {
         b_side.shutdown(tokio::time::Instant::now()).await;
     });
 }
+
+/// A newer peer's static entry with a field this build does not know still decodes
+/// (compat rules: readers ignore what they do not know).
+#[test]
+fn a_newer_static_peers_field_is_ignored() {
+    let peer: StaticPeer = serde_json::from_value(json!({
+        "publicKey": "k", "endpoint": "e", "address": "10.0.0.1:51820", "mtu": 1280
+    }))
+    .unwrap();
+    assert_eq!(peer.public_key, "k");
+    assert_eq!(peer.address, "10.0.0.1:51820".parse().unwrap());
+}

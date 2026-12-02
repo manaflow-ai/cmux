@@ -58,6 +58,9 @@ pub enum InterfaceKind {
     Wifi,
     Cellular,
     Wired,
+    /// Also what a newer peer's kind this build does not know decodes to
+    /// (compat rules: readers ignore what they do not know).
+    #[serde(other)]
     Other,
 }
 
@@ -775,6 +778,13 @@ mod tests {
     use super::super::{Control, DialOptions, LinkPath, UnderlaySpec, WG_VERSION};
     use super::*;
     use cmux_wg::Underlay;
+
+    /// A newer platform's interface kind reads as `Other`; known kinds still decode.
+    #[test]
+    fn a_newer_interface_kind_reads_as_other() {
+        assert_eq!(serde_json::from_str::<InterfaceKind>(r#""satellite""#).unwrap(), InterfaceKind::Other);
+        assert_eq!(serde_json::from_str::<InterfaceKind>(r#""wifi""#).unwrap(), InterfaceKind::Wifi);
+    }
     use std::sync::Arc;
     use tokio::sync::watch;
 

@@ -512,6 +512,9 @@ impl HostTab {
             (MenuKind::Select, _) => {
                 p.popup_menu_result(menu.fork_token, None);
             }
+            // A kind a newer peer sent that this build does not know: no
+            // menu of ours to answer.
+            (MenuKind::Unknown, _) => {}
         }
     }
 
@@ -659,7 +662,10 @@ impl HostTab {
                     PointerKind::Up => {
                         self.held_buttons.remove(&(*surface, *button));
                     }
-                    PointerKind::Move | PointerKind::Enter | PointerKind::Leave => {}
+                    PointerKind::Move
+                    | PointerKind::Enter
+                    | PointerKind::Leave
+                    | PointerKind::Unknown => {}
                 }
             }
             _ => {}

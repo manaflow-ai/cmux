@@ -645,6 +645,9 @@ pub enum RoamMessage {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         via: Option<String>,
     },
+    /// A newer peer's value this build does not know: skipped, never a decode error (compat rules: readers ignore what they do not know).
+    #[serde(other)]
+    Unknown,
 }
 
 pub(super) struct SessionParts {
@@ -1836,6 +1839,8 @@ async fn send_message(socket: &WgDatagramSocket, peer: SocketAddr, message: &Roa
         RoamMessage::Ack { .. } | RoamMessage::Metered { .. } | RoamMessage::Reach { .. } => {
             socket.send_liveness(&bytes, peer, true).await
         }
+        // Only a reader makes one; nothing to send.
+        RoamMessage::Unknown => return,
     };
     if let Err(error) = result {
         tracing::debug!(%error, "roam message not sent");
@@ -2131,6 +2136,8 @@ async fn run_control(
                             resend_at = None;
                         }
                     }
+                    // A newer peer's message this build does not know: skipped.
+                    Ok(RoamMessage::Unknown) => {}
                     Err(error) => tracing::debug!(%error, "unreadable roam message"),
                 }
             }
@@ -2550,6 +2557,16 @@ pub fn hop_stats(session_id: &str, dialer: bool) -> Option<crate::link_stat::Hop
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A newer peer's roam message decodes to `Unknown` (skipped), and a known one still
+    /// decodes (compat rules: readers ignore what they do not know).
+    #[test]
+    fn a_newer_peers_roam_message_decodes_to_unknown() {
+        let unknown: RoamMessage = serde_json::from_str(r#"{"t":"path-probe","n":3}"#).unwrap();
+        assert_eq!(unknown, RoamMessage::Unknown);
+        let ack: RoamMessage = serde_json::from_str(r#"{"t":"ack","generation":4}"#).unwrap();
+        assert_eq!(ack, RoamMessage::Ack { generation: 4 });
+    }
 
     /// An answer-side session with `endpoints`, no tunnel (`net` none), and
     /// its announcements collected.
