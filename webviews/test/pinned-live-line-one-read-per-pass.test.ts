@@ -8,7 +8,12 @@
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { settleReact } from "./support/domTeardown";
-import { notePinPass, pinLiveLine, refreshPinned } from "../src/agent-session/acpmux/conversation/pinnedLiveLine";
+import {
+  drawPinned,
+  notePinPass,
+  pinLiveLine,
+  refreshPinned,
+} from "../src/agent-session/acpmux/conversation/pinnedLiveLine";
 
 test("a placement pass reads the thread's animations once and draws the pin as before", async () => {
   const dom = new JSDOM(
@@ -129,6 +134,62 @@ test("a token that leaves the line in place keeps its pin; a move or a new row o
     line!.replaceWith(remount);
     pass();
     expect(queries).toBe(2);
+  } finally {
+    pinLiveLine(thread, false);
+    await settleReact();
+    if (previous) Object.defineProperty(globalThis, "HTMLElement", previous);
+    else Reflect.deleteProperty(globalThis, "HTMLElement");
+    dom.window.close();
+  }
+});
+
+test("a pass whose glides changed nothing leaves the pin the chase drew this pass as drawn, reading nothing", async () => {
+  const dom = new JSDOM(
+    "<!doctype html><main><article>Reply</article><article data-row-id=thinking-live>Thinking</article></main>",
+  );
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
+  globalThis.HTMLElement = dom.window.HTMLElement;
+  const thread = dom.window.document.querySelector<HTMLElement>("main")!;
+  const [reply, line] = [...thread.children] as HTMLElement[];
+  for (const [node, top] of [
+    [reply!, 0],
+    [line!, 100],
+  ] as const) {
+    node.className = "acpmux-row";
+    Object.defineProperty(node, "offsetTop", { value: top });
+    Object.defineProperty(node, "offsetHeight", { value: 100 });
+    node.getAnimations = () => [];
+  }
+  let reads = 0;
+  thread.getAnimations = () => {
+    reads += 1;
+    return [];
+  };
+  thread.style.translate = "0 20px";
+  try {
+    notePinPass(thread);
+    pinLiveLine(thread, true);
+    refreshPinned(thread);
+    expect(reads).toBe(1);
+    // The next pass: the chase draws the thread further back and draws the pin with it.
+    notePinPass(thread);
+    thread.style.translate = "0 50px";
+    drawPinned(thread, 50);
+    expect(reads).toBe(2);
+    pinLiveLine(thread, true);
+    // No glide started, ended or moved: the pin's draw at this same offset holds.
+    refreshPinned(thread, false, true);
+    expect(reads).toBe(2);
+    expect(line!.style.translate).toBe("0 -30px");
+    expect(reply!.style.clipPath).toBe("inset(-4096px -4096px 30px -4096px)");
+    // A glide changed: drawn again.
+    refreshPinned(thread, false, false);
+    expect(reads).toBe(3);
+    // A new pass the chase did not draw in: drawn even with glides unchanged.
+    notePinPass(thread);
+    pinLiveLine(thread, true);
+    refreshPinned(thread, false, true);
+    expect(reads).toBe(4);
   } finally {
     pinLiveLine(thread, false);
     await settleReact();
