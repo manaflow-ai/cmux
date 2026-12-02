@@ -349,6 +349,14 @@ extension TerminalController: ControlPaneContext {
                 focus: focus,
                 initialDividerPosition: initialDividerPosition.map { CGFloat($0) }
             )?.id
+        } else if panelType == .androidEmulator {
+            newPanelId = ws.newAndroidEmulatorSplit(
+                from: sourcePanelId,
+                orientation: orientation,
+                insertFirst: insertFirst,
+                focus: focus,
+                initialDividerPosition: initialDividerPosition.map { CGFloat($0) }
+            )?.id
         } else if panelType == .chief {
             newPanelId = ws.newChiefSplit(
                 from: sourcePanelId,
