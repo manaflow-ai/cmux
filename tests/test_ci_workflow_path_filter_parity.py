@@ -118,6 +118,18 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
         "earns its Release compile before promotion; the base-red classifier runs "
         "only on pushes",
     ),
+    # #71268 (hq#44000): journey-staging builds cmux-tui and Ghostty and the promote jobs run the release scripts,
+    # push-only jobs, so a fix to one re-runs them on the base (tests/test_ci_backend_push_scope.py keeps the list
+    # whole; scripts/ci/backend_push_scope.py skips the Worker shards when only these change).
+    "backend.yml": (
+        "paths",
+        frozenset({
+            "cmux-tui/**", "ghostty", "ghostty-next", "scripts/ci/api_workerd_key.py",
+            "scripts/ci/backend_push_scope.py", "scripts/ci/cargo-mem-env.sh", "scripts/cmux-next/release/**",
+        }),
+        "the staging journey and the production promote run on base pushes only and build from these; a pull "
+        "request runs no staging deploy, so they would start the Worker tests for nothing (#71268)",
+    ),
 }
 
 # name -> (filter, pull-request-only patterns, why). The mirror allowance: only
