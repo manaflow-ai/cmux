@@ -82,6 +82,18 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo "error: tip_swift_suite runs on refs/heads/feat-cmux-next, got $GITHUB_REF" >&2
     exit 1
   }
+  # main's dispatcher names the suites whose test files changed since the last tip verdict (tip_priority_suites).
+  # They run first, as a pull request's changed suites do (swift-test's SWIFT_PRIORITY_FILTER, the router's
+  # `.*(A|B)\.`), so a new test runs in the first minutes even when the broad pass spills its later shards. At most
+  # 40 names (the router's MAX_PRIORITY_SUITES: a longer regex stalls swift-testing's filter); anything else is no
+  # priority pass, never a refusal.
+  priority=""
+  names_re='^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*){0,39}$'
+  if [[ "${TIP_PRIORITY_SUITES:-}" =~ $names_re ]]; then
+    priority=".*(${TIP_PRIORITY_SUITES//,/|})\\."
+  fi
+  [[ -n "$priority" || -z "${TIP_PRIORITY_SUITES:-}" ]] ||
+    echo "::warning title=tip_priority_suites ignored::not up to 40 comma-separated suite names: ${TIP_PRIORITY_SUITES:0:200}"
   {
     echo 'native=false'
     echo 'swift_canary=false'
@@ -94,7 +106,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo 'daemon=false'
     echo 'full=false'
     echo 'swift_filter='
-    echo 'swift_priority_filter='
+    echo "swift_priority_filter=$priority"
     echo 'swift_targets=all'
   } >> "$GITHUB_OUTPUT"
   {
@@ -105,6 +117,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo '| swift | true (every target) |'
     echo
     echo '- scheduled tip Swift suite: every CmuxNext Swift target on the feat-cmux-next tip.'
+    [[ -z "$priority" ]] || echo "- first, the suites changed since the last tip verdict: ${TIP_PRIORITY_SUITES//,/, }"
   } >> "$GITHUB_STEP_SUMMARY"
 elif [[ "$EVENT_NAME" == workflow_dispatch && "$BASE_TIER" == true ]]; then
   # cmux-next-base-tier-kick.yml, at most once every 15 minutes: the base Mac tier a
