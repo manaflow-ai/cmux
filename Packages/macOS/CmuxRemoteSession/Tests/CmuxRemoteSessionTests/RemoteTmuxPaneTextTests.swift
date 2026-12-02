@@ -16,8 +16,21 @@ import Testing
         // Five wide characters fill ten columns; a sixth wraps.
         #expect(text.maximumRows(of: "漢字漢字漢") == 1)
         #expect(text.maximumRows(of: "漢字漢字漢字") == 2)
-        // A combining mark is its own scalar, so it never counts under the rows tmux used.
-        #expect(text.maximumRows(of: "e\u{301}") == 1)
+    }
+
+    @Test func aCombiningMarkCountsAsAWideScalar() {
+        // tmux puts "é" written as e + U+0301 in one cell. Counted by scalar it takes three
+        // columns, so at two columns the mark wraps: more rows than tmux used, never fewer.
+        let text = RemoteTmuxPaneText(lines: [], paneWidth: 2, isTruncated: false)
+        #expect(text.maximumRows(of: "e\u{301}") == 2)
+    }
+
+    @Test func aWideCharacterThatDoesNotFitAtTheRowEndWrapsWhole() {
+        // Three columns hold one wide character and a gap the next one can't use.
+        let text = RemoteTmuxPaneText(lines: [], paneWidth: 3, isTruncated: false)
+        #expect(text.maximumRows(of: "中中中") == 3)
+        #expect(text.maximumRows(of: "a中") == 1)
+        #expect(text.maximumRows(of: "ab中") == 2)
     }
 
     @Test func aPaneWidthBelowOneIsStoredAsOne() {
