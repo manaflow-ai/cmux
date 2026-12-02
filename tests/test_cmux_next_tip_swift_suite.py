@@ -9,10 +9,15 @@ request's swift-test red with.
 """
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -64,6 +69,87 @@ class TipSwiftSuite(unittest.TestCase):
         group = re.search(r"^concurrency:\n(?:  #.*\n)*  group: (.*)$", WORKFLOW, re.MULTILINE).group(1)
         # Dispatches on feat-cmux-next get a group of their own run id.
         self.assertIn("github.ref != 'refs/heads/feat-cmux-next'", group)
+
+
+CLASSIFY = ROOT / "scripts/ci/cmux-next-steps/classify-pull-request-paths.sh"
+
+
+def classify_tip_dispatch(**env: str) -> tuple[dict, str, str]:
+    """The path_route outputs, summary and stdout of a tip_swift_suite dispatch: the classifier run as the
+    workflow's route step runs it (`bash -e`, from the checkout), with the step's env."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out, summary = Path(tmp, "out"), Path(tmp, "summary")
+        out.touch()
+        summary.touch()
+        base = {"PATH": os.environ["PATH"], "RUNNER_TEMP": tmp, "GITHUB_OUTPUT": str(out),
+                "GITHUB_STEP_SUMMARY": str(summary), "GITHUB_REF": "refs/heads/feat-cmux-next", "GITHUB_SHA": "f" * 40,
+                "EVENT_NAME": "workflow_dispatch", "DEV_DAILY": "false", "DEV_DAILY_SHA": "", "TIP_SWIFT_SUITE": "true",
+                "TIP_DAEMON_SUITE": "false", "BASE_TIER": "false", "SAME_TREE_SHA": "", "FULL_DISPATCH": "false"}
+        done = subprocess.run(["bash", "-e", str(CLASSIFY)], cwd=ROOT, env={**base, **env}, capture_output=True,
+                              text=True, check=True)
+        outputs: dict[str, str] = {}
+        for line in out.read_text().splitlines():
+            key, _, value = line.partition("=")
+            outputs[key] = value  # a later line of an output wins, as in GITHUB_OUTPUT
+        return outputs, summary.read_text(), done.stdout
+
+
+class TipSwiftSuitePriority(unittest.TestCase):
+    """main's dispatcher names the suites whose test files changed since the last tip verdict
+    (tip_priority_suites), and they run first: on 2026-12-02 NewTabSparePressureTests (#72970),
+    RelaunchBeforeHomeEnsuredTests (#72958) and InTreePageWindowPlacementTests (#72948) merged in the
+    morning and ran in no tip suite by evening, its broad pass spilling the later shards each time."""
+
+    SUITES = "InTreePageWindowPlacementTests,NewTabSparePressureTests,RelaunchBeforeHomeEnsuredTests"
+
+    def test_the_input_reaches_the_route_step(self):
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next.yml").read_text())
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]  # PyYAML reads the `on:` key as True
+        self.assertEqual(inputs["tip_priority_suites"].get("default"), "")
+        self.assertNotIn("type", inputs["tip_priority_suites"])  # a string
+        step = next(s for s in workflow["jobs"]["path_route"]["steps"] if s.get("id") == "route")
+        self.assertEqual(step["env"]["TIP_PRIORITY_SUITES"], "${{ inputs.tip_priority_suites }}")
+        # swift-test and its fleet step read the route's filter.
+        self.assertEqual(workflow["jobs"]["path_route"]["outputs"]["swift_priority_filter"],
+                         "${{ steps.route.outputs.swift_priority_filter }}")
+
+    def test_the_named_suites_run_first(self):
+        outputs, summary, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES)
+        self.assertEqual(outputs["swift_priority_filter"],
+                         r".*(InTreePageWindowPlacementTests|NewTabSparePressureTests|RelaunchBeforeHomeEnsuredTests)\.")
+        # The same shape as a pull request's changed suites (the router's swift_priority_filter).
+        sys.path.insert(0, str(ROOT / "scripts/ci"))
+        import cmux_next_route  # noqa: E402
+        route = cmux_next_route.Route()
+        route.priority_suites = set(self.SUITES.split(","))
+        self.assertEqual(outputs["swift_priority_filter"], cmux_next_route.swift_priority_filter(route))
+        self.assertEqual(outputs["swift_targets"], "all")
+        self.assertEqual(outputs["swift_filter"], "")
+        self.assertIn("NewTabSparePressureTests", summary)
+
+    def test_the_filter_selects_only_those_suites(self):
+        outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=self.SUITES)
+        pattern = re.compile(outputs["swift_priority_filter"])
+        # swift test --filter matches TARGET.SUITE/test (XCTest) or TARGET.SUITE/test() (Swift Testing).
+        self.assertTrue(pattern.search("CmuxNextAppTests.NewTabSparePressureTests/aMissedNormalEventRefills()"))
+        self.assertTrue(pattern.search("CmuxNextAppTests.InTreePageWindowPlacementTests/aFellBackPageKeepsItsPanel()"))
+        self.assertIsNone(pattern.search("CmuxNextAppTests.NewTabSparePoolTests/aSpareIsParked()"))
+        self.assertIsNone(pattern.search("CmuxNextAppTests.SidebarRowTests/aRowDraws()"))
+
+    def test_no_names_or_bad_names_leave_the_plain_tip_suite(self):
+        for value in ("", "Foo Tests", "Foo;rm -rf /", "A,", ",".join(f"S{i}Tests" for i in range(41))):
+            outputs, summary, stdout = classify_tip_dispatch(TIP_PRIORITY_SUITES=value)
+            self.assertEqual(outputs["swift_priority_filter"], "", value)
+            self.assertEqual(outputs["swift"], "true", value)
+            self.assertEqual(outputs["swift_targets"], "all", value)
+            self.assertNotIn("first, the suites changed", summary, value)
+            if value:
+                self.assertIn("tip_priority_suites ignored", stdout, value)
+        outputs, _, _ = classify_tip_dispatch(TIP_PRIORITY_SUITES=",".join(f"S{i}Tests" for i in range(40)))
+        self.assertTrue(outputs["swift_priority_filter"].startswith(".*(S0Tests|"), "40 names still go first")
+        # An old dispatcher sends no input at all: the env value is empty.
+        outputs, _, _ = classify_tip_dispatch()
+        self.assertEqual(outputs["swift_priority_filter"], "")
 
 
 def tip_daemon_branch() -> str:
