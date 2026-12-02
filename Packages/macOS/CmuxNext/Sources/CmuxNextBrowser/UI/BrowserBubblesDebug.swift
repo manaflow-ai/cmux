@@ -4,7 +4,8 @@ import AppKit
 /// `debug.browser.bubbles`: Chrome's find bar and zoom bubble in a pane (captures and live checks of the Chrome parity
 /// program). `action` runs first, through the same path as a key or a click: `find` (Cmd-F), `find_type` (types
 /// `text` into the field as the user does), `find_next`, `find_previous` (Return, Shift-Return), `find_close`
-/// (Escape), `zoom_in`, `zoom_out`, `zoom_reset` (Cmd-+, Cmd--, Cmd-0 with the bubble), `bubble_in`, `bubble_out`,
+/// (Escape), `zoom_in`, `zoom_out`, `zoom_reset` (Cmd-+, Cmd--, Cmd-0 with the bubble), `zoom_pin` (the bubble as
+/// a click on the omnibox's zoom icon opens it: no timer), `bubble_in`, `bubble_out`,
 /// `bubble_reset` (the bubble's own buttons, clicked). Frames are window points from the top left (`x,y,w,h`).
 @MainActor
 public struct BrowserBubblesDebug {
@@ -20,6 +21,7 @@ public struct BrowserBubblesDebug {
         case "zoom_in", "zoom_out", "zoom_reset":
             chrome.perform(action == "zoom_in" ? .zoomIn : action == "zoom_out" ? .zoomOut : .resetZoom)
             chrome.showZoomBubble()
+        case "zoom_pin": chrome.showZoomBubble(reason: .userGesture)
         case "bubble_in": chrome.shownZoomBubble?.zoomInButton.performClick(nil)
         case "bubble_out": chrome.shownZoomBubble?.zoomOutButton.performClick(nil)
         case "bubble_reset": chrome.shownZoomBubble?.resetButton.performClick(nil)
