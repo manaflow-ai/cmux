@@ -62,6 +62,9 @@ public enum CmuxMobilePreferences {
         /// a short outage behind cached Cloud rows shows no alert (Leo, 2026-11-14: "i also want all our
         /// connectivity stuff to shut the fuck up and load faster/percievably load faster").
         public static let quietCloudConnect = "cmuxMobile.settings.quietCloudConnect"
+        /// The team new Cloud machines are made for (the Mac's `cloud.activeTeam`), one per account: this key and the
+        /// account's user id. Unset is the personal team.
+        public static let cloudTeam = "cmuxMobile.cloud.activeTeam"
         public static let dismissKeyboardAfterSend = "cmuxMobile.settings.dismissKeyboardAfterSend"
         /// Settings → Composer → Swipe Down to Collapse (off by default; `ComposerReturnTextView`).
         public static let swipeDownCollapsesComposer = "cmuxMobile.settings.swipeDownCollapsesComposer"
@@ -138,6 +141,19 @@ public enum CmuxMobilePreferences {
         // `bool(forKey:)` also reads a launch argument's "NO"/"YES" string.
         defaults.object(forKey: Key.terminalPlainScroll) == nil
             ? defaultTerminalPlainScroll : defaults.bool(forKey: Key.terminalPlainScroll)
+    }
+
+    /// The team the account `userID` chose for new Cloud machines on this phone (a team id from the sidebar's team
+    /// pick), or nil for the personal team: the default, and what a person who never picked a team keeps.
+    public static func cloudTeam(userID: String, _ defaults: UserDefaults = .standard) -> String? {
+        guard let team = defaults.string(forKey: "\(Key.cloudTeam).\(userID)"), !team.isEmpty else { return nil }
+        return team
+    }
+
+    /// Saves the pick; nil (the personal team) clears it.
+    public static func setCloudTeam(_ team: String?, userID: String, _ defaults: UserDefaults = .standard) {
+        let key = "\(Key.cloudTeam).\(userID)"
+        if let team, !team.isEmpty { defaults.set(team, forKey: key) } else { defaults.removeObject(forKey: key) }
     }
 
     /// Whether Cloud waits and short Cloud outages stay quiet until they last (on), or show at once

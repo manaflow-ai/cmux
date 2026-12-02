@@ -1,3 +1,4 @@
+import CmuxMobileDesign
 import CmuxMobileModel
 import Foundation
 
@@ -34,6 +35,8 @@ public struct AccountCloud: Sendable {
     }
 
     let http: ChiefCloudHTTP
+    /// The Cloud team every call acts in unless the call names one; nil is the personal team.
+    var team: String?
 
     /// `/v1/read {op, params}`: the reply's `value` as JSON bytes. `team` is the Cloud team id the
     /// read acts in (``ChiefSources/cloudTeamID(stackTeamID:)``); nil reads the personal team.
@@ -53,7 +56,7 @@ public struct AccountCloud: Sendable {
         let body: Data
         do { body = try JSONSerialization.data(withJSONObject: object) } catch { throw Failure.badReply }
         let reply: ChiefCloudHTTP.Reply
-        do { reply = try await http.send("POST", path, body: body, team: team) } catch {
+        do { reply = try await http.send("POST", path, body: body, team: team ?? self.team) } catch {
             throw Self.cancellation(error) ?? Failure.unreachable
         }
         let value: Any?
@@ -100,6 +103,21 @@ extension ChiefSources {
         return (cache, { [weak self] in
             guard let self, self.personalListIdentity == identity else { return nil }
             return self.account
+        })
+    }
+
+    /// The Cloud Machines page's rows: the team the person chose on this phone (the sidebar's team pick, as the Mac's
+    /// `cloud.activeTeam`), else the personal team as ``personalListSource(_:)``. Each team keeps its own cached rows.
+    func cloudTeamListSource(_ screen: String) -> (cache: LastKnownList?, account: @MainActor () -> AccountCloud?) {
+        guard let userID, let team = CmuxMobilePreferences.cloudTeam(userID: userID).flatMap({ cloudTeamID(stackTeamID: $0) }) else {
+            return personalListSource(screen)
+        }
+        let identity = personalListIdentity
+        let cache = identity.map { LastKnownListStore.standard.list(accountID: userID, screen: screen, context: Array($0.dropFirst()) + [team]) }
+        return (cache, { [weak self] in
+            guard let self, self.personalListIdentity == identity, var account = self.account else { return nil }
+            account.team = team
+            return account
         })
     }
 

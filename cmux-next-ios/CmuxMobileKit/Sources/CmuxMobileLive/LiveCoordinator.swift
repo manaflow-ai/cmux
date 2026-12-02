@@ -800,6 +800,8 @@ public final class LiveCoordinator {
     public func activeTeamChanged(byUser: Bool = false) {
         let teamID = store.activeTeamID
         if byUser { pinnedTeamID = teamID }
+        // A sidebar pick is also the team new Cloud machines are made for (the Mac's `cloud.activeTeam`); the personal space clears it.
+        if byUser, !teamID.isEmpty { CmuxMobilePreferences.setCloudTeam(teamID == personal.id ? nil : teamID, userID: userID) }
         guard !teamID.isEmpty else { return }
         guard teamID != registeredTeamID, teamID != startedTeamID else {
             activateFeed(for: teamID)

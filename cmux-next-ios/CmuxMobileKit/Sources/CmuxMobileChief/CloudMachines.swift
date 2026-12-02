@@ -254,7 +254,7 @@ public final class CloudMachinesModel {
     }
 
     public static func live(_ sources: ChiefSources = .shared) -> CloudMachinesModel {
-        let source = sources.personalListSource("cloud-machines")
+        let source = sources.cloudTeamListSource("cloud-machines")
         return CloudMachinesModel(cache: source.cache, account: source.account)
     }
 

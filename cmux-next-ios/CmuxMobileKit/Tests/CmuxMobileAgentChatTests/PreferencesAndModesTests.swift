@@ -54,6 +54,19 @@ import Testing
 
 @MainActor
 @Suite struct ComposerPreferenceTests {
+    /// The Cloud team is one choice per account; unset, and cleared by the personal space, is the personal team.
+    @Test func cloudTeamIsPerAccountAndUnsetIsPersonal() throws {
+        let suite = "cmuxMobile.prefs.test.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        #expect(CmuxMobilePreferences.cloudTeam(userID: "user-a", defaults) == nil)
+        CmuxMobilePreferences.setCloudTeam("team-1", userID: "user-a", defaults)
+        #expect(CmuxMobilePreferences.cloudTeam(userID: "user-a", defaults) == "team-1")
+        #expect(CmuxMobilePreferences.cloudTeam(userID: "user-b", defaults) == nil)
+        CmuxMobilePreferences.setCloudTeam(nil, userID: "user-a", defaults)
+        #expect(CmuxMobilePreferences.cloudTeam(userID: "user-a", defaults) == nil)
+    }
+
     /// Settings writes through `SettingsStore`; the terminal, code cards and
     /// the composer read `CmuxMobilePreferences`: the keys and defaults must agree.
     @Test func settingsStoreAndPreferencesShareKeys() throws {
