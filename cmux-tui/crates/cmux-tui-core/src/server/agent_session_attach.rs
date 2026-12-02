@@ -12,6 +12,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::Duration;
 
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::agent_session_attach::member::MuxAgentSessionMemberExt;
+use crate::server::native_owner::MuxNativeOwnerExt;
+use crate::server::owner_phone::MuxOwnerPhoneExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -85,6 +90,9 @@ pub const AGENT_SESSION_CONTENT_CAPABILITY: &str = "agent-session-content-v1";
 pub const CLOUD_MOBILE_CHAT_CAPABILITY: &str = "cloud-mobile-chat-v1";
 /// `agent-session-fork`: fork the attached chat through its latest completed turn.
 pub const AGENT_SESSION_FORK_CAPABILITY: &str = "agent-session-fork-v1";
+/// `agent-session-fork` takes `live: true` in place of `through_seq`: the attached chat as it is
+/// now, its running turn going on (Fork Conversation of a working chat).
+pub const AGENT_SESSION_FORK_LIVE_CAPABILITY: &str = "agent-session-fork-live-v1";
 /// `agent-session-side`: New side chat and `/side [prompt]` of the attached chat, on this machine
 /// (`agent_session_side.rs`).
 pub const AGENT_SESSION_SIDE_CAPABILITY: &str = "agent-session-side-v1";
@@ -632,7 +640,12 @@ struct SurfaceParams {
 #[derive(Deserialize)]
 struct ForkParams {
     surface: SurfaceId,
-    through_seq: u64,
+    /// The turn the fork goes through; absent with `live`.
+    #[serde(default)]
+    through_seq: Option<u64>,
+    /// The chat as it is now (`agent-session-fork-live-v1`), never with `through_seq`.
+    #[serde(default)]
+    live: bool,
     #[serde(default)]
     name: Option<String>,
 }
@@ -2133,53 +2146,64 @@ fn refusal_text(refusal: Refusal, data: &Value) -> String {
     }
 }
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub trait MuxAgentSessionAttachExt {
     /// This machine's acpmux unix socket (the binary resolves it at start
     /// like `cmux acp`). Without one the daemon does not advertise
     /// `agent-session-attach-v1` and refuses the verbs.
-    pub fn set_acpmux_socket(&self, socket: Option<PathBuf>) {
-        self.control_clients().agent_sessions.set_socket(socket);
-    }
-
+    fn set_acpmux_socket(&self, socket: Option<PathBuf>);
     /// True when the daemon resolved an acpmux socket path at start. The
     /// capability says the verbs exist; an attach while nothing listens there
     /// answers `agent_session.unavailable` (acpmux starts and stops on its own
     /// schedule, so the socket's presence at `identify` time proves nothing).
-    pub(crate) fn serves_agent_session_attach(&self) -> bool {
-        self.control_clients().agent_sessions.socket().is_some()
-    }
-
+    fn serves_agent_session_attach(&self) -> bool;
     /// How this daemon starts its machine's acpmux when an
     /// `agent-session-start` finds nothing on the socket (the binary's
     /// `cmux acp daemon start`). Without one a start answers
     /// `agent_session.acpmux_unavailable` while acpmux is down.
-    pub fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>) {
-        self.control_clients().agent_sessions.starts.set_starter(starter);
-    }
-
+    fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>);
     /// How the binary reads this machine's kind from its own identity (at
     /// each `agent-session-start`). Until it is set, the verb refuses
     /// (`agent_session.host_unverified`).
-    pub fn set_agent_start_host(&self, host: AgentStartHostSource) {
-        self.control_clients().agent_sessions.starts.set_host(host);
-    }
-
+    fn set_agent_start_host(&self, host: AgentStartHostSource);
     /// True when the daemon serves `agent-session-start` (as attach: an
     /// acpmux socket path; without a starter a start needs acpmux running).
-    pub(crate) fn serves_agent_session_start(&self) -> bool {
-        self.serves_agent_session_attach()
-    }
-
-    pub(super) fn endpoint_start_harnesses(&self) -> &[&'static str] {
-        self.control_clients().agent_sessions.starts.endpoint_harnesses()
-    }
-
+    fn serves_agent_session_start(&self) -> bool;
+    fn endpoint_start_harnesses(&self) -> &[&'static str];
     /// True when `agent-session-start` starts any agent here on the
     /// caller's owner word: this machine reads as a Cloud VM with no team
     /// evidence. A Mac, an SSH host and a team VM never advertise
     /// `agent-session-start-owner-cloud-v1`, so the app never lets a Codex
     /// or opencode chat send to a session there.
-    pub(crate) fn serves_owner_cloud_start(&self) -> bool {
+    fn serves_owner_cloud_start(&self) -> bool;
+}
+
+impl MuxAgentSessionAttachExt for Mux {
+    fn set_acpmux_socket(&self, socket: Option<PathBuf>) {
+        self.control_clients().agent_sessions.set_socket(socket);
+    }
+
+    fn serves_agent_session_attach(&self) -> bool {
+        self.control_clients().agent_sessions.socket().is_some()
+    }
+
+    fn set_acpmux_starter(&self, starter: Option<AcpmuxStarter>) {
+        self.control_clients().agent_sessions.starts.set_starter(starter);
+    }
+
+    fn set_agent_start_host(&self, host: AgentStartHostSource) {
+        self.control_clients().agent_sessions.starts.set_host(host);
+    }
+
+    fn serves_agent_session_start(&self) -> bool {
+        self.serves_agent_session_attach()
+    }
+
+    fn endpoint_start_harnesses(&self) -> &[&'static str] {
+        self.control_clients().agent_sessions.starts.endpoint_harnesses()
+    }
+
+    fn serves_owner_cloud_start(&self) -> bool {
         self.serves_agent_session_start()
             && self.control_clients().agent_sessions.starts.owner_cloud(true)
     }
