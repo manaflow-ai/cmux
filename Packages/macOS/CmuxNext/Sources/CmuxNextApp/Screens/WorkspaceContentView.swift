@@ -8,7 +8,7 @@ import Observation
 /// One workspace's content: the layout on top and the screen tab bar along
 /// the bottom edge. The bar takes space only while the workspace has two or
 /// more screens (`showsBar`); with one screen the layout fills the view.
-final class WorkspaceContentView: NSView {
+final class WorkspaceContentView: LiveResizeHoldingView {
     let layoutView: NSView
     let bar: TabStripView
     private(set) var emptyView: NSView?
