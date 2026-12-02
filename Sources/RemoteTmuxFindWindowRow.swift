@@ -3,6 +3,8 @@ import SwiftUI
 /// One find-window result: where it is, and what matched with the match highlighted.
 struct RemoteTmuxFindWindowRow: View {
     let result: RemoteTmuxFindWindowResult
+    /// Whether to start the location with the host, for panels that search several hosts.
+    let showsHost: Bool
     let isSelected: Bool
     let onActivate: () -> Void
     @Environment(\.cmuxAccentColor) private var cmuxAccent
@@ -47,13 +49,15 @@ struct RemoteTmuxFindWindowRow: View {
     }
 
     private var location: Text {
-        let session = Text(candidate.sessionName).foregroundColor(.secondary)
         let separator = Text(" › ").foregroundColor(.secondary)
-        var line: Text
+        var line = Text(candidate.sessionName).foregroundColor(.secondary)
+        if showsHost {
+            line = Text(candidate.hostLabel).foregroundColor(.secondary) + separator + line
+        }
         if case let .windowName(highlights) = result.match {
-            line = session + separator + Self.highlighted(candidate.windowName, highlights)
+            line = line + separator + Self.highlighted(candidate.windowName, highlights)
         } else {
-            line = session + separator + Text(candidate.windowName)
+            line = line + separator + Text(candidate.windowName)
         }
         if candidate.windowPaneCount > 1 {
             let pane = String(

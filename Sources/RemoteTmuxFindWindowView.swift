@@ -117,6 +117,7 @@ struct RemoteTmuxFindWindowView: View {
                     ForEach(Array(model.results.enumerated()), id: \.element.id) { index, result in
                         RemoteTmuxFindWindowRow(
                             result: result,
+                            showsHost: model.showsHostLabels,
                             isSelected: index == model.selectedIndex,
                             onActivate: {
                                 model.select(result)

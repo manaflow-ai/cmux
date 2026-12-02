@@ -91,6 +91,7 @@ final class RemoteTmuxFindWindowModel {
             uniquingKeysWith: { first, _ in first }
         )
         paneCount = candidates.count
+        showsHostLabels = Set(candidates.map(\.id.hostKey)).count > 1
         settledPaneCount = 0
         unreadPaneCount = 0
         truncatedPaneCount = 0
