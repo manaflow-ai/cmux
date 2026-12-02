@@ -7,12 +7,17 @@ changed="$RUNNER_TEMP/changed-files.txt"
 labels=""
 if [[ "$EVENT_NAME" == pull_request ]]; then
   git diff --no-renames --name-only HEAD^1 HEAD > "$changed"
-  # Live labels on every attempt (docs/ci/cmux-next-workflow-notes.md#note-97): a late synchronize event carries
-  # the labels from before full-ci was added and, sharing the concurrency group, cancels the labeled run.
-  labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")' 2>/dev/null)" || {
-    echo "::warning::could not read the pull request labels; routing on the event's labels (${EVENT_LABELS:-none})"
-    labels="$EVENT_LABELS"
-  }
+  labels="${EVENT_LABELS:-}"
+  # Land and full-tier label events have their own groups on feat-cmux-next (note-97).
+  # An ordinary opening can route from the payload delivered for that head.
+  if ! [[ "${EVENT_ACTION:-}" == opened && "${GITHUB_RUN_ATTEMPT:-}" == 1 \
+    && "${PR_BASE_REF:-}" == feat-cmux-next && "${PR_FAST_ONLY:-true}" == true \
+    && "${CI_FULL_CI_ONE_SHOT:-1}" != 0 && -z "$labels" ]]; then
+    labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq '[.[].name] | join(",")' 2>/dev/null)" || {
+      echo "::warning::could not read the pull request labels; routing on the event's labels (${EVENT_LABELS:-none})"
+      labels="${EVENT_LABELS:-}"
+    }
+  fi
   # full-ci into feat-cmux-next is one-shot (head_tier.py): only its own labeled event runs the full tier.
   if [[ "${CI_FULL_CI_ONE_SHOT:-1}" != 0 && "${PR_BASE_REF:-}" == feat-cmux-next ]] &&
     ! [[ "${EVENT_ACTION:-}" == labeled && "${EVENT_LABEL:-}" == full-ci ]]; then
