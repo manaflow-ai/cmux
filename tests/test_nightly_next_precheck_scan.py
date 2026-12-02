@@ -758,6 +758,10 @@ class TickWalkFastForwardTests(unittest.TestCase):
         script.parent.mkdir(parents=True)
         script.write_text(FAKE_REQUEST)
         script.chmod(0o755)
+        # Every commit's tree key is $TREE_KEY when the test sets it; unset, no key (the walk asks every commit).
+        key = self.repo / "scripts/ci/cmux_tui_tree_key.py"
+        key.parent.mkdir(parents=True)
+        key.write_text('import os, sys\nkey = os.environ.get("TREE_KEY")\nprint(key) if key else sys.exit(1)\n')
         c = self.c = {}
         c["B"] = self.commit("B", 0)
         c["N"] = self.commit("N", 10)  # nightly-next
@@ -797,7 +801,7 @@ class TickWalkFastForwardTests(unittest.TestCase):
         self.script = self.tmp / "step.sh"
         self.script.write_text(request_step()["run"])
 
-    def run_step(self, published: tuple[str, ...]) -> subprocess.CompletedProcess:
+    def run_step(self, published: tuple[str, ...], **env: str) -> subprocess.CompletedProcess:
         for name in published:
             (self.behavior / self.c[name]).write_text("request")
         full = {k: str(v) for k, v in request_step().get("env", {}).items()}
@@ -805,6 +809,8 @@ class TickWalkFastForwardTests(unittest.TestCase):
         full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp),
                     GITHUB_REPOSITORY=REPO, BEHAVIOR=str(self.behavior), PLAN=str(self.plan), ASKED=str(self.asked),
                     GIT_TERMINAL_PROMPT="0")
+        full.pop("TREE_KEY", None)
+        full.update(env)
         return subprocess.run(["bash", str(self.script)], cwd=self.repo, env=full, capture_output=True, text=True,
                               timeout=60)
 
@@ -830,6 +836,14 @@ class TickWalkFastForwardTests(unittest.TestCase):
         self.assertEqual(sorted(asked), sorted(["T", "M", "O1", "O0"]))
         self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published "
                       "cmux-tui tree yet", result.stdout)
+
+    def test_a_merged_line_commit_is_asked_even_when_a_first_parent_commit_asked_its_tree(self) -> None:
+        # One tree key for every commit. The tip's request covers the first-parent commits with that tree (its
+        # script's candidates), so M is passed over; O1, on the merged line, is not among them and is asked.
+        result = self.run_step(published=("O1",), TREE_KEY="a" * 40)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.names(self.asked.read_text().split()), ["T", "O1"])
+        self.assertIn(f"requested nightly-next promotion of {self.c['O1'][:12]}", result.stdout)
 
 
 class TickStepBoundTests(unittest.TestCase):

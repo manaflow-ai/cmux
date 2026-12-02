@@ -383,6 +383,9 @@ jobs:
           #    commit already asked about gets the same answer, so it is
           #    passed over. Only when nightly-next is in this history: without
           #    it the script bounds the search by the asking commit instead.
+          #    Only a first-parent commit: the script's candidates are the
+          #    branch's first-parent commits, so a commit on a merged line (6.)
+          #    was not among a newer commit's and is asked itself.
           GH_REAL="$(command -v gh)"
           GH_TICK_CACHE="$RUNNER_TEMP/gh-tick-cache"
           export GH_REAL GH_TICK_CACHE
@@ -463,7 +466,8 @@ jobs:
             walk_n=$behind
             (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
             head -n "$walk_n" "$walk.all" > "$walk"
-            others="$(git rev-list --first-parent "$promoted..HEAD" | grep -cvxF -f "$walk.all" || true)"
+            git rev-list --first-parent "$promoted..HEAD" > "$walk.fp"
+            others="$(grep -cvxF -f "$walk.all" "$walk.fp" || true)"
             echo "walking $walk_n of the $behind commits above nightly-next (${promoted:0:12}) that fast-forward from it, newest first; ${others:-0} first-parent commits above it are on a line without it and are not asked"
           else
             walk_n=120
@@ -541,7 +545,8 @@ jobs:
               echo "not promoting ${sha:0:12}: its request-nightly-next.sh predates the web bundle check (#60088), so its web bundles are unchecked" | tee -a "$refusals"
               continue
             fi
-            if [[ -n "$dedupe" ]] && key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$sha" 2>/dev/null)" \
+            if [[ -n "$dedupe" ]] && grep -qxF "$sha" "$walk.fp" \
+               && key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$sha" 2>/dev/null)" \
                && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
               [[ "$asked_keys" != *" $key "* ]] || continue
               asked_keys+="$key "
