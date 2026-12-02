@@ -16,7 +16,7 @@ import type {
 import { newId } from "@cloud-ts/protocol";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
-import type { Feature, FeatureCtx, LiveClient } from "./features/types.ts";
+import type { Feature, FeatureCtx, LiveClient, MachineAdmission } from "./features/types.ts";
 
 export type Subscriber = LiveClient;
 type Link = { send(m: ToMachine): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number };
@@ -113,7 +113,7 @@ export class Control {
   private setMachine(m: Machine, patch: Partial<Machine>) {
     Object.assign(m, patch);
     this.o.store.putMachine(m);
-    for (const s of this.globalSubs) s.send({ op: "machine", machine: this.machineInfo(m) });
+    for (const s of this.globalSubs) if (visibleTo(s.principal, m.teamId)) s.send({ op: "machine", machine: this.machineInfo(m) });
   }
 
   /** Patch a machine's record (name, keep, ttlAt, …) and tell clients. */
@@ -137,7 +137,19 @@ export class Control {
     return this.links.has(id);
   }
 
+  /** Features may refuse a create or resume (caps). Synchronous hooks run with no yield before the record exists. */
+  private admit(a: MachineAdmission): Promise<unknown> | null {
+    const waits: Promise<void>[] = [];
+    for (const f of this.features) {
+      const r = f.admitMachine?.(a, this.ctx);
+      if (r) waits.push(r);
+    }
+    return waits.length ? Promise.all(waits) : null;
+  }
+
   async createMachine(o: CreateMachineOpts): Promise<Machine> {
+    const admitted = this.admit({ action: "create", size: o.size, teamId: o.teamId ?? null, pooled: !!o.pooled });
+    if (admitted) await admitted;
     const now = Date.now();
     const m: Machine = {
       id: newId("m"),
@@ -182,6 +194,9 @@ export class Control {
   async resumeMachine(id: string) {
     const m = this.machines.get(id);
     if (!m) throw new Error("no such machine");
+    if (m.state !== "paused") return;
+    const admitted = this.admit({ action: "resume", size: m.size, teamId: m.teamId ?? null, pooled: m.pooled, machine: this.machineInfo(m) });
+    if (admitted) await admitted;
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
     await this.o.driver.resume(m.providerId, await this.boot(m));

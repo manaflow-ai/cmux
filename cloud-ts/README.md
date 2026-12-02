@@ -17,3 +17,6 @@ bun bench/baseline-current.ts --target vm:vm_… -n 3   # the same marks on the 
 Environment: `CLOUD_TS_POOL` (`sm:1`), `CLOUD_TS_WARM` (`claude:1`: warm harnesses per machine),
 `CLOUD_TS_IDLE_PAUSE_MS`, `CLOUD_TS_API_TOKEN`, `CLOUD_TS_DATA` (`~/.cloud-ts`), `CLOUD_TS_CLAUDE_ACP` and
 `CLOUD_TS_CODEX_ACP` (adapter commands on the machine).
+
+Machine lifecycle: `CLOUD_TS_PAUSED_POOL` (`sm:2`: paused spares kept per size, resumed on claim),
+`CLOUD_TS_MAX_MACHINES` and `CLOUD_TS_MAX_RUNNING` (default caps per team; unset: no limit).

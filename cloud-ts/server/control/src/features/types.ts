@@ -3,6 +3,7 @@ import type {
   Ext,
   FromControl,
   MachineInfo,
+  MachineSize,
   Principal,
   StoredEvent,
   ThreadInfo,
@@ -38,12 +39,26 @@ export interface FeatureCtx {
   broadcast(m: FromControl): void;
 }
 
+/** A machine about to join the running set: a create (no record yet) or a resume. */
+export type MachineAdmission = {
+  action: "create" | "resume";
+  size: MachineSize;
+  teamId: string | null;
+  pooled: boolean;
+  machine?: MachineInfo; // set on resume
+};
+
 export interface Feature {
   readonly name: string;
   init?(ctx: FeatureCtx): void | Promise<void>;
   routes?(ctx: FeatureCtx): Routes;
   /** First non-null principal wins; the built-in token auth runs last. */
   authenticate?(req: Request, ctx: FeatureCtx): Principal | null | Promise<Principal | null>;
+  /**
+   * Runs before a machine is created or resumed; throw to refuse it (caps). A hook that
+   * returns nothing runs with no yield before the record changes, so two calls cannot both pass.
+   */
+  admitMachine?(a: MachineAdmission, ctx: FeatureCtx): void | Promise<void>;
   /** Extra env for a machine at boot (e.g. model route URL and token). */
   machineEnv?(machine: MachineInfo, ctx: FeatureCtx): Record<string, string> | Promise<Record<string, string>>;
   /**
