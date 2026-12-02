@@ -365,6 +365,9 @@ function MachineChipMount({
   name,
   localName,
   ramFreeGB,
+  ramTotalGB,
+  diskFreeGB,
+  diskTotalGB,
   load1,
   cores,
   offloads,
@@ -381,6 +384,9 @@ function MachineChipMount({
   localName?: string | undefined;
   /// The machine's last reading (acpmux peer health), as primitives for the same reason.
   ramFreeGB?: number | undefined;
+  ramTotalGB?: number | undefined;
+  diskFreeGB?: number | undefined;
+  diskTotalGB?: number | undefined;
   load1?: number | undefined;
   cores?: number | undefined;
   offloads?: readonly OffloadKind[] | undefined;
@@ -397,6 +403,9 @@ function MachineChipMount({
       ramFreeGB !== undefined && cores !== undefined
         ? {
             ramFreeGB,
+            ...(ramTotalGB !== undefined ? { ramTotalGB } : {}),
+            ...(diskFreeGB !== undefined ? { diskFreeGB } : {}),
+            ...(diskTotalGB !== undefined ? { diskTotalGB } : {}),
             cores,
             coresBusy: Math.round(load1 ?? 0),
             ...(load1 !== undefined ? { load1 } : {}),
@@ -404,7 +413,7 @@ function MachineChipMount({
             lowMemory: false,
           }
         : undefined,
-    [ramFreeGB, load1, cores],
+    [ramFreeGB, ramTotalGB, diskFreeGB, diskTotalGB, load1, cores],
   );
   const actions = useMemo(
     () =>
