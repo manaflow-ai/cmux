@@ -214,16 +214,10 @@ pub(crate) fn replace_if_backend_changed(
     stop(spec, key)
 }
 
-/// Replaces an owner that serves another state directory than the app asked
-/// for: one whose state dir was deleted or replaced at the same path while a
-/// client kept it alive (headless/lost_paths.rs stops it only once no client
-/// is connected). Only the NEXT app launcher asks (`ensure_owner`): the app
-/// owns its state dir, and a plain ensure keeps refusing such an owner with
-/// `server.different_state` (cx-t1ok). Without this the app's every ensure
-/// was refused and its launch never finished (probe
-/// cloud-desktop-agent-production, 2026-11-30). Only the owner process is
-/// stopped, as for a backend change. `Ok(None)`: the socket is gone, serves
-/// another session, or serves the requested state now.
+/// Replaces an owner whose durable registry was removed or replaced while a
+/// client kept it alive. Only the NEXT app launcher asks after its normal
+/// ensure encounters `server.different_state`. The listener must also name
+/// the state it was serving, and that state must be gone before we stop it.
 pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replaced>, ReplaceError> {
     let Ok(probe) =
         cmux_tui_core::server::connect_session_socket(&spec.socket, spec.socket_is_derived)
@@ -236,13 +230,41 @@ pub(crate) fn replace_if_state_changed(spec: &OwnerSpec) -> Result<Option<Replac
     let Some(identity) = request(&mut connection, "identify", deadline) else {
         return Ok(None);
     };
-    if identity.get("session").and_then(|value| value.as_str()) != Some(spec.session.as_str()) {
-        return Ok(None);
-    }
-    if super::serves_requested_state(spec, &spec.session, &identity) {
+    if identity.get("session").and_then(|value| value.as_str()) != Some(spec.session.as_str())
+        || identity.get("lifecycle_ready").and_then(|value| value.as_bool()) != Some(true)
+        || super::serves_requested_state(spec, &spec.session, &identity)
+        || !owner_registry_is_gone(&identity)
+    {
         return Ok(None);
     }
     stop(spec, key)
+}
+
+/// The launch snapshot lives beside the owner's registry, including on older
+/// builds. Read the registry at that path: the caller's different registry
+/// says nothing about whether this owner's state is still intact.
+fn owner_registry_is_gone(identity: &serde_json::Value) -> bool {
+    use cmux_tui_core::server_protocol::LAUNCH_SNAPSHOT_FILE;
+    use std::path::Path;
+
+    let Some(running) =
+        identity.get("registry_id").and_then(|value| value.as_str()).filter(|id| !id.is_empty())
+    else {
+        return false;
+    };
+    let Some(snapshot) =
+        identity.get("launch_snapshot_path").and_then(|value| value.as_str()).map(Path::new)
+    else {
+        return false;
+    };
+    if !snapshot.is_absolute() || !snapshot.ends_with(LAUNCH_SNAPSHOT_FILE) {
+        return false;
+    }
+    let Some(directory) = snapshot.parent() else {
+        return false;
+    };
+    cmux_tui_core::WorkspaceRegistry::stored_registry_id_at_session_dir(directory)
+        .is_ok_and(|stored| stored.as_deref() != Some(running))
 }
 
 /// Whether the owner on `stream` is wedged: its `server-stats` name one
