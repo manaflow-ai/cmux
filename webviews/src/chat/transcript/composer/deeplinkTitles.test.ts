@@ -36,8 +36,11 @@ const start = (text = "ask @computer-use now") =>
     plugins: [deeplinkTokensPlugin(), titlesPlugin],
   });
 
-const decorations = (state: EditorState): Decoration[] =>
-  (titlesPlugin.props.decorations?.call(titlesPlugin, state) as DecorationSet).find();
+const decorations = (state: EditorState): Decoration[] => {
+  const draw = titlesPlugin.props.decorations;
+  if (!draw) throw new Error("titlesPlugin draws no decorations");
+  return (draw.call(titlesPlugin, state) as DecorationSet).find();
+};
 
 /// Whether the badge is drawn (its front, the hidden word, and its title end), and if it is selected.
 const badge = (state: EditorState) => {
