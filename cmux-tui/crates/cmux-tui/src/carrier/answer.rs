@@ -308,43 +308,7 @@ impl SourceError {
     pub(super) fn is_mesh_pending(&self) -> bool {
         self.retryable && self.detail.contains(SSH_MESH_PENDING)
     }
-
-    /// The platform's `retry-after` (whole seconds), kept in a 429's detail
-    /// as `(retry after N s)` after its code, so the route line's code stays
-    /// the same (`ssh_key_429_cloud_rate_limited`).
-    pub(super) fn retry_after(mut self, seconds: Option<u64>) -> Self {
-        if let Some(seconds) = seconds.filter(|_| self.detail.contains(ANSWERED_429)) {
-            self.detail.push_str(&format!(" {RETRY_AFTER_MARK}{seconds} s)"));
-        }
-        self
-    }
-
-    /// How long a 429 holds every later ask of the same budget: the
-    /// platform's `retry-after` when it named one, else
-    /// [`RATE_LIMIT_HOLD`], never more than [`MAX_RATE_LIMIT_HOLD`]. Not a 429: none.
-    pub(super) fn rate_limit_hold(&self) -> Option<Duration> {
-        if !self.detail.contains(ANSWERED_429) {
-            return None;
-        }
-        let named = self
-            .detail
-            .split_once(RETRY_AFTER_MARK)
-            .and_then(|(_, rest)| rest.split(' ').next()?.parse::<u64>().ok());
-        Some(named.map_or(RATE_LIMIT_HOLD, Duration::from_secs).min(MAX_RATE_LIMIT_HOLD))
-    }
 }
-
-/// A platform 429 in a [`SourceError`]'s detail ([`read_ssh_endpoint`]).
-const ANSWERED_429: &str = "cmux-platform answered 429 ";
-/// Where [`SourceError::retry_after`] keeps the platform's wait.
-const RETRY_AFTER_MARK: &str = "(retry after ";
-/// A 429 that names no wait holds asks this long: ssh-endpoint's own words
-/// are "retry in a minute" (cmux-platform `SshEndpointRoute.ts`
-/// `rate_limited`, whose budget `CLOUD_MUTATION_LIMIT` refills 30 a minute
-/// per person, key `cloud-ssh-endpoint:<user>`).
-pub(super) const RATE_LIMIT_HOLD: Duration = Duration::from_secs(60);
-/// The longest a named `retry-after` holds asks.
-const MAX_RATE_LIMIT_HOLD: Duration = Duration::from_secs(300);
 
 /// cmux-platform's fixed code for a carrier key refused until the mesh's
 /// access rules cover the VM (`SshEndpointRoute.ts` `mesh_pending`).
@@ -660,18 +624,17 @@ impl HttpSource {
         body: &Value,
         timeout: Duration,
     ) -> Result<(u16, Value), SourceError> {
-        let (status, body, _, _) = self.post_timed(path, body, timeout).await?;
+        let (status, body, _) = self.post_timed(path, body, timeout).await?;
         Ok((status, body))
     }
 
-    /// [`Self::post_within`], with the answer's `server-timing` header as [`ticket_split`] reads it,
-    /// and its `retry-after` in whole seconds.
+    /// [`Self::post_within`], with the answer's `server-timing` header as [`ticket_split`] reads it.
     async fn post_timed(
         &self,
         path: &str,
         body: &Value,
         timeout: Duration,
-    ) -> Result<(u16, Value, Option<String>, Option<u64>), SourceError> {
+    ) -> Result<(u16, Value, Option<String>), SourceError> {
         let credential = self.request_credential().await?;
         // The proxy answer, asked off this thread once; later requests read it cached.
         cmux_proxy::proxy::warm(&self.api).await;
@@ -695,12 +658,7 @@ impl HttpSource {
             .get("server-timing")
             .and_then(|value| value.to_str().ok())
             .and_then(ticket_split);
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse::<u64>().ok());
-        Ok((status, response.json().await.unwrap_or(Value::Null), split, retry_after))
+        Ok((status, response.json().await.unwrap_or(Value::Null), split))
     }
 
     /// Who the current credential names, read afresh (a stdin token, else
@@ -758,7 +716,7 @@ impl CarrierSource for HttpSource {
             Some(key) => json!({ "noise_key": key_text(key), "bind_grant": true }),
             None => json!({}),
         };
-        let (status, body, split, _) = self
+        let (status, body, split) = self
             .post_timed(&format!("/v1/cloud/machines/{machine}/carrier"), &body, FETCH_TIMEOUT)
             .await?;
         let mut answer = read_reply(status, &body)?;
@@ -772,10 +730,9 @@ impl CarrierSource for HttpSource {
         public_key: &str,
     ) -> Result<SshEndpoint, SourceError> {
         let body = json!({ "publicKey": public_key, "purpose": "carrier" });
-        let (status, body, _, retry_after) = self
-            .post_timed(&format!("/v1/cloud/machines/{machine}/ssh-endpoint"), &body, FETCH_TIMEOUT)
-            .await?;
-        read_ssh_endpoint(status, &body, now_unix()).map_err(|error| error.retry_after(retry_after))
+        let (status, body) =
+            self.post(&format!("/v1/cloud/machines/{machine}/ssh-endpoint"), &body).await?;
+        read_ssh_endpoint(status, &body, now_unix())
     }
 
     async fn exec(
