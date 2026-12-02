@@ -64,8 +64,9 @@ struct FeatureWorkspaceTabs: View {
                 Tab("Chats", systemImage: "text.bubble", value: .chats) { chats }
                 Tab("PRs", systemImage: "arrow.triangle.pull", value: .pullRequests) { pullRequests }
                 Tab("Usage", systemImage: "chart.bar.xaxis", value: .usage) { usage }
-                if let macEntry {
-                    Tab("Mac", systemImage: "desktopcomputer", value: .mac) { macEntry.makeView() }
+                if macEntry != nil {
+                    // Selecting it brings the mounted Mac entry to the front (CmuxEngineHome).
+                    Tab("Mac", systemImage: "desktopcomputer", value: .mac) { Color.clear }
                 }
                 Tab("Settings", systemImage: "gearshape", value: .settings) { settings }
             }
@@ -80,8 +81,8 @@ struct FeatureWorkspaceTabs: View {
                 usage
                     .tabItem { Label("Usage", systemImage: "chart.bar.xaxis") }
                     .tag(Selection.usage)
-                if let macEntry {
-                    macEntry.makeView()
+                if macEntry != nil {
+                    Color.clear
                         .tabItem { Label("Mac", systemImage: "desktopcomputer") }
                         .tag(Selection.mac)
                 }
@@ -97,6 +98,11 @@ struct FeatureWorkspaceTabs: View {
     }
 
     private func select(_ tab: Selection) {
+        // The Mac tab opens the Mac entry over the engine; the engine stays on its tab.
+        if tab == .mac {
+            macEntry?.open()
+            return
+        }
         // Publish visibility before UIKit starts the old tab's disappearance.
         activity.isActive = tab == .chats
         selection = tab

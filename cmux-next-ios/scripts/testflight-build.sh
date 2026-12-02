@@ -99,6 +99,12 @@
 # Output: ~/cmux-mobile-builds/<UTC date>-<shortsha>-testflight/
 #   CmuxMobileApp.xcarchive, CmuxMobileApp.ipa, ExportOptions.plist, MANIFEST.md, logs/
 set -euo pipefail
+
+# No here-documents or here-strings in this script: bash 5.x (Homebrew 5.3 on macOS) writes a
+# small one into a pipe before the reading command starts, and a macOS pipe can be smaller than
+# the body (the kernel gives new pipes a small buffer when pipe memory runs short), so the write
+# blocks forever with no reader. Python bodies go through `python3 -I -c '...' </dev/null`; text
+# goes through printf, and a variable to a reader through `< <(printf '%s\n' "$var")`.
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
 # --- Identity: cmux INTERNAL unless the caller names another record ---------
@@ -225,9 +231,9 @@ config_setting() {  # <key>
   awk -v c="    $config:" -v k="      $1:" '
     $0 == c { inside = 1; next }
     inside { match($0, /^ */); if (RLENGTH <= 4 && length($0) > RLENGTH) exit }
-    inside && index($0, k) == 1 { sub(/^[^:]*:[ ]*/, ""); print; exit }' <<<"$project_yml"
+    inside && index($0, k) == 1 { sub(/^[^:]*:[ ]*/, ""); print; exit }' < <(printf '%s\n' "$project_yml")
 }
-grep -qx "  $config: release" <<<"$project_yml" || die "$sha has no $config configuration in cmux-next-ios/project.yml"
+grep -qx "  $config: release" < <(printf '%s\n' "$project_yml") || die "$sha has no $config configuration in cmux-next-ios/project.yml"
 config_bundle_id=$(config_setting CMUX_MOBILE_APP_BUNDLE_ID)
 [[ "$config_bundle_id" == "$bundle_id" ]] \
   || die "$config builds bundle '${config_bundle_id:-none}' (project.yml at $sha), not $bundle_id (--bundle-id)"
@@ -284,7 +290,7 @@ d=json.JSONDecoder().raw_decode(sys.stdin.read())[0]["data"]
 v=[int(x["attributes"]["version"]) for x in d if x["attributes"]["version"].isdigit()]
 print(max(v) if v else 0)')
 [[ -n "$marketing" ]] || marketing=$(config_setting MARKETING_VERSION)
-[[ -n "$marketing" ]] || marketing=$(awk '/^    MARKETING_VERSION:/{print $2; exit}' <<<"$project_yml")
+[[ -n "$marketing" ]] || marketing=$(awk '/^    MARKETING_VERSION:/{print $2; exit}' < <(printf '%s\n' "$project_yml"))
 [[ "$marketing" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "marketing version '$marketing' is not X.Y.Z"
 python3 -I -c 'import sys; op,a,b=sys.argv[1],*(tuple(map(int,x.split("."))) for x in sys.argv[2:]); sys.exit(0 if (a>b if op=="gt" else a>=b) else 1)' \
     "$floor_op" "$marketing" "$max_marketing" \
@@ -391,15 +397,15 @@ print("\n".join(hashlib.sha1(c).hexdigest().upper() for c in p["DeveloperCertifi
   if [[ -n "${CMUX_MOBILE_SIGN_IDENTITY:-}" ]]; then
     identity=$CMUX_MOBILE_SIGN_IDENTITY
   else
-    identity=$(grep -Fx -f <(echo "$authorized") <<<"$keychain_ids" | head -1 || true)
+    identity=$(grep -Fx -f <(echo "$authorized") < <(printf '%s\n' "$keychain_ids") | head -1 || true)
   fi
-  if [[ -z "$identity" ]] || ! grep -qx "$identity" <<<"$keychain_ids" || ! grep -qx "$identity" <<<"$authorized"; then
+  if [[ -z "$identity" ]] || ! grep -qx "$identity" < <(printf '%s\n' "$keychain_ids") || ! grep -qx "$identity" < <(printf '%s\n' "$authorized"); then
     die "no distribution identity in this keychain that \"$profile_name\" authorizes. The profile allows these certificate SHA-1s:
-$(sed 's/^/  /' <<<"$authorized")
+$(sed 's/^/  /' < <(printf '%s\n' "$authorized"))
 Import one of their .p12 files into the login keychain (see verify/testflight-readiness.md), or rerun with --unsigned for an unsigned archive."
   fi
-  grep -qx "$identity" <<<"$ext_authorized" || die "\"$ext_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
-  grep -qx "$identity" <<<"$svc_authorized" || die "\"$svc_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
+  grep -qx "$identity" < <(printf '%s\n' "$ext_authorized") || die "\"$ext_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
+  grep -qx "$identity" < <(printf '%s\n' "$svc_authorized") || die "\"$svc_profile_name\" does not authorize identity $identity (the app's); regenerate it with the same certificates as \"$profile_name\""
   echo "profile $profile_uuid, extension profiles $ext_profile_uuid $svc_profile_uuid, identity $identity"
   # Entitlements beyond the base set, decided by the app's profile (a key the
   # profile lacks fails signing or the upload). Time Sensitive notifications
@@ -422,14 +428,13 @@ print(int("com.apple.developer.usernotifications.time-sensitive" in have), int("
     echo "::warning::\"$profile_name\" lacks Associated Domains: https cmux links open Safari, not this build. Turn on ASSOCIATED_DOMAINS for $bundle_id and regenerate the profile (verify/deep-links.md)." >&2
     notes+=("Signed without universal links: \"$profile_name\" lacks the Associated Domains capability.")
   fi
-  python3 -I - "$script_dir/../App/CmuxMobileApp-TestFlight-Links.entitlements" "$associated_domains" \
-      "$private/optional-ent.plist" <<'PY' || die "could not write the optional entitlements"
+  python3 -I -c '
 import plistlib,sys
 out={"com.apple.developer.usernotifications.time-sensitive":True}
 if sys.argv[2]=="YES":
     out["com.apple.developer.associated-domains"]=plistlib.load(open(sys.argv[1],"rb"))["com.apple.developer.associated-domains"]
-plistlib.dump(out,open(sys.argv[3],"wb"))
-PY
+plistlib.dump(out,open(sys.argv[3],"wb"))' "$script_dir/../App/CmuxMobileApp-TestFlight-Links.entitlements" "$associated_domains" \
+      "$private/optional-ent.plist" </dev/null || die "could not write the optional entitlements"
 fi
 
 if [[ -n "$from_archive" ]]; then
@@ -777,7 +782,7 @@ check_app() {  # <CmuxMobileApp.app>
 check_entitlements() {  # <CmuxMobileApp.app>
   codesign --verify --strict --deep "$1"
   codesign -d --entitlements - --xml "$1" 2>/dev/null > "$private/ent.plist"
-  python3 -I - "$private/ent.plist" "$team" "$bundle_id" "$private/optional-ent.plist" <<'PY'
+  python3 -I -c '
 import plistlib,sys
 e=plistlib.load(open(sys.argv[1],"rb")); team,bid=sys.argv[2],sys.argv[3]
 want={"application-identifier":f"{team}.{bid}","com.apple.developer.team-identifier":team,
@@ -788,8 +793,7 @@ bad=[f"{k}: {e.get(k)!r} != {v!r}" for k,v in want.items() if e.get(k)!=v]
 extra=sorted(set(e)-set(want))
 if bad or extra:
     print("\n".join(["  - "+b for b in bad]+["  - unexpected "+x for x in extra]),file=sys.stderr); sys.exit(1)
-print("ok: entitlements "+", ".join(sorted(e)))
-PY
+print("ok: entitlements "+", ".join(sorted(e)))' "$private/ent.plist" "$team" "$bundle_id" "$private/optional-ent.plist" </dev/null
 }
 
 # The notification content extension: embedded, its own id and version, and
@@ -865,15 +869,14 @@ if [[ -n "$from_archive" ]]; then
   [[ "$appexes" == "$app/PlugIns/CmuxMobileNotificationContent.appex"$'\n'"$app/PlugIns/CmuxMobileNotificationService.appex" ]] \
     || die "unexpected app extensions: $appexes (CmuxMobileNotificationContent.appex and CmuxMobileNotificationService.appex have profiles here)"
   cp "$profile_path" "$app/embedded.mobileprovision"
-  python3 -I - "$private/sign-ent.plist" "$team" "$bundle_id" "$private/optional-ent.plist" <<'PY'
+  python3 -I -c '
 import plistlib,sys
 team,bid=sys.argv[2],sys.argv[3]
 ent={"application-identifier":f"{team}.{bid}","com.apple.developer.team-identifier":team,
   "aps-environment":"production","get-task-allow":False,"beta-reports-active":True,
   "com.apple.developer.applesignin":["Default"],"keychain-access-groups":[f"{team}.{bid}",f"{team}.{bid}.push"]}
 ent.update(plistlib.load(open(sys.argv[4],"rb")))
-plistlib.dump(ent,open(sys.argv[1],"wb"))
-PY
+plistlib.dump(ent,open(sys.argv[1],"wb"))' "$private/sign-ent.plist" "$team" "$bundle_id" "$private/optional-ent.plist" </dev/null
   while IFS= read -r nested; do
     codesign --force --sign "$identity" --timestamp "$nested"
   done < <(find "$app" -depth \( -name '*.framework' -o -name '*.dylib' \) -print)
@@ -911,27 +914,26 @@ elif [[ $unsigned == 0 ]]; then
   check_service_extension "$archived_app" signed
   # --- Export an App Store IPA ---------------------------------------------
   log "export (app-store-connect)"
-  cat > "$out/ExportOptions.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>method</key><string>app-store-connect</string>
-  <key>destination</key><string>export</string>
-  <key>teamID</key><string>$team</string>
-  <key>signingStyle</key><string>manual</string>
-  <key>signingCertificate</key><string>$identity</string>
-  <key>provisioningProfiles</key><dict>
-    <key>$bundle_id</key><string>$profile_uuid</string>
-    <key>$ext_bundle_id</key><string>$ext_profile_uuid</string>
-    <key>$svc_bundle_id</key><string>$svc_profile_uuid</string>
-  </dict>
-  <key>manageAppVersionAndBuildNumber</key><false/>
-  <key>uploadSymbols</key><true/>
-  <key>testFlightInternalTestingOnly</key><$internal_only/>
-</dict>
-</plist>
-EOF
+  printf '%s\n' \
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>" \
+    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">" \
+    "<plist version=\"1.0\">" \
+    "<dict>" \
+    "  <key>method</key><string>app-store-connect</string>" \
+    "  <key>destination</key><string>export</string>" \
+    "  <key>teamID</key><string>$team</string>" \
+    "  <key>signingStyle</key><string>manual</string>" \
+    "  <key>signingCertificate</key><string>$identity</string>" \
+    "  <key>provisioningProfiles</key><dict>" \
+    "    <key>$bundle_id</key><string>$profile_uuid</string>" \
+    "    <key>$ext_bundle_id</key><string>$ext_profile_uuid</string>" \
+    "    <key>$svc_bundle_id</key><string>$svc_profile_uuid</string>" \
+    "  </dict>" \
+    "  <key>manageAppVersionAndBuildNumber</key><false/>" \
+    "  <key>uploadSymbols</key><true/>" \
+    "  <key>testFlightInternalTestingOnly</key><$internal_only/>" \
+    "</dict>" \
+    "</plist>" > "$out/ExportOptions.plist"
   xcodebuild -exportArchive -archivePath "$archive" -exportPath "$work/export" \
     -exportOptionsPlist "$out/ExportOptions.plist" > "$out/logs/export.log" 2>&1 \
     || { grep -E "error" "$out/logs/export.log" | sort -u | head -20; die "export failed (logs/export.log)"; }
@@ -1009,22 +1011,21 @@ fi
 
 # --- Manifest ---------------------------------------------------------------
 {
-  cat <<EOF
-# cmux-next-ios TestFlight build $name
-
-| | |
-| --- | --- |
-| Commit | \`$sha\` ($(git -C "$repo" log -1 --format='%s' "$sha")) |
-| Built | $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(scutil --get LocalHostName 2>/dev/null || hostname), $(xcodebuild -version | head -1) |
-| App Store Connect | "$app_name", app id $app_id, bundle \`$bundle_id\` |
-| Version | $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build |
-| Configuration | $config: -O, \`$(config_setting SWIFT_ACTIVE_COMPILATION_CONDITIONS)\`, no DEBUG; Stack project \`$stack_project\`; Cloud \`$cloud_api_base\` |
-| Service | \`$api_base\` |
-| Signing | $signing |
-| Internal-only | $internal_only |
-| Apple validation | $validated |
-| Uploaded | $([[ $upload == 1 ]] && echo yes || echo "no (upload with --upload)") |
-EOF
+  printf '%s\n' \
+    "# cmux-next-ios TestFlight build $name" \
+    "" \
+    "| | |" \
+    "| --- | --- |" \
+    "| Commit | \`$sha\` ($(git -C "$repo" log -1 --format='%s' "$sha")) |" \
+    "| Built | $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(scutil --get LocalHostName 2>/dev/null || hostname), $(xcodebuild -version | head -1) |" \
+    "| App Store Connect | \"$app_name\", app id $app_id, bundle \`$bundle_id\` |" \
+    "| Version | $marketing ($build_number); floor $max_marketing ($floor_kind $app_name), latest build $max_build |" \
+    "| Configuration | $config: -O, \`$(config_setting SWIFT_ACTIVE_COMPILATION_CONDITIONS)\`, no DEBUG; Stack project \`$stack_project\`; Cloud \`$cloud_api_base\` |" \
+    "| Service | \`$api_base\` |" \
+    "| Signing | $signing |" \
+    "| Internal-only | $internal_only |" \
+    "| Apple validation | $validated |" \
+    "| Uploaded | $([[ $upload == 1 ]] && echo yes || echo "no (upload with --upload)") |"
   [[ ${#notes[@]} == 0 ]] || printf '\n## Notes\n\n'
   for n in "${notes[@]+"${notes[@]}"}"; do echo "- $n"; done
 } > "$out/MANIFEST.md"

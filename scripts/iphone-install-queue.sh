@@ -69,6 +69,11 @@
 # the phone is actually connected).
 set -euo pipefail
 
+# No here-documents or here-strings in this script: bash 5.x (Homebrew 5.3 on macOS) writes a
+# small one into a pipe before the reading command starts, and a macOS pipe can be smaller than
+# the body (the kernel gives new pipes a small buffer when pipe memory runs short), so the write
+# blocks forever with no reader. Python bodies go through `python3 -I -c '...' </dev/null`.
+
 QUEUE_DIR="${CMUX_IPHONE_QUEUE_DIR:-$HOME/Library/Application Support/cmux-dev/iphone-install-queue}"
 CONFIG_DIR="${CMUX_CONFIG_DIR:-$HOME/.config/cmux}"
 PENDING_DIR="$QUEUE_DIR/pending"
@@ -124,7 +129,7 @@ app_bundle_id() {
 # = mac-rpc (which has no target any more), app-receipt-v1 = app-receipt,
 # anything else fails closed.
 app_readiness_mode() {
-  /usr/bin/python3 - "$1/Info.plist" <<'PY'
+  /usr/bin/python3 -I -c '
 import plistlib
 import sys
 
@@ -141,8 +146,7 @@ elif value == "app-receipt-v1":
     print("app-receipt")
 else:
     print(f"unsupported CMUXDogfoodReadiness value {value!r}", file=sys.stderr)
-    raise SystemExit(2)
-PY
+    raise SystemExit(2)' "$1/Info.plist" </dev/null
 }
 
 # Reachability probe: the device counts as reachable when devicectl reports it
@@ -213,7 +217,7 @@ raise SystemExit(1)
 }
 
 meta_field() {
-  META_PATH="$1" FIELD="$2" /usr/bin/python3 - <<'PY'
+  META_PATH="$1" FIELD="$2" /usr/bin/python3 -I -c '
 import json, os
 try:
     with open(os.environ["META_PATH"]) as fh:
@@ -224,8 +228,7 @@ value = meta.get(os.environ["FIELD"], "")
 if isinstance(value, bool):
     print("1" if value else "0")
 else:
-    print(value)
-PY
+    print(value)' </dev/null
 }
 
 notify() {
@@ -375,7 +378,7 @@ cmd_enqueue() {
   ALLOW_UNAUTHENTICATED="$allow_unauthenticated" \
   AUTH_PROFILE="$auth_profile" EXPECTED_ACCOUNT="$expected_account" \
   CREDENTIALS_FILE="$credentials_file" READINESS="$readiness" \
-  /usr/bin/python3 - <<'PY'
+  /usr/bin/python3 -I -c '
 import json, os, time
 meta = {
     "tag": os.environ["TAG"],
@@ -395,20 +398,18 @@ meta = {
     "enqueued_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
 }
 with open(os.environ["META"], "w") as fh:
-    json.dump(meta, fh, indent=2)
-PY
+    json.dump(meta, fh, indent=2)' </dev/null
   rm -rf "$entry"
   mv "$staging" "$entry"
   log "enqueued tag=$tag bundle=$bundle_id device=$device_id profile=${auth_profile:-none} account=${expected_account:-none} readiness=$readiness"
-  cat <<EOF
-==> iPhone build QUEUED (device unreachable or deferred install)
-Tag:       $tag
-Bundle id: $bundle_id
-Device:    $device_id
-Queue:     $entry
-It will auto-install and launch when the iPhone reconnects (LaunchAgent
-dev.cmux.iphone-install-queue). Manual drain: scripts/iphone-install-queue.sh drain
-EOF
+  printf '%s\n' \
+    "==> iPhone build QUEUED (device unreachable or deferred install)" \
+    "Tag:       $tag" \
+    "Bundle id: $bundle_id" \
+    "Device:    $device_id" \
+    "Queue:     $entry" \
+    "It will auto-install and launch when the iPhone reconnects (LaunchAgent" \
+    "dev.cmux.iphone-install-queue). Manual drain: scripts/iphone-install-queue.sh drain"
 }
 
 pending_slugs() {

@@ -298,6 +298,8 @@ public struct FeatureThreadSettlementFacts: Sendable, Equatable, Hashable, Codab
 
 public struct FeatureThread: Identifiable, Sendable, Equatable, Hashable, Codable {
     public var pendingSubagentRequest: OrchestrationV2PendingSubagentRequest? = nil
+    /// cmux: the Chief thread rule's facts (EngineThreadVisibility); hidden threads never reach a list.
+    public var visibility: EngineThreadVisibility? = nil
     public var childThreadInputs: [OrchestrationV2SubagentRequestTarget]? = nil
     public var relationshipToParent: String? = nil
     public var isSubagent: Bool { relationshipToParent == "subagent" }

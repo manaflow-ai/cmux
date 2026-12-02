@@ -6335,6 +6335,22 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         subagentRequestIndexes = subagentRequestIndexes.filter { enabledIDs.contains($0.key) }
         var threads: [FeatureThread] = []
         var projects: [FeatureProject] = []
+        // cmux: Chief threads and their children are never listed (EngineThreadVisibility).
+        var visibilityFacts: [(environmentID: String, wireID: String, visibility: EngineThreadVisibility?)] = []
+        for environment in enabledEnvironments {
+            for shell in shellsByEnvironmentID[environment.id]?.threads ?? [] {
+                visibilityFacts.append((environment.id, shell.id, shell.visibility))
+            }
+            for archived in archivedThreadsByEnvironmentID[environment.id] ?? [] {
+                visibilityFacts.append((environment.id, archived.wireID ?? archived.id, archived.visibility))
+            }
+        }
+        let hiddenThreads = EngineThreadVisibility.hiddenKeys(visibilityFacts)
+        func isListed(_ thread: FeatureThread, in environmentID: String) -> Bool {
+            hiddenThreads.isEmpty || !hiddenThreads.contains(
+                EngineThreadVisibility.Key(environmentID: environmentID, wireID: thread.wireID ?? thread.id)
+            )
+        }
         for environment in enabledEnvironments {
             // Take ownership while updating so the cache does not copy its
             // retained arrays when one row changes.
@@ -6353,10 +6369,10 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
                 environment: environment,
                 providerNames: providerNames,
                 subagentSources: subagentRequests(for: environment.id).sources
-            ) { mapThread($0, environment: environment) }
+            ) { mapThread($0, environment: environment) }.filter { isListed($0, in: environment.id) }
             let liveIDs = Set(live.map(\.id))
             let cached = (archivedThreadsByEnvironmentID[environment.id] ?? []).filter {
-                !liveIDs.contains($0.id)
+                !liveIDs.contains($0.id) && isListed($0, in: environment.id)
             }
             threads.append(contentsOf: live)
             threads.append(contentsOf: cached)
@@ -6577,8 +6593,11 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
         return (sources, index)
     }
 
-    private func applyingSubagentRequests(_ thread: FeatureThread, environmentID: String) -> FeatureThread {
+    private func applyingSubagentRequests(
+        _ thread: FeatureThread, environmentID: String, visibility: EngineThreadVisibility? = nil
+    ) -> FeatureThread {
         var thread = thread
+        if let visibility { thread.visibility = visibility }
         let requests = subagentRequests(for: environmentID).index
         let wireID = thread.wireID ?? thread.id
         thread.pendingSubagentRequest = requests.pendingRequest(for: wireID)
@@ -6679,7 +6698,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
             runtimeMode: mapRuntimeMode(thread.runtimeMode),
             interactionMode: mapInteractionMode(thread.interactionMode),
             goal: thread.v2Lifecycle?.goal
-        ), environmentID: environment.id)
+        ), environmentID: environment.id, visibility: thread.visibility)
     }
 
     private func mapThread(
@@ -6808,7 +6827,7 @@ final class NativeFeatureClient: FeatureClient, FeatureDeviceManaging,
             runtimeMode: mapRuntimeMode(thread.runtimeMode),
             interactionMode: mapInteractionMode(thread.interactionMode),
             goal: lifecycle?.goal
-        ), environmentID: environment.id)
+        ), environmentID: environment.id, visibility: shell?.visibility)
     }
 
     private func mapDetail(
