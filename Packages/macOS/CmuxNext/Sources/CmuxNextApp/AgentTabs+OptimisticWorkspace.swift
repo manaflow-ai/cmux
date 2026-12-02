@@ -113,6 +113,14 @@ extension AgentTabStore {
         release(tabKey, machine: tabStores.entries.first { $0.key.key == tabKey && $0.value === store }?.key.machine)
     }
 
+    /// Keeps the hidden reserved Cmd-N workspace's New Tab page in sync with remembered choices while idle.
+    func prepareReservedWorkspace(on daemon: DaemonService, using preparer: inout AgentPaneNewTabPreparer, whenReady: (@MainActor () -> Void)? = nil) {
+        guard let tabKey = daemon.store.reservedWorkspace?.tabKey else { return }
+        let scoped = AgentTabKey(machine: daemon.machineID, key: tabKey)
+        if let existing = newTabPages[scoped], let view = views[scoped], let updated = firstPage(cwd: existing.page.cwd, token: nil),
+           case .ready(prepared: true) = preparer.prepare(view, page: updated.page, whenReady: whenReady) { newTabPages[scoped] = updated }
+    }
+
     /// The page view of an untouched New Tab tab that no pane shows (``idlePanes``; pane `leaving`, which leaves its tab now, does not count, and that tab's page view is tried first): the page view that the New Tab tab which a pane shows next
     /// gets, so no page is made while such a one waits behind a tab. The view takes the next tab's own page at once (``adoptSpare(_:key:page:)``). `take` takes the view from its tab, which gets one again at its own next show.
     /// Never the reserved workspace's page (the next Cmd-N's), never a page of another machine's tab, never the page of a tab that another window of the workspace draws or has selected. `tab`: nil also when that tab takes no such view at its show (``takesWarmPage(_:seed:known:)``).

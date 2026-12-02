@@ -1,0 +1,22 @@
+# PR #71504 defined `MenuFieldEditor: NSTextView` with a custom designated `init()` calling `super.init(frame: .zero)`
+# without overriding `init(frame:textContainer:)`. On macOS, `NSTextView.init(frame:)` dispatches back to
+# `[self initWithFrame:textContainer:]`, trapping in `_swift_stdlib_reportUnimplementedInitializer` (SIGTRAP) on every
+# right-click in Nightly 1.0.0-nightly.4675756871301 (fixed in #72356). This reads the Swift sources in under a second
+# on every macOS Swift change and on its landing head (land_gate).
+[step.next-appkit-init-traps]
+job = "linux"
+timeout = 300
+title = "AppKit subclasses carry no unimplemented-initializer traps"
+about = "check-appkit-init-traps.py: no Swift AppKit subclass (NSTextView, NSView, NSCell, NSViewController, NSWindowController) calls a forwarding convenience super.init from a designated init without overriding the superclass's designated initializer, and no NSMenuItem/NSMenu/NSToolbarItem/NSShadow/NSBezierPath subclass declares its own designated init without overriding the one AppKit's copy reaches (SIGTRAP in _swift_stdlib_reportUnimplementedInitializer, cmux#71504/#72356/#72444)"
+land_gate = true
+inputs = [
+  "Packages/macOS/**/*.swift",
+  "Packages/Shared/**/*.swift",
+  "Packages/iOS/**/*.swift",
+  "scripts/cmux-next/check-appkit-init-traps.py",
+  "scripts/cmux-next/tests/test_check_appkit_init_traps.py",
+]
+run = '''
+python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
+python3 -I scripts/cmux-next/check-appkit-init-traps.py --root .
+'''
