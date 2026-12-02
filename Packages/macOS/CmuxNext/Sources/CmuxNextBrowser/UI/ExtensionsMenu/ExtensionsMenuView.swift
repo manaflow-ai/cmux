@@ -2,13 +2,13 @@ import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 
-/// The Extensions bubble's content: the best of Chrome's and Edge's Extensions menus in cmux's
-/// popover look. The title "Extensions" with the current site under it and a close button; the
-/// extensions grouped as Chrome groups them by what they can do on the site ("Can see and change
-/// this site", "Allowed only when clicked", "No access needed"), each row with its access on a
-/// second line (Edge); the list scrolls above ``ExtensionsMenuStyle/maxListHeight`` with a fade
-/// at an edge that hides rows; then Manage Extensions and Get Extensions (the Chrome Web Store).
-/// With no extensions it says so and offers the store.
+/// The Extensions bubble's content: Google Chrome 156's Extensions menu on macOS (the legacy
+/// `ExtensionsMenuView`, `extensions_menu_view.cc`, as measured on real Chrome 156): the title
+/// "Extensions" and a close button; the extensions in Chrome's sections by their access to the site
+/// ("Full access", "Access requested", "No access needed"), each section with its header and Chrome's
+/// line under it and its rows by name; the list scrolls above ``ExtensionsMenuStyle/maxListHeight``;
+/// then a separator and "Manage Extensions". With no extensions it says so and offers the store
+/// (cmux's: Chrome has no empty menu).
 ///
 /// Rows are kept by extension id and reused: an open shows the rows it already has and changes
 /// only the ones whose extension changed.
@@ -16,7 +16,6 @@ final class ExtensionsMenuView: NSView {
     /// Callbacks of the bubble's controls.
     struct Actions {
         var run: (String) -> Void = { _ in }
-        var sidePanel: (String) -> Void = { _ in }
         var pin: (String, Bool) -> Void = { _, _ in }
         var more: (String, NSView) -> Void = { _, _ in }
         var manage: () -> Void = {}
@@ -30,23 +29,20 @@ final class ExtensionsMenuView: NSView {
         var icon: NSImage
         var access: ExtensionSiteAccess
         var canPin: Bool
-        var hasSidePanel: Bool
         var tooltip: String?
     }
 
     var actions = Actions()
     private let style: ExtensionsMenuStyle
     private let titleLabel = ThemedLabel(labelWithString: "")
-    private let siteLabel = ThemedLabel(labelWithString: "")
     let closeButton: ExtensionsMenuHoverButton
     private let scrollView = OverlayScrollView()
-    private let fade: ScrollEdgeFadeView
     private let list = ExtensionsMenuListView()
-    private var sectionLabels: [ExtensionSiteAccess.Group: ThemedLabel] = [:]
+    private var sectionViews: [ExtensionSiteAccess.Group: ExtensionsMenuSectionHeader] = [:]
     private let empty: ExtensionsMenuEmptyView
-    private let headerSeparator = ExtensionsMenuSeparator()
     private let footerSeparator = ExtensionsMenuSeparator()
     let manageButton: ExtensionsMenuHoverButton
+    /// "Get Extensions" (the Chrome Web Store): shown only with no extensions installed.
     let webStoreButton: ExtensionsMenuHoverButton
     private(set) var rows: [ExtensionsMenuItemView] = []
     private var rowsByID: [String: ExtensionsMenuItemView] = [:]
@@ -58,32 +54,33 @@ final class ExtensionsMenuView: NSView {
 
     init(style: ExtensionsMenuStyle = .standard) {
         self.style = style
-        let glyphInset = (style.closeButton - style.closeGlyph) / 2
+        let closeBorder = (style.closeButton - style.buttonIcon) / 2
         closeButton = ExtensionsMenuHoverButton(
-            image: NSImage.icon(.browserToolbarClose, size: style.closeGlyph), imageSize: style.closeGlyph, imageBox: style.closeGlyph,
-            insets: NSEdgeInsets(top: glyphInset, left: glyphInset, bottom: glyphInset, right: glyphInset), style: style
+            image: NSImage.icon(.browserToolbarClose, size: style.buttonIcon), imageSize: style.buttonIcon, imageBox: style.buttonIcon,
+            insets: NSEdgeInsets(top: closeBorder, left: closeBorder, bottom: closeBorder, right: closeBorder), style: style
         )
-        let footerInsets = NSEdgeInsets(top: 0, left: style.rowInset, bottom: 0, right: style.rowInset)
+        closeButton.circularHighlight = true
+        // The footer's glyph sits in the extension icons' column, its label in their names' column.
+        let glyphLeading = style.iconCenter - style.buttonIcon / 2
+        let footerInsets = NSEdgeInsets(top: 0, left: glyphLeading, bottom: 0, right: 8)
+        let footerSpacing = style.labelLeading - glyphLeading - style.buttonIcon
         manageButton = ExtensionsMenuHoverButton(
-            image: NSImage.icon(.browserExtensionsManage, size: style.footerIcon), imageSize: style.footerIcon,
-            imageBox: style.extensionIconBox, title: Strings.extensionMenuTitle(.manage), insets: footerInsets,
-            imageLabelSpacing: style.imageLabelSpacing, style: style
+            image: NSImage.icon(.browserExtensionsManage, size: style.buttonIcon), imageSize: style.buttonIcon,
+            imageBox: style.buttonIcon, title: Strings.extensionMenuTitle(.manage), insets: footerInsets,
+            imageLabelSpacing: footerSpacing, style: style
         )
         webStoreButton = ExtensionsMenuHoverButton(
-            image: NSImage.icon(.browserExtensionsWebstore, size: style.footerIcon), imageSize: style.footerIcon,
-            imageBox: style.extensionIconBox, title: Strings.extensionMenuGetExtensions, insets: footerInsets,
-            imageLabelSpacing: style.imageLabelSpacing, style: style
+            image: NSImage.icon(.browserExtensionsWebstore, size: style.buttonIcon), imageSize: style.buttonIcon,
+            imageBox: style.buttonIcon, title: Strings.extensionMenuGetExtensions, insets: footerInsets,
+            imageLabelSpacing: footerSpacing, style: style
         )
-        fade = ScrollEdgeFadeView(scrollView: scrollView)
         empty = ExtensionsMenuEmptyView(style: style)
         super.init(frame: NSRect(x: 0, y: 0, width: style.width, height: 100))
         titleLabel.stringValue = Strings.extensions
         titleLabel.font = style.titleFont
-        titleLabel.themeColor = { Palette.textPrimary }
+        titleLabel.themeColor = { ExtensionsMenuStyle.text }
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setAccessibilityRole(.staticText)
-        siteLabel.font = style.subtitleFont
-        siteLabel.themeColor = { Palette.textSecondary }
-        siteLabel.lineBreakMode = .byTruncatingMiddle
         closeButton.setAccessibilityLabel(Strings.extensionMenuClose)
         closeButton.themedToolTip = Strings.extensionMenuClose
         closeButton.setAccessibilityIdentifier("\(ExtensionsMenu.menuIdentifier).close")
@@ -93,12 +90,8 @@ final class ExtensionsMenuView: NSView {
         webStoreButton.setAccessibilityIdentifier(ExtensionsMenu.footerIdentifier(.webStore))
         webStoreButton.onPress = { [weak self] in self?.actions.webStore() }
         for group in ExtensionSiteAccess.Group.allCases {
-            let label = ThemedLabel(labelWithString: Strings.extensionSection(group))
-            label.font = style.sectionFont
-            label.themeColor = { Palette.textSecondary }
-            label.lineBreakMode = .byTruncatingTail
-            label.setAccessibilityRole(.staticText)
-            sectionLabels[group] = label
+            sectionViews[group] = ExtensionsMenuSectionHeader(title: Strings.extensionSection(group),
+                                                              detail: Strings.extensionSectionDetail(group), style: style)
         }
         scrollView.drawsBackground = false
         scrollView.hasVerticalScroller = true
@@ -106,8 +99,9 @@ final class ExtensionsMenuView: NSView {
         scrollView.verticalScrollElasticity = .none
         scrollView.documentView = list
         SystemScrollers.follow(scrollView)
-        for view in [titleLabel, siteLabel, closeButton, headerSeparator, fade, empty, footerSeparator, manageButton,
-                     webStoreButton] as [NSView] { addSubview(view) }
+        for view in [titleLabel, closeButton, scrollView, empty, footerSeparator, manageButton, webStoreButton] as [NSView] {
+            addSubview(view)
+        }
         setAccessibilityElement(false)
     }
 
@@ -116,21 +110,23 @@ final class ExtensionsMenuView: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// Shows `entries` grouped by their access on `site` (the current page's host, shown under the
-    /// title; nil on a page that is no web site), each group in the entries' order. A row for an
-    /// extension shown before is reused and updated in place; rows of extensions no longer listed
-    /// go.
-    func update(_ entries: [Entry], site: String?) {
+    /// Shows `entries` in Chrome's sections by their access, each section by name (case-insensitive, as
+    /// Chrome sorts). A row for an extension shown before is reused and updated in place; rows of
+    /// extensions no longer listed go.
+    func update(_ entries: [Entry]) {
         var byID: [String: ExtensionsMenuItemView] = [:]
         var grouped: [ExtensionSiteAccess.Group: [ExtensionsMenuItemView]] = [:]
         var ungrouped: [ExtensionsMenuItemView] = []
-        for entry in entries {
+        let sorted = entries.enumerated().sorted { lhs, rhs in
+            let order = lhs.element.info.name.localizedCaseInsensitiveCompare(rhs.element.info.name)
+            return order == .orderedSame ? lhs.offset < rhs.offset : order == .orderedAscending
+        }.map(\.element)
+        for entry in sorted {
             let info = entry.info
             let row: ExtensionsMenuItemView
             if let existing = rowsByID[info.id] {
-                if existing.info != info || existing.access != entry.access || existing.canPin != entry.canPin
-                    || existing.hasSidePanel != entry.hasSidePanel {
-                    existing.apply(info, icon: entry.icon, access: entry.access, canPin: entry.canPin, hasSidePanel: entry.hasSidePanel)
+                if existing.info != info || existing.access != entry.access || existing.canPin != entry.canPin {
+                    existing.apply(info, icon: entry.icon, access: entry.access, canPin: entry.canPin)
                 }
                 row = existing
             } else {
@@ -146,31 +142,30 @@ final class ExtensionsMenuView: NSView {
         rows = sections.flatMap(\.1) + ungrouped
         rowsByID = byID
         for row in rows where row.superview !== list { list.addSubview(row) }
-        for (group, label) in sectionLabels {
+        for (group, header) in sectionViews {
             let shown = grouped[group] != nil
-            if shown, label.superview !== list { list.addSubview(label) }
-            if !shown { label.removeFromSuperview() }
+            if shown, header.superview !== list { list.addSubview(header) }
+            if !shown { header.removeFromSuperview() }
         }
-        siteLabel.stringValue = site ?? ""
-        siteLabel.isHidden = site == nil
+        let textWidth = style.width - style.inset * 2
         empty.isHidden = !entries.isEmpty
-        fade.isHidden = entries.isEmpty
-        listHeight = entries.isEmpty ? 0
-            : style.padding * 2 + CGFloat(sections.count) * style.sectionHeight + CGFloat(rows.count) * style.rowHeight
-        setFrameSize(NSSize(width: style.width, height: headerHeight + 1 + visibleListHeight + 1 + footerHeight))
+        scrollView.isHidden = entries.isEmpty
+        webStoreButton.isHidden = !entries.isEmpty
+        listHeight = sections.reduce(CGFloat(0)) { height, section in
+            height + (sectionViews[section.0]?.height(width: textWidth) ?? 0) + CGFloat(section.1.count) * style.rowHeight
+        } + CGFloat(ungrouped.count) * style.rowHeight
+        setFrameSize(NSSize(width: style.width, height: style.headerHeight + visibleListHeight + 1 + footerHeight))
         needsLayout = true
     }
 
-    private var headerHeight: CGFloat { style.headerHeight }
-    private var footerHeight: CGFloat { style.padding * 2 + style.footerRowHeight * 2 }
+    private var footerRows: Int { webStoreButton.isHidden ? 1 : 2 }
+    private var footerHeight: CGFloat { CGFloat(footerRows) * style.rowHeight }
     private var visibleListHeight: CGFloat { rows.isEmpty ? style.emptyHeight : min(listHeight, style.maxListHeight) }
 
     private func makeRow(_ entry: Entry) -> ExtensionsMenuItemView {
-        let row = ExtensionsMenuItemView(info: entry.info, icon: entry.icon, access: entry.access, canPin: entry.canPin,
-                                         hasSidePanel: entry.hasSidePanel, style: style)
+        let row = ExtensionsMenuItemView(info: entry.info, icon: entry.icon, access: entry.access, canPin: entry.canPin, style: style)
         let id = entry.info.id
         row.onRun = { [weak self] in self?.actions.run(id) }
-        row.onSidePanel = { [weak self] in self?.actions.sidePanel(id) }
         row.onPin = { [weak self] pinned in self?.actions.pin(id, pinned) }
         row.onMore = { [weak self, weak row] in
             guard let self, let row else { return }
@@ -187,66 +182,124 @@ final class ExtensionsMenuView: NSView {
 
     /// The keyboard order: the rows' buttons, the footer, then the close button (Chrome's arrow
     /// keys walk the bubble's focus chain).
-    var focusOrder: [NSView] { rows.flatMap(\.focusableButtons) + [manageButton, webStoreButton, closeButton] }
+    var focusOrder: [NSView] {
+        rows.flatMap(\.focusableButtons) + [manageButton] + (webStoreButton.isHidden ? [] : [webStoreButton]) + [closeButton]
+    }
 
     override func layout() {
         super.layout()
-        let inset = style.contentInset
         let width = bounds.width
-        // Header: the title (and the site under it) centered on the close button's row.
-        let closeX = width - style.padding - 4 - style.closeButton
-        closeButton.frame = NSRect(x: closeX, y: (headerHeight - style.closeButton) / 2, width: style.closeButton,
-                                   height: style.closeButton)
-        let textWidth = max(0, closeX - inset - 8)
-        let titleHeight = ceil(titleLabel.intrinsicContentSize.height)
-        let siteHeight = siteLabel.isHidden ? 0 : ceil(siteLabel.intrinsicContentSize.height)
-        let textTop = (headerHeight - titleHeight - siteHeight) / 2
-        titleLabel.frame = NSRect(x: inset, y: textTop, width: textWidth, height: titleHeight)
-        siteLabel.frame = NSRect(x: inset, y: textTop + titleHeight, width: textWidth, height: siteHeight)
-        headerSeparator.frame = NSRect(x: 0, y: headerHeight, width: width, height: 1)
+        let inset = style.inset
+        // Header: the title on Chrome's baseline, the close button at Chrome's center.
+        let side = style.closeButton
+        closeButton.frame = NSRect(x: width - style.closeCenterFromRight - side / 2, y: style.closeCenterY - side / 2,
+                                   width: side, height: side)
+        let font = style.titleFont
+        let titleHeight = ceil(font.ascender - font.descender)
+        titleLabel.frame = titleLabel.frame(forAlignmentRect: NSRect(x: inset, y: style.titleBaseline - font.ascender,
+                                                                     width: max(0, closeButton.frame.minX - inset - 8), height: titleHeight))
 
-        // The list, or the empty state in its place.
-        let listTop = headerSeparator.frame.maxY
+        // The list (or the empty state in its place), right under the header.
+        let listTop = style.headerHeight
         let visible = visibleListHeight
-        fade.frame = NSRect(x: 0, y: listTop, width: width, height: visible)
+        scrollView.frame = NSRect(x: 0, y: listTop, width: width, height: visible)
         empty.frame = NSRect(x: 0, y: listTop, width: width, height: visible)
         list.frame = NSRect(x: 0, y: 0, width: width, height: listHeight)
-        var y = style.padding
+        let rowWidth = width - inset * 2
+        var y: CGFloat = 0
         for (group, rows) in sections {
-            if let label = sectionLabels[group] {
-                let height = ceil(label.intrinsicContentSize.height)
-                // The title sits low in its band, close to the rows it names.
-                label.frame = NSRect(x: inset, y: y + style.sectionHeight - height - 4, width: width - inset * 2, height: height)
+            if let header = sectionViews[group] {
+                let height = header.height(width: rowWidth)
+                header.frame = NSRect(x: inset, y: y, width: rowWidth, height: height)
+                y += height
             }
-            y += style.sectionHeight
             for row in rows {
-                row.frame = NSRect(x: style.padding, y: y, width: width - style.padding * 2, height: style.rowHeight)
+                row.frame = NSRect(x: inset, y: y, width: rowWidth, height: style.rowHeight)
                 y += style.rowHeight
             }
         }
         for row in ungrouped {
-            row.frame = NSRect(x: style.padding, y: y, width: width - style.padding * 2, height: style.rowHeight)
+            row.frame = NSRect(x: inset, y: y, width: rowWidth, height: style.rowHeight)
             y += style.rowHeight
         }
 
-        // Footer.
+        // Footer: a full-width separator, then Manage Extensions (and Get Extensions with none installed).
         footerSeparator.frame = NSRect(x: 0, y: listTop + visible, width: width, height: 1)
-        let footerTop = footerSeparator.frame.maxY + style.padding
-        manageButton.frame = NSRect(x: style.padding, y: footerTop, width: width - style.padding * 2, height: style.footerRowHeight)
-        webStoreButton.frame = NSRect(x: style.padding, y: manageButton.frame.maxY, width: width - style.padding * 2,
-                                      height: style.footerRowHeight)
+        manageButton.frame = NSRect(x: inset, y: footerSeparator.frame.maxY, width: rowWidth, height: style.rowHeight)
+        webStoreButton.frame = NSRect(x: inset, y: manageButton.frame.maxY, width: rowWidth, height: style.rowHeight)
     }
 
     /// Scrolls the list so `view` (a row's button) shows: the keyboard moved onto it.
     func reveal(_ view: NSView) {
         guard view.isDescendant(of: list) else { return }
-        list.scrollToVisible(view.convert(view.bounds, to: list).insetBy(dx: 0, dy: -style.padding))
+        list.scrollToVisible(view.convert(view.bounds, to: list))
     }
 }
 
 /// A flipped plain view: the list grows downward from its top.
 private final class ExtensionsMenuListView: NSView {
     override var isFlipped: Bool { true }
+}
+
+/// A section's header (Chrome: an emphasized short title, then the longer explanation under it, both
+/// `CONTEXT_DIALOG_BODY_TEXT_SMALL`, 13 points on 20 point lines), with `DISTANCE_CONTROL_LIST_VERTICAL`
+/// above it.
+private final class ExtensionsMenuSectionHeader: NSView {
+    private let title = ThemedLabel(labelWithString: "")
+    private let detail = ThemedLabel(wrappingLabelWithString: "")
+    private let style: ExtensionsMenuStyle
+
+    init(title text: String, detail detailText: String, style: ExtensionsMenuStyle) {
+        self.style = style
+        super.init(frame: .zero)
+        title.attributedStringValue = Self.lines(text, font: style.sectionFont, lineHeight: style.lineHeight)
+        title.lineBreakMode = .byTruncatingTail
+        title.themeColor = { ExtensionsMenuStyle.text }
+        title.setAccessibilityRole(.staticText)
+        detail.attributedStringValue = Self.lines(detailText, font: style.descriptionFont, lineHeight: style.lineHeight)
+        detail.themeColor = { ExtensionsMenuStyle.text }
+        detail.setAccessibilityRole(.staticText)
+        addSubview(title)
+        addSubview(detail)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+
+    /// `text` on fixed lines of `lineHeight`, each glyph line centered in its line (AppKit puts a taller
+    /// line's extra space above the glyphs; the baseline offset moves half of it below).
+    private static func lines(_ text: String, font: NSFont, lineHeight: CGFloat) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.minimumLineHeight = lineHeight
+        paragraph.maximumLineHeight = lineHeight
+        paragraph.lineBreakMode = .byWordWrapping
+        let natural = font.ascender - font.descender
+        return NSAttributedString(string: text, attributes: [
+            .font: font, .paragraphStyle: paragraph, .baselineOffset: (lineHeight - natural) / 2,
+        ])
+    }
+
+    private func detailHeight(width: CGFloat) -> CGFloat {
+        detail.preferredMaxLayoutWidth = width
+        let natural = detail.intrinsicContentSize.height
+        return max(style.lineHeight, (natural / style.lineHeight).rounded() * style.lineHeight)
+    }
+
+    /// The header's height at `width`: the padding, the title line, the explanation's lines and the space
+    /// before the first row.
+    func height(width: CGFloat) -> CGFloat {
+        style.sectionTopPadding + style.lineHeight + detailHeight(width: width) + style.sectionBottomPadding
+    }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        title.frame = title.frame(forAlignmentRect: NSRect(x: 0, y: style.sectionTopPadding, width: width, height: style.lineHeight))
+        detail.frame = detail.frame(forAlignmentRect: NSRect(x: 0, y: style.sectionTopPadding + style.lineHeight, width: width,
+                                                             height: detailHeight(width: width)))
+    }
 }
 
 /// The bubble with no extensions: Chrome's puzzle piece, "No extensions installed", and where to
@@ -262,12 +315,12 @@ private final class ExtensionsMenuEmptyView: NSView {
         super.init(frame: .zero)
         icon.image = NSImage.icon(.browserToolbarExtensions, size: 28)
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.themeTint = { Palette.textTertiary }
-        title.font = style.titleFont
-        title.themeColor = { Palette.textPrimary }
+        icon.themeTint = { ExtensionsMenuStyle.icon }
+        title.font = style.sectionFont
+        title.themeColor = { ExtensionsMenuStyle.text }
         title.alignment = .center
-        detail.font = style.detailFont
-        detail.themeColor = { Palette.textSecondary }
+        detail.font = style.descriptionFont
+        detail.themeColor = { ExtensionsMenuStyle.text }
         detail.alignment = .center
         for view in [icon, title, detail] { addSubview(view) }
     }
@@ -279,7 +332,7 @@ private final class ExtensionsMenuEmptyView: NSView {
 
     override func layout() {
         super.layout()
-        let width = bounds.width - style.contentInset * 2
+        let width = bounds.width - style.inset * 2
         let titleHeight = ceil(title.intrinsicContentSize.height)
         detail.preferredMaxLayoutWidth = width
         let detailHeight = ceil(detail.intrinsicContentSize.height)
@@ -288,17 +341,17 @@ private final class ExtensionsMenuEmptyView: NSView {
         var y = (bounds.height - total) / 2
         icon.frame = NSRect(x: (bounds.width - iconSide) / 2, y: y, width: iconSide, height: iconSide)
         y += iconSide + 10
-        title.frame = NSRect(x: style.contentInset, y: y, width: width, height: titleHeight)
+        title.frame = NSRect(x: style.inset, y: y, width: width, height: titleHeight)
         y += titleHeight + 2
-        detail.frame = NSRect(x: style.contentInset, y: y, width: width, height: detailHeight)
+        detail.frame = NSRect(x: style.inset, y: y, width: width, height: detailHeight)
     }
 }
 
-/// A one-point line in the theme's separator color (Chrome's `views::Separator`).
+/// A one-point line in Chrome's separator color (`views::Separator`, `kColorSeparator`).
 private final class ExtensionsMenuSeparator: NSView {
     override func draw(_ dirtyRect: NSRect) {
         performWithTheme {
-            Palette.separator.setFill()
+            ExtensionsMenuStyle.separator.setFill()
             bounds.fill()
         }
     }

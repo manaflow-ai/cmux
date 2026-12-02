@@ -58,23 +58,23 @@ nonisolated struct ExtensionManifestFacts: Equatable, Sendable {
     }
 }
 
-/// How much of the current site an extension can see and change, the line under its name in
-/// the Extensions bubble (Edge's "Allowed on all sites" / "Allowed on this site" / "Allowed only
-/// when clicked"), from the sites its manifest asks for.
+/// How much of the current site an extension can see and change, which puts it in one of the
+/// Extensions bubble's sections (Chrome's `SitePermissionsHelper::SiteInteraction`), from the sites
+/// its manifest asks for.
 nonisolated enum ExtensionSiteAccess: Equatable, Sendable {
     case allSites
     case thisSite
     case whenClicked
     case none
-    /// Its manifest was not read (yet, or the fork lists no folder): no line and no section,
-    /// rather than claiming it asks for nothing.
+    /// Its manifest was not read (yet, or the fork lists no folder): no section, rather than
+    /// claiming it asks for nothing.
     case unknown
 
     /// Chrome's sections of the bubble, in their order.
     enum Group: Int, CaseIterable, Sendable {
-        /// "Can see and change this site".
+        /// "Full access" (Chrome's `kGranted`).
         case canSeeAndChange
-        /// "Allowed only when clicked".
+        /// "Access requested" (Chrome's `kWithheld` and `kActiveTab`: it gets the site on a click).
         case whenClicked
         /// "No access needed".
         case noAccess

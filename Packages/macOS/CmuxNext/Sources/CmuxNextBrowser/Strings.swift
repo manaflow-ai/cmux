@@ -54,29 +54,24 @@ nonisolated enum Strings {
     static var extensionContextManageExtension: String { String(localized: "browser.extensions.context.manageExtension", defaultValue: "Manage Extension", bundle: .localizedModule) }
     static var extensionContextViewWebPermissions: String { String(localized: "browser.extensions.context.viewWebPermissions", defaultValue: "View Web Permissions", bundle: .localizedModule) }
     static var extensionMenuMoreTooltip: String { String(localized: "browser.extensions.menu.moreTooltip", defaultValue: "More options", bundle: .localizedModule) }
-    static var extensionMenuSidePanelTooltip: String { String(localized: "browser.extensions.menu.sidePanelTooltip", defaultValue: "Open side panel", bundle: .localizedModule) }
-    static var extensionMenuSidePanelAccessible: String { String(localized: "browser.extensions.menu.sidePanelAccessible", defaultValue: "Open side panel of %@", bundle: .localizedModule) }
     static var extensionMenuGetExtensions: String { String(localized: "browser.extensions.menu.getExtensions", defaultValue: "Get Extensions", bundle: .localizedModule) }
     static var extensionMenuEmptyDetail: String { String(localized: "browser.extensions.menu.emptyDetail", defaultValue: "Add extensions from the Chrome Web Store.", bundle: .localizedModule) }
 
-    /// The title of a section of the Extensions bubble (Chrome's site-access sections).
+    /// The header of a section of the Extensions bubble (Chrome's `IDS_EXTENSIONS_MENU_*_SITE_DATA_SHORT`).
     static func extensionSection(_ group: ExtensionSiteAccess.Group) -> String {
         switch group {
-        case .canSeeAndChange: String(localized: "browser.extensions.menu.section.canSeeAndChange", defaultValue: "Can see and change this site", bundle: .localizedModule)
-        case .whenClicked: String(localized: "browser.extensions.menu.section.whenClicked", defaultValue: "Allowed only when clicked", bundle: .localizedModule)
-        case .noAccess: String(localized: "browser.extensions.menu.section.noAccess", defaultValue: "No access needed", bundle: .localizedModule)
+        case .canSeeAndChange: String(localized: "browser.extensions.menu.section.fullAccess", defaultValue: "Full access", bundle: .localizedModule)
+        case .whenClicked: String(localized: "browser.extensions.menu.section.accessRequested", defaultValue: "Access requested", bundle: .localizedModule)
+        case .noAccess: String(localized: "browser.extensions.menu.section.noAccessNeeded", defaultValue: "No access needed", bundle: .localizedModule)
         }
     }
 
-    /// The line under an extension's name: what it can see and change (Edge's wording); empty
-    /// when its manifest was not read.
-    static func extensionAccess(_ access: ExtensionSiteAccess) -> String {
-        switch access {
-        case .allSites: String(localized: "browser.extensions.menu.access.allSites", defaultValue: "Allowed on all sites", bundle: .localizedModule)
-        case .thisSite: String(localized: "browser.extensions.menu.access.thisSite", defaultValue: "Allowed on this site", bundle: .localizedModule)
-        case .whenClicked: String(localized: "browser.extensions.menu.access.whenClicked", defaultValue: "Allowed when clicked", bundle: .localizedModule)
-        case .none: String(localized: "browser.extensions.menu.access.none", defaultValue: "No site access", bundle: .localizedModule)
-        case .unknown: ""
+    /// The line under a section's header (Chrome's `IDS_EXTENSIONS_MENU_*_SITE_DATA`).
+    static func extensionSectionDetail(_ group: ExtensionSiteAccess.Group) -> String {
+        switch group {
+        case .canSeeAndChange: String(localized: "browser.extensions.menu.section.fullAccess.detail", defaultValue: "These extensions can see and change information on this site.", bundle: .localizedModule)
+        case .whenClicked: String(localized: "browser.extensions.menu.section.accessRequested.detail", defaultValue: "To give an extension access to this site, click it.", bundle: .localizedModule)
+        case .noAccess: String(localized: "browser.extensions.menu.section.noAccessNeeded.detail", defaultValue: "These extensions don't need to see and change information on this site.", bundle: .localizedModule)
         }
     }
 
