@@ -11,7 +11,7 @@ enum GlobCharacterClass: String, Sendable, CaseIterable {
         let isLower = isASCII ? (0x61...0x7A).contains(scalar) : properties.isLowercase
         let isAlpha = isASCII ? isUpper || isLower : properties.isAlphabetic
         let isDigit = (0x30...0x39).contains(scalar)
-        let isControl = scalar < 0x20 || scalar == 0x7F
+        let isControl = isASCII ? scalar < 0x20 || scalar == 0x7F : properties.generalCategory == .control
         let isSpace = isASCII ? scalar == 0x20 || (0x09...0x0D).contains(scalar) : properties.isWhitespace
         let isGraph = isASCII ? (0x21...0x7E).contains(scalar) : !properties.isWhitespace && !isControl
         switch self {
