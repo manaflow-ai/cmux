@@ -281,7 +281,10 @@ struct AgentPaneDocumentCoverTests {
         let (view, window) = try await Self.paintedWithPicture()
         let page = try #require(view.page)
         defer { page.close(); window.close() }
-        let before = "loadingUp=\(view.loadingView.superview === view) loadingHidden=\(view.loadingView.isHidden) painted=\(view.model.hasPainted) crash=\(view.crashNotice != nil) reloadCover=\(view.reloadCover != nil) holdsAway=\(view.holdsPageAway) frame=\(view.documentCover.frame != nil)"
+        let waitStart = ContinuousClock.now
+        try await Self.settle(.seconds(5)) { view.loadingView.superview !== view }
+        let leftAfter = ContinuousClock.now - waitStart
+        let before = "leftAfter=\(leftAfter) loadingUp=\(view.loadingView.superview === view) loadingHidden=\(view.loadingView.isHidden) painted=\(view.model.hasPainted) crash=\(view.crashNotice != nil) reloadCover=\(view.reloadCover != nil) holdsAway=\(view.holdsPageAway) frame=\(view.documentCover.frame != nil)"
         page.reload()
         #expect(view.documentCover.isShown, "DIAG \(before) after: cause=\(String(describing: view.documentCover.cause)) loadingUp=\(view.loadingView.superview === view) covers=\(view.documentCover.covers) docsSince=\(view.documentCover.documentsSince)")
         let center = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
