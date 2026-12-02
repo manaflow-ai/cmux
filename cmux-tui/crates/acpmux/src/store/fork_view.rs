@@ -52,6 +52,13 @@ pub trait HistoryWriter {
 pub struct HistoryFence<'a> {
     store: &'a dyn Store,
     id: String,
+    steps: Option<serde_json::Value>,
+}
+
+impl HistoryFence<'_> {
+    pub fn take_steps(&mut self) -> Option<serde_json::Value> {
+        self.steps.take()
+    }
 }
 
 impl Drop for HistoryFence<'_> {
@@ -62,28 +69,11 @@ impl Drop for HistoryFence<'_> {
 
 /// Takes a [`HistoryFence`] on `id`: an error, and no fence, when a fork could not take its history.
 pub fn fence_history<'a>(store: &'a dyn Store, id: &str) -> Result<HistoryFence<'a>> {
-    store.release_history(id)?;
-    Ok(HistoryFence { store, id: id.to_owned() })
+    let steps = store.release_history(id)?;
+    Ok(HistoryFence { store, id: id.to_owned(), steps })
 }
 
-/// Each chat's last [`Store::release_history`] split on a [`ForkView`], until a move's finish
-/// takes it ([`take_fence_steps`]). A return move's fence took 17503 ms and 6334 ms on a busy
-/// host (offload probe, hetzner-2, 2026-12-01 18:44Z and 22:43Z) and 0-3 ms on every other pass,
-/// and nothing said whether it waited for `dropping`, listed the store, reread unlisted metas or
-/// wrote forks' histories.
-static FENCE_STEPS: std::sync::Mutex<Option<HashMap<String, serde_json::Value>>> =
-    std::sync::Mutex::new(None);
-
-/// At most this many splits wait to be taken: a fence no move takes (a delete's) leaves its own.
-const FENCE_STEPS_KEPT: usize = 64;
-
-/// Chat `id`'s last fence split, once: `lockWaitMs` (waiting for `dropping`, retry sleeps
-/// included), `tries`, `listMs`, `unlistedMs` and `unlisted`, `forks`, `materializeMs`, `totalMs`.
-pub fn take_fence_steps(id: &str) -> Option<serde_json::Value> {
-    FENCE_STEPS.lock().unwrap_or_else(|e| e.into_inner()).as_mut()?.remove(id)
-}
-
-/// Where one fence's time went ([`take_fence_steps`]).
+/// Where one history fence spent time, including retry sleeps in `lock_wait`.
 #[derive(Default)]
 struct FenceSplit {
     lock_wait: std::time::Duration,
@@ -96,7 +86,7 @@ struct FenceSplit {
 }
 
 impl FenceSplit {
-    fn keep(&self, id: &str, total: std::time::Duration) {
+    fn receipt(&self, id: &str, total: std::time::Duration) -> serde_json::Value {
         let ms = |d: std::time::Duration| d.as_millis() as u64;
         let split = serde_json::json!({
             "lockWaitMs": ms(self.lock_wait), "tries": self.tries, "listMs": ms(self.list),
@@ -106,12 +96,7 @@ impl FenceSplit {
         if total >= std::time::Duration::from_secs(1) {
             tracing::info!(target: "acpmux::move_steps", what = "fence", chat = %id, "{split}");
         }
-        let mut kept = FENCE_STEPS.lock().unwrap_or_else(|e| e.into_inner());
-        let kept = kept.get_or_insert_with(HashMap::new);
-        if kept.len() >= FENCE_STEPS_KEPT && !kept.contains_key(id) {
-            kept.clear();
-        }
-        kept.insert(id.to_owned(), split);
+        split
     }
 }
 
@@ -1178,7 +1163,7 @@ impl Store for ForkView {
     }
     /// Under `dropping`, as a reservation is: one that came first is written in here (or, still
     /// being made, fails this), and one after is refused until `end_release`.
-    fn release_history(&self, id: &str) -> Result<()> {
+    fn release_history(&self, id: &str) -> Result<Option<serde_json::Value>> {
         let started = std::time::Instant::now();
         let mut split = FenceSplit::default();
         // `exclusive_awaiting_forks` takes `dropping` before each try: a try's lock wait runs from
@@ -1211,8 +1196,8 @@ impl Store for ForkView {
                 .or_default() += 1;
             Ok(())
         });
-        split.keep(id, started.elapsed());
-        out
+        let timing = split.receipt(id, started.elapsed());
+        out.map(|()| Some(timing))
     }
     fn end_release(&self, id: &str) {
         let mut refs = self.refs.write().unwrap_or_else(|e| e.into_inner());
