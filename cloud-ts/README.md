@@ -20,3 +20,22 @@ Environment: `CLOUD_TS_POOL` (`sm:1`), `CLOUD_TS_WARM` (`claude:1`: warm harness
 
 Machine lifecycle: `CLOUD_TS_PAUSED_POOL` (`sm:2`: paused spares kept per size, resumed on claim),
 `CLOUD_TS_MAX_MACHINES` and `CLOUD_TS_MAX_RUNNING` (default caps per team; unset: no limit).
+
+## Terminals, files, SSH
+
+```sh
+bun bench/term-latency.ts -n 2000                       # keystroke round trip and bulk output, binary vs JSON path
+bun apps/tunnel/src/main.ts ssh <machine> [command]     # ssh with a short-lived key, tunnelled through the control plane
+bun apps/tunnel/src/main.ts scp <machine> file m:file   # scp; `m:` is the machine
+bun apps/tunnel/src/main.ts ssh-config <machine>        # an ssh config for ssh/scp/rsync -F
+bun apps/tunnel/src/main.ts forward <machine> 8080:3000 # 127.0.0.1:8080 -> the machine's port 3000
+```
+
+The tunnel reads `CLOUD_TS_URL` and `CLOUD_TS_API_TOKEN`. On the machine: `CLOUD_TS_TERM_SCROLLBACK` (bytes of
+scrollback per terminal, 2 MiB), `CLOUD_TS_FS_ROOT` (what the files API may touch; default the machine's home,
+`/` on a real VM), `CLOUD_TS_SSH_PORT` (use the machine's own sshd on that port; unset: a private sshd is
+started on first use), `CLOUD_TS_SSHD` (path to sshd).
+
+HTTP: `GET|POST /v1/machines/:id/terminals`, `/v1/machines/:id/files/{list,stat,content,mkdir,delete,rename,watch}`,
+`POST /v1/machines/:id/ssh`, `GET /v1/machines/:id/preview/:port?path=`. Terminal and tunnel bytes travel as
+binary frames on `/v1/live` (`packages/protocol/src/ext/bin.ts`); `packages/client/src/streams.ts` is the client.

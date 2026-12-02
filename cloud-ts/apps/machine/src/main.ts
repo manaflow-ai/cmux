@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { mkdirSync } from "node:fs";
 import type { AgentKind, FromMachine, ToMachine } from "@cloud-ts/protocol";
 import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
+import { binFrame, binParse } from "../../../packages/protocol/src/ext/bin.ts";
 import { AcpHost } from "./agents/acp.ts";
 import { EchoHost } from "./agents/echo.ts";
 import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
@@ -65,6 +66,11 @@ const api: MachineApi = {
   home,
   chatsDir,
   send,
+  sendBin: (ns, payload) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    ws.send(binFrame(ns, payload));
+    return true;
+  },
   reply: (req, body) => send({ op: "ext", ns: req.ns, type: `${req.type}.result`, id: req.id, body }),
   sessions,
   endSession: (sessionId) => {
@@ -79,6 +85,7 @@ let backoff = 50;
 function connect() {
   const url = `${controlUrl}?machine=${encodeURIComponent(machineId)}&token=${encodeURIComponent(token)}`;
   const sock = new WebSocket(url);
+  sock.binaryType = "arraybuffer";
   ws = sock;
   sock.onopen = () => {
     backoff = 50;
@@ -93,7 +100,11 @@ function connect() {
     );
     for (const s of outbox.splice(0)) sock.send(s);
   };
-  sock.onmessage = (e) => void handle(parse<ToMachine>(e.data as string));
+  sock.onmessage = (e) => {
+    if (typeof e.data === "string") return void handle(parse<ToMachine>(e.data));
+    const f = binParse(new Uint8Array(e.data as ArrayBuffer));
+    if (f) exts.get(f.ns)?.handleBin?.(f.payload, api);
+  };
   sock.onclose = () => {
     if (ws === sock) ws = null;
     // A local-driver machine whose control plane died is an orphan: exit instead of redialing.

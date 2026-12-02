@@ -23,6 +23,8 @@
   },
   "dependencies": {
     "@agentclientprotocol/claude-agent-acp": "0.114.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "react": "19.2.3",
     "react-dom": "19.2.3"
   }

@@ -3,7 +3,8 @@ import { NewThreadPage } from "./pages/new-thread.tsx";
 import { Link, match, navigate, usePath } from "./router.tsx";
 import { searchThreads } from "./search.ts";
 import { store, useLists } from "./store.ts";
-import { PlainTerminal } from "./terminal-plain.tsx";
+import { Files } from "./files.tsx";
+import { Terminals } from "./terminal.tsx";
 import { ago, Dot, type Slots, SlotsContext } from "./ui.tsx";
 
 // The page shell: sidebar (navigation, thread search, recent threads) and the routed page.
@@ -14,7 +15,11 @@ import { ago, Dot, type Slots, SlotsContext } from "./ui.tsx";
 // Swap `PlainTerminal` for the real <Terminal> (same props: ui.tsx `TerminalProps`) and set
 // `Files` to the <Files> component (ui.tsx `FilesProps`). The thread view and the machine page
 // render whatever is here; nothing else changes.
-const SLOTS: Slots = { Terminal: PlainTerminal, Files: null };
+// The real terminal manages its own PTYs over binary frames, so the slot's core termId is unused.
+const SLOTS: Slots = {
+  Terminal: (p) => <Terminals machineId={p.machineId} onClose={p.onClose} />,
+  Files: (p) => <Files machineId={p.machineId} path={p.cwd ?? undefined} />,
+};
 // ────────────────────────────────────────────────────────────────────────────────────────────
 
 type PageProps = { params: Record<string, string> };

@@ -29,7 +29,12 @@ export type RouteHandler = (req: RouteRequest, rc: RequestCtx) => Response | Pro
 export type Routes = Record<string, RouteHandler | { public: true; handler: RouteHandler }>;
 
 /** A live client socket, with the principal it authenticated as. */
-export type LiveClient = { send(m: FromControl): void; principal: Principal | null };
+export type LiveClient = {
+  send(m: FromControl): void;
+  principal: Principal | null;
+  /** Binary frame to this client (see protocol/src/ext/bin.ts). Absent on a transport without binary frames. */
+  sendBin?(ns: string, payload: Uint8Array): void;
+};
 
 export interface FeatureCtx {
   readonly control: Control;
@@ -38,6 +43,8 @@ export interface FeatureCtx {
   readonly env: Record<string, string | undefined>;
   /** Send to a machine's agent; false when its link is down. */
   sendToMachine(machineId: string, m: ToMachine): boolean;
+  /** Binary frame to a machine's extension `ns` (no JSON, no base64); false when its link is down. */
+  sendBinToMachine(machineId: string, ns: string, payload: Uint8Array): boolean;
   /** Ext request to a machine, answered by an Ext with the same id and type `${type}.result`. */
   requestMachine<T = unknown>(machineId: string, ns: string, type: string, body?: unknown, timeoutMs?: number): Promise<T>;
   /** To every live client subscribed to everything ("*"); with a team id, only to clients that may see that team. */
@@ -84,6 +91,10 @@ export interface Feature {
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
   onClientExt?(client: LiveClient, msg: Ext, ctx: FeatureCtx): void;
+  /** Binary frames, routed by namespace: only the feature whose `binNs` equals the frame's ns gets it. */
+  readonly binNs?: string;
+  onMachineBin?(machineId: string, payload: Uint8Array, ctx: FeatureCtx): void;
+  onClientBin?(client: LiveClient, payload: Uint8Array, ctx: FeatureCtx): void;
   /** A live client socket closed. */
   onClientClose?(client: LiveClient, ctx: FeatureCtx): void;
   shutdown?(): void;
