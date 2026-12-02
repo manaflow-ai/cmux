@@ -780,12 +780,11 @@ jobs:
             ghostty_source=ghostty-next
           fi
           ghostty_sha="$(git rev-parse "HEAD:$ghostty_source")"
-          PROBE="$probe" VERSION="$version" EXPECTED_COMMIT="$client_commit" EXPECTED_GHOSTTY="$ghostty_sha" python3 - <<'PYVERIFY'
-          import json
+          # The client under cmux-tui/<client_commit>/ may be a same-tree build at another commit (run 46857805735).
+          python3 scripts/ci/cmux_tui_client_identity.py "$probe" "$client_commit" HEAD > /dev/null
+          VERSION="$version" EXPECTED_GHOSTTY="$ghostty_sha" python3 - <<'PYVERIFY'
           import os
 
-          if json.loads(os.environ["PROBE"]).get("build_identity") != os.environ["EXPECTED_COMMIT"]:
-              raise SystemExit("published cmux-tui client has the wrong build identity")
           if os.environ["EXPECTED_GHOSTTY"] not in os.environ["VERSION"]:
               raise SystemExit("published cmux-tui client has the wrong Ghostty identity")
           PYVERIFY
