@@ -46,6 +46,9 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// at startup, page by page or not. Off otherwise: the person's VoiceOver still turns pages on
     /// through `CEFAccessibility`, and a run without a client builds no tree.
     var forcesRendererAccessibility = false
+    /// In-tree pages are on for this launch (`InTreePages.isRequested`, latched before Chromium starts): the engine
+    /// gets the in-tree frame-path switches its fork API has (``inTreeFrameSwitches``).
+    var inTreePages = false
 
     /// Chromium's switch for page accessibility on from launch, in every renderer.
     static let forceRendererAccessibility = "force-renderer-accessibility"
@@ -58,6 +61,17 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// size only up to a deadline the app sets (the same version as `CEFLayerHosting.resizeSyncForkAPI`,
     /// which is main-actor isolated; this value is read where the switches are worked out, off it).
     static let resizeSyncForkAPI: Int32 = 27
+
+    /// The first fork API whose in-tree page catches up with a new size in the step that gave it the size
+    /// (`--cmux-in-tree-draw-now`, fork patch cmux_in_tree_draw_now): `missed` begins the page compositor's frame at
+    /// once instead of at its next display tick.
+    static let inTreeDrawNowForkAPI: Int32 = 40
+    /// The first fork API with the in-tree page thread (`--cmux-page-thread`, fork patch cmux_page_thread).
+    static let pageThreadForkAPI: Int32 = 41
+    /// The fork's draw-now mode for in-tree pages (`missed`, `sync` or `off`).
+    static let inTreeDrawNow = "cmux-in-tree-draw-now=missed"
+    /// Every part of the fork's page thread (`send`, `follow`, `fence`) for in-tree pages.
+    static let pageThread = "cmux-page-thread=all"
 
     /// Pages draw overlay scrollbars whatever the system's scroller style. Chromium's default
     /// (`OverlayScrollbar` mode `device`) follows `NSScroller.preferredScrollerStyle`, which flips
@@ -215,8 +229,33 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             result.append("profile-directory=" + initialProfileDirectory)
         }
         if forcesRendererAccessibility { result.append(Self.forceRendererAccessibility) }
+        result.append(contentsOf: inTreeFrameSwitches)
         result.append(contentsOf: extraSwitches)
         return result
+    }
+
+    /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on, then each one the engine's
+    /// fork API has. A divider or window drag resizes the page in a layout step on the app's main thread, and these let
+    /// the page reach the screen at the new size without another wait on that thread:
+    /// - draw-now (fork API 40): the step that gave the page its size begins the page's frame at once;
+    /// - the page thread (fork API 41): the new size goes to the renderer in that step (`send`), the display draws the
+    ///   page's frame at the new size without the window compositor's frame for it (`follow`), and the GPU process's
+    ///   resize fence lets the page's frames go as they arrive (`fence`).
+    /// Both act only on in-tree pages, so a child-window page in the same process is unchanged. A development switch
+    /// (`CMUX_NEXT_CEF_EXTRA_SWITCHES`) with the same name replaces the default here, so one build A/B tests a part
+    /// (`cmux-page-thread=send,follow`, or `=off` for none).
+    var inTreeFrameSwitches: [String] {
+        guard inTreePages else { return [] }
+        var switches: [String] = []
+        if forkAPIVersion >= Self.inTreeDrawNowForkAPI { switches.append(Self.inTreeDrawNow) }
+        if forkAPIVersion >= Self.pageThreadForkAPI { switches.append(Self.pageThread) }
+        let overridden = Set(extraSwitches.map(Self.switchName))
+        return switches.filter { !overridden.contains(Self.switchName($0)) }
+    }
+
+    /// A switch's name, without its value.
+    static func switchName(_ entry: String) -> Substring {
+        entry.prefix { $0 != "=" }
     }
 
     /// Chrome's own promotions, tips and first-run prompts are for Google
@@ -293,7 +332,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         keepsUnpackedEnabled: Bool = false,
         asyncLiveResize: Bool = true,
         initialProfileDirectory: String? = nil,
-        keepsCodeSignClone: Bool = false
+        keepsCodeSignClone: Bool = false,
+        inTreePages: Bool = false
     ) -> CEFSwitches {
         let bundle = bundleIdentifier ?? ""
         let dev = bundle.contains(".debug") || bundle.hasSuffix(".dev") || environment["CMUX_MOCK_KEYCHAIN"] == "1"
@@ -334,7 +374,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             noFrameRateLimit: CEFFramePacing.noFrameRateLimit.settledValue,
             initialProfileDirectory: initialProfileDirectory,
             keepsCodeSignClone: keepsCodeSignClone,
-            forcesRendererAccessibility: AssistiveClientRequests(environment: environment).forced
+            forcesRendererAccessibility: AssistiveClientRequests(environment: environment).forced,
+            inTreePages: inTreePages
         )
     }
 
