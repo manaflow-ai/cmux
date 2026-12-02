@@ -29,6 +29,8 @@ test("sizes past the plan's largest are locked and name the smallest plan that i
     { size: "2xl", locked: true, upgradePlan: "next_max" },
   ]);
   expect(upgradePlanFor("md")).toBe("next_plus");
+  expect(upgradePlanFor("xl")).toBe("next_max");
+  expect(upgradePlanFor("2xl")).toBe("next_max");
 });
 
 test("no Cloud plan locks every size, each naming the smallest plan that includes it", () => {

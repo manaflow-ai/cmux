@@ -1,6 +1,5 @@
 import { freestyleIdleSeconds } from "../src/auto-pause.ts"
 import { BackgroundLost, BACKGROUND_AFTER, settleBackground } from "../src/chief-brain-cc/background.ts"
-import { freestyleCustomer } from "../src/chief-brain-cc/customer.ts"
 import { onTestFinished } from "vitest"
 import { setTestProviderPlatform } from "../src/machine-providers.ts"
 import type { SentCall } from "./machine-providers-fake.ts"
@@ -11,6 +10,8 @@ import type { SentCall } from "./machine-providers-fake.ts"
  * sees and answers them. Only the env the catalog lists reaches it, as on the platform.
  */
 type Env = Readonly<Record<string, string>>
+/** The platform's own customer tag (cmux-platform apiProviders/customer.ts). */
+const freestyleCustomer = (owner: string | null | undefined) => (owner && /^[A-Za-z0-9_.:@-]{1,128}$/.test(owner) ? { customer: { customerId: owner } } : {})
 type Result = { ok: true; value: unknown } | { ok: false; error: { code: string; message: string; final: boolean } }
 const READS = ["CHIEF_CC_FREESTYLE_API_KEY", "CHIEF_CC_FREESTYLE_API_URL", "CHIEF_CC_VM_API_KEY", "CHIEF_CC_VM_API_URL", "CHIEF_CC_SNAPSHOT", "CLOUD_IDLE_PAUSE"]
 const key = (env: Env) => env.CHIEF_CC_VM_API_KEY || env.CHIEF_CC_FREESTYLE_API_KEY || ""
@@ -132,6 +133,22 @@ const chiefVm = async (env: Env, method: string, args: ReadonlyArray<any>): Prom
   if (method === "snapshot.get") return { ok: true, value: await reply(await call(env, "GET", `/v5/snapshots/${id(args[0])}`)) }
   if (method === "snapshot.rename") return { ok: true, value: await reply(await call(env, "PATCH", `/v5/snapshots/${id(args[0])}`, { displayName: args[1] })) }
   if (method === "snapshot.remove") return { ok: true, value: await reply(await call(env, "DELETE", `/v5/snapshots/${id(args[0])}`)) }
+  // The Chief's sandboxes' lifecycle (cmux-platform chiefVm/sandbox.ts).
+  const orNull = async (p: Promise<Response>) => p.then(reply, () => null)
+  if (method === "sandbox.create") {
+    const x = args[0] as { name: string; snapshot: string; idleSeconds: number; ttlSeconds: number; settings: Record<string, unknown>; metadata: Record<string, string>; owner: string | null }
+    return { ok: true, value: await reply(await call(env, "POST", "/v5/vms", { slug: x.name, snapshotId: x.snapshot, idleTimeoutSeconds: freestyleIdleSeconds(env, x.idleSeconds), ttlSeconds: x.ttlSeconds, automaticRestart: false, ...x.settings, metadata: x.metadata, ...freestyleCustomer(x.owner), firewall: { rules: [{ action: "allow", source: {}, destination: { public: true } }] } })) }
+  }
+  if (method === "sandbox.get") return { ok: true, value: await orNull(call(env, "GET", `/v5/vms/${id(args[0])}`)) }
+  if (method === "sandbox.listPage") return { ok: true, value: await orNull(call(env, "GET", `/v5/vms?limit=100&offset=${Number(args[0])}`)) }
+  if (method === "sandbox.start") return { ok: true, value: await reply(await call(env, "POST", `/v5/vms/${id(args[0])}/start`, {})) }
+  if (method === "sandbox.resize") {
+    const w = (args[1] ?? {}) as { cpu?: number; memory_mb?: number; disk_gb?: number }
+    return { ok: true, value: await reply(await call(env, "POST", `/v5/vms/${id(args[0])}/resize`, { ...(w.cpu !== undefined ? { cpu: w.cpu } : {}), ...(w.memory_mb !== undefined ? { memory: w.memory_mb } : {}), ...(w.disk_gb !== undefined ? { storage: w.disk_gb * 1024 } : {}) })) }
+  }
+  if (method === "sandbox.update") return { ok: true, value: await reply(await call(env, "PATCH", `/v5/vms/${id(args[0])}`, args[1])) }
+  if (method === "sandbox.pause") return { ok: true, value: await orNull(call(env, "POST", `/v5/vms/${id(args[0])}/pause`, {})) }
+  if (method === "sandbox.remove") return { ok: true, value: await orNull(call(env, "DELETE", `/v5/vms/${id(args[0])}`)) }
   return { ok: false, error: { code: "chief_vm.unknown_method", message: `no chiefVm method ${method}`, final: true } }
 }
 

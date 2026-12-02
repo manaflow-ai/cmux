@@ -95,7 +95,7 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                 app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.45)).press(forDuration: 1.2)
                 return C.tap(app.buttons["Select Text"].firstMatch, "Select Text")
             },
-            Scene(group: g, id: "voice-mode", args: ["-cmux-mobile-demo", "voice-chat", "-composer.voiceButton", "sendButton"],
+            Scene(group: g, id: "voice-mode", args: ["-cmux-mobile-demo", "voice-chat"],
                   env: ["CMUX_MOBILE_VOICE_MODE_DEMO": "1", "CMUX_MOBILE_VOICE_MODE_DEMO_PROMPT": "what changed today"]) { app in
                 C.steps([{ C.tap(app.buttons["agentChat.composer.voice"], "voice button") }, { C.wait(app.otherElements["voiceMode.bar"].firstMatch, "voice bar", timeout: 10) }])
             },
@@ -167,8 +167,7 @@ final class AllUIStatesChatFeedCaptureUITests: UIStateCaptureCase {
                 for _ in 0..<6 where !row.isHittable { _ = C.scrollDown(app) }
                 return C.tap(row, "finished row")
             },
-            // keep: past AutoRetry's 10 s quiet bound, the quiet line is the state shown.
-            Scene(group: g, id: "refresh-error-retry", args: ["-cmux-mobile-demo", "retry-feed"], ready: .clock(12)),
+            Scene(group: g, id: "refresh-error-retry", args: ["-cmux-mobile-demo", "retry-feed"]),
             Scene(group: g, id: "new-events-pill", args: Self.feed,
                   env: ["CMUX_MOBILE_FEED_STRESS": "300", "CMUX_MOBILE_FEED_STRESS_LIVE": "3"]) { app in
                 C.steps([{ C.tap(app.buttons["All"].firstMatch, "All chip") }, { C.scrollDown(app, times: 3) }, { C.wait(app.buttons["feed.newPill"], "new events pill", timeout: 15) }])

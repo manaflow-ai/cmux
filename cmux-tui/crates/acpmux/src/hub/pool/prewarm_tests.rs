@@ -100,10 +100,24 @@ async fn pool_evict_harness_drops_only_that_harness_and_blocks_in_flight_starts(
 
     // A prewarm task that finished `pool_spec_in` before the eviction must not re-insert into
     // the pool when it reaches `pool_want_checked` with its stale epoch.
+    let spawn: HarnessProfile =
+        serde_json::from_value(json!({"kind": "claude-stdio", "argv": ["claude"]})).unwrap();
+    let draft = super::super::resolve::draft_meta(super::super::resolve::Draft {
+        id: String::new(),
+        agent: "claude",
+        profile: &spawn,
+        family: "claude",
+        preset: None,
+        model_request: None,
+        cwd: PathBuf::from("/a"),
+        agent_session_id: None,
+        policy: None,
+        remote: false,
+    });
     let stale_spec = PoolSpec {
         key: claude_key,
-        spawn: HarnessProfile::default(),
-        draft: SessionMeta::default(),
+        spawn,
+        draft,
         answer: crate::agent_tools::CodexAnswer::default(),
     };
     assert!(
