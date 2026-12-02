@@ -102,14 +102,18 @@ final class FeedCollectionController: UIViewController {
 
 final class FeedCollectionView: UITableView {
     var onWidthChange: ((CGFloat) -> Void)?
+    /// Every layout pass (each scroll frame, a resize) and window change: the list grants web views to the
+    /// rows that show (`FeedListController.syncWebBodies`).
+    var onLayout: (() -> Void)?
     /// The list left or joined a window (the spare's timer stops when it leaves).
     var onWindowChange: ((Bool) -> Void)?
+    private var lastWidth: CGFloat = 0
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         onWindowChange?(window != nil)
+        onLayout?()
     }
-    private var lastWidth: CGFloat = 0
 
     override func layoutSubviews() {
         if abs(bounds.width - lastWidth) > 0.5 {
@@ -121,6 +125,7 @@ final class FeedCollectionView: UITableView {
             }
         }
         super.layoutSubviews()
+        onLayout?()
     }
 }
 
@@ -180,8 +185,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var width: CGFloat = 0
     private var scale: CGFloat = 3
     private var textSize: String { collectionView?.traitCollection.preferredContentSizeCategory.rawValue ?? UIContentSizeCategory.large.rawValue }
-    /// The Feed has not scrolled for a moment: web bodies render.
+    /// The Feed has not scrolled for a moment: rows on screen may take a web view (`syncWebBodies`).
     private(set) var rowsSettled = true
+    /// Rows the list lets hold a web view now (`syncWebBodies`).
+    private let webRows = NSHashTable<FeedRowCell>.weakObjects()
     private var lastScroll: CFTimeInterval = 0
     private var settleTask: Task<Void, Never>?
     private var replyChats: [String: AgentChatStore] = [:]
@@ -257,6 +264,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         catcher.isArmed = { [weak self] in self?.jumpingToTop ?? false }
         view.addGestureRecognizer(catcher)
         view.onWidthChange = { [weak self] width in self?.widthChanged(width) }
+        view.onLayout = { [weak self] in self?.syncWebBodies() }
         view.onWindowChange = { [weak self] inWindow in
             guard let self else { return }
             if inWindow { self.scheduleSpare() } else { self.cancelSpareTimer() }
@@ -283,7 +291,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                 guard let self, let layout = self.layout(for: id) else { return row }
                 row.delegate = self
                 self.cellsConfigured += 1
-                row.apply(layout, item: self.items[id], settled: self.rowsSettled)
+                row.apply(layout, item: self.items[id])
                 row.leadsStack = self.stackHeads.contains(id)
                 return row
             }
@@ -378,7 +386,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func toggleStack(fold id: String) {
         guard let head = FeedStacks.head(ofFold: id) else { return }
         setStack(head: head, expanded: !control.expandedStacks.contains(head))
-        CmuxMobileTheme.standard.haptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 
     func setStack(head: String, expanded: Bool) {
@@ -646,10 +654,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             let above = shownOrder.prefix { $0 != anchor.id }.count { fresh.contains($0) && !FeedStacks.isFold($0) }
             if above > 0 { control.newAbove += above }
         } else {
-            let fresh = FeedListPlan.fresh(plan.inserted, seen: &everShown)
-            if FeedArrival.springs(fresh: fresh, order: shownOrder, hadRows: !previousOrder.isEmpty, atTop: !jumpingToTop) {
-                springIn(fresh)
-            }
+            _ = FeedListPlan.fresh(plan.inserted, seen: &everShown)
         }
         if !plan.inserted.isEmpty || !plan.reconfigure.isEmpty { scheduleWarmUp(plan.inserted + plan.reconfigure) }
         scheduleSpare()
@@ -854,11 +859,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // permission card it is shown with.
         if let question {
             cell.frame = CGRect(x: 0, y: 0, width: CGFloat(question.key.width), height: question.height)
-            cell.apply(question, item: items[question.key.item.id], settled: false)
+            cell.apply(question, item: items[question.key.item.id])
             cell.layoutIfNeeded()
         }
         cell.frame = CGRect(x: 0, y: 0, width: CGFloat(layout.key.width), height: layout.height)
-        cell.apply(layout, item: items[layout.key.item.id], settled: false)
+        cell.apply(layout, item: items[layout.key.item.id])
         // Parked beside the table, not in it (a table lays its own subviews out as rows, and they
         // stay accessibility elements: FeedParkedSpareUITests saw one at y 1419): in a holder off
         // the window's bounds, hidden from accessibility and touches, its layers drawn at the next
@@ -1031,7 +1036,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let cell = warmCell
         cell.frame = CGRect(x: 0, y: 0, width: CGFloat(layout.key.width), height: layout.height)
         cell.overrideUserInterfaceStyle = collectionView?.traitCollection.userInterfaceStyle ?? .unspecified
-        cell.apply(layout, item: items[layout.key.item.id], settled: false)
+        cell.apply(layout, item: items[layout.key.item.id])
         cell.layoutIfNeeded()
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64))
         _ = renderer.image { context in cell.layer.render(in: context.cgContext) }
@@ -1083,9 +1088,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     /// Lays out `ids` again at once (a row's own state changed) and reconfigures them.
-    private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil) {
+    /// `keepingReader`: rows that changed on their own (web bodies measured, applied at settle): the reader's place
+    /// is kept by #66322's rule (``readerAnchor``, ``gainsAbove``): a row changing at or below the screen's top
+    /// keeps its top, rows changing above it move the list first by what they gain, at once.
+    private func refreshRows(_ ids: [String], animated: Bool, keepingTopOf kept: String? = nil, keepingReader: Bool = false) {
         guard let dataSource, let collectionView else { return }
+        // In the list's order: the reader's place is kept from the first changed row on screen.
         let present = ids.filter { shownKeys[$0] != nil && items[$0] != nil }
+            .compactMap { id in dataSource.indexPath(for: id).map { (id, $0) } }.sorted { $0.1 < $1.1 }.map(\.0)
         guard !present.isEmpty else { return }
         // The new layouts first: a toggled row's anchor depends on whether it grows.
         var keys: [String: FeedRowKey] = [:]
@@ -1100,8 +1110,20 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // everything above it, up whenever that top was under the bars. A shrinking row whose top is
         // above the screen (Show less at the end of a long body) keeps the row after it instead, so
         // its end stays where the person tapped and its start is not left far above the screen.
-        let anchor = jumpingToTop ? nil
-            : kept.flatMap { toggledRowAnchor($0) } ?? (syncAtTop() ? nil : visibleAnchor(excluding: Set(present)))
+        var anchor: Anchor?
+        var shift: CGFloat = 0
+        if keepingReader {
+            let first = jumpingToTop ? nil : present.lazy.compactMap { self.readerAnchor($0, to: keys[$0]) }.first
+            let keepsPlace = !jumpingToTop && (first != nil || !syncAtTop())
+            anchor = first ?? (keepsPlace ? visibleAnchor(excluding: Set(present)) : nil)
+            // Kept where the reader sees it: its cell's frame, which the table's row rect can be ahead of (a row above
+            // measured since the last layout pass moves the rect, not yet the cells).
+            if let kept = anchor, let shown = cell(kept.id) { anchor?.delta = shown.frame.minY - collectionView.contentOffset.y }
+            shift = keepsPlace ? gainsAbove(present.map { ($0, keys[$0].flatMap { self.layouts.cached($0) }) }).values.reduce(0, +) : 0
+        } else {
+            anchor = jumpingToTop ? nil
+                : kept.flatMap { toggledRowAnchor($0) } ?? (syncAtTop() ? nil : visibleAnchor(excluding: Set(present)))
+        }
         for (id, key) in keys {
             shownKeys[id] = key
             shownHeights[id] = layouts.cached(key)?.height ?? 1
@@ -1111,68 +1133,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         rowsReconfigured += present.count
         // One batch update reconfigures the rows and reads their new heights; animated, the table moves
         // the rows to them (Reduce Motion: at once).
-        let animate = animated && !UIAccessibility.isReduceMotionEnabled
+        let animate = animated && shift == 0 && !UIAccessibility.isReduceMotionEnabled
         let resize = {
+            self.moveForChangesAbove(shift)
             dataSource.apply(snapshot, animatingDifferences: animate)
             collectionView.performBatchUpdates(nil)
             if let anchor { self.restore(anchor) }
             self.continueJumpToTop()
         }
         if animate { resize() } else { UIView.performWithoutAnimation(resize) }
-    }
-
-    /// When the last arrival's soft tap played (``FeedArrival/taps(now:last:)``).
-    private var lastArrivalTap: TimeInterval?
-
-    /// Live events just inserted at the top while the reader is there (``FeedArrival``): each new row drops
-    /// in from a little above and fades up, and every row already on screen starts where it was and slides
-    /// down by the new rows' height, so nothing jumps (all of them move together, on one spring). One soft
-    /// tap, at most every ``FeedArrival/hapticGap`` seconds, and only while the Feed is on screen in the
-    /// foreground. Reduce Motion: the new rows fade in and nothing moves. The model values are set at once
-    /// (UIView animations), so a row reused mid-spring is never left offset.
-    private func springIn(_ fresh: Set<String>) {
-        guard let collectionView, let dataSource, collectionView.window != nil else { return }
-        collectionView.layoutIfNeeded()
-        let visible = (collectionView.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted()
-        var newRows: [UITableViewCell] = []
-        var oldRows: [UITableViewCell] = []
-        var drop: CGFloat = 0
-        for indexPath in visible {
-            guard let id = dataSource.itemIdentifier(for: indexPath), let row = collectionView.cellForRow(at: indexPath) else { continue }
-            if fresh.contains(id) {
-                newRows.append(row)
-                drop += row.bounds.height
-            } else {
-                oldRows.append(row)
-            }
-        }
-        guard !newRows.isEmpty else { return }
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        for row in newRows {
-            row.alpha = 0
-            if !reduceMotion { row.transform = CGAffineTransform(translationX: 0, y: -min(row.bounds.height * 0.4, 28)) }
-        }
-        if !reduceMotion {
-            for row in oldRows { row.transform = CGAffineTransform(translationX: 0, y: -drop) }
-        }
-        let settle = {
-            for row in newRows + oldRows {
-                row.alpha = 1
-                row.transform = .identity
-            }
-        }
-        if reduceMotion {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: settle)
-        } else {
-            UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0,
-                           options: [.allowUserInteraction, .beginFromCurrentState], animations: settle)
-        }
-        let now = CACurrentMediaTime()
-        if collectionView.window?.windowScene?.activationState == .foregroundActive,
-           FeedArrival.taps(now: now, last: lastArrivalTap) {
-            lastArrivalTap = now
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
-        }
     }
 
     private func cell(_ id: String) -> FeedRowCell? {
@@ -1208,6 +1177,60 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let newHeight = layouts.cached(key(for: item))?.height ?? frame.height
         if newHeight < frame.height - 0.5, frame.minY < visibleTop - 0.5 { return nil }
         return Anchor(id: id, delta: frame.minY - collectionView.contentOffset.y)
+    }
+
+    /// The reader's place when row `id` changes to the layout of `key`: what is above the row's first
+    /// changed part (``FeedRowLayout/changeTop(from:to:)``) stays where it is on screen. A change that
+    /// starts on screen (or below it) keeps the row's top, so only what is below the change moves; one
+    /// that starts above the screen (Show less of a body read to its end, a web body measured above the
+    /// reader) gives nil, and the row after it is kept: nothing on screen moves. A row off screen gives
+    /// nil too (the first row on screen is kept). With no shown layout to compare, the change starts at
+    /// the row's top.
+    private func readerAnchor(_ id: String, to key: FeedRowKey?) -> Anchor? {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: id) else { return nil }
+        // The cell holds the layout it shows; the cache keeps one layout per row, the new one by now. Read
+        // first: it ends a table update still in flight, whose end puts back the offset it began with.
+        let old = cell(id)?.layout, new = key.flatMap { layouts.cached($0) }
+        let frame = collectionView.rectForRow(at: indexPath)
+        let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        let visibleBottom = collectionView.contentOffset.y + collectionView.bounds.height - collectionView.adjustedContentInset.bottom
+        guard frame.maxY > visibleTop, frame.minY < visibleBottom else { return nil }
+        let change = old.flatMap { old in new.map { FeedRowLayout.changeTop(from: old, to: $0) } } ?? 0
+        guard frame.minY + change >= visibleTop - 0.5 else { return nil }
+        return Anchor(id: id, delta: frame.minY - collectionView.contentOffset.y)
+    }
+
+    /// What each of `rows` (a changed row and its new layout; nil: none yet) gains above the visible top,
+    /// for the rows the table shows (under the bar, or the top of one filling the screen) whose change starts
+    /// above it (``FeedRowLayout/changeTop(from:to:)``). The table keeps the top of the first row it shows
+    /// through its update, so what such a row gains above the screen moved everything under it; the list
+    /// moves by their sum before the update, so nothing on screen moves. A row wholly above the ones it
+    /// shows needs no move: the table keeps its rows in place through that one's change itself. The cells
+    /// are read first: that ends a table update still in flight (its offset put back) before the offset is read.
+    private func gainsAbove(_ rows: [(String, FeedRowLayout?)]) -> [String: CGFloat] {
+        guard let collectionView, let dataSource else { return [:] }
+        let shown = rows.map { cell($0.0)?.layout }
+        let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        var gains: [String: CGFloat] = [:]
+        for ((id, new), old) in zip(rows, shown) {
+            guard let new, let old, let indexPath = dataSource.indexPath(for: id) else { continue }
+            let frame = collectionView.rectForRow(at: indexPath)
+            guard frame.minY < visibleTop - 0.5, abs(new.height - frame.height) > 0.25 else { continue }
+            if frame.minY + FeedRowLayout.changeTop(from: old, to: new) < visibleTop - 0.5 { gains[id] = new.height - frame.height }
+        }
+        return gains
+    }
+
+    /// Moves the list by `shift` before a table update (``gainsAbove``), never above its top, and lays it
+    /// out there: rows the table had only estimated come in at their heights (it keeps what it shows in
+    /// place as they do) before the update begins. Left to the update, a long Show less's move landed by
+    /// those rows' heights off (935 pt in the kit check).
+    private func moveForChangesAbove(_ shift: CGFloat) {
+        guard let collectionView, abs(shift) > 0.25 else { return }
+        let y = max(collectionView.contentOffset.y + shift, -collectionView.adjustedContentInset.top)
+        trace("change above the screen \(Int(collectionView.contentOffset.y))->\(Int(y))")
+        collectionView.contentOffset.y = y
+        collectionView.layoutIfNeeded()
     }
 
     private func restore(_ anchor: Anchor) {
@@ -1246,7 +1269,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// A jump to the top (the "N new" pill) is under way until it lands or the person drags.
     private var jumpingToTop = false {
-        didSet { if control.jumpingToTop != jumpingToTop { control.jumpingToTop = jumpingToTop } }
+        didSet {
+            if control.jumpingToTop != jumpingToTop { control.jumpingToTop = jumpingToTop }
+            // Landed: heights held through the jump go in once it is over (never during it: a row changing
+            // height re-aims the jump), after the turn that ends it.
+            if oldValue, !jumpingToTop {
+                DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.applyHeldHeights() } }
+            }
+        }
     }
     /// Landings of the jump under way whose top did not hold (``finishJump()``).
     private var landingTries = 0
@@ -1259,8 +1289,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func scrollToTop(animated: Bool) {
         guard let collectionView else { return }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
-        // Reduce Motion: the list is at its top at once, and lands the same way.
-        let animates = animated && !UIAccessibility.isReduceMotionEnabled && abs(collectionView.contentOffset.y - top.y) > 0.25
+        let animates = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
         landingTries = 0
         jumpingToTop = true
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
@@ -1301,7 +1330,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         return false
     }
 
+    /// Whether a finger is on the list (a test stands one in: none can put a finger down).
+    var fingerOnList: @MainActor (UITableView) -> Bool = { $0.isTracking }
+
     /// A jump at its top (or pushed off it after) lands once this pass is over, if no animation end did.
+    /// A finger on the list (resting there since before the tap: no touch began, no drag) stops the jump
+    /// where it is, as a touch during it does; left armed, the jump would wait for the next commit, and
+    /// the next tap on a row would only stop it.
     private func scheduleLandingCheck() {
         guard !landingCheckScheduled else { return }
         landingCheckScheduled = true
@@ -1309,7 +1344,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.landingCheckScheduled = false
-                if self.collectionView?.isTracking == false { self.finishJump() }
+                guard self.jumpingToTop, let view = self.collectionView else { return }
+                if self.fingerOnList(view) { self.stopJump(view, why: "finger on the list") } else { self.finishJump() }
             }
         }
     }
@@ -1340,11 +1376,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// stops a fling), and the touch is the list's, never the row's that moved under the finger.
     @objc private func touchDuringJump(_ catcher: FeedJumpTouchCatcher) {
         guard catcher.state == .began, let collectionView else { return }
-        trace("touch during jump at \(Int(collectionView.contentOffset.y))")
+        stopJump(collectionView, why: "touch during jump")
+    }
+
+    /// The jump ends where the list is, its animation stopped; at the top already (the jump's last
+    /// frame), it stays there.
+    private func stopJump(_ view: UITableView, why: String) {
+        trace("\(why) at \(Int(view.contentOffset.y))")
         jumpingToTop = false
-        // At the top already (the jump's last frame), it stays there.
-        let here = control.atTop ? CGPoint(x: 0, y: -collectionView.adjustedContentInset.top) : collectionView.contentOffset
-        collectionView.setContentOffset(here, animated: false)
+        let here = control.atTop ? CGPoint(x: 0, y: -view.adjustedContentInset.top) : view.contentOffset
+        view.setContentOffset(here, animated: false)
         syncAtTop()
     }
 
@@ -1439,6 +1480,179 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
     }
 
+    // MARK: Web bodies
+
+    /// The one place a Feed row is said to need a web view (each is a WebContent process), from where it is,
+    /// on every layout pass of the table:
+    /// - a row the table shows, its frame on screen: `visible`. It takes one once the Feed is settled (never mid-
+    ///   scroll), and keeps one it holds while the Feed moves;
+    /// - a row the table shows within a screen of it (the table makes cells only for rows it shows, so this is
+    ///   rare: a cell kept just past the edge): `near`;
+    /// - a row leaving with an animation (a stack folding away): keeps what it holds until it is gone
+    ///   (`didEndDisplaying`), so it leaves drawn, not as its text;
+    /// - every other cell (off screen, parked for reuse, made by an accessibility walk or a sizing pass, the
+    ///   warm-up cell): `none`, and it shows its body's text at the same height.
+    ///
+    /// Out of its window (another tab, a screen pushed over it) its rows are `kept`: each keeps its web view, and
+    /// what it drew, until a body with more demand needs one; back in the window they show at once.
+    func syncWebBodies() {
+        guard let table = collectionView else { return }
+        let bounds = table.bounds
+        if table.window == nil || table.isHidden {
+            for cell in webRows.allObjects { cell.setWebDemand(.kept, mayTake: false) }
+            return
+        }
+        var granted = Set<ObjectIdentifier>()
+        let near = bounds.insetBy(dx: 0, dy: -bounds.height)
+        // From the rows the table shows, by their own rects: a cell an accessibility walk prepared can sit in
+        // `visibleCells` (announced to willDisplay) at a frame that is not its row's.
+        for path in table.indexPathsForVisibleRows ?? [] where path.section != 0 {
+            let rect = table.rectForRow(at: path)
+            guard rect.intersects(near), let cell = table.cellForRow(at: path) as? FeedRowCell,
+                  abs(cell.frame.minY - rect.minY) < 1 else { continue }
+            cell.setWebDemand(rect.intersects(bounds) ? .visible : .near, mayTake: rowsSettled)
+            granted.insert(ObjectIdentifier(cell))
+            webRows.add(cell)
+        }
+        for case let cell as FeedRowCell in table.visibleCells where !granted.contains(ObjectIdentifier(cell)) {
+            cell.setWebDemand(.none, mayTake: false)
+        }
+        for cell in webRows.allObjects where !granted.contains(ObjectIdentifier(cell)) {
+            if Self.animatesOut(cell, in: table) {
+                cell.setWebDemand(.visible, mayTake: false)
+                continue
+            }
+            cell.setWebDemand(.none, mayTake: false)
+            webRows.remove(cell)
+        }
+    }
+
+    /// A row deleted with an animation (a stack folding away): its cell is still drawn on screen, its row gone.
+    private static func animatesOut(_ cell: UITableViewCell, in table: UITableView) -> Bool {
+        cell.superview != nil && !cell.isHidden && table.indexPath(for: cell) == nil && cell.frame.intersects(table.bounds)
+    }
+
+    func tableView(_ tableView: UITableView, didEndDisplaying cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        // Off screen now: its web view goes back at once, not when the table next reuses the cell. The whole Feed
+        // leaving its window is not a row leaving the screen: its rows keep theirs (`syncWebBodies`). A row animating
+        // out keeps its drawing until it is gone (`syncWebBodies`, every layout pass of the animation).
+        guard let row = cell as? FeedRowCell, tableView.window != nil, !tableView.isHidden,
+              !Self.animatesOut(row, in: tableView) else { return }
+        row.setWebDemand(.none, mayTake: false)
+        webRows.remove(row)
+    }
+
+    // MARK: Heights held while the Feed moves
+
+    /// Web bodies' drawn heights that came in while the Feed moved (or a jump landed): the rows keep the heights
+    /// they have until it is still (`applyHeldHeights`). A row that changes height under a moving list moves what
+    /// the reader is looking at, and pays the table's relayout in that frame.
+    private var heldHeights: [String: (markdown: String, height: CGFloat)] = [:]
+    /// The held heights' layouts are being built off the main thread.
+    private var heldBatchBuilding = false
+
+    /// A row's web body drew at `height`. Still: the row takes it now. Moving: it is held for the settle batch.
+    func rowWebHeight(_ id: String, _ height: CGFloat) {
+        guard let item = items[id] else { return }
+        let current = states[id]?.webHeight.map { CGFloat($0) } ?? shownKeys[id].flatMap { layouts.cached($0) }?.body.fullHeight
+        #if DEBUG
+        heightReports = Array((heightReports + ["\(id):\(Int(height.rounded()))<-\(current.map { String(Int($0.rounded())) } ?? "nil")"]).suffix(10))
+        #endif
+        guard current.map({ abs($0 - height) > 0.5 }) ?? true else {
+            heldHeights[id] = nil
+            return
+        }
+        heldHeights[id] = (item.markdown, height)
+        applyHeldHeights()
+    }
+
+    /// The held heights go in, in one table update, once the Feed is still and no jump is landing: their layouts
+    /// built off the main thread first, then applied at once, the reader's place kept by the rule #66322's
+    /// change-above rule follows (what is on screen does not move: a row changing on or below the screen's top
+    /// keeps its top, rows changing above it move the list by what they gain).
+    private func applyHeldHeights() {
+        guard rowsSettled, !jumpingToTop, !heldBatchBuilding, !heldHeights.isEmpty else { return }
+        let held = heldHeights
+        heldHeights.removeAll()
+        var keys: [FeedRowKey] = []
+        var heights: [String: Double] = [:]
+        for (id, body) in held {
+            // A row whose body changed since it drew takes the next measurement instead.
+            guard let item = items[id], item.markdown == body.markdown else { continue }
+            var rowState = state(for: id)
+            rowState.webHeight = Double(body.height)
+            var laidOut = item
+            laidOut.isRead = false
+            laidOut.createdAt = .distantPast
+            let key = FeedRowKey(item: laidOut, state: rowState, width: Int(width.rounded()), textSize: textSize)
+            if layouts.cached(key) == nil { keys.append(key) }
+            heights[id] = rowState.webHeight
+        }
+        guard !heights.isEmpty else { return }
+        // The rows' state changes only when their layouts are ready, in the update that shows them: a row laid
+        // out in between keeps the height its row has.
+        let apply = {
+            for (id, height) in heights { self.states[id, default: FeedRowState()].webHeight = height }
+            self.refreshHeldRows(Array(heights.keys))
+        }
+        guard !keys.isEmpty else { return apply() }
+        heldBatchBuilding = true
+        rowsLaidOut += keys.count
+        let styles = styles, scale = scale
+        queue.async { [weak self, heights] in
+            let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.heldBatchBuilding = false
+                    for layout in built { self.layouts.store(layout, for: layout.key) }
+                    // Moving again meanwhile: the rows keep their heights until the next settle (their layouts
+                    // are ready by then). A newer height for a row wins.
+                    guard self.rowsSettled, !self.jumpingToTop else {
+                        for (id, height) in heights where self.heldHeights[id] == nil {
+                            if let item = self.items[id] { self.heldHeights[id] = (item.markdown, CGFloat(height)) }
+                        }
+                        return
+                    }
+                    for (id, height) in heights where self.heldHeights[id] == nil {
+                        self.states[id, default: FeedRowState()].webHeight = height
+                    }
+                    self.refreshHeldRows(Array(heights.keys))
+                    self.applyHeldHeights()
+                }
+            }
+        }
+    }
+
+    /// The held rows take their new layouts in one table update, nothing on screen moving (`refreshRows`).
+    private func refreshHeldRows(_ ids: [String]) {
+        #if DEBUG
+        heldBatches += 1
+        #endif
+        // The list's own move to keep the reader's place is not the Feed moving: rows on screen still take web
+        // views at once.
+        placingHeldRows = true
+        defer { placingHeldRows = false }
+        refreshRows(ids, animated: false, keepingReader: true)
+    }
+
+    /// A settle batch is moving the list to keep the reader's place (`refreshHeldRows`).
+    private var placingHeldRows = false
+
+    #if DEBUG
+    /// Settle batches applied (tests).
+    private(set) var heldBatches = 0
+    /// Heights held now (tests).
+    var heldHeightCount: Int { heldHeights.count }
+    /// The held heights, `id:height` (tests: cmux#72002).
+    var heldHeightIDs: [String] { heldHeights.map { "\($0.key):\(Int($0.value.height.rounded()))" }.sorted() }
+    /// Times the Feed was marked moving, and the offset and content height of the last few (tests: cmux#72002).
+    private(set) var movingMarks = 0
+    private(set) var movingOffsets: [String] = []
+    /// The last drawn heights rows reported: `id:height<-the height the row had` (tests: cmux#72002).
+    private(set) var heightReports: [String] = []
+    #endif
+
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         // A reused cell may have missed redraws (a read flag, the minute) while off screen.
         if let cell = cell as? FeedRowCell, let id = cell.layout?.key.item.id, let item = items[id] {
@@ -1476,7 +1690,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             trace("reached top")
             scheduleLandingCheck()
         }
-        markMoving()
+        #if DEBUG
+        if !placingHeldRows {
+            movingMarks += 1
+            movingOffsets = Array((movingOffsets + ["\(Int(scrollView.contentOffset.y))/\(Int(scrollView.contentSize.height))"]).suffix(6))
+        }
+        #endif
+        if !placingHeldRows { markMoving() }
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -1501,7 +1721,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// While the person drags or the list decelerates away from the top, changes wait (FEED-15).
     /// Not during a jump to the top (it keeps no anchor) and not before the first snapshot.
     private func holdsForScroll(_ view: UITableView) -> Bool {
-        guard !releasing, view.isTracking || view.isDecelerating, !jumpingToTop,
+        guard !releasing, fingerOnList(view) || view.isDecelerating, !jumpingToTop,
               dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
         return !syncAtTop()
     }
@@ -1565,7 +1785,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #endif
     }
 
-    /// The Feed moved: web bodies wait (placeholders) until it has been still for a moment.
+    /// The Feed moved: rows coming on screen show their bodies' text until it has been still for a moment.
     private func markMoving() {
         rowsSettled = false
         lastScroll = CACurrentMediaTime()
@@ -1580,7 +1800,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             guard let self else { return }
             self.settleTask = nil
             self.rowsSettled = true
-            self.visibleCells.forEach { $0.scrollSettled() }
+            // The rows' web bodies are granted by where they are (`syncWebBodies`), not told the Feed settled.
+            self.applyHeldHeights()
+            self.syncWebBodies()
             self.scheduleSpare()
         }
     }
@@ -1696,7 +1918,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         } else {
             shownKeys[id] = layout.key
             shownHeights[id] = layout.height
-            cell(id)?.apply(layout, item: items[id], settled: rowsSettled)
+            cell(id)?.apply(layout, item: items[id])
         }
     }
 
@@ -1726,7 +1948,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         case .failed(let reason):
             mutateState(id) { $0.replyFailure = reason; $0.replying = false; $0.replyDraft = "" }
         }
-        CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     /// The chat the reply went to: its refusal (the Mac's reason) shows under the reply.
@@ -1744,7 +1966,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func rowCopy(_ id: String) {
         guard let item = items[id] else { return }
         UIPasteboard.general.string = item.markdown
-        if states[id]?.copied != true { CmuxMobileTheme.standard.haptics.impact(.light, intensity: 0.7) }
+        if states[id]?.copied != true { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7) }
         mutateState(id, animated: false) { $0.copied = true }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
@@ -1755,7 +1977,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func rowCopyCommand(_ id: String) {
         guard let item = items[id], case .permission(let request) = item.kind else { return }
         UIPasteboard.general.string = request.toolCall.command
-        CmuxMobileTheme.standard.haptics.impact(.light, intensity: 0.7)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
     }
 
     func rowShare(_ id: String, from source: UIView) {
@@ -1801,12 +2023,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     func rowCodeExpand(_ id: String) {
         mutateState(id, keepsTop: true) { $0.codeExpanded = true }
-    }
-
-    func rowWebHeight(_ id: String, _ height: CGFloat) {
-        guard let current = states[id]?.webHeight.map({ CGFloat($0) }) ?? Optional(layout(for: id).map { $0.body.fullHeight } ?? 0),
-              abs(current - height) > 0.5 else { return }
-        mutateState(id, animated: false) { $0.webHeight = Double(height) }
     }
 
     func rowMenu(_ id: String) -> UIMenu {
