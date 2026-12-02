@@ -1029,12 +1029,22 @@ if [ "$REMOTE_MANAGED" != "external" ] && managed_server_running "$REMOTE_PID"; 
   kill "$REMOTE_PID" 2>/dev/null || true
   WAIT_COUNT=0
   # An exited server that nobody reaps still passes kill -0.
-  while managed_server_running "$REMOTE_PID" && [ "$WAIT_COUNT" -lt 20 ]; do
+  while managed_server_running "$REMOTE_PID" && [ "$WAIT_COUNT" -lt 50 ]; do
     WAIT_COUNT=$((WAIT_COUNT + 1))
     sleep 0.1
   done
+  # A server that ignores SIGTERM for 5 seconds is forced, so no remote server stays without an owner.
+  # Both waits together stay under the 10 second ssh timeout of this script.
   if managed_server_running "$REMOTE_PID"; then
-    printf 'Remote cmux server with PID %s did not stop within 2 seconds. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
+    kill -KILL "$REMOTE_PID" 2>/dev/null || true
+    WAIT_COUNT=0
+    while managed_server_running "$REMOTE_PID" && [ "$WAIT_COUNT" -lt 20 ]; do
+      WAIT_COUNT=$((WAIT_COUNT + 1))
+      sleep 0.1
+    done
+  fi
+  if managed_server_running "$REMOTE_PID"; then
+    printf 'Remote cmux server with PID %s did not stop within 7 seconds, even after SIGKILL. Its ownership files were kept.\\n' "$REMOTE_PID" >&2
     exit 1
   fi
 fi
