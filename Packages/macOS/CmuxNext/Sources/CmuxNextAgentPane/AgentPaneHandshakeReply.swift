@@ -28,6 +28,9 @@ enum AgentPaneHandshakeReply {
         }
         // Each step's end, for the relaunch bench (first ready only: the App keeps each name's first time).
         let step: (String) -> Void = { name in if request == .ready { AgentPaneLaunchTimings.shared.mark("agent_pane.ready.\(name)") } }
+        // The App starts this read at launch, but a pane can arrive before it has answered. Keep waiting for it
+        // beside the host handshake so a slow machine-name lookup cannot extend the handshake's critical path.
+        let machineNameRead = Task { await AgentPaneModel.localMachineName?.value }
         do {
             var handshake = request == .ready
                 ? try await model.host.handshake(sessionId: model.sessionId)
@@ -85,7 +88,7 @@ enum AgentPaneHandshakeReply {
             handshake.linkScheme = model.linkScheme
             handshake.tab = model.tabKey()
             // A chat on another machine names that machine (its host set it), never this Mac.
-            let localName = await AgentPaneModel.localMachineName?.value
+            let localName = await machineNameRead.value
             AgentPaneLaunchTimings.shared.mark("agent_pane.handshake_machine")
             if handshake.machineName == nil { handshake.machineName = localName }
             // The picker's local row starts a chat on the page's own acpmux: this Mac's, never replaced by a
