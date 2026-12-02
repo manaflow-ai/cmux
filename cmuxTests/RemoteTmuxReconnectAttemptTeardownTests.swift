@@ -70,6 +70,123 @@ import Testing
         #expect(reaped, "the stopped stream's process tree must be reaped after its consumer releases it")
     }
 
+    /// Writes a client that reaches control mode on the launches in `connectingLaunches` and, on
+    /// every other launch, prints a security-key prompt and waits for the test to tap. Each launch
+    /// appends a line to `launches`, and its tap is the fifo `tap-<launch>`. The client holds the
+    /// fifo open from before the prompt, so a tap written as soon as the connection sees the prompt
+    /// is kept even if the reader has not started yet. A fifo drops what was written once nobody
+    /// has it open.
+    private func securityKeyClient(in root: URL, connectingLaunches: Set<Int>) throws -> URL {
+        let countURL = root.appendingPathComponent("launches")
+        let clientURL = root.appendingPathComponent("client")
+        let connecting = connectingLaunches.sorted().map(String.init).joined(separator: " ")
+        try """
+        #!/bin/sh
+        echo launch >> '\(countURL.path)'
+        launches=$(wc -l < '\(countURL.path)' | tr -d ' ')
+        case " \(connecting) " in
+          *" $launches "*) ;;
+          *)
+            mkfifo '\(root.path)/tap-'"$launches"
+            exec 3<> '\(root.path)/tap-'"$launches"
+            printf 'Confirm user presence for key ECDSA-SK SHA256:test'
+            head -n 1 <&3 > /dev/null &
+            wait $!
+            printf '\\n'
+            ;;
+        esac
+        printf '\\033P1000p%%begin 1 1 0\\n%%end 1 1 0\\n'
+        sleep 60 &
+        wait $!
+        """.write(to: clientURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: clientURL.path)
+        return clientURL
+    }
+
+    private func launchCount(in root: URL) -> Int {
+        let text = (try? String(contentsOf: root.appendingPathComponent("launches"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").count
+    }
+
+    private func tap(_ launch: Int, in root: URL) throws {
+        let fifo = try FileHandle(forUpdating: root.appendingPathComponent("tap-\(launch)"))
+        defer { try? fifo.close() }
+        fifo.write(Data("tap\n".utf8))
+    }
+
+    /// The loop from the field: a host comes back, the reconnect attempt's login asks for a
+    /// security-key tap, and the attempt was torn down the moment its prompt appeared. Each retry
+    /// was a new connection asking for a new tap, so a tap could only ever answer an attempt that
+    /// was already dead. The attempt that asked has to still be there when the tap comes.
+    @Test(.timeLimit(.minutes(1)))
+    func aReconnectAttemptAtAPromptIsKeptUntilItsLoginFinishes() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-login-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = try securityKeyClient(in: root, connectingLaunches: [1])
+
+        let connection = RemoteTmuxControlConnection(
+            host: RemoteTmuxHost(destination: "login-\(UUID().uuidString)@example.test"),
+            sessionName: "dev",
+            transportProfile: SelfAuthenticatingProfile(executable: client.path)
+        )
+        try connection.start()
+        defer { connection.stop() }
+        try #require(await connection.waitUntilConnected())
+
+        connection.beginReconnecting()
+        let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .reconnecting && connection.isAwaitingCredentials
+        }
+        try #require(prompted, "the second client's prompt never reached the connection")
+
+        try tap(2, in: root)
+        let settled = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .connected || launchCount(in: root) > 2
+        }
+        #expect(settled, "neither the tapped attempt nor a retry happened")
+        #expect(
+            connection.connectionState == .connected,
+            "the attempt whose login was tapped must be the one that connects"
+        )
+        #expect(launchCount(in: root) == 2, "a retry was started while the login could still finish")
+    }
+
+    /// The same defect on a first attach: the attach ended at the prompt, so the tap it was asking
+    /// for answered a process that was already gone.
+    @Test(.timeLimit(.minutes(1)))
+    func aFirstAttachAtAPromptIsKeptUntilItsLoginFinishes() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-first-login-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let client = try securityKeyClient(in: root, connectingLaunches: [])
+
+        let connection = RemoteTmuxControlConnection(
+            host: RemoteTmuxHost(destination: "first-login-\(UUID().uuidString)@example.test"),
+            sessionName: "dev",
+            transportProfile: SelfAuthenticatingProfile(executable: client.path)
+        )
+        try connection.start()
+        defer { connection.stop() }
+        let prompted = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.isAwaitingCredentials
+        }
+        try #require(prompted, "the client's prompt never reached the connection")
+
+        try tap(1, in: root)
+        let settled = await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.connectionState == .connected || connection.connectionState == .ended
+        }
+        #expect(settled)
+        #expect(
+            connection.connectionState == .connected,
+            "the attach whose login was tapped must connect instead of ending at the prompt"
+        )
+        #expect(launchCount(in: root) == 1)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func anAttemptStoppedAtAPromptIsEndedBeforeTheNextOneStarts() async throws {
         let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
