@@ -436,9 +436,6 @@ final class CEFRuntime {
         CEFStartSteps.shared.point("start_called")
         let keychain = keychainTask ?? beginKeychainStep(environment: environment)
         let prep = beginLaunchPrep()
-        // The Screen Sharing helper's bundle, read beside the load: Chromium learns where pages' location comes from
-        // before it starts (`initialize`).
-        stores.pageCapture.lookUpHelper()
         // A utility-priority preload may still be running; the await below
         // raises its priority to this task's.
         let loaded = await task.value
@@ -450,7 +447,7 @@ final class CEFRuntime {
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
-        _ = await stores.pageCapture.foundHelper()
+        _ = await stores.pageCapture.foundHelper()  // the Screen Sharing helper, for `useHelperLocation` in `initialize`
         if await Self.waitForInitializeGate(initializeAfter) { CEFStartSteps.shared.point("first_frame_waited") }
         // Another awaiter finished first, or the app began to quit.
         if let error = startError() { throw error }
@@ -745,8 +742,6 @@ final class CEFRuntime {
         let locale = library.locale
         logger.info("CEF locale \(locale.locale, privacy: .public), accept-languages \(locale.acceptLanguages, privacy: .public)")
         let context = Unmanaged.passUnretained(self).toOpaque()
-        // Pages' location from the Screen Sharing helper, under its own grant, when the build has one (`start` looked
-        // it up); the shim tells Chromium before it starts.
         stores.pageCapture.useHelperLocation()
         // Chromium never opens a window (fork API 8) nor focuses a page of its own.
         shim.setWindowRequestHandler(cefWindowRequestCallback)
@@ -778,15 +773,6 @@ final class CEFRuntime {
                 CEFRuntime.shared.logger.error("CEF still running at willTerminate; skipping CefShutdown")
             }
         }
-    }
-
-    /// The used heap of the renderer behind `browser`, for ``pageRendererGC``: one `Runtime.getHeapUsage` call,
-    /// its reply decoded off the main actor (`CEFPageRendererGC.usedSize`). A method, not code in the lazy
-    /// initializer, which may not reference both main-actor and nonisolated declarations.
-    private func rendererHeapUsed(_ browser: Int32) async -> Int? {
-        guard let tab = tabsByBrowser[browser],
-              let reply = try? await tab.devTools(method: "Runtime.getHeapUsage", params: [:]) else { return nil }
-        return await CEFPageRendererGC.usedSize(reply)
     }
 
     /// The request context key of a pane's store (`CEFProfileStorage.contextKey`).
