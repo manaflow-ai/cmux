@@ -1,5 +1,4 @@
 import AppKit
-import CmuxAgentCursor
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentCursor
@@ -219,23 +218,9 @@ extension AppServices {
     @MainActor
     func chiefComputerPointerPainter(chief: @escaping () -> String) -> (CALayer) -> (CGPoint?) -> Void {
         { layer in
-            let session = "chief-computer"
-            let host = AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() })
-            var last: CGPoint?
-            return { point in
-                guard let point else {
-                    last = nil
-                    return host.apply(.remove(session: session))
-                }
-                host.apply(.confine(session: session, bounds: layer.bounds))
-                if let from = last, from != point {
-                    host.apply(.glide(session: session, plan: GlideMotion().codexPlan(
-                        fromX: from.x, fromY: from.y, toX: point.x, toY: point.y, endHeading: 0)))
-                } else {
-                    host.apply(.place(session: session, point: point))
-                }
-                last = point
-            }
+            let track = AgentCursorPointerTrack(host: AgentCursorLayerHost(hostLayer: layer, label: { _ in chief() }),
+                                                session: "chief-computer")
+            return { track.show($0, in: layer.bounds) }
         }
     }
 }
