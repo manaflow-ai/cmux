@@ -22,6 +22,8 @@ export async function authenticate(control: Control, req: Request, apiToken: str
     const p = await f.authenticate?.(req, control.ctx);
     if (p) return p;
   }
+  // CLOUD_TS_AUTH_REQUIRED: without an operator token, nobody is the open local admin.
+  if (!apiToken && control.ctx.env.CLOUD_TS_AUTH_REQUIRED) return null;
   return tokenAuth(req, apiToken);
 }
 

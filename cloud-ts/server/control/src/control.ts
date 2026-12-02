@@ -45,9 +45,17 @@ export type CreateMachineOpts = {
 
 type ExtReply = Extract<FromMachine, { op: "ext" }>;
 
-/** True when a principal may see a team-scoped record (records without a team are public). */
+/** The team of the built-in local/operator principal (no accounts, or CLOUD_TS_API_TOKEN). */
+export const LOCAL_TEAM = "local";
+
+/**
+ * True when a principal may see a team-scoped record. No principal is an internal caller and
+ * sees everything. A record without a team (a pool spare, anything an internal caller made)
+ * belongs to the operator: only the local principal sees it, never a signed-in team.
+ */
 export function visibleTo(p: Principal | null | undefined, teamId: string | null | undefined) {
-  return !p || !teamId || p.teamId === teamId;
+  if (!p) return true;
+  return teamId ? p.teamId === teamId : p.teamId === LOCAL_TEAM;
 }
 
 /**
@@ -90,8 +98,8 @@ export class Control {
         return true;
       },
       requestMachine: (id, ns, type, body, timeoutMs = 120_000) => self.requestMachine(id, ns, type, body, timeoutMs),
-      broadcast: (m) => {
-        for (const s of self.globalSubs) s.send(m);
+      broadcast: (m, teamId) => {
+        for (const s of self.globalSubs) if (teamId === undefined || visibleTo(s.principal, teamId)) s.send(m);
       },
     };
     if (o.idlePauseMs) this.idleTimer = setInterval(() => void this.pauseIdle(), Math.min(o.idlePauseMs, 30_000));
@@ -478,7 +486,7 @@ export class Control {
       // placed by a feature
     } else if (req.machineId) {
       m = this.machines.get(req.machineId) ?? null;
-      if (!m) throw new Error(`no machine ${req.machineId}`);
+      if (!m || !visibleTo(principal, m.teamId)) throw new Error(`no machine ${req.machineId}`);
       path = m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id);
     } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null))) {
@@ -568,6 +576,10 @@ export class Control {
 
   // ---------- terminals ----------
 
+  /** The client socket that opened a terminal; only it may drive the terminal. */
+  termOwner(termId: string): Subscriber | undefined {
+    return this.termOwners.get(termId)?.sub;
+  }
   async termOpen(machineId: string, termId: string, cols: number, rows: number, sub: Subscriber) {
     const link = await this.waitLink(machineId);
     this.termOwners.set(termId, { machineId, sub });

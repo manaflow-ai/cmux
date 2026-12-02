@@ -1,7 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import type { FromControl, FromMachine, ToControl, ToMachine } from "@cloud-ts/protocol";
 import { parse } from "@cloud-ts/protocol";
-import type { Control, Subscriber } from "./control.ts";
+import { type Control, type Subscriber, visibleTo } from "./control.ts";
 import { authenticate, buildRoutes, dispatch } from "./http.ts";
 import webIndex from "../../../apps/web/index.html";
 
@@ -13,6 +13,14 @@ export type ServerOpts = { port: number; hostname?: string; apiToken?: string; d
 
 /** Handle one client socket message. Shared by Bun (here) and the Worker socket layer. */
 export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
+  // Every thread op is scoped to the principal's team, and a terminal to the socket that opened it.
+  const mine = (threadId: string) => {
+    const t = control.getThread(threadId);
+    if (t && visibleTo(sub.principal, t.teamId)) return true;
+    sub.send({ op: "error", message: `no thread ${threadId}` });
+    return false;
+  };
+  const myTerm = (termId: string) => control.termOwner(termId) === sub;
   switch (m.op) {
     case "sub":
       if (m.threadId === "*") return control.subscribeAll(sub);
@@ -20,21 +28,28 @@ export function handleLive(control: Control, sub: Subscriber, m: ToControl) {
     case "unsub":
       return control.unsubscribe(m.threadId, sub);
     case "prompt":
+      if (!mine(m.threadId)) return;
       return void control.prompt(m.threadId, m.text).catch((e) => sub.send({ op: "error", message: e.message }));
     case "cancel":
+      if (!mine(m.threadId)) return;
       return control.cancel(m.threadId);
     case "permission":
+      if (!mine(m.threadId)) return;
       return control.permission(m.threadId, m.requestId, m.optionId);
     case "term.open": {
       const mach = control.getMachine(m.machineId);
-      if (!mach || (sub.principal && mach.teamId && mach.teamId !== sub.principal.teamId)) return sub.send({ op: "error", message: "no machine" });
+      if (!mach || !visibleTo(sub.principal, mach.teamId)) return sub.send({ op: "error", message: "no machine" });
+      if (control.termOwner(m.termId) && !myTerm(m.termId)) return sub.send({ op: "error", message: "terminal id taken" });
       return void control.termOpen(m.machineId, m.termId, m.cols, m.rows, sub);
     }
     case "term.input":
+      if (!myTerm(m.termId)) return;
       return control.termInput(m.termId, m.data);
     case "term.resize":
+      if (!myTerm(m.termId)) return;
       return control.termResize(m.termId, m.cols, m.rows);
     case "term.close":
+      if (!myTerm(m.termId)) return;
       return control.termClose(m.termId);
     case "ext":
       return control.onClientExt(sub, m);
@@ -62,7 +77,10 @@ export function serve(control: Control, o: ServerOpts) {
       if (url.pathname === "/v1/live") {
         const principal = await authenticate(control, req, o.apiToken);
         if (!principal) return Response.json({ error: "unauthorized" }, { status: 401 });
-        if (srv.upgrade(req, { data: { kind: "live" as const, principal } })) return undefined;
+        // A client that offers subprotocols (team.<id>, ticket.<t>) needs one echoed, or a browser drops the socket.
+        const offered = req.headers.get("sec-websocket-protocol")?.split(",")[0]?.trim();
+        const headers = offered ? { "sec-websocket-protocol": offered } : undefined;
+        if (srv.upgrade(req, { data: { kind: "live" as const, principal }, headers })) return undefined;
         return new Response("upgrade failed", { status: 400 });
       }
       return (await dispatch(compiled, control, req, o.apiToken)) ?? new Response("not found", { status: 404 });
