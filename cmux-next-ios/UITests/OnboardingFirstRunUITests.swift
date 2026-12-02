@@ -81,19 +81,19 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let tour = app.scrollViews["setup.intro.tour"].firstMatch
         XCTAssertTrue(tour.waitForExistence(timeout: 20), "intro strip\n\(app.debugDescription)")
         let first = app.buttons["setup.intro.dot.terminal"]
-        XCTAssertTrue((first.value as? String)?.hasPrefix("Current page") == true, "the strip opens on its first page: \(String(describing: first.value))")
+        XCTAssertTrue(first.isSelected, "the strip opens on its first page")
         XCTAssertTrue(app.buttons["setup.intro.skip"].waitForExistence(timeout: 5), "Skip shows on the first page")
         tour.swipeLeft()
         let agent = app.buttons["setup.intro.dot.agent"]
-        XCTAssertTrue(waitForValue(agent, prefix: "Current page"), "a swipe moves to the second page: \(String(describing: agent.value))")
+        XCTAssertTrue(waitForSelected(agent), "a swipe moves to the second page")
         attachShot(group: "flow", id: "intro-after-swipe", look: .dark, miss: nil)
         let continueButton = app.buttons["setup.intro.continue"]
         continueButton.tap()
-        XCTAssertTrue(waitForValue(app.buttons["setup.intro.dot.chief"], prefix: "Current page"), "Continue moves to the next page")
+        XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.chief"]), "Continue moves to the next page")
         XCTAssertFalse(app.scrollViews["setup.teams.choose"].exists, "Continue stays on the strip before its last page")
         attachShot(group: "flow", id: "intro-after-continue", look: .dark, miss: nil)
         app.buttons["setup.intro.dot.browser"].tap()
-        XCTAssertTrue(waitForValue(app.buttons["setup.intro.dot.browser"], prefix: "Current page"), "a dot moves to its page")
+        XCTAssertTrue(waitForSelected(app.buttons["setup.intro.dot.browser"]), "a dot moves to its page")
         XCTAssertTrue(app.buttons["setup.intro.skip"].waitForNonExistence(timeout: 5), "Skip hides on the last page")
         attachShot(group: "flow", id: "intro-last-page", look: .dark, miss: nil)
         continueButton.tap()
@@ -108,7 +108,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         defer { app.terminate() }
         let skip = app.buttons["setup.intro.skip"]
         XCTAssertTrue(skip.waitForExistence(timeout: 20), "Skip on the intro\n\(app.debugDescription)")
-        XCTAssertTrue((app.buttons["setup.intro.dot.terminal"].value as? String)?.hasPrefix("Current page") == true,
+        XCTAssertTrue(app.buttons["setup.intro.dot.terminal"].isSelected,
                       "Skip from the first page")
         skip.tap()
         XCTAssertTrue(app.scrollViews["setup.teams.choose"].waitForExistence(timeout: 10),
@@ -202,11 +202,12 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
                       "Back must return to Connect your Mac\n\(app.debugDescription)")
     }
 
+    /// The element (an intro dot) is the selected one within `timeout`.
     @MainActor
-    private func waitForValue(_ element: XCUIElement, prefix: String, timeout: TimeInterval = 6) -> Bool {
+    private func waitForSelected(_ element: XCUIElement, timeout: TimeInterval = 6) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if (element.value as? String)?.hasPrefix(prefix) == true { return true }
+            if element.isSelected { return true }
             Self.pause(0.25)
         }
         return false
@@ -278,7 +279,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             Scene(group: g, id: "intro-after-continue", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.intro.continue"], "intro Continue") },
-                    { self.waitForValue(app.buttons["setup.intro.dot.agent"], prefix: "Current page") ? nil : "Continue did not move to the second page" },
+                    { self.waitForSelected(app.buttons["setup.intro.dot.agent"]) ? nil : "Continue did not move to the second page" },
                 ])
             },
             Scene(group: g, id: "team-after-skip", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in

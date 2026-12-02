@@ -93,7 +93,7 @@ final class OnboardingWalkUITests: XCTestCase {
     private func isCurrent(_ dot: XCUIElement, timeout: TimeInterval = 6) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if (dot.value as? String)?.hasPrefix("Current page") == true { return true }
+            if dot.isSelected { return true }
             pause(0.2)
         }
         return false

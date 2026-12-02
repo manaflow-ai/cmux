@@ -161,7 +161,10 @@ struct IntroStep: View {
                 }
                 .buttonStyle(.cmuxPressFill)
                 .accessibilityLabel(Text(item.title))
-                .accessibilityValue(Text(page == item.id ? "Current page, \(index + 1) of \(IntroTourPage.all.count)" : "\(index + 1) of \(IntroTourPage.all.count)"))
+                .accessibilityValue(Text("\(index + 1) of \(IntroTourPage.all.count)"))
+                // The current page's dot is the chosen one, as in a page control: VoiceOver says
+                // "Selected", and tapping it again changes nothing on purpose.
+                .accessibilityAddTraits(page == item.id ? .isSelected : [])
                 .accessibilityIdentifier("setup.intro.dot.\(item.id)")
             }
         }
