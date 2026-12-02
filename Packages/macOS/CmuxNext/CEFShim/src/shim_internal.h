@@ -136,6 +136,10 @@ struct ForkApi {
   int (*browser_set_draw_on_input)(int, int) = nullptr;
   // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
   int (*draw_on_input_key_frames)(int) = nullptr;
+  // API version 39: in-tree pages (shim_in_tree.mm).
+  void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
+  void* (*browser_in_tree_content_view)(int) = nullptr;
+  int (*browser_in_tree_widget_drawing)(int) = nullptr;
   // API 42 (external capture; used only at version >= 42, shim_capture.mm Supported): page capture
   // fed by the Screen Sharing helper.
   void (*set_external_capture_handler)(const ForkExternalCaptureHandler*, void*) = nullptr;
@@ -235,6 +239,15 @@ int StoreBeforeUnloadCallback(int browser_id, CefRefPtr<CefJSDialogCallback> cal
 bool AnswerBeforeUnload(int browser_id, bool accept);
 bool DropBeforeUnload(int browser_id);
 
+// alert, confirm and prompt to the host (shim_js_dialog.mm, UI thread only).
+// Ask emits JS_DIALOG and keeps the callback when the host asked for them
+// (cmux_shim_set_js_dialogs); false leaves the dialog to Chromium. Drop
+// forgets a browser's waiting questions (Chromium ended them); true when one
+// was waiting.
+bool AskJSDialog(int browser_id, const std::string& origin, int type, const std::string& message,
+                 const std::string& default_text, CefRefPtr<CefJSDialogCallback> callback);
+bool DropJSDialogs(int browser_id);
+
 // Unanswered renderer hangs by browser (UI thread only). Storing replaces an
 // older callback of the same browser; Take removes it.
 void StoreUnresponsiveCallback(int browser_id, CefRefPtr<CefUnresponsiveProcessCallback> callback);
@@ -290,12 +303,25 @@ CefRefPtr<CefClient> DefaultClient();
 void RememberPopup(int opener, int popup_id, const std::string& url, int disposition, bool user_gesture,
                    const CefPopupFeatures& features);
 void AbortPopup(int opener, int popup_id);
+// A link a page opens through OpenURLFromTab (a Command-click or middle click
+// on a link: a new tab, no OnBeforePopup); the tab Chromium makes for it
+// has no opener and no URL yet at its AFTER_CREATED, so it takes this record
+// by URL when the fork inserts it into a window (TakeInsertedCreatedBy).
+void RememberLinkOpen(int opener, const std::string& url, int disposition, bool user_gesture);
 // Returns opener << 32 | user_gesture << 16 | disposition for AFTER_CREATED's
 // b, the window features ("x,y,width,height" or "") and the target URL. Takes
 // the opener's popup whose target URL is the new tab's visible URL, else its
 // oldest live popup.
 int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::string* url);
 void ForgetPopups(int opener);
+// A tab that took no popup at AFTER_CREATED (no URL yet): matched to its
+// popup or link open when Chromium inserts it into a window
+// (TakeInsertedCreatedBy).
+void NoteUnmatchedTab(int browser);
+// At the fork's tab insertion: AFTER_CREATED's packing for the popup or link
+// open the noted tab `browser_id` belongs to, by its opener and URL now, with
+// that popup's features and URL; 0 when it was not noted or none matches.
+int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url);
 // Chromium commands that would open a window of Chromium's own.
 bool IsWindowCommand(int command_id);
 // Binds the host's window request handler to the fork (API 8).
