@@ -11,7 +11,7 @@
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import type { AgentKind, FromControl, StartMarks, ThreadInfo } from "@cloud-ts/protocol";
-import { start } from "../apps/control/src/main.ts";
+import { start } from "../server/control/src/main.ts";
 
 const { values: a } = parseArgs({
   options: {
@@ -29,7 +29,7 @@ const paths = a.paths!.split(",");
 if (agent === "claude" && !process.env.CLOUD_TS_CLAUDE_ACP)
   process.env.CLOUD_TS_CLAUDE_ACP = resolve(import.meta.dir, "../node_modules/.bin/claude-agent-acp");
 
-const app = start({
+const app = await start({
   port: 0,
   dataDir: `/tmp/cloud-ts-bench-${process.pid}`,
   pool: { sm: 1 },

@@ -1,0 +1,144 @@
+import type {
+  CreateThreadRequest,
+  Ext,
+  FromControl,
+  MachineInfo,
+  MachineSize,
+  StoredEvent,
+  ThreadInfo,
+  ToControl,
+} from "@cloud-ts/protocol";
+
+// The client SDK shared by the web app, the CLI/MCP and the cmux integration. Runtime-neutral
+// (fetch + WebSocket). Area-specific calls go through `call` / `ext` with their own types.
+
+export type ClientOpts = { baseUrl: string; token?: string; fetch?: typeof fetch };
+
+export class CloudClient {
+  constructor(readonly o: ClientOpts) {}
+
+  private headers(): Record<string, string> {
+    const h: Record<string, string> = { "content-type": "application/json" };
+    if (this.o.token) h.authorization = `Bearer ${this.o.token}`;
+    return h;
+  }
+
+  /** Any HTTP route: `call("POST", "/v1/machines/m_1/pause")`. Throws on a non-2xx answer. */
+  async call<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+    const r = await (this.o.fetch ?? fetch)(`${this.o.baseUrl}${path}`, {
+      method,
+      headers: this.headers(),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+    if (!r.ok) throw new CloudError(r.status, j.error ?? r.statusText);
+    return j;
+  }
+
+  machines() {
+    return this.call<{ machines: MachineInfo[] }>("GET", "/v1/machines").then((r) => r.machines);
+  }
+  createMachine(size: MachineSize = "sm", name?: string) {
+    return this.call<{ machine: MachineInfo }>("POST", "/v1/machines", { size, name }).then((r) => r.machine);
+  }
+  machineAction(id: string, action: "pause" | "resume" | "delete" | "snapshot", body?: unknown) {
+    return this.call("POST", `/v1/machines/${id}/${action}`, body);
+  }
+  exec(id: string, cmd: string[], cwd?: string) {
+    return this.call<{ code: number | null; stdout: string; stderr: string }>("POST", `/v1/machines/${id}/exec`, { cmd, cwd });
+  }
+  threads() {
+    return this.call<{ threads: ThreadInfo[] }>("GET", "/v1/threads").then((r) => r.threads);
+  }
+  thread(id: string) {
+    return this.call<{ thread: ThreadInfo }>("GET", `/v1/threads/${id}`).then((r) => r.thread);
+  }
+  createThread(req: CreateThreadRequest) {
+    return this.call<{ thread: ThreadInfo }>("POST", "/v1/threads", req).then((r) => r.thread);
+  }
+  events(id: string, since = 0) {
+    return this.call<{ events: StoredEvent[] }>("GET", `/v1/threads/${id}/events?since=${since}`).then((r) => r.events);
+  }
+  prompt(id: string, text: string) {
+    return this.call("POST", `/v1/threads/${id}/prompt`, { text });
+  }
+  cancel(id: string) {
+    return this.call("POST", `/v1/threads/${id}/cancel`);
+  }
+
+  /** One live socket; reconnects and re-subscribes with `since` so nothing is lost. */
+  live(onMessage: (m: FromControl) => void): LiveSocket {
+    return new LiveSocket(this.o, onMessage);
+  }
+}
+
+export class CloudError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export class LiveSocket {
+  private ws: WebSocket | null = null;
+  private queue: string[] = [];
+  private subs = new Map<string, number>(); // threadId -> last seq
+  private closed = false;
+  private extWaiters = new Map<string, (m: Ext) => void>();
+
+  constructor(
+    private readonly o: ClientOpts,
+    private readonly onMessage: (m: FromControl) => void,
+  ) {
+    this.open();
+  }
+
+  private open() {
+    const u = new URL("/v1/live", this.o.baseUrl.replace(/^http/, "ws"));
+    if (this.o.token) u.searchParams.set("token", this.o.token);
+    const ws = new WebSocket(u);
+    this.ws = ws;
+    ws.onopen = () => {
+      for (const [threadId, since] of this.subs) ws.send(JSON.stringify({ op: "sub", threadId, since } satisfies ToControl));
+      for (const q of this.queue.splice(0)) ws.send(q);
+    };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data)) as FromControl;
+      if (m.op === "event") this.subs.set(m.threadId, m.e.seq);
+      if (m.op === "snapshot") this.subs.set(m.threadId, m.events.at(-1)?.seq ?? this.subs.get(m.threadId) ?? 0);
+      if (m.op === "ext" && m.id && this.extWaiters.has(m.id)) {
+        this.extWaiters.get(m.id)!(m);
+        this.extWaiters.delete(m.id);
+        return;
+      }
+      this.onMessage(m);
+    };
+    ws.onclose = () => {
+      if (!this.closed) setTimeout(() => this.open(), 300);
+    };
+  }
+
+  send(m: ToControl) {
+    if (m.op === "sub") this.subs.set(m.threadId, m.since ?? this.subs.get(m.threadId) ?? 0);
+    if (m.op === "unsub") this.subs.delete(m.threadId);
+    const s = JSON.stringify(m);
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(s);
+    else this.queue.push(s);
+  }
+
+  /** Ext request over the socket, resolved by the reply with the same id. */
+  ext<T = unknown>(ns: string, type: string, body?: unknown): Promise<T> {
+    const id = `c${Math.random().toString(36).slice(2)}`;
+    return new Promise<T>((res) => {
+      this.extWaiters.set(id, (m) => res(m.body as T));
+      this.send({ op: "ext", ns, type, id, body });
+    });
+  }
+
+  close() {
+    this.closed = true;
+    this.ws?.close();
+  }
+}

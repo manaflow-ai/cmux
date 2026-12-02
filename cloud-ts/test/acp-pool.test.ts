@@ -1,14 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
-import { start } from "../apps/control/src/main.ts";
+import { start } from "../server/control/src/main.ts";
 
 // The machine's warm ACP pool, against a fake ACP agent whose initialize takes 300 ms.
-let app: ReturnType<typeof start>;
-beforeAll(() => {
+let app: Awaited<ReturnType<typeof start>>;
+beforeAll(async () => {
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp.ts")}`;
   process.env.FAKE_ACP_INIT_MS = "300";
-  app = start({ port: 0, dataDir: `/tmp/cloud-ts-acp-test-${process.pid}`, pool: { sm: 1 }, warmAgents: "claude:1", idlePauseMs: 0, development: false });
+  app = await start({ port: 0, dataDir: `/tmp/cloud-ts-acp-test-${process.pid}`, pool: { sm: 1 }, warmAgents: "claude:1", idlePauseMs: 0, development: false });
 });
 afterAll(() => app.stop());
 

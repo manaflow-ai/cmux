@@ -20,12 +20,16 @@
     "paths": {
       "@cloud-ts/protocol": [
         "./packages/protocol/src/index.ts"
+      ],
+      "@cloud-ts/client": [
+        "./packages/client/src/index.ts"
       ]
     }
   },
   "include": [
     "packages",
     "apps",
+    "server",
     "bench",
     "test"
   ]

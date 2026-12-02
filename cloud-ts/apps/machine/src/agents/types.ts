@@ -1,4 +1,4 @@
-import type { AgentKind, ChatEvent } from "@cloud-ts/protocol";
+import type { AgentKind, ChatEvent, Effort, PermissionMode } from "@cloud-ts/protocol";
 
 export type Emit = (ev: ChatEvent) => void;
 
@@ -10,7 +10,14 @@ export interface AgentSession {
   close(): void;
 }
 
-export type StartOpts = { sessionId: string; model?: string; cwd?: string; env?: Record<string, string> };
+export type StartOpts = {
+  sessionId: string;
+  model?: string;
+  effort?: Effort;
+  mode?: PermissionMode;
+  cwd?: string;
+  env?: Record<string, string>;
+};
 
 /**
  * One harness kind on this machine. `start` takes a pre-warmed instance when one is ready

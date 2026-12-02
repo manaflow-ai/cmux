@@ -10,6 +10,8 @@ import { PROTOCOL_VERSION, parse } from "@cloud-ts/protocol";
 import { AcpHost } from "./agents/acp.ts";
 import { EchoHost } from "./agents/echo.ts";
 import type { AgentHost, AgentSession } from "./agents/types.ts";
+import { MACHINE_EXTS } from "./ext/index.ts";
+import type { MachineApi } from "./ext/types.ts";
 
 const bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 const controlUrl = must("CLOUD_TS_CONTROL"); // ws://host:port/v1/machine
@@ -55,6 +57,17 @@ function warmCounts(): Partial<Record<AgentKind, number>> {
   return out;
 }
 
+const api: MachineApi = {
+  machineId,
+  home,
+  chatsDir,
+  send,
+  reply: (req, body) => send({ op: "ext", ns: req.ns, type: `${req.type}.result`, id: req.id, body }),
+  sessions,
+};
+const exts = new Map(MACHINE_EXTS.map((e) => [e.ns, e]));
+for (const e of MACHINE_EXTS) void e.init?.(api);
+
 let backoff = 50;
 function connect() {
   const url = `${controlUrl}?machine=${encodeURIComponent(machineId)}&token=${encodeURIComponent(token)}`;
@@ -92,7 +105,7 @@ async function handle(m: ToMachine) {
       const t = performance.now();
       try {
         const { session, warmHit } = await hosts[m.agent].start(
-          { sessionId: m.sessionId, model: m.model, cwd: m.cwd, env: m.env },
+          { sessionId: m.sessionId, model: m.model, effort: m.effort, mode: m.mode, cwd: m.cwd, env: m.env },
           (ev) => send({ op: "session.event", sessionId: m.sessionId, ev }),
         );
         sessions.set(m.sessionId, session);
@@ -136,6 +149,16 @@ async function handle(m: ToMachine) {
       return terms.get(m.termId)?.proc.terminal?.resize(m.cols, m.rows);
     case "term.close":
       return terms.get(m.termId)?.proc.kill();
+    case "ext": {
+      const e = exts.get(m.ns);
+      if (!e) return m.id ? api.reply(m, { error: `no machine extension ${m.ns}` }) : undefined;
+      try {
+        await e.handle(m, api);
+      } catch (err) {
+        if (m.id) api.reply(m, { error: (err as Error).message });
+      }
+      return;
+    }
     case "exec": {
       const p = Bun.spawn(m.cmd, { cwd: m.cwd ?? home, stdout: "pipe", stderr: "pipe" });
       const timer = m.timeoutMs ? setTimeout(() => p.kill(), m.timeoutMs) : null;
@@ -155,6 +178,7 @@ function must(k: string): string {
 for (const sig of ["SIGTERM", "SIGINT"] as const)
   process.on(sig, () => {
     for (const h of Object.values(hosts)) h.shutdown();
+    for (const e of MACHINE_EXTS) e.shutdown?.();
     for (const s of sessions.values()) s.close();
     process.exit(0);
   });

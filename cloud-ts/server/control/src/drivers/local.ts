@@ -4,7 +4,7 @@ import type { MachineSize } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
 import type { MachineBoot, MachineDriver } from "./types.ts";
 
-const MACHINE_MAIN = resolve(import.meta.dir, "../../../machine/src/main.ts");
+const MACHINE_MAIN = resolve(import.meta.dir, "../../../../apps/machine/src/main.ts");
 
 /**
  * Machines as local processes, each with its own home folder. For development and for
@@ -13,6 +13,7 @@ const MACHINE_MAIN = resolve(import.meta.dir, "../../../machine/src/main.ts");
  */
 export class LocalDriver implements MachineDriver {
   readonly name = "local";
+  readonly capabilities = { pause: true, snapshot: true, resize: false, exec: false };
   private procs = new Map<string, ReturnType<typeof Bun.spawn>>();
   constructor(private readonly root: string) {
     mkdirSync(root, { recursive: true });
@@ -36,6 +37,7 @@ export class LocalDriver implements MachineDriver {
         CLOUD_TS_HOME: home,
         CLOUD_TS_WARM: boot.warm,
         CLOUD_TS_BOOT_T0: String(Date.now()),
+        ...boot.env,
       },
       stdout: "inherit",
       stderr: "inherit",

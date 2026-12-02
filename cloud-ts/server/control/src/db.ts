@@ -1,20 +1,16 @@
-import { Database } from "bun:sqlite";
 import type { ChatEvent, MachineInfo, StoredEvent, ThreadInfo } from "@cloud-ts/protocol";
+import type { SqlDb } from "./sql.ts";
 
 /**
- * The control plane's store. bun:sqlite in WAL mode locally; the same interface is meant to
- * back onto a Durable Object's SQLite storage when deployed (one object per team), so the
- * code above it does not change.
+ * The control plane's core tables (machines, threads, event log) on a `SqlDb`: bun:sqlite
+ * locally, a Durable Object's SQLite when deployed (one object per team).
  */
 export class Store {
-  readonly db: Database;
   private pendingEvents: { threadId: string; e: StoredEvent }[] = [];
   private flushScheduled = false;
 
-  constructor(path: string) {
-    this.db = new Database(path, { create: true });
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-    this.db.exec(`
+  constructor(readonly sql: SqlDb) {
+    sql.exec(`
       CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS threads (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, json TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS events (thread_id TEXT NOT NULL, seq INTEGER NOT NULL, ts INTEGER NOT NULL, ev TEXT NOT NULL,
@@ -23,22 +19,18 @@ export class Store {
   }
 
   putMachine(m: MachineInfo) {
-    this.db.query("INSERT OR REPLACE INTO machines (id, json) VALUES (?, ?)").run(m.id, JSON.stringify(m));
+    this.sql.run("INSERT OR REPLACE INTO machines (id, json) VALUES (?, ?)", m.id, JSON.stringify(m));
   }
   machines(): MachineInfo[] {
-    return this.db
-      .query<{ json: string }, []>("SELECT json FROM machines")
-      .all()
-      .map((r) => JSON.parse(r.json) as MachineInfo);
+    return this.sql.all<{ json: string }>("SELECT json FROM machines").map((r) => JSON.parse(r.json) as MachineInfo);
   }
 
   putThread(t: ThreadInfo) {
-    this.db.query("INSERT OR REPLACE INTO threads (id, created_at, json) VALUES (?, ?, ?)").run(t.id, t.createdAt, JSON.stringify(t));
+    this.sql.run("INSERT OR REPLACE INTO threads (id, created_at, json) VALUES (?, ?, ?)", t.id, t.createdAt, JSON.stringify(t));
   }
   threads(limit = 200): ThreadInfo[] {
-    return this.db
-      .query<{ json: string }, [number]>("SELECT json FROM threads ORDER BY created_at DESC LIMIT ?")
-      .all(limit)
+    return this.sql
+      .all<{ json: string }>("SELECT json FROM threads ORDER BY created_at DESC LIMIT ?", limit)
       .map((r) => JSON.parse(r.json) as ThreadInfo);
   }
 
@@ -47,7 +39,7 @@ export class Store {
     this.pendingEvents.push({ threadId, e });
     if (!this.flushScheduled) {
       this.flushScheduled = true;
-      setImmediate(() => this.flush());
+      queueMicrotask(() => setTimeout(() => this.flush(), 0));
     }
   }
 
@@ -55,19 +47,16 @@ export class Store {
     this.flushScheduled = false;
     if (!this.pendingEvents.length) return;
     const batch = this.pendingEvents.splice(0);
-    const ins = this.db.query("INSERT OR REPLACE INTO events (thread_id, seq, ts, ev) VALUES (?, ?, ?, ?)");
-    this.db.transaction(() => {
-      for (const { threadId, e } of batch) ins.run(threadId, e.seq, e.ts, JSON.stringify(e.ev));
-    })();
+    this.sql.transaction(() => {
+      for (const { threadId, e } of batch)
+        this.sql.run("INSERT OR REPLACE INTO events (thread_id, seq, ts, ev) VALUES (?, ?, ?, ?)", threadId, e.seq, e.ts, JSON.stringify(e.ev));
+    });
   }
 
   events(threadId: string, since = 0): StoredEvent[] {
     this.flush();
-    return this.db
-      .query<{ seq: number; ts: number; ev: string }, [string, number]>(
-        "SELECT seq, ts, ev FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq",
-      )
-      .all(threadId, since)
+    return this.sql
+      .all<{ seq: number; ts: number; ev: string }>("SELECT seq, ts, ev FROM events WHERE thread_id = ? AND seq > ? ORDER BY seq", threadId, since)
       .map((r) => ({ seq: r.seq, ts: r.ts, ev: JSON.parse(r.ev) as ChatEvent }));
   }
 }

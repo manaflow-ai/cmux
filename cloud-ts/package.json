@@ -4,11 +4,12 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "server/*"
   ],
   "scripts": {
-    "dev": "bun --hot apps/control/src/main.ts",
-    "start": "bun apps/control/src/main.ts",
+    "dev": "bun --hot server/control/src/main.ts",
+    "start": "bun server/control/src/main.ts",
     "machine": "bun apps/machine/src/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit -p .",

@@ -2,10 +2,12 @@ import type {
   AgentKind,
   ChatEvent,
   CreateThreadRequest,
+  Ext,
   FromControl,
   FromMachine,
   MachineInfo,
   MachineSize,
+  Principal,
   StartMarks,
   StoredEvent,
   ThreadInfo,
@@ -14,11 +16,12 @@ import type {
 import { newId } from "@cloud-ts/protocol";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
+import type { Feature, FeatureCtx, LiveClient } from "./features/types.ts";
 
-export type Subscriber = { send(m: FromControl): void };
+export type Subscriber = LiveClient;
 type Link = { send(m: ToMachine): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number };
 
-type Machine = MachineInfo & { providerId: string; token: string };
+export type Machine = MachineInfo & { providerId: string; token: string };
 
 export type ControlOpts = {
   store: Store;
@@ -27,11 +30,30 @@ export type ControlOpts = {
   pool: Partial<Record<MachineSize, number>>; // warm machines kept per size
   warmAgents: string; // CLOUD_TS_WARM for new machines, e.g. "claude:1"
   idlePauseMs: number; // pause a non-pooled machine idle this long; 0: never
+  features?: Feature[];
+  env?: Record<string, string | undefined>;
 };
+
+export type CreateMachineOpts = {
+  size: MachineSize;
+  pooled?: boolean;
+  name?: string;
+  snapshot?: string;
+  teamId?: string | null;
+  environmentId?: string | null;
+};
+
+type ExtReply = Extract<FromMachine, { op: "ext" }>;
+
+/** True when a principal may see a team-scoped record (records without a team are public). */
+export function visibleTo(p: Principal | null | undefined, teamId: string | null | undefined) {
+  return !p || !teamId || p.teamId === teamId;
+}
 
 /**
  * The control plane's logic, independent of the HTTP server: machines and their links,
- * the warm pool, threads and their event logs, and the start path with its marks.
+ * the warm pool, threads and their event logs, the start path with its marks, and the
+ * feature hooks (see features/types.ts).
  */
 export class Control {
   readonly machines = new Map<string, Machine>();
@@ -43,48 +65,98 @@ export class Control {
   private globalSubs = new Set<Subscriber>();
   private t0 = new Map<string, number>(); // threadId -> start time (performance.now)
   private termOwners = new Map<string, { machineId: string; sub: Subscriber }>();
+  private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: Timer | null = null;
+  readonly features: Feature[];
+  readonly ctx: FeatureCtx;
 
   constructor(private readonly o: ControlOpts) {
+    this.features = o.features ?? [];
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
       this.threads.set(t.id, t);
       this.bySession.set(t.sessionId, t.id);
     }
+    const self = this;
+    this.ctx = {
+      control: this,
+      sql: o.store.sql,
+      driver: o.driver,
+      env: o.env ?? process.env,
+      sendToMachine: (id, m) => {
+        const l = self.links.get(id);
+        if (!l) return false;
+        l.send(m);
+        return true;
+      },
+      requestMachine: (id, ns, type, body, timeoutMs = 120_000) => self.requestMachine(id, ns, type, body, timeoutMs),
+      broadcast: (m) => {
+        for (const s of self.globalSubs) s.send(m);
+      },
+    };
     if (o.idlePauseMs) this.idleTimer = setInterval(() => void this.pauseIdle(), Math.min(o.idlePauseMs, 30_000));
+  }
+
+  /** Runs every feature's init. Call once after construction, before serving. */
+  async init() {
+    for (const f of this.features) await f.init?.(this.ctx);
   }
 
   // ---------- machines ----------
 
-  private boot(m: Machine): MachineBoot {
-    return { machineId: m.id, token: m.token, controlUrl: this.o.controlUrl(), warm: this.o.warmAgents };
+  private async boot(m: Machine): Promise<MachineBoot> {
+    const env: Record<string, string> = {};
+    for (const f of this.features) Object.assign(env, (await f.machineEnv?.(this.machineInfo(m), this.ctx)) ?? {});
+    return { machineId: m.id, token: m.token, controlUrl: this.o.controlUrl(), warm: this.o.warmAgents, env };
   }
 
   private setMachine(m: Machine, patch: Partial<Machine>) {
     Object.assign(m, patch);
     this.o.store.putMachine(m);
-    const { providerId: _p, token: _t, ...info } = m;
-    for (const s of this.globalSubs) s.send({ op: "machine", machine: info });
+    for (const s of this.globalSubs) s.send({ op: "machine", machine: this.machineInfo(m) });
   }
 
-  async createMachine(size: MachineSize, pooled: boolean, name?: string): Promise<Machine> {
+  /** Patch a machine's record (name, keep, ttlAt, …) and tell clients. */
+  updateMachine(id: string, patch: Partial<MachineInfo>) {
+    const m = this.machines.get(id);
+    if (!m) throw new Error(`no machine ${id}`);
+    this.setMachine(m, patch);
+    return this.machineInfo(m);
+  }
+
+  getMachine(id: string): MachineInfo | undefined {
+    const m = this.machines.get(id);
+    return m && this.machineInfo(m);
+  }
+
+  providerId(id: string): string | undefined {
+    return this.machines.get(id)?.providerId;
+  }
+
+  isLinked(id: string) {
+    return this.links.has(id);
+  }
+
+  async createMachine(o: CreateMachineOpts): Promise<Machine> {
     const now = Date.now();
     const m: Machine = {
       id: newId("m"),
-      name: name ?? `machine-${this.machines.size + 1}`,
-      size,
+      name: o.name ?? `machine-${this.machines.size + 1}`,
+      size: o.size,
       state: "creating",
       driver: this.o.driver.name,
       createdAt: now,
       lastActiveAt: now,
-      pooled,
+      pooled: !!o.pooled,
+      teamId: o.teamId ?? null,
+      environmentId: o.environmentId ?? null,
       providerId: "",
       token: newId("tok"),
     };
     this.machines.set(m.id, m);
     this.setMachine(m, {});
-    const { providerId } = await this.o.driver.create({ size, boot: this.boot(m) });
-    this.setMachine(m, { providerId, state: "booting" });
+    const { providerId } = await this.o.driver.create({ size: o.size, boot: await this.boot(m), snapshot: o.snapshot });
+    this.setMachine(m, { providerId, state: this.links.has(m.id) ? "ready" : "booting" });
     return m;
   }
 
@@ -93,8 +165,10 @@ export class Control {
     return info;
   }
 
-  listMachines(): MachineInfo[] {
-    return [...this.machines.values()].filter((m) => m.state !== "deleted").map((m) => this.machineInfo(m));
+  listMachines(p?: Principal | null): MachineInfo[] {
+    return [...this.machines.values()]
+      .filter((m) => m.state !== "deleted" && visibleTo(p, m.teamId))
+      .map((m) => this.machineInfo(m));
   }
 
   async pauseMachine(id: string) {
@@ -110,8 +184,8 @@ export class Control {
     if (!m) throw new Error("no such machine");
     if (m.state !== "paused") return;
     this.setMachine(m, { state: "resuming" });
-    await this.o.driver.resume(m.providerId, this.boot(m));
-    // A SIGCONT'd process keeps its socket; a cold-booted one says hello again.
+    await this.o.driver.resume(m.providerId, await this.boot(m));
+    // A memory-resumed agent keeps its socket; a cold-booted one says hello again.
     if (this.links.has(m.id)) this.setMachine(m, { state: "ready" });
   }
 
@@ -135,22 +209,22 @@ export class Control {
   refillPool() {
     for (const [size, want] of Object.entries(this.o.pool) as [MachineSize, number][]) {
       const have = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted").length;
-      for (let i = have; i < want; i++) void this.createMachine(size, true, `pool-${size}`);
+      for (let i = have; i < want; i++) void this.createMachine({ size, pooled: true, name: `pool-${size}` });
     }
   }
 
-  private claimPooled(size: MachineSize): Machine | null {
+  private claimPooled(size: MachineSize, teamId: string | null): Machine | null {
     // Prefer one whose link is up and whose agents are warm; else any booting one.
     const cands = [...this.machines.values()].filter((m) => m.pooled && m.size === size && m.state !== "deleted");
     cands.sort((a, b) => Number(this.links.has(b.id)) - Number(this.links.has(a.id)));
     const m = cands[0];
     if (!m) return null;
-    this.setMachine(m, { pooled: false, name: `chat-${m.id.slice(2, 10)}` });
+    this.setMachine(m, { pooled: false, name: `chat-${m.id.slice(2, 10)}`, teamId });
     this.refillPool();
     return m;
   }
 
-  private waitLink(machineId: string): Promise<Link> {
+  waitLink(machineId: string): Promise<Link> {
     const l = this.links.get(machineId);
     if (l) return Promise.resolve(l);
     return new Promise((res) => {
@@ -163,9 +237,11 @@ export class Control {
   private async pauseIdle() {
     const now = Date.now();
     for (const m of this.machines.values()) {
-      if (m.pooled || m.state !== "ready") continue;
+      if (m.pooled || m.keep || m.state !== "ready") continue;
+      const limit = m.idlePauseMs ?? this.o.idlePauseMs;
+      if (!limit) continue;
       const busy = [...this.threads.values()].some((t) => t.machineId === m.id && t.status === "working");
-      if (!busy && now - m.lastActiveAt > this.o.idlePauseMs) await this.pauseMachine(m.id);
+      if (!busy && now - m.lastActiveAt > limit) await this.pauseMachine(m.id);
     }
   }
 
@@ -175,9 +251,13 @@ export class Control {
     return this.machines.get(machineId)?.token;
   }
 
-  onMachineOpen(machineId: string, send: (m: ToMachine) => void): Link {
-    const link: Link = { send, warm: {}, connectedAt: Date.now() };
-    return link;
+  onMachineOpen(_machineId: string, send: (m: ToMachine) => void): Link {
+    return { send, warm: {}, connectedAt: Date.now() };
+  }
+
+  /** Warm harness counts the machine last reported. */
+  warmCounts(machineId: string): Partial<Record<AgentKind, number>> {
+    return this.links.get(machineId)?.warm ?? {};
   }
 
   onMachineMessage(machineId: string, link: Link, msg: FromMachine) {
@@ -187,7 +267,7 @@ export class Control {
       case "hello": {
         link.warm = msg.warm;
         this.links.set(machineId, link);
-        if (m.state !== "busy") this.setMachine(m, { state: "ready" });
+        if (m.state !== "busy" && m.state !== "creating") this.setMachine(m, { state: "ready" });
         for (const w of this.linkWaiters.get(machineId) ?? []) w(link);
         this.linkWaiters.delete(machineId);
         return;
@@ -224,7 +304,45 @@ export class Control {
         return;
       case "pong":
         return;
+      case "ext":
+        return this.onMachineExt(machineId, msg);
     }
+  }
+
+  private onMachineExt(machineId: string, msg: ExtReply) {
+    if (msg.id && msg.type.endsWith(".result")) {
+      const w = this.extWaiters.get(msg.id);
+      if (w) {
+        this.extWaiters.delete(msg.id);
+        const b = msg.body as { error?: string } | undefined;
+        if (b && typeof b === "object" && typeof b.error === "string") w.reject(new Error(b.error));
+        else w.resolve(msg.body);
+        return;
+      }
+    }
+    for (const f of this.features) f.onMachineExt?.(machineId, msg, this.ctx);
+  }
+
+  private async requestMachine<T>(machineId: string, ns: string, type: string, body: unknown, timeoutMs: number): Promise<T> {
+    const link = await this.waitLink(machineId);
+    const id = newId("rq");
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.extWaiters.delete(id);
+        reject(new Error(`${ns}/${type} timed out`));
+      }, timeoutMs);
+      this.extWaiters.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolve(v as T);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      });
+      link.send({ op: "ext", ns, type, id, body });
+    });
   }
 
   onMachineClose(machineId: string, link: Link) {
@@ -255,19 +373,33 @@ export class Control {
     this.o.store.putThread(t);
     const msg: FromControl = { op: "thread", thread: t };
     for (const s of this.subs.get(t.id) ?? []) s.send(msg);
-    for (const s of this.globalSubs) s.send(msg);
+    for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send(msg);
   }
 
-  private append(threadId: string, ev: ChatEvent) {
+  /** Patch a thread's record (title, projectId, …) and tell clients. */
+  updateThread(id: string, patch: Partial<ThreadInfo>) {
+    const t = this.threads.get(id);
+    if (!t) throw new Error(`no thread ${id}`);
+    this.setThread(t, patch);
+    return t;
+  }
+
+  /** Append a chat event to a thread's log (also usable by features, e.g. a system note). */
+  append(threadId: string, ev: ChatEvent) {
     const t = this.threads.get(threadId)!;
     const e: StoredEvent = { seq: ++t.lastSeq, ts: Date.now(), ev };
     this.o.store.appendEvent(threadId, e);
     const msg: FromControl = { op: "event", threadId, e };
     for (const s of this.subs.get(threadId) ?? []) s.send(msg);
+    for (const f of this.features) f.onThreadEvent?.(t, e, this.ctx);
   }
 
-  listThreads(): ThreadInfo[] {
-    return [...this.threads.values()].sort((a, b) => b.createdAt - a.createdAt);
+  events(threadId: string, since = 0) {
+    return this.o.store.events(threadId, since);
+  }
+
+  listThreads(p?: Principal | null): ThreadInfo[] {
+    return [...this.threads.values()].filter((t) => visibleTo(p, t.teamId)).sort((a, b) => b.createdAt - a.createdAt);
   }
 
   getThread(id: string) {
@@ -279,7 +411,7 @@ export class Control {
    * then places the machine and starts the agent with the first prompt pipelined into the
    * same message, so no round trip separates "agent ready" from "prompt sent".
    */
-  createThread(req: CreateThreadRequest): ThreadInfo {
+  createThread(req: CreateThreadRequest, principal: Principal | null = null): ThreadInfo {
     const t0 = performance.now();
     const id = newId("th");
     const t: ThreadInfo = {
@@ -293,33 +425,51 @@ export class Control {
       lastSeq: 0,
       status: "starting",
       marks: { received: 0 },
+      teamId: principal?.teamId ?? null,
+      createdBy: principal?.userId ?? null,
+      projectId: req.projectId ?? null,
+      effort: req.effort ?? null,
+      mode: req.mode ?? null,
+      repo: req.repo ?? null,
+      cwd: req.cwd ?? null,
     };
     this.threads.set(id, t);
     this.bySession.set(t.sessionId, id);
     this.t0.set(id, t0);
     this.o.store.putThread(t);
     if (req.prompt) this.append(id, { t: "user", text: req.prompt });
-    for (const s of this.globalSubs) s.send({ op: "thread", thread: t });
-    void this.place(t, req).catch((e) => {
+    for (const s of this.globalSubs) if (visibleTo(s.principal, t.teamId)) s.send({ op: "thread", thread: t });
+    for (const f of this.features) f.onThreadCreated?.(t, principal, this.ctx);
+    void this.place(t, req, principal).catch((e) => {
       this.append(id, { t: "error", message: (e as Error).message });
       this.setThread(t, { status: "error" });
     });
     return t;
   }
 
-  private async place(t: ThreadInfo, req: CreateThreadRequest) {
+  private async place(t: ThreadInfo, req: CreateThreadRequest, principal: Principal | null) {
     const size = req.size ?? "sm";
     let m: Machine | null = null;
     let path: StartMarks["path"];
-    if (req.machineId) {
+    for (const f of this.features) {
+      const r = await f.placeThread?.(req, principal, this.ctx);
+      if (r) {
+        m = this.machines.get(r.machineId) ?? null;
+        path = m && this.links.has(m.id) ? "warm" : "cold";
+        break;
+      }
+    }
+    if (m) {
+      // placed by a feature
+    } else if (req.machineId) {
       m = this.machines.get(req.machineId) ?? null;
       if (!m) throw new Error(`no machine ${req.machineId}`);
       path = m.state === "paused" ? "resume" : "warm";
       if (m.state === "paused") await this.resumeMachine(m.id);
-    } else if (req.usePool !== false && (m = this.claimPooled(size))) {
+    } else if (req.usePool !== false && (m = this.claimPooled(size, principal?.teamId ?? null))) {
       path = "pool";
     } else {
-      m = await this.createMachine(size, false);
+      m = await this.createMachine({ size, teamId: principal?.teamId ?? null });
       path = "cold";
     }
     t.marks.path = path;
@@ -328,7 +478,25 @@ export class Control {
     const link = await this.waitLink(m.id);
     this.mark(t.id, "machine_ready");
     m.lastActiveAt = Date.now();
-    link.send({ op: "session.start", sessionId: t.sessionId, agent: t.agent, model: t.model ?? undefined, prompt: req.prompt });
+    let cwd = req.cwd;
+    let env: Record<string, string> | undefined;
+    for (const f of this.features) {
+      const r = await f.beforeSessionStart?.({ thread: t, machine: this.machineInfo(m), req }, this.ctx);
+      if (r?.cwd) cwd = r.cwd;
+      if (r?.env) env = { ...env, ...r.env };
+    }
+    if (cwd && cwd !== t.cwd) this.setThread(t, { cwd });
+    link.send({
+      op: "session.start",
+      sessionId: t.sessionId,
+      agent: t.agent,
+      model: t.model ?? undefined,
+      effort: t.effort ?? undefined,
+      mode: t.mode ?? undefined,
+      cwd,
+      env,
+      prompt: req.prompt,
+    });
     this.mark(t.id, "session_sent");
     if (req.prompt) this.mark(t.id, "prompt_sent");
   }
@@ -357,7 +525,7 @@ export class Control {
 
   subscribe(threadId: string, sub: Subscriber, since = 0) {
     const t = this.threads.get(threadId);
-    if (!t) return sub.send({ op: "error", message: `no thread ${threadId}` });
+    if (!t || !visibleTo(sub.principal, t.teamId)) return sub.send({ op: "error", message: `no thread ${threadId}` });
     let set = this.subs.get(threadId);
     if (!set) this.subs.set(threadId, (set = new Set()));
     set.add(sub);
@@ -371,6 +539,10 @@ export class Control {
 
   subscribeAll(sub: Subscriber) {
     this.globalSubs.add(sub);
+  }
+
+  onClientExt(sub: Subscriber, msg: Ext) {
+    for (const f of this.features) f.onClientExt?.(sub, msg, this.ctx);
   }
 
   dropSubscriber(sub: Subscriber) {
@@ -402,6 +574,7 @@ export class Control {
 
   shutdown() {
     if (this.idleTimer) clearInterval(this.idleTimer);
+    for (const f of this.features) f.shutdown?.();
     this.o.store.flush();
   }
 }

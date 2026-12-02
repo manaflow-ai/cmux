@@ -1,12 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { FromControl, ThreadInfo } from "@cloud-ts/protocol";
-import { compact } from "../apps/control/src/db.ts";
-import { start } from "../apps/control/src/main.ts";
+import { compact } from "../server/control/src/db.ts";
+import { start } from "../server/control/src/main.ts";
 
-let app: ReturnType<typeof start>;
+let app: Awaited<ReturnType<typeof start>>;
 
-beforeAll(() => {
-  app = start({ port: 0, dataDir: `/tmp/cloud-ts-test-${process.pid}`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
+beforeAll(async () => {
+  app = await start({ port: 0, dataDir: `/tmp/cloud-ts-test-${process.pid}`, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
 });
 afterAll(() => app.stop());
 
@@ -94,6 +94,7 @@ test("exec and a terminal run on the machine", async () => {
   expect(r.stdout).toBe("hi\n");
   let out = "";
   await app.control.termOpen(m.id, "t1", 80, 24, {
+    principal: null,
     send: (msg) => {
       if (msg.op === "term.data") out += Buffer.from(msg.data, "base64").toString();
     },

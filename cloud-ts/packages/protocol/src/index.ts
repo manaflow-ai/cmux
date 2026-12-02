@@ -5,6 +5,25 @@
 export const PROTOCOL_VERSION = 1;
 
 export type AgentKind = "echo" | "claude" | "codex";
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export type PermissionMode = "default" | "acceptEdits" | "plan" | "bypassPermissions";
+export type RepoRef = { owner: string; name: string; ref?: string };
+
+/** Who a request acts as. The accounts workstream fills it in; the default is one local admin. */
+export type Principal = {
+  kind: "user" | "machine" | "service";
+  userId: string;
+  teamId: string;
+  role: "admin" | "member";
+  sessionId?: string;
+};
+
+/**
+ * Extension envelope, on every socket in both directions. A workstream adds an area by
+ * defining its bodies in packages/protocol/src/ext/<ns>.ts and handling its `ns`; the core
+ * unions never change. `id` pairs a request with its reply (`type` ends in ".result").
+ */
+export type Ext = { op: "ext"; ns: string; type: string; id?: string; body?: unknown };
 export type MachineSize = "sm" | "md" | "lg" | "xl" | "2xl";
 export type MachineState = "creating" | "booting" | "ready" | "busy" | "pausing" | "paused" | "resuming" | "deleted" | "error";
 
@@ -36,7 +55,17 @@ export type StartMarks = Partial<
 
 // ---- control plane -> machine agent ----
 export type ToMachine =
-  | { op: "session.start"; sessionId: string; agent: AgentKind; model?: string; cwd?: string; prompt?: string; env?: Record<string, string> }
+  | {
+      op: "session.start";
+      sessionId: string;
+      agent: AgentKind;
+      model?: string;
+      effort?: Effort;
+      mode?: PermissionMode;
+      cwd?: string;
+      prompt?: string;
+      env?: Record<string, string>;
+    }
   | { op: "session.prompt"; sessionId: string; text: string }
   | { op: "session.cancel"; sessionId: string }
   | { op: "session.permission"; sessionId: string; requestId: string; optionId: string }
@@ -45,7 +74,8 @@ export type ToMachine =
   | { op: "term.resize"; termId: string; cols: number; rows: number }
   | { op: "term.close"; termId: string }
   | { op: "exec"; reqId: string; cmd: string[]; cwd?: string; timeoutMs?: number }
-  | { op: "ping"; at: number };
+  | { op: "ping"; at: number }
+  | Ext;
 
 // ---- machine agent -> control plane ----
 export type FromMachine =
@@ -56,7 +86,8 @@ export type FromMachine =
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
   | { op: "exec.result"; reqId: string; code: number | null; stdout: string; stderr: string }
-  | { op: "pong"; at: number };
+  | { op: "pong"; at: number }
+  | Ext;
 
 // ---- client <-> control plane (WS /v1/live) ----
 export type ToControl =
@@ -68,7 +99,8 @@ export type ToControl =
   | { op: "term.open"; machineId: string; termId: string; cols: number; rows: number }
   | { op: "term.input"; termId: string; data: string }
   | { op: "term.resize"; termId: string; cols: number; rows: number }
-  | { op: "term.close"; termId: string };
+  | { op: "term.close"; termId: string }
+  | Ext;
 
 export type FromControl =
   | { op: "snapshot"; threadId: string; events: StoredEvent[]; thread: ThreadInfo }
@@ -77,7 +109,8 @@ export type FromControl =
   | { op: "machine"; machine: MachineInfo }
   | { op: "term.data"; termId: string; data: string }
   | { op: "term.exit"; termId: string; code: number | null }
-  | { op: "error"; message: string };
+  | { op: "error"; message: string }
+  | Ext;
 
 export type MachineInfo = {
   id: string;
@@ -88,6 +121,11 @@ export type MachineInfo = {
   createdAt: number;
   lastActiveAt: number;
   pooled: boolean;
+  teamId?: string | null;
+  keep?: boolean; // never idle-paused
+  ttlAt?: number | null; // deleted after this time
+  idlePauseMs?: number | null; // per-machine override
+  environmentId?: string | null;
 };
 
 export type ThreadInfo = {
@@ -101,6 +139,13 @@ export type ThreadInfo = {
   lastSeq: number;
   status: "starting" | "ready" | "working" | "idle" | "error";
   marks: StartMarks;
+  teamId?: string | null;
+  createdBy?: string | null;
+  projectId?: string | null;
+  effort?: Effort | null;
+  mode?: PermissionMode | null;
+  repo?: RepoRef | null;
+  cwd?: string | null;
 };
 
 // ---- HTTP ----
@@ -112,6 +157,12 @@ export type CreateThreadRequest = {
   size?: MachineSize;
   usePool?: boolean; // default true
   title?: string;
+  effort?: Effort;
+  mode?: PermissionMode;
+  cwd?: string; // a folder on the machine
+  repo?: RepoRef; // clone and start there (environments/repos workstream)
+  environmentId?: string; // boot from this environment's snapshot
+  projectId?: string;
 };
 export type CreateThreadResponse = { thread: ThreadInfo };
 

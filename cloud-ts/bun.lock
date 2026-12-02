@@ -16,9 +16,6 @@
         "typescript": "^5.9.0",
       },
     },
-    "apps/control": {
-      "name": "@cloud-ts/control",
-    },
     "apps/machine": {
       "name": "@cloud-ts/machine",
     },
@@ -27,6 +24,9 @@
     },
     "packages/protocol": {
       "name": "@cloud-ts/protocol",
+    },
+    "server/control": {
+      "name": "@cloud-ts/control",
     },
   },
   "packages": {
@@ -56,7 +56,7 @@
 
     "@babel/runtime": ["@babel/runtime@7.29.16", "", {}, "sha512-LKBjGopxrQE0aFucNL69OyyyF143MOWUULEOftU3oCgyD35Sy84UUpVnt/sNvTb7ZmCyALSt7om+fojlW35zYQ=="],
 
-    "@cloud-ts/control": ["@cloud-ts/control@workspace:apps/control"],
+    "@cloud-ts/control": ["@cloud-ts/control@workspace:server/control"],
 
     "@cloud-ts/machine": ["@cloud-ts/machine@workspace:apps/machine"],
 
