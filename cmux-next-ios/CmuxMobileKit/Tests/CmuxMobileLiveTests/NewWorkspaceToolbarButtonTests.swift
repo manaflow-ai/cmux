@@ -106,7 +106,7 @@ import UIKit
                                        onSnapshotHeld: { listedContinuation.yield(()) })
         defer { line.finish() }
         let prepared = await WorkspaceSync.prepare(line, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
-        let binding = Task { await sync.bind(prepared, macID: mac) }
+        let binding = Task { await sync.bind(prepared, macID: mac, owner: MockMacLink()) }
         _ = try await replayValue(listed) { _ in true }
         for _ in 0..<200 where !(sync.daemon != nil && sync.isSettingUp) { await Task.yield() }
         try #require(sync.daemon != nil && sync.isSettingUp)
@@ -148,7 +148,7 @@ import UIKit
         settle(2)
         #expect(!opened.isEmpty, "tapping the enabled New Workspace toolbar button did not create a workspace")
 
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     @Test(.timeLimit(.minutes(1))) func newWorkspaceToolbarButtonReEnablesAfterChannelLossAndRebind() async throws {
@@ -178,7 +178,7 @@ import UIKit
 
         let first = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "first"))
         defer { first.finish() }
-        await sync.bind(first, macID: mac)
+        await sync.bind(first, macID: mac, owner: MockMacLink())
 
         let host = UIHostingController(rootView: NavigationStack {
             WorkspacesList(store: store, creator: creator, open: { _ in })
@@ -203,7 +203,7 @@ import UIKit
                                          onSnapshotHeld: { listedContinuation.yield(()) })
         defer { second.finish() }
         let prepared = await WorkspaceSync.prepare(second, deviceID: "test", deviceName: "iPhone", macID: mac, sendsKnown: false)
-        let binding = Task { await sync.bind(prepared, macID: mac) }
+        let binding = Task { await sync.bind(prepared, macID: mac, owner: MockMacLink()) }
         _ = try await replayValue(listed) { _ in true }
         for _ in 0..<200 where !(sync.daemon != nil && sync.isSettingUp) { await Task.yield() }
 
@@ -219,7 +219,7 @@ import UIKit
         #expect(recovered.control?.isEnabled ?? true,
                 "New Workspace control stayed disabled after channel rebind finished: \(describeItems(in: window))")
 
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 
     @Test(.timeLimit(.minutes(1))) func newWorkspaceToolbarButtonEnablesWhenBackendAttachesAndLinkMarksMacOnline() async throws {
@@ -260,7 +260,7 @@ import UIKit
         let sync = WorkspaceSync(deviceID: "test", deviceName: "iPhone")
         let channel = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "live"))
         defer { channel.finish() }
-        await sync.bind(channel, macID: mac)
+        await sync.bind(channel, macID: mac, owner: MockMacLink())
 
         creator.backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
         store.macConnection[mac] = .connected
@@ -271,7 +271,7 @@ import UIKit
         #expect(enabled.control?.isEnabled ?? true,
                 "New Workspace control stayed disabled after backend attached: \(describeItems(in: window))")
 
-        await sync.bind(nil, macID: mac)
+        await sync.unbind()
     }
 }
 #endif
