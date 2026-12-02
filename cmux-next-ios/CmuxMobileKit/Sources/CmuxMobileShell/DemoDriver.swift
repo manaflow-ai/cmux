@@ -989,7 +989,11 @@ struct DemoDriver {
               let model = shell.terminalTabs.model(forTabID: tab.id) else { return step("live-attach no model") }
         await until(30) { model.connectionState.isAttached }
         await pause(1.5)
-        step("live-attach ready")
+        // The leg owns the tray: a tile an earlier leg left in this terminal's composer would be
+        // `attachments.first` (the upload the waits below watch) and an extra tile after the cancel.
+        let stale = model.attachments.count
+        while !model.attachments.isEmpty { model.demoRemoveFirstAttachment() }
+        step("live-attach ready (\(stale) earlier tile(s) cleared)")
         model.demoAttachVideo(at: URL(fileURLWithPath: path))
         step("live-attach tile added: \(model.attachments.count) attachment(s), \(model.demoUploadState())")
         guard await until(180, { model.demoUploadAcked }) else {
@@ -1007,7 +1011,12 @@ struct DemoDriver {
         guard model.isUploading else { return step("live-attach no pending send") }
         model.cancelSend()
         guard !model.isUploading, model.composerText == draft, model.attachments.count == 1,
-              model.demoUploadState() == "none" else { return step("live-attach no cancelled draft") }
+              model.demoUploadState() == "none" else {
+            // Which of the four the cancel missed, so a red run names it (pair-e2e prints this line).
+            let kept = model.composerText == draft ? "kept" : "\(model.composerText.count) chars"
+            return step("live-attach no cancelled draft: uploading=\(model.isUploading) draft=\(kept) "
+                + "attachments=\(model.attachments.count) upload=\(model.demoUploadState())")
+        }
         model.demoRemoveFirstAttachment()
         let nonce = String(UUID().uuidString.prefix(8))
         let marker = "attach-\(nonce)"
@@ -1039,9 +1048,15 @@ struct DemoDriver {
         let sendDirectory = root + "/sent"
         model.composerText = "cd " + ComposerSubmit.shellQuoted(firstDirectory)
         model.send()
-        guard await until(30, { model.attachmentSender?.uploadDestination?.cwd == firstDirectory }),
-              let original = model.demoPickAttachmentImage() else {
-            step("live-attach no image-pick"); return false
+        // Two causes, named apart so a red run says which: the terminal never reported the new cwd
+        // (the upload destination the pick needs), or the pick itself returned nothing.
+        guard await until(30, { model.attachmentSender?.uploadDestination?.cwd == firstDirectory }) else {
+            let cwd = model.attachmentSender?.uploadDestination?.cwd ?? "none"
+            let sender = model.attachmentSender == nil ? "no sender" : "sender"
+            step("live-attach no image-pick: cwd=\(cwd) want=\(firstDirectory) \(sender)"); return false
+        }
+        guard let original = model.demoPickAttachmentImage() else {
+            step("live-attach no image-pick: the pick returned nothing at cwd \(firstDirectory)"); return false
         }
         guard await until(60, {
             guard let tile = model.attachments.first else { return false }
