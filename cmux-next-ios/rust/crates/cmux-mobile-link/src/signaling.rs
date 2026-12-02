@@ -339,8 +339,6 @@ pub enum SignalingError {
 /// whole timeout.
 pub const KEEPALIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 pub const KEEPALIVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
-/// How long the WebSocket upgrade may take before the attempt fails and the caller retries.
-pub const CONNECT_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 /// A socket that heard nothing for this long missed the pong to its last keepalive: one
 /// [`KEEPALIVE_INTERVAL`] plus room for a slow network's round trip. A live socket always hears
 /// within it; one that did not was half open through a suspension or a sleep, or its path died.
@@ -575,19 +573,7 @@ impl SignalingClient {
                     .map_err(|_| SignalingError::BadUrl("build space is not a header value".into()))?,
             );
         }
-        // Opened on the liveness thread (`liveness.rs`), so its reads, writes and keepalive run
-        // there too. Within `CONNECT_WAIT`: an upgrade a loaded host or a lost answer stalls
-        // would otherwise hold the reconnect, and the Mac stays offline, with no end.
-        let connecting = crate::liveness::spawn(async move {
-            match tokio::time::timeout(CONNECT_WAIT, open_socket(request, egress)).await {
-                Ok(connected) => connected,
-                Err(_) => Err(SignalingError::Connect(format!(
-                    "no answer to the upgrade within {}s",
-                    CONNECT_WAIT.as_secs()
-                ))),
-            }
-        });
-        let socket = connecting.await.map_err(|e| SignalingError::Connect(e.to_string()))??;
+        let socket = open_socket(request, egress).await?;
         let (sink, mut source) = socket.split();
         let out = Arc::new(SendQueue::default());
         let (incoming_tx, incoming_rx) = mpsc::unbounded_channel();
@@ -608,9 +594,9 @@ impl SignalingClient {
             link_stat_refused: std::sync::atomic::AtomicBool::new(false),
         });
         let pinger = Arc::clone(&out);
-        crate::liveness::spawn(async move { out.write_out(sink).await });
+        tokio::spawn(async move { out.write_out(sink).await });
         let reader_shared = Arc::clone(&shared);
-        crate::liveness::spawn(async move {
+        tokio::spawn(async move {
             let shared = reader_shared;
             let mut keepalive = next_keepalive(tokio::time::Instant::now());
             let mut last_inbound = tokio::time::Instant::now();
@@ -618,20 +604,15 @@ impl SignalingClient {
                 let next = tokio::select! {
                     next = source.next() => next,
                     () = tokio::time::sleep_until(keepalive) => {
-                        let now = tokio::time::Instant::now();
-                        // A tick this late means this process did not run (a starved or swapping
-                        // host), not that the service went quiet: what it sent meanwhile is still
-                        // unread. The stall is not counted as silence.
-                        let late = now.saturating_duration_since(keepalive);
-                        keepalive = next_keepalive(now);
-                        if last_inbound.elapsed().saturating_sub(late) >= KEEPALIVE_TIMEOUT {
+                        keepalive = next_keepalive(tokio::time::Instant::now());
+                        if last_inbound.elapsed() >= KEEPALIVE_TIMEOUT {
                             pinger.close();
                             break "signaling keepalive timed out".to_owned();
                         }
                         for signal in keepalive_signals() {
                             let is_app_ping = matches!(&signal, Signal::Text(text) if text == APP_PING);
                             let is_ping = signal == Signal::Ping;
-                            if pinger.push_keepalive(signal).is_ok() {
+                            if pinger.push_signal(signal).is_ok() {
                                 if is_app_ping {
                                     shared.pings_unanswered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                                 } else if is_ping {

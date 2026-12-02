@@ -41,7 +41,6 @@ pub mod key_echo;
 pub mod key_paint;
 pub mod link;
 pub mod link_stat;
-mod liveness;
 pub mod mailbox_client;
 pub mod media;
 pub mod names;
