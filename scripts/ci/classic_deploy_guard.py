@@ -30,8 +30,8 @@ commit when that commit is on main between the green baseline and the push (2026
 refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
 included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is
 not READY, is older than the green baseline, or is not in the push's history, the green baseline stays. Anyone
-who can set it can deploy production directly, so trusting it grants nothing new. A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot
-all be listed.
+who can set it can deploy production directly, so trusting it grants nothing new. A push that does not contain
+the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
 Leo, 2026-11-04: "apparently the api if we change it it'll auto deploy so we wanna make extra sure we dont change
 it for clasisc".
