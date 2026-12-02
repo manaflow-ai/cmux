@@ -72,14 +72,16 @@ import Testing
         #expect(search.state == .notLoaded)
     }
 
-    @Test func theLoadsOwnSeedDoesNotForgetIt() async {
+    /// A reseed reported before the load's own rows paint changes nothing: those rows paint
+    /// over it. RemoteTmuxFullHistoryLoadStateTests routes a load's own seed through the mirror.
+    @Test func aReseedBeforeTheLoadsRowsPaintKeepsTheLoadRunning() async {
         var search: RemoteTmuxFullHistorySearch? = nil
-        var stateAfterOwnSeed: RemoteTmuxFullHistorySearch.State?
+        var stateAfterReseed: RemoteTmuxFullHistorySearch.State?
         search = RemoteTmuxFullHistorySearch(
             reseed: {
-                // The connection hands the load's seed to the mirror before the load returns.
+                // A reconnect repaints the pane while the load's captures are still in tmux.
                 search?.historyWasReseeded()
-                stateAfterOwnSeed = search?.state
+                stateAfterReseed = search?.state
                 return .loaded(historyRows: 9, truncated: false)
             },
             rerunSearch: {}
@@ -88,7 +90,7 @@ import Testing
         #expect(await search?.load() == true)
         // Still loading in between, so the button keeps its spinner and a second click
         // cannot start a second load.
-        #expect(stateAfterOwnSeed == .loading)
+        #expect(stateAfterReseed == .loading)
         #expect(search?.state == .loaded(historyRows: 9, truncated: false))
     }
 
