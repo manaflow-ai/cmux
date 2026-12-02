@@ -110,9 +110,9 @@ extension SidebarListViewComponents {
         var o = model.listOptions()
         o.showsSoleMachineHeader = true
         o.pullRequests = SidebarSessionTree.shared.pullRequests
-        if let tree = SidebarSessionTree.shared.drawn(keeping: model.selection) {
+        if let tree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows) {
             o.sessionTree = tree
-            o.parentTitles = SidebarLayout.parentTitles(tree.parents, workspaces: model.allWorkspaces)
+            o.parentTitles = model.parentTitles(tree.parents)
             // Lineage alone (an agent started a session) nests or hides rows; the keycaps and the chat history
             // stay `sidebar.sessionTree`'s.
             if DesignSettings.shared.sidebarSections.sessionTree {
@@ -200,6 +200,8 @@ extension SidebarListViewComponents {
         defer { updateHover() }
         defer { reportGooeySelection() } // after the rows took their frames: the flare follows the selected row
         let old = displayed
+        // Read before the loop below shows the new blocks: what this change pins and unpins (`SidebarPinMove`).
+        let pins = pinMove(animated: animated && !old.rows.isEmpty)
         displayed = layout
         spliceBase = nil // a reload sets it again for its own full layout
         // A splice's rows (added, taken out, moved; none for a row's new height) are its only change: nothing below walks
@@ -219,8 +221,9 @@ extension SidebarListViewComponents {
         var keep = Set<SidebarRowKey>()
         let adopting = springsRows && !old.rows.isEmpty
         // A new workspace row (Cmd-N, a script, another client) opens only with ui.animations.newWorkspace on (hq-1d).
-        let insertsWorkspace = splice.map { !$0.inserted.isEmpty }
-            ?? layout.rows.contains { if case .workspace = $0.key { old.row(for: $0.key) == nil } else { false } }
+        // An unpinned workspace's row is no new workspace: it arrives as a pin does (`SidebarPinMove`), with motion on.
+        let insertsWorkspace = splice.map { $0.inserted.contains { !pins.moves($0) } }
+            ?? layout.rows.contains { if case .workspace = $0.key { old.row(for: $0.key) == nil && !pins.moves($0.key) } else { false } }
         let animate = !adopting && animated && !old.rows.isEmpty && (!insertsWorkspace || Motion.sidebar.animates(.newWorkspace, in: window))
         // New rows open from their run's top, so only the rows below move. A row still opening that the next update
         // only pushes (Cmd-N held: each new workspace lands at the top and pushes the ones still opening down) keeps
@@ -265,8 +268,8 @@ extension SidebarListViewComponents {
             // A new row outside the rows drawn now before a reveal jump does not open (``apply(_:animated:newRowsInPlace:)``).
             // A splice's new rows are its added ones; any other change walks every row for the new ones.
             let candidates = splice.map { ($0.inserted + reopened).compactMap { layout.row(for: $0) } } ?? layout.rows
-            for row in candidates where (old.row(for: row.key) == nil && (!newRowsInPlace || frame(for: row).intersects(realize)))
-                || reopened.contains(row.key) { openingRows[row.key] = opening } // only animated applies open rows (hq-1d)
+            for row in candidates where !pins.moves(row.key) && ((old.row(for: row.key) == nil && (!newRowsInPlace || frame(for: row).intersects(realize)))
+                || reopened.contains(row.key)) { openingRows[row.key] = opening } // only animated applies open rows (hq-1d)
         } else {
             // A row this change moves while still opening stands at its new slot: it must not keep an earlier insert's
             // motion and replay it when realized later.
@@ -316,7 +319,9 @@ extension SidebarListViewComponents {
             configure(view, row: row, animated: animate || (adopting && existing != nil))
             // A row new to the layout, one that moved by itself, or one still opening that scrolls in with no view
             // (it opens in place, as `RowMotion.place` opens one on a scroll).
-            let opens = animate && existing == nil
+            // An unpinned workspace's row never opens: it stands at its slot and fades in (`SidebarRegionEnterMotion`).
+            let arrives = animate && existing == nil && old.row(for: row.key) == nil && pins.moves(row.key)
+            let opens = animate && existing == nil && !arrives
                 && (old.row(for: row.key) == nil || reopened.contains(row.key) || openingRows[row.key] != nil)
             if existing == nil || opens {
                 // The start state never animates: a recycled view shows no
@@ -345,6 +350,11 @@ extension SidebarListViewComponents {
             if suppressed.contains(row.key) {
                 view.frame = target
                 view.alphaValue = 0
+            } else if arrives {
+                // At its slot, fading in on the pin's own fade; the move below leaves it there (same frame, opaque).
+                Motion.withoutAnimation { view.alphaValue = 1 }
+                SidebarRegionEnterMotion.enter(view, at: target, animated: true)
+                targets.append((view, target))
             } else if opens {
                 appearing.append((view, target))
             } else {
@@ -383,7 +393,8 @@ extension SidebarListViewComponents {
                 // without the selection fill: that is on the new selected row already (no second one).
                 view.isSelected = false
                 leaving.append((view, view.frame))
-            } else if suppressed.contains(key) || !animate || placeholder || replaced || underCard {
+            } else if suppressed.contains(key) || !animate || placeholder || replaced || underCard || pins.moves(key) {
+                // A pinned workspace's row goes at once: its tile fades in in the block (`SidebarPinMove`).
                 recycle(view)
             } else {
                 // A leaving row fades out without the selection fill: the

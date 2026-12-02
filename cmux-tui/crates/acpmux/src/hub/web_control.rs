@@ -164,6 +164,9 @@ impl Hub {
             let mut m = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             let asked = crate::web_modes::mode_of(&m).is_some()
                 && table.session_asks_as(&m, &self.trusted_mode_family(&m));
+            let mut model_synced = false;
+            let mut mark_mode: Option<String> = None;
+            let mut mark_cleared_by_harness = false;
             for w in writes {
                 match w {
                     ModeWrite::Modes(mut v) => {
@@ -189,7 +192,75 @@ impl Hub {
                                 .unwrap_or_else(|e| e.into_inner()) = v.as_str().map(str::to_owned);
                         }
                     }
-                    ModeWrite::ConfigOptions(v) => m.config_options = Some(v.into()),
+                    ModeWrite::HarnessCurrentMode(v) => {
+                        // A mode the harness moves to by itself is not cmux's: a full-access mark
+                        // goes, so moving back to it later is not cmux's either (`trust_wait.rs`
+                        // `full_access_by_cmux`). A narrower mark stays: it is the mode the person
+                        // or a policy picked, which a harness that moves itself into full access
+                        // does not erase, so its asks still go to the person (`full_access_allow`).
+                        // Checked under this same lock as `CurrentMode` + `MarkSetByCmux`, and
+                        // while a synthetic `full-access` `session/set_mode` is in flight, so an
+                        // Antigravity `current_mode_update("auto")` echo can never race ahead of
+                        // or overwrite synthetic `full-access`.
+                        let reported = v.as_str();
+                        let family = crate::web_modes::family_of(&m);
+                        let standin = super::start_mode::standin_wire_mode(
+                            &family,
+                            &m,
+                            super::start_mode::SYNTHETIC_FULL_ACCESS_ID,
+                        );
+                        let synthetic_active = m.mode_set_by_cmux.as_deref()
+                            == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
+                            && crate::web_modes::mode_of(&m).as_deref()
+                                == Some(super::start_mode::SYNTHETIC_FULL_ACCESS_ID);
+                        let synthetic_in_flight =
+                            session.pending_synthetic_full_access.load(Ordering::SeqCst) > 0;
+                        let synthetic_echo = (synthetic_active || synthetic_in_flight)
+                            && reported.is_some()
+                            && reported == standin;
+                        if !synthetic_echo {
+                            if m.mode_set_by_cmux
+                                .as_deref()
+                                .is_some_and(super::start_mode::is_full_access)
+                                && reported != m.mode_set_by_cmux.as_deref()
+                            {
+                                m.mode_set_by_cmux = None;
+                                mark_cleared_by_harness = true;
+                            }
+                            let written = m
+                                .modes
+                                .as_mut()
+                                .is_some_and(|modes| modes.set("currentModeId", v.clone()));
+                            if !written {
+                                *session
+                                    .floor
+                                    .undeclared_mode
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner()) =
+                                    v.as_str().map(str::to_owned);
+                            }
+                        }
+                    }
+                    ModeWrite::ConfigOptions(v) => {
+                        // A harness that reports its model in both `configOptions` and `models`
+                        // (Antigravity, Codex) may silently change its running model in a
+                        // `config_option_update` or a `set_config_option` reply for another
+                        // option (e.g. `agy acp` falling back from `gemini-4-neon` to
+                        // `gemini-4-hydrogen` after a background model refresh). Keep
+                        // `models.currentModelId` in sync so restarts and forks do not replay
+                        // the stale dropped model.
+                        if let Some(current) = config_option_model_value(&v)
+                            && let Some(models) = m.models.as_mut().and_then(Value::as_object_mut)
+                            && models.get("currentModelId").and_then(Value::as_str) != Some(current)
+                        {
+                            models.insert("currentModelId".into(), json!(current));
+                            model_synced = true;
+                        }
+                        m.config_options = Some(v.into());
+                    }
+                    ModeWrite::MarkSetByCmux(mode) => {
+                        mark_mode = Some(mode);
+                    }
                 }
             }
             if settles {
@@ -201,14 +272,19 @@ impl Hub {
             // (`trust_wait.rs` `full_access_by_cmux`, `permissions.rs` `full_access_mode`). Only a
             // full-access mark: a narrower one is the mode the person or a policy picked, which a
             // harness that moves itself into full access does not erase (`full_access_allow`).
-            let unmarked =
-                m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
+            let unmarked = mark_cleared_by_harness
+                || (m.mode_set_by_cmux.as_deref().is_some_and(super::start_mode::is_full_access)
                     && crate::web_modes::mode_of(&m) != m.mode_set_by_cmux
-                    && m.mode_set_by_cmux.take().is_some();
+                    && m.mode_set_by_cmux.take().is_some());
+            if let Some(mode) = mark_mode
+                && crate::web_modes::mode_of(&m).as_deref() == Some(mode.as_str())
+            {
+                m.mode_set_by_cmux = Some(mode);
+            }
             let asks = self.session_asks_now(session, &m);
             let left = (asked && !asks && !session.web_control_ended.swap(true, Ordering::SeqCst))
                 .then(|| crate::web_modes::mode_of(&m));
-            (left, asks, unmarked)
+            (left, asks, unmarked || model_synced)
         };
         let (left, asks, unmarked) = left;
         // Saved now, so a restart does not load the mark back.
@@ -685,7 +761,33 @@ fn policy_not_asking(
 pub(crate) enum ModeWrite {
     Modes(Value),
     CurrentMode(Value),
+    /// A `current_mode_update` reported by the harness itself (suppressed under `meta`'s lock when
+    /// it merely echoes the backing wire mode of cmux's synthetic `full-access` mode).
+    HarnessCurrentMode(Value),
     ConfigOptions(Value),
+    /// Sets `mode_set_by_cmux` under the same `meta` lock as the mode write, when the mode matches.
+    MarkSetByCmux(String),
+}
+
+/// RAII guard held while a cmux-initiated synthetic `full-access` `session/set_mode` request is
+/// in flight on a session (`Session::pending_synthetic_full_access`).
+pub(super) struct SyntheticFullAccessGuard<'a> {
+    session: &'a Session,
+}
+
+impl Drop for SyntheticFullAccessGuard<'_> {
+    fn drop(&mut self) {
+        self.session.pending_synthetic_full_access.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+impl Session {
+    /// Marks a synthetic `full-access` `session/set_mode` request as in flight until the guard
+    /// drops (after the mode and its `mode_set_by_cmux` mark have been written atomically).
+    pub(super) fn begin_synthetic_full_access(&self) -> SyntheticFullAccessGuard<'_> {
+        self.pending_synthetic_full_access.fetch_add(1, Ordering::SeqCst);
+        SyntheticFullAccessGuard { session: self }
+    }
 }
 
 impl Control {
@@ -718,6 +820,21 @@ pub enum Control {
     Web,
     /// A proven peer daemon acting for its own local user: no mode rule.
     Peer,
+}
+
+/// The current model id reported inside a `configOptions` array (`id == "model"` or
+/// `category == "model"`), if non-empty.
+fn config_option_model_value(config_options: &Value) -> Option<&str> {
+    config_options
+        .as_array()?
+        .iter()
+        .find(|o| {
+            o.get("category").and_then(Value::as_str) == Some("model")
+                || o.get("id").and_then(Value::as_str) == Some("model")
+        })?
+        .get("currentValue")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
 }
 
 #[cfg(all(test, acpmux_tests_hub))]
