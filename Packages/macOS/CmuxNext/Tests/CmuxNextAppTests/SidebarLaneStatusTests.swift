@@ -124,7 +124,7 @@ import Testing
         let filter: (WorkspaceModel) -> Bool = { fixture.lanes.keepsWorkspace($0, turns: fixture.turns) }
         #expect(Self.activity(fixture.sections(workspaceFilter: filter)).count == 4)
 
-        fixture.lanes.lanes["s-idle"] = nil
+        fixture.lanes.set("s-idle", nil) // its `session_changed`: purged
         let shown = Self.activity(fixture.sections(workspaceFilter: filter))
         #expect(shown["idle"] == nil, "a purged acpmux session does not linger as a row")
         #expect(shown.count == 3)
@@ -138,7 +138,7 @@ import Testing
         let fixture = try Fixture()
         fixture.lanes.live = true
         let filter: (WorkspaceModel) -> Bool = { fixture.lanes.keepsWorkspace($0, turns: fixture.turns) }
-        fixture.lanes.lanes["s-idle"] = nil
+        fixture.lanes.set("s-idle", nil)
         #expect(Self.activity(fixture.sections(workspaceFilter: filter)).count == 3)
 
         // The watch closes (`AgentTurnStateFeed.lost`): not live, no lanes until it reconnects.
@@ -156,13 +156,54 @@ import Testing
         #expect(Set(Self.activity(fixture.sections(workspaceFilter: filter)).keys) == ["working", "waiting", "failed"])
     }
 
+    /// Leo 2026-11-30: "sometimes this entire workspace just seems to disappear from teh sidebar and i have to right
+    /// click the back button in order to get to you guysx again and only then does the row appear on teh sidebar". The
+    /// filter read a session missing from the watch as gone: after a reconnect (an acpmux restart, sleep, a socket
+    /// blip) or a resync, a page that did not list the chat yet (acpmux still reloading it) hid its workspace, and a
+    /// chat started during the gap was hidden too, until something touched the session again (opening the chat).
+    /// Only a session whose end the watch reported hides a row now.
+    @Test func aChatMissingFromAReconnectPageKeepsItsWorkspaceRow() throws {
+        let fixture = try Fixture()
+        fixture.lanes.live = true
+        let filter: (WorkspaceModel) -> Bool = { fixture.lanes.keepsWorkspace($0, turns: fixture.turns) }
+        #expect(Self.activity(fixture.sections(workspaceFilter: filter)).count == 4)
+
+        // The watch closes, and a chat starts while it is down.
+        fixture.lanes.live = false
+        fixture.lanes.lanes = [:]
+        let started = Self.workspace(5, "started", session: "s-started", harness: "claude")
+        let tree = fixture.store.workspaces.count
+        fixture.store.apply(snapshot: DaemonTree(workspaces: (1...4).map { id in
+            Self.workspace(UInt64(id), ["working", "waiting", "failed", "idle"][id - 1],
+                           session: ["s-working", "s-waiting", "s-failed", "s-idle"][id - 1],
+                           harness: ["claude", "codex", "opencode", "gemini"][id - 1])
+        } + [started]))
+        #expect(fixture.store.workspaces.count == tree + 1)
+        #expect(Self.activity(fixture.sections(workspaceFilter: filter))["started"] != nil,
+                "a chat that started while the watch was down vanished from the sidebar")
+
+        // The reconnect's first page lists only some chats: acpmux is still reloading the rest.
+        for (session, state) in [("s-working", "working"), ("s-waiting", "input")] {
+            fixture.lanes.lanes[session] = try Self.lane(session, state)
+        }
+        fixture.lanes.live = true
+        let shown = Self.activity(fixture.sections(workspaceFilter: filter))
+        #expect(Set(shown.keys) == ["working", "waiting", "failed", "idle", "started"],
+                "a chat the page did not list yet dropped its workspace row")
+
+        // Its end, reported: now it goes.
+        fixture.lanes.lanes["s-idle"] = try Self.lane("s-idle", "idle")
+        fixture.lanes.set("s-idle", nil)
+        #expect(Self.activity(fixture.sections(workspaceFilter: filter))["idle"] == nil)
+    }
+
     @Test func aStaleAgentTabDoesNotDropAWorkspaceWithOtherContent() throws {
         let fixture = try Fixture()
         fixture.lanes.live = true
         let mixed = Self.workspaceWithTerminal(5, "mixed", session: "s-mixed", harness: "codex")
         fixture.store.apply(snapshot: DaemonTree(workspaces: [mixed]))
         let workspace = try #require(fixture.store.workspaces.first)
-        fixture.lanes.lanes["s-mixed"] = nil
+        fixture.lanes.set("s-mixed", nil)
         #expect(fixture.lanes.keepsWorkspace(workspace, turns: fixture.turns))
 
         var unbound = Self.workspace(6, "unbound", session: "s-unused", harness: "codex")
