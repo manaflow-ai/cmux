@@ -15,10 +15,9 @@ extension WorkspaceRowView {
         return NSValue(point: NSPoint(x: title.frame.minX, y: title.frame.minY + (title.font.ascender * scale).rounded() / scale))
     }
     override var titleInk: NSColor? { title.textColor }
+    override var titleEditMaxX: CGFloat { title.frame.width > 0 ? min(bounds.width - Metrics.space3, title.frame.maxX) : bounds.width - Metrics.space3 }
     override func setTitleHidden(_ hidden: Bool) {
-        renaming = hidden
-        title.isHidden = hidden
-        needsLayout = true
+        (renaming, title.isHidden, needsLayout, needsDisplay) = (hidden, hidden, true, true)
         if hidden { title.stopMarquee() }
     }
 
@@ -92,7 +91,7 @@ extension WorkspaceRowView {
             agentMark.setTint(waits ? Palette.statusAttention : agentMarkFallbackColor.map(SidebarStyle.color) ?? Palette.textSecondary)
             // Fills, no borders but the focus ring below: drop target, selection, multi-selection or on screen, hover.
             let fill = isDropTarget || isSelected ? Palette.selectionFill : isSecondarySelected || isOnScreen ? Palette.secondarySelectionFill
-                : isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills ? Palette.hoverFill : nil
+                : (renaming || (isHovered && !isPlaceholderRow && DesignSettings.shared.showsHoverFills)) ? Palette.hoverFill : nil
             let painted = colorFill() ?? fill // `workspaceColors.indicatorStyle` (#25653): fill or rail
             paintFill(painted)
             // The one border: the focus ring of the group this row stands for, as its header draws it.
@@ -191,7 +190,7 @@ extension WorkspaceRowView {
             trailing = columns.trailingEdge(before: prBadge.frame)
         }
         let hoverCloses = isClosable
-        let showClose = revealsHoverControls && !isShowingPlaceholder && hoverCloses
+        let showClose = revealsHoverControls && !isShowingPlaceholder && hoverCloses && !renaming
         let showMore = !isPlaceholderRow && onMore != nil && revealsHoverControls && !renaming
         // An end action owns the column. Tree controls and chips remain visible and clickable
         // to its left, even when an idle row has no status mark reserving that slot. A row with none
