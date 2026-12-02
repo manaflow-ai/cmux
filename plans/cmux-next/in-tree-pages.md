@@ -117,7 +117,9 @@ The code of every row is kept for the switch off.
 ## Harnesses
 
 `cef-layer-verify.py --mode intree`, `cef-layer-ab.py --modes off,intree`, `cef-resize-sync-bench.py --modes
-off,intree`, `overlay-live-check.py --in-tree on|off`, `split-resize-bench.py --in-tree on|off`. Each sets the switch
+off,intree`, `overlay-live-check.py --in-tree on|off`, `split-resize-bench.py --in-tree on|off`, and the perf cron's
+cef-resize part (`cef-resize-cron.py --in-tree on`, in its perf-cron args; its window-resize commit rows are budgeted
+at the in-tree fence's one-frame cap). Each sets the switch
 through `CMUX_IN_TREE_PAGES` (and the tunables file where it writes one), reads `debug.cef in_tree` back, refuses a
 run whose app reports another mode, and records both in its JSON (`scripts/cmux-next/in_tree_mode.py`).
 

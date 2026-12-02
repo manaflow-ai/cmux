@@ -1295,6 +1295,8 @@ class WebUiTests(unittest.TestCase):
         missed) and the frame's commit under half a display frame, from pane-perf-terminal.py --browser's summary."""
         self.assertIn("cef-resize", FLEET, "a Mac part on the measure host")
         self.assertIn("--config=bench", cron.PART_BY_NAME["cef-resize"]["args"])
+        self.assertIn("--in-tree=on", cron.PART_BY_NAME["cef-resize"]["args"],
+                      "in-tree pages by name: a run of another mode gives no rows, and the args rebase the rows")
         self.assertEqual(cron.part_for_row("cef_resize.drag.4x2.missed@cmux20-bench"), "cef-resize")
         self.assertEqual(cron.part_for_row("cef_resize.window-zoom.1x2.commit_p95_ms@cmux20-bench"), "cef-resize")
         spec2 = importlib.util.spec_from_file_location("cef_resize_cron", os.path.join(HERE, "..", "cef-resize-cron.py"))
@@ -1327,8 +1329,12 @@ class WebUiTests(unittest.TestCase):
         self.assertEqual(cron.target_of("cef_resize.drag.4x2.commit_p95_ms", rows["cef_resize.drag.4x2.commit_p95_ms"], 8.33),
                          4.17, "half a 120 Hz frame, not the 10 ms action latency")
         z = rows["cef_resize.window-zoom.1x2.commit_p95_ms"]
-        self.assertEqual(z["budget"], 8.34, "half the frame it ran at")
+        self.assertEqual(z["budget"], 17.0, "in tree the window's own resize waits up to its frame, rounded up "
+                                            "(CEFInTreeHosting.fenceTimeoutMs)")
         self.assertFalse(cron.over_target("cef_resize.window-zoom.1x2.commit_p95_ms", z, 16.67))
+        hosted = {r["name"]: r for r in cr.rows_from({**summary, "in_tree": "off"})}
+        self.assertEqual(hosted["cef_resize.window-zoom.1x2.commit_p95_ms"]["budget"], 8.34,
+                         "a layer-hosted page: half the frame it ran at")
         self.assertTrue(cron.frame_sensitive("cef_resize.drag.4x2.missed", rows["cef_resize.drag.4x2.missed"]))
         self.assertFalse(cron.REPORT_ONLY_ROW_RE.match("cef_resize.drag.4x2.missed"), "judged, not report-only")
         self.assertEqual(len(cr.missing_from(cr.rows_from({}))), 5, "no report: every layout and action is missing")

@@ -16,7 +16,7 @@ process is /usr/local/bin/tailscaled), this tool measures the rows that need no 
   (on by default). The other rows show a Chromium page too (cmdt-first, window-resize, every loaded row's CPU page). So
   `run` launches every cmux app with CMUX_IN_TREE_PAGES=0 (in_tree_mode.py), whatever rows it measures, until
   debug.key and debug.mouse scroll have in-tree routes; a launch whose app reports another mode is "not run", and
-  each cmux entry records the mode it ran (`in_tree_requested`, `in_tree`).
+  each cmux entry that launched records the mode it read (`in_tree_requested`, `in_tree`), a "not run" one too.
 
 Every latency sample is "the bench's send stamp -> the frame's time" in both arms (Chrome: `send_ms`). The hop from
 the keyboard through WindowServer to the app is in NO number, and the two frame clocks differ (cmux: the display
@@ -257,7 +257,9 @@ class Cmux:
         problem = in_tree_mode.mismatch(self.in_tree_requested, self.in_tree_status)
         if problem:
             self.quit()
-            raise NotRun(f"cmux: {problem}")
+            error = NotRun(f"cmux: {problem}")
+            error.fields = in_tree_mode.record(self.in_tree_requested, self.in_tree_status)  # cmux_row keeps the mode
+            raise error
         pause(3.0)
         return self
 
@@ -780,7 +782,8 @@ def cmux_row(bundle, out, server, screen, hz, row, load, run_index, note="", dis
             return row_movie({**base, "status": "invalid", **result, "reason": fault}, cmux.movies)
         return row_movie({**base, "status": "measured", **result}, cmux.movies)
     except NotRun as error:
-        return row_movie({**base, "status": "not run", "reason": str(error)}, cmux.movies if cmux else [])
+        return row_movie({**base, **getattr(error, "fields", {}), "status": "not run", "reason": str(error)},
+                         cmux.movies if cmux else [])
     except Exception as error:  # noqa: BLE001  one run's failure is that run's "not run", never the bench's end
         return row_movie({**base, "status": "not run", "reason": f"{type(error).__name__}: {error}"[:300]},
                          cmux.movies if cmux else [])

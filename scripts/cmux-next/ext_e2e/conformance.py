@@ -277,7 +277,7 @@ class Run:
         self.app = TaggedApp(self.tag, extensions=extensions, log_dir=self.run_dir, in_tree="off").launch()
         self.log(f"app pid {self.app.process.pid}, collector {self.collector.url}, cdp {self.app.cdp_port}")
         # If the app reports another mode, those two checks give the reason.
-        problem = in_tree_mode.mismatch("off", in_tree_mode.read(lambda method: self.app.call(method).get("result")))
+        problem = in_tree_mode.mismatch("off", in_tree_mode.read(in_tree_mode.from_reply(self.app.call)))
         self.in_tree_problem = problem and f"{problem}: the app must start with CMUX_IN_TREE_PAGES=0 (ext_e2e/app.py)"
         if self.in_tree_problem:
             self.log(self.in_tree_problem)

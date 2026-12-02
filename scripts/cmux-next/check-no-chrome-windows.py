@@ -182,7 +182,7 @@ def main():
     # The "in page" sources send keys to the page's child window (App.key: debug.key target page), which exists only
     # with in-tree pages off, and they are on by default. This script attaches, so it can only check the mode.
     if any(name.endswith(" in page") for name, _ in SOURCES if chosen(name)):
-        problem = in_tree_mode.mismatch("off", in_tree_mode.read(lambda method: app.call(method).get("result")))
+        problem = in_tree_mode.mismatch("off", in_tree_mode.read(in_tree_mode.from_reply(app.call)))
         if problem:
             print(f"{problem}: launch the app with CMUX_IN_TREE_PAGES=0, or leave out the 'in page' sources (--only)",
                   file=sys.stderr)

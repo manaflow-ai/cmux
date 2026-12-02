@@ -51,6 +51,17 @@ def read(rpc):
     return reply.get("in_tree")
 
 
+def from_reply(call):
+    """`read`'s rpc for a client whose `call(method)` answers the socket's whole reply (`ok`, `result`, `error`): a
+    refused call gives its error, so `read` names it in its `unread: ...`."""
+    def rpc(method):
+        reply = call(method)
+        if not isinstance(reply, dict):
+            return None
+        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
+    return rpc
+
+
 def mismatch(choice, status):
     """Why a run asked for `choice` does not have it (None when it does, or when the harness kept the build's mode).
     An engine without the in-tree calls (`unsupported_fork: ...`: an engine before fork API 39, x86_64) keeps child-window
