@@ -56,6 +56,7 @@ extension EngineBridge {
         guard let window = webView?.window else { return false }
         hostCalls.confirming = true
         defer { hostCalls.confirming = false }
+        // dialog-keys-exempt: CmuxNextEngine reaches no CmuxDialogCenter (it depends on CmuxNextCompat only); move the confirmation behind a host seam the agent pane fills
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = EngineNetworkStrings.confirmTitle
