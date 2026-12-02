@@ -8,7 +8,7 @@ struct BrowserExternalAppConsentTests {
         let suite = "BrowserExternalAppConsentTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let apps = BrowserExternalApps(defaults: defaults)
+        let apps = BrowserExternalApps(defaults: defaults, opener: { Issue.record("opened \($0) for real") })
         let site = "https://example.test"
 
         for scheme in ["slack", "zoommtg", "zoom", "mailto", "tel", "vscode", "custom"] {
@@ -153,7 +153,8 @@ struct BrowserExternalAppConsentTests {
     private static func apps() throws -> (BrowserExternalApps, () -> Void) {
         let suite = "BrowserExternalAppConsentTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
-        return (BrowserExternalApps(defaults: defaults, ownSchemes: ["cmux-nightly"]), { defaults.removePersistentDomain(forName: suite) })
+        return (BrowserExternalApps(defaults: defaults, ownSchemes: ["cmux-nightly"], opener: { Issue.record("opened \($0) for real") }),
+                { defaults.removePersistentDomain(forName: suite) })
     }
 }
 
@@ -166,7 +167,8 @@ struct BrowserExternalAppNoAppTests {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [], appFor: { _ in nil })
+        var opened: [URL] = []
+        let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [], appFor: { _ in nil }, opener: { opened.append($0) })
         var clock = Date(timeIntervalSince1970: 1_000)
         apps.now = { clock }
         var asked: [(BrowserPromptKind, String)] = []
@@ -190,6 +192,7 @@ struct BrowserExternalAppNoAppTests {
         apps.open(back, from: page, engine: .webkit, userGesture: false) { kind, site, _ in asked.append((kind, site)) }
         #expect(asked.count == 2)
         #expect(BrowserPrompt(kind: .noAppForScheme(scheme: "vscode"), origin: "", completion: { _ in }).dismissalResponse == .cancel)
+        #expect(opened.isEmpty, "a scheme no app opens is never handed to Launch Services")
     }
 
     /// A sign-in popup that ends on the same scheme a second after its opener did is told too: the quiet
@@ -198,7 +201,8 @@ struct BrowserExternalAppNoAppTests {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [], appFor: { _ in nil })
+        var opened: [URL] = []
+        let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [], appFor: { _ in nil }, opener: { opened.append($0) })
         var clock = Date(timeIntervalSince1970: 1_000)
         apps.now = { clock }
         var asked: [String] = []
@@ -211,6 +215,7 @@ struct BrowserExternalAppNoAppTests {
         // The same tab retrying stays quiet.
         apps.open(back, from: URL(string: "https://login.example.test/cb"), userGesture: false, tab: ObjectIdentifier(popup)) { _, site, _ in asked.append(site) }
         #expect(asked.count == 2)
+        #expect(opened.isEmpty)
         withExtendedLifetime((opener, popup)) {}
     }
 
@@ -218,10 +223,19 @@ struct BrowserExternalAppNoAppTests {
         let suite = "BrowserExternalAppNoAppTests-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        var opened: [URL] = []
         let apps = BrowserExternalApps(defaults: defaults, ownSchemes: [],
-                                       appFor: { _ in URL(fileURLWithPath: "/Applications/Visual Studio Code.app") })
-        var asked: [BrowserPromptKind] = []
-        apps.open(try #require(URL(string: "vscode://auth?code=1")), from: nil, engine: .cef, userGesture: false) { kind, _, _ in asked.append(kind) }
+                                       appFor: { _ in URL(fileURLWithPath: "/Applications/Visual Studio Code.app") },
+                                       opener: { opened.append($0) })
+        var asked: [BrowserPromptKind] = [], answer: ((BrowserPromptResponse) -> Void)?
+        let back = try #require(URL(string: "vscode://auth?code=1"))
+        apps.open(back, from: nil, engine: .cef, userGesture: false) { kind, _, reply in asked.append(kind); answer = reply }
         #expect(asked == [.openExternalApp(app: "Visual Studio Code", scheme: "vscode")])
+        #expect(opened.isEmpty, "asking opens nothing")
+        // Open goes through the injected opener, never Launch Services (a test that reached the real open
+        // left an alert on every CI Mac's screen, 2026-11-30).
+        let reply = try #require(answer)
+        reply(.allowOnce)
+        #expect(opened == [back])
     }
 }

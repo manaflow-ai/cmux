@@ -116,12 +116,18 @@ public final class BrowserExternalApps {
     private struct NoAppKey: Hashable { let tab: ObjectIdentifier?; let scheme: String }
     private static let noAppQuiet: TimeInterval = 5
     var now: () -> Date = Date.init
+    /// Hands a URL to its app (Launch Services). Tests pass a recorder: a unit test that reached the
+    /// real open put a CoreServicesUIAgent "no application set to open vscode://auth?code=1" alert on
+    /// the unattended screen of every CI Mac that ran it (cmux17, cmuxs-mac-mini-6, 2026-11-30).
+    let opener: @MainActor (URL) -> Void
 
     init(defaults: UserDefaults = .standard, ownSchemes: Set<String>? = nil,
-         appFor: @escaping @MainActor (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) }) {
+         appFor: @escaping @MainActor (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
+         opener: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.openInBackground($0) }) {
         self.defaults = defaults
         self.ownSchemes = ownSchemes ?? Self.schemes(in: Bundle.main.infoDictionary)
         self.appFor = appFor
+        self.opener = opener
     }
 
     /// The URL schemes an Info.plist registers, lowercased.
@@ -234,6 +240,6 @@ public final class BrowserExternalApps {
             return
         }
         #endif
-        NSWorkspace.shared.openInBackground(url)
+        opener(url)
     }
 }

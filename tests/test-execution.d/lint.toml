@@ -35,5 +35,9 @@ path = "tests/test_lint_stored_dispatch_work_items.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_lint_test_workspace_opens.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_lint_xcstrings.py"
 lane = "linux-guard"
