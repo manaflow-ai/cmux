@@ -35,6 +35,16 @@ import Testing
         #expect(TmuxGlobPattern(pattern, caseInsensitive: false).matchesWhole(text) == expected)
     }
 
+    @Test func aC1ControlIsAControlAndNotPrintable() {
+        // U+0080...U+009F are controls by their Unicode category, like ASCII's 0...31.
+        for scalar in ["\u{80}", "\u{9F}"] {
+            #expect(TmuxGlobPattern("[[:cntrl:]]", caseInsensitive: false).matchesWhole(scalar))
+            #expect(!TmuxGlobPattern("[[:print:]]", caseInsensitive: false).matchesWhole(scalar))
+            #expect(!TmuxGlobPattern("[[:graph:]]", caseInsensitive: false).matchesWhole(scalar))
+            #expect(!TmuxGlobPattern("[[:punct:]]", caseInsensitive: false).matchesWhole(scalar))
+        }
+    }
+
     @Test func caseFold() {
         #expect(TmuxGlobPattern("ABC", caseInsensitive: true).matchesWhole("abc"))
         #expect(TmuxGlobPattern("[A-C]", caseInsensitive: true).matchesWhole("b"))

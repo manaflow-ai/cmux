@@ -226,6 +226,27 @@ private func assertMatch(
         #expect((v2?.score ?? 0) >= (v1?.score ?? 0))
     }
 
+    /// fzf lowercases with Go's simple case mapping, which takes U+0130 (İ) to a plain i.
+    /// Its full mapping is i plus a combining dot, two scalars.
+    @Test func aDottedCapitalIFoldsToAPlainI() {
+        let algorithm = FzfAlgorithm()
+        #expect(algorithm.fuzzyMatchV2(text: "İstanbul", pattern: "ist", caseSensitive: false)?.positions == [0, 1, 2])
+        #expect(algorithm.fuzzyMatchV1(text: "İstanbul", pattern: "ist", caseSensitive: false) != nil)
+        #expect(algorithm.exactMatchNaive(text: "İstanbul", pattern: "ist", caseSensitive: false) != nil)
+        #expect(FzfQuery("İSTANBUL", caseMode: .ignore).match("istanbul") != nil)
+    }
+
+    /// The scalar case mapping relies on U+0130 being the only scalar whose full lowercase
+    /// mapping has more than one scalar.
+    @Test func onlyTheDottedCapitalILowercasesToSeveralScalars() {
+        var several: [UInt32] = []
+        for value in UInt32(0)...0x10FFFF {
+            guard let scalar = Unicode.Scalar(value), scalar.properties.changesWhenLowercased else { continue }
+            if scalar.properties.lowercaseMapping.unicodeScalars.count > 1 { several.append(value) }
+        }
+        #expect(several == [0x130])
+    }
+
     @Test func nonASCIIUppercaseFoldsWhenCaseInsensitive() {
         let algorithm = FzfAlgorithm()
         let result = algorithm.fuzzyMatchV2(text: "ÉCOLE", pattern: "école", caseSensitive: false)
