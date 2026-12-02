@@ -493,8 +493,8 @@ public final class BrowserChromeView: NSView {
         let bars = pageBars.shown
         var squares = pageStatus.shown
         if let rounded = occluded as? any BrowserRoundedOcclusionHosting {
-            let holes = bars.map { bar, glass in
-                glass.map { CEFClipShape.RoundedRect(rect: $0.convert($0.bounds, to: tab.contentView), radius: $0.cornerRadius) }
+            let holes = bars.map { bar, hole in
+                hole.map { CEFClipShape.RoundedRect(rect: $0.view.convert($0.view.bounds, to: tab.contentView), radius: $0.radius) }
                     ?? CEFClipShape.RoundedRect(rect: convert(bar.frame, to: tab.contentView), radius: 0)
             }
             if rounded.roundedOcclusions != holes { rounded.roundedOcclusions = holes }
