@@ -571,7 +571,6 @@ export function ComposerPickers({
           place: selectedPlace,
         }
       : undefined,
-    sessionId,
   );
   // Before the chat has a session (a New Tab's deferred chat, a harness still starting) the switch
   // holds every pick and applies it before the first prompt (harnessSwitch.ts), so a combo's effort
