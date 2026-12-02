@@ -361,7 +361,6 @@ try {
     // Fifty lines fold under the prompt's one Show more.
     expect(body().classList.contains("is-clamped")).toBe(true);
     expect(toggle()?.textContent).toBe(MORE);
-    // The one fold.
     expect(host.querySelectorAll("[aria-expanded]")).toHaveLength(1);
     copied.length = 0;
     await act(async () => {
@@ -430,10 +429,7 @@ try {
     }
   });
 
-  // No prompt fold animates its height (#60630, transcript-motion-model rule 7: the bubble takes its
-  // new height in one frame), so neither a mount nor a toggle reads the fold's motion styles; those
-  // computed-style reads would flush the cold send layout.
-  test("a prompt reads no animation styles on mount or when the person toggles its fold", () => {
+  test("a prompt mount does not read animation styles until the person toggles its fold", () => {
     resetTranscriptDisclosure();
     const duration = foldMotion.duration;
     const reducedMotion = foldMotion.reducedMotion;
@@ -455,7 +451,7 @@ try {
       expect(durationReads).toBe(0);
       click(toggle()!);
       expect(body().classList.contains("is-clamped")).toBe(false);
-      expect(durationReads).toBe(0);
+      expect(durationReads).toBe(1);
     } finally {
       foldMotion.duration = duration;
       foldMotion.reducedMotion = reducedMotion;

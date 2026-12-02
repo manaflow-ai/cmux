@@ -152,14 +152,6 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
     // The caller's terminal belongs to the session its environment names; an
     // explicit route targets that session's current workspace.
     let caller_route = routes_to_caller_session(global);
-    // A Cloud chat's own workspace or tab is the app's that shows the chat (cmux#66086).
-    #[cfg(unix)]
-    if caller_route
-        && let Some(code) =
-            super::cloud_host_call::run_cli(global, &plan, &socket, socket_is_derived)
-    {
-        return code;
-    }
     // An agent's terminal with no place goes beside its chat (beside.rs).
     #[cfg(unix)]
     match super::beside::run_cli(
@@ -167,7 +159,6 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         &mut plan,
         &mut request,
         &mut reader,
-        &socket,
         caller_route,
         &key_report,
     ) {
@@ -213,8 +204,7 @@ fn run_once(global: &GlobalArgs, mut plan: RequestPlan, tries: &retry::Tries) ->
         return code;
     }
     if notify_desktop::drop_unsupported(&mut reader, &socket, &mut request)
-        | created_by_stamp::stamp(&mut request)
-        | created_by_stamp::drop_unsupported(&mut reader, &socket, &mut request)
+        | workspace_created_by::drop_unsupported(&mut reader, &socket, &mut request)
         | super::launch_credential::attach(&mut reader, &socket, &mut request)
         | list_order::apply(&mut plan, &mut request, &socket)
     {
@@ -512,8 +502,6 @@ pub(super) fn response_read_timeout(
                 | cmux_tui_core::resource::ResourceOperation::GitWorktreeCreate
                 | cmux_tui_core::resource::ResourceOperation::GitWorktreeApply
                 | cmux_tui_core::resource::ResourceOperation::GitWorktreeRemove
-                | cmux_tui_core::resource::ResourceOperation::GitReviewStart
-                | cmux_tui_core::resource::ResourceOperation::GitReviewComment
         )
     ) {
         return Some(Duration::from_secs(200));
@@ -688,21 +676,23 @@ fn run_response(
                         WireOperation::Raw { .. } => result,
                     };
                     // The app's Cloud machines, the team's joined machines and the machines
-                    // acpmux reaches itself join the daemon's machine list (read at once):
-                    // each is a `cmux chat --on` target.
+                    // acpmux reaches itself join the daemon's machine list: each is a
+                    // `cmux chat --on` target.
                     #[cfg(unix)]
                     let result = match &plan.operation {
                         WireOperation::Typed(
                             cmux_tui_core::resource::ResourceOperation::MachineList,
-                        ) => super::machine_list_reads::merge(global, result),
+                        ) => super::machine_join::merge_peers(
+                            global,
+                            super::machine_join::merge(
+                                global,
+                                super::cloud_machines::merge(global, result),
+                            ),
+                        ),
                         // The app's Cloud machines' workspaces join the daemon's list.
                         WireOperation::Typed(
                             cmux_tui_core::resource::ResourceOperation::WorkspaceList,
                         ) => super::cloud_workspaces::merge(global, result),
-                        // A Screen Sharing tab carries the app's state of its share.
-                        WireOperation::Typed(
-                            cmux_tui_core::resource::ResourceOperation::TabGet,
-                        ) => super::mac_screen_view::with_tab_state(global, result),
                         _ => result,
                     };
                     let result = match list_filter::apply(reader, plan, result) {
@@ -923,9 +913,6 @@ pub(super) fn print_result(global: &GlobalArgs, plan: &RequestPlan, result: Valu
     {
         result = program_status_view::human_records(result);
     }
-    if global.output == OutputMode::Human {
-        created_by_stamp::human_rows(plan, &mut result);
-    }
     if global.output == OutputMode::Human
         && plan.view == super::command::ResponseView::ScreenText
         && let Some(text) = result.get("text").and_then(Value::as_str)
@@ -993,18 +980,10 @@ fn human_view<'a>(plan: &RequestPlan, result: &'a Value) -> std::borrow::Cow<'a,
     ) {
         return std::borrow::Cow::Owned(super::command::settings_human_rows(result));
     }
-    let workspaces = matches!(
+    let personal = matches!(
         &plan.operation,
         WireOperation::Typed(cmux_tui_core::resource::ResourceOperation::WorkspaceList)
-    );
-    if workspaces
-        && plan.filter.tree
-        && let Some(rows) = result.as_array()
-    {
-        return std::borrow::Cow::Owned(list_filter::tree_human_rows(rows));
-    }
-    let personal =
-        workspaces && plan.params.get("order").and_then(Value::as_str) == Some("personal");
+    ) && plan.params.get("order").and_then(Value::as_str) == Some("personal");
     match result.as_array() {
         Some(rows) if personal => std::borrow::Cow::Owned(Value::Array(
             rows.iter()
@@ -1306,7 +1285,6 @@ fn write_json_lines(value: &Value) -> io::Result<()> {
 
 mod agent_roster;
 mod closed_view;
-mod created_by_stamp;
 mod hints;
 mod human;
 mod list_filter;
@@ -1318,32 +1296,23 @@ mod retry;
 mod sanitize;
 mod socket;
 pub(super) mod wait_timeout;
+mod workspace_created_by;
 pub(super) use agent_roster::across as agent_roster_across;
 pub(super) use agent_roster::{NOTIFICATION_LIMIT, daemon_state_for_status};
 // terminal_talk (unix-only) reads unread notifications the same way.
 #[cfg(unix)]
 pub(super) use agent_roster::unseen_terminals;
-#[cfg(unix)]
-pub(super) use created_by_stamp::agent_session;
-pub(super) use created_by_stamp::{
-    drop_unsupported as drop_unsupported_created_by, stamp as stamp_created_by,
-};
 pub(super) use hints::connect_failure;
 #[cfg(test)]
 use human::human_text;
 use human::{append_table_row, human_cell, write_human};
 use sanitize::{sanitize_human_block, sanitize_human_cell};
+pub(super) use workspace_created_by::drop_unsupported as drop_unsupported_created_by;
 
 /// Remote-supplied error text made safe for a terminal (cx-8mla8: the chief
 /// CLI shows a daemon's own words).
 pub(in crate::cli) fn sanitize_remote_text(value: &str) -> String {
     sanitize_human_block(value)
-}
-
-/// A remote-supplied string for one line or table cell of human output: controls become inert and
-/// line breaks a visible `\n`.
-pub(in crate::cli) fn sanitize_remote_cell(value: &str) -> String {
-    sanitize_human_cell(value)
 }
 #[cfg(unix)]
 pub(super) use socket::resolve_failure_message;

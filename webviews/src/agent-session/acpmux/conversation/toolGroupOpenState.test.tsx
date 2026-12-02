@@ -541,8 +541,7 @@ test("a turn's Worked for, closed or opened, closes the lines the reader opened 
 test("closing a run line closes a thought the reader opened in it", async () => {
   const thought: AcpmuxActivity = {
     kind: "thought",
-    // Two lines, so the row opens (a thought its line holds whole opens nothing).
-    text: "Check the retry path before the cap.\nThen the callers.",
+    text: "Check the retry path before the cap. ".repeat(6),
     startedAt: 1_000,
     endedAt: 9_000,
   };

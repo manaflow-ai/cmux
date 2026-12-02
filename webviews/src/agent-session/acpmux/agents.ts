@@ -7,8 +7,7 @@ import { isDefaultChoice } from "./defaultChoice";
 const KNOWN: Record<string, string> = {
   claude: "Claude Code",
   codex: "Codex",
-  gemini: "Antigravity",
-  antigravity: "Antigravity",
+  gemini: "Gemini CLI",
   muse: "Muse Code",
   opencode: "OpenCode",
   cursor: "Cursor",

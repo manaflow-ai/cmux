@@ -33,8 +33,6 @@ import { pickerKeyAction, typesText } from "./keyboard";
 import { DEFAULT_CELL, PickerStore, type CategoryOption, type PickerCell, type PickerView } from "./store";
 import { SYMBOL_MODES, symbolRendering, type SymbolMode } from "./symbols";
 import { GridViewport, VirtualGrid } from "./VirtualGrid";
-import { intl } from "../ui/intl";
-import { KeyHint } from "../ui/KeyHint";
 
 const TONE_SAMPLES = ["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"];
 /** The grid's side padding (styles.css .icon-grid-scroll). */
@@ -360,7 +358,7 @@ export function IconPicker({
                 onClick={() => pick(active)}
               >
                 {t("iconPicker.setIcon")}
-                <KeyHint keys="↩" />
+                <kbd className="icon-keycap">↩</kbd>
               </button>
               <span className="icon-bar-divider" aria-hidden />
             </>
@@ -368,7 +366,8 @@ export function IconPicker({
           <Menu {...menuProps("actions")}>
             <MenuButton className="icon-bar-button icon-bar-actions-button">
               {t("iconPicker.actions")}
-              <KeyHint keys="⌘K" />
+              <kbd className="icon-keycap">⌘</kbd>
+              <kbd className="icon-keycap">K</kbd>
             </MenuButton>
             <MenuPopup side="top" align="end" finalFocus={searchRef} className="icon-actions-menu">
               <MenuItem disabled={!active} shortcut="↩" onSelect={() => pick(active)}>
@@ -433,9 +432,9 @@ function CategoryMenu({
   const emoji = categories.filter((option) => option.kind === "emoji");
   const symbols = categories.filter((option) => option.kind === "symbols");
   const symbolCategories = categories.filter((option) => option.kind === "symbol");
-  const count = (option: CategoryOption) => intl.NumberFormat(strings.language).format(option.count);
+  const count = (option: CategoryOption) => option.count.toLocaleString(strings.language);
   const item = (option: CategoryOption) => (
-    <MenuRadioItem key={option.id} value={option.id} trailing={count(option)}>
+    <MenuRadioItem key={option.id} value={option.id} shortcut={count(option)}>
       {option.glyph ? (
         <span className="icon-menu-emoji" aria-hidden>
           {option.glyph}

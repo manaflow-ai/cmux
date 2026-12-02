@@ -13,7 +13,6 @@ import {
   NATIVE_WIDTHS,
   PSEUDO_LOCALES,
   SCALES,
-  SHELL_DEFAULT_BACKGROUND,
   TITLE_AREA_TONES,
   WIDTHS,
   widthPx,
@@ -386,16 +385,12 @@ export function Stage({
   );
 }
 
-/** The background axis (env.ts BACKGROUNDS): a picture behind the glass, or an opaque window. */
+/** The background axis (env.ts BACKGROUNDS): an opaque window, or a picture behind the glass. */
 const BACKGROUND_LABELS: Record<(typeof BACKGROUNDS)[number], string> = {
-  painting: "Background: painting (Monet)",
   none: "Background: none (opaque)",
   light: "Background: light picture",
   dark: "Background: dark picture",
   busy: "Background: busy picture",
-  "photo-light": "Background: light photo (snowy dunes)",
-  "photo-dark": "Background: dark photo (city at night)",
-  "photo-busy": "Background: busy photo (market stall)",
 };
 
 /** The title area tone axis (env.ts TITLE_AREA_TONES): the chrome in the content's colour, or a shade apart. */
@@ -467,7 +462,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
       />
       <Select
         className={selectClass}
-        value={env.background ?? SHELL_DEFAULT_BACKGROUND}
+        value={env.background ?? "none"}
         options={backgroundOptions}
         onChange={(value) => set("background", value as GalleryEnv["background"])}
         label="Background"
@@ -690,11 +685,7 @@ export function Controls({ env, onChange }: { env: GalleryEnv; onChange: (env: G
             />
             Increase contrast
           </label>
-          <button
-            type="button"
-            className="gallery-more-reset"
-            onClick={() => onChange({ ...DEFAULT_ENV, background: SHELL_DEFAULT_BACKGROUND })}
-          >
+          <button type="button" className="gallery-more-reset" onClick={() => onChange(DEFAULT_ENV)}>
             Reset
           </button>
         </div>

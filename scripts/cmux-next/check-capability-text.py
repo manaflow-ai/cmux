@@ -18,8 +18,6 @@ Usage: check-capability-text.py [--root DIR]   (default: the repository root)
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import os
 import re
 import sys
 from pathlib import Path
@@ -50,15 +48,6 @@ ALLOWED = [
     ("cmux-tui/crates/cmux-tui-core/src/release.rs", '"update the cmux app (cmux > Check for Updates)"'),
     ("cmux-tui/crates/cmux-tui-core/src/release.rs", 'PYPI_UPDATE: &str = "uv tool upgrade cmux";'),
     ("cmux-tui/crates/cmux-tui-core/src/release.rs", '"update cmux: `{NPM_UPDATE}` (npm), `{PYPI_UPDATE}` (PyPI), or Check for Updates in the cmux app"'),
-    # The machine-agent protocol handshake refusal (RFD 0224): the peer's
-    # protocol is outside this build's range, so updating the older side is
-    # the only fix; callers append the install-channel command.
-    ("cmux-tui/crates/cmux-tui-machine-agent-protocol/src/version_range.rs", '{ "update the cmux server" } else { "update cmux" }'),
-    # The cmux Remote supervisor handshake refusal (RFD 0224): cmux Remote's
-    # protocol is below this daemon's range, so no installed CLI can serve it
-    # and updating cmux Remote is the only fix (the daemon side names its
-    # install channel's command through release.rs).
-    ("cmux-tui/crates/cmux-tui-core/src/remote_host/hello.rs", 'UPDATE_REMOTE: &str = "update cmux Remote'),
 ]
 
 
@@ -72,23 +61,12 @@ def is_test_file(path: Path) -> bool:
     )
 
 
-def load_test_modules():
-    """rust_test_modules.py beside this file (a checkout's, or the installed copy's): `-I` puts no
-    folder on sys.path. It names the files a `#[cfg(test)] mod name;` makes test code."""
-    here = os.path.dirname(os.path.abspath(__file__))
-    spec = importlib.util.spec_from_file_location("rust_test_modules", os.path.join(here, "rust_test_modules.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def violations(root: Path) -> list[str]:
     found = []
     crates = root / "cmux-tui" / "crates"
-    test_modules = load_test_modules().scan(str(crates))
     for path in sorted(crates.rglob("*.rs")):
         relative = path.relative_to(root)
-        if is_test_file(relative) or "target" in relative.parts or test_modules.contains(str(path)):
+        if is_test_file(relative) or "target" in relative.parts:
             continue
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
         for number, line in enumerate(lines, 1):

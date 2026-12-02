@@ -2,8 +2,7 @@
   "title": "Consent card of a command-only app (Standup)",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],

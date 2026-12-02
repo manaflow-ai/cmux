@@ -9,10 +9,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-/// The cmux-app manifest JSON Schema; `cmux_app_manifest::SCHEMA` is this same static, so the
-/// binary carries one copy.
-pub static MANIFEST_SCHEMA: &str =
-    include_str!("../../../cmux-app-host/schema/v2/cmux-app.schema.json");
+const MANIFEST_SCHEMA: &str = include_str!("../../../cmux-app-host/schema/v2/cmux-app.schema.json");
 
 fn app_id_regex() -> Option<&'static regex::Regex> {
     static REGEX: OnceLock<Option<regex::Regex>> = OnceLock::new();
@@ -36,5 +33,11 @@ pub fn is_valid_app_id(id: &str) -> bool {
 }
 
 #[cfg(test)]
-#[path = "app_id_tests.rs"]
-mod tests;
+mod tests {
+    #[test]
+    fn the_manifest_schema_has_an_app_id_pattern() {
+        assert!(super::app_id_pattern().is_some());
+        assert!(super::is_valid_app_id("local/web-pane"));
+        assert!(!super::is_valid_app_id("Foo/Bar"));
+    }
+}

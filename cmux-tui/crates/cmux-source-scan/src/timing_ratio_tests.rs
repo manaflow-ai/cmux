@@ -350,36 +350,6 @@ fn a_file_names_its_tests_by_crate_layout() {
     assert!(id(&mut layout, "cmux-tui/crates/demo/benches/b.rs").is_none());
 }
 
-// A `#[path]` test file is named by its declaration, not its file name: the cmux-projection
-// overlay rename bench (`#[path = "overlay_names_tests.rs"] mod names_tests;` in overlay.rs) was
-// named `overlay_names_tests::..`, so the nextest timing-alone filter on its real name
-// `overlay::names_tests::..` did not reach it and source_scan_smoke flagged it.
-#[test]
-fn a_path_declared_file_names_its_tests_by_its_declaration() {
-    let co = Checkout::demo(PRELUDE, None);
-    co.write(
-        "cmux-tui/crates/demo/src/overlay.rs",
-        "#[cfg(test)]\n#[path = \"overlay_names_tests.rs\"]\nmod names_tests;\n",
-    );
-    co.write("cmux-tui/crates/demo/src/overlay_names_tests.rs", "");
-    co.write(
-        "cmux-tui/crates/demo/src/hub/mod.rs",
-        "#[path = \"peer_x.rs\"]\npub(crate) mod peer;\n",
-    );
-    co.write("cmux-tui/crates/demo/src/hub/peer_x.rs", "");
-    let root = co.0.canonicalize().expect("exists");
-    let mut layout = Layout::default();
-    let mut id = |rel: &str| -> TestId {
-        layout.file_tests(&root.join(rel), &root).expect("the checkout reads").id(&[], "f")
-    };
-    assert_eq!(
-        id("cmux-tui/crates/demo/src/overlay_names_tests.rs").name,
-        "overlay::names_tests::f"
-    );
-    assert_eq!(id("cmux-tui/crates/demo/src/hub/peer_x.rs").name, "hub::peer::f");
-    assert_eq!(id("cmux-tui/crates/demo/src/overlay.rs").name, "overlay::f");
-}
-
 // Review of cmux#41567, F1: a wrapper macro (`dbg!`, `vec!`, a user macro over statements) hid a
 // known miss from spread_bounds, so its ratchet over the tree judged nothing there.
 

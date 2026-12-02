@@ -9,14 +9,12 @@ import { act, memo } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import { ACTIVITY_LINE } from "../src/agent-session/acpmux/conversation/turns";
 import type { RowProps } from "../src/agent-session/acpmux/rows/rowProps";
+import { RowContent } from "../src/agent-session/acpmux/VirtualTranscript";
+import { sameRowFrame } from "../src/agent-session/acpmux/virtualTranscriptModel";
+import { MessageRow } from "../src/agent-session/acpmux/rows/MessageRow";
 import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { LIVE_THINKING, THINKING } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/turns"));
-const { RowContent } = await importWithDom(() => import("../src/agent-session/acpmux/VirtualTranscript"));
-const { sameRowFrame } = await importWithDom(() => import("../src/agent-session/acpmux/virtualTranscriptModel"));
-const { MessageRow } = await importWithDom(() => import("../src/agent-session/acpmux/rows/MessageRow"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -51,11 +49,10 @@ afterAll(async () => {
 });
 
 const line = (to: string): AcpmuxRow => ({
-  id: LIVE_THINKING,
+  id: `${ACTIVITY_LINE}-u1`,
   version: 42,
   at: 1_000,
-  kind: THINKING,
-  below: true,
+  kind: ACTIVITY_LINE,
   text: "Sending message",
   doingSendTo: to,
 });
@@ -66,7 +63,7 @@ function Recipient({ row }: RowProps) {
   return <span>{row.doingSendTo}</span>;
 }
 
-test("a live line whose recipient changes under the same version draws the new recipient", async () => {
+test("an activity line whose recipient changes under the same version draws the new recipient", async () => {
   const root = createRoot(document.getElementById("root")!);
   const props = { Component: Recipient, onToggleActivity: () => {}, expanded: false };
   await act(async () => root.render(<RowContent {...props} row={line("tests")} />));
@@ -81,7 +78,7 @@ test("a live line whose recipient changes under the same version draws the new r
   await act(async () => root.unmount());
 });
 
-test("the live line's frame redraws when its recipient changes under the same version", () => {
+test("the activity line's frame redraws when its recipient changes under the same version", () => {
   expect(sameRowFrame({ row: line("tests") }, { row: line("reviewer") })).toBe(false);
   expect(sameRowFrame({ row: line("tests") }, { row: line("tests") })).toBe(true);
 });

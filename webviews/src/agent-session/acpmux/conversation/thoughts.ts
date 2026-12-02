@@ -2,8 +2,6 @@
 // thoughts in one step are one row, and a thought with nothing to read draws no row at all.
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { keptPrefix, noteKeptPrefix, PrefixFlatCache, type PrefixFlat } from "./prefixFlatMap";
-import { RowMemo } from "../../shared/rowMemo";
-import { inlineThoughtRows } from "./inlineThoughts";
 
 /// A thought shorter than this many characters (trimmed)...
 export const QUIET_THOUGHT_CHARS = 40;
@@ -58,114 +56,59 @@ export function mergeThoughts(items: readonly AcpmuxActivity[]): readonly Acpmux
   return out;
 }
 
+/// Each row as drawn: its thoughts merged and quiet ones left out (WeakMap: one result per row
+/// object, so an unchanged row keeps its identity for turnViewFrom and the row memo).
+const shaped = new WeakMap<AcpmuxRow, AcpmuxRow | null>();
+
 /// A changed row takes a fractional version no row reaches by itself, one for each `keepLast`, so
 /// the transcript draws it again when its turn stops working (permissions/askRows.ts adds 0.5).
-/// `hide`: every thought goes, not just the quiet ones (the chat's Normal level, `withoutThoughts`),
-/// save the last of a live row: the live line reads it ("Thinking" and the turn's heard clock).
-function shapeRow(row: AcpmuxRow, keepLast: boolean, hide: boolean): AcpmuxRow | null {
+function shapeRow(row: AcpmuxRow, keepLast: boolean): AcpmuxRow | null {
   const items = row.items;
   if (!items?.some(isThought)) return row;
   const merged = mergeThoughts(items);
   const kept = merged.filter(
-    (item, index) => !isThought(item) || (!hide && !isQuietThought(item)) || (keepLast && index === merged.length - 1),
+    (item, index) => !isThought(item) || !isQuietThought(item) || (keepLast && index === merged.length - 1),
   );
   if (kept.length === items.length && merged === items) return row;
   if (!kept.length) return null;
   return { ...row, items: kept, version: row.version + (keepLast ? 0.25 : 0.125) };
 }
 
-/// One way of shaping the transcript's thoughts (`withoutQuietThoughts`, `withoutThoughts`), with
-/// its own caches: each keeps its last pass, so a chat that switches level reads its rows once.
-function thoughtShaper(hide: boolean): (rows: AcpmuxRow[], live?: boolean) => AcpmuxRow[] {
-  /// Each row as drawn (WeakMap: one result per row object, so an unchanged row keeps its identity
-  /// for turnViewFrom and the row memo).
-  const shaped = new RowMemo<AcpmuxRow, AcpmuxRow | null>();
-
-  /// The last call's rows and pass, held weakly: the next call's head and output say how much of
-  /// them they kept.
-  let lastQuiet: { rows: WeakRef<AcpmuxRow[]>; read: WeakRef<PrefixFlat<AcpmuxRow, AcpmuxRow>> } | undefined;
-
-  function quietPiece(row: AcpmuxRow, keepLast: boolean): readonly AcpmuxRow[] {
-    let next: AcpmuxRow | null;
-    if (keepLast) next = shapeRow(row, true, hide);
-    else if (shaped.has(row)) next = shaped.get(row)!;
-    else {
-      next = shapeRow(row, false, hide);
-      shaped.set(row, next);
-    }
-    return next ? [next] : [];
-  }
-
-  /// One row as drawn: none for a step of quiet thoughts only (any thoughts, with `hide`), and a reply
-  /// with reasoning in its text as its thoughts and its words (``inlineThoughtRows``).
-  function quietRow(row: AcpmuxRow): readonly AcpmuxRow[] {
-    const pieces = inlineThoughtRows(row);
-    if (!pieces) return quietPiece(row, row.live === true);
-    if (row.live === true) return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
-    return pieces.flatMap((piece) => quietPiece(piece, false));
-  }
-
-  /// The live last row as drawn: its thought that may still stream stays (``shapeRow`` `keepLast`).
-  function liveRows(row: AcpmuxRow): readonly AcpmuxRow[] {
-    const pieces = inlineThoughtRows(row) ?? [row];
-    return pieces.flatMap((piece, index) => quietPiece(piece, index === pieces.length - 1));
-  }
-
-  const quietReads = new PrefixFlatCache<AcpmuxRow, AcpmuxRow>(quietRow);
-  /// Each pass's answer, with the last row it was given (a pass with another last row answers again).
-  const quietOutputs = new WeakMap<
-    PrefixFlat<AcpmuxRow, AcpmuxRow>,
-    { split: boolean; last: readonly AcpmuxRow[] | undefined; out: AcpmuxRow[] }
-  >();
-
-  return (rows, live = false) => {
-    // The pane shapes its rows on every snapshot: the rows before the last are read again only after
-    // the last one kept (prefixFlatMap.ts), so a snapshot costs the rows it changed. The last row
-    // with `live` keeps its streaming thought and is shaped on its own.
-    const split = live && rows.length > 0;
-    const previous = lastQuiet?.read.deref();
-    const head = split ? rows.slice(0, -1) : rows;
-    // The head is a new array each snapshot: it keeps as much of the last head as the rows kept of
-    // the last rows (an O(1) answer for the client's snapshots), so the pass below need not walk it.
-    const lastRows = lastQuiet?.rows.deref();
-    if (split && previous && lastRows) noteKeptPrefix(head, previous.rows, keptPrefix(lastRows, rows));
-    const read = quietReads.read(head);
-    const last = split ? liveRows(rows.at(-1)!) : undefined;
-    lastQuiet = { rows: new WeakRef(rows), read: new WeakRef(read) };
-    const kept = quietOutputs.get(read);
-    if (kept && kept.split === split && sameRows(kept.last, last)) return kept.out;
-    const same = sameUntil(read, previous);
-    const changed =
-      read.items.length !== head.length ||
-      same < head.length ||
-      (split && (last!.length !== 1 || last![0] !== rows.at(-1)));
-    const out = changed ? (last ? [...read.items, ...last] : [...read.items]) : rows;
-    // A copy keeps the last copy's leading items as far as the pass kept them.
-    const lastOut = previous && quietOutputs.get(previous)?.out;
-    if (changed && lastOut && lastOut !== out)
-      noteKeptPrefix(out, lastOut, Math.min(keptPrefix(previous!.items, read.items), previous!.items.length));
-    quietOutputs.set(read, { split, last, out });
-    return out;
-  };
-}
-
-/// The transcript's rows with the reasoning a model wrote into its reply's text drawn as thoughts
-/// (inlineThoughts.ts), each step's consecutive thoughts merged and its quiet thoughts
+/// The transcript's rows with each step's consecutive thoughts merged and its quiet thoughts
 /// (isQuietThought) left out; a step that held only quiet thoughts is left out whole. A thought
 /// that may still stream stays (the live turn's "Thinking" line reads it): the last of a row the
 /// turns mark `live`, or with `live` (the chat is working), the last of the last row. `rows` itself
-/// when nothing changes. The Thinking and Verbose levels draw these (chatDetail.ts).
-export const withoutQuietThoughts = thoughtShaper(false);
+/// when nothing changes.
+export function withoutQuietThoughts(rows: AcpmuxRow[], live = false): AcpmuxRow[] {
+  // The pane shapes its rows on every snapshot: the rows before the last are read again only after
+  // the last one kept (prefixFlatMap.ts), so a snapshot costs the rows it changed. The last row
+  // with `live` keeps its streaming thought and is shaped on its own.
+  const split = live && rows.length > 0;
+  const previous = lastQuiet?.read.deref();
+  const head = split ? rows.slice(0, -1) : rows;
+  // The head is a new array each snapshot: it keeps as much of the last head as the rows kept of
+  // the last rows (an O(1) answer for the client's snapshots), so the pass below need not walk it.
+  const lastRows = lastQuiet?.rows.deref();
+  if (split && previous && lastRows) noteKeptPrefix(head, previous.rows, keptPrefix(lastRows, rows));
+  const read = quietReads.read(head);
+  const last = split ? shapeRow(rows.at(-1)!, true) : undefined;
+  lastQuiet = { rows: new WeakRef(rows), read: new WeakRef(read) };
+  const kept = quietOutputs.get(read);
+  if (kept && kept.split === split && kept.last === last) return kept.out;
+  const same = sameUntil(read, previous);
+  const changed = read.items.length !== head.length || same < head.length || (split && last !== rows.at(-1));
+  const out = changed ? (last ? [...read.items, last] : [...read.items]) : rows;
+  // A copy keeps the last copy's leading items as far as the pass kept them.
+  const lastOut = previous && quietOutputs.get(previous)?.out;
+  if (changed && lastOut && lastOut !== out)
+    noteKeptPrefix(out, lastOut, Math.min(keptPrefix(previous!.items, read.items), previous!.items.length));
+  quietOutputs.set(read, { split, last, out });
+  return out;
+}
 
-/// As `withoutQuietThoughts`, with every thought left out, not only the quiet ones: the chat's
-/// Normal level, the default (chatDetail.ts, https://github.com/manaflow-ai/cmux/issues/66574: "the
-/// reasoning stufff still shows up which is annoying"). Only a thought that may still stream stays,
-/// for the live line's "Thinking" and its heard clock; it goes once the turn moves past it.
-export const withoutThoughts = thoughtShaper(true);
-
-/// The rows a chat draws by whether its level shows thoughts (chatDetail.ts `detailParts`).
-export const shapeThoughts = (rows: AcpmuxRow[], live: boolean, thoughts: boolean): AcpmuxRow[] =>
-  (thoughts ? withoutQuietThoughts : withoutThoughts)(rows, live);
+/// The last call's rows and pass, held weakly: the next call's head and output say how much of
+/// them they kept.
+let lastQuiet: { rows: WeakRef<AcpmuxRow[]>; read: WeakRef<PrefixFlat<AcpmuxRow, AcpmuxRow>> } | undefined;
 
 /// How many leading items of a pass are its rows' own objects (a row shaping left as it was), read
 /// only past what the pass kept of `previous`'s items and rows: a long chat's snapshot compares its
@@ -191,8 +134,24 @@ function sameUntil(read: PrefixFlat<AcpmuxRow, AcpmuxRow>, previous?: PrefixFlat
   return from;
 }
 
-const sameRows = (a: readonly AcpmuxRow[] | undefined, b: readonly AcpmuxRow[] | undefined) =>
-  a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((row, at) => row === b[at]));
+/// One row as `withoutQuietThoughts` draws it: none for a step of quiet thoughts only.
+function quietRow(row: AcpmuxRow): readonly AcpmuxRow[] {
+  let next: AcpmuxRow | null;
+  if (row.live === true) next = shapeRow(row, true);
+  else if (shaped.has(row)) next = shaped.get(row)!;
+  else {
+    next = shapeRow(row, false);
+    shaped.set(row, next);
+  }
+  return next ? [next] : [];
+}
+
+const quietReads = new PrefixFlatCache<AcpmuxRow, AcpmuxRow>(quietRow);
+/// Each pass's answer, with the last row it was given (a pass with another last row answers again).
+const quietOutputs = new WeakMap<
+  PrefixFlat<AcpmuxRow, AcpmuxRow>,
+  { split: boolean; last: AcpmuxRow | null | undefined; out: AcpmuxRow[] }
+>();
 
 /// One part of a thought's text: a heading line as its own title, or the text between headings.
 export type ThoughtPart = { title: string } | { text: string };

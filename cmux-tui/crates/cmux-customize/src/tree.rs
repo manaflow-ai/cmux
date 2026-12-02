@@ -33,10 +33,6 @@ pub enum Part {
     Keybindings,
     Themes,
     Views,
-    /// Per-surface stylesheets and the agent pane's layout file. A file the
-    /// pane reads joins this part rather than making a new one: the part is
-    /// written into every generation, and a cmux from before a new part
-    /// could not read its history back.
     Styles,
     Automations,
 }
@@ -71,9 +67,7 @@ impl Part {
             Part::Views => {
                 "your own views app (sidebar sections, panes, widgets, commands): cmux-app.json + main.js"
             }
-            Part::Styles => {
-                "per-surface stylesheets (agent-pane/theme.css and the like) and the agent pane's layout"
-            }
+            Part::Styles => "per-surface stylesheets (agent-pane/theme.css and the like)",
             Part::Automations => "automations (when X happens, do Y): one automation.json each",
         }
     }
@@ -93,11 +87,6 @@ impl Part {
 
 /// The settings file's logical path, whatever the file is called on disk.
 pub const SETTINGS: &str = "settings.json";
-/// The agent pane's layout file (`<config dir>/agent-pane/layout.json`): the
-/// JSON object the pane hands its registry's `configure`, whose
-/// `quickActions` set the chat header's buttons (CmuxNextAgentPane
-/// `AgentPaneCustomization`, webviews `header/quickActions.ts`).
-pub const AGENT_PANE_LAYOUT: &str = "agent-pane/layout.json";
 /// Surfaces with a user stylesheet (`<config dir>/<surface>/theme.css`).
 pub(crate) const STYLE_SURFACES: &[&str] =
     &["agent-pane", "markdown", "diff", "picker", "fileViewer"];
@@ -161,12 +150,11 @@ pub fn locate(roots: &Roots, path: &str) -> Option<PathBuf> {
         ("automations", rest)
             if rest.ends_with("/automation.json") && rest.matches('/').count() == 1 =>
         {
-            Some(roots.automations_dir.join(rest))
+            Some(roots.config_dir.join("automations").join(rest))
         }
         (surface, "theme.css") if STYLE_SURFACES.contains(&surface) => {
             Some(roots.config_dir.join(surface).join("theme.css"))
         }
-        ("agent-pane", "layout.json") => Some(roots.config_dir.join(AGENT_PANE_LAYOUT)),
         _ => None,
     }
 }
@@ -256,7 +244,7 @@ pub fn absent_dirs(roots: &Roots) -> Vec<PathBuf> {
         roots.config_dir.clone(),
         roots.customize_dir.clone(),
         roots.config_dir.join("themes"),
-        roots.automations_dir.clone(),
+        roots.config_dir.join("automations"),
     ];
     leaves.extend(STYLE_SURFACES.iter().map(|surface| roots.config_dir.join(surface)));
     let mut out: Vec<PathBuf> = Vec::new();
@@ -314,8 +302,7 @@ pub fn scan(roots: &Roots) -> io::Result<Scan> {
             &roots.config_dir.join(surface).join("theme.css"),
         )?;
     }
-    add_file(&mut scan, AGENT_PANE_LAYOUT, &roots.config_dir.join(AGENT_PANE_LAYOUT))?;
-    let automations = roots.automations_dir.clone();
+    let automations = roots.config_dir.join("automations");
     for name in sorted_names(&automations)? {
         if name.starts_with('.') {
             continue;
@@ -495,5 +482,40 @@ fn add_dir(
 }
 
 #[cfg(test)]
-#[path = "tree_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_outside_every_part_is_never_located() {
+        let roots = Roots::under(Path::new("/r"));
+        for path in [
+            "",
+            "../x",
+            "customize/../../x",
+            "/etc/passwd",
+            "cloud-secrets.json",
+            "automations/a/state.json",
+            "automations/a/b/automation.json",
+            "themes",
+            "customize",
+            "agent-pane/registry.js",
+            "customize\\x",
+        ] {
+            assert_eq!(locate(&roots, path), None, "{path}");
+        }
+        assert_eq!(locate(&roots, SETTINGS), Some(PathBuf::from("/r/config/cmux-next.json")));
+        assert_eq!(
+            locate(&roots, "automations/auto_1/automation.json"),
+            Some(PathBuf::from("/r/config/automations/auto_1/automation.json"))
+        );
+    }
+
+    #[test]
+    fn every_located_path_names_its_part() {
+        assert_eq!(Part::of(SETTINGS), Part::Settings);
+        assert_eq!(Part::of("themes/night.json"), Part::Themes);
+        assert_eq!(Part::of("customize/main.js"), Part::Views);
+        assert_eq!(Part::of("agent-pane/theme.css"), Part::Styles);
+        assert_eq!(Part::of("automations/auto_1/automation.json"), Part::Automations);
+    }
+}

@@ -27,18 +27,8 @@ export interface StepNumbers {
   steps: number;
 }
 
-/** Row renders from mounting a case through two frames after: in all, and in the one commit with
- * the most (a list that mounted every row for one commit before windowing them shows it here). */
-export interface MountCounts {
-  renders: number;
-  mounts: number;
-  peakRenders: number;
-  peakMounts: number;
-}
-
 export interface VisibleListOpen {
   page: Page;
-  mountCounts: MountCounts;
   /** Mounted rows and the DOM nodes under the list. */
   counts(): Promise<{ rows: number; domNodes: number }>;
   measure(step: VisibleStep, steps?: number): Promise<StepNumbers>;
@@ -92,15 +82,10 @@ export async function startVisibleLists(): Promise<VisibleListsServer> {
       // The page's chunks are relative to it (`./chunks/...`): it is served at the root.
       await page.goto(`http://127.0.0.1:${statics.port}/?case=${caseName}&n=${n}`);
       await page.waitForFunction(() => "__visibleList" in window);
-      const { rowSelector, rowComponents, mountCounts } = await page.evaluate(
+      const { rowSelector, rowComponents } = await page.evaluate(
         () =>
-          (
-            window as unknown as {
-              __visibleList: {
-                ready: Promise<{ rowSelector: string; rowComponents: string[]; mountCounts: MountCounts }>;
-              };
-            }
-          ).__visibleList.ready,
+          (window as unknown as { __visibleList: { ready: Promise<{ rowSelector: string; rowComponents: string[] }> } })
+            .__visibleList.ready,
       );
       if (errors.length) throw new Error(errors.join("\n"));
       await frames(page);
@@ -108,7 +93,6 @@ export async function startVisibleLists(): Promise<VisibleListsServer> {
       await cdp.send("Performance.enable");
       return {
         page,
-        mountCounts,
         counts: () =>
           page.evaluate((selector) => {
             const controls = (window as unknown as { __visibleListControls: { list(): HTMLElement } })
@@ -128,8 +112,7 @@ export async function startVisibleLists(): Promise<VisibleListsServer> {
   };
 }
 
-/** Two painted frames: what a step waits for its renders and measurements to land. */
-export const frames = (page: Page) =>
+const frames = (page: Page) =>
   page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
 
 async function taskSeconds(cdp: CDPSession): Promise<number> {
@@ -142,9 +125,8 @@ const TYPED = "item 0123";
 async function doStep(page: Page, step: VisibleStep, index: number, rowSelector: string) {
   switch (step) {
     case "type": {
-      // Type the query, then take it back: every step is one key. Steps count from 1, so the first
-      // step types the query's first key.
-      const forward = (index - 1) % (TYPED.length * 2);
+      // Type the query, then take it back: every step is one key.
+      const forward = index % (TYPED.length * 2);
       await page.keyboard.press(forward < TYPED.length ? TYPED[forward]! : "Backspace");
       return;
     }

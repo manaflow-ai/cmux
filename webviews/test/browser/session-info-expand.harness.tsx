@@ -11,7 +11,7 @@ import { OutputsSection } from "../../src/agent-session/acpmux/session-info/Outp
 import { SourcesSection } from "../../src/agent-session/acpmux/session-info/SourcesSection";
 import { ChangesSection } from "../../src/agent-session/acpmux/session-info/ChangesSection";
 import { UsageSection } from "../../src/agent-session/acpmux/session-info/UsageSection";
-import { ChildSessionRows } from "../../src/agent-session/acpmux/session-info/ChildSessionRows";
+import { AlsoHereSection } from "../../src/agent-session/acpmux/session-info/AlsoHereSection";
 import "../../src/pages/shared/desktop.css";
 import "../../src/agent-session/shared/styles.css";
 import "../../src/agent-session/acpmux/styles.css";
@@ -31,7 +31,7 @@ const EXPANDERS: Record<string, { press: string; list: string }> = {
   sources: { press: ".acpmux-session-info-sources-fold", list: "ul[data-section=sources]" },
   changes: { press: ".acpmux-session-info-pr-fold", list: "ul[data-section=changes]" },
   usage: { press: ".acpmux-session-info-usage-fold", list: "ul[data-sort]" },
-  started: { press: "#open", list: "ul[data-started]" },
+  alsoHere: { press: "#open", list: "ul[data-also-here]" },
 };
 
 function Sources() {
@@ -49,7 +49,7 @@ function Sources() {
   );
 }
 
-/// A list that opens as a whole (the summary card's started chats): a press mounts it.
+/// A section that opens as a whole (Also working here): a press mounts it, as its fold does.
 function Opens({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
@@ -114,32 +114,6 @@ function Section() {
           }))}
         />
       );
-    // The summary card's shape (SubagentStatusList.tsx): focusable rows, then a windowed list's rows,
-    // in one <ul>, and a button after it.
-    case "shared":
-      return (
-        <>
-          <ul className="acpmux-summary-list" data-shared="">
-            {[0, 1, 2].map((index) => (
-              <li key={`before-${index}`} data-before={index}>
-                <button type="button">Before {index}</button>
-              </li>
-            ))}
-            <ChildSessionRows
-              onOpen={() => {}}
-              sessions={range.map((index) => ({
-                sessionId: `shared-${index}`,
-                title: `Shared ${index}`,
-                state: "idle" as const,
-                createdAt: at - index * 1000,
-              }))}
-            />
-          </ul>
-          <button type="button" data-after="">
-            After
-          </button>
-        </>
-      );
     case "usage":
       return (
         <UsageSection
@@ -160,16 +134,13 @@ function Section() {
     default:
       return (
         <Opens>
-          <ul className="acpmux-summary-list" data-started="">
-            <ChildSessionRows
-              onOpen={() => {}}
-              sessions={range.map((index) => ({
-                sessionId: `chat-${index}`,
-                title: `Chat ${index}`,
-                state: "idle" as const,
-              }))}
-            />
-          </ul>
+          <AlsoHereSection
+            onOpen={() => {}}
+            rows={range.map((index) => ({
+              entry: { sessionId: `here-${index}`, title: `Also here ${index}`, status: "idle" },
+              why: "folder" as const,
+            }))}
+          />
         </Opens>
       );
   }

@@ -26,7 +26,6 @@
 // and motion off never move the chase (x stays 0), so this draws nothing.
 import { motionMode } from "../../../ui/motion/motionMode";
 import { LIVE_THINKING } from "./turns";
-import { keyframeKinds } from "./keyframeKinds";
 
 export const PIN_LIVE_ATTR = "data-pin-live";
 
@@ -58,10 +57,6 @@ type Pinned = {
   painted?: number;
   /// The reader took the view: the line and its clips hold where they are drawn.
   held?: boolean;
-  /// The nearest row over the line when it was taken, and its layout bottom: a pass that finds the line
-  /// where it was under the same row keeps the pin as it is (`pinLiveLine`).
-  first: Element | null;
-  firstBottom: number;
 };
 const pinned = new WeakMap<HTMLElement, Pinned>();
 const watchedGlides = new WeakSet<Animation>();
@@ -91,14 +86,6 @@ function rowsAbove(live: HTMLElement, reach: number): { row: HTMLElement; bottom
     if (at.offsetHeight > 0) out.push({ row: at, bottom });
   }
   return out;
-}
-
-/// Whether the nearest row over `live` is the one `rows` was taken under, ending where it did. O(1).
-function sameAbove(rows: Pinned, live: HTMLElement): boolean {
-  let at = live.previousElementSibling;
-  while (at && !(at instanceof HTMLElement && at.classList.contains("acpmux-row"))) at = at.previousElementSibling;
-  if (at !== rows.first) return false;
-  return !at || (at as HTMLElement).offsetTop + (at as HTMLElement).offsetHeight === rows.firstBottom;
 }
 
 /// The row over `from` (it, or its nearest earlier sibling row) as the next one `reachAbove` reads.
@@ -134,7 +121,8 @@ function reachAbove(rows: Pinned, px: number): void {
 /// Ends the clip animations `playing` on a row (Web Animations override its inline clip). O(its own).
 function dropClipGlides(playing: readonly Animation[]) {
   for (const animation of playing) {
-    if (keyframeKinds(animation.effect).clips) animation.cancel();
+    const effect = animation.effect as KeyframeEffect | null;
+    if (effect?.getKeyframes?.().some((frame) => "clipPath" in frame)) animation.cancel();
   }
 }
 
@@ -186,10 +174,6 @@ function playingOn(thread: HTMLElement, rows: Pinned): Map<Element, Animation[]>
 export function drawPinned(thread: HTMLElement, x: number): void {
   const rows = pinned.get(thread);
   if (!rows || rows.held) return;
-  drawPinRows(thread, rows, x);
-}
-
-function drawPinRows(thread: HTMLElement, rows: Pinned, x: number): void {
   rows.cap = Math.max(0, Math.min(rows.cap, x));
   rows.x = x;
   // Held back by what the thread is drawn away past the line's cap.
@@ -230,34 +214,9 @@ function drawPinRows(thread: HTMLElement, rows: Pinned, x: number): void {
   }
 }
 
-/// The live line `thread` holds pinned now, if any: its translate is the pin's while it is held, so
-/// a motion's settle (VirtualTranscript.tsx `settleMotion`) leaves it on. O(1).
-export function pinnedLiveRow(thread: HTMLElement | null): HTMLElement | undefined {
-  return thread ? pinned.get(thread)?.live : undefined;
-}
-
 /// A placement pass started or retargeted tail glides after taking the pin: update its clips before paint.
-/// `geometry`: a size observer can settle DOM heights before another placement takes the pin. Rebuild
-/// only the span its held position reaches, plus the first clear predecessor; chase frames keep using
-/// that cache without layout reads. Retain the pin's cap and held offset, so this refresh moves no line.
-export function refreshPinned(thread: HTMLElement | null, geometry = false): void {
-  if (!thread) return;
-  const rows = pinned.get(thread);
-  if (!rows) return;
-  if (!geometry) {
-    drawPinned(thread, threadY(thread));
-    return;
-  }
-  const previous = rows.above;
-  rows.top = rows.live.offsetTop;
-  rows.above = [];
-  rows.listed = new Set();
-  stepUp(rows, rows.live.previousElementSibling);
-  rows.first = rows.next;
-  rows.firstBottom = rows.nextBottom;
-  drawPinRows(thread, rows, rows.held ? rows.x : threadY(thread));
-  // Rows no longer reached by the pin release their old clip in this same refresh.
-  for (const { row } of previous) if (!rows.listed.has(row)) row.style.removeProperty("clip-path");
+export function refreshPinned(thread: HTMLElement | null): void {
+  if (thread) drawPinned(thread, threadY(thread));
 }
 
 /// The placement pass begins: what the pin holds the line back by now is what the reader sees. A
@@ -269,8 +228,7 @@ export function notePinPass(thread: HTMLElement | null): void {
   if (rows) rows.painted = rows.x - rows.cap;
 }
 
-/// Pins the live line in `thread` (or unpins it, `pin` false) for this placement pass, which draws it
-/// with `refreshPinned` once its tail glides start. Let go while
+/// Pins the live line in `thread` (or unpins it, `pin` false) for this placement pass. Let go while
 /// it was held away from the thread's offset, it returns what it was held back by for the pass's glide
 /// to start from; `settle` plays it home if no glide takes it (`finish`).
 /// Whether `row` plays a translate of its own (a glide, a send's rise, a carry home). O(its own).
@@ -286,7 +244,8 @@ function translating(row: HTMLElement): Animation[] {
 function translatingOf(animations: readonly Animation[]): Animation[] {
   return animations.filter((animation) => {
     if (animation.playState === "finished" || animation.playState === "idle") return false;
-    return keyframeKinds(animation.effect).translates;
+    const frames = (animation.effect as KeyframeEffect | null)?.getKeyframes?.();
+    return frames?.some((frame) => "translate" in frame || "transform" in frame) ?? false;
   });
 }
 
@@ -300,26 +259,13 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
     was.held = true;
     return undefined;
   }
-  // The line the pin holds is still the thread's live row: no query for it. O(1).
-  const still = pin && was?.live.parentElement === thread && was.live.dataset.rowId === LIVE_THINKING ? was.live : null;
-  const found =
-    still ?? (pin ? thread.querySelector<HTMLElement>(`:scope > .acpmux-row[data-row-id="${LIVE_THINKING}"]`) : null);
+  const found = pin ? thread.querySelector<HTMLElement>(`:scope > .acpmux-row[data-row-id="${LIVE_THINKING}"]`) : null;
   // A line that plays a translate of its own (a send's rise, a carry home) finishes it first: taken
   // mid-way, the pin's translate would lose to it, or cancelling it would jump the line. The next pass
   // takes it.
   const live = found && (was?.live === found || !moving(found)) ? found : null;
   if (live) {
     const x = threadY(thread);
-    const top = live.offsetTop;
-    // A streamed token that leaves the line where it was, under the same row, keeps the pin: its rows
-    // read, its translate and clips as drawn. Taken again each pass, every token cleared the line's
-    // translate and each clip and the pass wrote them back (two style changes a row), re-read the row
-    // over it and queried the thread for the line (bench/transcript-replay.bench.ts, token).
-    if (was && was.live === live && was.top === top && sameAbove(was, live)) {
-      // Its attribute is on since it was taken (cleared only with the pin).
-      was.held = undefined;
-      return undefined;
-    }
     if (was) clear(was);
     // A row over the line lies under its held place by at most the most the chase holds back.
     const reach = Math.max(Math.abs(x), thread.ownerDocument.defaultView?.innerHeight ?? 0);
@@ -336,21 +282,14 @@ export function pinLiveLine(thread: HTMLElement | null, pin: boolean, hold = fal
       nextBottom: 0,
       nextHeight: 0,
       reach,
-      top,
+      top: live.offsetTop,
       x: kept ? was.x : x,
       cap,
-      first: null,
-      firstBottom: 0,
     };
     stepUp(rows, live.previousElementSibling);
-    rows.first = rows.next;
-    rows.firstBottom = rows.nextBottom;
     pinned.set(thread, rows);
     thread.setAttribute(PIN_LIVE_ATTR, "");
-    // Not drawn here: the placement pass draws it once, after its tail glides start (`refreshPinned`),
-    // at this same offset (the glides move rows, never the thread, and skip the pinned line). Drawn here
-    // too, each streamed token read every animation in the thread twice (`playingOn`): 0.24 ms a token
-    // in a chat of short turns, which mounts twice the rows (bench/transcript-replay.bench.ts PAIRED=1).
+    drawPinned(thread, x);
     return undefined;
   }
   if (!was) return undefined;

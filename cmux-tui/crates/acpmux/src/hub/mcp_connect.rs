@@ -32,8 +32,6 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
-mod mcp_listed;
-
 pub(super) const ASK_TTL: Duration = Duration::from_secs(15 * 60);
 const MAX_REASON_CHARS: usize = 300;
 const MAX_INPUT_CHARS: usize = 2048;
@@ -115,7 +113,7 @@ impl Hub {
         proposed_scope: &str,
         reason: &str,
     ) -> Result<Value, RpcError> {
-        if session.read_meta(|m| m.remote_origin) {
+        if session.meta().remote_origin {
             return Err(RpcError::invalid_params(
                 "a chat a remote device started connects no MCP servers",
             ));
@@ -153,7 +151,7 @@ impl Hub {
         }
         self.append(session, "mux", "mcp_connect_request", card.clone());
         let prev = session.status();
-        self.set_waiting(session, crate::store::WaitReason::McpConnect);
+        self.set_status(session, SessionStatus::Waiting);
         let mut answer = tokio::time::timeout(ASK_TTL, rx).await.ok().and_then(Result::ok);
         self.mcp_connects.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id);
         let key = answer.as_mut().and_then(|a| a.key.take());
@@ -168,11 +166,12 @@ impl Hub {
             "mcp_connect_decision",
             json!({"requestId": request_id, "name": name, "outcome": status, "scope": scope}),
         );
+        if session.status() == SessionStatus::Waiting
+            && session.permissions.lock().unwrap_or_else(|e| e.into_inner()).pending.is_empty()
+            && !self.secrets.waiting_in(&session.id)
+            && !self.mcp_connects.waiting_in(&session.id)
         {
-            let state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
-            self.settle_after_ask(session, &state, || {
-                super::permissions::status_after_ask(session, prev)
-            });
+            self.set_status(session, super::permissions::status_after_ask(session, prev));
         }
         let Some(scope) = scope else {
             return Ok(json!({"status": status, "name": name}));
@@ -291,8 +290,7 @@ impl Hub {
         if field(card, "transport").as_str() != Some("remote") {
             return None;
         }
-        let chief =
-            shared::chief_of_session(&session.read_meta(|m| m.name.clone())).map(str::to_owned);
+        let chief = shared::chief_of_session(&session.meta().name).map(str::to_owned);
         let viewer = shared::Viewer::Agent { session: session.id.clone(), chief: chief.clone() };
         // "This Chief" from a chat no Chief runs is this chat (fail closed, never every Chief).
         let (scope, owner) = match (scope, chief) {
@@ -450,7 +448,7 @@ fn write_file(path: &std::path::Path, bytes: &[u8], mode: u32) -> std::io::Resul
     crate::home_fs::rename(&tmp, path)
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{Hub, write_file};
     use crate::agent_tools::write_private;

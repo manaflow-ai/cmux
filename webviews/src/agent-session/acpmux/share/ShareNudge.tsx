@@ -7,11 +7,9 @@
 // --cmux-motion-settle), so the transcript over it moves with it in one glide instead of jumping a
 // line. Under Reduce Motion (or motion off) both are instant. Stop conditions: the close ends on
 // its animation's end, or at once when no animation runs; unmount ends it either way.
-import { memo, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
-import { Icon } from "../icons/Icon";
 import { Notice } from "../NoticeSlot";
-import "../conversation/cardFit.css";
 import "./shareNudge.css";
 
 /** The shipped line, and the gallery's two alternatives (ShareNudge.gallery.tsx). */
@@ -27,7 +25,7 @@ const motionOff = () => {
   }
 };
 
-function ShareNudgeView({
+export function ShareNudge({
   open,
   look = "line",
   onShare,
@@ -62,15 +60,13 @@ function ShareNudgeView({
         <span className="acpmux-share-nudge__text">{t("shareNudge.body")}</span>
       </>
     ) : (
-      <span className="acpmux-share-nudge__text cv-fit-text">{t("shareNudge.text")}</span>
+      <span className="acpmux-share-nudge__text">{t("shareNudge.text")}</span>
     );
-  const share = t("shareNudge.share");
   return (
     <Notice id="share-nudge" tier="hint" when={present}>
       <div
         ref={node}
-        // Its own width decides the layout (cardFit.css): a narrow pane puts the actions under the line.
-        className="acpmux-share-nudge cv-fit"
+        className="acpmux-share-nudge"
         data-look={look}
         data-state={closing ? "closing" : "open"}
         onAnimationEnd={(event) => {
@@ -78,19 +74,11 @@ function ShareNudgeView({
         }}
       >
         <div className="acpmux-share-nudge__fold">
-          <output className="acpmux-share-nudge__row cv-fit-row" aria-live="polite">
+          <output className="acpmux-share-nudge__row" aria-live="polite">
             {lines}
-            <span className="acpmux-share-nudge__actions cv-fit-actions">
-              <button
-                type="button"
-                className="acpmux-share-nudge__action"
-                title={share}
-                aria-label={share}
-                disabled={closing}
-                onClick={onShare}
-              >
-                <Icon name="action.share" size={12} />
-                <span className="cv-fit-label">{share}</span>
+            <span className="acpmux-share-nudge__actions">
+              <button type="button" className="acpmux-share-nudge__action" disabled={closing} onClick={onShare}>
+                {t("shareNudge.share")}
               </button>
               <button type="button" className="acpmux-share-nudge__action" disabled={closing} onClick={onInvite}>
                 {t("shareNudge.invite")}
@@ -114,7 +102,3 @@ function ShareNudgeView({
     </Notice>
   );
 }
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const ShareNudge = memo(ShareNudgeView);

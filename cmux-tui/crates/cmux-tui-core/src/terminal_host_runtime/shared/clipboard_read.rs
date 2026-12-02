@@ -117,7 +117,7 @@ pub(crate) fn owner_rights_for(
     intent: OwnerIntent,
 ) -> CapabilityRights {
     if intent == OwnerIntent::Surface
-        && protocol_version >= CLIPBOARD_READ_PROTOCOL_VERSION
+        && protocol_version == PROTOCOL_VERSION
         && record.supports_clipboard_read
     {
         CapabilityRights::ADMIN | CapabilityRights::CLIPBOARD_READ

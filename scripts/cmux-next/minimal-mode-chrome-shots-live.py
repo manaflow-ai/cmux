@@ -12,12 +12,11 @@ state. `--cards` stages an update first, so the Restart to Update card shows (it
 Minimal Mode, user 2026-11-17). The user's 2026-11-15 ask ("by default, all buttons should be visible, not fade into view on hover ... only
 when minimal mode is enabled, we should hide the buttons ...") is the Before/After this shows.
 """
-import argparse, hashlib, json, os, plistlib, socket, subprocess, sys, tempfile, time
+import argparse, json, os, plistlib, socket, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402
-from state_wait import wait_stable  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--app", required=True)
@@ -93,36 +92,6 @@ def write_config(minimal, density=None):
     with open(CONFIG + ".tmp", "w") as f:
         json.dump(config, f)
     os.replace(CONFIG + ".tmp", CONFIG)
-
-
-def settled(what, reads=4, interval=0.2, timeout=15):
-    """The main window's snapshot is the same image `reads` times in a row: what changed came in and stopped moving.
-    Best effort: a window still moving at the deadline is shot anyway."""
-    probe = os.path.join(SCRATCH, "settle.png")
-
-    def image():
-        reply = rpc("debug.window_snapshot", {"path": probe})
-        if (reply or {}).get("error") or not os.path.exists(probe):
-            raise RuntimeError(f"no snapshot: {reply}")
-        with open(probe, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
-        os.remove(probe)
-        return digest
-
-    if wait_stable(image, what, timeout=timeout, interval=interval, reads=reads, raise_on_timeout=False) is None:
-        safe_print(f"note: no settled snapshot of {what} in {timeout} s", flush=True)
-
-
-def config_applied(minimal, density=None):
-    """The config watcher applied write_config's file (settings.get reads the app's values), then the window
-    repainted and holds still."""
-    def setting(path):
-        return (rpc("settings.get", {"path": path}) or {}).get("value")
-    applied = wait(lambda: (setting("sidebar.minimal") is True) == bool(minimal)
-                   and (density is None or setting("sidebar.density") == density), 10)
-    if not applied:
-        safe_print(f"note: settings.get never showed sidebar.minimal={bool(minimal)} density={density} in 10 s", flush=True)
-    settled(f"the window with minimal={bool(minimal)} density={density}")
 
 
 def chrome():
@@ -231,7 +200,7 @@ try:
             rpc("action.run", {"action": "workspace.newAtBottom", "args": {}, "focus": False, "origin": "script"})
             time.sleep(0.3)  # capture harness: the new row settles
         safe_print("stage", json.dumps(rpc("debug.updater", {"action": "stage", "version": "1.99.0"}))[:200], flush=True)
-        settled("the update card's entrance")
+        time.sleep(1.5)  # capture harness: the card's entrance ends
     if densities:
         # A few workspaces and a group, so the list's row heights read in the shots.
         for name in ("workspace.newAtBottom", "workspace.newAtBottom", "workspace.newInNewGroup", "workspace.newBelow"):
@@ -241,7 +210,7 @@ try:
         for density in densities:
             for mode in modes:
                 write_config(mode == "minimal", density)
-                config_applied(mode == "minimal", density)
+                time.sleep(1.5)  # capture harness: the config watcher applies the setting
                 rpc("debug.pointer_hover", {"point": None})
                 time.sleep(0.6)  # capture harness: the hover chrome's fade ends
                 report[f"{density}-{mode}"] = first_pane().get("toolbar")
@@ -249,7 +218,7 @@ try:
         modes = []
     for mode in modes:
         write_config(mode == "minimal")
-        config_applied(mode == "minimal")
+        time.sleep(1.5)  # capture harness: the config watcher applies the setting
         for state in ("rest", "hover-sidebar", "hover-tabbar"):
             rpc("debug.pointer_hover", {"point": None})
             if state == "hover-sidebar":
@@ -264,7 +233,7 @@ try:
         rpc("debug.pointer_hover", {"point": None})
     if opts.record:
         write_config(True)
-        config_applied(True)
+        time.sleep(1.5)  # capture harness: the config watcher applies the setting
         for appearance in ("light", "dark"):
             rpc("debug.appearance", {"mode": appearance})
             rpc("debug.pointer_hover", {"point": None})

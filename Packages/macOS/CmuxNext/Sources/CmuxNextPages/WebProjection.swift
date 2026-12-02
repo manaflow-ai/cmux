@@ -162,7 +162,7 @@ public final class WebProjection {
             servedFrom.setObject(want, forKey: webView)
             stale.append(webView)
         }
-        WebBundleServedViews.swapReload(stale)
+        for webView in stale { webView.reload() }
         if !stale.isEmpty { log.notice("reloaded \(stale.count) page(s) for their window's server") }
         return stale.count
     }
@@ -182,6 +182,6 @@ public final class WebProjection {
     static var noTest: String { t("projection.refusal.noTest", "This projection has no test. Pass one with --test.") }
 
     private static func t(_ key: StaticString, _ value: String.LocalizationValue) -> String {
-        String(localized: key, defaultValue: value, bundle: .localizedModule)
+        String(localized: key, defaultValue: value, bundle: .module)
     }
 }

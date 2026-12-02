@@ -34,11 +34,7 @@ RUNNERS = ROOT / ".github/runners.json"
 # The look-behind keeps owned and Blacksmith labels out (blacksmith-6vcpu-macos-26, glaeda-...-macos-26).
 HOSTED_MACOS = re.compile(r"(?<![A-Za-z0-9_.-])macos-(?:latest|[0-9]+)(?:-(?:intel|large|xlarge|arm64))?(?![A-Za-z0-9_.-])")
 # The fork branch: only a repository owner other than manaflow-ai reaches it.
-# Also a fork pull request in manaflow-ai: #68244 sends it to a hosted Mac ("on fork PR branches, a GitHub-hosted one").
-FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && ('[A-Za-z0-9._-]+'|matrix\.hosted_runner)"
-    r"|github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != github\.repository"
-    r"(?: && !contains\(fromJSON\(inputs\.owned_head_repos\), github\.event\.pull_request\.head\.repo\.full_name\))?"
-    r" && 'macos-(?:latest|\d+)'")
+FORK_BRANCH = re.compile(r"github\.repository_owner != 'manaflow-ai' && ('[A-Za-z0-9._-]+'|matrix\.hosted_runner)")
 # The operator's hosted signing switch on nightly.yml's six signing and publishing jobs (Leo, 2026-11-10:
 # "It's fine to sign on GitHub hosted tonight", while the only owned signer had no power). The variable is
 # compared with macos-26, never used as the label; unset, the jobs keep the trusted signer.
@@ -52,11 +48,6 @@ SCRIPT_SUFFIXES = {".py", ".sh", ".rb", ".js", ".mjs", ".ts", ".json", ".yml", "
 
 # "<path relative to the repository root>:<exact line>" -> why it may name a GitHub-hosted Mac.
 # No job is exempt: every job has an owned or Blacksmith route, x86_64 included (Rosetta).
-# Since #68244 retired the Blacksmith Macs (Leo, 2026-11-29: "don't keep teh bullshit labels around anymore
-# anywhere"), the hosted one-job label is the only ephemeral Mac. A runs-on line that needs one says so with
-# `# ephemeral-required: why` (tests/test_ci_owned_mac_jobs_no_sudo.py reads the same marker).
-ONE_JOB_MAC = re.compile(r"\s#\s+ephemeral-required:\s*\S")
-
 EXEMPT: dict[str, str] = {
     "scripts/ci/resolve_runners.py:" + '            \'Expected an object of capability -> label, e.g. {"macos_26": "macos-15"}.\'': (
         "an example in the resolver's error message for a malformed fleet override; it selects no runner"
@@ -81,7 +72,7 @@ def workflow_hits(root: Path) -> list[str]:
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 content = strip_comment(line)
-                if not content or ONE_JOB_MAC.search(line):
+                if not content:
                     continue
                 if HOSTED_MACOS.search(CMUX_CI_LABEL.sub("", HOSTED_SIGNING_SWITCH.sub("", FORK_BRANCH.sub("", content)))):
                     hits.append(f"{path.relative_to(root)}:{number}:{line}")
@@ -99,8 +90,7 @@ def script_hits(root: Path) -> list[str]:
             if not path.is_file() or path.suffix not in SCRIPT_SUFFIXES:
                 continue
             relative = path.relative_to(root)
-            # A unit test (test_*.py, or *_test.py beside its script) names labels as fixtures; it routes nothing.
-            if SCRIPT_SKIP_PARTS & set(relative.parts) or path.name.startswith("test_") or path.stem.endswith("_test"):
+            if SCRIPT_SKIP_PARTS & set(relative.parts) or path.name.startswith("test_"):
                 continue
             try:
                 text = path.read_text(encoding="utf-8")

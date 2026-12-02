@@ -44,13 +44,8 @@ nonisolated enum AcpmuxDaemonLauncher {
         "CMUX_BUILD_SPACE", "HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER", "__CF_USER_TEXT_ENCODING",
     ]
 
-    /// The launch shell's argv. With `filesHost` (a DEV build that embeds "cmux Files (dev)",
-    /// docs/cmux-files-host.md) the daemon runs under that helper, so its agents' Files and
-    /// Folders checks are the helper's, shared by every DEV build.
-    static func arguments(for environment: AcpmuxEnvironment, filesHost: FilesHost? = nil) -> [String] {
-        ["-c", script, "acpmux-launch"]
-            + (filesHost?.arguments(running: environment.executable.path) ?? [environment.executable.path])
-            + ["daemon", "run", "--ready-fd", "3"]
+    static func arguments(for environment: AcpmuxEnvironment) -> [String] {
+        ["-c", script, "acpmux-launch", environment.executable.path, "daemon", "run", "--ready-fd", "3"]
             + (environment.passesPersonKeyAtSpawn ? ["--person-key-fd", String(personKeyDescriptor)] : [])
             + environment.daemonArguments
     }
@@ -186,7 +181,7 @@ nonisolated enum AcpmuxDaemonLauncher {
         // posix_spawn follows exec(2)'s argv contract. Foundation.Process accepts
         // arguments without argv[0], but the shell requires its executable name
         // in argv[0] before `-c` and the script.
-        let spawnArguments = ["/bin/sh"] + arguments(for: environment, filesHost: FilesHost.current())
+        let spawnArguments = ["/bin/sh"] + arguments(for: environment)
         let spawnStatus = try Self.withCStringArray(spawnArguments) { argv in
             try Self.withCStringArray(variables.map { "\($0.key)=\($0.value)" }) { envp in
                 "/bin/sh".withCString { executable in

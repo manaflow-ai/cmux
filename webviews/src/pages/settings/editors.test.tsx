@@ -3,7 +3,6 @@ import { mockManagedKey } from "./mockProvider";
 import { categories, homes } from "./categories";
 import { DENSITY_ROWS } from "./density";
 import { rowsByKey, type SchemaRow } from "./schema";
-import type { LooksRun } from "./ops";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 
@@ -12,11 +11,8 @@ afterAll(() => restore());
 const { changeValue, click, fire, ops, renderPage, resetRow, rowElement, run, settle } = await import("./testing");
 const { isDuration } = await import("./editors/DurationEditor");
 const { ROW_LEVELS } = await import("./rowLevelsData");
+const { PERSONALIZATION_KEYS } = await import("./personalizationParts");
 const { DENSITY_CARD_ROWS } = await import("./density");
-const { BACKDROP_ROWS } = await import("./components/HostCards");
-const { CHIEF_PET_ROWS } = await import("./components/ChiefPetCard");
-/** The Chief Pet card's own two rows, checked below by its grid. */
-const PET_CHOICES: ReadonlySet<string> = new Set(["home.chiefPetEnabled", "home.chiefPetMascot"]);
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -52,8 +48,6 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
       return has("select") && has("button.icon-button") ? null : "no menu + play button";
     case "url":
     case "text":
-      // Settings > Cloud > Default Image is a menu of Auto and the account's environments.
-      if (row.key === "cloud.defaultImage") return has("select") && has("input.text", 0) ? null : "no image menu";
       return has("input.text") ? null : "no text field";
     case "host_list":
       return has("input.token-input") ? null : "no token field";
@@ -76,11 +70,6 @@ function editorProblem(row: SchemaRow, control: Element): string | null {
     case "sound_rules":
       // Per-level sound maps are set from the sidebar menus, the palette and the CLI; never a row.
       return "a sound_rules row on the page";
-    case "json":
-      // The sidebar row layouts share the Row Layout editor; any other nested value is JSON text.
-      if (row.key.startsWith("sidebar.workspaceRow.lines"))
-        return has("[data-row-layout-editor]") ? null : "no row layout editor";
-      return has("textarea.json-field") ? null : "no JSON field";
   }
 }
 
@@ -93,20 +82,14 @@ describe("editors", () => {
       const failures: string[] = [];
       page = await renderPage({ path: `/settings/${category.id}` });
       for (const row of category.groups.flatMap((group) => group.rows)) {
-        // A card on the page draws these rows itself: the density card (Text Size, the custom
-        // densities), the background picker (its Material, Opacity and Switch Automatically's keys)
-        // and the Chief's Look card (the pet, Bubble Style and its colors).
-        const cards: readonly string[] = [...category.lead, ...category.trail];
-        const ownCard =
-          (cards.includes("density") && DENSITY_CARD_ROWS.has(row.key) && !DENSITY_ROWS.has(row.key)) ||
-          (cards.includes("backdrops") && BACKDROP_ROWS.has(row.key) && row.key !== "appearance.background") ||
-          (cards.includes("chiefPet") && CHIEF_PET_ROWS.has(row.key) && !PET_CHOICES.has(row.key));
-        if (ownCard) continue;
         // A hidden row is not on its page (search, the palette, the CLI and cmux.json have it;
-        // rowLevelsData.ts).
+        // rowLevelsData.ts), and Personalization is the one page that draws what it holds.
+        const hub =
+          category.id !== "personalization" &&
+          (PERSONALIZATION_KEYS.includes(row.key) || DENSITY_CARD_ROWS.has(row.key));
         // The Machines card draws machine colors as a color well per machine (checked below).
         const hidden = ROW_LEVELS.levels[row.key] === "hidden" && row.key !== "appearance.machineColors";
-        if (hidden) {
+        if (hidden || hub) {
           if (page.container.querySelector(`[data-row-key="${row.key}"]`))
             failures.push(`${row.key}: drawn on ${category.id}`);
           continue;
@@ -171,8 +154,8 @@ describe("editors", () => {
     });
 
   test("the window material is a material choice, never a radius slider", async () => {
-    // Appearance draws the background rows in its picker.
-    page = await renderPage({ path: "/settings/appearance?focus=appearance.background" });
+    // Personalization is the one page that draws the background rows.
+    page = await renderPage({ path: "/settings/personalization?part=background" });
     const material = rowElement(page.container, "appearance.backgroundBlur");
     expect(material.querySelector('input[type="range"]')).toBeNull();
     const values = [...material.querySelectorAll("option")].map((option) => option.getAttribute("value"));
@@ -184,8 +167,8 @@ describe("editors", () => {
   });
 
   test("opacity is a percent slider: preview while dragging, one settings.set on release", async () => {
-    // Appearance draws the background rows in its picker.
-    page = await renderPage({ path: "/settings/appearance?focus=appearance.background" });
+    // Personalization is the one page that draws the background rows.
+    page = await renderPage({ path: "/settings/personalization?part=background" });
     const row = rowElement(page.container, "appearance.backgroundOpacity");
     expect(row.querySelector(".unit")?.textContent).toBe("%");
     const slider = row.querySelector<HTMLInputElement>('input[type="range"]')!;
@@ -202,12 +185,6 @@ describe("editors", () => {
     expect(ops(page.provider, "cmux.settings.preview.end")).toEqual([{ key: "appearance.backgroundOpacity" }]);
     expect(ops(page.provider, "cmux.settings.set")).toEqual([{ key: "appearance.backgroundOpacity", value: 0.7 }]);
     const order = page.provider.log
-      // Appearance's looks gallery reads its packs and their previews when the page opens (#52638):
-      // reads, no write. Its other verbs (install, on, off, order) stay in the order.
-      .filter(
-        (entry) =>
-          !(entry.op === "cmux.settings.looks" && ["gallery", "preview"].includes((entry.params as LooksRun).verb)),
-      )
       .map((entry) => entry.op)
       .filter(
         (op) =>
@@ -216,16 +193,12 @@ describe("editors", () => {
           op !== "cmux.settings.host.lists" &&
           op !== "cmux.settings.section.actions" &&
           op !== "cmux.settings.backdrop.image.screen_saver" &&
-          // Appearance's theme studio reads its colors when the page opens.
+          // Personalization's theme studio reads its colors when the page opens.
           op !== "cmux.settings.theme.colors" &&
           // The try-on bar reads whether something is tried on when the page opens.
           op !== "cmux.settings.customize.run" &&
           // So does its Customization Library card, its list.
-          op !== "cmux.settings.customize.library" &&
-          // Undo reads the durable settings history around each step (a read, no write).
-          op !== "cmux.settings.history" &&
-          // The Looks gallery reads its list and each look's preview when Appearance opens.
-          op !== "cmux.settings.looks",
+          op !== "cmux.settings.customize.library",
       );
     expect(order).toEqual([
       "cmux.settings.preview",
@@ -237,8 +210,8 @@ describe("editors", () => {
   });
 
   test("an unset slider sits at the value the host derives (the theme's opacity), live", async () => {
-    // Appearance draws the background rows in its picker.
-    page = await renderPage({ path: "/settings/appearance?focus=appearance.background" });
+    // Personalization is the one page that draws the background rows.
+    page = await renderPage({ path: "/settings/personalization?part=background" });
     const row = rowElement(page.container, "appearance.backgroundOpacity");
     const slider = () => row.querySelector<HTMLInputElement>('input[type="range"]')!.value;
     await run(() =>

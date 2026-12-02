@@ -6,9 +6,10 @@ import { toolbarPillButtons } from "../src/toolbar-model";
 
 const layoutButton = (layout: "split" | "unified" | "auto") =>
   toolbarPillButtons({
-    options: { layout },
+    options: { collapsed: false, layout, wordWrap: false },
     filesVisible: true,
     optionsOpen: false,
+    findOpen: false,
   }).find((button) => button.id === "layout")!;
 
 test("each layout shows its own icon and offers the next layout", () => {

@@ -77,13 +77,13 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
     },
     {
       // A failure's line under the default background-turn-look (inline): its rows already draw under
-      // it, and since #48648 the line opens to the task that ran ("background tasks not expandable ...
-      // why shouldn't they get the same treatment?", Leo, 2026-11-21): a button, lit as a tool row is.
-      name: "background reaction line (opens its task)",
+      // it, so it opens nothing and is no button, like "Subagent finished" with no report.
+      name: "background reaction line (opens nothing)",
       entry: "agent-pane.background-reactions",
-      line: 'button.cv-background-turn[data-opens="task"]',
+      line: "div.cv-background-turn",
       words: ".cv-agent-activity__sentence",
       glyph: ".cv-agent-activity__icon",
+      lights: false,
     },
     {
       name: "Subagent finished, no report (only its name chip opens)",
@@ -118,9 +118,8 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       words: ".cv-notice__lead",
     },
     {
-      name: "Background task completion",
-      entry: "agent-pane.lone-system-rows",
-      variant: "background-task",
+      name: "Background command completed",
+      entry: "agent-pane.turn-after-subagent",
       line: "button.cv-tool.cv-bgtask.is-toggle",
       words: ".cv-tool__text",
       glyph: ".cv-tool__icon",
@@ -130,6 +129,12 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       entry: "agent-pane.inbox-notice",
       line: "button.cv-lane-batch__toggle",
       words: ".cv-tool__text",
+    },
+    {
+      name: "plan summary",
+      entry: "agent-pane.plan-list",
+      line: "button.cv-plan__summary",
+      words: ".cv-plan__text",
     },
     {
       name: "Worked for",

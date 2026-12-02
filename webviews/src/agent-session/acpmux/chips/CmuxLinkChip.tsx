@@ -21,14 +21,14 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExtern
 import { AnchoredCard } from "../../../ui/Tooltip";
 import { experimentArm } from "../../../experiments/experiment";
 import { Icon } from "../icons/Icon";
-import { AgentMark } from "../../shared/AgentMark";
 import { useT } from "../i18n";
 import { useSessionHover } from "../started/useSessionHover";
 import { SessionHoverContext } from "../started/sessionHoverCardModel";
 import { chatUnderHoverCard, hoverCardGlass } from "../chatUnderGlass";
 import { useHoverCard, type HoverCard } from "./useHoverCard";
-import { CMUX_LINK_ICONS, useCmuxLink, type CmuxLinkInfo } from "./cmuxLinkResolve";
-import { useKindWord } from "./cmuxLinkKindWord";
+import { CMUX_LINK_ICONS, useCmuxLink, type CmuxLinkInfo, type CmuxLinkKind } from "./cmuxLinkResolve";
+
+export { CMUX_LINK_ICONS };
 import { namesChat, type CmuxLinkTarget } from "../conversation/cmuxLinks";
 import { useAgentLinkClick } from "../conversation/sessionRefModel";
 import { SubsessionContext } from "../subagents/subsessions";
@@ -37,17 +37,17 @@ import { cmuxLinkLook, type CmuxLinkLook } from "./cmuxLinkLook.experiment";
 import "./linkCard.css";
 import "./cmuxLinkChip.css";
 
-/// A link's icon: a chat's agent mark when its harness has one (Claude, ChatGPT; a custom harness's
-/// own icon), else the kind's glyph. The URL names `harness=`, so a chip never needs the chat listed
-/// to draw its agent (Leo, 2026-11-29: "i wonder why these dont simply have the claude icon").
-export function CmuxLinkIcon({ info, size, className }: { info: CmuxLinkInfo; size: number; className?: string }) {
-  if (info.kind !== "chat" || !info.harness)
-    return <Icon name={CMUX_LINK_ICONS[info.kind]} size={size} className={className} />;
-  return (
-    <span className={className} data-cmux-link-mark="">
-      <AgentMark agent={info.harness} size={size} fallback={<Icon name={CMUX_LINK_ICONS.chat} size={size} />} />
-    </span>
-  );
+const KIND_KEYS = {
+  chat: "cmuxLink.kind.chat",
+  workspace: "cmuxLink.kind.workspace",
+  pane: "cmuxLink.kind.pane",
+  tab: "cmuxLink.kind.tab",
+} as const;
+
+/// The kind word of `kind`, in the pane's language.
+export function useKindWord(): (kind: CmuxLinkKind) => string {
+  const t = useT();
+  return (kind) => t(KIND_KEYS[kind]);
 }
 
 /// The chip's content in `look`: the icon, the title and the machine, or the kind word and title.
@@ -64,7 +64,7 @@ export function CmuxLinkLabel({ info, look, label }: { info: CmuxLinkInfo; look:
     );
   return (
     <>
-      <CmuxLinkIcon info={info} size={14} className="cv-cmux-link__icon" />
+      <Icon name={CMUX_LINK_ICONS[info.kind]} size={14} className="cv-cmux-link__icon" />
       <span className="cv-cmux-link__title">{title}</span>
       {look === "icon-title-host" && info.host && <span className="cv-cmux-link__host">{info.host}</span>}
     </>
@@ -299,7 +299,7 @@ function LinkCard({
       <div className="cv-link-preview__content" {...hover.card}>
         <div className="cv-link-preview__head">
           <span className="cv-link-preview__icon">
-            <CmuxLinkIcon info={info} size={16} />
+            <Icon name={CMUX_LINK_ICONS[info.kind]} size={16} />
           </span>
           <span className="cv-link-preview__titles">
             <span className="cv-link-preview__site">{info.title}</span>

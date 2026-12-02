@@ -7,8 +7,7 @@ group rows sit at the TOP level of the workspace row and tab menus, not inside a
 More:
   workspaceRow: Move to Group (a choices row that ends with New Group, so it shows with zero
                 groups), Group Selected Workspaces, Remove from Group
-  tab:          New Tab Group, Add to Group (a choices row that ends with New Tab Group, so it
-                shows with no other group to join), Remove from Group
+  tab:          New Tab Group, Add to Group, Remove from Group
 and that the group header menus keep their rows. PR #19754 (ec4962719b95) moved these rows into
 More and nothing failed; this check is the guard. Moving a group row needs Lawrence's yes: change
 REQUIRED below in the same commit and say so in the commit message.
@@ -26,7 +25,7 @@ REQUIRED = {
     "tabGroup": ["tabGroup.rename", "tabGroup.toggleCollapsed", "tabGroup.ungroup"],
 }
 # A choices row and the action its submenu must always end with.
-TRAILERS = {("workspaceRow", "moveWorkspaceToGroup"): "workspace.moveToNewGroup", ("tab", "tabGroup.addTab"): "tabGroup.create"}
+TRAILERS = {("workspaceRow", "moveWorkspaceToGroup"): "workspace.moveToNewGroup"}
 
 
 def main():

@@ -29,7 +29,7 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
     func stream(_ tab: String) -> FakeStream? { lock.withLock { streams[tab] } }
 }
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct RedialTests {
+@MainActor @Suite struct RedialTests {
     func settle() async { for _ in 0..<40 { await Task.yield() } }
 
     func until(_ check: () -> Bool) async {
@@ -127,7 +127,6 @@ final class FakeOpener: BrowserStreamOpening, @unchecked Sendable {
 
     @Test func tabsTheMacNoLongerListsAreDropped() async throws {
         let directory = StreamedBrowserDirectory()
-        directory.missingGrace = .zero
         let first = FakeOpener()
         directory.opener = { first }
         let a = try #require(directory.model(tab: "s1", url: nil))

@@ -9,16 +9,12 @@
 // shard 1's 28 to 33 (react-apps-check on #40611, 2026-11-10). Each part warms and audits only
 // every `parts`-th entry, so no part comes near the old file's time, and the duration split spreads
 // the parts over the shards. Every entry is still audited exactly once.
-// Stages load from test/support/galleryStageServer.ts: the run's built gallery when there is one, else a
-// Vite dev server. On the dev server each stage loads about 650 unbundled modules from one Vite thread,
-// and the 4 vCPU (at times 2) runners these shards moved to on 2026-11-18 made that the bound.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import path from "node:path";
 import { mkdir } from "node:fs/promises";
 import { chromium, type Browser, type Page } from "playwright";
 import { loadEntrySources } from "../../scripts/gallery/entries";
 import { galleryFrame, warmGalleryFrame } from "./galleryFrame";
-import { galleryStageServer, type GalleryStageServer } from "./galleryStageServer";
 import { launchStageBrowser, type StageBrowser } from "./stageBrowser";
 
 export type GalleryControlPart = {
@@ -45,13 +41,6 @@ export async function galleryControlSurfaces({ part, parts }: GalleryControlPart
         ".acpmux-agent-line > :is(.cv-subagent__stop, .acpmux-session-info-stop), " +
         ".acpmux-agent-line > .acpmux-agent-line__stop-slot > :is(.cv-subagent__stop, .acpmux-session-info-stop)",
       reason: "The tray line is one full-width control; its embedded Stop shares its wash, never a second box.",
-    },
-    {
-      selector: ".acpmux-running-tray > .acpmux-running-tray__head",
-      kind: "hover",
-      control: ".acpmux-running-tray__head .acpmux-hat-face",
-      reason:
-        "The composer hat's faces sit inside its header <button> (HatFaces.tsx, #49824): the header keeps focus and opens the list, a face is only its pointer shortcut, so it shares the header's wash, never a box of its own.",
     },
     {
       selector: ".acpmux-edited-head[data-header-toggle]",
@@ -268,45 +257,47 @@ export async function galleryControlSurfaces({ part, parts }: GalleryControlPart
   // than a quarter of the old budget: these keep ~1.3x over a quarter of the contended 740 s run.
   const WARM_MS = 360_000;
   const AUDIT_MS = 240_000;
-  let stageServer: GalleryStageServer | undefined;
+  const { createServer } = await import("vite");
+  let vite: Awaited<ReturnType<typeof createServer>>;
   // One Chromium for the file, relaunched when it dies mid-audit (test/support/stageBrowser.ts).
   let shared: StageBrowser<Browser, Page>;
   beforeAll(async () => {
+    vite = await createServer({
+      root,
+      configFile: path.join(root, "vite.config.ts"),
+      server: { port: 0, host: "127.0.0.1" },
+      logLevel: "error",
+    });
+    await vite.listen();
     shared = await launchStageBrowser<Browser, Page>({
       launch: () => chromium.launch(),
       // A fresh context prevents one gallery's saved settings/draft from leaking into another.
       open: (browser) => browser.newPage({ viewport: { width: 1000, height: 800 }, reducedMotion: "reduce" }),
     });
     const browser = shared.browser;
+    // Discover every entry's dependencies before parallel audits: Vite otherwise reloads
+    // unrelated pages when a later entry adds an optimized dependency.
     const ids = [...new Set(selected.map(({ id }) => id))];
-    stageServer = await galleryStageServer({
-      root,
-      configFile: path.join(root, "vite.config.ts"),
-      // Discover every entry's dependencies before parallel audits: Vite otherwise reloads
-      // unrelated pages when a later entry adds an optimized dependency.
-      warm: async (vite) => {
-        await Promise.all(
-          Array.from({ length: 4 }, (_, worker) =>
-            warmGalleryFrame(
-              vite,
-              ids.filter((_, index) => index % 4 === worker),
-              { browser, timeoutMs: WARM_MS },
-            ),
-          ),
-        );
-        console.log(`Warmed ${ids.length} gallery entries; auditing controls.`);
-      },
-    });
+    await Promise.all(
+      Array.from({ length: 4 }, (_, worker) =>
+        warmGalleryFrame(
+          vite,
+          ids.filter((_, index) => index % 4 === worker),
+          { browser, timeoutMs: WARM_MS },
+        ),
+      ),
+    );
+    console.log(`Warmed ${ids.length} gallery entries; auditing controls.`);
   }, WARM_MS + 20_000);
   afterAll(async () => {
     await shared?.close();
-    await stageServer?.close();
+    await vite?.close();
   });
   test(
     `every web gallery entry keeps trailing surfaces clear and hover inside its control (part ${part} of ${parts})`,
     async () => {
       expect(selected.length).toBeGreaterThan(0);
-      const { origin, framePath } = stageServer!;
+      const port = (vite.httpServer!.address() as { port: number }).port;
       const failures: string[] = [],
         pending = [...selected];
       let visited = 0,
@@ -329,12 +320,7 @@ export async function galleryControlSurfaces({ part, parts }: GalleryControlPart
             try {
               await page.setViewportSize({ width: 1000, height: Math.min(1200, entry.height) });
               await page.goto(
-                origin +
-                  galleryFrame(entry.id, {
-                    variant: entry.variant,
-                    reducedMotion: "true",
-                    colorScheme: process.env.GALLERY_CONTROL_THEME,
-                  }).replace(/^\/gallery\/frame\.html/, framePath),
+                `http://127.0.0.1:${port}${galleryFrame(entry.id, { variant: entry.variant, reducedMotion: "true", colorScheme: process.env.GALLERY_CONTROL_THEME })}`,
               );
               await page.waitForFunction(() => document.documentElement.dataset.galleryReady);
               if ((await page.locator("html").getAttribute("data-gallery-ready")) !== "1")

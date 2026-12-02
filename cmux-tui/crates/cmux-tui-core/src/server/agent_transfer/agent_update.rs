@@ -40,20 +40,18 @@
 //! Who: trusted local (Unix) connections only, as `agent-session-attach`.
 //! The remote relay (`remote_relay/gate.rs`, the conversations-only
 //! `cmux link` entry) runs before this handler and does not list these verbs
-//! (default deny); a WebSocket client is refused here. Unknown params are
-//! ignored for wire compatibility; `ids` are only names acpmux matches
-//! against its own rows. Client-supplied commands are never executed.
+//! (default deny); a WebSocket client is refused here. Unknown params are a
+//! bad request; `ids` are only names acpmux matches against its own rows.
 
 use crate::panic_free::JsonFields;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub use crate::agent_transfer_state::AcpmuxHandoff;
 use crate::mux::Mux;
 use crate::server::agent_session_attach::agent_session_link::{AcpmuxLink, LinkError};
 use crate::server::agent_session_attach::agent_session_start;
@@ -62,6 +60,10 @@ use crate::server::{MessageWriter, Response};
 
 pub const AGENT_UPDATE_CAPABILITY: &str = "agent-update-v1";
 pub const AGENT_UPDATE_OWNER_CAPABILITY: &str = "agent-update-owner-v1";
+
+/// Replaces this machine's acpmux with the installed binary's build, keeping
+/// its agents running for the new one to adopt (blocking).
+pub type AcpmuxHandoff = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 const PLAN: &str = "agent-update-plan";
 const APPLY: &str = "agent-update-apply";
@@ -82,6 +84,13 @@ const RESTART_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const ELEVATING: [&str; 4] = ["sudo", "doas", "su", "pkexec"];
 const THREAD_STACK_BYTES: usize = 256 * 1024;
 
+/// The binary's acpmux handoff, and whether an apply runs.
+#[derive(Default)]
+pub(crate) struct AgentUpdates {
+    handoff: Mutex<Option<AcpmuxHandoff>>,
+    applying: AtomicBool,
+}
+
 /// Holds the one apply slot until dropped (also on a panic).
 struct ApplySlot(Arc<Mux>);
 
@@ -92,9 +101,11 @@ impl Drop for ApplySlot {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PlanParams {}
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ApplyParams {
     ids: Vec<String>,
     #[serde(default)]
@@ -164,6 +175,7 @@ impl Failure {
         match error {
             LinkError::Closed => Self::AcpmuxUnavailable,
             LinkError::Timeout => Self::Timeout,
+            LinkError::Busy => Self::Busy,
             LinkError::Rpc(..) | LinkError::MethodNotFound(_) => Self::Refused,
             LinkError::BadList(_) => Self::BadList,
         }
@@ -190,7 +202,7 @@ pub(in crate::server) fn try_handle(
     };
     let id = object.remove("id");
     // Trust first: an untrusted client gets one answer whatever it sent.
-    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
         return Some(reply(writer, id, Err(Failure::NotTrusted)));
     }
     let expected_machine = object.remove("expected_machine_id");
@@ -219,7 +231,7 @@ pub(in crate::server) fn try_handle(
             return Some(reply(writer, id, Err(Failure::OwnerMismatch)));
         }
     }
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
         return Some(reply(writer, id, Err(Failure::Unavailable)));
     };
     let slot = match verb {
@@ -372,8 +384,7 @@ fn list_read(link: &AcpmuxLink, socket: &Path) -> Result<Option<ListRead>, Failu
                     || name.starts_with("optchat-")
                     || summary.harness.starts_with("optchat-compact-");
                 if !chief {
-                    let residency = extra.get("residency");
-                    count(&v1_status(&summary, &extra), residency, &mut live, &mut running);
+                    count(&v1_status(&summary, &extra), &mut live, &mut running);
                 }
             }
             ControlFlow::Continue(())
@@ -424,14 +435,7 @@ fn list_failure(error: std::io::Error) -> Failure {
 }
 
 /// One chat of `status` in [`threads`]' counts.
-/// A chat counts live while its harness is resident and running while it is busy: its versioned
-/// `residency` (acpmux `hub/residency.rs`) when it has one, else its status (an older acpmux).
-fn count(status: &str, residency: Option<&Value>, live: &mut usize, running: &mut usize) {
-    if let Some(r) = acpmux_list_types::residency::Residency::of(residency) {
-        *live += usize::from(r.resident);
-        *running += usize::from(r.resident && r.busy);
-        return;
-    }
+fn count(status: &str, live: &mut usize, running: &mut usize) {
     match status {
         "ready" => *live += 1,
         "running" | "waiting" => {
@@ -469,12 +473,7 @@ fn threads(sessions: &Value) -> (usize, usize) {
         if summary.get("peer").is_some_and(|peer| !peer.is_null()) || is_chief(summary) {
             continue;
         }
-        count(
-            summary.field("status").as_str().unwrap_or_default(),
-            summary.get("residency"),
-            &mut live,
-            &mut running,
-        );
+        count(summary.field("status").as_str().unwrap_or_default(), &mut live, &mut running);
     }
     (live, running)
 }
