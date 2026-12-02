@@ -164,6 +164,25 @@ fn subagents_on_another_daemon_of_the_home_stay_tracked_and_readable() {
     h.agents.hold(false);
 }
 
+/// A subagent made on another daemon that no longer answers is gone with that daemon.
+#[test]
+fn a_subagent_of_a_daemon_that_is_gone_is_gone() {
+    let mut h = Harness::new(default_script());
+    h.agents.inner.lock().unwrap().daemon = Some(OWN.to_owned());
+    h.connect();
+    h.agents.hold(true);
+    spawn(&mut h, "Fix the tab bar.");
+    h.agents.inner.lock().unwrap().daemons_down.insert(OWN.to_owned());
+    relink(&mut h, APP, Vec::new());
+    assert!(
+        matches!(status(&h, "a1"), Some(SubStatus::Done | SubStatus::Reported)),
+        "{:?}",
+        status(&h, "a1")
+    );
+    assert_eq!(gone_notices(&h).len(), 1, "{:?}", gone_notices(&h));
+    h.agents.hold(false);
+}
+
 /// A subagent whose daemon is this host's own and that this daemon no longer holds is still
 /// gone, as before: only another daemon of the home keeps one at work.
 #[test]

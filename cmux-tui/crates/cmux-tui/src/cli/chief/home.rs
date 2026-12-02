@@ -109,13 +109,33 @@ impl ChiefHome {
                 .find_map(|key| value(key))
                 .map(PathBuf::from)
         });
+        let own_acpmux = value("CMUX_CHIEF_OWN_ACPMUX").as_deref() == Some("1");
+        let account = value("CMUX_NEXT_CHIEF_ACCOUNT")
+            .and_then(|a| component(&a))
+            .unwrap_or("default".into());
+        // NIGHTLY's shared home, `~/.cmux/chief/<account>`, runs its Chief on
+        // the app's acpmux (`~/.acpmux`; Leo #22900, a18aa77e04f8) unless
+        // `CMUX_CHIEF_OWN_ACPMUX=1`, however the home is named: a Chief's turns
+        // and the app's terminals name it in `CMUX_CHIEF_HOME` (a1390). A
+        // `cmux chief` that started the brain on the home's own `acpmux/`
+        // split one Chief over two daemons, and each host called the other
+        // daemon's live subagents gone (2026-12-01).
+        let chief_base = user_home.join(".cmux/chief");
+        let shared = standardized(&chief_base.join(&account));
+        let app_acpmux_of = |root: &Path| {
+            (!own_acpmux && root == shared).then(|| {
+                BuildIdentity::new(Some(NIGHTLY_BUNDLE_ID), None).acpmux_home(user_home)
+            })
+        };
         if let Some(path) = given {
             let absolute = if path.is_absolute() { path } else { cwd.join(path) };
+            let root = standardized(&absolute);
             // An explicit home is the caller's; the default Chief is never it.
-            return Self { root: standardized(&absolute), isolated: true, app_acpmux: None };
+            let app_acpmux = app_acpmux_of(&root);
+            return Self { root, isolated: true, app_acpmux };
         }
         let root_override = value("CMUX_NEXT_CHIEF_ROOT").map(|p| standardized(&cwd.join(p)));
-        let base = root_override.clone().unwrap_or_else(|| user_home.join(".cmux/chief"));
+        let base = root_override.clone().unwrap_or_else(|| chief_base.clone());
         let isolated = root_override.is_none()
             && (value("CMUX_NEXT_CHIEF_ISOLATED").as_deref() == Some("1")
                 || value("CMUX_NEXT_NO_ACTIVATE").as_deref() == Some("1")
@@ -130,30 +150,23 @@ impl ChiefHome {
                 app_acpmux: None,
             };
         }
-        let account = value("CMUX_NEXT_CHIEF_ACCOUNT")
-            .and_then(|a| component(&a))
-            .unwrap_or("default".into());
         let named = app
             .and_then(BuildIdentity::bundle_id)
             .filter(|id| crate::app_identity::is_debug_bundle(id))
             .and_then(|_| value("CMUX_NEXT_CHIEF_BUILD_ID"))
             .map(|id| BuildIdentity::new(Some(&id), None));
         let build = named.as_ref().or(app);
-        let own = build.filter(|b| b.bundle_id().is_some_and(has_own_home)).and_then(folder_name);
-        // NIGHTLY's home runs its Chief on the app's acpmux (Leo #22900,
-        // a18aa77e04f8). A `cmux chief` that started the brain on the home's
-        // own `acpmux/` instead split one Chief over two daemons: each host
-        // then called the other daemon's live subagents gone (2026-12-01).
-        let app_acpmux = (own.is_none()
-            && root_override.is_none()
-            && value("CMUX_CHIEF_OWN_ACPMUX").as_deref() != Some("1"))
-        .then(|| build.map_or_else(|| user_home.join(".acpmux"), |b| b.acpmux_home(user_home)));
-        let name = match own {
+        let name = match build
+            .filter(|b| b.bundle_id().is_some_and(has_own_home))
+            .and_then(folder_name)
+        {
             None => account,
             Some(id) if account == "default" => id,
             Some(id) => format!("{id}.{account}"),
         };
-        Self { root: standardized(&base.join(name)), isolated: false, app_acpmux }
+        let root = standardized(&base.join(name));
+        let app_acpmux = app_acpmux_of(&root);
+        Self { root, isolated: false, app_acpmux }
     }
 
     /// `cmux-chief-<FNV-1a 32 of the root path>`, the app's session name.
@@ -212,7 +225,7 @@ impl ChiefHome {
     /// The acpmux home the Chief's sessions run in: the app's
     /// ([`Self::app_acpmux`]) or the home's own `acpmux/`.
     pub(super) fn acpmux_home(&self) -> PathBuf {
-        self.root.join("acpmux")
+        self.app_acpmux.clone().unwrap_or_else(|| self.root.join("acpmux"))
     }
 
     /// acpmux's own socket rule for this home (cmux-agent-pane-policy

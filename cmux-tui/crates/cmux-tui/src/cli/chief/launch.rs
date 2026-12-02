@@ -80,7 +80,20 @@ pub(super) fn ensure(home: &ChiefHome) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?;
     let token = token.get("token").and_then(Value::as_str).unwrap_or_default();
     write_token(&home.token_file(), token).map_err(|e| e.to_string())?;
+    if home.app_acpmux.is_some() {
+        // The app's daemon runs the Chief, as when the app's Home starts it;
+        // the brain only waits for it (supervised), so it is started here.
+        start_app_acpmux(home);
+    }
     let pid = spawn_brain(&brain, home, &socket, &user).map_err(|e| e.to_string())?;
+    if let Some(app) = &home.app_acpmux {
+        // The app's Home keeps a brain marked as on its acpmux, and restarts
+        // any other (ChiefAppAcpmuxMove.plan).
+        let mark = acpmux_mark_text(pid, app);
+        if let Err(error) = std::fs::write(home.acpmux_mark(), mark) {
+            eprintln!("cmux: {}: {error}", home.acpmux_mark().display());
+        }
+    }
     eprintln!(
         "cmux: {}",
         m.started_brain
@@ -281,7 +294,52 @@ fn spawn_brain(brain: &Path, home: &ChiefHome, socket: &Path, user: &str) -> std
 /// or stopping it; else the home's own daemon, which the brain starts.
 pub(super) fn brain_acpmux_env(home: &ChiefHome, uid: u32) -> Vec<(&'static str, Option<String>)> {
     let path = |p: PathBuf| Some(p.display().to_string());
-    vec![("ACPMUX_HOME", path(home.acpmux_home())), ("ACPMUX_SOCKET", path(home.acpmux_socket(uid)))]
+    let supervised = home.app_acpmux.is_some().then(|| "1".to_owned());
+    vec![
+        ("ACPMUX_HOME", path(home.acpmux_home())),
+        ("ACPMUX_SOCKET", path(home.acpmux_socket(uid))),
+        ("OPTCHAT_ACPMUX_SUPERVISED", supervised),
+        // One Chief home's own daemon for its named Chiefs; never the app's.
+        ("OPTCHAT_ACPMUX_SHARED", None),
+    ]
+}
+
+/// `chief_home::acpmux::mark_text` (cmux-home-rules): pid, then the home.
+fn acpmux_mark_text(pid: u32, app_acpmux: &Path) -> String {
+    format!("{pid}\n{}\n", app_acpmux.display())
+}
+
+/// `acpmux daemon start` in the app's acpmux home: starts it unless one runs
+/// and waits until it takes clients. A failure is reported; the supervised
+/// brain then waits for the daemon the app starts.
+fn start_app_acpmux(home: &ChiefHome) {
+    let Some(acpmux) = sibling_or_path("acpmux") else {
+        eprintln!("cmux: no acpmux next to cmux or on PATH; the Chief waits for the app's");
+        return;
+    };
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    let status = cmux_process::Command::new(&acpmux)
+        .args(["daemon", "start"])
+        .env("ACPMUX_HOME", home.acpmux_home())
+        .env("ACPMUX_SOCKET", home.acpmux_socket(uid))
+        // The built-in Chief presets' home, as the app starts it (#22900).
+        .env("ACPMUX_CHIEF_MUX_HOME", &home.root)
+        // An agent shell's own session: never the daemon's.
+        .env_remove("ACPMUX_SESSION_ID")
+        .env_remove("ACPMUX_SESSION_NAME")
+        .env_remove("ACPMUX_SESSION_TOKEN")
+        .env_remove("ACPMUX_SESSION_TOKEN_SOCKET")
+        .env_remove("ACPMUX_SESSION_TMPDIR")
+        .env_remove("ACPMUX_HOST_NONCE")
+        .stdin(cmux_process::Stdio::null())
+        .stdout(cmux_process::Stdio::null())
+        .status();
+    match status {
+        Ok(status) if status.success() => {}
+        Ok(status) => eprintln!("cmux: acpmux daemon start: {status}"),
+        Err(error) => eprintln!("cmux: acpmux daemon start: {error}"),
+    }
 }
 
 /// The environment a Chief brain gets from whoever starts it, the same

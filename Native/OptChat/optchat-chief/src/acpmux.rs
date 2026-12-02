@@ -294,6 +294,11 @@ pub trait AgentPort: Send + Sync {
     fn daemon(&self) -> Option<String> {
         None
     }
+    /// Whether the acpmux daemon on socket `daemon` ([`Self::daemon`]) answers
+    /// now: a subagent of a daemon that is gone is gone with it.
+    fn daemon_answers(&self, daemon: &str) -> bool {
+        crate::acpmux_daemon::reachable(std::path::Path::new(daemon))
+    }
     /// [`Self::events`] read from `daemon`, another daemon than this port's,
     /// on a connection of its own; it never starts that daemon.
     fn events_on(
@@ -1490,6 +1495,15 @@ impl Acpmux {
             .spawn(move || {
                 let done = match answer.recv() {
                     Ok(Ok(value)) => TurnSignal::Done(Ok(value)),
+                    // The daemon's stop answers a prompt still running as
+                    // restarting (acpmux `shutdown_drain.rs`, #50947): the
+                    // turn is the session's and the next daemon continues
+                    // it, so this is the link's end, never the turn's answer.
+                    // As a failure it ended subagents acpmux went on running
+                    // (a1381-a1383, 2026-12-01 18:30).
+                    Ok(Err(RpcError::Remote {
+                        kind: Some(kind), ..
+                    })) if kind == DAEMON_RESTARTING => TurnSignal::Lost,
                     Ok(Err(RpcError::Remote { message, .. })) => TurnSignal::Done(Err(message)),
                     Ok(Err(RpcError::Closed | RpcError::Timeout(_) | RpcError::Stopped))
                     | Err(_) => TurnSignal::Lost,

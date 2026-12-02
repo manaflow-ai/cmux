@@ -926,8 +926,11 @@ impl Brain {
         made: Option<crate::action_lifetime::Made>,
         goal: bool,
     ) {
+        let daemon = self.agents.daemon();
         if let Some(sub) = self.state.sub_mut(id) {
             sub.session_id = Some(session_id);
+            // A peer's session lives on that peer, never on this daemon.
+            sub.daemon = daemon.filter(|_| sub.peer.is_none());
             sub.policy = policy;
             sub.goal = goal;
             if made.is_some() {
@@ -3153,6 +3156,7 @@ impl Brain {
             self.sub_prompted(&id);
             self.stop_if_cancelled(&id);
         }
+        let here = self.agents.daemon();
         let open: Vec<(String, Option<String>, Option<String>)> = self
             .state
             .spawns
@@ -3161,7 +3165,7 @@ impl Brain {
             .filter(|s| matches!(s.status, SubStatus::Starting | SubStatus::Running))
             .map(|s| (s.id.clone(), s.session_id.clone(), s.daemon.clone()))
             .collect();
-        for (id, session, _daemon) in open {
+        for (id, session, daemon) in open {
             match session {
                 None => self.sub_done(
                     &id,
@@ -3176,6 +3180,20 @@ impl Brain {
                     }
                     // A handed-over session: its own link reports it.
                     None if self.reported_elsewhere.contains(&session) => {}
+                    // Made on another daemon of this Chief home that still
+                    // answers: absent here is not gone (2026-12-01: a `cmux
+                    // chief` host on the home's own acpmux called six live
+                    // subagents of the app's `~/.acpmux` gone, and the app's
+                    // next host called the seven it had started gone; a1390
+                    // found the same). It stays at work, and a host back on
+                    // its daemon follows it again.
+                    None if daemon.as_deref().is_some_and(|d| {
+                        here.as_deref().is_some_and(|here| here != d)
+                            && self.agents.daemon_answers(d)
+                    }) =>
+                    {
+                        self.sub_on_other_daemon(&id, daemon.as_deref().unwrap_or_default());
+                    }
                     None => self.sub_done(
                         &id,
                         "(gone: its session no longer exists, so no report will come)".into(),
@@ -3202,6 +3220,28 @@ impl Brain {
             self.flush_queued_tells(&id);
         }
         self.start_queued();
+    }
+
+    /// Subagent `id` runs on acpmux `daemon`, not this host's: kept at work,
+    /// and the Chief hears it once per host run (never "gone"), so it neither
+    /// tells the person the work was lost nor starts it again.
+    fn sub_on_other_daemon(&mut self, id: &str, daemon: &str) {
+        let here = self.agents.daemon().unwrap_or_default();
+        (self.log)(&format!(
+            "subagent {id} runs on acpmux {daemon}, not this host's {here}: still at work, not gone"
+        ));
+        self.trace.emit(
+            "subagent.other_daemon",
+            json!({"id": id, "daemon": daemon, "here": here}),
+        );
+        if self.on_other_daemon.insert(id.to_owned()) {
+            self.queue(
+                format!(
+                    "[{id}] runs on another acpmux daemon ({daemon}) than this Chief host's ({here}): it is not gone and still at work; its report comes once the Chief host runs on that daemon again. Do not start its task again."
+                ),
+                Source::Note,
+            );
+        }
     }
 
     /// The live cap: `control cap` (0: none) over the env's.

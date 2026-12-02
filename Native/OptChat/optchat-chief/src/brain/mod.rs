@@ -1037,6 +1037,9 @@ pub struct Brain {
     /// this machine's default daemon, placed_agents.rs): the home daemon's
     /// list never judges them gone.
     reported_elsewhere: std::collections::HashSet<String>,
+    /// Subagents this host run found on another acpmux daemon of the home
+    /// and told the Chief about (`spawns.rs` `sub_on_other_daemon`), once.
+    on_other_daemon: std::collections::HashSet<String>,
     cloud_idle_since: std::collections::BTreeMap<String, u64>,
     /// Peers whose last pause failed: when the next try may run and the
     /// error last logged. The waits come from `cloud_pause_backoff`.
@@ -1365,6 +1368,7 @@ impl Brain {
             cloud_vms: None,
             cloud_idle,
             reported_elsewhere: Default::default(),
+            on_other_daemon: Default::default(),
             cloud_idle_since: Default::default(),
             cloud_pause_retry: Default::default(),
             cloud_pause_backoff: spawns::PAUSE_BACKOFF.to_vec(),

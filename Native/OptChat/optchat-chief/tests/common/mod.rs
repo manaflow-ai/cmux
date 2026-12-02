@@ -716,6 +716,8 @@ pub struct Agents {
     /// The daemon each session was made on: `events` finds a session only on
     /// its own daemon (acpmux: "no session matches"), `events_on` reads there.
     pub session_daemons: BTreeMap<String, String>,
+    /// Daemons that no longer answer (`daemon_answers`); every other does.
+    pub daemons_down: BTreeSet<String>,
 }
 
 /// An `_acpmux/harnesses` answer as a machine with `sr` and `claude` on
@@ -1033,6 +1035,10 @@ impl AgentPort for FakeAgents {
 
     fn daemon(&self) -> Option<String> {
         self.inner.lock().unwrap().daemon.clone()
+    }
+
+    fn daemon_answers(&self, daemon: &str) -> bool {
+        !self.inner.lock().unwrap().daemons_down.contains(daemon)
     }
 
     fn events_on(

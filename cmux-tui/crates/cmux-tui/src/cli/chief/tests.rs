@@ -377,8 +377,16 @@ fn cmux_chief_starts_nightlys_brain_on_the_apps_acpmux() {
         brain_acpmux_env(home, 501).into_iter().collect()
     };
     let nightly = BuildIdentity::new(Some("com.cmuxterm.app.nightly"), None);
-    for build in [Some(&nightly), None] {
-        let home = ChiefHome::resolve_for(None, |_| None, user, cwd, build);
+    let named = |key: &str| {
+        (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/default".to_owned())
+    };
+    let homes = [
+        ChiefHome::resolve_for(None, |_| None, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(None, |_| None, user, cwd, None),
+        // A Chief's own turn names the home (CMUX_CHIEF_HOME).
+        ChiefHome::resolve_for(None, named, user, cwd, Some(&nightly)),
+    ];
+    for (build, home) in [0, 1, 2].into_iter().zip(homes) {
         assert_eq!(home.root, PathBuf::from("/Users/a/.cmux/chief/default"));
         let env = env_of(&home);
         assert_eq!(env["ACPMUX_HOME"].as_deref(), Some("/Users/a/.acpmux"), "{build:?}");
