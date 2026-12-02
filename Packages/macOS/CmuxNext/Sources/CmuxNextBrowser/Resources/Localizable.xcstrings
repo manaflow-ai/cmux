@@ -12065,127 +12065,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Turn on “%@” again?"
+            "value": "The newest version of \"%@\" has been disabled because it requires more permissions."
           }
         },
         "ar": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "هل تريد تشغيل “%@” مرة أخرى؟"
+            "state": "translated",
+            "value": "تم إيقاف أحدث إصدار من \"%@\" لأنه يتطلب المزيد من الأذونات."
           }
         },
         "bs": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ponovo uključiti “%@”?"
+            "state": "translated",
+            "value": "Najnovija verzija ekstenzije \"%@\" je onemogućena jer joj je potrebno više odobrenja."
           }
         },
         "da": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Slå “%@” til igen?"
+            "state": "translated",
+            "value": "Den nyeste version af \"%@\" er blevet deaktiveret, fordi den kræver flere tilladelser."
           }
         },
         "de": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "„%@“ wieder aktivieren?"
+            "state": "translated",
+            "value": "Die aktuelle Version von \"%@\" wurde deaktiviert, weil sie weitere Berechtigungen erfordert."
           }
         },
         "es": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "¿Volver a activar “%@”?"
+            "state": "translated",
+            "value": "Se ha inhabilitado la versión más reciente de \"%@\" porque requiere más permisos."
           }
         },
         "fr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Réactiver « %@ » ?"
+            "state": "translated",
+            "value": "La nouvelle version de \"%@\" a été désactivée, car elle nécessite davantage d'autorisations."
           }
         },
         "it": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Riattivare “%@”?"
+            "state": "translated",
+            "value": "La versione più recente di \"%@\" è stata disattivata perché richiede altre autorizzazioni."
           }
         },
         "ja": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "「%@」を再度オンにしますか?"
+            "state": "translated",
+            "value": "「%@」の最新バージョンは、さらに許可が必要なため無効になっています。"
           }
         },
         "km": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "បើក “%@” ម្ដងទៀតឬ?"
+            "state": "translated",
+            "value": "កំណែថ្មីបំផុតនៃ \"%@\" ត្រូវបានបិទដំណើរការ ដោយសារតែវាទាមទារ ការអនុញ្ញាតបន្ថែមទៀត។"
           }
         },
         "ko": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@”을(를) 다시 켤까요?"
+            "state": "translated",
+            "value": "'%@'의 최신 버전에 더 많은 권한이 필요하여 사용이 중지되었습니다."
           }
         },
         "nb": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Slå på «%@» igjen?"
+            "state": "translated",
+            "value": "Den nyeste versjonen av %@ er deaktivert fordi den krever ytterligere tillatelser."
           }
         },
         "pl": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ponownie włączyć „%@”?"
+            "state": "translated",
+            "value": "Najnowsza wersja rozszerzenia „%@” została wyłączona, ponieważ wymaga więcej uprawnień."
           }
         },
         "pt-BR": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Ativar “%@” novamente?"
+            "state": "translated",
+            "value": "A versão mais recente de \"%@\" foi desativada porque requer mais permissões."
           }
         },
         "ru": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Снова включить «%@»?"
+            "state": "translated",
+            "value": "Новая версия \"%@\" была отключена, так как для нее требуются дополнительные разрешения."
           }
         },
         "th": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "เปิด “%@” อีกครั้งไหม"
+            "state": "translated",
+            "value": "รุ่นใหม่ล่าสุดของ \"%@\" ถูกปิดใช้งาน เนื่องจากต้องได้รับการอนุญาตมากกว่านี้"
           }
         },
         "tr": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "“%@” yeniden açılsın mı?"
+            "state": "translated",
+            "value": "\"%@\" adlı uzantının en yeni sürümü daha fazla izin gerektirdiğinden devre dışı bırakıldı."
           }
         },
         "uk": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Знову ввімкнути «%@»?"
+            "state": "translated",
+            "value": "Нову версію розширення \"%@\" вимкнено, оскільки для неї потрібно більше дозволів."
           }
         },
         "vi": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "Bật lại “%@”?"
+            "state": "translated",
+            "value": "Phiên bản mới nhất của \"%@\" đã bị tắt vì phiên bản đó yêu cầu nhiều giấy phép hơn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "要重新开启“%@”吗?"
+            "state": "translated",
+            "value": "由于最新版的“%@”需要更多权限，因此已将其停用。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
-            "state": "needs_review",
-            "value": "要重新開啟「%@」嗎?"
+            "state": "translated",
+            "value": "由於最新版本的 %@ 需要更多權限，因此已經停用。"
           }
         }
       }

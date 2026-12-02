@@ -247,20 +247,42 @@ private final class ExtensionsMenuListView: NSView {
 private final class ExtensionsMenuSectionHeader: NSView {
     private let title = ThemedLabel(labelWithString: "")
     private let detail = ThemedLabel(wrappingLabelWithString: "")
+    private let titleText: String
+    private let detailText: String
     private let style: ExtensionsMenuStyle
 
     init(title text: String, detail detailText: String, style: ExtensionsMenuStyle) {
         self.style = style
+        titleText = text
+        self.detailText = detailText
         super.init(frame: .zero)
-        title.attributedStringValue = Self.lines(text, font: style.sectionFont, lineHeight: style.lineHeight)
         title.lineBreakMode = .byTruncatingTail
         title.themeColor = { ExtensionsMenuStyle.text }
         title.setAccessibilityRole(.staticText)
-        detail.attributedStringValue = Self.lines(detailText, font: style.descriptionFont, lineHeight: style.lineHeight)
         detail.themeColor = { ExtensionsMenuStyle.text }
         detail.setAccessibilityRole(.staticText)
+        applyText()
         addSubview(title)
         addSubview(detail)
+    }
+
+    /// The two texts in the scope's ink (the attributed strings carry their color, so a theme change sets them again).
+    private func applyText() {
+        performWithTheme {
+            let color = ExtensionsMenuStyle.text
+            title.attributedStringValue = Self.lines(titleText, font: style.sectionFont, lineHeight: style.lineHeight, color: color)
+            detail.attributedStringValue = Self.lines(detailText, font: style.descriptionFont, lineHeight: style.lineHeight, color: color)
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyText()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyText()
     }
 
     @available(*, unavailable)
@@ -270,14 +292,14 @@ private final class ExtensionsMenuSectionHeader: NSView {
 
     /// `text` on fixed lines of `lineHeight`, each glyph line centered in its line (AppKit puts a taller
     /// line's extra space above the glyphs; the baseline offset moves half of it below).
-    private static func lines(_ text: String, font: NSFont, lineHeight: CGFloat) -> NSAttributedString {
+    private static func lines(_ text: String, font: NSFont, lineHeight: CGFloat, color: NSColor) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = lineHeight
         paragraph.maximumLineHeight = lineHeight
         paragraph.lineBreakMode = .byWordWrapping
         let natural = font.ascender - font.descender
         return NSAttributedString(string: text, attributes: [
-            .font: font, .paragraphStyle: paragraph, .baselineOffset: (lineHeight - natural) / 2,
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph, .baselineOffset: (lineHeight - natural) / 2,
         ])
     }
 

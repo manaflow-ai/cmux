@@ -38,13 +38,14 @@ struct ExtensionsMenuStyle {
     let rowHeight: CGFloat = 44
     /// The row's trailing buttons (pin, more options): square, the row's height.
     let squareButton: CGFloat = 44
-    /// The extensions' icons, centered 12.75 from the highlight's leading edge (32.75 from the bubble's).
+    /// The extensions' icons (16 in Chrome's 28 point icon box).
     let extensionIcon: CGFloat = 16
     /// Chrome's menu glyphs (pin, more, close, gear): `DISTANCE_EXTENSIONS_MENU_BUTTON_ICON_SIZE`, 20.
     let buttonIcon: CGFloat = 20
-    /// The icon's center and the label's leading edge, from the highlight's leading edge.
-    let iconCenter: CGFloat = 12.75
-    let labelLeading: CGFloat = 20.5
+    /// The icon's center and the label's leading edge, from the highlight's leading edge (measured: icons centered
+    /// 34 from the bubble's edge, names from 60; Chrome: a 28 icon box after the 20 inset, then 12 to the label).
+    let iconCenter: CGFloat = 14
+    let labelLeading: CGFloat = 40
     /// The empty state's height (no extensions installed; cmux's, Chrome hides the menu then).
     let emptyHeight: CGFloat = 112
 

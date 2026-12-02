@@ -10,7 +10,7 @@ extension Strings {
         String(localized: "browser.extensionPrompt.permissionsTitle", defaultValue: "\"\(name)\" has requested additional permissions.", bundle: .localizedModule)
     }
     static func extensionReEnableTitle(_ name: String) -> String {
-        String(localized: "browser.extensionPrompt.reEnableTitle", defaultValue: "Turn on “\(name)” again?", bundle: .localizedModule)
+        String(localized: "browser.extensionPrompt.reEnableTitle", defaultValue: "The newest version of \"\(name)\" has been disabled because it requires more permissions.", bundle: .localizedModule)
     }
     static func extensionRepairTitle(_ name: String) -> String {
         String(localized: "browser.extensionPrompt.repairTitle", defaultValue: "Repair \"\(name)\"?", bundle: .localizedModule)
