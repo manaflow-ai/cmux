@@ -153,9 +153,10 @@ import Testing
         case timedOut(sent: String)
     }
 
-    /// Reads `descriptor` until what arrived contains `expected`. Every pass checks the
-    /// deadline and yields, and a closed or failed pipe ends the wait, so the main actor
-    /// never spins.
+    /// Reads `descriptor` until what arrived contains `expected`. It polls without blocking,
+    /// since a blocking read here would hold the main actor the writer needs, and yields
+    /// between passes so other main-actor work runs. The deadline, a closed pipe or a
+    /// failed read ends the wait.
     static func readPipe(
         _ descriptor: Int32,
         until expected: String,
@@ -177,12 +178,15 @@ import Testing
         }
     }
 
+    /// ``waitUntil(_:)`` gave up: the condition did not hold within its deadline.
+    private struct ConditionTimedOut: Error {}
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !condition() {
             guard ContinuousClock.now < deadline else {
                 Issue.record("condition never held")
-                throw CancellationError()
+                throw ConditionTimedOut()
             }
             await Task.yield()
         }

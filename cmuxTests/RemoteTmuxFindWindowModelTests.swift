@@ -248,12 +248,15 @@ import Testing
         #expect(slot.activeModel(in: .findTmuxWindow) === second)
     }
 
+    /// ``waitUntil(_:)`` gave up: the condition did not hold within its deadline.
+    private struct ConditionTimedOut: Error {}
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !condition() {
             guard ContinuousClock.now < deadline else {
                 Issue.record("condition never held")
-                throw CancellationError()
+                throw ConditionTimedOut()
             }
             await Task.yield()
         }
