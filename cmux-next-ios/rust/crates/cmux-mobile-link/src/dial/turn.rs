@@ -609,7 +609,7 @@ impl TurnCarrier {
             // Unwanted by now: dropping the carrier releases the allocation.
             let _ = tx.send(result);
         });
-        rx.await.map_err(|_| "the TURN allocation task ended".to_owned())?
+        rx
     }
 
     /// The TCP leg to `server`: through the system's proxy for it when the
@@ -1363,7 +1363,6 @@ impl Drop for TurnCarrier {
             skipped,
             dead,
             relayed = %self.relayed,
-            server = self.address,
             datagrams,
             bytes,
             "TURN carrier closed (datagrams/bytes: sent twice in the early window)"
