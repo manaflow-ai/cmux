@@ -237,6 +237,12 @@ pub(crate) struct ReclaimClock {
     last_check: Option<Instant>,
 }
 
+/// What [`Mux::park_idle_terminal_tabs`] answers: the surfaces parked, and each kept one with why.
+type ParkOutcome = (Vec<SurfaceId>, Vec<(SurfaceId, ParkRefusal)>);
+/// One terminal the reclaim pass looks at: its id, its host terminal id, the surfaces showing
+/// it, its runtime, and whether its workspace is kept (pinned or kept awake).
+type ReclaimRow = (TerminalPublicId, String, Vec<SurfaceId>, Arc<Surface>, bool);
+
 impl ReclaimClock {
     /// Whether a pass is due at `now`.
     pub(crate) fn due(&mut self, now: Instant, forced: bool) -> bool {
@@ -365,7 +371,7 @@ impl Mux {
         &self,
         surfaces: &[SurfaceId],
         rules: ParkRules,
-    ) -> anyhow::Result<(Vec<SurfaceId>, Vec<(SurfaceId, ParkRefusal)>)> {
+    ) -> anyhow::Result<ParkOutcome> {
         let wanted: HashSet<SurfaceId> = surfaces.iter().copied().collect();
         let mut candidates = self.reclaim_candidates(Some(&wanted));
         read_children(&mut candidates);

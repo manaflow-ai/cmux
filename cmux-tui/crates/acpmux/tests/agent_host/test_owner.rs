@@ -40,7 +40,7 @@ async fn a_host_ends_with_the_test_process_that_started_it() {
     let (mut stdin, mut stdout) = (host.stdin.take().unwrap(), host.stdout.take().unwrap());
     agent_host::write_frame(&mut stdin, &spec(&dir, "s-towner")).await.unwrap();
     let record = match agent_host::read_frame(&mut stdout).await.unwrap() {
-        Some(agent_host::BootstrapReply::Ready { record }) => record,
+        Some(agent_host::BootstrapReply::Ready { record }) => *record,
         other => panic!("the host did not start: {other:?}"),
     };
     let _group = HarnessGroup(record.harness_pid);
@@ -93,7 +93,7 @@ async fn a_host_ignores_a_process_that_reused_its_test_processs_pid() {
     let (mut stdin, mut stdout) = (host.stdin.take().unwrap(), host.stdout.take().unwrap());
     agent_host::write_frame(&mut stdin, &spec(&dir, "s-treuse")).await.unwrap();
     let record = match agent_host::read_frame(&mut stdout).await.unwrap() {
-        Some(agent_host::BootstrapReply::Ready { record }) => record,
+        Some(agent_host::BootstrapReply::Ready { record }) => *record,
         other => panic!("the host did not start: {other:?}"),
     };
     let _group = HarnessGroup(record.harness_pid);

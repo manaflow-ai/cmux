@@ -38,16 +38,24 @@ use crate::mux::Mux;
 use crate::mux::agent_message_pump::Handover;
 use crate::state::agent_message_unsend::{WithdrawError, Withdrawn};
 
+/// Builds a mux's connection table from its stage S1 switch and its apps and scripts slots.
+pub(crate) type NewClients = fn(
+    Arc<crate::rds_switch::InputLaneSwitch>,
+    Arc<crate::apps::AppsSlot>,
+    Arc<crate::scripts::ScriptsSlot>,
+) -> Arc<dyn ClientsPort>;
+
+/// Binds a session socket and serves the mux on it; the guard stops it when dropped.
+#[cfg(test)]
+pub(crate) type ServeSessionSocket =
+    fn(&str, PathBuf, Arc<Mux>) -> anyhow::Result<Box<dyn std::any::Any>>;
+
 /// The connection layer's half of the mux. Each field is the `server` function of the same name.
 #[allow(clippy::type_complexity, reason = "each hook's signature is the server function's")]
 pub(crate) struct ServerHooks {
     /// The mux's connection table (`server::ClientRegistry::new`), built once per mux. Takes the
     /// mux's stage S1 switch and its apps and scripts slots.
-    pub(crate) new_clients: fn(
-        Arc<crate::rds_switch::InputLaneSwitch>,
-        Arc<crate::apps::AppsSlot>,
-        Arc<crate::scripts::ScriptsSlot>,
-    ) -> Arc<dyn ClientsPort>,
+    pub(crate) new_clients: NewClients,
     /// The chat shares open now (`server::open_chat_shares`).
     #[cfg(unix)]
     pub(crate) open_chat_shares: fn(&Mux) -> HashSet<String>,
@@ -114,8 +122,7 @@ pub(crate) struct ServerHooks {
     /// Binds `session`'s socket at `path` and serves `mux` on it, restoring; the returned guard
     /// stops it when dropped (`server::bind_session_socket`, `serve_restoring`, `attach`).
     #[cfg(test)]
-    pub(crate) serve_session_socket_for_test:
-        fn(&str, PathBuf, Arc<Mux>) -> anyhow::Result<Box<dyn std::any::Any>>,
+    pub(crate) serve_session_socket_for_test: ServeSessionSocket,
 }
 
 static HOOKS: OnceLock<ServerHooks> = OnceLock::new();

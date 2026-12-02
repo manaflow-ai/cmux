@@ -353,9 +353,11 @@ fn the_nat_matrix_before_and_after_punching() {
             after += usize::from(punched);
             listen_only += usize::from(direct(*a, *b, false));
             rows.push(format!(
-                "{:>26} -> {:<26} {}",
+                "{:>26} ({:?}) -> {:<26} ({:?}) {}",
                 a.name,
+                a.v4,
                 b.name,
+                b.v4,
                 if punched { "direct" } else { "relay" }
             ));
         }

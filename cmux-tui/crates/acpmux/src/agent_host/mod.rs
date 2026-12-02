@@ -447,7 +447,7 @@ impl SpawnSpec {
 #[serde(tag = "t", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant, reason = "one reply per host start, read once off its pipe")]
 pub enum BootstrapReply {
-    Ready { record: HostRecord },
+    Ready { record: Box<HostRecord> },
     SpawnFailed { message: String },
 }
 

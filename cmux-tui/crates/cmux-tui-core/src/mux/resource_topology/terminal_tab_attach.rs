@@ -43,13 +43,10 @@ impl Mux {
         self: &Arc<Self>,
         intent: &Value,
         target: PaneId,
-        argv: Option<Vec<String>>,
-        cwd: Option<String>,
-        name: Option<String>,
-        size: Option<(u16, u16)>,
-        on_exit: Option<TerminalOnExit>,
+        options: TerminalEffectOptions,
         mut spot: tab_strip::tab_place::Spot,
     ) -> anyhow::Result<CreatedTerminalEffect> {
+        let TerminalEffectOptions { argv, cwd, name, size, on_exit, .. } = options;
         // `pinned-dock-v1`: a pinned column that takes no tabs refuses
         // before anything spawns, and again when the tab attaches.
         let operation = ResourceOperation::TabCreateTerminal.wire_name();

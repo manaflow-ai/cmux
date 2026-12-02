@@ -2122,7 +2122,7 @@ fn send_prompt(
     let settings =
         if one_exec || request.chat_name.is_some() { Vec::new() } else { link_settings(request) };
     let mut settings_set = settings.is_empty();
-    // The tab a settings-only link round trip may still use: none once the link was tried with the prompt.
+    // The tab a settings-only link round trip may still use: none once tried with the prompt.
     let mut settings_tab = tab;
     // A chat this run started has its tab on the machine's daemon, and the app already holds the link to it: the
     // settings and the prompt go there in one round trip, with no `cloud exec` (two processes on the machine).

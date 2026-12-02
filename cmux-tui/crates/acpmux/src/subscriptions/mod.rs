@@ -3,6 +3,9 @@
 
 pub(crate) mod grok_hook;
 mod oauth;
+// OpenRouter sign-in (#54956) has no caller in the daemon yet; its tests run it. Wiring a
+// caller drops these cfg(test) gates.
+#[cfg(test)]
 pub(crate) mod openrouter;
 #[cfg(all(test, acpmux_tests_rest))]
 mod tests;
@@ -16,6 +19,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex as AsyncMutex, watch};
+#[cfg(test)]
 use tokio::time::Instant;
 
 use crate::routes::{self, RouteFile, RouteKind};
@@ -223,6 +227,7 @@ pub(crate) struct Begun {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SignIn {
     Device(Provider),
+    #[cfg(test)]
     // The OpenRouter sign-in (`openrouter.rs`) has no request yet; its tests drive it.
     #[cfg_attr(not(test), allow(dead_code))]
     OpenRouter,
@@ -231,6 +236,7 @@ enum SignIn {
 struct Attempt {
     sign_in: SignIn,
     request: Option<DeviceRequest>,
+    #[cfg(test)]
     #[cfg_attr(not(test), allow(dead_code))]
     started: Instant,
     cancel: watch::Sender<bool>,
@@ -285,6 +291,7 @@ impl Service {
         lock
     }
 
+    #[cfg(test)]
     #[cfg_attr(not(test), allow(dead_code))]
     fn previous_pending(&self, sign_in: SignIn) -> Option<Arc<Attempt>> {
         let mut attempts = self.attempts.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -362,6 +369,7 @@ impl Service {
         let attempt = Arc::new(Attempt {
             sign_in,
             request: Some(request),
+            #[cfg(test)]
             started: Instant::now(),
             cancel,
             state: receiver,

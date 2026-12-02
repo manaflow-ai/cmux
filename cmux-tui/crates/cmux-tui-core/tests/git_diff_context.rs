@@ -445,9 +445,6 @@ fn checkpoint_capture_starts_after_a_producer_finishes_replacing_the_index() {
     let mut client = Client::connect(&socket);
     let path = repo.to_string_lossy();
     let producer = std::thread::spawn({
-        let index = index.clone();
-        let replacement = replacement.clone();
-        let lock = lock.clone();
         move || {
             std::thread::sleep(Duration::from_millis(250));
             std::fs::rename(replacement, index).unwrap();

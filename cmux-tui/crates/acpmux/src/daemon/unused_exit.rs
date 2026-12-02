@@ -311,6 +311,8 @@ where
             _ = owner_exits => continue,
         };
         let Ok(seen) = seen else { return std::future::pending().await };
+        // Whether this wait is a relaunch's: its stop says the relaunch did not come.
+        let waited_relaunch: Option<String>;
         let wait = if gone {
             let short = if kept_after_owner {
                 owner_exit::OWNER_KEPT_RECHECK

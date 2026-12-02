@@ -1698,7 +1698,7 @@ mod capacity;
 #[path = "hub_carrier_echo.rs"]
 mod echo;
 // The capacity dial's callers outside this module are tests (`transfer_service.rs`).
-#[cfg_attr(not(test), allow(unused_imports))]
+#[cfg(test)]
 pub(crate) use capacity::*;
 pub use echo::{ECHO_ROUNDS_MAX, EchoReport, EchoRounds};
 pub(crate) use refusals::{carrier_not_serving, relay_refusal, ticket_refusal};

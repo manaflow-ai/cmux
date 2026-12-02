@@ -563,6 +563,9 @@ fn a_cloud_start_asks_for_the_interactive_class() {
     assert_eq!(person_priority_tags(false, false), None);
 }
 
+/// The calls the fake acpmux saw: each method and its session id.
+type SeenCalls = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
 /// A fake acpmux on a unix socket: `initialize` lists `features`; the first `closes` calls of a
 /// method in `close_on` end their connection with no reply (a restart under them); every other
 /// call answers `{"sessionId": "s1"}` (or `{}`). Each request's method and createKey is noted.
@@ -591,7 +594,7 @@ fn acpmux_restarting(
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("acpmux.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
-    let seen: Arc<Mutex<Vec<(String, Option<String>)>>> = Arc::default();
+    let seen: SeenCalls = Arc::default();
     let noted = seen.clone();
     let closed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     std::thread::spawn(move || {
