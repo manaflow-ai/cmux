@@ -4,8 +4,10 @@
 Lawrence 2026-12-01: "pin animation is bad, esp how it goes from right to left like the pin icon". The app (built by
 sidebar-pin-motion.sh) is launched with the bench launcher (bench_launch.BenchApp); the CLI makes four workspaces;
 then, inside one recording of the app's own recorder (`debug.motion` record_*: ScreenCaptureKit, every composited
-frame, no Screen Recording grant needed for its own windows), the last workspace is pinned with Pin/Unpin Workspace
-(`action.run palette.toggleWorkspacePin`, the action the row's pin button runs), held, then unpinned.
+frame, no Screen Recording grant needed for its own windows), the bottom workspace (the first made, under the three
+newer ones; the second made is pinned first, so Pinned already holds a tile) is pinned with Pin/Unpin Workspace from the command palette (Cmd-Shift-P, the title typed, Return:
+`debug.key`, a person's path, so the change is the user's and may move rows; a CLI or socket action shows in place),
+held, then unpinned the same way.
 
 Out: OUT/pin-unpin.mov, OUT/pin-unpin.mov.frames.json, OUT/events.json (the wall time of each action), OUT/result.json. Exit 3 when it cannot record.
 """
@@ -81,8 +83,14 @@ def main(argv=None) -> int:
             say("CANNOT", result["error"])
             write()
             return 3
-        target = workspaces[-1]
-        time.sleep(2.0)  # bench: let the new rows' own entrances end before the film starts
+        target = workspaces[0]
+        # One workspace is pinned before the film, as in Lawrence's recording: the filmed pin adds a tile to a Pinned
+        # block that is already there (the first pin opens the block itself, which never drew the grow).
+        if len(workspaces) > 1:
+            result["prepinned"] = rpc("action.run", {"action": "palette.toggleWorkspacePin", "target": f"workspace:{workspaces[1]}",
+                                                     "args": {"pinned": True}})
+        cli("workspace", target, "focus")  # the palette's Pin/Unpin Workspace runs on the selected workspace
+        time.sleep(2.5)  # bench: the new rows' entrances end and the CLI's selection is no longer a recent intent
         movie = os.path.join(args.out, "pin-unpin.mov")
         started = rpc("debug.motion", {"action": "record_start", "path": movie, "seconds": 12, "filter": "display"})
         if "error" in started or not until(lambda: rpc("debug.motion", {"action": "record_read"}).get("capturing"), 10):
@@ -93,9 +101,14 @@ def main(argv=None) -> int:
         events = []
         time.sleep(0.6)  # bench: frames before the pin
         for label, pinned in [("pin", True), ("unpin", False)]:
-            reply = rpc("action.run", {"action": "palette.toggleWorkspacePin", "target": f"workspace:{target}",
-                                       "args": {"pinned": pinned}})
-            events.append({"label": label, "wall": time.time(), "reply": reply})
+            keys = [rpc("debug.key", {"key": "p", "modifiers": ["command", "shift"]})]
+            for ch in "Pin/Unpin Workspace":
+                keys.append(rpc("debug.key", {"key": ch, "target": "palette"}))
+            time.sleep(0.3)  # bench: the palette's results settle on the typed title
+            wall = time.time()
+            keys.append(rpc("debug.key", {"key": "return", "target": "palette"}))
+            reply = {"keys_failed": [k for k in keys if "error" in k], "pinned_wanted": pinned}
+            events.append({"label": label, "wall": wall, "reply": reply})
             say(label, json.dumps(reply)[:200])
             time.sleep(HOLD_S)  # bench: the motion settles in the film
         rpc("debug.motion", {"action": "record_stop"})
