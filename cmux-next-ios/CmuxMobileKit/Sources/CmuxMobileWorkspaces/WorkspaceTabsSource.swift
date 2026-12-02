@@ -1854,9 +1854,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             followCards(cardsFollowChats)
         } else {
             prefetchPrograms(false)
-            // Programs may change unheard while away: what is known stays, marked
-            // stale, until the grid reads the Mac again on return.
-            programCache.markStale(at: Self.uptime)
+            // Programs may change unheard while away: only the Mac's answer counts after.
+            programCache = TabProgramCache()
             followCards(false)
         }
     }

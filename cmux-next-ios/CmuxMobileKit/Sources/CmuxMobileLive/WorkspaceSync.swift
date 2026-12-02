@@ -18,13 +18,6 @@ public final class WorkspaceSync {
         didSet { tabsBySurface = nil }
     }
     public private(set) var identity: String?
-    /// What the phone shows of this Mac (the tree, its activity times, its
-    /// order and pins) is the last link's: unbound, or bound again and its
-    /// first answer not in yet. Kept on screen meanwhile, never cleared, and
-    /// replaced by the new link's values as they arrive (Leo, 2026-11-22:
-    /// "shit shouldnt somehow instantly dissipate after i navigate away for
-    /// like one second").
-    public private(set) var isStale = false
     public private(set) var lastError: String? {
         didSet { if lastError != oldValue { onErrorChanged?() } }
     }
@@ -176,10 +169,8 @@ public final class WorkspaceSync {
         let oldClient = client
         client = nil
         let serial = connectionSerial
-        // The activity times stay with the rows they date until the next
-        // link's list replaces them: only the title repeats are per link.
+        activity = [:]
         titles = [:]
-        if tree != nil { isStale = true }
         if channel == nil {
             lastError = nil
             identity = nil
@@ -290,16 +281,10 @@ public final class WorkspaceSync {
         let heldProjection = macID == self.macID && tree != nil ? projection : nil
         projection = WorkspaceProjection()
         let projection = projection
-        // The same Mac again (a redial): its activity times, order and pins
-        // stay, marked stale (`isStale`, `arrangementStale`), for the first
-        // list to keep and the next reads to replace. Another Mac's never do.
-        if macID != self.macID {
-            activity = [:]
-            arrangement = nil
-        }
-        if tree != nil { isStale = true }
+        activity = [:]
         titles = [:]
         agents.bySurface = [:]
+        arrangement = nil
         arrangementStale = true
         listsKnown = false
         self.macID = macID
@@ -443,7 +428,6 @@ public final class WorkspaceSync {
             discardBeforeSnapshot()
             dropPendingPublication()
             tree = next
-            isStale = false
             lastError = nil
             initializing = false
             onTree?(next)
