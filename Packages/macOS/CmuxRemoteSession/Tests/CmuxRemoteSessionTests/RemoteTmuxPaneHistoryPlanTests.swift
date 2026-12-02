@@ -61,6 +61,20 @@ import Testing
         #expect(!truncated.oldestChunkMayHaveMissedRows(returnedRows: truncated.chunks[0].rowCount))
     }
 
+    @Test func aPlanWithNoRoomForLateRowsTreatsAFullOldestChunkAsPossiblyMissingRows() {
+        // At 5,000 columns a chunk holds 26 rows, so 2,048 chunks hold 53,248 rows: this
+        // whole history, with no chunk to spare for an oldest chunk that reaches past it.
+        let plan = RemoteTmuxPaneHistoryPlan(
+            historySize: 53_248, paneWidth: 5_000, maximumCommandBlockBytes: Self.commandBlockBytes)
+        #expect(plan.chunks.count == RemoteTmuxPaneHistoryPlan.maximumChunks)
+        #expect(!plan.isTruncated)
+        #expect(plan.growthRows == 0)
+        // Rows that scroll in before tmux runs the oldest chunk push the oldest planned
+        // rows past it, and the chunk still comes back full.
+        #expect(plan.oldestChunkMayHaveMissedRows(returnedRows: plan.chunks[0].rowCount))
+        #expect(!plan.oldestChunkMayHaveMissedRows(returnedRows: plan.chunks[0].rowCount - 1))
+    }
+
     @Test func aWidePaneGetsShorterChunks() {
         let plan = RemoteTmuxPaneHistoryPlan(
             historySize: 300, paneWidth: 1_000, maximumCommandBlockBytes: Self.commandBlockBytes)
