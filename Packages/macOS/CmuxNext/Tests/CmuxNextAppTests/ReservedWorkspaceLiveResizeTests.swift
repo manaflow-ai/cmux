@@ -149,17 +149,18 @@ import Testing
         #expect(rig.reserved.frame.size == rig.host.bounds.size, "the second end left the reserved workspace off size")
     }
 
-    /// Shown while it holds an older size (a hold whose end has not come), the reserved workspace is not prerendered at
-    /// the size it shows at: the window keeps the outgoing workspace until its drawn pages drew at the new size, as for
-    /// any workspace shown at another size than it was parked at. At the window's size it shows at once (Cmd-N).
-    @Test func theReservedWorkspaceWaitsForItsPagesOnlyWhileItHoldsAnOlderSize() {
+    /// Shown while it holds an older size (a hold whose end has not come), the reserved workspace still shows at once,
+    /// as it did when it followed every step: `show` gives it the window's size and its pages catch up in place. The
+    /// hold adds no wait (the user, 2026-11-28: "Resizing windows or panes should never be blocked by waiting for
+    /// something for any reason"; a short page size staleness is fine).
+    @Test func theReservedWorkspaceShowsAtOnceEvenWhileItHoldsAnOlderSize() {
         let rig = makeRig()
         defer { rig.window.close() }
         #expect(!rig.reserved.awaitsFirstPaint, "the reserved workspace at the window's size did not show at once")
         rig.startLiveResize()
         rig.step(width: 1500)
-        #expect(rig.reserved.awaitsFirstPaint,
-                "held at \(rig.reserved.frame.size) in a 1500 wide window, it would show pages drawn at the old size")
+        #expect(!rig.reserved.awaitsFirstPaint,
+                "held at \(rig.reserved.frame.size) in a 1500 wide window, it waited for its pages")
         rig.endLiveResize()
         #expect(!rig.reserved.awaitsFirstPaint, "after the end, at the window's size, it did not show at once")
     }
