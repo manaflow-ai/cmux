@@ -126,7 +126,8 @@ const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /// Variables that can go: a valid name, one per name and scope (the last wins). A folder entry goes as its
 /// `secretRef` only (`folder:<file>#<NAME>`): the app reads the value on this Mac at delivery, so a value a
-/// folder entry holds never leaves the page. A dependency entry keeps its plain value and its `env:<id>` ref.
+/// folder entry holds never leaves the page. A key-shaped folder name goes too: the app sends its value through the
+/// vault, pinned to its host, never as plaintext on the machine (CmuxNextAccounts CloudChatEnv.swift `plan`).
 export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): CloudEnvVar[] {
   const kept = new Map<string, CloudEnvVar>();
   for (const entry of vars ?? []) {

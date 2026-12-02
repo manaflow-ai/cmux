@@ -5,7 +5,6 @@ import CmuxMobileDesign
 import CmuxScreenKit
 import CmuxScreenKitUI
 public import SwiftUI
-import UIKit
 import CmuxSpinner
 
 private let theme = CmuxMobileTheme.standard
@@ -24,8 +23,6 @@ public struct ScreenSharingPage: View {
     @State private var connectedOnce = false
     /// Check Again's list read; the page going away cancels it.
     @State private var checking: Task<Void, Never>?
-    /// A list that can't be reached is read again on its own (no Try Again).
-    @State private var autoRetry = AutoRetry()
 
     public init(service: ScreenSharingService, connectTo: String? = nil) {
         self.service = service
@@ -44,7 +41,6 @@ public struct ScreenSharingPage: View {
         // Mode, user 2026-11-05). Pickers follow `label`, switches stay green.
         .cmuxMobileNeutralControlTint()
         .refreshable { await service.refresh() }
-        .autoRetry(autoRetry, failing: service.listFailureRetries) { await service.refreshUntilAnswered() }
         .onAppear {
             service.start()
             // An already read list is kept for the next showing too, not only one that changes.
@@ -83,23 +79,12 @@ public struct ScreenSharingPage: View {
         } message: { alert in
             if let message = alert.refusal.message { Text(message) }
         }
-        .alert(service.shareProblem.map { "Couldn't share \($0.hostName)" } ?? "",
-               isPresented: Binding(get: { service.shareProblem != nil }, set: { if !$0 { service.shareProblem = nil } }),
-               presenting: service.shareProblem) { _ in
-            Button("OK", role: .cancel) {}
-        } message: { problem in
-            Text(problem.message)
-        }
         .accessibilityIdentifier("screenSharing.page")
     }
 
     @ViewBuilder private func alertActions(_ alert: ScreenSharingMacAlert) -> some View {
         switch alert.refusal {
         case .notShared, .hostOffline, .permissionNone:
-            if alert.refusal == .notShared {
-                // The person's yes: the only thing that signs a share approval (cmuxterm-hq#18912).
-                Button("Share \(alert.hostName)") { service.share(alert.hostID, scope: alert.requested) }
-            }
             Button("Check Again") {
                 checking?.cancel()
                 // task-owner: one list refresh for the alert's Check Again, then that tap's outcome;
@@ -151,13 +136,12 @@ public struct ScreenSharingPage: View {
     }
 
     /// One "Your Macs" section holds the one state of the list: finding (a spinner),
-    /// can't reach (read again on its own; why, once past the quiet bound), no Macs (only
-    /// once the list was read), or the Macs.
+    /// can't reach (why, and Try Again), no Macs (only once the list was read), or the Macs.
     @ViewBuilder private var macsSection: some View {
         let macs = service.macs
         Section {
             switch service.discovery {
-            case .finding, .failed where service.listFailureRetries && !autoRetry.isQuietLineShown:
+            case .finding:
                 if macs.isEmpty {
                     HStack(spacing: 12) {
                         CmuxSpinner()
@@ -173,13 +157,9 @@ public struct ScreenSharingPage: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("screenSharing.failed")
-                if service.listFailureRetries {
-                    AutoRetryQuietLine(autoRetry)
-                } else {
                     // retry-prompt-ok: starting again takes the connection back from the iPhone's other
                     // connection, or registers a removed or signed-out iPhone again.
-                    Button("Try Again") { Task { await service.refresh() } }
-                }
+                Button("Try Again") { Task { await service.refresh() } }
             case .listed:
                 if macs.isEmpty {
                     Text("No Macs. Sign in to cmux on your Mac with this account, then turn on Share This Mac in its Settings › Devices.")
@@ -190,12 +170,9 @@ public struct ScreenSharingPage: View {
             ForEach(macs) { mac in
                 ScreenSharingMacRow(mac: mac, access: service.access(to: mac),
                                     connecting: service.pendingSelection?.hostID == mac.id
-                                        || service.sharing?.hostID == mac.id
                                         || (service.screenOnScreen == nil && service.viewer?.hostID == mac.id
                                             && service.viewer?.phase.isRequesting == true)) { scope in
                     select(mac, scope: scope)
-                } share: {
-                    service.share(mac)
                 }
             }
         } header: {
@@ -215,23 +192,13 @@ struct ScreenSharingMacRow: View {
     var connecting = false
     /// Connect, or say why not; nil asks for the default scope.
     let connect: (SessionScope?) -> Void
-    /// Share this Mac from the iPhone (a Mac that's online and not shared).
-    var share: () -> Void = {}
 
     private var available: Bool { mac.online && mac.macScreenShared && access != .none }
-
-    /// The SF Symbol of the kind of Mac it is (a MacBook, a Mac mini), from its device-hub record
-    /// (`HubDevice.glyph`, cmux-device-kind's table); the desktop icon every Mac drew before when it
-    /// never said or this iOS lacks the symbol.
-    static func glyph(of mac: HubDevice) -> String {
-        if let symbol = mac.glyph?.symbol, UIImage(systemName: symbol) != nil { return symbol }
-        return "desktopcomputer"
-    }
 
     var body: some View {
         Button { connect(nil) } label: {
             HStack(spacing: 12) {
-                Image(systemName: Self.glyph(of: mac))
+                Image(systemName: "desktopcomputer")
                     .font(theme.type.rowTitle)
                     .foregroundStyle(available ? theme.colors.label : theme.colors.label2)
                     .frame(width: 28)
@@ -252,8 +219,6 @@ struct ScreenSharingMacRow: View {
             if available {
                 Button("Connect with Full Control", systemImage: "cursorarrow.click.2") { connect(.full) }
                 Button("Connect View Only", systemImage: "eye") { connect(.view) }
-            } else if mac.online, !mac.macScreenShared {
-                Button("Share \(mac.name)", systemImage: "rectangle.on.rectangle") { share() }
             }
         }
         .accessibilityIdentifier("screenSharing.mac.\(mac.name)")
@@ -350,7 +315,7 @@ struct ScreenSharingViewerScreen: View {
         case let .refused(refusal, _):
             // retry-prompt-ok: Try Again requests a new screen share the Mac must approve.
             EmptyState(symbol: "exclamationmark.triangle", title: refusal.title(viewer.hostName), message: refusal.message,
-                       primaryTitle: refusal.isOther || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
+                       primaryTitle: refusal == .other || refusal == .hostOffline ? "Try Again" : nil, primary: retry,
                        secondaryTitle: "Close", secondary: close)
         case let .ended(reason):
             // retry-prompt-ok: Connect Again starts a new screen share the Mac must approve (a dropped
@@ -379,9 +344,8 @@ extension ScreenSharingRefusal {
         case .permissionNone: "Change this iPhone's access on the Mac, in Settings › Devices."
         case .viewOnly: "Connect View Only, or allow Full Control on the Mac."
         case .hostOffline: "Open cmux on the Mac and make sure it's online."
-        case .notShared: "Share it from this iPhone, or turn on Share This Mac in the Mac's Settings › Devices."
+        case .notShared: "Turn on Share This Mac in the Mac's Settings › Devices."
         case .notFound: nil
-        case let .other(reason?): "The device hub could not start the session: \(reason)"
         // retry-prompt-ok: starting a share asks the Mac again
         case .other: "Check your connection and try again."
         }
