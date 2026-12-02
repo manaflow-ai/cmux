@@ -722,6 +722,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         source = .chat(store)
         lookup.context = ChatRowContext(store: store, surface: surface, turns: source.turns)
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
+        // Rows of the new session with an id the old one had (a replay rebuilt from its start, the
+        // same turn ids) are drawn again: their cells show the old store's rows.
+        forced.formUnion(shownIDs)
         rows = [:]
         contentKeys = [:]
         revisions.removeAll()
