@@ -234,7 +234,58 @@ public final class AgentChatsModel {
     /// again) reads the newest page once, merged over the head (``readHead()``). Rows never move
     /// here: what lands above the reader is counted by the list, not shown by moving it (SH-11).
     public func liveChanged() {
-        // Red scaffolding: the list does not follow the Mac yet (base behavior).
+        guard let backend, phase == .loaded, let since = liveSeen else { return }
+        let changes = backend.agentChatChanges(on: macID, since: since)
+        guard changes.revision != since else { return }
+        liveSeen = changes.revision
+        // The chats told by name; nil: a page or a whole list landed, or the backend's revision
+        // went back (another link's hub), so every row shown takes the state held for it.
+        let named = changes.revision > since ? changes.ids : nil
+        if !positionsValid {
+            positions = Dictionary(chats.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+            positionsValid = true
+        }
+        let ids = named ?? Set(positions.keys)
+        var next = chats
+        var patched = false
+        var removed: Set<String> = []
+        var unknown: Set<String> = []
+        for id in ids {
+            guard let at = positions[id] else {
+                // Told but not listed: a new chat at the top, unless a read already left it out.
+                if named != nil, !unlisted.contains(id), let live = backend.liveAgentChat(id, on: macID), live.local {
+                    unknown.insert(id)
+                }
+                continue
+            }
+            guard let live = backend.liveAgentChat(id, on: macID) else {
+                // Told gone (purged on the Mac): its row goes. A full pass keeps rows the backend
+                // doesn't hold (it may hold only the newest page).
+                if named != nil { removed.insert(id) }
+                continue
+            }
+            let chat = next[at]
+            // A state older than the row's (a notice that went out before the page was built)
+            // never takes a row back.
+            if let was = chat.updatedAt, let told = live.updatedAt, told < was { continue }
+            let updated = chat.applying(live)
+            if updated != chat {
+                next[at] = updated
+                patched = true
+            }
+        }
+        if !removed.isEmpty {
+            next.removeAll { removed.contains($0.id) }
+            positionsValid = false
+        }
+        if patched || !removed.isEmpty { chats = next }
+        // A row that went changes the list a reopen starts from. A state patched in place does not
+        // (the reopen reads the first page again at once): no write to the phone per change.
+        if !removed.isEmpty { remember() }
+        if !unknown.isEmpty {
+            toldUnlisted.formUnion(unknown)
+            readHead()
+        }
     }
 
     /// The newest page, merged over the head: a chat started on the Mac shows at the top. One read

@@ -31,6 +31,13 @@ struct AcpmuxSessionChanges {
     /// The chats changed after `revision`, up to now; nil when that can't be said (a page or a whole
     /// list landed after it, or it is older than what is kept).
     func since(_ revision: Int) -> Set<String>? {
-        nil  // Red scaffolding: the hub can't name the chats it changed yet (base behavior).
+        guard revision >= floor else { return nil }
+        var ids: Set<String> = []
+        for entry in entries.reversed() {
+            guard entry.revision > revision else { break }
+            guard let id = entry.id else { return nil }
+            ids.insert(id)
+        }
+        return ids
     }
 }

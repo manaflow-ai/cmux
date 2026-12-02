@@ -328,6 +328,7 @@ public struct AcpmuxSession: Hashable, Sendable {
         agentSessionID = value["agentSessionId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
+        archived = value["tags"]?["archived"] != nil || value["archived"] == .bool(true)
     }
 
     public var summaryStatus: AgentSessionSummary.Status {
