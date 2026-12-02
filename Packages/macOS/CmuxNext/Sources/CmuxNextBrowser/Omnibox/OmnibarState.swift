@@ -51,9 +51,9 @@ public nonisolated struct OmnibarState: Equatable, Sendable {
         /// The rows were produced for older text (the user typed on).
         public var stale = false
 
-        /// The one row drawn highlighted.
+        /// The one row drawn selected (fill and Chrome's focus bar): the keyboard's selection. The pointer never
+        /// selects a row, as in Chrome (the popup draws its hover fill itself, `OmniboxSuggestionPanel`).
         public var highlighted: Int? {
-            if source == .mouse, let hover, rows.indices.contains(hover) { return hover }
             if let selected, rows.indices.contains(selected) { return selected }
             return nil
         }

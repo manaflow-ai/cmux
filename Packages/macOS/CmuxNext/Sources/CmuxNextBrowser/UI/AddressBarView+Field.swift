@@ -3,9 +3,9 @@ public import AppKit
 // The field editor, text field delegate and suggestion card surfaces of
 // `AddressBarView`: each turns an AppKit callback into one `OmnibarInput`.
 extension AddressBarView: OmnibarPopupSurface {
-    func showRows(_ rows: [BrowserSuggestion], highlighted: Int?) {
+    func showRows(_ rows: [BrowserSuggestion], highlighted: Int?, input: String = "") {
         guard let window else { return }
-        panel.show(rows, highlighted: highlighted, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window)
+        panel.show(rows, highlighted: highlighted, input: input, at: self, upward: toolbarOpensUpward, pane: cardPane(in: window), in: window)
     }
 
     /// Keeps an open card flush under the bar (above it, with the toolbar at the bottom) after

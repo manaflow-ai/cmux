@@ -260,13 +260,11 @@ final class OmnibarCardTopView: NSView {
         super.init(frame: frame)
         wantsLayer = true
         layer?.masksToBounds = false
-        card.cornerCurve = .continuous
+        // Circular, as the popup frame's corners (Chrome's).
+        card.cornerCurve = .circular
         card.maskedCorners = [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        // The one popup shadow (PopupStyle), as the panel of rows below.
-        let elevation = PopupStyle.elevation2
-        card.shadowOpacity = Float(elevation.alpha)
-        card.shadowRadius = elevation.layerRadius
-        card.shadowOffset = elevation.layerOffset()
+        // No shadow of its own: the suggestion popup's frame (OmniboxSuggestionPanel) draws Chrome's one shadow around
+        // the bar and the rows together.
         layer?.addSublayer(card)
         refresh()
     }
@@ -284,10 +282,6 @@ final class OmnibarCardTopView: NSView {
         card.cornerRadius = OmnibarStyle.cardCornerRadius
         // The corners away from the rows (the layer's y points up).
         card.maskedCorners = opensUpward ? [.layerMinXMinYCorner, .layerMaxXMinYCorner] : [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-        // Extend the shadow shape past the seam toward the rows, so no line shows
-        // between the two halves (the panel of rows casts no shadow of its own).
-        let shape = CGRect(x: 0, y: opensUpward ? 0 : -40, width: bounds.width, height: bounds.height + 40)
-        card.shadowPath = CGPath(roundedRect: shape, cornerWidth: OmnibarStyle.cardCornerRadius, cornerHeight: OmnibarStyle.cardCornerRadius, transform: nil)
         CATransaction.commit()
     }
 

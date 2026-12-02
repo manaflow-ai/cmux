@@ -15,7 +15,8 @@ import Foundation
 
 /// The suggestion card as the effect applier sees it.
 @MainActor protocol OmnibarPopupSurface: AnyObject {
-    func showRows(_ rows: [BrowserSuggestion], highlighted: Int?)
+    /// - Parameter input: the typed text the rows bold against (`OmnibarPresentation.input`).
+    func showRows(_ rows: [BrowserSuggestion], highlighted: Int?, input: String)
     func highlightRow(_ row: Int?)
     func dismissRows()
 }
@@ -35,6 +36,7 @@ import Foundation
     private var written: Written?
     private var shownRows: [BrowserSuggestion] = []
     private var shownHighlight: Int?
+    private var shownInput = ""
 
     /// Field writes so far (tests: no write while composing).
     private(set) var textWrites = 0
@@ -72,12 +74,13 @@ import Foundation
         guard let popup else { return }
         if presentation.rows.isEmpty {
             if !shownRows.isEmpty { popup.dismissRows() }
-        } else if presentation.rows != shownRows {
-            popup.showRows(presentation.rows, highlighted: presentation.highlighted)
+        } else if presentation.rows != shownRows || presentation.input != shownInput {
+            popup.showRows(presentation.rows, highlighted: presentation.highlighted, input: presentation.input)
         } else if presentation.highlighted != shownHighlight {
             popup.highlightRow(presentation.highlighted)
         }
         shownRows = presentation.rows
         shownHighlight = presentation.highlighted
+        shownInput = presentation.input
     }
 }
