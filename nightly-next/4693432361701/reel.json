@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "build": "4693432361701",
+  "notes": "notes/4693432361701.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": null,
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 72915,
+      "title": "Home: re-place the chat column's buttons when the lights move, without laying out the chat",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    }
+  ]
+}
