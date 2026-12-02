@@ -304,19 +304,15 @@ final class SuggestionRowView: NSView {
         let content = shownContent
         performWithTheme {
             icon.contentTintColor = OmnibarStyle.resultsIcon
+            // Chrome's `searchboxSeparator` (`IDS_AUTOCOMPLETE_MATCH_DESCRIPTION_SEPARATOR`), dimmed, before a description.
+            let runs = content.description.isEmpty ? content.contents : content.contents + [Run(text: " - ", dim: true)] + content.description
             let text = NSMutableAttributedString()
-            func append(_ run: Run) {
+            for run in runs {
                 let color = run.url ? OmnibarStyle.resultsURL : run.dim ? OmnibarStyle.resultsTextDimmed : OmnibarStyle.resultsText
                 text.append(NSAttributedString(string: run.text, attributes: [
                     .font: run.match ? OmnibarStyle.rowMatchFont : OmnibarStyle.rowFont,
                     .foregroundColor: color,
                 ]))
-            }
-            content.contents.forEach(append)
-            if !content.description.isEmpty {
-                // Chrome's `searchboxSeparator` (`IDS_AUTOCOMPLETE_MATCH_DESCRIPTION_SEPARATOR`), dimmed.
-                append(Run(text: " - ", dim: true))
-                content.description.forEach(append)
             }
             label.attributedStringValue = text
         }
