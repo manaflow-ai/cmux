@@ -255,6 +255,7 @@ await requireBrowserLane("transcript-row-word-lift-browser.test.ts", async () =>
       const background = () =>
         page.evaluate(() => getComputedStyle(document.querySelector("button.cv-worked.is-toggle")!).backgroundColor);
 
+      if ((await toggle.getAttribute("aria-expanded")) === "true") await toggle.click();
       await page.mouse.move(1, 1);
       expect(await toggle.getAttribute("aria-expanded")).toBe("false");
       expect(await background()).toBe("rgba(0, 0, 0, 0)");
