@@ -9,7 +9,6 @@ const BOUND: Duration = Duration::from_secs(15);
 const TOKEN: &str = "wireguard-test-listener-token";
 
 fn peer(key: String, endpoint: SocketAddr, address: SocketAddr) -> PeerConfig {
-    paused: false,
     PeerConfig {
         paused: false,
         link_host: None,
