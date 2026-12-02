@@ -7,7 +7,6 @@ const STARS_CACHE_TTL_MS = 300_000;
 let cachedStars: number | null = null;
 let cachedStarsFetchedAt = 0;
 let pendingStarsRequest: Promise<number | null> | null = null;
-let hasAnimatedPrimaryStarsBadge = false;
 
 function formatStars(count: number): string {
   if (count >= 1000) {
@@ -72,16 +71,7 @@ export function GitHubStarsBadge({
   className?: string;
 } = {}) {
   const [stars, setStars] = useState<number | null>(() => cachedStars);
-  const [shouldAnimate] = useState(
-    () => location === "stars_badge" && !hasAnimatedPrimaryStarsBadge
-  );
-  const classes = `inline-flex items-center gap-1.5 pr-1 text-sm text-muted hover:text-foreground transition-colors ${shouldAnimate ? "animate-fade-in" : ""} ${className ?? ""}`;
-
-  useEffect(() => {
-    if (shouldAnimate) {
-      hasAnimatedPrimaryStarsBadge = true;
-    }
-  }, [shouldAnimate]);
+  const classes = `inline-flex items-center gap-1.5 pr-1 text-sm text-muted hover:text-foreground transition-colors ${className ?? ""}`;
 
   useEffect(() => {
     let cancelled = false;
@@ -97,8 +87,9 @@ export function GitHubStarsBadge({
     };
   }, []);
 
-  if (stars === null) return null;
-
+  // The count comes from a client fetch, so the server HTML renders the badge
+  // with an empty count slot of fixed width: the header keeps its layout when
+  // the number lands instead of growing (a layout shift on every cold load).
   return (
     <a
       href="https://github.com/manaflow-ai/cmux"
@@ -110,7 +101,9 @@ export function GitHubStarsBadge({
       className={classes}
     >
       {GITHUB_ICON}
-      <span className="text-xs tabular-nums">{formatStars(stars)}</span>
+      <span className="inline-block min-w-[5ch] text-xs tabular-nums">
+        {stars === null ? null : formatStars(stars)}
+      </span>
     </a>
   );
 }
