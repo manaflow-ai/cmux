@@ -49,6 +49,8 @@ parser.add_argument("--hidden-minutes", type=float, default=0,
                     help="instead: keep page A hidden this long, then send the hidden-page trim's notice and show A again")
 parser.add_argument("--site", action="append", default=[],
                     help="instead: film Cmd-T/Cmd-W and a tab switch on this real page (repeatable); fails on a blank")
+parser.add_argument("--close-repeat", type=int, default=0,
+                    help="instead: the video's fast close (Cmd-click, Cmd-W 0.2 s after B opens) this many times")
 parser.add_argument("--record", action="store_true", help="film the run and fail on a blank page area in A's pane after a return to A")
 parser.add_argument("--b-delay", type=float, default=1.2, help="seconds the server holds page B (Gmail's popout loads)")
 opts = parser.parse_args()
@@ -424,12 +426,52 @@ def flat(pixels):
     return all(max(c) - min(c) < 12 for c in channels)
 
 
+def gmail_popouts(name, site_title):
+    """Lawrence's video: a real Cmd-click on a mail in the inbox opens its popout tab, and Cmd-W closes it about 1 s,
+    then about 0.2 s after it opens (still loading), with Chromium told of moderate memory pressure (the Mac was at
+    warning). Gmail's own tab must come back with its page: no blank (`flat` frames), no reload."""
+    js("(() => { window.__mark = Math.random().toString(36).slice(2); return true })()")
+    for close_after in (1.0, 0.2):
+        rect = js("(() => { const r = document.querySelector('tr.zA'); if (!r) return ''; const b = r.getBoundingClientRect();"
+                  " return JSON.stringify({x: b.x + b.width * 0.45, y: b.y + b.height / 2}) })()")
+        if not check(bool(rect), f"{name}: the inbox has a mail row to Cmd-click"):
+            return
+        r = json.loads(rect)
+        ox, oy = page_origin()
+        count = len(tabs())
+        front_window()
+        cua("click", {"x": round((ox + r["x"]) * SCALE), "y": round((oy + r["y"]) * SCALE), "scope": "desktop",
+                      "modifier": ["cmd"]})
+        if not check(bool(until(lambda: len(tabs()) > count, 8)), f"{name}: Cmd-click opens the mail's popout tab"):
+            continue
+        if title() == site_title:  # opened behind Gmail, as Chrome does: show it
+            key("]", ["command", "shift"])
+        until(lambda: title() != site_title, 3)
+        page = cmux_page_browser()
+        if page is not None:
+            rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
+                                            "params": {"level": "moderate"}})
+        until(lambda: None, close_after)
+        mark(f"{name}: popout closed with Cmd-W {close_after:g} s after it opened")
+        key("w", ["command"])
+        until(lambda: None, 3.0)
+        check(title() == site_title, f"{name}: Cmd-W {close_after:g} s after the popout opened shows Gmail again ({title()!r})")
+        left = [t.get("url") for t in tabs() if "popout" in str(t.get("url"))]
+        check(not left, f"{name}: the closed popout tab is gone ({left})")
+        check(bool(js("window.__mark")), f"{name}: Gmail keeps its document after the popout closed {close_after:g} s after opening")
+
+
+def cmux_page_browser():
+    pages = (rpc("debug.cef_pages") or {}).get("pages") or []
+    return next((p["browser"] for p in pages if str(p.get("origin", "")).startswith("cmux-page://")), None)
+
+
 def site_round(url):
     """A real page: it loads, then Cmd-T + Cmd-W and a switch to another tab and back, twice, on film. Each return
     must show the page's content again with no blank (a near-uniform page area) of 100 ms or more."""
     global FILM
     MARKS.clear()
-    name = url.split("//", 1)[-1].split("/", 1)[0]
+    name = url.split("//", 1)[-1].split("/", 1)[0].split("?")[0].split("#")[0]
     rpc("action.run", {"action": "openBrowser.chromium", "args": {"url": url}, "focus": True})
     # The open can leave the page a background tab (an action run is no person's click): walk to it.
     shown = lambda: js("location.host") == name
@@ -465,6 +507,8 @@ def site_round(url):
         key("[", ["command", "shift"])
         until(lambda: None, 3.0)
         check(title() == site_title, f"{name}: Cmd-Shift-[ shows the page's tab again ({title()!r})")
+    if name == "mail.google.com":
+        gmail_popouts(name, site_title)
     # The blank tab of the switch goes, so the next site's open lands next to its own tab only.
     key("]", ["command", "shift"])
     if until(lambda: js("location.href") == "about:blank", 5):
@@ -602,6 +646,13 @@ try:
                                                                   "params": {"level": level}}), flush=True)
         until(lambda: None, settle)  # Chromium's discard runs after the notice, on its own task
         return True
+
+    if opts.close_repeat:
+        for i in range(opts.close_repeat):
+            for delay in (0.05, 0.2, 0.5):
+                video_round(f"fast-close {i + 1} after {delay:g} s", delay, tab_a, before, lambda level: trim_notice(level, settle=0.0))
+        print(f"{len(failures)} failure(s); artifacts in {opts.out}", flush=True)
+        raise SystemExit(1 if failures else 0)
 
     if opts.site:
         for url in opts.site:
