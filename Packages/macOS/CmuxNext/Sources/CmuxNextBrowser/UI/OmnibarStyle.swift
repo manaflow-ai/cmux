@@ -312,10 +312,10 @@ enum OmnibarStyle {
     // faint lift of it, the popup a floating card. Read them only inside
     // `performWithTheme` (theme-scoped).
     //
-    // With the standard flat look the bar draws Google Chrome 156's colours instead (`BrowserMaterial`, one token set
-    // in cmux-design-core `tokens/browser_material.rs`; Chrome parity program 2026-12-02, owner: "pixel perfect parity
-    // with chrome"): light or dark follows the theme scope. A glass or transparent look the person picks in cmux.json
-    // keeps the theme's ink below.
+    // Chrome parity keeps Chrome's shapes (the pill, the chip, the bubbles) but takes its colours from the theme
+    // through `AddressBarSurface`, so the bar stays one material with the tab strip and toolbar in every theme
+    // (Lawrence 2026-12-02: "color of omnibar is not consistent anymore"). `BrowserMaterial` still feeds the
+    // bubbles beside the bar (zoom, find, page info).
     /// Whether the bar draws Chrome's colours: the standard flat look (`browser.omnibar.glass` off).
     @MainActor static var drawsChromeMaterial: Bool { OmnibarGlassLook.current.material == .off }
     /// Chrome's colour set for the active theme scope.
@@ -323,41 +323,37 @@ enum OmnibarStyle {
     /// The flat bar at rest or hovered: Chrome's location bar (#EDF2FA / #282828, hovered #E1E6ED / #4A4A4A); with the
     /// theme's ink a tonal step over the toolbar that keeps a see-through window's transparency (`AddressBarSurface`).
     static func barFill(_ state: AddressBarSurface.State, coverage: Double) -> NSColor { // theme-scoped
-        if drawsChromeMaterial {
-            return (state == .rest ? material.locationBarBackground : material.locationBarBackgroundHovered).nsColor
-        }
-        return Palette.addressBar.fill(state, coverage: coverage).nsColor
+        Palette.addressBar.fill(state, coverage: coverage).nsColor
     }
     /// Editing fill and popup card: the solid popup surface, so no page text
     /// shows through the suggestions (the field's editing card joins it).
     /// Chrome's results background (the focused bar takes it too, location_bar_view.cc:1407-1411); else the omnibar's
     /// own card color (`AddressBarSurface.card`, chief 2026-10-15): other overlays keep `Palette.popupSurface`.
-    static var cardFill: NSColor { drawsChromeMaterial ? material.resultsBackground.nsColor : Palette.addressBar.card.nsColor } // theme-scoped
+    static var cardFill: NSColor { Palette.addressBar.card.nsColor } // theme-scoped
     /// The ring while editing with the popup closed: Chrome's focus ring (#0B57D0 / #A8C7FA), else the neutral one.
-    static var ring: NSColor { drawsChromeMaterial ? material.focusRing.nsColor : Palette.focusRing } // theme-scoped
+    static var ring: NSColor { Palette.focusRing } // theme-scoped
     /// The highlighted row: Chrome's hovered/selected results row; else the theme's accent selection when it names
     /// one, else a neutral step tuned to the bar (`AddressBarSurface`).
     static var rowSelectedFill: NSColor { // theme-scoped
-        if drawsChromeMaterial { return material.resultsBackgroundHovered.nsColor }
-        return Palette.selectionIsAccent ? Palette.selectionFill : Palette.addressBar.rowSelected.nsColor
+        Palette.selectionIsAccent ? Palette.selectionFill : Palette.addressBar.rowSelected.nsColor
     }
     /// The page-info chip at rest: Chrome paints the location icon on a circle of `kColorOmniboxIconBackground`
     /// (#FFFFFF / #3C3C3C, location_icon_view.cc:336-355; measured white 24 pt circle in the Chrome 156 reference), else
     /// nothing.
-    static var chipRestFill: NSColor? { drawsChromeMaterial ? material.omniboxIconBackground.nsColor : nil } // theme-scoped
+    static var chipRestFill: NSColor? { nil } // theme-scoped
     /// The page-info chip's hover: Chrome's `kColorOmniboxIconHover` laid on that circle (#D2D9E5 light, measured), else
     /// the theme's hover fill.
     static var chipHoverFill: NSColor { // theme-scoped
-        drawsChromeMaterial ? material.omniboxIconHover.rgb.composited(over: material.omniboxIconBackground.rgb).nsColor : Palette.hoverFill
+        Palette.hoverFill
     }
     /// The page-info chip's press: Chrome's `kColorOmniboxIconPressed` on the circle, else nil (the page info style's own).
     static var chipPressedFill: NSColor? { // theme-scoped
-        drawsChromeMaterial ? material.omniboxIconPressed.rgb.composited(over: material.omniboxIconBackground.rgb).nsColor : nil
+        nil
     }
     /// Text selection inside the field: Chrome's blue highlight with white (dark: black) text, else the theme's.
-    static var selection: NSColor { drawsChromeMaterial ? material.omniboxSelectionBackground.nsColor : Palette.textSelection } // theme-scoped
+    static var selection: NSColor { Palette.textSelection } // theme-scoped
     /// The selected text's color: Chrome's, else nil (the text keeps its color).
-    static var selectionText: NSColor? { drawsChromeMaterial ? material.omniboxSelectionForeground.nsColor : nil } // theme-scoped
+    static var selectionText: NSColor? { nil } // theme-scoped
     /// The attributes of selected text in the field.
     static var selectedTextAttributes: [NSAttributedString.Key: Any] { // theme-scoped
         var attributes: [NSAttributedString.Key: Any] = [.backgroundColor: selection]
@@ -370,25 +366,23 @@ enum OmnibarStyle {
     /// one color per element in every state (https://github.com/manaflow-ai/cmux/issues/50986).
     static var ink: OmnibarInk { OmnibarGlassLook.current.ink } // theme-scoped
     /// The host, the typed text and the chip's label: Chrome's `kColorOmniboxText`.
-    static var textPrimary: NSColor { drawsChromeMaterial ? material.omniboxText.nsColor : ink.primaryColor } // theme-scoped
+    static var textPrimary: NSColor { ink.primaryColor } // theme-scoped
     /// The path after the host and the placeholder: Chrome's `kColorOmniboxTextDimmed`.
-    static var textSecondary: NSColor { drawsChromeMaterial ? material.omniboxTextDimmed.nsColor : ink.secondaryColor } // theme-scoped
+    static var textSecondary: NSColor { ink.secondaryColor } // theme-scoped
     /// The chip's glyph and the badges: Chrome draws the security icon in `kColorOmniboxText`
     /// (location_bar_view.cc:2272-2279); with the theme's ink, Chrome's `kColorOmniboxResultsIcon` tone, the primary
     /// text at 83% (#C6C6C6 over Helium's dark bar, #464747 over its light one), where that reads on the bar.
     static var iconInk: NSColor { // theme-scoped
-        if drawsChromeMaterial { return material.omniboxText.nsColor }
-        return ink.iconColor(on: [chipHoverFill, Palette.pressedFill, starHoverFill(isDark: isDarkTheme)])
+        ink.iconColor(on: [chipHoverFill, Palette.pressedFill, starHoverFill(isDark: isDarkTheme)])
     }
     /// The star and the other trailing page actions: Chrome's `kColorOmniboxActionIcon` (#474747 / #C7C7C7), else
     /// ``iconInk``.
-    static var actionIconInk: NSColor { drawsChromeMaterial ? material.omniboxActionIcon.nsColor : iconInk } // theme-scoped
+    static var actionIconInk: NSColor { iconInk } // theme-scoped
     /// Whether the active theme scope is dark.
     static var isDarkTheme: Bool { Palette.addressBar.isDark } // theme-scoped
     /// The suggestion rows' glyphs, on the card: Chrome's results-icon tone (`kColorOmniboxResultsIcon`); with the
     /// theme's ink, the theme's primary text at 83%.
     static var resultsIcon: NSColor { // theme-scoped
-        if drawsChromeMaterial { return material.resultsIcon.nsColor }
-        return Palette.textPrimary.withAlphaComponent(Palette.textPrimary.alphaComponent * 0.83)
+        Palette.textPrimary.withAlphaComponent(Palette.textPrimary.alphaComponent * 0.83)
     }
 }
