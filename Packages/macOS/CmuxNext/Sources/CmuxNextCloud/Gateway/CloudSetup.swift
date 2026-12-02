@@ -46,13 +46,14 @@ public final class CloudSetup {
         public init?(json: [String: Any]) {
             guard let id = json["id"] as? String, !id.isEmpty else { return nil }
             let endpoint = json["kind"] as? String == "endpoint"
+            let localOnly = endpoint || json["provider"] as? String == "openrouter"
             self.init(id: id, families: json["cloud_families"] as? [String] ?? json["families"] as? [String] ?? [],
                       signedIn: json["signed_in"] as? Bool ?? true, enabled: json["enabled"] as? Bool ?? true,
-                      servesCloud: json["serves_cloud"] as? Bool ?? true,
-                      canServeCloud: json["can_serve_cloud"] as? Bool,
+                      servesCloud: !localOnly && (json["serves_cloud"] as? Bool ?? true),
+                      canServeCloud: localOnly ? false : json["can_serve_cloud"] as? Bool,
                       endpointProfile: endpoint,
                       endpointCredentials: json["endpoint_credentials"] as? Bool == true, launchHarness: json["launch_harness"] as? String,
-                      subscriptionCredentials: ["grok-plan", "copilot-plan", "kimi-plan"].contains(json["kind"] as? String ?? ""),
+                      subscriptionCredentials: ["grok-plan", "copilot-plan"].contains(json["kind"] as? String ?? ""),
                       kind: json["kind"] as? String, credentialInstance: json["credential_instance"] as? String)
         }
     }
@@ -169,13 +170,6 @@ public final class CloudSetup {
             return instance != nil || CloudSetup.nativeHarnesses[family] != nil
         }
 
-        /// A connection for a family only this Mac's credential serves (Gemini, Grok): no gateway or edge route
-        /// to start on when its read fails.
-        var hasNoOtherRoute: Bool {
-            guard case .connection(_, let family, _) = self else { return false }
-            return CloudSetup.nativeHarnesses[family] != nil
-        }
-
         /// Whether the chat's model calls go somewhere other than this Mac's own gateway (``PersonalGateway``): the
         /// agent launch carries this Mac's connection credential, or the platform edge serves the organization's key.
         /// A start then has no gateway to wait for before its first turn. The production probe's starts on such a
@@ -193,8 +187,8 @@ public final class CloudSetup {
 
     public nonisolated static let setupFamilies = families + nativeHarnesses.keys.sorted()
 
-    private nonisolated static let nativeHarnesses = ["antigravity": "antigravity", "gemini": "gemini", "grok": "grok"]
-    private nonisolated static let localOnlyPlanKinds: Set<String> = []
+    private nonisolated static let nativeHarnesses = ["gemini": "gemini", "grok": "grok"]
+    private nonisolated static let localOnlyPlanKinds: Set<String> = ["grok-plan", "copilot-plan", "kimi-plan"]
 
     /// The gateway family of the picker's Claude or Codex profile.
     public nonisolated static func family(of harness: String?) -> String? {
@@ -305,23 +299,10 @@ public final class CloudSetup {
     public var claudeMachines: (@MainActor () -> [CloudMachine])?
     public var loadCloudMachines: (@MainActor () async -> Void)?
     public var readClaudeMachineLogin: (@MainActor (String) async -> Bool)?
-    public var readMachineLogin: (@MainActor (String, String) async -> Bool)?
 
     /// Live owner-only status for the machine the app or CLI is about to use.
     public func readyClaudeMachines(machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        await readyMachineLogins(agent: "claude", machine: machine, environment: environment, name: name)
-    }
-
-    /// Live owner-only status for `agent` (`claude`, `gemini`, `antigravity`) on candidate Cloud machines.
-    public func readyMachineLogins(agent: String, machine: String? = nil, environment: String? = nil, name: String? = nil) async -> [String] {
-        let reader: @MainActor (String) async -> Bool
-        if agent == "claude", let claude = readClaudeMachineLogin {
-            reader = claude
-        } else if let read = readMachineLogin {
-            reader = { @MainActor id in await read(id, agent) }
-        } else {
-            return []
-        }
+        guard let readClaudeMachineLogin else { return [] }
         let scope = accountScope?()
         await loadCloudMachines?()
         guard !Task.isCancelled, scope == accountScope?() else { return [] }
@@ -333,7 +314,7 @@ public final class CloudSetup {
         }.map(\.id).sorted()
         var ready: [String] = []
         for id in candidates {
-            if await reader(id) { ready.append(id) }
+            if await readClaudeMachineLogin(id) { ready.append(id) }
             guard !Task.isCancelled, scope == accountScope?() else { return [] }
         }
         return ready
@@ -442,11 +423,8 @@ public final class CloudSetup {
     public func launchReadiness(harness: String?, model: String?, account: String? = nil, readyClaude: Bool = false) async -> (choice: Choice, refusal: Refusal?) {
         let snapshot = routed(await read?() ?? .init(personal: nil, organization: nil))
         let normalized = (harness ?? "claude").lowercased()
-        let isEndpointProfile = snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true
-        if isEndpointProfile || normalized == "openrouter" {
-            let family = isEndpointProfile ? (harness ?? normalized) : "openrouter"
-            let choice = snapshot.choice(family: family, model: model, account: account)
-            return (choice, nil)
+        if normalized == "openrouter" || snapshot.personal?.contains(where: { $0.endpointProfile && $0.id == harness }) == true {
+            return (.localOnly, nil)
         }
         let gatewayFamily = Self.family(of: harness)
         guard let family = gatewayFamily ?? (Self.nativeHarnesses[normalized] == nil ? nil : normalized)
@@ -458,10 +436,6 @@ public final class CloudSetup {
                 return (.gateway(family: family), nil)
             }
             if family == "claude", readyClaude { return (.claudeMachineLogin, nil) }
-            if (family == "gemini" || family == "antigravity"),
-               !(await readyMachineLogins(agent: family)).isEmpty {
-                return (.fallback, nil)
-            }
         default:
             break
         }
@@ -566,14 +540,8 @@ public final class CloudSetup {
         }
         guard let read else { return initial }
         let snapshot = routed(await read())
-        let nativeClaude = machine != nil && snapshot.serves("claude") != true
+        let nativeClaude = snapshot.serves("claude") != true
             ? !(await readyClaudeMachines(machine: machine, environment: environment)).isEmpty : false
-        var nativeGoogleLogins: Set<String> = []
-        for agent in ["gemini", "antigravity"] where machine != nil && snapshot.serves(agent) != true {
-            if !(await readyMachineLogins(agent: agent, machine: machine, environment: environment)).isEmpty {
-                nativeGoogleLogins.insert(agent)
-            }
-        }
         let profiles = snapshot.personal?.filter(\.endpointProfile) ?? []
         let endpointRunners = machine.flatMap { machineHarnesses?($0) }
         let subscriptionRunners = machine.flatMap { machineSubscriptionHarnesses?($0) }
@@ -584,7 +552,7 @@ public final class CloudSetup {
             guard let id = snapshot.choice(family: family, model: nil, account: nil).connectionID else { return nil }
             return snapshot.personal?.first { $0.id == id }
         }
-        let configured = Self.nativeHarnesses.filter { snapshot.serves($0.key) == true || nativeGoogleLogins.contains($0.key) }
+        let configured = Self.nativeHarnesses.filter { snapshot.serves($0.key) == true }
             .flatMap { family, runner in
                 let connection = chosenConnection(family)
                 let confirmed = runners(for: connection)
@@ -604,10 +572,6 @@ public final class CloudSetup {
             let confirmed = runners(for: connection)
             if let runner = Self.nativeHarnesses[family] {
                 guard confirmed?.contains(runner) == true else { return }
-                if nativeGoogleLogins.contains(family) {
-                    state.families[family] = true
-                    return
-                }
                 if let serves = snapshot.serves(family) {
                     state.families[family] = serves
                     if !serves { state.reasons[family] = snapshot.connectionReason(for: family) }
@@ -704,33 +668,14 @@ public final class CloudSetup {
         await waitUntilServed(family: family, claude: nil)
     }
 
-    private func waitUntilServed(family: String, claude: ClaudeSetupWait?, failuresSeen: Int? = nil) async -> Bool {
+    private func waitUntilServed(family: String, claude: ClaudeSetupWait?) async -> Bool {
         guard let read, !Task.isCancelled, claude == nil || claude?.account == accountScope?() else { return false }
         if claude?.signedInMachine != nil { return true }
         let seen = changes
         if await routed(read()).serves(family) == true { return true }
         if await gatewayServes(family) { return true }
-        // The sign-in this set up started ended without a connection: nothing more to wait for.
-        if let failuresSeen, (failures[family]?.count ?? 0) != failuresSeen { return false }
         if changes == seen { await nextChange() }
-        return await waitUntilServed(family: family, claude: claude, failuresSeen: failuresSeen)
-    }
-
-    /// Why a set up ended without a connection: withdrawn (cancelled, the account changed), or the sign-in
-    /// it started in place failed with acpmux's code (`network`, `access_denied`, ...; the page words it).
-    public enum SetUpEnd: Error, Equatable, Sendable { case withdrawn, failed(String) }
-
-    /// Per family, bumped by ``signInFailed(_:family:)`` with its code: a set up of that family that started
-    /// its sign-in in place before it ends with it.
-    private var failures: [String: (count: Int, code: String)] = [:]
-
-    /// The `family` sign-in a card's one click started in place (``connectInPlace``) ended without a
-    /// connection (cmux#63349: a refused token exchange left the card waiting with no sign-in out): the
-    /// set ups of that family waiting on it end. Another family's waits, and a set up that only opened
-    /// Settings, go on.
-    public func signInFailed(_ code: String, family: String) {
-        failures[family] = ((failures[family]?.count ?? 0) + 1, code)
-        connectionsChanged()
+        return await waitUntilServed(family: family, claude: claude)
     }
 
     /// Parks until the next ``connectionsChanged()`` or the waiting task's cancel.
@@ -747,39 +692,27 @@ public final class CloudSetup {
 
     /// Runs the card's `action`, then waits for a connection serving `family` (``waitUntilServed(family:)``).
     public func setUp(_ action: Action, family: String, machine: String? = nil, environment: String? = nil) async -> SetupCompletion? {
-        try? await setUpResult(action, family: family, machine: machine, environment: environment).get()
-    }
-
-    /// ``setUp(_:family:machine:environment:)``, saying why it ended without a connection (``SetUpEnd``).
-    public func setUpResult(_ action: Action, family: String, machine: String? = nil, environment: String? = nil) async -> Result<SetupCompletion, SetUpEnd> {
         let id = UUID()
         let account = accountScope?()
         if family == "claude", let ready = await readyClaudeMachines(machine: machine, environment: environment).first {
-            return .success(SetupCompletion(machine: ready, usesMachineLogin: true, environment: environment, bindsEnvironment: true))
+            return SetupCompletion(machine: ready, usesMachineLogin: true, environment: environment, bindsEnvironment: true)
         }
-        guard !Task.isCancelled, account == accountScope?() else { return .failure(.withdrawn) }
+        guard !Task.isCancelled, account == accountScope?() else { return nil }
         let claude = family == "claude" ? ClaudeSetupWait(machine: machine, account: account, environment: environment) : nil
         claudeSetups[id] = claude
         defer { claudeSetups[id] = nil }
-        // Set only when this set up starts the family's sign-in in place: only that sign-in's failure ends it.
-        var failuresSeen: Int?
         if let run {
             await run(action, family, machine)
         } else {
             let unscoped = machine == nil && environment == nil
             let oneClick = (action == .setUpClaude && family == "claude") || (action == .connectChatGPT && family == "codex")
-            let before = failures[family]?.count ?? 0
             let started = unscoped && oneClick ? await connectInPlace?(action) == true : false
-            if started { failuresSeen = before }
-            guard !Task.isCancelled, account == accountScope?() else { return .failure(.withdrawn) }
+            guard !Task.isCancelled, account == accountScope?() else { return nil }
             if !started { openConnectionSettings?(family, machine, true, environment, nil) }
         }
         connectionsChanged()
-        guard await waitUntilServed(family: family, claude: claude, failuresSeen: failuresSeen), !Task.isCancelled, account == accountScope?() else {
-            guard !Task.isCancelled, let failuresSeen, let failed = failures[family], failed.count != failuresSeen else { return .failure(.withdrawn) }
-            return .failure(.failed(failed.code))
-        }
+        guard await waitUntilServed(family: family, claude: claude), !Task.isCancelled, account == accountScope?() else { return nil }
         let signedIn = claude?.signedInMachine
-        return .success(SetupCompletion(machine: signedIn ?? machine, usesMachineLogin: signedIn != nil, environment: environment, bindsEnvironment: true))
+        return SetupCompletion(machine: signedIn ?? machine, usesMachineLogin: signedIn != nil, environment: environment, bindsEnvironment: true)
     }
 }

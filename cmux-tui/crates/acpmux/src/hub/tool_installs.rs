@@ -107,6 +107,6 @@ pub(crate) fn package_key(manager: &str, package: &str) -> String {
     format!("{manager}:{name}")
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "tool_installs_tests.rs"]
 mod tests;

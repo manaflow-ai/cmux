@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! Every session list page and session detail fits one message as a whole. On 2026-10-31
 //! `acpmux ls` failed on a fleet host with "message too large to send: 16927852 bytes, the
 //! limit is 15728640": a page of `limit` rows was cut by count alone, and a reply refused as

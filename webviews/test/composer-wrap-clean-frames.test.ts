@@ -102,19 +102,11 @@ await requireBrowserLane("composer-wrap-clean-frames.test.ts", async () => {
     return page;
   };
 
-  // An edit at rest starts its growth from the field's own observer, a frame after the key, and the
-  // wait for it ends in the frame after that (fieldGrowth.ts, since #48134; Leo: "we need typing in
-  // the gui to be fast too"). Read "no animation" in the same task as the key and the shrink has not
-  // started yet: the reads stop on its first frames and the last one is still a line tall. Two
-  // painted frames first, then the field rests.
-  const rest = async (page: Page, surface: Surface) => {
-    await page.evaluate(() => window.cmuxPaintFrame());
-    await page.evaluate(() => window.cmuxPaintFrame());
-    await page.waitForFunction(
+  const rest = (page: Page, surface: Surface) =>
+    page.waitForFunction(
       (selector) => document.querySelector<HTMLElement>(selector)!.getAnimations().length === 0,
       surface.field,
     );
-  };
 
   /** Starts reading every painted frame into `window.__reads`. */
   const startReads = (page: Page, surface: Surface) =>

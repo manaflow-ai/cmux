@@ -140,17 +140,3 @@ fn a_hub_carried_machine_is_not_called_unreachable() {
     let down = serde_json::json!({"name": "ab", "reachable": false, "state": "down", "via": "hub"});
     assert!(line(&down).contains("unreachable"));
 }
-
-/// A link closed because nothing used it (900 s idle, `peer_demand.rs`) is no outage: status
-/// reads idle, never unreachable, so a healthy idle machine does not look gone.
-#[test]
-fn an_idle_link_reads_idle_not_unreachable() {
-    let row = serde_json::json!({
-        "name": "ab", "reachable": false, "idle": true, "state": "idle",
-        "error": "idle: no link open because nothing used it; it reconnects on use",
-    });
-    let text = line(&row);
-    assert!(text.contains("idle"), "{text}");
-    assert!(!text.contains("unreachable"), "{text}");
-    assert!(text.contains("reconnects on use"), "{text}");
-}

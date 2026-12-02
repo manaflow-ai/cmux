@@ -56,6 +56,6 @@ where
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "running_tests.rs"]
 mod tests;

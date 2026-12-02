@@ -22,10 +22,6 @@ path = "tests/test_shell_git_config_remote_url_parsing.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_shell_guards_reading_changes.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_shell_histfile_ghostty_zdotdir_regression.py"
 lane = "legacy"
 

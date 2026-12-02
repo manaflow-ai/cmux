@@ -10,8 +10,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { NextStepCard } from "./NextStepCard";
 import { nextStepAsk } from "./nextStepAsk";
-import { hasCutText } from "../question/cutText";
-import { HatQuestions, type HatQuestionActions } from "../question/HatQuestions";
+import { HatQuestions, hasCutText, type HatQuestionActions } from "../question/HatQuestions";
 import type { HatQuestion } from "../question/hatModel";
 
 let dom: JSDOM | undefined;
@@ -98,12 +97,7 @@ const order = (container: HTMLElement) =>
 
 test("a next-step ask that fits shows whole, with no Show more", async () => {
   const card = await renderCard(".nothing-is-cut");
-  // The ask's tag draws as a chip before the question, never as "[irreversible]" text (Leo,
-  // 2026-11-19, on a pinned tagged ask: "odd looking").
-  const question = card.querySelector(".acpmux-next-step__question")!;
-  const chip = question.querySelector(".acpmux-next-step__tag");
-  expect(chip?.textContent).toBe("Irreversible");
-  expect(question.textContent?.slice(chip!.textContent!.length)).toBe(
+  expect(card.querySelector(".acpmux-next-step__question")?.textContent).toBe(
     "Should I promote tonight's nightly to everyone now?",
   );
   expect(card.querySelector(".acpmux-next-step__more")).toBeNull();

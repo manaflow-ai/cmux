@@ -1,11 +1,10 @@
 import { queryTerms } from "../search";
-import { escaped } from "./markingQuery";
 
 /** `text` with every occurrence of the query's terms wrapped in <mark>. */
 export function Highlight({ text, query }: { text: string; query: string }) {
   const terms = queryTerms(query);
   if (terms.length === 0) return text;
-  const pattern = new RegExp(`(${terms.map(escaped).join("|")})`, "gi");
+  const pattern = new RegExp(`(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
   const parts = text.split(pattern);
   return (
     <>

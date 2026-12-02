@@ -217,7 +217,7 @@ pub async fn serve(listener: UnixListener, parking: Arc<Parking<TcpStream>>, idl
 fn same_user(conn: &UnixStream) -> bool {
     // SAFETY: getuid has no preconditions.
     let me = unsafe { libc::getuid() };
-    crate::server::stream_peer_uid(conn) == Some(me)
+    conn.peer_cred().is_ok_and(|cred| cred.uid() == me)
 }
 
 /// One held-pipe stream: its header, then the pipe it opens or resumes.
@@ -281,6 +281,6 @@ pub fn header(owner: &str, target: std::net::SocketAddr) -> Header {
     Header { v: VERSION, owner: owner.to_owned(), target }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "hub_carrier_pipe_host_tests.rs"]
 mod tests;

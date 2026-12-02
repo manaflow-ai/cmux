@@ -69,15 +69,6 @@ private struct AccessoryKeyboardPadding: ViewModifier {
 }
 
 struct TabsScreen<Source: TabsDataSource>: View {
-    /// Where page history lives (`TabsKitHistoryStyle`): the shipped dock, or a DEBUG pick.
-    @AppStorage(TabsKitHistoryStyle.defaultsKey) private var historyStyleName = ""
-    private var historyStyle: TabsKitHistoryStyle {
-        #if DEBUG
-        TabsKitHistoryStyle.named(historyStyleName)
-        #else
-        TabsKitHistoryStyle.shipped
-        #endif
-    }
     let source: Source
     let isShowingOverview: Binding<Bool>?
     let size: CGSize
@@ -383,11 +374,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onHistoryItem: { item in if let id = activeID { source.goToHistoryItem(item, in: id) } },
                         onBack: { if let id = activeID { source.goBack(id) } },
                         onForward: { if let id = activeID { source.goForward(id) } },
-                        historyStyle: historyStyle,
-                        onLeave: { if let id = activeID { source.leave(id) } },
-                        onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        titleAction: activeTab.flatMap { source.titleAction(for: $0) },
                         onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,

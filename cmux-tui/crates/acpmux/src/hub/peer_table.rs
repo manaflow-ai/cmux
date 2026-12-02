@@ -104,6 +104,6 @@ impl std::ops::Deref for PeerGuard<'_> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "peer_table_tests.rs"]
 mod tests;

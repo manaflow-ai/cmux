@@ -98,7 +98,7 @@ pub(super) fn detach_client(
         mux.detach_terminal_sub_view(placement, relay, &view);
         mux.release_terminal_grid_holds(&[placement]);
         let notice = DetachNotice { reason: detach_reason::DISCONNECTED_BY, by: Some(by) };
-        mux.control_clients().send_surface_event(
+        mux.control_clients.send_surface_event(
             relay,
             placement,
             None,
@@ -121,7 +121,7 @@ pub(super) fn detach_client(
         }
     };
     if target_client == client {
-        if !mux.control_clients().contains(target_client) {
+        if !mux.control_clients.contains(target_client) {
             anyhow::bail!("unknown client {target_client}");
         }
     } else if !kick_client(mux, target_client, by) {
@@ -168,8 +168,7 @@ pub(super) fn detach_attached_view(
         }
         _ => anyhow::bail!("bad request: detach-attached-view needs exactly one of lease or view"),
     };
-    let Some((stream, outbound)) = mux.control_clients().view_stream(client, surface, &lease)?
-    else {
+    let Some((stream, outbound)) = mux.control_clients.view_stream(client, surface, &lease)? else {
         return Ok(json!({"outcome": "superseded"}));
     };
     // Closing the stream stops every producer immediately. Removing
@@ -204,17 +203,15 @@ pub(super) fn attach_surface(
     snapshot: terminal_snapshot::SnapshotAttachParams,
 ) -> anyhow::Result<Value> {
     let hybrid_declared =
-        mux.control_clients().supports_capability(client, AGENT_CLI_HYBRID_CAPABILITY);
+        mux.control_clients.supports_capability(client, AGENT_CLI_HYBRID_CAPABILITY);
     let hybrid_lean =
-        mux.control_clients().supports_capability(client, AGENT_CLI_HYBRID_LEAN_CAPABILITY);
+        mux.control_clients.supports_capability(client, AGENT_CLI_HYBRID_LEAN_CAPABILITY);
     let shell_lines = hybrid_declared
         && hybrid_lean
-        && mux.control_clients().supports_capability(client, TERMINAL_SHELL_LINES_CAPABILITY);
+        && mux.control_clients.supports_capability(client, TERMINAL_SHELL_LINES_CAPABILITY);
     // `terminal-full-screen-frames-v1`: a full-screen program as frames too (agent_cli_hybrid.rs).
     let full_screen_frames = shell_lines
-        && mux
-            .control_clients()
-            .supports_capability(client, TERMINAL_FULL_SCREEN_FRAMES_CAPABILITY);
+        && mux.control_clients.supports_capability(client, TERMINAL_FULL_SCREEN_FRAMES_CAPABILITY);
     let hybrid_resume =
         agent_cli_hybrid::resume_request(hybrid_declared, hybrid_stream, hybrid_frame)?;
     anyhow::ensure!(
@@ -284,8 +281,8 @@ pub(super) fn attach_surface(
     }
     if surface.kind() == SurfaceKind::Browser {
         let guarded_owner =
-            mux.control_clients().supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY)
-                && mux.control_clients().browser_pointer_owner(client)?
+            mux.control_clients.supports_capability(client, GUARDED_BROWSER_POINTER_CAPABILITY)
+                && mux.control_clients.browser_pointer_owner(client)?
                     == BrowserPointerOwner::Client(client);
         if !guarded_owner {
             anyhow::bail!(
@@ -324,7 +321,7 @@ pub(super) fn attach_surface(
         && mode.as_deref().unwrap_or("bytes") == "bytes"
     {
         attach_output_coalesce::attach_interval(
-            mux.control_clients().supports_capability(client, ATTACH_OUTPUT_COALESCE_CAPABILITY),
+            mux.control_clients.supports_capability(client, ATTACH_OUTPUT_COALESCE_CAPABILITY),
             output_coalesce_ms,
         )?
     } else {
@@ -556,7 +553,7 @@ pub(super) fn attach_surface(
             .settle_hosted_viewer_size(std::time::Instant::now() + INITIAL_HOSTED_RESIZE_TIMEOUT);
     }
     lifecycle.set_resumes_pending_sequence(
-        mux.control_clients().supports_capability(client, TERMINAL_PENDING_SEQUENCE_CAPABILITY),
+        mux.control_clients.supports_capability(client, TERMINAL_PENDING_SEQUENCE_CAPABILITY),
     );
     // `terminal-resume-v1`: the plain byte stream carries its position; a
     // viewer that holds one gets only the bytes it missed when the daemon
@@ -564,7 +561,7 @@ pub(super) fn attach_surface(
     let resume_wire = !hybrid
         && surface.kind() == SurfaceKind::Pty
         && (resume_offset.is_some()
-            || mux.control_clients().supports_capability(client, TERMINAL_RESUME_CAPABILITY));
+            || mux.control_clients.supports_capability(client, TERMINAL_RESUME_CAPABILITY));
     let resumed = match (resume_wire, &resume_generation, resume_offset) {
         (true, Some(generation), Some(offset)) => surface.attach_resume_stream(
             lifecycle.clone(),
@@ -582,7 +579,7 @@ pub(super) fn attach_surface(
             let attach = match surface.attach_stream_with_window(
                 lifecycle.clone(),
                 history_window,
-                mux.control_clients()
+                mux.control_clients
                     .supports_capability(client, ATTACH_REPLAY_HISTORY_WINDOW_CAPABILITY),
             ) {
                 Ok(attach) => attach,
@@ -603,10 +600,10 @@ pub(super) fn attach_surface(
     };
     let shape = AttachWireShape {
         color_overrides: mux
-            .control_clients()
+            .control_clients
             .supports_capability(client, TERMINAL_COLOR_OVERRIDES_CAPABILITY),
         pending_sequence: mux
-            .control_clients()
+            .control_clients
             .supports_capability(client, TERMINAL_PENDING_SEQUENCE_CAPABILITY),
         stamp: None,
     };
@@ -729,7 +726,7 @@ pub(super) fn attach_surface(
     // `attach-frames-v1`: a plain byte viewer's `output` goes out as OUTPUT frames. A hybrid
     // viewer's events are cell frames and lines, and stay JSON.
     let frames = hybrid_viewer.is_none()
-        && mux.control_clients().supports_capability(client, ATTACH_FRAMES_CAPABILITY);
+        && mux.control_clients.supports_capability(client, ATTACH_FRAMES_CAPABILITY);
     let worker_writer = writer.clone();
     let worker_mux = mux.clone();
     let worker_stream = outbound_stream.clone();

@@ -21,7 +21,7 @@ fn response(txid: [u8; 12], attrs: &[u8]) -> Vec<u8> {
 fn xor_mapped_v4_decodes() {
     // 203.0.113.9:41437, XORed with the cookie.
     let port = 41437u16 ^ 0x2112;
-    let ip = [203 ^ 0x21, 0x12, 113 ^ 0xA4, 9 ^ 0x42];
+    let ip = [203 ^ 0x21, 0 ^ 0x12, 113 ^ 0xA4, 9 ^ 0x42];
     let mut attr = vec![0x00, 0x20, 0x00, 0x08, 0x00, 0x01];
     attr.extend_from_slice(&port.to_be_bytes());
     attr.extend_from_slice(&ip);

@@ -797,5 +797,5 @@ impl Seed {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod tests;

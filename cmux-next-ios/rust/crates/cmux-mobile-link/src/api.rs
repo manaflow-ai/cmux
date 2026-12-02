@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::build_space::BuildSpace;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IceServer {
     pub urls: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -79,10 +79,6 @@ pub struct IceConfig {
 pub struct DeviceRegistration {
     pub device_id: String,
     pub kind: String,
-    /// The model/device kind for the remote icon (for example `macbook` or `mac-mini`).
-    /// Omitted for older callers; the backend preserves an existing value when omitted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model_kind: Option<String>,
     pub name: String,
     pub team_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]

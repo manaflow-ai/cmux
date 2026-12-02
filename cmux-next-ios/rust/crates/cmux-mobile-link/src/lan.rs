@@ -49,7 +49,7 @@ pub const LAN_LINK_PORT: u16 = crate::dial::wireguard::LINK_PORT;
 pub const LAN_LANE_PORT: u16 = 7422;
 /// The service a phone opens on an authenticated link to enroll for the LAN
 /// path.
-pub const LAN_SERVICE: &str = crate::names::HostService::Lan.as_str();
+pub const LAN_SERVICE: &str = "lan";
 /// The Mac's address inside the LAN mesh.
 pub const MAC_OVERLAY: Ipv4Addr = Ipv4Addr::new(10, 78, 0, 1);
 /// The tunnel MTU: a LAN needs no room for TURN headers, but the phone's
@@ -270,10 +270,6 @@ pub struct LanAccepted {
     /// The phone's device id, from its enrollment (never from the LAN).
     pub device_id: String,
     pub dialed: Dialed,
-    /// The phone's address on the path that carries it now, as the mesh
-    /// last heard it (`None` when the mesh has no path yet). A tailnet
-    /// address here means the phone came over Tailscale (RFD 0164 T5).
-    pub remote: Option<SocketAddr>,
 }
 
 struct HostState {
@@ -442,17 +438,7 @@ impl LanHost {
                     tunnel_keys: None,
                     overlay: None,
                 };
-                let remote = match main_mesh.upgrade() {
-                    Some(mesh) => mesh.peer_paths(key).await.ok().flatten().and_then(|paths| {
-                        paths
-                            .iter()
-                            .find(|path| path.current)
-                            .or_else(|| paths.first())
-                            .map(|path| path.address)
-                    }),
-                    None => None,
-                };
-                if tx.send(LanAccepted { device_id, dialed, remote }).await.is_err() {
+                if tx.send(LanAccepted { device_id, dialed }).await.is_err() {
                     return;
                 }
             }
@@ -901,16 +887,6 @@ pub fn answer(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The tunnel gives only its link ports the 10 minute TCP timeout a
-    /// parked phone needs; a phone port left out of that list ends every
-    /// link a minute after iOS suspends the app.
-    #[test]
-    fn the_phone_link_ports_get_the_tunnels_link_timeout() {
-        for port in [LAN_LINK_PORT, LAN_LANE_PORT] {
-            assert!(cmux_wg::LINK_PORTS.contains(&port), "port {port} is missing from cmux_wg::LINK_PORTS");
-        }
-    }
 
     #[test]
     fn identity_round_trips_through_its_file() {

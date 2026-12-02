@@ -66,12 +66,12 @@ import Testing
 
     /// A row's icon is `symbol/<name>` on the Settings page: the page serves that prefix (a 404
     /// before, so every row drew without its icon) and the name draws as a PNG.
-    @Test func rowIconsAreServedOnTheSettingsPage() async throws {
+    @Test func rowIconsAreServedOnTheSettingsPage() throws {
         #expect(PageDescriptor.settings.dynamicPrefixes.contains(MenuSymbolImages.prefix))
-        let png = try #require(await MenuSymbolImages().png("pencil"))
+        let png = try #require(MenuSymbolImages().png("pencil"))
         #expect(png.starts(with: [0x89, 0x50, 0x4E, 0x47]))
-        #expect(await MenuSymbolImages().png("../etc/passwd") == nil)
-        #expect(await MenuSymbolImages().png("no.such.symbol.anywhere") == nil)
+        #expect(MenuSymbolImages().png("../etc/passwd") == nil)
+        #expect(MenuSymbolImages().png("no.such.symbol.anywhere") == nil)
     }
 
     @Test func onlyThePersonsClickOnSettingsWrites() async throws {

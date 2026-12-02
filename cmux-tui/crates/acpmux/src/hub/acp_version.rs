@@ -102,10 +102,6 @@ pub(super) async fn initialize(
     Ok(negotiated.result)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "acp_version_tests.rs"]
 mod tests;
-
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "acp_registry_live_tests.rs"]
-mod registry_live;

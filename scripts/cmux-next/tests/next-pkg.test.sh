@@ -10,8 +10,7 @@
 # - an app whose code lacks the pre-warm arguments, or whose Info.plist has an odd character, is refused.
 # postinstall:
 # - as the console user (launchctl asuser, sudo -u): the app's --cmux-prewarm-launch, cmux and cmux-tui --version
-#   and each helper's --version first, the app's --cmux-prewarm-chromium after all of them, then the app's
-#   --cmux-prewarm-launch once more after the clone link is gone, the copy chowned to
+#   and each helper's --version first, the app's --cmux-prewarm-chromium after all of them, the copy chowned to
 #   the user, the launch marker left in the user's Application Support; exit 0;
 # - a run that hangs is stopped at the run cap and the install still exits 0, well inside the total cap;
 # - a failing run, no console user, another volume, or no app: exit 0, and nothing runs in the last three.
@@ -169,10 +168,6 @@ done
 [ "$(tail -2 "$RUNS" | grep -c . )" -ge 1 ] && grep -n . "$RUNS" | tail -2 | grep -q -- "--cmux-prewarm-chromium" \
   || { cat "$RUNS"; fail "Chromium's start runs after every first-wave run"; }
 [ "$(grep -c -- --cmux-prewarm-chromium "$RUNS")" = 1 ] || fail "Chromium's start runs once"
-grep . "$RUNS" | tail -1 | grep -q -- "cmux NEXT --cmux-prewarm-launch" \
-  && [ "$(grep -c -- "cmux NEXT --cmux-prewarm-launch" "$RUNS")" = 2 ] \
-  || { cat "$RUNS"; fail "the app's exec runs once more, last, after Chromium's start"; }
-grep -q "^cmux pkg pre-warm: clone link gone after" "$OUT" || { cat "$OUT"; fail "the clone link wait is logged"; }
 grep -q "chown -R leo $TMP/p1/Applications/cmux NEXT.app" "$RUNS" || fail "the copy is handed to the console user"
 [ "$(cat "$HOMEDIR/Library/Application Support/com.cmuxterm.app.nightly/launch-prewarm")" = 4514220751701 ] \
   || fail "the launch marker names the build"

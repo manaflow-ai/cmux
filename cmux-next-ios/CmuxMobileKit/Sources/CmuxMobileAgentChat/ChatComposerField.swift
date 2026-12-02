@@ -19,8 +19,16 @@ struct ChatComposerField: UIViewRepresentable {
     /// A copied image or file pasted into the field (edit menu Paste or
     /// Command-V): the composer attaches it.
     var onPasteAttachments: (() -> Void)?
+    /// The attachment strip's height above the field inside the card (0:
+    /// none): the field gives it that much of the cap.
+    var stripReserve: CGFloat = 0
+    /// Where the screen reads the field's strip overlap (`ComposerFieldRef`).
+    var fieldRef: ComposerFieldRef?
+    /// The draft gained or lost a line (typed, or set from outside): the bottom stack's next
+    /// height change moves on `ComposerLineMotion`, not the stack's slower spring.
+    var onLineChange: (() -> Void)?
 
-    static let maxLines = ComposerFieldHeight.defaultMaxLines
+    static var maxLines: Int { ComposerHeightCap.lines }
     static let accessibilityIdentifier = "chat.composer.field"
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -34,11 +42,16 @@ struct ChatComposerField: UIViewRepresentable {
         view.textColor = .label
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
-        // Prompts are code-like: no autocorrect, no capitals (full verify D5).
-        view.autocorrectionType = .no
+        // GUI text, so autocorrect and spell check are on, as in every other text app (Leo,
+        // 2026-11-23: "you need to not ... entirely disable autocorrect in the gui"; the
+        // terminal's composer keeps it off). No capitals and no curly quotes or long dashes:
+        // a prompt holds code, paths and flags (full verify D5).
+        view.autocorrectionType = .yes
+        view.spellCheckingType = .yes
         view.autocapitalizationType = .none
         view.smartQuotesType = .no
         view.smartDashesType = .no
+        ComposerTextTraits.blockSiriSuggestions(view)
         view.returnKeyType = .default
         view.accessibilityIdentifier = Self.accessibilityIdentifier
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -54,6 +67,8 @@ struct ChatComposerField: UIViewRepresentable {
 
     private func update(_ view: ChatComposerTextView, context: Context) {
         context.coordinator.parent = self
+        fieldRef?.view = view
+        view.stripReserve = stripReserve
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
         }
@@ -65,6 +80,7 @@ struct ChatComposerField: UIViewRepresentable {
         }
         if view.differs(from: text) {
             view.takeDraft(text)
+            if view.lineCountChangePending { onLineChange?() }
             view.invalidateIntrinsicContentSize()
         }
         if view.placeholder != placeholder { view.placeholder = placeholder }
@@ -110,7 +126,14 @@ struct ChatComposerField: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = Self.draft(of: textView)
+            if (textView as? ComposerReturnTextView)?.lineCountChangePending == true {
+                // A line came or went: the field grows (or shrinks) on the same short spring the
+                // stack and the transcript above it take, one motion (`ComposerLineMotion`).
+                parent.onLineChange?()
+                withAnimation(ComposerLineMotion.animation.unlessReduceMotion) { parent.text = Self.draft(of: textView) }
+            } else {
+                parent.text = Self.draft(of: textView)
+            }
             (textView as? ComposerReturnTextView)?.updatePlaceholder()
             // The height is settled once per edit, and SwiftUI asked again only when it changed.
             (textView as? ComposerReturnTextView)?.settleAfterEdit()
@@ -169,38 +192,21 @@ extension EnvironmentValues {
 final class ChatComposerTextView: ComposerReturnTextView {
     var focusWhenInWindow = false
 
-    /// A finger is on a draft taller than the field (past `maxLines`) and scrolled below its top, so
-    /// the drag is the draft's own scroll. Both swipe-down-to-dismiss paths (the bottom stack's drag and
-    /// the dock's pan) read it and leave the keyboard up (Leo, 2026-11-23: "when i try to scroll in the
-    /// composer in ios it [...] swipes the entire thing down instead of scrolling through the composer").
-    /// A draft at its top, or one that fits, leaves the swipe to lower the keyboard (`ChatDraftDragClaim`).
-    ///
-    /// Set at touch-down, not at the text's pan `.began`: the hosts' pans and the SwiftUI drag see the
-    /// same touch and can act before the text view's own pan begins, which the gesture suite caught
-    /// (`GestureConflictUITests`, 3 of 7 red with a `.began` claim).
+    /// A finger is scrolling a draft taller than the field (past `maxLines`). Both swipe-down-to-dismiss
+    /// paths (the bottom stack's drag and the dock's pan) read it and leave the keyboard up: a drag that
+    /// scrolls the draft scrolls the draft (Leo, 2026-11-23: "when i try to scroll in the composer in ios
+    /// it [...] swipes the entire thing down instead of scrolling through the composer").
     @MainActor static var isScrollingDraft = false
-
-    private lazy var touchDown = ChatDraftTouchObserver(owner: self)
 
     init() {
         super.init(policy: ComposerReturnPolicy(style: .chat, maxLines: ChatComposerField.maxLines))
         panGestureRecognizer.addTarget(self, action: #selector(draftPan(_:)))
-        addGestureRecognizer(touchDown)
-    }
-
-    fileprivate func touchLanded() {
-        Self.isScrollingDraft = ChatDraftDragClaim.textOwnsDrag(
-            contentHeight: contentSize.height, visibleHeight: bounds.height,
-            offsetFromTop: contentOffset.y + adjustedContentInset.top)
-    }
-
-    fileprivate func touchLifted() {
-        // The draft's scroll outlives the touch's other recognizers: the claim lasts until it ends.
-        if panGestureRecognizer.state != .began, panGestureRecognizer.state != .changed { Self.isScrollingDraft = false }
     }
 
     @objc private func draftPan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
+        case .began:
+            Self.isScrollingDraft = contentSize.height > bounds.height + 1
         case .ended, .cancelled, .failed:
             Self.isScrollingDraft = false
         default:
@@ -217,38 +223,5 @@ final class ChatComposerTextView: ComposerReturnTextView {
         focusWhenInWindow = false
         becomeFirstResponder()
     }
-}
-/// Hears every touch on the chat composer's text the moment it lands, before any host's pan moves,
-/// without recognizing, preventing or delaying anything.
-private final class ChatDraftTouchObserver: UIGestureRecognizer, UIGestureRecognizerDelegate {
-    private weak var owner: ChatComposerTextView?
-
-    init(owner: ChatComposerTextView) {
-        self.owner = owner
-        super.init(target: nil, action: nil)
-        cancelsTouchesInView = false
-        delaysTouchesBegan = false
-        delaysTouchesEnded = false
-        delegate = self
-    }
-
-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        owner?.touchLanded()
-    }
-
-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        owner?.touchLifted()
-        state = .failed
-    }
-
-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        owner?.touchLifted()
-        state = .failed
-    }
-
-    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 #endif

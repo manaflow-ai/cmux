@@ -45,11 +45,6 @@ extension TabContentCache {
     /// The pane presenting `key`, if any.
     func presenter(of key: String) -> (any SurfacePresenter)? { ledger.owner(of: key).flatMap { presenters[$0]?.value } }
 
-    /// A selection may have withdrawn the tab while its pane still keeps the view until first paint.
-    func lastPresenter(of key: String) -> (any SurfacePresenter)? {
-        presenter(of: key) ?? withdrawnBy[key]?.value
-    }
-
     func isRendering(_ key: String) -> Bool { ledger.isRendering(key) }
 
     /// `key`'s content phase (`debug.surfaces`, hibernation, the tab strip).
@@ -181,7 +176,7 @@ extension TabContentCache {
     private func conceal(_ key: String, token: ContentLifecycle<String>.Token) {
         onConceal?(key)
         if let entry = terminals[key] {
-            terminalCards.willLeaveScreen(key, session: entry.session) // kept on disk for the cards after a relaunch (#56159); hover and drag render a live one on demand (`previewImage`)
+            // No picture on a switch: hover and drag render one on demand (`previewImage`), or `evict` keeps one.
             entry.session.isRenderingSuspended = true
             entry.io.setVisible(false)
         }

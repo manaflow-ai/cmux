@@ -204,7 +204,7 @@ pub(crate) fn load_in(dir: &Path, cwd: &Path, command: &str) -> Option<Record> {
     }
     Some(Record {
         fingerprint: v.get("fingerprint")?.as_str()?.to_owned(),
-        exit: i32::try_from(v.get("exit")?.as_i64()?).ok()?,
+        exit: v.get("exit")?.as_i64()? as i32,
         output: v.get("output")?.as_str()?.to_owned(),
         ms: v.get("ms").and_then(Value::as_u64).unwrap_or(0),
         at,
@@ -259,16 +259,16 @@ fn prerun_with_path(
             // SAFETY: signals the process group this call made (`process_group(0)`); its pid is
             // not reaped yet, so the id is still this run's.
             #[cfg(unix)]
-            if let Ok(pgid) = libc::pid_t::try_from(child.id()) {
-                unsafe { libc::killpg(pgid, libc::SIGKILL) };
-            }
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL)
+            };
             #[cfg(not(unix))]
             let _ = child.kill();
             let _ = child.wait();
             return None;
         }
     };
-    let ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let ms = started.elapsed().as_millis() as u64;
     if fingerprint(cwd)? != before {
         return None;
     }
@@ -321,7 +321,6 @@ pub fn main(words: &[String]) -> i32 {
     status.ok().and_then(|s| s.code()).unwrap_or(1)
 }
 
-// unix only: the stand-in cargo is a /bin/sh script.
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(test)]
 #[path = "spec_exec_tests.rs"]
 mod tests;

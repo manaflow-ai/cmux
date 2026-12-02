@@ -33,26 +33,6 @@ impl Hub {
     /// process stays until its next system/init.
     /// `reach_or_start` supplies the resolved `Spawn` profile: preset argv,
     /// including `--system-prompt-file`, is already appended by `spawn_profile`.
-    /// [`Self::record_spawn_inputs`], after the start's peer check: a harness that runs a
-    /// `cmux-tui` verb the installed cmux-tui lacks (acpmux updated without it) is not spawned;
-    /// the start fails at once naming the verb and the fix (`peer_verbs.rs`), read once per
-    /// binary, logged once.
-    pub(super) async fn record_spawn_inputs_if_peer_serves(
-        &self,
-        session: &Session,
-        profile: &HarnessProfile,
-    ) -> Result<(), RpcError> {
-        let argv = profile.argv.clone();
-        if let Ok(Err(e)) =
-            tokio::task::spawn_blocking(move || crate::peer_verbs::check_argv(&argv)).await
-        {
-            return Err(RpcError::new(crate::peer_verbs::PEER_NEEDS_UPDATE, e.message())
-                .with_data(json!({"peer": e.peer, "verb": e.verb, "path": e.path})));
-        }
-        self.record_spawn_inputs(session, profile).await;
-        Ok(())
-    }
-
     pub(super) async fn record_spawn_inputs(&self, session: &Session, profile: &HarnessProfile) {
         self.record_launch_roots(session, profile).await;
         let claude = profile.kind == crate::config::HarnessKind::ClaudeStdio;
@@ -271,7 +251,7 @@ impl Hub {
             session.route_switch.store(true, Ordering::SeqCst);
             "afterTurn"
         };
-        let tools = session.read_meta(|m| m.tools.clone());
+        let tools = session.meta().tools;
         Ok(json!({
             "sessionId": session.id,
             "tools": tools.rows,

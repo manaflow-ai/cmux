@@ -333,7 +333,7 @@ pub(super) fn resync(
     let s = hub.resolve(id)?;
     let full = conn.sub_opts(id).is_some() || conn.watch_tools.load(Ordering::SeqCst);
     let row = if full { hub.session_summary(&s) } else { hub.session_list_summary(&s) };
-    let notice = json!({"sessionId": id, "kind": "status", "recordKind": "resync", "seq": s.read_meta(|m| m.last_seq)});
+    let notice = json!({"sessionId": id, "kind": "status", "recordKind": "resync", "seq": s.meta().last_seq});
     Ok(json!({"sent": send_row(conn, id, full, &row, notice)}))
 }
 
@@ -399,6 +399,6 @@ pub(crate) fn apply(target: &mut Value, patch: &Value) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "session_patch_tests.rs"]
 mod tests;

@@ -113,15 +113,7 @@ impl Watches {
                         rfc3339(*at),
                         w.prompt.as_deref().unwrap_or_default()
                     );
-                    let mut d = delivery(w, pid.clone(), text, next.is_none());
-                    // The time it was due: its wake keeps no cold batch (`cold_wake.rs`).
-                    if let Some(meta) = d
-                        .request
-                        .pointer_mut("/_meta/acpmux")
-                        .and_then(serde_json::Value::as_object_mut)
-                    {
-                        meta.insert(crate::hub::cold_wake::WATCH_DUE_AT_META.into(), json!(*at));
-                    }
+                    let d = delivery(w, pid.clone(), text, next.is_none());
                     s.pending.entry(pid.clone()).or_insert(d);
                     fired.push(pid);
                 }
@@ -155,7 +147,6 @@ pub(super) fn delivery(w: &Watch, id: String, text: String, done: bool) -> Deliv
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
-        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -166,6 +157,6 @@ pub(super) fn delivery(w: &Watch, id: String, text: String, done: bool) -> Deliv
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "watch_timers_tests.rs"]
 mod tests;

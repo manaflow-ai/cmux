@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! A dialer keeps a slot per machine it dialed (`mux::KeptCircuits`). A slot whose circuit closed
 //! for good (idled out) used to stay, its closed circuit and that circuit's link with it, for
 //! every machine ever dialed: a daemon that brokers for short-lived VMs dials every one ever made. Each

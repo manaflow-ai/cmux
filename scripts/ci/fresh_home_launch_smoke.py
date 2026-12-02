@@ -147,17 +147,6 @@ CREATE UNIQUE INDEX cookies_unique_index ON cookies(host_key, top_frame_site_key
 """
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 class CannotRun(Exception):
     pass
 
@@ -385,17 +374,10 @@ def detach(mount: Path) -> None:
 # 2026-11-22). A harness that measures a real Sparkle update passes updater=True.
 UPDATER_OFF_VARIABLE = "CMUX_DISABLE_AUTO_UPDATE"
 
-# Stage 0 (LaunchShell) in a no-activate launch (AppEnvironment.launchShellKey). The warm launches set it, so each
-# writes launch_shell.* and the board's saved-image row (app_warm_launch_stub_visible_idle_median_ms) fills beside the
-# relaunch-to-Home row, which then times the launch a person gets, stage 0 included.
-LAUNCH_SHELL_VARIABLE = "CMUX_NEXT_LAUNCH_SHELL"
 
-
-def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False,
-              launch_shell: bool = False) -> dict[str, str]:
+def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = False) -> dict[str, str]:
     """No runner variable reaches the app (no token, no key, no CMUX_* routing): only these. The app's updater is
-    off (UPDATER_OFF_VARIABLE) unless UPDATER. LAUNCH_SHELL: stage 0 (LaunchShell, the saved image of the last
-    window) runs as in a person's launch (LAUNCH_SHELL_VARIABLE); a no-activate launch skips it otherwise."""
+    off (UPDATER_OFF_VARIABLE) unless UPDATER."""
     home = root / "h"
     for sub in ("Library/Preferences", "Library/Application Support", "Library/Caches", "Library/Logs"):
         (home / sub).mkdir(parents=True, exist_ok=True)
@@ -417,8 +399,6 @@ def fresh_env(root: Path, socket_path: Path, marks_fd: int, updater: bool = Fals
     }
     if not updater:
         env[UPDATER_OFF_VARIABLE] = "1"
-    if launch_shell:
-        env[LAUNCH_SHELL_VARIABLE] = "1"
     return env
 
 
@@ -451,12 +431,6 @@ def login_keychain(env: dict) -> None:
     log(f"fresh home login keychain: {keychain}")
 
 
-def lock_stem(bundle_id: str) -> str:
-    """The lock's name, per account: the defaults domain it guards is the account's own, and a lock another account
-    made in the shared /tmp cannot be opened (EACCES; startup-matrix fresh-install on a shared Mac, 2026-11-29)."""
-    return f"cmux-fresh-smoke-{os.getuid()}-{bundle_id}"
-
-
 class DefaultsAside:
     """The bundle's defaults domain, set aside for the run under a per-bundle lock and put back after it.
 
@@ -470,7 +444,7 @@ class DefaultsAside:
         self.bundle_id = bundle_id
         self.tool = os.environ.get("CMUX_FRESH_SMOKE_DEFAULTS_TOOL") or shutil.which("defaults")
         lock_dir = os.environ.get("CMUX_FRESH_SMOKE_LOCK_DIR") or "/tmp"
-        stem = os.path.join(lock_dir, lock_stem(bundle_id))
+        stem = os.path.join(lock_dir, f"cmux-fresh-smoke-{bundle_id}")
         self.lock_path = stem + ".lock"
         self.backup = Path(stem + ".aside.plist")
         self.lock = None
@@ -1082,7 +1056,7 @@ def reap_stale_roots(bundle_id: str, root: Path, lock_path: str) -> list[int]:
     while this run holds LOCK_PATH, so no other root that held the same lock belongs to a live smoke; a root from
     before the note existed counts as holding the default lock. Stops by exact pid, logged; leaves the folders."""
     stopped = []
-    default_lock = os.path.join("/tmp", lock_stem(bundle_id) + ".lock")
+    default_lock = os.path.join("/tmp", f"cmux-fresh-smoke-{bundle_id}.lock")
     for other in sorted(root.parent.glob("cmux-fresh-*")):
         if other == root or not other.is_dir():
             continue
@@ -1190,7 +1164,7 @@ def wait_for_marks(marks_fd: int | None, seconds: float) -> None:
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when there is no mark pipe to wait on
         return
     try:
-        (_readable([marks_fd], seconds), [], [])
+        select.select([marks_fd], [], [], seconds)
     except (OSError, ValueError):
         time.sleep(seconds)  # sleep-ok: the caller's poll tick when the pipe cannot be selected
 
@@ -1540,7 +1514,7 @@ def warm_launches(args: argparse.Namespace, root: Path, app: Path, executable: s
         marks_read, marks_write = os.pipe()
         try:
             try:
-                env = fresh_env(root, socket_path, marks_write, launch_shell=True)
+                env = fresh_env(root, socket_path, marks_write)
                 log(f"==> warm launch {i} of {args.warm}: the same HOME={env['HOME']}, {args.warm_seconds:.0f}s")
                 with open(root / f"app-warm{i}.log", "wb") as app_log:
                     process = subprocess.Popen([str(app / "Contents" / "MacOS" / executable),

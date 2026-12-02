@@ -362,6 +362,6 @@ fn env_file_names(path: &Path) -> io::Result<Vec<String>> {
         .collect())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "reach_tests.rs"]
 mod tests;

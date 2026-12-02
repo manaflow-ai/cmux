@@ -1,14 +1,14 @@
-import { useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { startShimmerCadence } from "./shimmerCadence";
-import { ShimmerCadenceContext, ShimmerEnabledContext } from "./shimmerEnabledContext";
+
+export const ShimmerEnabledContext = createContext(true);
 
 function useShimmerCadence() {
   const ref = useRef<HTMLSpanElement>(null);
   const enabled = useContext(ShimmerEnabledContext);
-  const cadence = useContext(ShimmerCadenceContext);
   useEffect(() => {
-    if (enabled && ref.current) return startShimmerCadence(ref.current, cadence);
-  }, [enabled, cadence]);
+    if (enabled && ref.current) return startShimmerCadence(ref.current);
+  }, [enabled]);
   return ref;
 }
 

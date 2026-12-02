@@ -185,8 +185,6 @@ def run_engine(engine, cases):
         json.dump({"browser": {"defaultEngine": engine}}, handle)
     env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
-           # A CI test build may screenshot the gallery's loopback pages (BrowserPageService.ciTestCaptureAllowed).
-           "CMUX_NEXT_CI_TEST_CAPTURE": "1",
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": config,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(scratch, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": WINDOW_FRAME}
     log = open(os.path.join(OUT, f"app-{TAG}-{engine}.log"), "a")

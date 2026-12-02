@@ -227,8 +227,7 @@ impl Page {
         }
         let mut shared = Vec::new();
         for key in SHARED {
-            let first =
-                page.first().and_then(|first| first.get(key)).cloned().unwrap_or(Value::Null);
+            let first = page[0].get(key).cloned().unwrap_or(Value::Null);
             if first.is_null() || page.iter().any(|t| t.get(key) != Some(&first)) {
                 continue;
             }
@@ -282,6 +281,6 @@ fn age(ms: u64) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_bg_list_tests.rs"]
 mod tests;

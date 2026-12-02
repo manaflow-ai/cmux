@@ -374,8 +374,10 @@ struct TerminalPage: View {
             Section {
                 Toggle(isOn: $settings.terminalFitToPhone) { SettingsLabel("Fit to Phone", symbol: "iphone") }
                     .accessibilityIdentifier("settings.terminalFitToPhone")
+                Toggle(isOn: $settings.terminalPhoneProjection) { SettingsLabel(verbatim: String(localized: "mobile.terminal.phoneProjection.title", defaultValue: "Re-wrap on Phone", bundle: .module), symbol: "text.alignleft") }
+                    .accessibilityIdentifier("settings.terminalPhoneProjection")
             } footer: {
-                Text("Off: the phone re-wraps the Mac's terminal at its own width and the Mac keeps its size. On: the Mac's terminal resizes to the phone. Applies to terminals opened next.")
+                Text(String(localized: "mobile.terminal.phoneProjection.help", defaultValue: "Terminals keep the Mac's columns by default. Re-wrap on Phone adapts text without resizing the Mac. Fit to Phone resizes the Mac. Applies to terminals opened next.", bundle: .module))
             }
             Section {
                 Toggle(isOn: $settings.predictiveEcho) { SettingsLabel("Predictive echo", symbol: "bolt.horizontal") }
@@ -647,10 +649,6 @@ struct TransportPage: View {
     let store: AppStore
     /// Whether the service has a relay (nil: not known yet).
     let relayAvailable: Bool?
-    @Environment(\.openURL) private var openURL
-    @Environment(\.scenePhase) private var scenePhase
-    /// Whether this iPhone is on a tailnet now (``TailscaleStatus``), checked while the page shows.
-    @State private var tailscaleUp = TailscaleStatus.isConnected
     #if DEBUG
     @AppStorage(DeveloperOptions.relayOnlyKey) private var relayOnly = false
     @AppStorage(DeveloperOptions.blockUDPKey) private var blockUDP = false
@@ -672,15 +670,7 @@ struct TransportPage: View {
                         theme.haptics.selection()
                     } label: {
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
-                                if let detail = kind.pickerDetail {
-                                    Text(detail)
-                                        .font(theme.type.meta)
-                                        .foregroundStyle(theme.colors.label2)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
+                            UnbrokenText(kind.pickerTitle).foregroundStyle(theme.colors.label)
                             Spacer(minLength: 8)
                             Image(systemName: "checkmark")
                                 .font(.body.weight(.semibold))
@@ -700,9 +690,6 @@ struct TransportPage: View {
                 } else {
                     Text("Switching reconnects to your Macs.")
                 }
-            }
-            if settings.transport == .tailscale {
-                tailscaleSection(fallback: $settings.tailscaleFallback)
             }
             Section {
                 Picker(selection: $settings.ultra) {
@@ -730,17 +717,6 @@ struct TransportPage: View {
                 .accessibilityIdentifier("settings.transport.lanDirect")
             } footer: {
                 Text("Talk to your Mac directly when you share a network. Off: always use the relay.")
-            }
-            Section {
-                Picker(selection: $settings.tailnetCarrier) {
-                    ForEach(TailnetCarrier.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    Text("Tailscale Carrier")
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.transport.tailnetCarrier")
-            } footer: {
-                Text("Race your Mac's direct Tailscale address with the other paths when this phone and your Mac share a Tailscale network. Your Mac needs Tailscale Carrier on too, in Settings → Transport. Off makes no Tailscale call. Applies at the next connection.")
             }
             Section {
                 Toggle(isOn: $settings.quietCloudConnect) {
@@ -813,64 +789,6 @@ struct TransportPage: View {
             #endif
         }
         .settingsPage("Transport")
-        .task(id: settings.transport) {
-            // The Tailscale app connects and disconnects outside cmux: keep the row current.
-            guard settings.transport == .tailscale else { return }
-            while !Task.isCancelled {
-                tailscaleUp = TailscaleStatus.isConnected
-                try? await Task.sleep(for: .seconds(2))
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active { tailscaleUp = TailscaleStatus.isConnected }
-        }
-    }
-
-    /// Tailscale only: whether this iPhone is on a tailnet, a way to fix it, and the fallback.
-    @ViewBuilder
-    private func tailscaleSection(fallback: Binding<Bool>) -> some View {
-        Section {
-            HStack(spacing: 12) {
-                Text("Tailscale")
-                    .foregroundStyle(theme.colors.label)
-                Spacer(minLength: 8)
-                Text(tailscaleUp ? "Connected" : "Not connected")
-                    .foregroundStyle(tailscaleUp ? theme.colors.label2 : theme.colors.danger)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("settings.transport.tailscale.status")
-            if !tailscaleUp {
-                Button {
-                    openURL(TailscaleStatus.appURL) { opened in
-                        if !opened { openURL(TailscaleStatus.appStoreURL) }
-                    }
-                } label: {
-                    // The iOS "open another app" row: accent-tinted words, the leave-the-app arrow at the end.
-                    HStack(spacing: 12) {
-                        Text("Open Tailscale")
-                        Spacer(minLength: 8)
-                        Image(systemName: "arrow.up.forward.app")
-                            .imageScale(.medium)
-                            .accessibilityHidden(true)
-                    }
-                    .foregroundStyle(theme.colors.accent)
-                    .contentShape(.rect)
-                }
-                .accessibilityIdentifier("settings.transport.tailscale.open")
-            }
-            Toggle(isOn: fallback) {
-                Text("Fall back to WireGuard")
-            }
-            .accessibilityIdentifier("settings.transport.tailscale.fallback")
-        } header: {
-            Text("Tailscale")
-        } footer: {
-            if tailscaleUp {
-                Text("Your Macs are reached at their tailnet addresses. Tailscale must also be running on each Mac. With Fall back to WireGuard on, a Mac that isn't on your tailnet is reached the built-in way instead.")
-            } else {
-                Text("Connect Tailscale on this iPhone to reach your Macs. Until then they show as offline, unless Fall back to WireGuard is on.")
-            }
-        }
     }
 
 }

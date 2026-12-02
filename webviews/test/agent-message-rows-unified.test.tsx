@@ -12,38 +12,18 @@ import { afterEach, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import type { InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
-import type { IncomingMessage } from "../src/agent-session/acpmux/conversation/incomingMessage";
+import { IncomingMessageLine } from "../src/agent-session/acpmux/conversation/IncomingMessageCard";
+import { InboxNoticeCard } from "../src/agent-session/acpmux/conversation/InboxNoticeCard";
+import { inboxNotice, type InboxNotice } from "../src/agent-session/acpmux/conversation/inboxNotice";
+import { incomingPrompt, type IncomingMessage } from "../src/agent-session/acpmux/conversation/incomingMessage";
+import { relayEnvelope, withoutRelayHead } from "../src/agent-session/acpmux/conversation/relayEnvelope";
+import { AcpmuxSendLine } from "../src/agent-session/acpmux/conversation/SentMessageLine";
+import { acpmuxSendCall } from "../src/agent-session/acpmux/conversation/acpmuxSends";
+import { SubagentDoneLine } from "../src/agent-session/acpmux/subagents/SubagentDoneLine";
+import { DoneReportLookContext } from "../src/agent-session/acpmux/subagents/subagentDoneLineModel";
+import { SubagentNavContext } from "../src/agent-session/acpmux/subagents/subagentGroupModel";
 import type { AcpmuxActivity, AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { IncomingMessageLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/IncomingMessageCard"),
-);
-const { InboxNoticeCard } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/InboxNoticeCard"),
-);
-const { inboxNotice } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/inboxNotice"));
-const { incomingPrompt } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/incomingMessage"),
-);
-const { relayEnvelope, withoutRelayHead } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/relayEnvelope"),
-);
-const { AcpmuxSendLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/SentMessageLine"),
-);
-const { acpmuxSendCall } = await importWithDom(() => import("../src/agent-session/acpmux/conversation/acpmuxSends"));
-const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/SubagentDoneLine"),
-);
-const { DoneReportLookContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentDoneLineModel"),
-);
-const { SubagentNavContext } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentGroupModel"),
-);
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -325,9 +305,8 @@ test("a send and a subagent's report draw through the same row as a received mes
 });
 
 test("a group's hover lists its messages newest first, short names, two lines each, then +N more", async () => {
-  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
-  const { GroupHoverLookContext, hoverMessages } =
-    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+  const { GroupHoverLookContext, MessageGroupHover, hoverMessages } =
+    await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
   const list: IncomingMessage[] = Array.from({ length: 7 }, (_, index) => ({
     name: `gcp-agent-lane-3/lane-${index} ${SUFFIX}`,
     text: relayed(`message ${index}\nsecond line ${index}`, `abcd000${index}`, `gcp-agent-lane-3/lane-${index}`),
@@ -354,9 +333,8 @@ test("a group's hover lists its messages newest first, short names, two lines ea
 });
 
 test("an inbox notice's hover lists every message of every thread, newest first, and counts the rest", async () => {
-  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
-  const { GroupHoverLookContext, inboxHover } =
-    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+  const { GroupHoverLookContext, MessageGroupHover, inboxHover } =
+    await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
   const notice: InboxNotice = {
     threads: [
       {
@@ -417,7 +395,7 @@ test("an inbox notice's hover lists every message of every thread, newest first,
 });
 
 test("a lane batch's hover counts a preview-only delivery as its thread's whole count", async () => {
-  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
   const one = (name: string, text: string): IncomingMessage => ({ name, text, raw: "" });
   const list = hoverMessages([one("a", "older"), one("b", "newer")], [undefined, 6]);
   expect(list.messages.map((m) => m.text)).toEqual(["newer", "older"]);
@@ -428,7 +406,7 @@ test("a lane batch's hover counts a preview-only delivery as its thread's whole 
 // (an inbox message's `at`, else its row's), not by the rows' order reversed: a notice lists its
 // threads in its own order, which is not the messages' age.
 test("a lane batch's hover lists its messages newest first by their time, not their order", async () => {
-  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+  const { hoverMessages } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
   const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
   const notice: InboxNotice = {
     threads: [
@@ -475,9 +453,8 @@ test("a lane batch's hover lists its messages newest first by their time, not th
 // row and the group's hover still mark its sender's name as a claim.
 test("a thread's unverified sender marks its newest message's row and hover", async () => {
   const { flattenInboxRows } = await import("../src/agent-session/acpmux/conversation/laneNoticeBatches");
-  const { MessageGroupHover } = await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
-  const { GroupHoverLookContext, hoverMessages, inboxHover } =
-    await import("../src/agent-session/acpmux/conversation/messageGroupHoverModel");
+  const { GroupHoverLookContext, MessageGroupHover, hoverMessages, inboxHover } =
+    await import("../src/agent-session/acpmux/conversation/MessageGroupHover");
   const notice = inboxNotice("[inbox] New messages from other agents in 1 thread.", {
     threads: [
       {

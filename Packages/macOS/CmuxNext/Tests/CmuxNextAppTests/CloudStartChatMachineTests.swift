@@ -15,41 +15,28 @@ import Testing
 struct CloudStartChatMachineTests {
     private static let me = "user-leo"
 
-    @Test func automaticPlacementNeverProbesExistingMachinesAndPinnedOnlyProbesWhenUnserved() async throws {
+    @Test func automaticPlacementPrefersAReadyClaudeMachineOnlyWhenReadinessUsesItsLogin() async throws {
         let session = CloudTestLink.session(id: "vm_ready", name: "dev")
         let setup = CloudSetup(read: { .init(personal: [], organization: []) })
         setup.claudeMachines = { [session.machine] }
-        var probed: [String] = []
-        setup.readClaudeMachineLogin = { probed.append($0); return $0 == session.machineID }
+        setup.readClaudeMachineLogin = { $0 == session.machineID }
         let start = try #require(AgentPaneCloudStart(params: ["task": "t", "harness": "claude", "key": UUID().uuidString]))
 
-        // Automatic placement (`machine == nil`) always creates a new VM and never probes existing VMs.
-        setup.gateway = { ["claude"] }
-        let gatewayReadiness = await setup.plannerReadiness(for: start)
-        #expect(gatewayReadiness.choice == .gateway(family: "claude"))
-        #expect(probed.isEmpty)
-        let gatewayJSON = CloudStartChat.planRequest(key: start.key, account: [Self.me, "team-a"], workspace: nil,
-                                                     user: Self.me, machines: [session], stored: [], readiness: gatewayReadiness)
-        let gatewayRequest = try #require(JSONSerialization.jsonObject(with: Data(gatewayJSON.utf8)) as? [String: Any])
-        #expect(gatewayRequest["machine"] == nil)
-        #expect(gatewayRequest["claude_machine_login"] as? Bool == false)
-
-        setup.gateway = { [] }
-        let unservedReadiness = await setup.plannerReadiness(for: start)
-        #expect(unservedReadiness.choice == .setup(family: "claude", model: nil))
-        #expect(probed.isEmpty)
-
-        // Pinned machine skips probing when a route already serves Claude, and probes only itself when none does.
-        let pinned = start.onMachine(session.machineID)
-        setup.gateway = { ["claude"] }
-        #expect(await setup.plannerReadiness(for: pinned).choice == .gateway(family: "claude"))
-        #expect(probed.isEmpty)
-
-        setup.gateway = { [] }
-        let pinnedReadiness = await setup.plannerReadiness(for: pinned)
-        #expect(pinnedReadiness.choice == .claudeMachineLogin)
-        #expect(pinnedReadiness.machines == [session.machineID])
-        #expect(probed == [session.machineID])
+        let cases: [(Set<String>, CloudSetup.Choice)] = [
+            (["claude"], .gateway(family: "claude")), ([], .claudeMachineLogin),
+        ]
+        for (families, expected) in cases {
+            setup.gateway = { families }
+            let readiness = await setup.plannerReadiness(for: start)
+            #expect(readiness.choice == expected)
+            let json = CloudStartChat.planRequest(key: start.key, account: [Self.me, "team-a"], workspace: nil,
+                                                  user: Self.me, machines: [session], stored: [], readiness: readiness)
+            let request = try #require(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+            let candidates = try #require(request["machines"] as? [[String: Any]])
+            #expect(candidates.first?["claude_ready"] as? Bool == true)
+            #expect(request["machine"] == nil)
+            #expect(request["claude_machine_login"] as? Bool == (expected == .claudeMachineLogin))
+        }
     }
 
     @Test func aStatusReadPreservesTheVerifiedEnvironmentAcrossDerivedAndOmittedIDs() throws {
@@ -170,34 +157,6 @@ struct CloudStartChatMachineTests {
         #expect(!tabs.uploads(try #require(CloudMoveFolder(chat: "/Users")), home: "/Users/me"))
         #expect(try #require(CloudMoveFolder(chat: "/")).isTooBroad)
         #expect(try #require(CloudMoveFolder(chat: NSHomeDirectory())).isTooBroad)
-    }
-
-    /// A list the daemon answered link-down (no `credential` provider after a launch's handoff, cmux#65793) is not
-    /// a list still loading: the pane shows it at once, naming the daemon's words, instead of rerunning twice into
-    /// the same refusal and ending on "Try again in a moment". A list that failed otherwise, or never answered,
-    /// keeps the list-unread rerun it had.
-    @Test func aLinkDownListSurfacesAtOnceAndAStillLoadingOneReruns() throws {
-        let core = CloudStartCore()
-        for code in ["unavailable", "provider.unavailable", "cmux.cloud.relay_unavailable"] {
-            let down = try #require(CloudMoveFailure.linkDown(CloudAppOpFailure(code: code, message: "needs the cmux Mac app connected")), "\(code)")
-            #expect(down.code == "cloud.app_not_connected")
-            #expect(down.message.contains("needs the cmux Mac app connected"))
-            #expect(down.message.contains("quit and reopen cmux"))
-            #expect(down.sendAgain, "the card keeps Retry for once the link registers again")
-            #expect(core.paneRecovery(code: down.code, message: down.message, retryable: true, reruns: 0, elapsedMs: 0) == .surface)
-        }
-        #expect(CloudMoveFailure.linkDown(nil) == nil)
-        #expect(CloudMoveFailure.linkDown(CloudAppOpFailure(code: "cmux.cloud.upstream_error", message: "busy", retryable: true)) == nil)
-        // Today's unread list (no code, Retry offered) still reruns on its own first.
-        do {
-            try CloudStartChat.checkAccount([Self.me, "team-a"], now: [Self.me, "team-a"], listCurrent: false)
-            Issue.record("an unread list passed")
-        } catch let unread as CloudMove.Failure {
-            #expect(unread.code == nil)
-            guard case .rerun = core.paneRecovery(code: unread.code, message: unread.message, retryable: unread.sendAgain, reruns: 0, elapsedMs: 0) else {
-                Issue.record("a list still loading no longer reruns"); return
-            }
-        }
     }
 
     /// Proof run on a fresh staging machine (2026-11-01): its image's older cmux-tui refused the

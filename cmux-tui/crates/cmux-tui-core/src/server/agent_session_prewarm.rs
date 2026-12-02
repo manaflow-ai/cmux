@@ -13,8 +13,7 @@
 //! the start's `session/new` carries (its folder as acpmux checked it, agent, model, workspace,
 //! and the credential's spawn env), so a start that differs in any of them starts cold, as
 //! before; the credential is never written anywhere and only the same credential takes the agent.
-//! Saved API keys and Claude tokens are warmed only when they carry the owner's connection binding,
-//! which a withdrawal reaches in acpmux's pool as it reaches bound chats; endpoint credentials never are.
+//! Saved API keys and Claude setup tokens go only to the bound start so withdrawal can reach them.
 //!
 //! Gated as the start is, and narrower: only on the caller's own Cloud VM (never a Mac, an SSH
 //! host, a team VM or a phone's channel), only for an unbound agent tab of this store, only in the
@@ -33,13 +32,6 @@ pub const AGENT_SESSION_PREWARM_CAPABILITY: &str = "agent-session-prewarm-v1";
 /// served.
 pub const AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY: &str =
     "agent-session-prewarm-chat-folder-v1";
-
-/// A prewarm may carry the start's explicit Claude auth choice (`claude_machine_login`,
-/// `claude_team_route`), which acpmux keys the warmed agent by: a Claude Cloud start names one
-/// every time, so a prewarm without it warmed an agent that start never took. An older daemon
-/// would warm the plain agent instead, so the app sends a prewarm with one only where this is served.
-pub const AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY: &str =
-    "agent-session-prewarm-claude-auth-v1";
 
 /// The kill switch of the no-folder prewarm: on by default (Leo, 2026-11-25: "it doesnt work if
 /// it's not \"on by default\""), off with `CMUX_PREWARM_CHAT_FOLDER=0` (or `false`, `off`) in the
@@ -70,9 +62,7 @@ const PREWARM_PATIENCE: Duration = Duration::from_secs(20);
 /// acpmux's trust answer checked: the start's harness, model, workspace and credential, as the
 /// start's own `session/new` names them (`start_and_bind`).
 fn prewarm_body(params: &StartParams, cwd: &str, workspace: Option<String>) -> Value {
-    // Committed Cloud start: skip acpmux's picker debounce so `agent-session-start` sees the
-    // warming entry instead of missing the pool and spawning a duplicate cold agent.
-    let mut body = json!({"cwd": cwd, "immediate": true});
+    let mut body = json!({"cwd": cwd});
     if let Some(harness) = &params.harness {
         body.insert("harness", json!(harness));
     }
@@ -84,13 +74,6 @@ fn prewarm_body(params: &StartParams, cwd: &str, workspace: Option<String>) -> V
     }
     if let Some(credentials) = &params.credentials {
         body.insert("credentials", credentials.wire());
-    }
-    // The start's Claude auth choice, as `start_and_bind` puts it in `session/new`'s meta.
-    if params.claude_machine_login {
-        body.insert("claudeMachineLogin", json!(true));
-    }
-    if params.claude_team_route {
-        body.insert("claudeTeamRoute", json!(true));
     }
     body
 }
@@ -119,35 +102,21 @@ pub(in crate::server::agent_session_attach) fn prewarm(
     if let Err(refusal) = startable(mux, params.surface) {
         return refuse(writer, id, refusal);
     }
-    // The start's own refusals of a Claude auth choice (`agent_session_start.rs`): one choice, no
-    // credential beside it, and a machine login never on a team VM.
-    if (params.claude_machine_login || params.claude_team_route)
-        && (params.credentials.is_some()
-            || (params.claude_machine_login && params.claude_team_route))
-    {
-        return super::super::bad_field::refuse_field(writer, id, Some("claude_team_route"));
-    }
-    if params.claude_machine_login && mux.control_clients().agent_sessions.starts.is_team_vm() {
-        return refuse(writer, id, Refusal::PersonalConnectionOnTeamVm);
-    }
-    // Cloud opt-out and Disconnect withdraw by connection binding, and acpmux ends the pooled
-    // agents warmed with one (`pool_withdraw_bindings`): a key or token with no binding has
-    // nothing a withdrawal reaches, and an endpoint credential is checked at launch.
+    // A pooled child has no chat binding for Cloud opt-out or Disconnect to withdraw.
     if params.credentials.as_ref().is_some_and(|credential| {
         credential.endpoint.is_some()
-            || (credential.connection.is_none()
-                && credential.env.keys().any(|name| {
-                    matches!(
-                        name.as_str(),
-                        "ANTHROPIC_API_KEY"
-                            | "ANTHROPIC_AUTH_TOKEN"
-                            | "CLAUDE_CODE_OAUTH_TOKEN"
-                            | "OPENAI_API_KEY"
-                            | "GEMINI_API_KEY"
-                            | "GOOGLE_API_KEY"
-                            | "XAI_API_KEY"
-                    )
-                }))
+            || credential.env.keys().any(|name| {
+                matches!(
+                    name.as_str(),
+                    "ANTHROPIC_API_KEY"
+                        | "ANTHROPIC_AUTH_TOKEN"
+                        | "CLAUDE_CODE_OAUTH_TOKEN"
+                        | "OPENAI_API_KEY"
+                        | "GEMINI_API_KEY"
+                        | "GOOGLE_API_KEY"
+                        | "XAI_API_KEY"
+                )
+            })
     }) {
         return ok(writer, id, json!({"accepted": false}));
     }

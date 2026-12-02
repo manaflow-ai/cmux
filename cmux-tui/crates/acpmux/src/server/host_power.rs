@@ -304,6 +304,6 @@ pub(crate) async fn power() -> Option<Power> {
     p
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "host_power_tests.rs"]
 mod tests;

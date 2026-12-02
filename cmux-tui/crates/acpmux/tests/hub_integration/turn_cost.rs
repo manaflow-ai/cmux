@@ -151,28 +151,3 @@ async fn usage_crossing_the_budget_warns_fast_then_50_90_100_in_order() {
     assert!(check_p95_s <= 0.002, "check p95 {check_p95_s} s: {check_max_ns:?}");
     assert!(shown_p95_s <= 1.0, "p95 {shown_p95_s} s over {TURNS} turns: {shown:?}");
 }
-
-/// A running turn's tokens reach a client while it runs (the live line's count,
-/// `agentPane.display.liveLineTokens`, which adds up the turn's marked per-call usage): each
-/// model call's own `usage_update` (`_meta.acpmux.call`, `outputTokens`) is relayed as it comes,
-/// every one before the turn's answer, so the count grows mid-turn rather than appearing at the end.
-#[tokio::test]
-async fn a_running_turns_per_call_usage_reaches_the_client_before_it_ends() {
-    let env = BTreeMap::from([("FAKE_CALL_USAGE".to_owned(), "1500".to_owned())]);
-    let (_hub, mut c) = setup_env(PermissionPolicy::ApproveAll, env).await;
-    let id = new_session(&mut c, "live-tokens").await;
-    c.send(method::SESSION_PROMPT, prompt(&id, "ticking:4:50", None)).await;
-    let mut out = 0;
-    for call in 0..4 {
-        let p = c
-            .wait_for(method::SESSION_UPDATE, |p| {
-                p["update"]["sessionUpdate"] == "usage_update"
-                    && p["update"]["_meta"]["acpmux"]["call"] == json!(true)
-            })
-            .await;
-        out += p["update"]["outputTokens"].as_u64().expect("outputTokens");
-        assert_eq!(out, 1500 * (call + 1), "call {call}: {p}");
-    }
-    let result = c.wait_for(method::MUX_EVENT, |p| p["kind"] == "turn_result").await;
-    assert_eq!(result["msg"]["stopReason"], "end_turn", "{result}");
-}

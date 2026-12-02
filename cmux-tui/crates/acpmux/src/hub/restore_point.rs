@@ -53,7 +53,7 @@ impl Hub {
             return None;
         }
         // A fork's log joins its parent's (`store/fork_view.rs`): it is read whole.
-        if session.read_meta(|m| m.fork_seq).is_some() {
+        if session.meta().fork_seq.is_some() {
             return None;
         }
         let record = self.record_at(session, point.seq)?;
@@ -82,7 +82,7 @@ impl Hub {
     /// Saves `point` for `session`'s next load. A failed write leaves the last one, which is
     /// still right.
     pub(super) fn save_restore_point(&self, session: &Session, mut point: RestorePoint) {
-        if session.read_meta(|m| m.fork_seq).is_some() || point.seq == 0 {
+        if session.meta().fork_seq.is_some() || point.seq == 0 {
             return;
         }
         let Some(record) = self.record_at(session, point.seq) else { return };
@@ -103,6 +103,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "restore_point_tests.rs"]
 mod tests;

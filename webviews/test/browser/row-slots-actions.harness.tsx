@@ -39,18 +39,7 @@ const rows = [
 
 const message = (text: string) => ({ name: "review-lane", sessionId: "lane-1", text, raw: text });
 const received = (id: string, text: string) => (
-  <IncomingMessageLine
-    id={id}
-    message={message(text) as never}
-    onOpen={() => {}}
-    // The app hands a received line its actions (rows/MessageRow.tsx `ReceivedActions`); without
-    // them its hover row is empty and there is no edge to measure.
-    actions={
-      <button type="button" className="cv-copy-button">
-        Copy
-      </button>
-    }
-  />
+  <IncomingMessageLine id={id} message={message(text) as never} onOpen={() => {}} />
 );
 const notice = (text: string) => (
   <DisclosureRow

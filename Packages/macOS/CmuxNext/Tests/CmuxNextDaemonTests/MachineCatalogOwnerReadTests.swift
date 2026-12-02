@@ -42,15 +42,17 @@ struct MachineCatalogOwnerReadTests {
         }
     }
 
-    /// The router drops a parameter the catalog does not declare (#49712: a newer client's field must not
-    /// fail the request), so an undeclared `session` on `machine.list` lists the same machines as none.
-    @Test func undeclaredSelectorIsIgnoredNotRefused() async throws {
+    @Test func explicitUnsupportedSelectorStillGetsNativeRefusal() async throws {
         try await withOwner { h in
             let client = ResourceRelayClient(connection: h.connection)
-            let withSession = try await client.send(operation: "machine.list", params: ["session": .string("current")], idempotencyKey: nil)
+            do {
+                _ = try await client.send(operation: "machine.list", params: ["session": .string("current")], idempotencyKey: nil)
+                Issue.record("an unsupported session selector was silently discarded")
+            } catch let DaemonError.command(_, _, code, _, _) {
+                #expect(code == "validation.invalid")
+            }
             let listed = try await client.send(operation: "machine.list", params: [:], idempotencyKey: nil)
             #expect(listed.arrayValue?.count == 1)
-            #expect(withSession == listed)
         }
     }
 

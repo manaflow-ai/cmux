@@ -331,7 +331,7 @@ async fn chatgpt_device_waits_backs_off_and_uses_the_browser_store() {
         device_approved(),
         device_approved(),
     ]);
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     assert!(begun.user_code == "MOCK-1234");
     assert_eq!(begun.verification_url, format!("{}/codex/device", s.fake.base));
     assert_eq!(begun.interval, 1);
@@ -368,7 +368,7 @@ async fn chatgpt_device_waits_backs_off_and_uses_the_browser_store() {
         routes::find(s.places.routes.as_deref(), &id).unwrap().file.kind,
         RouteKind::ChatgptPlan
     );
-    let repeat = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let repeat = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     assert_eq!(
         s.service.wait_device(&repeat.attempt, Duration::from_secs(5)).await.unwrap(),
         Status::Failed("already_signed_in".into())
@@ -398,7 +398,8 @@ async fn chatgpt_device_denied_and_expired_replies_are_sanitized() {
             StatusCode::UNAUTHORIZED,
             json!({"error": response, "error_description": "mock-authorization"}),
         ));
-        let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+        let begun =
+            s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
         assert_eq!(
             s.service.wait_device(&begun.attempt, Duration::from_secs(5)).await.unwrap(),
             Status::Failed(expected.into())
@@ -410,13 +411,13 @@ async fn chatgpt_device_denied_and_expired_replies_are_sanitized() {
 #[tokio::test]
 async fn chatgpt_device_cancel_and_deadline_stop_polling() {
     let s = setup().await;
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     assert_eq!(s.service.cancel_device(&begun.attempt).await.unwrap(), Status::Cancelled);
     assert_eq!(
         s.service.wait_device(&begun.attempt, Duration::ZERO).await.unwrap(),
         Status::Cancelled
     );
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     tokio::time::pause();
     tokio::time::advance(super::ATTEMPT_TTL).await;
     assert_eq!(
@@ -436,7 +437,7 @@ async fn chatgpt_device_cancel_discards_an_in_flight_approval() {
         fake.device_poll_gate = Some(gate.clone());
         fake.device_replies.push_back(device_approved());
     }
-    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.expect("begin");
+    let begun = s.service.begin_device(s.places.clone(), None, |_| {}).await.ok().expect("begin");
     tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
         .await
         .expect("poll entered");
@@ -466,8 +467,12 @@ async fn chatgpt_device_reauth_wins_over_a_stale_refresh_failure() {
     tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
         .await
         .expect("refresh entered");
-    let begun =
-        s.service.begin_device(s.places.clone(), Some(id.clone()), |_| {}).await.expect("begin");
+    let begun = s
+        .service
+        .begin_device(s.places.clone(), Some(id.clone()), |_| {})
+        .await
+        .ok()
+        .expect("begin");
     assert_eq!(
         s.service.wait_device(&begun.attempt, Duration::from_secs(5)).await.unwrap(),
         Status::Done(id.clone())
@@ -521,17 +526,6 @@ fn production_signs_in_with_codex_s_own_client() {
     assert_eq!(e.authorize_url, "https://auth.openai.com/oauth/authorize");
     assert_eq!(e.token_url, "https://auth.openai.com/oauth/token");
     assert_eq!(e.revoke_url, "https://auth.openai.com/oauth/revoke");
-}
-
-/// cmux#63349: the egress gate refused `auth.openai.com`, so a nightly's sign-in got its callback
-/// and then failed its token exchange (`network`) while Set up Cloud kept waiting. Every endpoint
-/// the sign-in calls (token, discovery, revoke) and the page it opens are on the gate's allowlist.
-#[test]
-fn the_egress_gate_lets_every_chatgpt_endpoint_through() {
-    let e = Endpoints::openai();
-    for url in [&e.token_url, &e.discovery_url, &e.revoke_url, &e.authorize_url] {
-        assert_eq!(cmux_egress::verdict(url), cmux_egress::Verdict::Listed, "{url}");
-    }
 }
 
 /// cmux#45774: Sign in with ChatGPT is Codex's own sign-in, so its token runs Codex on the

@@ -95,7 +95,6 @@ pub(crate) mod mutation_ledger_retention;
 mod open_guard;
 pub(crate) mod output_cleanup;
 pub(crate) mod personal_bookmarks;
-mod personal_browser_grants;
 mod personal_browser_profiles;
 pub(crate) mod personal_mutations;
 mod personal_session_icon;

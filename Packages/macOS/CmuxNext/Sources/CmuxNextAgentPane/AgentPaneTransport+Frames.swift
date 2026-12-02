@@ -480,7 +480,7 @@ extension AgentPaneTransport {
                 }
             case .failure(let refusal):
                 // A folder that is gone: its path, which the page names ("The folder X no longer exists").
-                let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : (refusal.detail ?? refusal.missingPath)
+                let detail = refusal.reason == AgentPaneGitHubFolder.cloudOnlyReason ? AgentPaneModel.gitHubFolderCloudOnlyMessage : refusal.missingPath
                 return Self.refuse(.refuse(refusal.error, method: refusal.method, requestID: refusal.requestID), socket: socket, detail: detail, reason: refusal.reason)
             }
         }
@@ -550,12 +550,8 @@ extension AgentPaneTransport {
                 let sent = facts.method == "session/prompt" && gestures.consumeForSend()
                 // Computer use acting as the person (``AgentPaneActAsMe``, on only by the person's own grant)
                 // backs Send, Retry and Approve, nothing else (``AgentPaneUserGestures/consumePosted(for:)``).
-                // The folder check above may have spent the person's one gesture on this frame (a
-                // typed folder made a root): that click is this frame's, so the rule takes it as
-                // given. Asking for a second one refused a Trust click on a folder outside the
-                // roots with "Couldn't save that" (cmux#66062).
                 granted = !automationSeedHolds(facts, personSent: sent || credit)
-                    && (redeemedQuestion || !facts.needsGesture || (startGesture && AcpmuxPaneMethods.answerAllowed(facts.method, gestures)) || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
+                    && (redeemedQuestion || !facts.needsGesture || (AcpmuxPaneMethods.answerAllowed(facts.method, gestures)
                     && (facts.method == "session/prompt" ? gestures.consumeForSend() : gestures.consume())) || credit
                     || gestures.consumePosted(for: facts.method))
                 // A new chat on this Mac needs no gesture, but its send's (or the folder pick's) goes with its first

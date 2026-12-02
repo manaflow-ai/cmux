@@ -9,25 +9,37 @@ enum PinStrings {
     static var noPinnedPage: String {
         String(localized: "pins.noPinnedPage", defaultValue: "This tab has no pinned page to go back to.", table: "Handlers", bundle: .module.inAppLanguage)
     }
-    static var pinWorkspace: String { String(localized: "pins.pinWorkspace", defaultValue: "Pin Workspace", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var unpinWorkspace: String { String(localized: "pins.unpinWorkspace", defaultValue: "Unpin Workspace", table: "Handlers", bundle: .module.inAppLanguage) }
+    static var pinWorkspace: String {
+        String(localized: "pins.pinWorkspace", defaultValue: "Pin Workspace", table: "Handlers", bundle: .module.inAppLanguage)
+    }
+    static var unpinWorkspace: String {
+        String(localized: "pins.unpinWorkspace", defaultValue: "Unpin Workspace", table: "Handlers", bundle: .module.inAppLanguage)
+    }
     static var pinGroup: String { String(localized: "pins.pinGroup", defaultValue: "Pin Group", table: "Handlers", bundle: .module.inAppLanguage) }
     static var unpinGroup: String { String(localized: "pins.unpinGroup", defaultValue: "Unpin Group", table: "Handlers", bundle: .module.inAppLanguage) }
     static var addToTop: String { String(localized: "pins.addToTop", defaultValue: "Add to Top", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var removeFromTop: String { String(localized: "pins.removeFromTop", defaultValue: "Remove from Top", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var pinConversation: String { String(localized: "pins.pinConversation", defaultValue: "Pin Conversation", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var unpinConversation: String { String(localized: "pins.unpinConversation", defaultValue: "Unpin Conversation", table: "Handlers", bundle: .module.inAppLanguage) }
-    /// The Unpin row of any item in the sidebar's Pinned and of a screen (Leo 2026-11-29: "there also needs to be the option to unpin").
-    static var unpin: String { String(localized: "pins.unpin", defaultValue: "Unpin", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var pinScreen: String { String(localized: "pins.pinScreen", defaultValue: "Pin Screen", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var unpinScreen: String { String(localized: "pins.unpinScreen", defaultValue: "Unpin Screen", table: "Handlers", bundle: .module.inAppLanguage) }
+    static var removeFromTop: String {
+        String(localized: "pins.removeFromTop", defaultValue: "Remove from Top", table: "Handlers", bundle: .module.inAppLanguage)
+    }
+    static var pinConversation: String {
+        String(localized: "pins.pinConversation", defaultValue: "Pin Conversation", table: "Handlers", bundle: .module.inAppLanguage)
+    }
+    static var unpinConversation: String {
+        String(localized: "pins.unpinConversation", defaultValue: "Unpin Conversation", table: "Handlers", bundle: .module.inAppLanguage)
+    }
     // The undo toast of each pin change (RECOVERABLE-BY-DEFAULT).
     static var tabPinned: String { String(localized: "pins.toast.tabPinned", defaultValue: "Tab pinned", table: "Handlers", bundle: .module.inAppLanguage) }
     static var tabUnpinned: String { String(localized: "pins.toast.tabUnpinned", defaultValue: "Tab unpinned", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var workspacePinned: String { String(localized: "pins.toast.workspacePinned", defaultValue: "Workspace pinned", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var workspaceUnpinned: String { String(localized: "pins.toast.workspaceUnpinned", defaultValue: "Workspace unpinned", table: "Handlers", bundle: .module.inAppLanguage) }
+    static var workspacePinned: String {
+        String(localized: "pins.toast.workspacePinned", defaultValue: "Workspace pinned", table: "Handlers", bundle: .module.inAppLanguage)
+    }
+    static var workspaceUnpinned: String {
+        String(localized: "pins.toast.workspaceUnpinned", defaultValue: "Workspace unpinned", table: "Handlers", bundle: .module.inAppLanguage)
+    }
     static var addedToTop: String { String(localized: "pins.toast.addedToTop", defaultValue: "Added to Top", table: "Handlers", bundle: .module.inAppLanguage) }
-    static var removedFromTop: String { String(localized: "pins.toast.removedFromTop", defaultValue: "Removed from Top", table: "Handlers", bundle: .module.inAppLanguage) }
+    static var removedFromTop: String {
+        String(localized: "pins.toast.removedFromTop", defaultValue: "Removed from Top", table: "Handlers", bundle: .module.inAppLanguage)
+    }
 
     /// The toast message for an undo step named `title` (the action's own title when it has none).
     static func done(_ title: String) -> String {

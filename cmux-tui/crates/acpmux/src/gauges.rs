@@ -106,7 +106,6 @@ impl Gauges {
             "workerLag": worker_lag().status(),
             "carrier": carrier::global().status(),
             "hookAnswers": hook_answers().status(),
-            "promptLegs": prompt_legs().status(),
         })
     }
 }
@@ -172,51 +171,6 @@ pub struct PeerNotices {
     pub snapshot_reads: AtomicU64,
     /// Loaded copies unloaded to keep the store's memory bound (`Store::trim_memory`).
     pub snapshot_unloads: AtomicU64,
-    /// Copies a bound took before they were written (`Store::trim_kept`, `Store::trim_memory`):
-    /// each one is counted here, and the log tells them once a minute.
-    pub snapshot_bound_evictions: AtomicU64,
-    /// Where a run of changed rows (`hub/peers/changes.rs`) spends its time, by stage: each
-    /// notice's wait in its shard's queue, then per run the rows built before the writer lock,
-    /// the wait for that lock, its hold, and the announcements after it. A fan-out round whose
-    /// last reply grows with its send order is one of these queues (sessions-2000-attached).
-    pub stages: NoticeStages,
-}
-
-/// [`PeerNotices::stages`]: one ring per stage, and the runs' count and rows.
-#[derive(Default)]
-pub struct NoticeStages {
-    /// The notice loop's waits on a full shard queue (every other shard waits with it).
-    pub dispatch_blocked: Latencies,
-    pub shard_wait: Latencies,
-    pub build: Latencies,
-    pub lock_wait: Latencies,
-    pub lock_hold: Latencies,
-    pub announce: Latencies,
-    pub run: Latencies,
-    pub runs: AtomicU64,
-    pub run_rows: AtomicU64,
-}
-
-impl NoticeStages {
-    /// A run of `rows` changed rows was applied.
-    pub fn ran(&self, rows: usize) {
-        self.runs.fetch_add(1, Ordering::Relaxed);
-        self.run_rows.fetch_add(rows as u64, Ordering::Relaxed);
-    }
-
-    fn status(&self) -> Value {
-        json!({
-            "dispatchBlocked": self.dispatch_blocked.status(),
-            "shardWait": self.shard_wait.status(),
-            "build": self.build.status(),
-            "lockWait": self.lock_wait.status(),
-            "lockHold": self.lock_hold.status(),
-            "announce": self.announce.status(),
-            "run": self.run.status(),
-            "runs": self.runs.load(Ordering::Relaxed),
-            "runRows": self.run_rows.load(Ordering::Relaxed),
-        })
-    }
 }
 
 const KINDS_KEPT: usize = 64;
@@ -267,8 +221,6 @@ impl PeerNotices {
             "kindsMs": kinds.iter().map(|(k, (_, us))| (k.clone(), us / 1000)).collect::<std::collections::BTreeMap<_, _>>(),
             "snapshotReads": self.snapshot_reads.load(Ordering::Relaxed),
             "snapshotUnloads": self.snapshot_unloads.load(Ordering::Relaxed),
-            "snapshotBoundEvictions": self.snapshot_bound_evictions.load(Ordering::Relaxed),
-            "stages": self.stages.status(),
         })
     }
 }
@@ -512,81 +464,6 @@ pub fn attach_latency() -> &'static Latencies {
     RING.get_or_init(Latencies::default)
 }
 
-/// `gauges.promptLegs`: where one `session/prompt` spends its time on this daemon, by leg
-/// (sessions-2000-attached: a fan-out round's latency grows with its send order, and the
-/// controller's notice stages are under 1 ms, so the queue is on the prompt's way out).
-/// From the request's read on its connection: `serveWait` to its handler's start; from there
-/// `toForward` to a peer forward's start, `toAdmitted` to the host's admitted run, `toTurnStarted`
-/// to its `turn_started` record, `toAgent` to the hand-off to the agent. On a forward:
-/// `linkIn`, its wait to enter the link's queue; `linkWrite`, queued to written on the socket;
-/// `linkNoticeBlock`, the link task's wait to hand an inbound notice on (it writes nothing then).
-#[derive(Default)]
-pub struct PromptLegs {
-    pub serve_wait: Latencies,
-    pub to_forward: Latencies,
-    pub to_admitted: Latencies,
-    pub to_turn_started: Latencies,
-    pub to_agent: Latencies,
-    pub link_in: Latencies,
-    pub link_write: Latencies,
-    /// Prompt frames queued on a link and not yet written, by (peer, request key).
-    queued: Mutex<std::collections::HashMap<(String, String), Instant>>,
-    queued_n: AtomicUsize,
-}
-
-impl PromptLegs {
-    /// A prompt's frame `key` entered `peer`'s link queue.
-    pub fn queued(&self, peer: &str, key: &str) {
-        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
-        // Bounded: a link that never writes them keeps at most this many.
-        if q.len() < 65_536 {
-            q.insert((peer.to_owned(), key.to_owned()), Instant::now());
-            self.queued_n.store(q.len(), Ordering::Relaxed);
-        }
-    }
-
-    /// The frame `key` was written on `peer`'s link.
-    pub fn written(&self, peer: &str, key: &str) {
-        if self.queued_n.load(Ordering::Relaxed) == 0 {
-            return;
-        }
-        let mut q = self.queued.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(at) = q.remove(&(peer.to_owned(), key.to_owned())) {
-            self.link_write.record(at.elapsed());
-        }
-        self.queued_n.store(q.len(), Ordering::Relaxed);
-    }
-
-    fn status(&self) -> Value {
-        json!({
-            "serveWait": self.serve_wait.status(),
-            "toForward": self.to_forward.status(),
-            "toAdmitted": self.to_admitted.status(),
-            "toTurnStarted": self.to_turn_started.status(),
-            "toAgent": self.to_agent.status(),
-            "linkIn": self.link_in.status(),
-            "linkWrite": self.link_write.status(),
-        })
-    }
-}
-
-pub fn prompt_legs() -> &'static PromptLegs {
-    static LEGS: OnceLock<PromptLegs> = OnceLock::new();
-    LEGS.get_or_init(PromptLegs::default)
-}
-
-tokio::task_local! {
-    /// When this task's `session/prompt` was read on its connection ([`PromptLegs`]).
-    pub static PROMPT_READ: Option<Instant>;
-}
-
-/// Records `ring` as the time since this task's prompt was read, when it serves one.
-pub fn prompt_leg(ring: fn(&PromptLegs) -> &Latencies) {
-    if let Ok(Some(read)) = PROMPT_READ.try_with(|read| *read) {
-        ring(prompt_legs()).record(read.elapsed());
-    }
-}
-
 /// A request that opens a chat's view, timed in [`attach_latency`].
 pub fn opens_a_chat(method: &str) -> bool {
     matches!(method, crate::rpc::method::MUX_ATTACH | crate::rpc::method::SESSION_LOAD)
@@ -642,12 +519,12 @@ impl FanoutClock {
     }
 
     /// One connection's fan-out task queued the event; the last one records the sample.
-    /// Returns whether it was the last one (the event's rows can go: `EventRow::release`).
-    pub fn taken(&self) -> bool {
-        self.taken_into(fanout_latency())
+    pub fn taken(&self) {
+        self.taken_into(fanout_latency());
     }
 
     /// Connections' fan-out tasks yet to take the event.
+    #[cfg(test)]
     pub fn owed(&self) -> usize {
         self.left.load(Ordering::Acquire)
     }
@@ -657,16 +534,14 @@ impl FanoutClock {
         self.sent_ns.load(Ordering::Relaxed) > 0
     }
 
-    fn taken_into(&self, ring: &Latencies) -> bool {
+    fn taken_into(&self, ring: &Latencies) {
         let less = |left: usize| left.checked_sub(1);
         if self.left.fetch_update(Ordering::AcqRel, Ordering::Acquire, less) == Ok(1) {
             let sent = Duration::from_nanos(self.sent_ns.load(Ordering::Relaxed));
             if !sent.is_zero() {
                 ring.record(global().born.elapsed().saturating_sub(sent));
             }
-            return true;
         }
-        false
     }
 }
 
@@ -727,26 +602,18 @@ pub fn overloaded(load: Option<f64>, cores: usize) -> bool {
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(not(unix))]
-pub(crate) fn host_overloaded() -> bool {
+fn host_overloaded() -> bool {
     false
-}
-
-/// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
-/// to the root on Linux (a file open per level), too dear for a check a timer runs.
-#[cfg(unix)]
-fn host_cores() -> usize {
-    static CORES: OnceLock<usize> = OnceLock::new();
-    *CORES
-        .get_or_init(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
 }
 
 /// This host now: its 1-minute load average against its cores (`getloadavg`, one sysctl).
 #[cfg(unix)]
-pub(crate) fn host_overloaded() -> bool {
+fn host_overloaded() -> bool {
     let mut load = [0f64; 1];
     // SAFETY: `load` holds the one sample asked for.
     let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
-    overloaded(got.then_some(load[0]), host_cores())
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+    overloaded(got.then_some(load[0]), cores)
 }
 
 /// The span `gauges.workerLag` summarizes, in seconds.
@@ -898,19 +765,13 @@ async fn canary_from(
             tokio::time::sleep(period).await;
             asked.elapsed().saturating_sub(period)
         };
-        // The workers' busy time is read at the wake, before this task's own work below: the
-        // load probe a late wake runs cost 3 ms of cgroup reads on Linux (8 file opens for
-        // `available_parallelism`), read as the runtime working, so a late wake kept the canary
-        // at 10 ms for good and an idle daemon woke about 60 times a second (fs-agent-lane-12,
-        // 2026-11-27).
-        let worked = busy().saturating_sub(busy_before);
         ring.record(late);
         ring.period_ms
             .store(u64::try_from(period.as_millis()).unwrap_or(u64::MAX), Ordering::Relaxed);
         // The load is read only for a wake late enough to count (a sysctl, not every wake).
         let judged =
             if late > CANARY_TIMER_SLACK { canary_late(late, host_overloaded()) } else { late };
-        (period, quiet) = canary_next(period, judged, worked, quiet);
+        (period, quiet) = canary_next(period, judged, busy().saturating_sub(busy_before), quiet);
     }
 }
 
@@ -1031,7 +892,6 @@ pub fn daemon_status() -> Value {
     let mut status = global().status();
     if let Some(fields) = status.as_object_mut() {
         fields.insert("queues".into(), crate::server::queue_gauge::status());
-        fields.insert("log".into(), crate::log_repeats::status());
     }
     status
 }
@@ -1174,6 +1034,6 @@ fn peak_rss_bytes() -> Option<u64> {
     None
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "gauges_tests.rs"]
 mod tests;

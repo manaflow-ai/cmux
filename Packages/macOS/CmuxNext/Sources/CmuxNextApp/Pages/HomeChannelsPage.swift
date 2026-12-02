@@ -9,7 +9,7 @@ import CmuxNextPages
 import CmuxNextSettings
 import Foundation
 
-nonisolated extension InternalPageID {
+extension InternalPageID {
     static let homeChannels = InternalPageID(rawValue: "home-channels")
 }
 

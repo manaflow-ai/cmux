@@ -1,25 +1,36 @@
-//! `cmux link project`: a Mac folder projected onto a Cloud machine, not copied (RFD 0007,
-//! "projected folders"; Leo, 2026-11-17: "Big folders: projection is the chosen design;
+//! `cmux link project`: a folder of this Mac projected onto a Cloud machine instead of copied (RFD
+//! 0007, "projected folders"; Leo, 2026-11-17: "Big folders: projection is the chosen design;
 //! build it next").
 //!
-//! Listed by the copy's rules ([`super::local::listed`]), sent as a stat-only manifest. The
-//! machine mounts it (`projection-v1`, `cmux_tui_core::projection`): the first turn starts at
-//! once, with every file, not a first pass. Bytes come from this Mac on first read; this
-//! process serves over its own dial, redialing on drop (the machine never dials in), against
-//! Cloud via `<socket>.quiet` so a dropped link never wakes a paused machine.
+//! The folder is listed by the copy's own rules ([`super::local::listed`]: in git the tracked and
+//! unignored files plus the allowed parts of `.git`, never secrets, heavy folders or links that
+//! leave it) and sent as a stat-only manifest: nothing is read or hashed. The machine mounts it at
+//! the chat's folder (`projection-v1`, `cmux_tui_core::projection`), so the agent's first turn
+//! starts as soon as the manifest is there, and every file of the folder is in it, not a first
+//! pass. A file's bytes come from this Mac when something on the machine first reads it: this
+//! process stays behind as the folder's server, answering over the dial it opened, and dials
+//! again when the link drops (the machine never dials this Mac). Against a Cloud machine it redials
+//! on `carrier serve`'s quiet socket (`<socket>.quiet`), which closes the dial instead of waking a
+//! machine that is asleep, so a dropped link never keeps a paused machine running.
 //!
-//! On by default for local-folder chats (GitHub-repo chats clone on the machine);
-//! `project disable` or `CMUX_PROJECTED_FOLDERS=0` turns it off.
+//! On by default for every chat started from a local folder, whatever its size and whether or
+//! not it is a git repository: a chat started from a GitHub repository the person picked is
+//! cloned on the machine instead, by its own path, never this one. `cmux link project disable` (or
+//! `CMUX_PROJECTED_FOLDERS=0`) turns it off, and `enable` turns it back on.
 //!
-//! Agent writes stay in the upper layer until Bring Back. `sync pull` uses a base kept
-//! here ([`keep_base`], survives redial; [`stand_in`] by size+mtime), so only remote changes
-//! are hashed and local changes conflict; `project back` plans from upper layer and
+//! What the agent writes lands in the mount's upper layer on the machine and stays there until
+//! Bring Back applies it here. `cmux link sync pull` takes it home like a copy's edits: the server
+//! keeps a base for it here as it projects ([`keep_base`], kept across a redial), each file named by its size and mtime
+//! ([`stand_in`]), so a pull reads and hashes only what the machine changed, and a file this Mac
+//! changed since is a conflict. `project back` plans the same from the upper layer and its
 //! whiteouts ([`super::project_back`]).
 //!
-//!     cmux link project serve|back|release|pins --socket S --at REMOTE FOLDER
-//!     (serve [--name N]; release [--why archived|deleted]; pin|unpin ... FOLDER PATH, offline)
-//!     cmux link project enable|disable|status
-//!     cmux link project sync-back|read-only on|off|status FOLDER  (RFD 0211, [`super::sync_back`])
+//!     cmux link project serve --socket S --at REMOTE [--name N] FOLDER
+//!     cmux link project back --socket S --at REMOTE FOLDER
+//!     cmux link project release --socket S --at REMOTE FOLDER [--why archived|deleted]
+//!     cmux link project pin | unpin --socket S --at REMOTE FOLDER PATH   (available offline)
+//!     cmux link project pins --socket S --at REMOTE FOLDER
+//!     cmux link project enable | disable | status
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -39,10 +50,6 @@ use serde_json::{Value, json};
 use super::local::Source as Origin;
 use super::local::{self, LocalFile, Rules};
 use crate::link::seed::carry;
-use cmux_tui_core::projection::PROJECTION_EXTEND_CAPABILITY;
-
-#[path = "project_head.rs"]
-mod head;
 
 /// How long a start waits for the machine to mount the folder.
 const START_WAIT: Duration = Duration::from_secs(120);
@@ -185,8 +192,8 @@ struct Served {
 const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
                      REMOTE | back --socket S --at REMOTE FOLDER | release --socket S --at REMOTE FOLDER [--why \
                      archived|deleted] | detach --socket S --at REMOTE [--name NAME] [--chat ID] FOLDER | pin --socket S --at REMOTE FOLDER PATH | unpin --socket S --at \
-                     REMOTE FOLDER PATH | pins --socket S --at REMOTE FOLDER | sync-status --socket S [--chat ID] [--name N] [--json] | enable | disable | status | \
-                     moves on|off | sync-back off|on|status FOLDER | read-only on|off|status FOLDER";
+                     REMOTE FOLDER PATH | pins --socket S --at REMOTE FOLDER | enable | disable | status | \
+                     moves on|off";
 
 /// `cmux link project ...`: one JSON line on stdout, exit 0 on success.
 pub(crate) fn run(args: &[String]) -> i32 {
@@ -206,12 +213,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
             _ => Err(anyhow::anyhow!("usage: cmux link project moves on|off")),
         },
         Some("stop") => stop(args.get(1..).unwrap_or_default()),
-        Some("sync-back") => super::sync_back::command(args.get(1..).unwrap_or_default()),
-        Some("read-only") => super::sync_back::read_only_command(args.get(1..).unwrap_or_default()),
         Some("back") => super::project_back::back_command(args.get(1..).unwrap_or_default()),
         Some("release") => super::project_back::release_command(args.get(1..).unwrap_or_default()),
         Some("detach") => super::project_back::detach_command(args.get(1..).unwrap_or_default()),
-        Some("sync-status") => super::project_sync::command(args.get(1..).unwrap_or_default()),
         Some(cmd @ ("pin" | "unpin" | "pins")) => {
             super::project_pin::command(cmd, args.get(1..).unwrap_or_default())
         }
@@ -222,11 +226,6 @@ pub(crate) fn run(args: &[String]) -> i32 {
         Ok(answer) => {
             println!("{answer}");
             0
-        }
-        // The start already read the ready line: a second line would never be read.
-        Err(error) if error.is::<head::AfterHeadReady>() => {
-            eprintln!("cmux link project: {error:#}");
-            1
         }
         Err(error) => {
             println!(
@@ -369,13 +368,6 @@ pub(crate) fn start(
         .args(["link", "project", "serve", "--socket"])
         .arg(socket)
         .args(["--at", remote, "--name", &name]);
-    // This start's identify decides for the child: a machine with `projection-extend-v1` mounts the
-    // folder's head first, so the chat starts before the whole folder is listed, sent and mounted.
-    command.arg(if supports(&identity, PROJECTION_EXTEND_CAPABILITY) {
-        "--head-first"
-    } else {
-        "--whole-folder"
-    });
     if handoff.is_some() {
         command.arg("--store-stdin");
     }
@@ -655,14 +647,6 @@ fn serving_identity(socket: &Path) -> Option<Value> {
     })
 }
 
-/// Whether the machine's `identify` lists `capability`.
-fn supports(identity: &Value, capability: &str) -> bool {
-    identity
-        .get("capabilities")
-        .and_then(Value::as_array)
-        .is_some_and(|served| served.iter().any(|name| name == capability))
-}
-
 /// The machine's store id (`identify`'s `session_id`).
 fn machine_id(socket: &Path) -> Option<String> {
     let identity = super::machine_call(socket, "identify", json!({})).ok()?;
@@ -674,15 +658,12 @@ fn machine_id(socket: &Path) -> Option<String> {
 fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     let (mut socket, mut at, mut name, mut folder, mut any_size) = (None, None, None, None, false);
     let mut store_handed = false;
-    let mut head_first = None;
     let mut words = args.iter();
     while let Some(word) = words.next() {
         match word.as_str() {
             "--socket" => socket = words.next().map(PathBuf::from),
             "--at" => at = words.next().cloned(),
             "--name" => name = words.next().cloned(),
-            "--head-first" => head_first = Some(true),
-            "--whole-folder" => head_first = Some(false),
             // Projects a folder within the copy's limits too (tests and the bench).
             "--any-size" => any_size = true,
             // The store this server keeps the folder's listing in, on stdin ([`start`]).
@@ -705,14 +686,6 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // Every dial of this server names the folder, so the machine's mount says which it mirrors.
     let _ = SERVED_FOLDER.set(folder.to_string_lossy().into_owned());
     let started = Instant::now();
-    // A machine with `projection-extend-v1` mounts a small head first (the root's entries and the
-    // harness folders), and the whole folder extends it in place: the chat's start no longer
-    // waits on the listing, sending and mounting of every file (cmux#53069).
-    if head_first.unwrap_or_else(|| {
-        serving_identity(&socket).is_some_and(|id| supports(&id, PROJECTION_EXTEND_CAPABILITY))
-    }) {
-        return head::serve_head(&socket, &name, &at, &folder, started);
-    }
     let carry = projection_carry(&folder);
     let listed = list_with_carry(&folder, carry.as_ref())?;
     let listed_ms = elapsed_ms(started);
@@ -724,7 +697,7 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     let kept_already = super::base::kept(&folder, &at);
     let (dialed, made) = std::thread::scope(|scope| {
         let made = (!kept_already).then(|| scope.spawn(|| base_of_listing(&folder, &listed)));
-        (dial(&socket, &name, &at, &encoded, Offer::Full, false), made.map(|made| made.join()))
+        (dial(&socket, &name, &at, &encoded, None, false), made.map(|made| made.join()))
     });
     let (stream, mut answer) = dialed?;
     if !ok(&answer) {
@@ -752,56 +725,27 @@ fn serve_command(args: &[String]) -> anyhow::Result<Value> {
     // The start's gate, split, in the server's log (`start` makes it `projections/<server>.log`): the
     // start-chat answer does not reach `cloud start-chat --from-folder`'s caller, and the log does
     // (cmuxterm-hq goals/cloud-no-network-wait.md, "Ceiling": is the O(files) cost the listing or the send).
-    stamp_ready(&mut answer, timing, listed.manifest.kept_count());
-    // Taken before the answer, so the pid [`start`] writes on it is never one without the lock.
-    let _lock = hold_lock(&at);
-    // What Bring Back plans against (project_back.rs): the manifest this session starts from.
-    record_listing(&name, &at, &folder, &encoded);
-    print_ready(&answer);
-    serve_full(&socket, &name, &at, &folder, &encoded, &listed, (stream, packed));
-    Ok(Value::Null)
-}
-
-fn record_listing(name: &str, at: &str, folder: &Path, encoded: &[u8]) {
-    if let Err(error) = super::project_back::record(name, at, folder, encoded) {
-        eprintln!("cmux link project: cannot keep the manifest for Bring Back: {error:#}");
-    }
-}
-
-/// Logs the start's gate split ([`ready_timing`]) and puts it on the ready answer's data.
-/// `kept_on_mac` is how many of the listed files stay on the Mac (the manifest's kept entries).
-fn stamp_ready(answer: &mut Value, timing: Value, kept_on_mac: usize) {
     eprintln!("cmux link project: ready {timing}");
     if let (Some(data), Value::Object(timing)) =
         (answer.get_mut("data").and_then(Value::as_object_mut), timing)
     {
         data.extend(timing);
-        data.insert("kept_on_mac".into(), json!(kept_on_mac));
+        data.insert("kept_on_mac".into(), json!(listed.manifest.kept_count()));
     }
-}
-
-/// The one line [`start`] waits for: the folder is mounted and the chat can start.
-fn print_ready(answer: &Value) {
-    let mut stdout = std::io::stdout().lock();
+    // Taken before the answer, so the pid [`start`] writes on it is never one without the lock.
+    let _lock = hold_lock(&at);
+    // What Bring Back plans against (project_back.rs): the manifest this session starts from.
+    if let Err(error) = super::project_back::record(&name, &at, &folder, &encoded) {
+        eprintln!("cmux link project: cannot keep the manifest for Bring Back: {error:#}");
+    }
+    let mut stdout = std::io::stdout();
     let _ = writeln!(stdout, "{answer}");
     let _ = stdout.flush();
-}
-
-/// Serves the whole listing on `stream` and every redial after it, until the machine is gone.
-fn serve_full(
-    socket: &Path,
-    name: &str,
-    at: &str,
-    folder: &Path,
-    encoded: &[u8],
-    listed: &Listed,
-    stream: (BufReader<UnixStream>, bool),
-) {
     // The listing goes to the store in the background: the chat is already running, and a resume
     // fetches it from there instead of sending it over this Mac's uplink.
     let published: Published = Arc::new(Mutex::new(None));
     let mut revisions = Revisions { published: Arc::clone(&published), resent: 0 };
-    let pair = pair_of(name);
+    let pair = pair_of(&name);
     std::thread::scope(|scope| {
         if super::store::on() {
             scope.spawn(|| match super::store::publish(&listed.manifest, &pair) {
@@ -824,13 +768,14 @@ fn serve_full(
         // takes a second or more on a big checkout).
         if super::project_hot::enabled() {
             scope.spawn(|| {
-                let dirty = super::project_hot::dirty(folder);
+                let dirty = super::project_hot::dirty(&folder);
                 let hot = super::project_hot::pick(&listed.manifest, &dirty);
-                super::project_hot::warm(socket, name, &hot);
+                super::project_hot::warm(&socket, &name, &hot);
             });
         }
-        serve_until_gone(socket, name, at, encoded, listed, stream, &mut revisions);
+        serve_until_gone(&socket, &name, &at, &encoded, &listed, (stream, packed), &mut revisions);
     });
+    Ok(Value::Null)
 }
 
 /// The revision of the listing this server published, once it has.
@@ -921,7 +866,21 @@ fn serve_until_gone(
             unreachable_since = None;
             backoff = Duration::from_millis(200);
             last_error = None;
-            serve_reads(reader, &counted, packed);
+            if let Ok(writer) = reader.get_ref().try_clone() {
+                // Lines both ways: the Cloud carrier moves whole lines only (`dial`). A machine
+                // that said `"wire": 2` gets binary lines and packed answers.
+                let reader = cmux_tui_core::projection::LineReader::new(reader);
+                let _ = if packed {
+                    let writer = cmux_tui_core::projection::LineWriter::binary(writer);
+                    answer_asks_packed(reader, writer, &counted)
+                } else {
+                    answer_asks(
+                        reader,
+                        cmux_tui_core::projection::LineWriter::new(writer),
+                        &counted,
+                    )
+                };
+            }
             eprintln!("cmux link project: sent {}", sent.line());
         }
         let since = *unreachable_since.get_or_insert_with(Instant::now);
@@ -933,7 +892,7 @@ fn serve_until_gone(
             return;
         }
         std::thread::sleep(retry_wait(via_quiet, &mut backoff));
-        let (dialed, quiet) = redial(socket, name, at, &[], Offer::Attach);
+        let (dialed, quiet) = redial(socket, name, at, &[], None);
         via_quiet = quiet;
         match dialed {
             Ok((reader, answer)) if ok(&answer) => stream = Some((reader, packs(&answer))),
@@ -942,7 +901,7 @@ fn serve_until_gone(
                 // can, and only then is the whole manifest sent over this Mac's uplink.
                 let by_store = revisions
                     .reference()
-                    .map(|reference| redial(socket, name, at, &[], Offer::Revision(&reference)).0);
+                    .map(|reference| redial(socket, name, at, &[], Some(&reference)).0);
                 let again = match by_store {
                     Some(Ok((reader, answer))) if ok(&answer) => Some(Ok((reader, answer))),
                     Some(Ok((_, answer))) => {
@@ -962,7 +921,7 @@ fn serve_until_gone(
                             "cmux link project: sending the whole listing ({} so far)",
                             revisions.resent
                         );
-                        redial(socket, name, at, encoded, Offer::Full).0
+                        redial(socket, name, at, encoded, None).0
                     }
                 };
                 match again {
@@ -983,39 +942,6 @@ fn serve_until_gone(
             Err(error) => note_failure(&mut last_error, &error),
         }
     }
-}
-
-/// Answers the machine's reads on `reader` until it closes. Lines both ways: the Cloud carrier
-/// moves whole lines only (`dial`). A machine that said `"wire": 2` (`packed`) gets binary lines
-/// and packed answers.
-fn serve_reads(reader: BufReader<UnixStream>, source: &(dyn Source + Sync), packed: bool) {
-    if let Ok(writer) = reader.get_ref().try_clone() {
-        let reader = cmux_tui_core::projection::LineReader::new(reader);
-        let _ = if packed {
-            answer_asks_packed(
-                reader,
-                cmux_tui_core::projection::LineWriter::binary(writer),
-                source,
-            )
-        } else {
-            answer_asks(reader, cmux_tui_core::projection::LineWriter::new(writer), source)
-        };
-    }
-}
-
-/// What a dial offers the machine besides the manifest bytes it carries.
-#[derive(Clone, Copy)]
-enum Offer<'a> {
-    /// No manifest: attach again to the projection already mounted.
-    Attach,
-    /// The whole manifest, mounted as is.
-    Full,
-    /// No manifest: the listing is in the store, fetched by this reference.
-    Revision(&'a Value),
-    /// `projection-extend-v1`: a head manifest; the folder's sync barrier waits for the extend.
-    Head,
-    /// `projection-extend-v1`: the whole folder's manifest, for the head already mounted.
-    Extend,
 }
 
 /// Writes `error` unless it is the one written last.
@@ -1056,14 +982,14 @@ fn redial(
     name: &str,
     at: &str,
     encoded: &[u8],
-    offer: Offer<'_>,
+    revision: Option<&Value>,
 ) -> (anyhow::Result<(BufReader<UnixStream>, Value)>, bool) {
     if let Some(quiet) = quiet_socket(socket)
         && let Ok(stream) = UnixStream::connect(&quiet)
     {
-        return (ask(stream, name, at, encoded, offer, true), true);
+        return (ask(stream, name, at, encoded, revision, true), true);
     }
-    (dial(socket, name, at, encoded, offer, true), false)
+    (dial(socket, name, at, encoded, revision, true), false)
 }
 
 /// Dials the machine and asks it to serve projection `name` at `at` (`encoded`: the manifest, or
@@ -1073,12 +999,12 @@ fn dial(
     name: &str,
     at: &str,
     encoded: &[u8],
-    offer: Offer<'_>,
+    revision: Option<&Value>,
     redial: bool,
 ) -> anyhow::Result<(BufReader<UnixStream>, Value)> {
     let stream = UnixStream::connect(socket)
         .with_context(|| format!("cannot reach the machine at {}", socket.display()))?;
-    ask(stream, name, at, encoded, offer, redial)
+    ask(stream, name, at, encoded, revision, redial)
 }
 
 /// A dial the machine closed before it answered (a quiet socket while the machine sleeps).
@@ -1103,7 +1029,7 @@ fn ask(
     name: &str,
     at: &str,
     encoded: &[u8],
-    offer: Offer<'_>,
+    revision: Option<&Value>,
     redial: bool,
 ) -> anyhow::Result<(BufReader<UnixStream>, Value)> {
     let mut line = json!({
@@ -1123,22 +1049,9 @@ fn ask(
         // The folder on this Mac: the machine names it in its mount table, for the agent.
         object.insert("from".into(), json!(from));
     }
-    // RFD 0211: a read-only folder (policy or this Mac's list) mounts with no upper layer.
-    let read_only = SERVED_FOLDER
-        .get()
-        .is_some_and(|from| super::sync_back::read_only(Path::new(from)).is_some());
-    if let (true, Some(object)) = (read_only, line.as_object_mut()) {
-        object.insert("read_only".into(), json!(true));
-    }
-    let extra = match offer {
-        Offer::Attach | Offer::Full => None,
+    if let (Some(revision), Some(object)) = (revision, line.as_object_mut()) {
         // The listing is in the store: the machine fetches it from there by this reference.
-        Offer::Revision(revision) => Some(("revision", revision.clone())),
-        Offer::Head => Some(("head", Value::Bool(true))),
-        Offer::Extend => Some(("extend", Value::Bool(true))),
-    };
-    if let (Some((key, value)), Some(object)) = (extra, line.as_object_mut()) {
-        object.insert(key.into(), value);
+        object.insert("revision".into(), revision.clone());
     }
     let mut bytes = serde_json::to_vec(&line)?;
     bytes.push(b'\n');
@@ -1164,28 +1077,7 @@ fn ask(
     reader.get_ref().set_write_timeout(Some(cmux_projection::link::MAC_IDLE))?;
     let answer: Value = serde_json::from_str(answer.trim())
         .with_context(|| format!("the machine answered {answer:?}"))?;
-    read_only_kept(read_only, &answer)?;
     Ok((reader, answer))
-}
-
-/// The error code when a read-only folder's machine mounted it writable (a daemon older than
-/// RFD 0211's `"read_only"` serve field ignores it).
-pub(crate) const READ_ONLY_UNSUPPORTED: &str = "projection.read_only_unsupported";
-
-/// `Err` when `read_only` was asked and the machine's mount answer does not say it is: the server
-/// stops serving rather than feed a writable mount of a folder that must stay read-only.
-pub(crate) fn read_only_kept(read_only: bool, answer: &Value) -> anyhow::Result<()> {
-    let mounted = answer.get("ok").and_then(Value::as_bool) == Some(true);
-    if read_only
-        && mounted
-        && answer.pointer("/data/read_only").and_then(Value::as_bool) != Some(true)
-    {
-        bail!(
-            "{READ_ONLY_UNSUPPORTED}: the machine mounted this read-only folder writable; update its \
-             cmux before projecting it"
-        );
-    }
-    Ok(())
 }
 
 /// The folder as the copy lists it ([`local::listed`], no cap), with every file's size and
@@ -1197,17 +1089,6 @@ fn list(folder: &Path) -> anyhow::Result<Listed> {
 
 fn list_with_carry(folder: &Path, carry: Option<&CarryFiles>) -> anyhow::Result<Listed> {
     let (set, _) = local::listed(folder, Rules::Copy, None)?;
-    from_set(folder, set, Vec::new(), carry)
-}
-
-/// The manifest of a listed `set`, with `dirs` as explicit folder entries (a head's folders, so
-/// the whole folder's listing holds them too) and the carry files when there are some.
-fn from_set(
-    folder: &Path,
-    set: local::LocalSet,
-    dirs: Vec<String>,
-    carry: Option<&CarryFiles>,
-) -> anyhow::Result<Listed> {
     let home = super::project_kept::tracked_kept(folder, &set);
     let root_mtime = std::fs::metadata(folder).map(|meta| mtime_ns(&meta)).unwrap_or(0);
     let mut files: Vec<(String, LocalFile)> = set.files.into_iter().collect();
@@ -1238,15 +1119,7 @@ fn from_set(
         }
     }
     let stats = stat_all(&files);
-    let mut items = Vec::with_capacity(dirs.len() + files.len() + set.links.len());
-    items.extend(dirs.into_iter().map(|path| Item {
-        path,
-        kind: Kind::Dir,
-        mode: 0o755,
-        size: 0,
-        mtime_ns: root_mtime,
-        link: None,
-    }));
+    let mut items = Vec::with_capacity(files.len() + set.links.len());
     let mut kept = Vec::with_capacity(files.len());
     for ((relative, file), stat) in files.into_iter().zip(stats) {
         // A file gone or changed into something else since the listing is left out.
@@ -1566,7 +1439,7 @@ impl Source for Listed {
             let stat = wire::Restat {
                 size: before.len(),
                 mtime_ns: mtime_ns(&before),
-                mode: local::permissions_of(before.mode()),
+                mode: super::local::permissions_of(before.mode()),
             };
             return Part::restated(stat, &bytes);
         }

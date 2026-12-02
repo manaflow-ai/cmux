@@ -46,7 +46,7 @@ class CacheRestoreReceiptTests(unittest.TestCase):
         step = table.steps["cache-receipts"]
         # The job's setup makes the one venv with the workflow parser; its bin leads the steps' PATH,
         # so the step's `python3` is that Python.
-        self.assertIn("scripts/ci/venv-with-packages.sh", table.setup["linux"])
+        self.assertIn("python3 -m venv", table.setup["linux"])
         self.assertIn("PyYAML==6.0.3", table.setup["linux"])
         self.assertIn('"$CI_TOOLS"', table.setup["linux"])
         self.assertNotIn("setup-python", table.setup["linux"])

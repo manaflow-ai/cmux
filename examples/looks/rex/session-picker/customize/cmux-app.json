@@ -6,7 +6,7 @@
     "en": "Sessions"
   },
   "version": "1.0.0",
-  "description": "Your sessions in one list.",
+  "description": "Sessions using cmux chat identities and native actions.",
   "engines": {
     "cmux": "^2.0"
   },

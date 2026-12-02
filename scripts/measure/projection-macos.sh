@@ -77,9 +77,6 @@ counter="$root/bin/fsevents-count"
 # A bare repo that borrows this checkout's objects (alternates: no copy), so the arms register
 # their worktrees there, never in the step's own repo.
 git clone -q --bare --shared "$repo" "$root/mirror.git"
-# shellcheck source=../cmux-next/lib/clone-keeps-promisor.sh
-source "$repo/scripts/cmux-next/lib/clone-keeps-promisor.sh"
-clone_keeps_promisor "$repo" "$root/mirror.git" # a blobless step checkout's objects lack its blobs
 mirror="$root/mirror.git"
 
 watch_start() { # PATH NAME: a counter on PATH, its pid in watch_pid

@@ -27,7 +27,6 @@ final class PendingWorkspaceRows {
     /// Each window's sidebar, redrawn in the turn a row comes or goes: the row draws over the rows the
     /// sidebar shows already, not after a rows pass walks every workspace on a later hop.
     let redraws = SidebarRedraws()
-    @ObservationIgnored let reopens = ReopenedRowHolds() // Cmd-Shift-T's new workspaces enter at their old place only (cmux#66274)
     /// `WindowManager.applyPendingPlacements` is running (it refreshes a rows pass that retries placements).
     @ObservationIgnored var placing = false
     /// The workspaces whose slot `WindowManager.pendingPlacements` holds and has not sent (observed: a rows pass re-runs when one goes).
@@ -98,7 +97,7 @@ final class PendingWorkspaceRows {
             guard unsentSlots.contains(id) || doc.awaitsPlacement(workspace, session: daemon.store.registryID) else { return false }
             takenOver.insert(id)
             return true
-        }.union(doc.isActive ? groupJoins.hidden(in: listed, window: window, catchingUp: doc.catchingUp) : []).union(reopens.heldIDs(in: listed) { machines.workspace(id: $0)?.1 }), from: listed)
+        }.union(doc.isActive ? groupJoins.hidden(in: listed, window: window, catchingUp: doc.catchingUp) : []), from: listed)
     }
 
     /// The pending rows of `window` whose workspace the sidebar cannot draw at its slot yet (`unplaced`: Cmd-N's

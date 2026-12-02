@@ -121,8 +121,6 @@ final class ScreenContentView: NSView {
     var dropGeometryComputes = 0
     /// The room checks and edge previews of this layout, viewport and style: a pointer move inside one zone computes none.
     var dropAnswers = DropAnswerMemo()
-    /// The drop rules' screen for this layout (`dropScreen()`), built once per layout, not per drag move.
-    var dropScreens = DropScreen.Cache()
     /// The screen's floating panes, their cards and a pointer's move or resize of one (ScreenContentView+Floating).
     var floatState = FloatingPanesState()
     init(screenID: ScreenID, layout: ScreenLayout, context: LayoutViewContext) {
