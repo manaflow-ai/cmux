@@ -98,8 +98,8 @@ extension CEFPageCapture {
             let token = request.token
             request.notice += 1
             let notice = request.notice
-            request.prompt = tab.enqueuePrompt(.screenShareSources(helper: helper.name, sources: sources, justGranted: justGranted),
-                                               origin: request.site) { [weak self, weak request] response in
+            request.prompt = Self.ask(tab, .screenShareSources(helper: helper.name, sources: sources, justGranted: justGranted),
+                                      origin: request.site) { [weak self, weak request] response in
                 guard let self, let request, request.notice == notice else { return }
                 request.prompt = nil
                 guard case .source(let id) = response, let source = sources.first(where: { $0.id == id }),
@@ -121,7 +121,7 @@ extension CEFPageCapture {
         request.stage = stage
         request.notice += 1
         let notice = request.notice
-        request.prompt = tab.enqueuePrompt(.helperCaptureOff(helper: helper.name, stage: stage), origin: request.site) { [weak self, weak request] response in
+        request.prompt = Self.ask(tab, .helperCaptureOff(helper: helper.name, stage: stage), origin: request.site) { [weak self, weak request] response in
             guard let self, let request, request.notice == notice else { return }
             request.prompt = nil
             switch (stage, response) {
@@ -174,6 +174,15 @@ extension CEFPageCapture {
         if requests[request.token] === request { requests.removeValue(forKey: request.token) }
         stopWaiting(request)
         request.answer(granted: granted)
+    }
+
+    /// Puts `kind` in the tab's prompt bar: the prompt it queued, or nil when the tab is closed (`completion` then
+    /// had the dismissal answer at once). The tab queues one prompt, at the end, or none.
+    private static func ask(_ tab: CEFTab, _ kind: BrowserPromptKind, origin: String,
+                            completion: @escaping (BrowserPromptResponse) -> Void) -> BrowserPrompt? {
+        let queued = tab.pendingPrompts.count
+        tab.enqueuePrompt(kind, origin: origin, completion: completion)
+        return tab.pendingPrompts.count > queued ? tab.pendingPrompts.last : nil
     }
 
     // MARK: - The probe

@@ -414,11 +414,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Task { [weak settings, weak services] in
             for await _ in NotificationCenter.default.notifications(named: NSApplication.didBecomeActiveNotification) {
                 settings?.managedPreferencesMayHaveChanged()
-                services?.windows.enterRestoredFullScreens()
-                await services?.paidPlanReturned() // an upgrade's payment page sends the person back here
-                await services?.joinConsent.refresh() // a consent refusal acpmux recorded meanwhile; reads nothing with Labs off
-                services?.browserStores.pageCapture.appBecameActive() // a page's screen share waiting on the helper's grant reads it again
-                if let services { CloudStartChat.warmSpare(services) } // intent, never awaited: the next activation runs at once
+                if let services { await AppActivation.ran(services) }
             }
         }
         services.configActions.start(settings: settings)
