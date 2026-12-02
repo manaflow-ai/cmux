@@ -386,16 +386,10 @@ PARTS = [
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "graceful-swap",
      "goal": "hot-swap-fast", "goal_rows": r"hot_swap\.mac\.[a-z_]+\.p95_ms@", "run_seconds": 2700,
      # harness: the files behind its goal rows; a fix to them gives the tip in flight's Mac to a newer tip when the
-     # part stored no goal row there (goal_harness_fixed). It lists every local module the scripts import (a test
-     # checks it): tip 1b98b229 ran hot-swap 2026-11-30 21:10Z with bench_memory.py from before cmux#69079 ("the
-     # app's acpmux opened no socket within 90 s"), stored no row, and kept the Mac for 14 other parts.
+     # part stored no goal row there (goal_harness_fixed).
      "harness": ["scripts/measure/graceful-swap-cron.py", "scripts/measure/graceful-swap-fleet.py",
                  "scripts/measure/graceful-swap-fleet.sh", "scripts/measure/graceful-swap.py",
-                 "webviews/dev-server/hotSwapTiming.ts",
-                 *[f"scripts/cmux-next/{m}" for m in (
-                     "bench_launch.py", "bench_memory.py", "chat_renderer_crash.py", "diff_tab_cells.py",
-                     "macos_libs.py", "perf-stress-session.py", "safe_log.py", "state_wait.py", "tag_teardown.py",
-                     "thread_wakes.py", "vmmap_regions.py")]]},
+                 "webviews/dev-server/hotSwapTiming.ts"]},
     # Goal infinite-tabs-flat: the app with 500 browser tabs, 200 workspaces and 100 chats, all but the front workspace
     # hibernated, over the same app empty (scripts/measure/infinite-tabs-cron.py over bench_infinite_tabs.py;
     # infinite_tabs.mac.*, report-only). NOW's infinite_tabs_memory_vs_empty_mac came only from a person's
@@ -2206,7 +2200,7 @@ def needs_mac(cur):
     return any(not is_linux_part(p) for p in cur.get("parts_todo") or [])
 
 
-def rerun_stale_linux(state, cur, t, side_tip=None):
+def rerun_stale_linux(state, cur, t):
     """Put back to do each Linux part the tip measurement in flight already ran whose newest stored rows
     (state['part_stored']) are older than PART_STALE_HOURS, while the measurement still waits on a Mac part and has no
     Linux part left (pure on state). A Linux part takes no Mac, so it need not wait for the Mac parts to end; each part
@@ -2215,30 +2209,16 @@ def rerun_stale_linux(state, cur, t, side_tip=None):
 
     2026-11-25: tip b76703549055 ran web-ui-god on 11-24, when its incomplete report stored no row (cmux#55126 fixed
     that), and then waited on Mac parts until its 48 h bound, so NOW's idle_chat_rest_wakeups_per_s stayed 3 days
-    stale after the fix merged: a one-minute Linux bench waited behind a two-day measurement.
-
-    side_tip: a newer tip the plan side-asks goal Linux parts at (side_linux_pick), or None. A goal Linux part
-    (side_servable) is then not run again here, and one put back earlier leaves the to-do list: its rerun would
-    measure the old commit, and while any Linux part is to do side_linux_pick asks nothing. 2026-11-30: tip 1b98b229
-    (from 11-29) put its 25 Linux parts back at 22:29Z; web-ui-god stored 20 idle wakeups at that commit again at
-    01:28Z, web-ui-ladder-500 waited on an unanswered request, and no side ask ran after 18:53Z, so the merged fix
-    cmux#69724 (idle-cpu-wakeups) went unread while NOW kept reading 4.0 per_s."""
+    stale after the fix merged: a one-minute Linux bench waited behind a two-day measurement."""
     if cur.get("kind") != "tip" or cur.get("closed_at") or not needs_mac(cur):
         return []
-    side = bool(side_tip) and side_tip != cur.get("sha")
-    if side:
-        reran = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
-        parts = cur.get("parts") or {}
-        for name in [p for p in cur.get("parts_todo") or [] if p in reran and side_servable(p)
-                     and isinstance(parts.get(p), dict) and parts[p].get("state") not in (None, "yielded")]:
-            cur["parts_todo"].remove(name)  # it ran once already; the side ask measures it at the newer tip
     if any(is_linux_part(p) for p in cur.get("parts_todo") or []):
         return []
     stored = state.get("part_stored") if isinstance(state.get("part_stored"), dict) else {}
     reruns = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
     back = []
     for name in list(cur.get("parts") or {}):
-        if name not in PART_BY_NAME or not is_linux_part(name) or (side and side_servable(name)):
+        if name not in PART_BY_NAME or not is_linux_part(name):
             continue
         e = stored.get(name)
         at = parse_iso(e.get("at")) if isinstance(e, dict) and e.get("at") else None
@@ -2477,7 +2457,7 @@ def wait_for_tree(cur, t, tree_ready):
 
 def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable=lambda sha: True, mac_disabled=None,
            controller_route=False, tree_ready=lambda sha: True, newest=None, idle_hosts=None, side_route=False,
-           controller_done=frozenset(), side_tip=None):
+           controller_done=frozenset()):
     """The tick's work: {'action': 'part'|'none'|'finish', 'part': a fleet part or '', 'linux_parts': [every Linux
     part still to do]}. The Linux parts run at once, one runner each (the workflow's linux matrix): one at a time, a
     measurement's ten Linux parts took ten ticks, each paying a runner queue wait of up to hours.
@@ -2503,9 +2483,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     side_route: the plan side-asks goal Linux parts at a newer tip (side_linux_pick): an unread one of them keeps the
     Mac pass in flight (supersede_for_unread).
     controller_done: the Mac parts the controller finished for the measurement in flight whose results the state has
-    not stored yet (controller_mac_done); supersede_for_unread counts them as headway.
-    side_tip: the newer tip side_linux_pick asks goal Linux parts at, or None (rerun_stale_linux leaves those parts
-    to it)."""
+    not stored yet (controller_mac_done); supersede_for_unread counts them as headway."""
     drop_dead_measurement(state, t, measurable)
     no_host = no_host_for_tip(state, t)
     give_up_host(state, t)
@@ -2528,7 +2506,7 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     if cur and mac_disabled:
         disable_mac_parts(cur, mac_disabled)
     if cur:
-        rerun_stale_linux(state, cur, t, side_tip)
+        rerun_stale_linux(state, cur, t)
     tree_wait = wait_for_tree(cur, t, tree_ready) if cur else ""
     if not cur:
         return {"action": "none", "reason": "nothing new to measure: the newest measurable feat-cmux-next commit "
@@ -4842,8 +4820,7 @@ def plan(o):
     d = decide(state, t, candidate, bisect, supported_parts_at, busy, lambda sha: fleet_runs(sha, tip_version), no_mac,
                controller_route=controller_route, tree_ready=tree_ready, newest=newest, idle_hosts=idle_hosts,
                side_route=bool(getattr(o, "linux_controller", False)) and bool(newest) and commit_has(newest, LINUX_SCRIPT),
-               controller_done=controller_done,
-               side_tip=tip if getattr(o, "linux_controller", False) and tip and commit_has(tip, LINUX_SCRIPT) else None)
+               controller_done=controller_done)
     state["mac_off"] = no_mac  # the issue says why no Mac row is measured
     if state.get("current") and isinstance(tip_version, int):
         # The measurement version its Mac rows carry (fleet_runs measures only commits of the tip's version).
@@ -6405,14 +6382,7 @@ def side_linux_pick(state, tip, t, controller, has_script, supported=None):
     if not (controller and has_script and tip and isinstance(cur, dict) and cur.get("kind") == "tip"
             and tip != cur.get("sha") and cur.get("parts_todo") and not cur.get("closed_at")):
         return ""
-    # A Linux part the measurement ran once and rerun_stale_linux put back (cur['linux_reruns']) only refreshes rows
-    # at the old commit; it holds no ask back. 2026-12-01: tip 1b98b229's web-ui rerun would have kept every goal part
-    # from the newer tip, as its 25 reruns did from 2026-11-30T22:29Z.
-    reran = cur.get("linux_reruns") if isinstance(cur.get("linux_reruns"), dict) else {}
-    ran = cur.get("parts") if isinstance(cur.get("parts"), dict) else {}
-    if any(p not in PART_BY_NAME or (is_linux_part(p) and not (p in reran and isinstance(ran.get(p), dict)
-                                                               and ran[p].get("state") not in (None, "yielded")))
-           for p in cur["parts_todo"]):
+    if any(p not in PART_BY_NAME or is_linux_part(p) for p in cur["parts_todo"]):
         return ""
     asks = state.get("side_asks") if isinstance(state.get("side_asks"), dict) else {}
     waiting = set()
