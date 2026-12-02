@@ -175,11 +175,11 @@ TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPR
                               GATE_SMALL_TRUSTED_RUNNER_EXPRESSION,
                               *JIT_FIRST_TRUSTED_RUNNER_EXPRESSIONS)
 # Fast checks admission accepts only the smallest measured Blacksmith size (a
-# picker's one re-run route, never 16 or 32 vCPU), else Blacksmith 2 vCPU, never
-# GitHub-hosted. No input can select a persistent runner: the input is compared with
-# the one size, and the label it yields is that literal, not the input.
+# picker's one re-run route, never 16 or 32 vCPU), else the one-job secret JIT
+# label, never GitHub-hosted. No input can select a persistent runner: the input is
+# compared with the one size, and the label it yields is that literal, not the input.
 FAST_CHECKS_ADMISSION_EXPRESSION = (
-    "${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-2vcpu-ubuntu-2404' }}"
+    "${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'cmux-gcp-secret-jit-x64' }}"
 )
 TRUSTED_RUNNER_LINE = re.compile(
     r"^\s*runs-on:\s*(?:" + "|".join(map(re.escape, TRUSTED_RUNNER_EXPRESSIONS)) + r")\s*(?:#.*)?$"

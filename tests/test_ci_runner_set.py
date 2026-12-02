@@ -93,7 +93,7 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'crashed'}),
     'stable-next.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'tick'}),
-    'fast-checks.yml': ('the admission picker is a light read-only job on Blacksmith 2 vCPU; checks use its live fleet output',
+    'fast-checks.yml': ('the admission picker mints App tokens, so it takes the one-job secret JIT label; checks use its live fleet output',
      {'admit'}),
     'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-gcp-pr-control-jit-x64, never a pool a variable can move',
      {'complexity'}),

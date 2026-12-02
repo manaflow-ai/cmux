@@ -50,17 +50,22 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
-  # A small picker starts on Blacksmith 2 vCPU, never GitHub-hosted (Leo,
-  # 2026-11-19: "why the fuck do you keep having the fucking GitHub hosted
-  # runners?"), or on the smallest measured Blacksmith size when the broker
-  # re-dispatches a run whose admission waited 180 seconds with no runner: its
-  # one re-run route, never 16 or 32 vCPU. It proves an online, idle fleet Linux runner from the routing
+  # A small picker starts on the one-job secret JIT label (it mints App tokens,
+  # so a one-job GCP VM deleted after the job, never the persistent pool), never
+  # GitHub-hosted (Leo, 2026-11-19: "why the fuck do you keep having the fucking
+  # GitHub hosted runners?"), or on the smallest measured Blacksmith size when the
+  # broker re-dispatches a run whose admission waited 180 seconds with no runner:
+  # its one re-run route, never 16 or 32 vCPU. Until 2026-12-02 it waited on
+  # blacksmith-2vcpu-ubuntu-2404, a label nothing owned is meant to take since
+  # #69882 retired Blacksmith Linux: from 19:17Z that day admit jobs sat queued
+  # 30-66 min (runs 46950079208, 46957169737) while cmux-gcp-secret-jit-x64 jobs
+  # started in 10-20 s. It proves an online, idle fleet Linux runner from the routing
   # App's census; after 180 seconds without that proof it selects the
   # measured Blacksmith overflow set. The source snapshot and its arbitrary command never reach
   # this job, and the App token is not passed to the checks job.
   admit:
     if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'
-    runs-on: ${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'cmux-gcp-secret-jit-x64' }}
     permissions:
       contents: read
     outputs:

@@ -62,8 +62,9 @@ PR_GATE_JOBS = (
 EXCEPTIONS = {
     **{job: PR_GATE for job in PR_GATE_JOBS},
     ("sdk-bootstrap-npm.yml", "publish"): "npm provenance publishing needs a GitHub-hosted runner",
-    ("fast-checks.yml", "admit"): "PR fast-checks admission: the broker re-dispatches it after 180 s with no runner, "
-    "inside a JIT VM's boot; tests/test_ci_fork_runner_routing.py pins its exact expression",
+    ("fast-checks.yml", "admit"): "fast-checks admission defaults to the secret JIT label, but the lane-gh broker's "
+    "8 vCPU re-dispatch arm comes first, so it does not lead with it; "
+    "tests/test_ci_fork_runner_routing.py pins its exact expression",
     ("ci-queue-janitor.yml", "sweep"): "queue janitor's on_fleet recovery dispatch; defaults to repair JIT",
     ("ci-queue-janitor-watchdog.yml", "watch"): "watches the repair JIT label from the fleet label and dispatches the on_fleet sweep",
     ("ci-cloud-overflow-probe.yml", "watch"): "the overflow watch flips routing when the fleet stalls, so it may not "

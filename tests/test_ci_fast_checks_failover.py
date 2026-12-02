@@ -62,8 +62,8 @@ class FastChecksFailoverTests(unittest.TestCase):
                 actual = (evaluate_runs_on(parse_expression(selector[3:-2]), {"inputs.runner": requested})
                           if selector.startswith("${{") else selector)
                 # Only the smallest measured Blacksmith size: a picker's re-run
-                # route is never 16 or 32 vCPU.
-                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "blacksmith-2vcpu-ubuntu-2404"
+                # route is never 16 or 32 vCPU. Otherwise the one-job secret JIT VM.
+                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "cmux-gcp-secret-jit-x64"
                 self.assertEqual(actual, expected)
 
     def test_admission_guard_keeps_the_overflow_set_exact(self) -> None:
@@ -72,8 +72,8 @@ class FastChecksFailoverTests(unittest.TestCase):
         # Swapping the 8 vCPU arm for POOL (`inputs.runner == POOL && POOL || ...`) is a well-formed literal the label
         # check accepts; the exact-expression pin below refuses it.
         for unsafe in (
-            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'self-hosted'"),
-            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'ubuntu-24.04'"),
+            selector.replace("'cmux-gcp-secret-jit-x64'", "'self-hosted'"),
+            selector.replace("'cmux-gcp-secret-jit-x64'", "'ubuntu-24.04'"),
             selector.replace("&& 'blacksmith-8vcpu-ubuntu-2404'", "&& inputs.runner"),
             selector.replace("&& 'blacksmith-8vcpu-ubuntu-2404'", "&& inputs.other_runner"),
         ):
@@ -141,8 +141,8 @@ class FastChecksFailoverTests(unittest.TestCase):
                " admission\n    steps: []\n")
         for extra, change in (
             (old, None),
-            ("", (" || 'blacksmith-2vcpu-ubuntu-2404' }}", " || 'ubuntu-24.04' }}")),
-            ("", (" || 'blacksmith-2vcpu-ubuntu-2404' }}", " || 'macos-26' }}")),
+            ("", (" || 'cmux-gcp-secret-jit-x64' }}", " || 'ubuntu-24.04' }}")),
+            ("", (" || 'cmux-gcp-secret-jit-x64' }}", " || 'macos-26' }}")),
         ):
             with self.subTest(change=change or extra):
                 result = self.run_hosted_guard(extra_job=extra, admission_change=change)

@@ -38,11 +38,12 @@ TESTBOX = {"cmux-tui-testbox-warmup.yml"}
 # HEALTH_LABELS); it retires with the pools' Blacksmith members, not by a label swap here.
 OVERFLOW_PROBE = {"ci-cloud-overflow-probe.yml"}
 
-# The PR gates every same-repo pull request waits on, and fast-checks admission, keep their warm Blacksmith Linux
-# literal: they hold App keys, so they may not take the persistent cmux-linux fleet
-# (tests/test_ci_fork_runner_routing.py), a one-job JIT VM's boot would delay every PR or outlast the broker's 180 s
-# re-dispatch window (tests/test_ci_secret_jobs_secret_jit.py PR_GATE_JOBS), and GitHub-hosted Linux is banned
-# (tests/test_ci_self_hosted_guard.sh). They move when an owned warm ephemeral Linux label exists. (file, job)
+# The PR gates every same-repo pull request waits on keep their warm Blacksmith Linux literal: they hold App keys, so
+# they may not take the persistent cmux-linux fleet (tests/test_ci_fork_runner_routing.py), a one-job JIT VM's boot
+# would delay every PR (tests/test_ci_secret_jobs_secret_jit.py PR_GATE_JOBS), and GitHub-hosted Linux is banned
+# (tests/test_ci_self_hosted_guard.sh). They move when an owned warm ephemeral Linux label exists. Fast-checks
+# admission defaults to the one-job secret JIT label; it keeps only the lane-gh broker's 8 vCPU re-dispatch arm
+# (tests/test_ci_fork_runner_routing.py FAST_CHECKS_ADMISSION_EXPRESSION). (file, job)
 PR_GATES = {("ci.yml", "changes"), ("ci-macos.yml", "admission-placement"), ("ci-macos.yml", "late-placement"),
             ("fast-checks.yml", "admit")}
 # No owned ARM or Windows runner exists and GitHub-hosted ones are banned outside fork branches, so the TUI and
