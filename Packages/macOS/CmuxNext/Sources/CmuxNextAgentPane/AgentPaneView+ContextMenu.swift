@@ -241,7 +241,8 @@ extension AgentPaneView {
     /// `debug.agent_pane {action: "context_menu", selector}`: a right-click's page report on the first element
     /// matching `selector` (a `contextmenu` event at its center), then the titles of the menu the pane builds
     /// from it, which is never shown. Nil when no element matches.
-    public func debugContextMenu(selector: String) async -> [String]? {
+    /// `run`: the title of a row to choose, as a person's click on it does.
+    public func debugContextMenu(selector: String, run: String? = nil) async -> [String]? {
         let found = try? await callPageScript("""
             const el = document.querySelector(selector);
             if (!el) return false;
@@ -254,6 +255,10 @@ extension AgentPaneView {
         await menuReports.untilReported()
         let menu = NSMenu()
         editContextMenu(menu)
+        if let run, let item = menu.items.first(where: { $0.title == run }), let action = item.action {
+            model.gestures.record(click: true)
+            NSApp.sendAction(action, to: item.target, from: item)
+        }
         return menu.items.map { $0.isSeparatorItem ? "-" : $0.title }
     }
     #endif

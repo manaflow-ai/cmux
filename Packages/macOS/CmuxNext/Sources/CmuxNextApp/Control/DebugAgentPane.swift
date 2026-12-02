@@ -130,7 +130,7 @@ enum DebugAgentPane {
         }
         if action == "context_menu" {
             // A right-click's report and the native menu built from it (Open on Right, Go to Chat, the chat's rows).
-            guard let items = await view.debugContextMenu(selector: params["selector"]?.stringValue ?? "body") else {
+            guard let items = await view.debugContextMenu(selector: params["selector"]?.stringValue ?? "body", run: params["run"]?.stringValue) else {
                 return .object(["pane": .string(pane), "error": .string("no element matches the selector")])
             }
             return .object(["pane": .string(pane), "items": .array(items.map(JSONValue.string))])
