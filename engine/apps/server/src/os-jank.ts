@@ -21,6 +21,8 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- the shared login shell probe runs synchronously through execFileSync.
 import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- a synchronous existence check at startup, beside the login shell probe.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 
 function logPathHydrationWarning(message: string, error?: unknown): void {
@@ -126,6 +128,49 @@ function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): vo
   applyLoginShellEnvironment(env, platform, shellEnvironment, launchctlPath);
 }
 
+/**
+ * Per-user and system install folders a GUI launch can miss: the login shell's profile is the only
+ * other source of PATH, and it may not export them (a profile that sets PATH only for interactive
+ * terminals, a shell other than the account's, or a HOME pointed at another folder). Claude Code's
+ * native installer puts `claude` in `~/.local/bin`; Homebrew uses `/opt/homebrew/bin` and
+ * `/usr/local/bin`. Each existing folder not on PATH yet is appended last, so the person's own PATH
+ * order always wins. Both HOME and the account's home folder count when they differ.
+ */
+export function appendKnownToolDirectories(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  resolveAccountHome: () => string = () => NodeOS.userInfo().homedir,
+  isDirectory: (path: string) => boolean = (path) => {
+    try {
+      return NodeFS.statSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  },
+): ReadonlyArray<string> {
+  if (platform !== "darwin" && platform !== "linux") return [];
+  let accountHome = "";
+  try {
+    accountHome = resolveAccountHome();
+  } catch {
+    // No account record (a container user): HOME alone.
+  }
+  const homes = [...new Set([env.HOME?.trim() ?? "", accountHome.trim()])].filter(
+    (home) => home.startsWith("/"),
+  );
+  const candidates = [
+    ...homes.flatMap((home) => [`${home}/.local/bin`, `${home}/.claude/local`]),
+    ...(platform === "darwin" ? ["/opt/homebrew/bin"] : []),
+    "/usr/local/bin",
+  ];
+  const onPath = new Set((env.PATH ?? "").split(":").filter(Boolean));
+  const added = candidates.filter((dir) => !onPath.has(dir) && isDirectory(dir));
+  if (added.length > 0) {
+    env.PATH = mergePathEntries(env.PATH, added.join(":"), platform);
+  }
+  return added;
+}
+
 export function hydratePosixHome(
   env: NodeJS.ProcessEnv,
   resolveHomeDir = () => NodeOS.userInfo().homedir,
@@ -175,14 +220,28 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
       }),
     ),
   );
-  if (options?.shellEnvironmentPrepared === true) return;
-  yield* Effect.sync(() => hydratePosixPath(env, platform)).pipe(
+  if (options?.shellEnvironmentPrepared !== true) {
+    yield* Effect.sync(() => hydratePosixPath(env, platform)).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.sync(() => {
+          logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);
+        }),
+      ),
+    );
+  }
+  const added = yield* Effect.sync(() => appendKnownToolDirectories(env, platform)).pipe(
     Effect.catchDefect((defect) =>
       Effect.sync(() => {
-        logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);
+        logPathHydrationWarning("Failed to add the usual tool folders to PATH.", defect);
+        return [] as ReadonlyArray<string>;
       }),
     ),
   );
+  if (added.length > 0) {
+    yield* Effect.logInfo("PATH gained the usual tool folders the login shell did not export.", {
+      added,
+    });
+  }
 });
 
 const readLoginShellOutput = Effect.fn("readLoginShellOutput")(
