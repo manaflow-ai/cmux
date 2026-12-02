@@ -8,8 +8,9 @@
 #     Contents/Info.plist   <app bundle id>.screen-sharing (every DEV build: com.cmuxterm.app.debug.screen-sharing),
 #                           LSUIElement, named "<app name> Helper"
 #     Contents/Resources/<lang>.lproj/InfoPlist.strings
-#                           the helper's usage strings (macOS's Location Services prompt for pages' location) in
-#                           every language cmux ships, from Resources/ScreenSharingHelper/InfoPlist.xcstrings
+#                           the helper's usage strings (macOS's Location Services, Camera and Microphone prompts
+#                           for web pages) in every language cmux ships, from Resources/ScreenSharingHelper/
+#                           InfoPlist.xcstrings
 #     Contents/Resources/AppIcon.icns   Computer Use's tile (Lucas's midnight cursor, ComputerUseIcon.icns from
 #                           generate-computer-use-icon.sh), else the app's own (its CFBundleIconFile), so onboarding's
 #                           drag row and System Settings show the same tile, not the generic blank app
@@ -97,11 +98,14 @@ copy_icon() {
   echo "$HELPER_ICON"
 }
 
-# The helper's usage strings (plans/cmux-next/browser-permissions-shared-helper.md §7.2): the helper, not cmux, runs
-# CoreLocation for web pages the person allowed, so macOS's Location Services prompt shows this text under the
-# helper's name. English here (the Info.plist; a --stamp on the Linux release signer needs no catalog), every other
-# language from the catalog, whose English scripts/cmux-next/tests/bundle-screen-sharing-helper.test.sh holds to this one.
+# The helper's usage strings (plans/cmux-next/browser-permissions-shared-helper.md §7.2-§7.4): the helper, not cmux,
+# runs CoreLocation, the camera and the microphone for web pages the person allowed, so macOS's prompts show this text
+# under the helper's name. English here (the Info.plist; a --stamp on the Linux release signer needs no catalog), every
+# other language from the catalog, whose English scripts/cmux-next/tests/bundle-screen-sharing-helper.test.sh holds to
+# these.
 LOCATION_USAGE="Web pages you allow in cmux can use your location."
+CAMERA_USAGE="Web pages you allow in cmux can use your camera."
+MICROPHONE_USAGE="Web pages you allow in cmux can use your microphone."
 USAGE_CATALOG="${CMUX_NEXT_SCREEN_HELPER_USAGE_CATALOG:-$repo_root/Resources/ScreenSharingHelper/InfoPlist.xcstrings}"
 
 # Writes <helper>/Contents/Resources/<lang>.lproj/InfoPlist.strings for each language of the catalog but English.
@@ -144,9 +148,11 @@ write_plist() {
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>$minimum</string>
   <key>LSUIElement</key><true/>
+  <key>NSCameraUsageDescription</key><string>$CAMERA_USAGE</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSLocationUsageDescription</key><string>$LOCATION_USAGE</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>$LOCATION_USAGE</string>
+  <key>NSMicrophoneUsageDescription</key><string>$MICROPHONE_USAGE</string>
 </dict>
 </plist>
 PLIST
@@ -310,7 +316,8 @@ identity="${EXPANDED_CODE_SIGN_IDENTITY:-}"
 [[ -n "$identity" ]] || identity="-"
 flags=(--force --sign "$identity")
 if [[ "$identity" != "-" ]]; then
-  # The hardened runtime, with the resource access pages' location needs (an ad hoc signature has no runtime to refuse it).
+  # The hardened runtime, with the resource access pages' location, camera and microphone need (an ad hoc signature
+  # has no runtime to refuse it).
   flags+=(--options runtime --entitlements "$repo_root/scripts/cmux-next/screen-sharing-helper.entitlements")
   if [[ "${CMUX_TIMESTAMP:-}" == "none" ]]; then flags+=(--timestamp=none); else flags+=(--timestamp); fi
 fi
