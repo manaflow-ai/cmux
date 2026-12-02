@@ -53,6 +53,7 @@ private func name(_ kind: MacReachabilityKind) -> String {
     case .notAllowed: "NotAllowed"
     case .tailscale: "Tailscale"
     case .phoneOffline: "PhoneOffline"
+    case .tailscale: "Tailscale"
     }
 }
 
