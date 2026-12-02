@@ -13,7 +13,25 @@ extension PaneCommitMotion {
         let anchor = layer.anchorPoint
         let point = CGPoint(x: origin.x + anchor.x * size.width, y: origin.y + anchor.y * size.height)
         if point != .zero { add("position", from: NSValue(point: point), to: NSValue(point: .zero), on: layer, token) }
-        if size != .zero { add("bounds.size", from: NSValue(size: size), to: NSValue(size: .zero), on: layer, token) }
+        guard size != .zero else { return }
+        add("bounds.size", from: NSValue(size: size), to: NSValue(size: .zero), on: layer, token)
+        hideUntilItHasRoom(layer, token, size: size)
+    }
+
+    /// A layer that a move starts with less than no room shows nothing until the move gives it room. A split's new
+    /// pane starts with none, and its clip and the layers of its outline are its rect less its padding: for the first
+    /// frames of its opening they are narrower than nothing. They keep that rect in every frame, so their edge is the
+    /// pane's edge less the padding from the start; a frame with a size below zero is no frame, so the layer is hidden
+    /// to the spring's time at which its size is zero, and shows from then on (`MotionGate.hiddenUntil(_:left:)`).
+    func hideUntilItHasRoom(_ layer: CALayer, _ token: MotionSpring, size: CGSize) {
+        let rest = layer.bounds.size
+        guard rest.width + size.width < 0 || rest.height + size.height < 0 else { return }
+        // The part of the move that is left when one side's size is zero: that size is its rest plus the change times
+        // the part left. A side that keeps room asks for no wait (1: from the start).
+        func left(_ rest: CGFloat, _ change: CGFloat) -> Double { rest + change < 0 ? max(0, Double(rest / -change)) : 1 }
+        let key = "pane.commit.\(serial).opacity"
+        layer.add(Motion.panes.hiddenUntil(token, left: min(left(rest.width, size.width), left(rest.height, size.height))), forKey: key)
+        moved.append((layer: layer, key: key))
     }
 
     /// Adds one animation of this motion to `layer`; ``finish()`` takes it away.
