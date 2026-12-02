@@ -149,7 +149,7 @@ success-output = "final"
 # from the first fleet runs. A hang still fails.
 [[profile.default.overrides]]
 platform = 'cfg(target_os = "macos")'
-filter = 'binary_id(cmux-tui-core) & test(/^shell_integration::(fork_count_tests::fork_count|prompt_redraw_tests::prompt_redraw)_(bash|fish)_/)'
+filter = 'binary_id(cmux-tui-core) & test(/^shell_integration::(fork_count_tests::fork_count|prompt_redraw_tests::(drag::)?prompt_redraw)_(bash|fish)_/)'
 slow-timeout = { period = "60s", terminate-after = 4, grace-period = "5s" }
 
 # The lifecycle latency test (perf-10x lifecycle) prints its LIFECYCLE lines

@@ -141,6 +141,35 @@ fn pinned(name: &str) -> PathBuf {
     PathBuf::from(String::from_utf8(output.stdout).unwrap().trim())
 }
 
+/// The powerlevel10k checkout for the zsh tests that run it: the pinned
+/// release (`scripts/ci/pinned-shell.sh`, sha256-pinned, cached per host).
+/// macOS fails without it, as with its pinned shells; elsewhere a host that
+/// cannot fetch it gets `None` and the test skips.
+pub(super) fn powerlevel10k() -> Option<PathBuf> {
+    let name = "powerlevel10k-1.21.0";
+    let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../scripts/ci/pinned-shell.sh");
+    let output = cmux_process::Command::new("/bin/bash").arg(&script).arg(name).output();
+    let output = match output {
+        Ok(output) if output.status.success() => output,
+        Ok(output) if !cfg!(target_os = "macos") => {
+            eprint!("{}", String::from_utf8_lossy(&output.stderr));
+            return None;
+        }
+        Err(_) if !cfg!(target_os = "macos") => return None,
+        Ok(output) => {
+            panic!(
+                "{name}: {} failed: {}",
+                script.display(),
+                String::from_utf8_lossy(&output.stderr)
+            )
+        }
+        Err(error) => panic!("{name}: {}: {error}", script.display()),
+    };
+    let theme = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+    theme.parent().map(PathBuf::from)
+}
+
 /// Says that a test did not run because its shell is missing (never on
 /// macOS, where `shell_path` always has one). nextest keeps a passing
 /// shell-integration test's output (`.config/nextest.toml`), so the step log
