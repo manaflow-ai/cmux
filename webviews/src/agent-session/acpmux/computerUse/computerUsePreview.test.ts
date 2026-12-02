@@ -15,6 +15,8 @@ import {
   resizePreviewBox,
   setComputerUsePreview,
   setComputerUsePreviewControls,
+  setComputerUsePreviewDoneLinger,
+  COMPUTER_USE_PREVIEW_DONE_LINGER_MS,
 } from "./computerUsePreview";
 
 /// Runs `body` with the card's moving and full size on.
@@ -436,5 +438,62 @@ describe("the column keeps the card's room", () => {
       insetEnd: 400,
       width: 800,
     });
+  });
+
+  test("a done card goes by itself after its linger and comes back when the session runs again", async () => {
+    const view = "linger-view";
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    setComputerUsePreviewDoneLinger(10);
+    try {
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
+      expect(currentComputerUsePreview(view)?.done).toBe(true);
+      await wait(30);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // A repeated done push keeps it gone.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame, icon }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The session acts again: its card shows, and goes again once done.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.done).toBe(false);
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: true, frame }, view);
+      // Running again before the linger ends keeps it shown.
+      setComputerUsePreview({ session: "cua_linger", app: "Calculator", done: false, frame: icon }, view);
+      await wait(30);
+      expect(currentComputerUsePreview(view)?.done).toBe(false);
+    } finally {
+      setComputerUsePreviewDoneLinger(COMPUTER_USE_PREVIEW_DONE_LINGER_MS);
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a close hides one run: the session's next run shows the card again", () => {
+    const view = "rerun-view";
+    try {
+      setComputerUsePreview({ session: "cua_rerun", app: "Calculator", done: false, frame }, view);
+      closeComputerUsePreview("cua_rerun", view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The host agrees, the run ends hidden.
+      setComputerUsePreview({ session: "cua_rerun", app: "Calculator", done: true, frame, hidden: true }, view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      // The next turn runs again.
+      setComputerUsePreview({ session: "cua_rerun", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
+  });
+
+  test("a new run shows again even before the host echoed the close", () => {
+    const view = "rerun-early-view";
+    try {
+      setComputerUsePreview({ session: "cua_rerun2", app: "Calculator", done: true, frame }, view);
+      closeComputerUsePreview("cua_rerun2", view);
+      expect(currentComputerUsePreview(view)).toBe(null);
+      setComputerUsePreview({ session: "cua_rerun2", app: "Chrome", done: false, frame }, view);
+      expect(currentComputerUsePreview(view)?.app).toBe("Chrome");
+    } finally {
+      setComputerUsePreview(null, view);
+    }
   });
 });

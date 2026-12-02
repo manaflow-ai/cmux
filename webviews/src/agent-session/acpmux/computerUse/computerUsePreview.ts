@@ -1,6 +1,8 @@
 // The chat's live computer-use preview card (`computerUsePreview`, CmuxNextAgentPane
 // AgentPaneComputerUsePreview). While the agent drives an app, the host pushes the app's name and
-// newest frame; at session end, `done` keeps the last frame. The host owns the card; the page draws
+// newest frame; at session end, `done` keeps the last frame, shown with its check for
+// COMPUTER_USE_PREVIEW_DONE_LINGER_MS before the card goes by itself (it comes back if the session
+// runs again). The host owns the card; the page draws
 // it and sends clicks as `chat.computerUsePreview {action}` (`open`: Agent Activity on the session,
 // `close`: hide). A module store, so a push arriving before the chat mounts is kept.
 //
@@ -13,7 +15,7 @@
 //
 // The person can drag, enlarge, fill the pane and dismiss it (Leo, 2026-11-22, asked where the preview
 // of the running situation was, and for "the ability to drag it around and" hide it). Dismissed, it is
-// gone for the session with nothing left in its place (no Show Preview chip, 2026-12-01). Place and visibility belong to the daemon (cmux-tui remote_host/computer_use_preview_place.rs):
+// gone for that run with nothing left in its place (no Show Preview chip, 2026-12-01); the session's next run shows it again. Place and visibility belong to the daemon (cmux-tui remote_host/computer_use_preview_place.rs):
 // each push carries `place {x, y, size}` and `hidden`; the page sends `chat.computerUsePreview
 // {action: "place", x?, y?, size?}` (`close` hides). Until the host agrees the page
 // shows the move at once (`moveComputerUsePreview`); a host sending no place keeps the page's.
@@ -168,6 +170,51 @@ function closedOf(view: string | null): Set<string> {
   }
   return closed;
 }
+/// How long a done card stays (dimmed, with its check) before it goes by itself.
+export const COMPUTER_USE_PREVIEW_DONE_LINGER_MS = 3000;
+let doneLingerMs: number = COMPUTER_USE_PREVIEW_DONE_LINGER_MS;
+/// Tests shorten the linger.
+export function setComputerUsePreviewDoneLinger(ms: number): void {
+  doneLingerMs = ms;
+}
+/// Done sessions whose linger ran out, by view: hidden until the session runs again.
+const settledByView = new Map<string | null, Set<string>>();
+function settledOf(view: string | null): Set<string> {
+  let settled = settledByView.get(view);
+  if (!settled) {
+    settled = new Set();
+    settledByView.set(view, settled);
+  }
+  return settled;
+}
+/// Each view's pending linger: the done session it waits on.
+const lingers = new Map<string | null, { session: string; timer: ReturnType<typeof setTimeout> }>();
+/// Starts `view`'s linger for a done card, or ends it (and shows the session again) when it runs again.
+function followDone(next: ComputerUsePreview | null, view: string | null): void {
+  const pending = lingers.get(view);
+  if (next?.done) {
+    if (pending?.session === next.session || settledOf(view).has(next.session)) return;
+    if (pending) clearTimeout(pending.timer);
+    const session = next.session;
+    const timer = setTimeout(() => {
+      if (lingers.get(view)?.timer !== timer) return;
+      lingers.delete(view);
+      const settled = settledOf(view);
+      if (settled.size >= 64) settled.clear();
+      settled.add(session);
+      notify(view);
+    }, doneLingerMs);
+    lingers.set(view, { session, timer });
+    return;
+  }
+  if (pending) {
+    clearTimeout(pending.timer);
+    lingers.delete(view);
+  }
+  if (next) settledOf(view).delete(next.session);
+}
+/// Whether `session`'s card is gone here: closed by the person, or done and lingered out.
+const goneHere = (view: string | null, session: string) => closedOf(view).has(session) || settledOf(view).has(session);
 /// Manual drag-resize widths (px) chosen by the person, by view and session: kept across host frame pushes.
 const widthsByView = new Map<string | null, Map<string, number>>();
 function widthsOf(view: string | null): Map<string, number> {
@@ -207,12 +254,12 @@ function withMoves(view: string | null): ComputerUsePreview | null {
     card,
     movesOf(view).get(card.session),
     widthsOf(view).get(card.session),
-    closedOf(view).has(card.session),
+    goneHere(view, card.session),
     controls,
   );
 }
 
-/// `card` with `move` and manual `width` over it; `closedHere`: closed on this page; `movable`: Labs controls on.
+/// `card` with `move` and manual `width` over it; `closedHere`: closed (or done and lingered out) on this page; `movable`: Labs controls on.
 function withMove(
   card: ComputerUsePreview,
   move: ComputerUsePreviewMove | undefined,
@@ -220,7 +267,7 @@ function withMove(
   closedHere: boolean,
   movable: boolean,
 ): ComputerUsePreview | null {
-  // Dismissed here or by the host: gone forever for this session, nothing left in its place.
+  // Dismissed here or by the host: gone for this run, nothing left in its place.
   if (closedHere || card.hidden === true || move?.hidden === true) return null;
   if (!movable) {
     // Top right card: only size follows the person.
@@ -295,6 +342,17 @@ export function setComputerUsePreview(value: unknown, view: string | null = null
     !movesOf(view).has(next.session)
   )
     closedOf(view).delete(next.session);
+  // A new run of a session the person closed (running after done): the close was for the run before.
+  if (next && !next.done && current?.session === next.session && current.done && closedOf(view).has(next.session)) {
+    closedOf(view).delete(next.session);
+    const pending = movesOf(view).get(next.session);
+    if (pending?.hidden !== undefined) {
+      const { hidden: _hidden, ...rest } = pending;
+      if (Object.keys(rest).length > 0) movesOf(view).set(next.session, rest);
+      else movesOf(view).delete(next.session);
+    }
+  }
+  followDone(next, view);
   cards.set(next, view);
   // The host speaks for the place once its push matches the person's ask.
   const moves = movesOf(view);
@@ -472,7 +530,7 @@ export function useComputerUsePreviewMoves(card: ComputerUsePreview | null): Com
   const session = card?.session;
   const moveOf = () => (session === undefined ? undefined : movesOf(view).get(session));
   const widthOf = () => (session === undefined ? undefined : widthsOf(view).get(session));
-  const closedOfSession = () => session !== undefined && closedOf(view).has(session);
+  const closedOfSession = () => session !== undefined && goneHere(view, session);
   const move = useSyncExternalStore(subscribe, moveOf, moveOf);
   const width = useSyncExternalStore(subscribe, widthOf, widthOf);
   const closedHere = useSyncExternalStore(subscribe, closedOfSession, closedOfSession);

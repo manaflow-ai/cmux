@@ -11,9 +11,10 @@
 //!   session's card starts at the top right (1, 0), where it always sat.
 //! - `size`: `small` (the card), `large` (the enlarged card) or `full` (the
 //!   whole surface).
-//! - Hidden, the card's line still goes out once with `hidden: true` (the
-//!   surface shows a small chip to bring it back), then its frames stop until
-//!   it shows again; showing it sends its newest frame at once.
+//! - Hidden, the card's line still goes out once with `hidden: true`, then
+//!   its frames stop until it shows again; showing it sends its newest frame
+//!   at once. A close hides one run: the session's next run (running after
+//!   done, or a new card) shows again.
 //!
 //! The surfaces send the person's moves as `remote-host-call
 //! computer_use.preview {session, x?, y?, size?, hidden?}`; every relayed
@@ -90,6 +91,9 @@ struct Entry {
     /// (None: none went out hidden): a hidden card sends one line, then only
     /// when it turns done.
     sent_hidden: Option<bool>,
+    /// The session's last run ended (its card turned done or went): the next
+    /// running card is a new run, shown even if the person closed the last.
+    run_over: bool,
     touched: u64,
 }
 
@@ -186,11 +190,18 @@ impl PreviewPlaces {
             if let Some(entry) = self.entries.get_mut(&session) {
                 entry.last = None;
                 entry.sent_hidden = None;
+                entry.run_over = true;
             }
             return Some(line);
         }
         let done = line.pointer("/card/done").and_then(Value::as_bool).unwrap_or(false);
         let entry = self.entry(&session);
+        // A new run (running after done, or a new card after the last went): the person's close
+        // was for the run before, so this one shows again.
+        if !done && entry.run_over {
+            entry.place.hidden = false;
+        }
+        entry.run_over = done;
         entry.last = Some(line.clone());
         let place = entry.place;
         if place.hidden {
