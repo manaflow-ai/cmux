@@ -172,8 +172,7 @@ impl Driver {
         let sample = self.underlay.take_loss();
         let resent = self.pacer.take_resent();
         let was_on = auto.is_on();
-        let changed = auto.observe(Instant::now(), sample, resent);
-        if !changed {
+        if !auto.observe(Instant::now(), sample, resent) {
             return;
         }
         if !was_on && auto.is_on() {
