@@ -136,8 +136,9 @@ struct IntroStep: View {
     private var caption: some View {
         ZStack(alignment: .top) {
             ForEach(IntroTourPage.all) { item in
-                Text(item.detail)
-                    .font(theme.type.rowTitle)
+                // Variant B (a local comparison build, not on the PR): the page's title alone.
+                Text(item.title)
+                    .font(theme.type.rowTitle.weight(.semibold))
                     .foregroundStyle(theme.colors.label)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
