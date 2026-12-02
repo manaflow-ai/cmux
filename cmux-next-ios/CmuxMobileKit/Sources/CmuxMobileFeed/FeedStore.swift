@@ -899,7 +899,7 @@ public final class FeedStore {
     }
 
     /// Copy for an ask that another device or the Mac answered first.
-    public static let answeredElsewhere = "Already answered on your Mac"
+    public nonisolated static let answeredElsewhere = "Already answered on your Mac"
 
     /// The Mac no longer waits on this ask: close the card, with no error.
     private func settleAnsweredElsewhere(_ id: String, attempt: Int) {

@@ -481,8 +481,19 @@ private struct FeedRowBuilder {
     // MARK: Inline answer
 
     func capsule(_ id: String, _ title: NSAttributedString, kind: FeedRowLayout.CapsuleButton.Kind, x: CGFloat, y: CGFloat, width: CGFloat,
-                 enabled: Bool = true) -> FeedRowLayout.CapsuleButton {
-        FeedRowLayout.CapsuleButton(id: id, title: title, frame: CGRect(x: x, y: y, width: width, height: 44), kind: kind, enabled: enabled)
+                 height: CGFloat = 44, enabled: Bool = true) -> FeedRowLayout.CapsuleButton {
+        FeedRowLayout.CapsuleButton(id: id, title: title, frame: CGRect(x: x, y: y, width: width, height: height), kind: kind, enabled: enabled)
+    }
+
+    /// A capsule's height for `title` in `width`: 44 pt, taller when the title wraps (the accessibility
+    /// text sizes), so the button's words are never cut ("Answer in T…", "Allow on").
+    func capsuleHeight(_ title: NSAttributedString, width: CGFloat) -> CGFloat {
+        max(44, ceil(nativeTextSize(title, width: max(width - 24, 1)).height) + 16)
+    }
+
+    /// Whether `title` fits on one line in a capsule `width` wide (12 pt padding each side).
+    func fitsOneLine(_ title: NSAttributedString, width: CGFloat) -> Bool {
+        nativeTextSize(title, width: .greatestFiniteMagnitude).width + 24 <= width
     }
 
     func capsuleColor(_ kind: FeedRowLayout.CapsuleButton.Kind, enabled: Bool = true) -> UIColor {
@@ -504,16 +515,25 @@ private struct FeedRowBuilder {
         }
         switch item.kind {
         case .question(let question):
-            if case .answered(let answer) = question.state { return answeredLayout(question, answer) }
-            if question.state == .cancelled { return secondaryLine("xmark.circle", "Question cancelled") }
+            if case .answered(let answer) = question.state {
+                // Answered on the Mac or another device (`FeedStore.settleAnsweredElsewhere`): the answer
+                // holds no choice of the person's here, so say where it was answered, not "You answered".
+                guard answer.selections.values.contains(where: { !$0.isEmpty }) else {
+                    return secondaryLine("checkmark.circle", item.resolution ?? FeedStore.answeredElsewhere)
+                }
+                return answeredLayout(question, answer)
+            }
+            // Declined here (`FeedStore.decline`: "Declined"), or cancelled by the agent.
+            if question.state == .cancelled { return secondaryLine("xmark.circle", item.resolution ?? "Question cancelled") }
             let card = questionLayout(question)
             // A terminal agent's question: answered here, or in its terminal.
             guard item.opensTerminal, question.isPending, item.resolution == nil else { return .question(card, openTerminal: nil) }
             let font = styles.font(.headline)
             let title = symbolText("terminal", "Open in Terminal", font: font, color: capsuleColor(.secondary))
-            let width = min(columnWidth, nativeTextSize(title, width: columnWidth).width + 24)
-            let top = place(44)
-            var button = capsule("terminal", title, kind: .secondary, x: columnX, y: top, width: width)
+            let width = min(columnWidth, nativeTextSize(title, width: .greatestFiniteMagnitude).width + 24)
+            let height = capsuleHeight(title, width: width)
+            let top = place(height)
+            var button = capsule("terminal", title, kind: .secondary, x: columnX, y: top, width: width, height: height)
             button.opensTerminal = true
             return .question(card, openTerminal: button)
         case .needsInput:
@@ -522,8 +542,9 @@ private struct FeedRowBuilder {
             if item.link != nil { return .none }
             let font = styles.font(.headline)
             let title = symbolText("terminal", "Answer in Terminal", font: font, color: capsuleColor(.primary))
-            let top = place(44)
-            var button = capsule("terminal", title, kind: .primary, x: columnX, y: top, width: columnWidth)
+            let height = capsuleHeight(title, width: columnWidth)
+            let top = place(height)
+            var button = capsule("terminal", title, kind: .primary, x: columnX, y: top, width: columnWidth, height: height)
             button.opensTerminal = true
             return .terminal(button)
         case .permission(let request):
@@ -538,23 +559,36 @@ private struct FeedRowBuilder {
                 return .pending(text, CGRect(x: columnX + 28, y: top + (height - size.height) / 2, width: columnWidth - 28, height: size.height),
                                 spinner: CGRect(x: columnX, y: top + (height - 20) / 2, width: 20, height: 20))
             }
-            var card: FeedRowLayout.CommandCard?
-            var partTop: CGFloat?
-            if let command = request.toolCall.command {
-                let built = commandCard(command)
-                partTop = place(built.frame.height + 8 + 44)
-                card = built
-                card?.frame.origin = CGPoint(x: columnX, y: partTop ?? 0)
-            }
-            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(44)
             let options = request.phoneOptions
             let count = CGFloat(max(options.count, 1))
             let each = (columnWidth - 8 * (count - 1)) / count
             let font = styles.font(.headline)
-            let buttons = options.enumerated().map { index, option in
+            let titled = options.map { option -> (ACPPermissionOption, FeedRowLayout.CapsuleButton.Kind, NSAttributedString) in
                 let kind: FeedRowLayout.CapsuleButton.Kind = option.kind == .allowOnce ? .primary : (option.isAllow ? .secondary : .destructive)
-                let title = attributed(Self.feedTitle(option), font, capsuleColor(kind), alignment: .center)
-                return capsule(option.id, title, kind: kind, x: columnX + CGFloat(index) * (each + 8), y: buttonsTop, width: each)
+                return (option, kind, attributed(Self.feedTitle(option), font, capsuleColor(kind), alignment: .center))
+            }
+            // Side by side while every title fits its share on one line; else one full-width capsule per
+            // option, stacked (larger text sizes, "Allow for this chat"): a title is never cut short.
+            let sideBySide = titled.allSatisfy { fitsOneLine($0.2, width: each) }
+            let heights = titled.map { capsuleHeight($0.2, width: sideBySide ? each : columnWidth) }
+            let buttonsHeight = sideBySide ? (heights.max() ?? 44) : heights.reduce(0, +) + 8 * CGFloat(max(heights.count - 1, 0))
+            var card: FeedRowLayout.CommandCard?
+            var partTop: CGFloat?
+            if let command = request.toolCall.command {
+                let built = commandCard(command)
+                partTop = place(built.frame.height + 8 + buttonsHeight)
+                card = built
+                card?.frame.origin = CGPoint(x: columnX, y: partTop ?? 0)
+            }
+            let buttonsTop = partTop.map { $0 + (card?.frame.height ?? 0) + 8 } ?? place(buttonsHeight)
+            var rowTop = buttonsTop
+            let buttons = titled.enumerated().map { index, entry in
+                if sideBySide {
+                    return capsule(entry.0.id, entry.2, kind: entry.1, x: columnX + CGFloat(index) * (each + 8), y: buttonsTop, width: each,
+                                   height: buttonsHeight)
+                }
+                defer { rowTop += heights[index] + 8 }
+                return capsule(entry.0.id, entry.2, kind: entry.1, x: columnX, y: rowTop, width: columnWidth, height: heights[index])
             }
             return .permission(card: card, buttons: buttons)
         default:
@@ -695,6 +729,8 @@ private struct FeedRowBuilder {
             let selection = answer.selections[entry.id]
             let labels = entry.options.filter { selection?.optionIDs.contains($0.id) == true }.map(\.label)
                 + [selection?.other].compactMap { $0 }.filter { !$0.isEmpty }
+            // An item the answer skipped draws no empty bubble.
+            if labels.isEmpty { continue }
             let header = attributed(entry.header ?? entry.prompt, styles.font(.caption1), .secondaryLabel, alignment: .right)
             let headerSize = nativeTextSize(header, width: columnWidth)
             cy += 6
@@ -723,13 +759,29 @@ private struct FeedRowBuilder {
 
     mutating func errorLayout() -> FeedRowLayout.ErrorPart? {
         guard let error = item.error else { return nil }
-        let text = symbolText("exclamationmark.circle", error, font: styles.font(.subheadline), color: .secondaryLabel)
+        // The refusal reads as one: its symbol in the danger color, its words in the label color.
+        let font = styles.font(.subheadline)
+        let text = NSMutableAttributedString(attributedString: symbolText("exclamationmark.circle.fill", error, font: font, color: .label))
+        if let image = UIImage(systemName: "exclamationmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(font: font))?
+            .withTintColor(.cmuxMobileDanger, renderingMode: .alwaysOriginal), text.length > 0,
+           let attachment = text.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment {
+            attachment.image = image
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byWordWrapping
+        text.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: text.length))
+        // Slack under the text: the symbol's attachment sits a little taller than the text it
+        // measures with, and a label one point short drops its last line to "…".
         let size = nativeTextSize(text, width: columnWidth)
-        let top = place(size.height)
-        var part = FeedRowLayout.ErrorPart(text: text, frame: CGRect(x: columnX, y: top, width: columnWidth, height: size.height))
+        let height = ceil(size.height + font.lineHeight * 0.25)
+        let top = place(height)
+        var part = FeedRowLayout.ErrorPart(text: text, frame: CGRect(x: columnX, y: top, width: columnWidth, height: height))
         if case .question(let question) = item.kind, question.isPending {
-            let declineTop = place(34)
-            part.decline = CGRect(x: columnX, y: declineTop, width: 96, height: 34)
+            let title = attributed("Decline", styles.font(.subheadline, weight: .semibold))
+            let width = min(columnWidth, max(96, ceil(nativeTextSize(title, width: .greatestFiniteMagnitude).width) + 32))
+            let declineHeight = max(34, ceil(nativeTextSize(title, width: width - 32).height) + 14)
+            let declineTop = place(declineHeight)
+            part.decline = CGRect(x: columnX, y: declineTop, width: width, height: declineHeight)
         }
         return part
     }

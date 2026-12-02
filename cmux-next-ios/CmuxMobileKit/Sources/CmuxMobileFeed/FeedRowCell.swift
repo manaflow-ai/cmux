@@ -156,6 +156,10 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
     private lazy var decline: UIButton = {
         var configuration = UIButton.Configuration.bordered()
         configuration.title = "Decline"
+        configuration.titleLineBreakMode = .byWordWrapping
+        configuration.cornerStyle = .capsule
+        // The insets the layout measures with (`errorLayout`: the title's width + 32, height + 14).
+        configuration.contentInsets = NSDirectionalEdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16)
         configuration.baseForegroundColor = .systemRed
         let button = UIButton(configuration: configuration)
         button.addAction(UIAction { [weak self] _ in self.map { $0.delegate?.rowDecline($0.id) } }, for: .touchUpInside)
@@ -458,7 +462,10 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         // HStack(spacing: 4): the time never truncates, then the name, then the source.
         let timeWidth = ceil(time.intrinsicContentSize.width)
         let available = frame.width - 4 /* Spacer(minLength: 4) */
-        let nameWidth = min(ceil(name.intrinsicContentSize.width), max(0, available - timeWidth - 8))
+        // A long agent name keeps at most 60% of the line while there is a place to show: the place
+        // ("cmux-next-ios › Fix login") says which chat it is, and it was dropped whole before.
+        let nameCap = item.place.isEmpty ? available - timeWidth - 8 : max(0, (available - timeWidth - 8) * 0.6)
+        let nameWidth = min(ceil(name.intrinsicContentSize.width), max(0, nameCap))
         let sourceWidth = min(ceil(source.intrinsicContentSize.width), max(0, available - timeWidth - nameWidth - 8))
         let line = frame.height
         name.frame = CGRect(x: frame.minX, y: frame.minY, width: nameWidth, height: line)
@@ -612,7 +619,11 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         if let error = layout.error {
             errorLabel.attributedText = error.text
             errorLabel.frame = error.frame
-            if let frame = error.decline { decline.frame = frame }
+            if let frame = error.decline {
+                decline.frame = frame
+                let font = NativeTextStyles(category: traitCollection.preferredContentSizeCategory).font(.subheadline, weight: .semibold)
+                decline.configuration?.attributedTitle = AttributedString("Decline", attributes: AttributeContainer([.font: font]))
+            }
         }
         var next = bubbleBase
         repliesCaption.isHidden = layout.replies == nil
@@ -694,10 +705,15 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         let copied = layout.key.state.copied
         let entries: [(Int, String, String)] = (layout.footerHasReply ? [(0, "bubble.left", "Reply")] : [])
             + [(1, "arrow.up.right.square", "Open"), (2, copied ? "checkmark" : "doc.on.doc", "Copy"), (3, "square.and.arrow.up", "Share")]
+        // Icon and word while every button fits the row; else the icons alone (the larger text
+        // sizes, where Share fell off the row's edge). Each keeps its accessibility label.
+        let frameWidth = layout.footer.width
+        let titled = entries.map { Self.footerTitle(symbol: $0.1, title: $0.2, font: font) }
+        let iconsOnly = titled.reduce(0) { $0 + max(44, ceil($1.size().width) + 4) } > frameWidth
         var widths: [CGFloat] = []
-        for (tag, symbol, title) in entries {
-            let button = footerButtons[tag]
-            let text = Self.footerTitle(symbol: symbol, title: title, font: font)
+        for (index, entry) in entries.enumerated() {
+            let button = footerButtons[entry.0]
+            let text = iconsOnly ? Self.footerTitle(symbol: entry.1, title: "", font: font) : titled[index]
             if button.attributedTitle(for: .normal) !== text { button.setAttributedTitle(text, for: .normal) }
             widths.append(max(44, ceil(text.size().width) + 4))
         }
@@ -853,7 +869,9 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
             attachment.bounds = CGRect(x: 0, y: (font.capHeight - image.size.height) / 2, width: image.size.width, height: image.size.height)
             text.append(NSAttributedString(attachment: attachment))
         }
-        text.append(NSAttributedString(string: " " + title, attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel]))
+        if !title.isEmpty {
+            text.append(NSAttributedString(string: " " + title, attributes: [.font: font, .foregroundColor: UIColor.secondaryLabel]))
+        }
         footerTitles[key] = text
         return text
     }
@@ -1091,9 +1109,8 @@ final class FeedCapsuleButton: UIControl {
         pressWash.isHidden = true
         fill.addSubview(pressWash)
         label.textAlignment = .center
-        label.numberOfLines = 1
-        label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.85
+        // The layout makes the capsule as tall as its title (`capsuleHeight`): the title wraps, never "…".
+        label.numberOfLines = 0
         addSubview(label)
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -1109,7 +1126,8 @@ final class FeedCapsuleButton: UIControl {
         frame = button.frame
         isEnabled = button.enabled
         fill.frame = bounds.insetBy(dx: 0, dy: 2)
-        fill.layer.cornerRadius = fill.bounds.height / 2
+        fill.layer.cornerRadius = min(fill.bounds.height / 2, 20)
+        fill.layer.cornerCurve = .continuous
         pressWash.frame = fill.bounds
         pressWash.layer.cornerRadius = fill.layer.cornerRadius
         let kind: FeedRowLayout.CapsuleButton.Kind = button.kind
