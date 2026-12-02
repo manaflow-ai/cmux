@@ -1495,7 +1495,7 @@ async fn catalog_reload_preserves_pending_turn_and_rejects_invalid_config() {
 
     let mut next = original.clone();
     // Override all ambient discovery with test fixtures: no real provider is launched.
-    for name in acpmux::config::discover_harnesses(None).keys() {
+    for name in acpmux::config::discover_harnesses().keys() {
         next.harnesses.insert(name.clone(), profile.clone());
     }
     next.harnesses.remove("fake");
@@ -1917,6 +1917,8 @@ mod session_pause;
 #[path = "hub_integration/start_retry.rs"]
 mod start_retry;
 
+#[path = "hub_integration/fork_hammer.rs"]
+mod fork_hammer;
 #[path = "hub_integration/fork_restart.rs"]
 mod fork_restart;
 #[path = "hub_integration/fork_through.rs"]
@@ -1926,6 +1928,8 @@ mod fork_through;
 mod fork_context;
 #[path = "hub_integration/last_message.rs"]
 mod last_message;
+#[path = "hub_integration/moved_forward_key.rs"]
+mod moved_forward_key;
 #[path = "hub_integration/session_git_state.rs"]
 mod session_git_state;
 #[cfg(unix)]

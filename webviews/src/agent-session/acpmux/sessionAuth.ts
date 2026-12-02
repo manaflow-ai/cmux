@@ -270,6 +270,36 @@ export function slashLogin(
 export type SessionAuthQuery =
   | { sessionId: string }
   | { target: { harness: string; host?: string; routeId?: string; cwd?: string } };
+
+/// The sign-in the composer's Send waits on (cmux#65995). A started chat's own, unless its next
+/// message runs on another harness: a held pick of another harness's model, which the send forks
+/// the chat onto (forkHold.ts), or a switch that waits for the next prompt (harnessSwitch.ts). Then
+/// that harness's, asked as a new chat's target on this Mac, and nothing for a chat off this Mac
+/// (the fork starts on the chat's host, which answers for its own start). A chat whose last turn
+/// failed signed out never holds the message that switches away from it: before, the source chat's
+/// "signed out" refused the very send that forked to a signed-in harness, so the chat never forked.
+/// A chat with no session yet asks about the harness its composer shows, on this Mac only.
+export function composerAuthQuery({
+  sessionId,
+  harness,
+  next,
+  cwd,
+  local,
+}: {
+  sessionId?: string;
+  /// The harness the chat runs (or, with no session, the one its composer shows).
+  harness?: string;
+  /// The harness the next message runs on when it is not the chat's own.
+  next?: string;
+  cwd?: string;
+  /// The composer's agent runs on this Mac (App.tsx `agentLocal`).
+  local: boolean;
+}): SessionAuthQuery | undefined {
+  const folder = cwd?.startsWith("/") ? { cwd } : {};
+  if (sessionId && next && next !== harness) return local ? { target: { harness: next, ...folder } } : undefined;
+  if (sessionId) return { sessionId };
+  return harness && local ? { target: { harness, ...folder } } : undefined;
+}
 export type ReadSessionAuth = (query: SessionAuthQuery, refresh?: boolean) => Promise<unknown>;
 
 /// How many chats' last sign-in answers a pane keeps (useSessionAuth `answered`).

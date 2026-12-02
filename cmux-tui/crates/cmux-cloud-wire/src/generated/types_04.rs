@@ -4,6 +4,83 @@
 #[allow(unused_imports)]
 use super::*;
 
+wire_enum! {
+    Sharing {
+        Team = "team",
+        Private = "private",
+    }
+}
+
+/// A Cloud machine snapshot.
+pub type SnapshotId = String;
+
+wire_enum! {
+    /// `human`: a full shell as the person's Linux user. `agent`: the person's `<name>-agents` Linux user, limited by the certificate's force-command to `cmux team …` commands (decision D28).
+    SshCertClass {
+        Human = "human",
+        Agent = "agent",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SshPresenceProof {
+    pub install: InstallId,
+    pub nonce: String,
+    pub signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_attest: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnection {
+    pub id: SsoConnectionId,
+    pub kind: SsoConnectionKind,
+    pub state: SsoConnectionState,
+    pub domains: Vec<EmailDomain>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oidc: Option<SsoConnectionOidc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saml: Option<SamlSettings>,
+    pub secret_set: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_generation: Option<i64>,
+    pub jit: SsoConnectionJit,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+wire_enum! {
+    SsoConnectionKind {
+        Oidc = "oidc",
+        Saml = "saml",
+    }
+}
+
+wire_enum! {
+    SsoConnectionState {
+        Draft = "draft",
+        Active = "active",
+        Disabled = "disabled",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SsoConnectionOidc {
+    pub issuer: String,
+    pub client_id: String,
+    pub scopes: Vec<String>,
+    pub authorization_endpoint: Option<String>,
+    pub token_endpoint: Option<String>,
+    pub jwks_uri: Option<String>,
+}
+
+wire_enum! {
+    SsoConnectionJitDefaultRole {
+        Member = "member",
+        Admin = "admin",
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SsoConnectionJit {
     pub enabled: bool,
@@ -725,6 +802,24 @@ pub struct TeamPolicyVersion {
 }
 
 wire_enum! {
+    TeamProviderKeyProvider {
+        E2b = "e2b",
+        Daytona = "daytona",
+        Freestyle = "freestyle",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyState {
+    pub provider: TeamProviderKeyProvider,
+    pub set: bool,
+    pub generation: i64,
+    pub updated_at: Option<i64>,
+    pub updated_by: Option<UserId>,
+    pub hint: Option<String>,
+}
+
+wire_enum! {
     TeamRole {
         Owner = "owner",
         Admin = "admin",
@@ -802,99 +897,4 @@ pub struct TeamVmView {
     pub retired: Vec<TeamVmRetired>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub no_owner: Option<bool>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmViewLeasesItem {
-    pub lease: TeamVmLeaseId,
-    pub holder: String,
-    pub reason: String,
-    pub expires_at: i64,
-}
-
-/// RFC 3339 UTC with milliseconds.
-pub type Timestamp = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct Trigger {
-    pub id: TriggerId,
-    pub status: TriggerStatus,
-    pub spec: TriggerInput,
-    pub next_at: Option<i64>,
-}
-
-wire_enum! {
-    TriggerStatus {
-        Active = "active",
-        NotYetSupported = "not_yet_supported",
-    }
-}
-
-/// One trigger of an automation; assigned by the owner.
-pub type TriggerId = String;
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(untagged)]
-pub enum TriggerInput {
-    Cron(TriggerInputCron),
-    Manual(TriggerInputManual),
-    Webhook(TriggerInputWebhook),
-    Event(TriggerInputEvent),
-    Message(TriggerInputMessage),
-    Continue(TriggerInputContinue),
-    Presence(TriggerInputPresence),
-    /// A member this build does not know (a newer backend), kept verbatim.
-    Unknown(Value),
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputCron {
-    pub r#type: LitCron,
-    pub expr: String,
-    pub tz: String,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputManual {
-    pub r#type: LitManual,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputWebhook {
-    pub r#type: LitWebhook,
-}
-
-wire_enum! {
-    TriggerInputEventSource {
-        Integration = "integration",
-        Machine = "machine",
-        Store = "store",
-        Task = "task",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputEvent {
-    pub r#type: LitEvent,
-    pub source: TriggerInputEventSource,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub connection: Option<String>,
-    pub event: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub filter: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TriggerInputMessage {
-    pub r#type: LitMessage,
-    pub conversation: String,
-    pub rule: String,
-}
-
-wire_enum! {
-    TriggerInputContinueUntilItem {
-        GoalMet = "goal_met",
-        Budget = "budget",
-        Stop = "stop",
-    }
 }

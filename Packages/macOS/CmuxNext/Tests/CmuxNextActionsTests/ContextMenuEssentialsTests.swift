@@ -27,9 +27,13 @@ struct ContextMenuEssentialsTests {
     private func registry() -> ActionRegistry {
         let registry = ActionRegistry.standard()
         // A picker row shows only for a bound action (the app binds both).
-        for id: ActionID in ["palette.workspaceColor", "moveWorkspaceToGroup"] { registry.bind(id, invoke: { _ in }) }
+        for id: ActionID in ["palette.workspaceColor", "moveWorkspaceToGroup", "tabGroup.addTab", "tabGroup.create"] { registry.bind(id, invoke: { _ in }) }
         registry.targetChoices = { _, kind, _ in
-            kind == .workspaceGroup ? ActionTargetChoices(cases: [ActionEnumCase(value: "g1", title: "Frontend")]) : nil
+            switch kind {
+            case .workspaceGroup: ActionTargetChoices(cases: [ActionEnumCase(value: "g1", title: "Frontend")])
+            case .tabGroup: ActionTargetChoices(cases: [ActionEnumCase(value: "tg1", title: "Research")])
+            default: nil
+            }
         }
         return registry
     }
@@ -47,7 +51,9 @@ struct ContextMenuEssentialsTests {
         let menu = registry().makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: "ws"))
         // The group rows keep their own top-level section (Lawrence 2026-10-14: "my groups UI is lost").
         // Move ▸ (its first row: Move to Top) stays on top (u2418: Move to Top of Group was not found under More).
-        #expect(rows(menu) == ["renameWorkspace", "palette.toggleWorkspacePin", "palette.workspaceColor", "workspace.newBelow",
+        // Mark as Read and Mark as Unread follow Pin, as in classic (#44931); the App shows the one that fits the dot.
+        #expect(rows(menu) == ["renameWorkspace", "palette.toggleWorkspacePin", "palette.markWorkspaceRead", "palette.markWorkspaceUnread",
+                               "palette.workspaceColor", "workspace.newBelow",
                                "home.messageAbout", "palette.moveWorkspaceToTop", "—",
                                "moveWorkspaceToGroup", "groupSelectedWorkspaces", "removeWorkspaceFromGroup", "—", "palette.copyWorkspaceLink", "More", "—",
                                "workspace.toggleArchive", "closeWorkspace"])
@@ -56,8 +62,38 @@ struct ContextMenuEssentialsTests {
         let frontend = groups?.submenu?.items.first.flatMap(ActionRegistry.menuRun(of:))
         #expect(frontend?.arguments["group"] == .target(ActionTargetRef(kind: .workspaceGroup, id: "g1")))
         // The rest moved, not gone.
-        #expect(allActions(menu).contains("palette.markWorkspaceUnread"))
-        #expect(allActions(menu).contains("workspace.duplicate"))
+        let more = menu.items.first { $0.title == MenuFolder.more.title }?.submenu.map(allActions) ?? []
+        #expect(more.contains("workspace.duplicate"))
+        // Mark as Read and Unread moved up, not into More twice.
+        #expect(!more.contains("palette.markWorkspaceRead") && !more.contains("palette.markWorkspaceUnread"))
+    }
+
+    /// #44931: the row right after Pin is Mark as Read on a row with an unread dot, else Mark as Unread (classic's pair),
+    /// and it shows classic's Toggle Unread key, Option-Command-U, which the person can rebind.
+    @Test func markAsReadOrUnreadFollowsPinWithClassicsKey() throws {
+        let registry = registry()
+        var unread: Set<String> = []
+        for id: ActionID in ["palette.markWorkspaceRead", "palette.markWorkspaceUnread", "toggleUnread"] { registry.bind(id, invoke: { _ in }) }
+        ActionTargetVisibility.showOne("palette.markWorkspaceRead", else: "palette.markWorkspaceUnread", in: registry) {
+            $0.target.map { unread.contains($0.id) } ?? false
+        }
+        #expect(registry.effectiveShortcut(for: "toggleUnread") == Shortcut("u", modifiers: [.option, .command]))
+        func rowAfterPin(_ workspace: String) throws -> NSMenuItem {
+            let menu = registry.makeContextMenu(for: .workspaceRow, target: ActionTargetRef(kind: .workspace, id: workspace))
+            let pin = try #require(menu.items.firstIndex { ActionRegistry.menuRun(of: $0)?.id == "palette.toggleWorkspacePin" })
+            let ids = allActions(menu)
+            #expect(ids.filter { $0.hasPrefix("palette.markWorkspace") }.count == 1, "\(ids)")
+            return menu.items[pin + 1]
+        }
+        unread = ["dot"]
+        let read = try rowAfterPin("dot")
+        #expect(ActionRegistry.menuRun(of: read)?.id == "palette.markWorkspaceRead")
+        #expect(read.keyEquivalent == "u" && read.keyEquivalentModifierMask == [.option, .command])
+        let mark = try rowAfterPin("plain")
+        #expect(ActionRegistry.menuRun(of: mark)?.id == "palette.markWorkspaceUnread")
+        #expect(mark.keyEquivalent == "u" && mark.keyEquivalentModifierMask == [.option, .command])
+        registry.setShortcutOverride(Shortcut("u", modifiers: [.control, .option]), for: "toggleUnread")
+        #expect(try rowAfterPin("plain").keyEquivalentModifierMask == [.control, .option], "a rebound Toggle Unread shows its new key")
     }
 
     /// Leo 2026-10-29: "I feel like there's a much better way of doing things than just all of these
@@ -179,6 +215,20 @@ struct ContextMenuEssentialsTests {
         #expect(pane.suffix(3) == ["More", "—", "closePane"])
         #expect(pane.filter { $0 != "—" }.count <= 8)
         #expect(pane.contains("splitRight") && pane.contains("splitDown"))
+    }
+
+    /// Add Tab to Group opens a submenu that ends with Add Tab to New Group, so a tab with no other group to
+    /// join can still be grouped from it (Leo 2026-11-30, ask-19154153e8: "you cant group horizontal tabs").
+    @Test func addTabToGroupEndsWithNewGroupEvenWithNoGroups() throws {
+        let menus = registry()
+        let target = ActionTargetRef(kind: .tab, id: "t")
+        let listed = try #require(menus.makeContextMenu(for: .tab, target: target).items.first { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.addTab" } == true }?.submenu)
+        #expect(listed.items.compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["tabGroup.addTab", "tabGroup.create"])
+        menus.targetChoices = { _, _, _ in ActionTargetChoices(cases: []) }
+        let empty = try #require(menus.makeContextMenu(for: .tab, target: target).items.first { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" } == true }?.submenu)
+        #expect(empty.items.compactMap { ActionRegistry.menuRun(of: $0)?.id.rawValue } == ["tabGroup.create"])
+        menus.targetChoices = nil
+        #expect(menus.makeContextMenu(for: .tab, target: target).items.contains { $0.submenu?.items.contains { ActionRegistry.menuRun(of: $0)?.id == "tabGroup.create" } == true })
     }
 
     /// New Tab to the Right and the group rows (Lawrence's guard, check-group-menus.py), then the
