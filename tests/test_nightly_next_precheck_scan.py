@@ -837,6 +837,27 @@ class TickWalkFastForwardTests(unittest.TestCase):
         self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published "
                       "cmux-tui tree yet", result.stdout)
 
+    def test_a_tip_whose_parents_both_hold_nightly_next_waits_for_its_tree_never_a_diverged_commit(self) -> None:
+        # 15:41-15:58Z: the tip 2a3d60a7 = merge(28bc64b3, 5ec3000b), both parents above nightly-next 5085b3e0, its
+        # tree 322b12d5 not published yet. The first-parent walk went on down to 30f11258 (published, on the line
+        # without nightly-next) and requested it four times. Here: T2 = merge(T, O2), both above N; only the other
+        # line's S1 is published.
+        self.git("checkout", "-q", "feat-cmux-next")
+        o2 = self.c["O2"] = self.commit("O2", 75)
+        self.git("checkout", "-q", "side")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", o2, when=80)
+        self.c["T2"] = self.git("rev-parse", "HEAD")
+        for parent in self.git("rev-list", "--parents", "-n", "1", "HEAD").split()[1:]:
+            self.git("merge-base", "--is-ancestor", self.c["N"], parent)
+        result = self.run_step(published=("S1",))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("requested nightly-next promotion", result.stdout)
+        asked = self.names(self.asked.read_text().split())
+        self.assertEqual(asked[0], "T2", "the tip's request starts its tree build (backfill)")
+        self.assertEqual(sorted(asked), sorted(["T2", "T", "O2", "M", "O1", "O0"]))
+        self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published "
+                      "cmux-tui tree yet", result.stdout)
+
     def test_a_merged_line_commit_is_asked_even_when_a_first_parent_commit_asked_its_tree(self) -> None:
         # One tree key for every commit. The tip's request covers the first-parent commits with that tree (its
         # script's candidates), so M is passed over; O1, on the merged line, is not among them and is asked.
