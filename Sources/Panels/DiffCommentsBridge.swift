@@ -123,7 +123,7 @@ final class DiffCommentsBridge: NSObject, WKScriptMessageHandlerWithReply {
     }
 
     static func isTrustedDiffViewerFrame(_ frameInfo: WKFrameInfo) -> Bool {
-        frameInfo.isMainFrame && isTrustedDiffViewerURL(frameInfo.request.url)
+        isTrustedDiffViewerURL(frameInfo.request.url) && frameInfo.isMainFrame
     }
 
     static func isTrustedDiffViewerURL(_ url: URL?) -> Bool {
