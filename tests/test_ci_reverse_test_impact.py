@@ -84,7 +84,7 @@ class SelectorTests(unittest.TestCase):
         selection = rti.select(fixture(), hunk("Sources/Feed/FeedCoordinator.swift", 5))
         self.assertIsNone(selection.fallback)
         self.assertEqual(selection.suites, {"FeedCoordinatorTests"})
-        [seed] = selection.reached
+        [seed] = [seed for seed in selection.reached if seed.how != "owner-type"]
         self.assertEqual((seed.name, seed.owner, seed.how), ("refreshFeed", "FeedCoordinator", "member"))
 
     def test_package_sources_count_as_app_code(self) -> None:
@@ -101,7 +101,9 @@ class SelectorTests(unittest.TestCase):
     def test_a_generic_name_is_dropped_with_its_reason(self) -> None:
         # Line 12 is `func update() {}`: every test file says "update".
         selection = rti.select(fixture(), hunk("Sources/Feed/FeedCoordinator.swift", 12))
-        self.assertEqual(selection.suites, set())
+        # The name says nothing, but its owner type is specific: the suite that
+        # tests FeedCoordinator is still reached, through the type.
+        self.assertEqual(selection.suites, {"FeedCoordinatorTests"})
         self.assertEqual(
             [(seed.name, seed.owner, reason) for seed, reason in selection.dropped],
             [("update", "FeedCoordinator", "generic name")],
@@ -152,7 +154,7 @@ class SelectorTests(unittest.TestCase):
         # name; refreshFeed() calls it.
         selection = rti.select(fixture(), hunk("Sources/Feed/FeedCoordinator.swift", 9))
         self.assertEqual(selection.suites, {"FeedCoordinatorTests"})
-        [seed] = selection.reached
+        [seed] = [seed for seed in selection.reached if seed.how != "owner-type"]
         self.assertEqual((seed.name, seed.owner, seed.how), ("refreshFeed", "FeedCoordinator", "via-private"))
 
     def test_a_test_helper_continues_the_trail_to_its_suites(self) -> None:
