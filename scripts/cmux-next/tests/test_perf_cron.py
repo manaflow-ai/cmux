@@ -1292,7 +1292,8 @@ class WebUiTests(unittest.TestCase):
 
     def test_the_cef_resize_part_owns_its_rows_and_judges_late_frames(self):
         """Live resize beside a Chromium page (cef-layer-hosting-DESIGN.md "Live resize"): every frame on time (0
-        missed) and the frame's commit under half a display frame, from pane-perf-terminal.py --browser's summary."""
+        missed) and the frame's commit under half a display frame (in tree, the window's own resize one frame, rounded
+        up, at least 8 ms), from pane-perf-terminal.py --browser's summary."""
         self.assertIn("cef-resize", FLEET, "a Mac part on the measure host")
         self.assertIn("--config=bench", cron.PART_BY_NAME["cef-resize"]["args"])
         self.assertIn("--in-tree=on", cron.PART_BY_NAME["cef-resize"]["args"],

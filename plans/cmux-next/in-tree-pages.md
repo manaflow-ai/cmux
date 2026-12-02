@@ -44,8 +44,10 @@ headless and its compositor is stopped. So:
    Anything else (Chromium restoring focus, `window.focus()`, a tab activation) is refused and logged in the focus log
    like every refused move. Page views are found by container ancestry, never by class name.
 5. **Frames.** A resized in-tree page joins the window's resize fence (`CEFResizeFences`, `cmux_browser_resize_fence`)
-   with a deadline of about one display frame (`max(8 ms, refresh)`). On a miss the container shows the last frame
-   pinned top-left and clipped (`contentsGravity = .topLeft`, `masksToBounds`).
+   (`CEFInTreeHosting.fenceTimeoutMs`): a resize of the window itself waits up to one display frame (`max(8 ms,
+   refresh)`), a resize inside the window (a divider drag, a pane spring) at most half a frame, and a full screen
+   transition not at all. On a miss the container shows the last frame pinned top-left and clipped (`contentsGravity =
+   .topLeft`, `masksToBounds`).
 6. **Keys.** Reserved shortcuts are decided in the window's `sendEvent` before the page sees them, as today. Chromium
    does not hand back an unhandled key equivalent in this mode, so `CEFRuntime.routeUnhandledKey` gives it to the main
    menu after the held-shortcut path; never through the window's `performKeyEquivalent` (that would loop to the page).
@@ -79,7 +81,9 @@ divider catchers and cross-window guards run as before.
 - On everywhere (Aziz, 2026-12-01; until then off except dev builds tagged `in-tree-pages...`). The default change
   waits on Leo's word (TBD `in-tree-default`, cmux#72530) before it lands. OFF vs IN on one build is the Debug Settings switch (DEV, NIGHTLY) or `CMUX_IN_TREE_PAGES=0`, plus a relaunch.
 - Applies at the next launch only: one process never mixes child-window and in-tree pages.
-- The fence deadline is `max(8 ms, one refresh interval)`, overridable with the existing resize-fence timeout override.
+- The fence deadline is `max(8 ms, one refresh interval)` for the window's own resize and half a refresh interval for a
+  resize inside the window (none in a full screen transition), overridable with the existing resize-fence timeout
+  override (`CMUX_CEF_RESIZE_FENCE_MS`).
 - Two refusals by the fork fall back to layer hosting for that page only.
 
 ## What the mode deletes or bypasses
@@ -118,8 +122,8 @@ The code of every row is kept for the switch off.
 
 `cef-layer-verify.py --mode intree`, `cef-layer-ab.py --modes off,intree`, `cef-resize-sync-bench.py --modes
 off,intree`, `overlay-live-check.py --in-tree on|off`, `split-resize-bench.py --in-tree on|off`, and the perf cron's
-cef-resize part (`cef-resize-cron.py --in-tree on`, in its perf-cron args; its window-resize commit rows are budgeted
-at the in-tree fence's one-frame cap). Each sets the switch
+cef-resize part (`cef-resize-cron.py`, whose `--in-tree` is on unless a caller names another mode, so on every cron
+route; its window-resize commit rows are budgeted at the in-tree fence's one-frame cap). Each sets the switch
 through `CMUX_IN_TREE_PAGES` (and the tunables file where it writes one), reads `debug.cef in_tree` back, refuses a
 run whose app reports another mode, and records both in its JSON (`scripts/cmux-next/in_tree_mode.py`).
 

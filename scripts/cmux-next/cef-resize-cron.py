@@ -8,12 +8,13 @@ of things". cef-resize-sync-bench.py measured a hosted page's resize wait only i
 This runs that bench's `light` command on the cron's app: pane-perf-terminal.py --browser (the top-left pane is a
 Chromium page), layouts 1x2 and 4x2, actions `drag` (a pane divider dragged out and back, one event per 120 Hz frame)
 and `window` (Window > Zoom and back, the window's own animated resize). It runs the build as it ships, in-tree pages
-on (the default since cmux#72530), and asks for them by name (`--in-tree=on` in perf-cron.py's part args): a run whose
-app reports another mode (an engine before fork API 39, x86_64 included, keeps layer-hosted child windows) gives no
-rows and fails. Rows from before cmux#72530 measured layer-hosted child windows, where no resize waits on the page
-(CEFLayerHosting's defaults; the browserResize.layerHosting and .syncDeadline tunables that cef-resize-sync-bench.py's
-modes set are gone, and the app refuses them as unknown keys); the part's new args rebase them (perf-cron.py
-part_config) instead of comparing the two modes. In tree a page's resize holds the window's commit for the page's frame
+on (the default since cmux#72530), and asks for them (`--in-tree`, on unless a caller names another mode, so on every
+cron route; perf-cron.py's part args also name `--in-tree=on`): a run whose app reports another mode (an engine before
+fork API 39, x86_64 included, keeps layer-hosted child windows) gives no rows and fails. Rows from before cmux#72530
+measured layer-hosted child windows, where no resize waits on the page (CEFLayerHosting's defaults; the
+browserResize.layerHosting and .syncDeadline tunables that cef-resize-sync-bench.py's modes set are gone, and the app
+refuses them as unknown keys); the part's new args rebase them (perf-cron.py part_config) instead of comparing the two
+modes. In tree a page's resize holds the window's commit for the page's frame
 (CEFInTreeHosting.fenceTimeoutMs): at most half a display frame for a resize inside the window (a divider drag), and at
 most one display frame, rounded up to whole ms and at least 8 ms, for the window's own resize, so the window and the
 page take the new size in one frame. report.json and each of its rows name the mode the app reported (`in_tree`,
@@ -112,6 +113,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", default=None, help="split-spring's artifact folder (the bench's own output goes there)")
     parser.add_argument("--rounds", type=int, default=3)
     in_tree_mode.add_argument(parser)
+    # On unless asked otherwise: the cron's controller runs the part from its own list of args (cmuxterm-hq
+    # build-fleet/cmd/controller/perf_cron.go perfCronParts), which need not carry PARTS' `--in-tree=on`.
+    parser.set_defaults(in_tree="on")
     args, _rest = parser.parse_known_args(argv)  # split-spring's own args are not this suite's
     in_tree_mode.apply(args.in_tree)  # pane-perf-terminal.py's launch (bench_launch.BenchApp) passes it to the app
     out = os.path.join(args.out or os.path.dirname(os.path.abspath(args.json)), "cef-resize")

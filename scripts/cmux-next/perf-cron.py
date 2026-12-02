@@ -299,11 +299,13 @@ PARTS = [
      "goal": "terminal-throughput", "run_seconds": 1800},  # a cold bench-configuration build alone took 800 s (2026-11-15)
     # Late frames and the frame's commit time while a pane divider drags and the window zooms beside a Chromium page
     # (cef-resize-cron.py: cef-resize-sync-bench.py's light bench on the build as it ships): cef_resize.<action>.<layout>
-    # .missed (budget 0) and .commit_p95_ms (budget half a display frame), from plans/cmux-next/cef-layer-hosting-DESIGN.md
+    # .missed (budget 0) and .commit_p95_ms (budget half a display frame; in tree the window's own resize one frame,
+    # rounded up, at least 8 ms: CEFInTreeHosting.fenceTimeoutMs), from plans/cmux-next/cef-layer-hosting-DESIGN.md
     # "Live resize". The bench build, like memory-agents and throughput: the frames people see are Release frames. Since
-    # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it), and the part asks for them by
-    # name (`--in-tree=on`: a run of another mode gives no rows), which also rebases its rows (part_config) instead of
-    # comparing in-tree pages with the child windows of the rows before.
+    # cmux#72530 the build ships in-tree pages (layer-hosted child windows before it), and the part asks for them
+    # (cef-resize-cron.py's `--in-tree` is on unless a caller names another mode; a run of another mode gives no rows).
+    # `--in-tree=on` here names it and rebases the rows (part_config) instead of comparing in-tree pages with the child
+    # windows of the rows before; the controller's perfCronParts mirror need not carry it.
     {"name": "cef-resize", "args": [*MEASURE, "--config=bench", "--suite=cef-resize", "--in-tree=on"],
      "artifact": "artifacts/split-spring/report.json", "kind": "budgets", "needs": "cef-resize",
      "run_seconds": 1800},  # 156 s with the bench app cached (step 5574ba49fb74, 2026-11-19); a cold bench build adds ~800 s
