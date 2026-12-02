@@ -3,7 +3,9 @@
 //! port's bootstrap name, starts the real binary on the socket, signs consent tokens with the key
 //! it gave, and receives frames as Mach messages with the kernel's audit trailer, reading each
 //! IOSurface back. The synthetic source (bench builds) stands in for ScreenCaptureKit, which needs
-//! a Screen Recording grant no test runner holds; everything else is the shipping path.
+//! a Screen Recording grant no test runner holds, and the synthetic location
+//! (`CMUX_RD_SYNTHETIC_LOCATION=1`, bench builds) for CoreLocation, which needs a Location Services
+//! grant; everything else is the shipping path.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture` (macOS).
 
@@ -478,6 +480,134 @@ fn browser_capture_ends_with_the_apps_channel() {
     assert!(app.answer()["started"].is_object());
     assert!(app.frames.receive(ANSWER).is_some(), "streaming");
     // The app ends: both of its ends of the control socket close.
+    app.control.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(app.exit_code(), Some(0));
+}
+
+/// The worker with the synthetic location (bench builds) in place of CoreLocation.
+fn located() -> App {
+    let mut command = worker();
+    command.env("CMUX_RD_SYNTHETIC_LOCATION", "1");
+    App::start_with(command)
+}
+
+impl Ask {
+    /// A page's location session: kind and source `location`, one tab (`browser`).
+    fn location(id: u64, browser: i64) -> Self {
+        Self {
+            id,
+            kind: "location",
+            source: "location",
+            grant: grant(),
+            browser,
+            origin: "https://maps.example",
+            not_after_ms: now_ms() + 60_000,
+        }
+    }
+
+    fn open_line(&self, token: &str) -> Value {
+        json!({ "location_open": {
+            "id": self.id, "grant": self.grant, "browser": self.browser, "origin": self.origin,
+            "not_after_ms": self.not_after_ms, "token": token,
+        } })
+    }
+}
+
+/// Opens `browser`'s session with the app's own token; the worker's answer.
+fn open_location(app: &mut App, id: u64, browser: i64) -> Value {
+    let ask = Ask::location(id, browser);
+    let token = ask.token(&app.key);
+    app.send(&ask.open_line(&token));
+    app.answer()
+}
+
+fn refused(line: &Value) -> u64 {
+    line["location_refused"]["id"].as_u64().unwrap_or_else(|| panic!("a refusal: {line}"))
+}
+
+fn watch(app: &mut App, high_accuracy: bool) -> Value {
+    app.send(&json!({ "location_watch": { "high_accuracy": high_accuracy } }));
+    app.answer()
+}
+
+#[test]
+fn browser_location_opens_only_with_the_apps_consent_for_that_page() {
+    let mut app = located();
+    app.hello();
+    let key = app.key;
+
+    // A token made with another key.
+    let ask = Ask::location(1, 7);
+    app.send(&ask.open_line(&ask.token(&[9u8; 32])));
+    assert_eq!(refused(&app.answer()), 1);
+
+    // A screen capture's token: signed for the synthetic display, sent as location.
+    let screen = Ask::synthetic(2);
+    let token = screen.token(&key);
+    let as_location = Ask { kind: "location", source: "location", ..screen };
+    app.send(&as_location.open_line(&token));
+    assert_eq!(refused(&app.answer()), 2);
+
+    // A token for another page (origin) and for another tab (browser).
+    let mut other = Ask::location(3, 7);
+    let token = other.token(&key);
+    other.origin = "https://evil.example";
+    app.send(&other.open_line(&token));
+    assert_eq!(refused(&app.answer()), 3);
+    let mut tab = Ask::location(4, 7);
+    let token = tab.token(&key);
+    tab.browser = 8;
+    app.send(&tab.open_line(&token));
+    assert_eq!(refused(&app.answer()), 4);
+
+    // Expired.
+    let mut expired = Ask::location(5, 7);
+    expired.not_after_ms = now_ms() - 1;
+    app.send(&expired.open_line(&expired.token(&key)));
+    assert_eq!(refused(&app.answer()), 5);
+
+    // A location token never starts a screen capture.
+    let location = Ask::location(6, 7);
+    app.send(&location.line(&location.token(&key)));
+    assert_eq!(error_code(&app.answer()), "bad_request");
+
+    // The app's own token for this page opens it, once; the answer is the helper's status.
+    let ask = Ask::location(7, 7);
+    let token = ask.token(&key);
+    app.send(&ask.open_line(&token));
+    let status = app.answer();
+    assert_eq!(status["location"], json!({ "status": 2, "services": true }), "{status}");
+    let replay = Ask { id: 8, ..ask };
+    app.send(&replay.open_line(&token));
+    assert_eq!(refused(&app.answer()), 8, "a grant opens one session");
+}
+
+#[test]
+fn browser_location_reaches_pages_only_while_one_the_person_allowed_is_open() {
+    let mut app = located();
+    app.hello();
+
+    // No page holds a grant: Chromium's watch gets a denial, and macOS's prompt is not shown.
+    assert_eq!(watch(&mut app, true)["location_error"]["code"], 1);
+    app.send(&json!({ "request_permission": { "kind": "location" } }));
+    assert!(app.answer()["location_refused"].is_object(), "no prompt without a page's grant");
+
+    // Two tabs allowed it.
+    assert_eq!(open_location(&mut app, 1, 7)["location"]["status"], 2);
+    assert_eq!(open_location(&mut app, 2, 8)["location"]["status"], 2);
+    let fix = watch(&mut app, true);
+    assert_eq!(fix["position"]["latitude"], 59.3293, "{fix}");
+    assert_eq!(fix["position"]["accuracy"], 5.0, "a high-accuracy watch: {fix}");
+    assert_eq!(watch(&mut app, false)["position"]["accuracy"], 100.0);
+
+    // One closes: the other still gets positions. The last closes: denial again.
+    app.send(&json!({ "location_close": { "browser": 7 } }));
+    assert!(watch(&mut app, false)["position"].is_object(), "tab 8 still holds its grant");
+    app.send(&json!({ "location_close": { "browser": 8 } }));
+    assert_eq!(watch(&mut app, false)["location_error"]["code"], 1);
+
+    // A session open when the app's channel ends: the worker ends cleanly.
+    assert_eq!(open_location(&mut app, 3, 9)["location"]["status"], 2);
     app.control.shutdown(std::net::Shutdown::Both).unwrap();
     assert_eq!(app.exit_code(), Some(0));
 }
