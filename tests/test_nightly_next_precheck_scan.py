@@ -718,6 +718,115 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         self.assertEqual(self.asked.read_text().split(), [])
 
 
+@unittest.skipUnless(shutil.which("timeout") and shutil.which("git"), "needs coreutils timeout and git")
+class TickWalkFastForwardTests(unittest.TestCase):
+    """2026-12-02: feat-cmux-next's merges put another line first (b79ee596 = merge(189a241e, fa6e01e7), "Merge
+    origin/feat-cmux-next (fa6e01e7) into feat-cmux-next"). The walk went down first parents, onto a line that does not
+    hold nightly-next, and asked its published 5a182f9b and 30f11258: main's promote job refused each ("not an
+    ancestor (diverged)") and the NIGHTLY stood still 14:24-14:58Z and again at 15:32Z.
+
+    The same shape here: nightly-next N on the second parent's line, a published commit S1 on the first parent's
+    line that does not hold N, and two published commits above N (O0, then O1). The tick asks only commits that
+    fast-forward from N, newest first, and requests the newest published one."""
+
+    def git(self, *args: str, when: int | None = None) -> str:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        if when is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = f"@{1_796_200_000 + when * 60} +0000"
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def commit(self, name: str, when: int) -> str:
+        (self.repo / f"{name}.txt").write_text(name)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", name, when=when)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="tick-ff-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        script = self.repo / "scripts/cmux-next/request-nightly-next.sh"
+        script.parent.mkdir(parents=True)
+        script.write_text(FAKE_REQUEST)
+        script.chmod(0o755)
+        c = self.c = {}
+        c["B"] = self.commit("B", 0)
+        c["N"] = self.commit("N", 10)  # nightly-next
+        self.git("checkout", "-q", "-b", "side", c["B"])
+        c["S1"] = self.commit("S1", 20)  # the other line: published, but it does not hold N (5a182f9b, 30f11258)
+        self.git("checkout", "-q", "feat-cmux-next")
+        c["O0"] = self.commit("O0", 30)
+        self.git("checkout", "-q", "side")
+        c["S2"] = self.commit("S2", 40)
+        self.git("checkout", "-q", "feat-cmux-next")
+        c["O1"] = self.commit("O1", 50)
+        # The local line first, origin's (with N) second, as b79ee596 and a3272be5 were made.
+        self.git("checkout", "-q", "side")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", c["O1"], when=60)
+        c["M"] = self.git("rev-parse", "HEAD")
+        c["T"] = self.commit("T", 70)  # the tip, its tree still building
+        self.assertEqual(self.git("rev-list", "--first-parent", "HEAD").split()[:4], [c["T"], c["M"], c["S2"], c["S1"]])
+        origin = self.tmp / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        self.git("remote", "add", "origin", str(origin))
+        self.git("push", "-q", "origin", f"{c['N']}:refs/heads/nightly-next")
+        tooling = self.repo / ".tick-tooling/scripts/ci"
+        tooling.mkdir(parents=True)
+        (tooling / "nightly_next_precheck_scan.py").write_text(FAKE_SCAN)
+        self.plan = self.tmp / "plan.txt"
+        self.plan.write_text("")  # the scan passes nothing over: every commit the walk names is asked
+        self.behavior = self.tmp / "behavior"
+        self.bin = self.tmp / "bin"
+        self.runner_temp = self.tmp / "runner"
+        for d in (self.behavior, self.bin, self.runner_temp):
+            d.mkdir()
+        gh = self.bin / "gh"
+        gh.write_text("#!/usr/bin/env bash\nexit 0\n")
+        gh.chmod(0o755)
+        self.asked = self.tmp / "asked.txt"
+        self.asked.write_text("")
+        self.script = self.tmp / "step.sh"
+        self.script.write_text(request_step()["run"])
+
+    def run_step(self, published: tuple[str, ...]) -> subprocess.CompletedProcess:
+        for name in published:
+            (self.behavior / self.c[name]).write_text("request")
+        full = {k: str(v) for k, v in request_step().get("env", {}).items()}
+        full.update(os.environ)
+        full.update(PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", RUNNER_TEMP=str(self.runner_temp),
+                    GITHUB_REPOSITORY=REPO, BEHAVIOR=str(self.behavior), PLAN=str(self.plan), ASKED=str(self.asked),
+                    GIT_TERMINAL_PROMPT="0")
+        return subprocess.run(["bash", str(self.script)], cwd=self.repo, env=full, capture_output=True, text=True,
+                              timeout=60)
+
+    def names(self, shas: list[str]) -> list[str]:
+        by_sha = {sha: name for name, sha in self.c.items()}
+        return [by_sha.get(sha, sha[:12]) for sha in shas]
+
+    def test_the_newest_published_commit_above_nightly_next_is_requested_never_another_line_s(self) -> None:
+        result = self.run_step(published=("S1", "O0", "O1"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn(f"requested nightly-next promotion of {self.c['S1'][:12]}", result.stdout,
+                         "S1 does not hold nightly-next: main's promote job refuses it as diverged")
+        self.assertIn(f"requested nightly-next promotion of {self.c['O1'][:12]}", result.stdout)
+        self.assertEqual(self.names(self.asked.read_text().split()), ["T", "M", "O1"])
+
+    def test_with_no_published_tree_above_nightly_next_it_says_so_and_asks_the_tip_first(self) -> None:
+        # The other line's tree is published; nothing that fast-forwards from nightly-next has one.
+        result = self.run_step(published=("S1",))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("requested nightly-next promotion", result.stdout)
+        asked = self.names(self.asked.read_text().split())
+        self.assertEqual(asked[0], "T", "the tip's request is the one that starts its tree build (backfill)")
+        self.assertEqual(sorted(asked), sorted(["T", "M", "O1", "O0"]))
+        self.assertIn(f"No commit that fast-forwards from nightly-next ({self.c['N'][:12]}) has a published "
+                      "cmux-tui tree yet", result.stdout)
+
+
 class TickStepBoundTests(unittest.TestCase):
     def test_the_scan_fits_the_step_with_the_walk(self) -> None:
         step = request_step()
