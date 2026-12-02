@@ -24,7 +24,7 @@ import Testing
     /// Runs `body` with in-tree pages on (an engine with the calls), and turns the mode back off after it.
     private static func inTree<T>(_ on: Bool = true, _ body: () throws -> T) rethrows -> T {
         InTreePages.shared.setForTesting(requested: on, engine: on ? .supported : .unknown)
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         return try body()
     }
 

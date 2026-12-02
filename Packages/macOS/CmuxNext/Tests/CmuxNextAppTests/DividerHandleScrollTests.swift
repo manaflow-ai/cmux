@@ -62,7 +62,7 @@ import Testing
 
     @Test func aScrollOnTheStripGoesToThePaneOnThePointersSide() throws {
         InTreePages.shared.setForTesting(requested: true, engine: .supported)
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         let f = Self.fixture()
         defer { f.window.close() }
         let leftSide = try #require(Self.scroll(at: NSPoint(x: 397, y: 200), in: f.window))
@@ -79,6 +79,7 @@ import Testing
 
     @Test func withTheModeOffTheStripKeepsItsScroll() throws {
         InTreePages.shared.setForTesting(requested: false)
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         let f = Self.fixture()
         defer { f.window.close() }
         let event = try #require(Self.scroll(at: NSPoint(x: 397, y: 200), in: f.window))

@@ -8,7 +8,7 @@ import Testing
 /// override, and an override of the file still differs from it (the dot, Reset).
 @MainActor @Suite(.serialized) struct InTreePagesSwitchRowTests {
     @Test func aTagDefaultBuildShowsTheSwitchOn() {
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         InTreePages.shared.setForTesting(requested: nil)
         InTreePages.shared.latch(fileOverride: nil, tag: "in-tree-pages-fix", environment: [:])
         #expect(InTreePages.shared.isRequested)
@@ -16,7 +16,7 @@ import Testing
     }
 
     @Test func anUntaggedBuildShowsTheSwitchOff() {
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         InTreePages.shared.setForTesting(requested: nil)
         InTreePages.shared.latch(fileOverride: nil, tag: "other", environment: [:])
         #expect(InTreePages.tunable.descriptor.defaultValue == .bool(false))
@@ -24,7 +24,7 @@ import Testing
 
     /// The file's Off still turns a tag-default build off, and its default stays the build's On.
     @Test func theFileOverrideStillDecidesAndDiffersFromTheBuildDefault() {
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         InTreePages.shared.setForTesting(requested: nil)
         InTreePages.shared.latch(fileOverride: false, tag: "in-tree-pages-fix", environment: [:])
         #expect(!InTreePages.shared.isRequested)
@@ -34,7 +34,7 @@ import Testing
 
     /// The environment decides before the file and the tag: the row's default follows it.
     @Test func theEnvironmentDecidesTheDefault() {
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         InTreePages.shared.setForTesting(requested: nil)
         InTreePages.shared.latch(fileOverride: true, tag: "in-tree-pages-fix", environment: [InTreePages.environmentKey: "0"])
         #expect(!InTreePages.shared.isRequested)

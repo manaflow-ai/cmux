@@ -63,7 +63,7 @@ import Testing
 
     private func inTree<T>(_ body: () throws -> T) rethrows -> T {
         InTreePages.shared.setForTesting(requested: true, engine: .supported)
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         return try body()
     }
 
@@ -152,6 +152,7 @@ import Testing
     /// Nothing changes with the mode off: a page window puts the window in page mode and nothing is counted.
     @Test func withTheModeOffNothingIsCounted() {
         InTreePages.shared.setForTesting(requested: false)
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         let window = window()
         defer { window.close() }
         let before = InTreeRetiredGuards.shared.dividerCatchers
