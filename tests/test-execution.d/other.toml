@@ -1376,6 +1376,10 @@ path = "tests/test_swiftpm_test_product.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_tab_popup_shown.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_tailnet_build_delivery.py"
 lane = "linux-guard"
 

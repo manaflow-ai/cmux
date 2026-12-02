@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci/cmux-tui-compile-beside.sh: cmux-tui-artifacts.yml's compile-check job, the fast compile verdict that
+# scripts/ci/cmux-tui-compile-beside.sh: cmux-tui-artifacts.yml's compile-check-fleet job, the fast compile verdict that
 # runs beside the slow build legs, never before them.
 #
 #   cmux-tui-compile-beside.sh SHA BASE
