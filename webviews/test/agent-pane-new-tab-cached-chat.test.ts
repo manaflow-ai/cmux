@@ -20,6 +20,7 @@ import { JSDOM } from "jsdom";
 import type { AcpmuxSnapshot } from "../src/agent-session/acpmux/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
+import { until } from "./support/until";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
@@ -212,6 +213,7 @@ class Host {
       dom.window as unknown as { cmuxAcpmuxActions: Record<string, (params: any) => Promise<unknown>> }
     ).cmuxAcpmuxActions = {
       "chat.tail.get": async (params: any) => {
+        // fixed-wait: the host's network latency is the behavior under test (an answer past the page's 250 ms budget).
         // fixed-wait: the stand-in daemon answers late on purpose; the delay is the behavior under test.
         if (this.answerAfter > 0) await new Promise((resolve) => setTimeout(resolve, this.answerAfter));
         return this.answers ? this.answers() : (this.tails.get(String(params.sessionId)) ?? null);
@@ -391,13 +393,12 @@ test("a host copy that answers late still draws the chat while its socket connec
   chat.host.answerAfter = 400;
 
   const tab = chat.tab(chat.a, { holdConnect: true });
+  // fixed-wait: past the page's 250 ms kept-tail budget and before the host's 400 ms answer, the window this test is about.
   // fixed-wait: the daemon answers after 400 ms; the test reads inside that window, before the answer.
   await new Promise((resolve) => setTimeout(resolve, 300));
   await flush();
   expect(text(tab.last())).not.toContain("Retry added.");
-  // fixed-wait: waits out the rest of the daemon's 400 ms delay so the answer has landed.
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  await flush();
+  await until(() => text(tab.last()).includes("Retry added."), flush);
   expect(tab.daemon.asked_).toEqual([]);
   expect(text(tab.last())).toContain("Retry added.");
   expect(tab.last()!.drewKeptTail).toBe(true);
