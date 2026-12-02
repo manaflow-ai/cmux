@@ -406,14 +406,6 @@ public final class TerminalHostView: NSView {
         scroller?.reservedWidth ?? TerminalScroller.reservedWidth(for: SystemScrollers.nativeStyle)
     }
 
-    /// The width a surface gets in a host `hostWidth` points wide (less the scroller's strip), for working out a
-    /// terminal's grid before its host exists. The strip is the host's own (``TerminalScroller/reservedWidth``): the
-    /// terminal's scroller is pinned to ``SystemScrollers/nativeStyle`` whatever the system's "Show scroll bars"
-    /// setting, so a Mac set to legacy scrollers (a mini with no trackpad) reserves nothing either.
-    public static func surfaceWidth(hostWidth: CGFloat) -> CGFloat {
-        max(0, hostWidth - TerminalScroller.reservedWidth(for: SystemScrollers.nativeStyle))
-    }
-
     /// The surface's frame: the host, less a legacy scroller's strip (none: the scroller is overlay). While a split's,
     /// a close's or a zoom's layout spring runs, the surface keeps the size it will rest at
     /// (``holdSurface(size:anchor:)``), pinned to the hold's edge of the area; the host clips it and paints the terminal
@@ -459,6 +451,10 @@ public final class TerminalHostView: NSView {
     var showsKeySnap = false
     /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``): the surface it shows follows.
     var followsResizeGesture = false
+    /// A split, a close, a zoom or an unzoom moves this host's pane (``PaneCommitMotionRiding``): from the frame that shows
+    /// the change to the motion's end, the surface keeps its last whole picture over a frame of its new size only
+    /// (``TerminalFramePresenter/ridesCommitMotion(_:)``).
+    var ridesCommitMotion = false
 
     /// Keeps the surface at `size`, the size it will have when its pane's layout spring lands (a split or a
     /// close, Lawrence 2026-10-23): the terminal draws its final grid on every frame of the spring and reflows

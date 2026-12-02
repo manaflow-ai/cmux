@@ -5,8 +5,12 @@ import CmuxNextDesign
 import Testing
 
 /// The test double of `PaneLayoutCommitTests` rides its pane's move, as a terminal's host does: its content has its
-/// final size in the frame that shows a change.
-extension PaneLayoutCommitTests.Content: PaneCommitMotionRiding {}
+/// final size in the frame that shows a change. It writes down the move's begin and end it hears
+/// (``PaneCommitMotionTests/rides``).
+extension PaneLayoutCommitTests.Content: PaneCommitMotionRiding {
+    func paneCommitMotionDidBegin() { PaneCommitMotionTests.rides[ObjectIdentifier(self), default: []].append("begin") }
+    func paneCommitMotionDidEnd() { PaneCommitMotionTests.rides[ObjectIdentifier(self), default: []].append("end") }
+}
 
 /// `PaneCommitMotionTests`, who moves: the product's default, a fixture that pins the motion, which pane content
 /// rides, an act with a pane that does not ride, and a content that keeps its own old picture.

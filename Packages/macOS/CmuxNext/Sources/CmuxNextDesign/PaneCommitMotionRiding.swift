@@ -4,12 +4,34 @@ public import AppKit
 /// that shows the change, and while the pane's clip moves over it for a tenth of a second it shows no cut and no
 /// stretched frame. A terminal's host is one: its surface is drawn at the new size for that frame.
 ///
-/// The marker is all a kind states. A kind with no marker does not ride: a change that would move its pane shows in
+/// The marker is all most kinds state. A kind with no marker does not ride: a change that would move its pane shows in
 /// one frame, as it does with the pane animations off.
+///
+/// A kind whose picture another process draws (a terminal: its program repaints at the new grid) hears when its pane's
+/// move begins and when it ends (``paneCommitMotionDidBegin()``, ``paneCommitMotionDidEnd()``), so it keeps its last
+/// whole picture on screen until the end and never shows the program's half-drawn screen in the move. Each begin gets
+/// one end, in the frame that ends the motion; a second act while the panes move begins nothing more.
 @MainActor
-public protocol PaneCommitMotionRiding: NSView {}
+public protocol PaneCommitMotionRiding: NSView {
+    /// The pane's move begins in this frame: its new size shows from here, under the moving clip.
+    func paneCommitMotionDidBegin()
+    /// The motion ended (or a change showed in one frame): the pane is at rest.
+    func paneCommitMotionDidEnd()
+}
+
+public extension PaneCommitMotionRiding {
+    func paneCommitMotionDidBegin() {}
+    func paneCommitMotionDidEnd() {}
+}
 
 public extension NSView {
+    /// The view of this pane content that rides its pane's move and hears its begin and end: the content itself, or the
+    /// top view that shows in its content area and fills it (``paneCommitMotionTop``). Nil: nothing rides. O(the area's
+    /// views), no layout.
+    var paneCommitMotionRider: (any PaneCommitMotionRiding)? {
+        (self as? any PaneCommitMotionRiding) ?? (paneCommitMotionTop as? any PaneCommitMotionRiding)
+    }
+
     /// Whether this pane content rides its pane's move now: the top view that shows in its content area and fills it
     /// is a ``PaneCommitMotionRiding`` view, or the content has no area and is one itself. Views under the top one
     /// are covered, and a hidden view (a parked tab) shows nothing. An area with another kind on top does not ride,
