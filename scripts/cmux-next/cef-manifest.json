@@ -28,5 +28,6 @@
     "debug_r2_key": "cef/80b0d27d5190a46590c1dc4686225ad40f5ea4b6dd110c01aa3dd9a1130b03d9/cef-158.0.0-cmux.56-macos-x86_64-debug.tar.xz",
     "fork_ref": "fca0d2589fbc925e7b27376f85dabe69b8fe0a73"
   },
+  "locale_paks_outside_framework": true,
   "require_dcheck_off": true
 }
