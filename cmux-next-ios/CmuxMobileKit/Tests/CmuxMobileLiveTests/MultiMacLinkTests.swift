@@ -388,7 +388,7 @@ final class PerMacDialer: MacLinkDialer, @unchecked Sendable {
         #expect(!session.terminalsOffline)
 
         // A minute later, still redialing: far past every bound (the quiet bound, the stall's twice that).
-        session.outage.foregrounded(at: ContinuousClock.now - .seconds(60))
+        session.linkDownSince = ContinuousClock.now - .seconds(60)
         live.phaseChanged(session)
         #expect(store.macLinkStatus["m1"] == "Reconnecting…", "the header line stays Reconnecting…")
         #expect(store.macConnection["m1"] == .failed(LiveCoordinator.stalledLine))

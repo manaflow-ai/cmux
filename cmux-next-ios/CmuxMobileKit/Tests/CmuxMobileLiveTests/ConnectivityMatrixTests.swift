@@ -75,6 +75,11 @@ private struct Timeline {
     }
 
     private mutating func apply(_ event: LinkMachine.Event, world: World) {
+        var event = event
+        // A drop scripted before its link existed (`network_flaps`): the link up now.
+        if case .linkDropped(Self.currentLink, let reason) = event {
+            event = .linkDropped(generation: machine.generation, reason: reason)
+        }
         let effects = machine.handle(event)
         phases.append((now, machine.phase))
         for effect in effects {
@@ -93,6 +98,9 @@ private struct Timeline {
             }
         }
     }
+
+    /// A `linkDropped` generation meaning whichever link is up when it arrives.
+    static let currentLink = -1
 
     /// When the machine was first connected at or after `t`.
     func connected(after t: Duration) -> Duration? {
