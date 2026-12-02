@@ -998,6 +998,13 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             # CARGO_HOME, ZIG_TARBALL_CACHE_DIR); no step runs.
             pass
         elif ready:
+            # Rust build scripts read ZIG and CMUX_ZIG before PATH. A runner's earlier Zig install can
+            # shadow the one just provisioned for this checkout, even when both report the same version.
+            zig = os.path.realpath(f"{tools}/bin/zig") if "zig" in needed else ""
+
+            def env_for(step: Step) -> dict[str, str]:
+                return dict(env, ZIG=zig, CMUX_ZIG=zig) if "zig" in step.needs else env
+
             # Advisory steps wait on the network, not a CPU: they all start at once, as before.
             local = [s for s in steps if not s.remote]
             limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, os.cpu_count() or 1))
@@ -1018,7 +1025,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     stop_remote.set()
 
             def run_remote(step: Step) -> Result:
-                result = run_step(step, env, stop_remote)
+                result = run_step(step, env_for(step), stop_remote)
                 if result.code is None and stop_remote.is_set():
                     print(f"::notice title=Step table::step {step.name} stopped: blocking step "
                           f"{stop_name[0] if stop_name else '?'} failed", file=out)
@@ -1044,7 +1051,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
                     stop = red if fail_fast and not alone_on_red else None
-                    result = run_step(step, env, stop)
+                    result = run_step(step, env_for(step), stop)
                     if stop is not None and result.code is None and stop.is_set() and red_name \
                             and red_name[0] != step.name:
                         print(f"::notice title=Step table::step {step.name} stopped: blocking step "
@@ -1068,7 +1075,7 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
                 if contended:
-                    results = contended_retries(results, lambda s: run_step(s, env), out)
+                    results = contended_retries(results, lambda s: run_step(s, env_for(s)), out)
                     for r in results:
                         if r.code is None and r.step.blocks:
                             if fail_fast and not red.is_set():
