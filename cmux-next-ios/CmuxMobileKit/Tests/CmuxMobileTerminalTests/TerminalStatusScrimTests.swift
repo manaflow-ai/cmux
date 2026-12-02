@@ -26,4 +26,13 @@ final class TerminalStatusScrimTests: XCTestCase {
         XCTAssertEqual(shape.height, 120)
         XCTAssertEqual(shape.locations[1], Double(102) / 120, accuracy: 1e-9)
     }
+
+    /// Whole rows: no row is cut, so the scrim never reaches below the inset
+    /// to paint over one (one way to keep the bar clean, not two).
+    func testWholeRowsRestingStaysAtTheInset() {
+        let shape = TerminalStatusScrim.shape(topInset: 119.3, contentYAtInset: 16 * 40 + 11.3, rowHeight: 16, resting: true,
+                                              wholeRows: true)
+        XCTAssertEqual(shape.height, 119.3, accuracy: 0.01)
+        XCTAssertEqual(shape.locations, [0, 1, 1])
+    }
 }
