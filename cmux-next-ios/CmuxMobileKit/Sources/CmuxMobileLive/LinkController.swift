@@ -46,9 +46,8 @@ public final class LinkController {
     @ObservationIgnored private var watchTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private var probeTask: Task<Void, Never>?
-    /// Foreground silence is detected within 5 s: 2.5 s of quiet until a
-    /// probe, 2 s for any inbound frame, and 0.5 s grace for the FFI
-    /// boundary. A link that received a frame within the beat is not probed.
+    /// Foreground silence is detected within 5 s: 2.5 s until a probe,
+    /// 2 s for any inbound frame, and 0.5 s grace for the FFI boundary.
     nonisolated static let heartbeat: Duration = .milliseconds(2500)
     nonisolated static let probeTimeout: Duration = .seconds(2)
     nonisolated static let backgroundHeartbeat: Duration = .seconds(15)
@@ -475,16 +474,6 @@ public final class LinkController {
                     wait = self.alignedHeartbeat(generation: generation, interval: interval, toBeat: toBeat)
                     continue
                 }
-                // A frame from the Mac within the beat proves the link alive as
-                // a pong would: probe only a link quiet for a whole beat, and
-                // look again one beat after its last frame. Silence is then
-                // probed as soon as it lasts a beat, so the 5 s bound holds
-                // from the last frame, while a busy link (a streaming turn,
-                // terminal output) sends no probes at all.
-                if let quiet = self.link?.receivedAgo, quiet < interval {
-                    wait = interval - quiet
-                    continue
-                }
                 wait = interval
                 self.run(.probe(generation: generation))
             }
@@ -495,10 +484,10 @@ public final class LinkController {
     nonisolated static let beatTolerance: Duration = .milliseconds(50)
 
     /// One heartbeat wake with Align Keepalives on; returns the next wait.
-    /// The rule above still holds (a link quiet for a whole beat is probed,
-    /// so the 5 s bound holds from the last frame, and a link with traffic
-    /// is not probed), and an idle link, whose only frames are keepalives,
-    /// is probed on the beat, with the link ping and the sockets' pings.
+    /// A link quiet for a whole beat is probed, so the 5 s bound holds from
+    /// the last frame, a link with traffic is not probed, and an idle link,
+    /// whose only frames are keepalives, is probed on the beat, with the link
+    /// ping and the sockets' pings. With it off, every beat probes.
     private func alignedHeartbeat(generation: Int, interval: Duration, toBeat: Duration) -> Duration {
         let quiet = link?.receivedAgo
         let onBeat = toBeat >= interval - Self.beatTolerance
