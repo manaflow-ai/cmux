@@ -297,16 +297,23 @@ class LandTierStatusPost(unittest.TestCase):
         self.assertIn("secrets.CI_POOL_TOKEN_1", env["POOL_TOKENS"])
         self.assertIn("secrets.CI_POOL_TOKEN_2", env["POOL_TOKENS"])
 
-    def test_the_token_is_minted_with_statuses_write_for_same_repo_heads_only(self) -> None:
-        mint = step("Mint the land tier status token")
+    def test_the_router_shares_one_status_token_for_same_repo_heads_only(self) -> None:
+        mints = [s for s in route_steps() if s.get("with", {}).get("permission-statuses") == "write"]
+        self.assertEqual(len(mints), 1)
+        mint, = mints
         self.assertTrue(str(mint["uses"]).startswith("actions/create-github-app-token@"))
-        self.assertEqual(mint["with"]["permission-statuses"], "write")
         self.assertTrue(mint.get("continue-on-error"))
         self.assertIn("head.repo.full_name == github.repository", mint["if"])
+        self.assertIn("vars.CMUX_BOT_APP_ID != ''", mint["if"])
+        self.assertIn("(steps.route.outputs.land_status != '' || steps.route.outputs.ios_status != '' || "
+                      "steps.route.outputs.ui_status != '')", mint["if"])
+        token = "${{ steps." + mint["id"] + ".outputs.token }}"
         names = [s.get("name") for s in route_steps()]
-        self.assertLess(names.index("Mint the land tier status token"), names.index("Post the land tier status"))
-        post = step("Post the land tier status")
-        self.assertIn("steps.land-status-token.outputs.token", post["env"]["APP_TOKEN"])
+        for name, env in (("Post the land tier status", "APP_TOKEN"),
+                          ("Post the iOS fast verdict status", "TOKENS"),
+                          ("Post the UI proof status", "TOKENS")):
+            self.assertLess(names.index(mint["name"]), names.index(name))
+            self.assertIn(token, step(name)["env"][env])
 
 
 if __name__ == "__main__":
