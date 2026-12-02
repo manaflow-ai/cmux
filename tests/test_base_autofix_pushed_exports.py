@@ -42,6 +42,7 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 sys.path.insert(0, str(ROOT / "tests"))
 import workflow_jobs  # noqa: E402
+from cmux_next_step_text import step_run  # noqa: E402
 
 PACK_SCRIPT = ROOT / "scripts/cmux-next/base-autofix-exports-pack.sh"
 AUTOFIX = yaml.safe_load((ROOT / ".github/workflows/cmux-next-base-autofix.yml").read_text())
@@ -1021,10 +1022,8 @@ class PrAutofixTakesTheGeneratedFilesPack(unittest.TestCase):
         self.assertIn("github.event_name == 'pull_request'", pack["if"])
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", pack["if"])
         self.assertTrue(pack["continue-on-error"])
-        # cmux#67334 moved the block into a step script (cmux-next.yml's size budget); read the script it runs.
-        run = pack["run"]
-        if run.startswith("bash -e scripts/ci/cmux-next-steps/"):
-            run = (ROOT / run.removeprefix("bash -e ").strip()).read_text(encoding="utf-8")
+        # cmux#67334 moved the block into a step script (cmux-next.yml's size budget): read what the step runs.
+        run = step_run(pack)
         self.assertIn("git archive HEAD^1 scripts/cmux-next", run)
         self.assertIn('"$pack" "$RUNNER_TEMP/pr-exports" --pr', run)
         self.assertLess(names.index("Check the settings exports"), names.index(pack["name"]))
