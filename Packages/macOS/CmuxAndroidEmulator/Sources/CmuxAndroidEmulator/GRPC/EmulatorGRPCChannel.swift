@@ -20,6 +20,7 @@ public struct EmulatorGRPCError: Error, CustomStringConvertible, Sendable, Equat
 
     static let unauthenticated = 16
     static let unavailable = 14
+    static let deadlineExceeded = 4
 }
 
 /// A minimal plaintext (h2c) gRPC client for the Android Emulator's local control endpoint.
@@ -30,6 +31,8 @@ public struct EmulatorGRPCError: Error, CustomStringConvertible, Sendable, Equat
 /// requires a newer macOS than cmux supports.
 public final class EmulatorGRPCChannel: Sendable {
     public static let defaultMaxMessageBytes = 64 * 1024 * 1024
+    /// Unary calls are short, local requests; an emulator that has not answered by then is hung.
+    public static let defaultUnaryTimeout: Duration = .seconds(10)
 
     private let channel: any Channel
     private let multiplexer: NIOHTTP2Handler.AsyncStreamMultiplexer<Void>
@@ -103,20 +106,38 @@ public final class EmulatorGRPCChannel: Sendable {
 
     public var isActive: Bool { channel.isActive }
 
-    /// Performs a unary call such as `getStatus`.
+    /// Performs a unary call such as `getStatus`. Fails with `deadlineExceeded` if the
+    /// emulator has not answered within `timeout`.
     public func unary<Request: SwiftProtobuf.Message, Response: SwiftProtobuf.Message>(
         _ method: String,
         _ request: Request,
-        as _: Response.Type = Response.self
+        as _: Response.Type = Response.self,
+        timeout: Duration = EmulatorGRPCChannel.defaultUnaryTimeout
     ) async throws -> Response {
-        var response: Response?
-        try await call(method, request) { payload in
-            response = try Response(serializedBytes: payload)
+        try await withThrowingTaskGroup(of: Response.self) { group in
+            group.addTask {
+                var response: Response?
+                try await self.call(method, request) { payload in
+                    response = try Response(serializedBytes: payload)
+                }
+                guard let response else {
+                    throw EmulatorGRPCError(code: 13, message: "\(method) returned no message")
+                }
+                return response
+            }
+            group.addTask {
+                try await Task.sleep(for: timeout)
+                throw EmulatorGRPCError(
+                    code: EmulatorGRPCError.deadlineExceeded,
+                    message: "\(method) did not answer within \(timeout)"
+                )
+            }
+            defer { group.cancelAll() }
+            guard let first = try await group.next() else {
+                throw EmulatorGRPCError(code: 13, message: "\(method) produced no result")
+            }
+            return first
         }
-        guard let response else {
-            throw EmulatorGRPCError(code: 13, message: "\(method) returned no message")
-        }
-        return response
     }
 
     /// Performs a server-streaming call such as `streamScreenshot`, delivering each message in order.

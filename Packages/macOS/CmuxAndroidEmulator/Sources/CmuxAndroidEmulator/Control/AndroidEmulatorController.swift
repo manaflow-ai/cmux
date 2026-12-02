@@ -114,7 +114,14 @@ public final class AndroidEmulatorController: Sendable {
         let deadline = clock.now + timeout
         while clock.now < deadline {
             try Task.checkCancellation()
-            if (try? await isBooted()) == true { return }
+            do {
+                if try await isBooted() { return }
+            } catch let error as EmulatorGRPCError
+                where error.code == EmulatorGRPCError.unavailable
+                    || error.code == EmulatorGRPCError.deadlineExceeded {
+                // The service is still starting; keep polling. Anything else (auth,
+                // protocol, a dropped connection) will not fix itself, so it propagates.
+            }
             try await Task.sleep(for: .seconds(1))
         }
         throw EmulatorGRPCError(code: 4, message: "\(emulator.avdName) did not finish booting")

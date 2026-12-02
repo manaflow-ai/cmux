@@ -1,5 +1,7 @@
+import Darwin
 import Foundation
 import NIOCore
+import SwiftProtobuf
 import Testing
 @testable import CmuxAndroidEmulator
 
@@ -419,5 +421,45 @@ actor FrameCounter {
             environment: env, homeDirectory: home,
             fileExists: { $0 == "/sdk/emulator/emulator" || $0 == "/sdk/platform-tools/adb" }
         ) != nil)
+    }
+}
+
+@Suite struct GRPCDeadlineTests {
+    /// A loopback listener that accepts connections and never answers, like a hung emulator.
+    final class SilentServer {
+        let fd: Int32
+        let port: Int
+        init() throws {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            var address = sockaddr_in()
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_addr.s_addr = inet_addr("127.0.0.1")
+            address.sin_port = 0
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            }
+            guard bound == 0, listen(fd, 4) == 0 else { throw EmulatorGRPCError(code: -1, message: "bind failed") }
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            _ = withUnsafeMutablePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+            }
+            self.fd = fd
+            port = Int(UInt16(bigEndian: address.sin_port))
+        }
+        deinit { close(fd) }
+    }
+
+    @Test func unaryCallFailsWithDeadlineWhenTheServerNeverAnswers() async throws {
+        let server = try SilentServer()
+        let channel = try await EmulatorGRPCChannel.connect(port: server.port)
+        defer { channel.close() }
+        do {
+            let _: Android_Emulation_Control_EmulatorStatus = try await channel.unary(
+                "getStatus", Google_Protobuf_Empty(), timeout: .milliseconds(300)
+            )
+            Issue.record("expected a deadline error")
+        } catch let error as EmulatorGRPCError {
+            #expect(error.code == EmulatorGRPCError.deadlineExceeded)
+        }
     }
 }
