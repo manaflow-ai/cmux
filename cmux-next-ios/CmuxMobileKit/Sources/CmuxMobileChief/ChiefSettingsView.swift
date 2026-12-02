@@ -1,7 +1,6 @@
 #if os(iOS)
 import CmuxConversationCore
 import CmuxMobileDesign
-import CmuxMobileModel
 import CmuxSpinner
 import OSLog
 import SwiftUI
