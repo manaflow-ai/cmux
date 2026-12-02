@@ -119,6 +119,9 @@ public final class LayoutPassGuard {
     private var windowLayouts: [ObjectIdentifier: WindowLayout] = [:]
     private var classCounts: [ObjectIdentifier: (type: AnyClass, count: Int)] = [:]
     private var reportedClasses: Set<ObjectIdentifier> = []
+    /// A subclass override that calls `super.layout()` enters another swizzled implementation for the same object.
+    /// Keep that nested dispatch in the timing tree, while counting one AppKit layout call for the object.
+    private var activeLayouts: [ObjectIdentifier] = []
     private var observer: CFRunLoopObserver?
     private static let log = Logger(subsystem: "com.cmuxterm.next", category: "layout-pass-guard")
 
@@ -143,6 +146,7 @@ public final class LayoutPassGuard {
         maxPassesWindowLimit = nil
         reports.removeAll()
         reportedClasses.removeAll()
+        activeLayouts.removeAll()
     }
 
     /// Installs the counters on `-[NSView layout]` and
@@ -232,6 +236,22 @@ public final class LayoutPassGuard {
     }
     #endif
 
+    func layoutWillBegin(_ view: NSView) -> Bool {
+        let id = ObjectIdentifier(view)
+        let shouldRecord = activeLayouts.last != id
+        activeLayouts.append(id)
+        return shouldRecord
+    }
+
+    func layoutDidEnd(_ view: NSView) {
+        let id = ObjectIdentifier(view)
+        if activeLayouts.last == id {
+            activeLayouts.removeLast()
+        } else if let index = activeLayouts.lastIndex(of: id) {
+            activeLayouts.remove(at: index)
+        }
+    }
+
     func record(_ view: NSView) {
         viewLayoutCalls &+= 1
         let type: AnyClass = Swift.type(of: view)
@@ -290,6 +310,40 @@ public final class LayoutPassGuard {
         guard let method = class_getInstanceMethod(NSView.self, selector) else { return }
         let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
         method_setImplementation(method, imp_implementationWithBlock(override(calling: original, selector)))
+
+        // `-[NSView layout]` is dynamically dispatched. A subclass that overrides it never enters the base
+        // implementation, so the base swizzle alone cannot time the body that does the work. Install the same
+        // wrapper on every already-loaded NSView subclass that owns a layout method. The captured IMP preserves
+        // each subclass's implementation and its normal `super.layout()` dispatch.
+        let classCount = Int(objc_getClassList(nil, 0))
+        guard classCount > 0 else { return }
+        let classes = UnsafeMutablePointer<AnyClass>.allocate(capacity: classCount)
+        defer { classes.deallocate() }
+        let actualClassCount = Int(objc_getClassList(classes, Int32(classCount)))
+        for index in 0..<actualClassCount {
+            let cls = classes[index]
+            guard cls !== NSView.self, isSubclass(cls, of: NSView.self), hasOwnMethod(cls, selector: selector),
+                  let method = class_getInstanceMethod(cls, selector) else { continue }
+            let original = unsafeBitCast(method_getImplementation(method), to: Layout.self)
+            method_setImplementation(method, imp_implementationWithBlock(override(calling: original, selector)))
+        }
+    }
+
+    private static func isSubclass(_ cls: AnyClass, of ancestor: AnyClass) -> Bool {
+        var current: AnyClass? = cls
+        while let current {
+            if current === ancestor { return true }
+            current = class_getSuperclass(current)
+        }
+        return false
+    }
+
+    private static func hasOwnMethod(_ cls: AnyClass, selector: Selector) -> Bool {
+        var count: UInt32 = 0
+        guard let methods = class_copyMethodList(cls, &count) else { return false }
+        defer { free(methods) }
+        for index in 0..<Int(count) where method_getName(methods[index]) == selector { return true }
+        return false
     }
 
     private static func swizzleWindowLayout() {
@@ -305,10 +359,14 @@ public final class LayoutPassGuard {
     private nonisolated static func override(calling original: Layout, _ selector: Selector) -> @convention(block) (NSView) -> Void {
         { view in
             guard Thread.isMainThread else { return original(view, selector) }
+            let shouldRecord = MainActor.assumeIsolated { LayoutPassGuard.shared.layoutWillBegin(view) } // main-proof: checked above
             let began = CACurrentMediaTime()
             original(view, selector)
             let ended = CACurrentMediaTime()
-            MainActor.assumeIsolated { LayoutPassGuard.shared.laid(view, began: began, ended: ended) } // main-proof: checked above
+            MainActor.assumeIsolated {
+                LayoutPassGuard.shared.laid(view, began: began, ended: ended, shouldRecord: shouldRecord)
+                LayoutPassGuard.shared.layoutDidEnd(view)
+            } // main-proof: checked above
         }
     }
 
