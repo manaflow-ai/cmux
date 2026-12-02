@@ -247,6 +247,7 @@ impl Host {
             }
             "browser.repl.list" => Ok(self.list()),
             "browser.repl.guide" => Ok(json!({"guide": bundle::GUIDE})),
+            "browser.describe" => Ok(crate::describe::describe()),
             "browser.repl.leases" => self.set_leases(caller, params),
             "browser.cookieBackups.list" => self.cookie_backups_list(caller),
             "browser.cookieBackups.purge" => self.cookie_backups_purge(caller, params),

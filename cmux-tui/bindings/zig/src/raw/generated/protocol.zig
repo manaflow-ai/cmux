@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+pub const ir_sha256 = "0aeed5b07d21a9c7fdbecd136c3a101b06c9b8f03313646bbc61d642a2a4eec8";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -4138,6 +4138,40 @@ pub fn addTabsToTabGroup(client: anytype, request: AddTabsToTabGroupRequest) !wi
     );
 }
 
+pub const ApiListRequest = struct {};
+
+pub const ApiListResult = JsonValue;
+
+pub fn apiList(client: anytype, request: ApiListRequest) !wire.Decoded(ApiListResult) {
+    return client.callTyped(
+        ApiListResult,
+        .{
+            .name = "api-list",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-list-v1",
+        },
+        request,
+    );
+}
+
+pub const ApiLlmsRequest = struct {};
+
+pub const ApiLlmsResult = JsonValue;
+
+pub fn apiLlms(client: anytype, request: ApiLlmsRequest) !wire.Decoded(ApiLlmsResult) {
+    return client.callTyped(
+        ApiLlmsResult,
+        .{
+            .name = "api-llms",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-list-v1",
+        },
+        request,
+    );
+}
+
 pub const ApplyLayoutRequest = struct {
     cols: wire.Field(u16) = .absent,
     layout: DeclarativeLayout,
@@ -6879,6 +6913,23 @@ pub fn deleteWorkspaceGroup(client: anytype, request: DeleteWorkspaceGroupReques
             .authority = "control",
             .since = 12,
             .capability = "workspace-groups-v1",
+        },
+        request,
+    );
+}
+
+pub const DescribeApiRequest = struct {};
+
+pub const DescribeApiResult = JsonValue;
+
+pub fn describeApi(client: anytype, request: DescribeApiRequest) !wire.Decoded(DescribeApiResult) {
+    return client.callTyped(
+        DescribeApiResult,
+        .{
+            .name = "describe-api",
+            .authority = "control",
+            .since = 12,
+            .capability = "api-describe-v1",
         },
         request,
     );
@@ -13528,11 +13579,13 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 318;
+pub const command_count: usize = 321;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
     .{ .name = "add-tabs-to-tab-group", .authority = "control", .since = 12, .capability = "tab-groups-v1", .stream = null },
+    .{ .name = "api-list", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
+    .{ .name = "api-llms", .authority = "control", .since = 12, .capability = "api-list-v1", .stream = null },
     .{ .name = "apply-layout", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "attach-surface", .authority = "frontend", .since = 5, .capability = null, .stream = "attach" },
     .{ .name = "bind-conversation-tab-session", .authority = "control", .since = 12, .capability = "agent-session-tabs-v1", .stream = null },
@@ -13642,6 +13695,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "delete-saved-tab-group", .authority = "control", .since = 12, .capability = "saved-tab-groups-v1", .stream = null },
     .{ .name = "delete-terminal-commands", .authority = "local-admin", .since = 12, .capability = "terminal-command-history-v1", .stream = null },
     .{ .name = "delete-workspace-group", .authority = "control", .since = 12, .capability = "workspace-groups-v1", .stream = null },
+    .{ .name = "describe-api", .authority = "control", .since = 12, .capability = "api-describe-v1", .stream = null },
     .{ .name = "detach-attached-view", .authority = "frontend", .since = 10, .capability = "view-attachment-detach-v1", .stream = null },
     .{ .name = "detach-client", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "device-setup", .authority = "local-admin", .since = 12, .capability = "device-setup-v1", .stream = null },

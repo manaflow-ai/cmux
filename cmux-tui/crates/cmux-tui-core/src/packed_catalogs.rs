@@ -11,6 +11,10 @@ use cmux_embed::{PackedStr, packed_str};
 /// would inflate its own 1.3 MB heap copy; plain, they all share the binary's clean pages.
 pub static RESOURCE_OPERATIONS_V2: &str = include_str!("../../../spec/resource-operations-v2.json");
 
+/// The raw mux protocol schema (cmux-tui/spec/sdk-schema.json), 0.8 MB of text: only
+/// `api-list` and `api-llms` read it, once per process (server/api_list.rs).
+pub static SDK_SCHEMA: PackedStr = packed_str!(include_str!("../../../spec/sdk-schema.json"));
+
 /// The action catalog (plans/cmux-next/action-surfaces.json).
 pub static ACTION_SURFACES: PackedStr =
     packed_str!(include_str!("../../../../plans/cmux-next/action-surfaces.json"));

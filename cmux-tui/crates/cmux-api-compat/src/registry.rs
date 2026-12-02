@@ -127,11 +127,44 @@ fn lists_of(row: &Map<String, Value>) -> Result<BTreeMap<String, String>, String
         .collect()
 }
 
+/// Every surface must describe itself to a peer of another build (version,
+/// min_version, capabilities, digest; hq RFD versioned-method-registry). A row
+/// with `served_by: null` is a problem unless the top-level `describe_pending`
+/// map names it with a reason, and a pending entry whose row now has a
+/// `served_by` is a problem too (remove it), so the list only shrinks.
+pub fn describe_problems(registry: &Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    let pending = registry.get("describe_pending").and_then(Value::as_object);
+    let rows = registry.get("surfaces").and_then(Value::as_array).into_iter().flatten();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        let id = row.get("id").and_then(Value::as_str).unwrap_or("");
+        seen.insert(id.to_owned());
+        let served = row.get("served_by").and_then(Value::as_str).is_some_and(|s| !s.is_empty());
+        let reason = pending.and_then(|p| p.get(id)).and_then(Value::as_str);
+        match (served, reason) {
+            (false, None | Some("")) => problems.push(format!(
+                "{id}: no `describe` method (`served_by` is null): serve one that returns version, min_version and capabilities, or name it in `describe_pending` with why"
+            )),
+            (true, Some(_)) => problems.push(format!(
+                "{id}: `served_by` is set, so remove it from `describe_pending`"
+            )),
+            _ => {}
+        }
+    }
+    for id in pending.into_iter().flat_map(|p| p.keys()) {
+        if !seen.contains(id) {
+            problems.push(format!("describe_pending names {id:?}, which has no surface row"));
+        }
+    }
+    problems
+}
+
 /// Every problem with `registry` against the specs under `repo`; empty when
 /// clean. With `write`, rewrites counts and digests in `registry` instead of
 /// reporting their drift (structural problems are still reported).
 pub fn check(registry: &mut Value, repo: &Path, write: bool) -> Vec<String> {
-    let mut problems = Vec::new();
+    let mut problems = describe_problems(registry);
     let mut named = BTreeSet::new();
     if let Some(not_api) = registry.get("not_api").and_then(Value::as_object) {
         named.extend(not_api.keys().cloned());
@@ -248,6 +281,30 @@ mod tests {
         let commands = measure(&spec, &lists(&[("commands", "/commands")])).unwrap();
         let events = measure(&spec, &lists(&[("events", "/events")])).unwrap();
         assert_ne!(commands.1, events.1);
+    }
+
+    #[test]
+    fn a_surface_without_describe_fails_unless_pending_and_pending_only_shrinks() {
+        let rows = |served: Value| json!({"surfaces": [{"id": "a", "served_by": served}]});
+        assert!(describe_problems(&rows(json!("a.describe"))).is_empty());
+        let missing = describe_problems(&rows(Value::Null));
+        assert!(missing.len() == 1 && missing[0].contains("no `describe` method"), "{missing:?}");
+        let mut pending = rows(Value::Null);
+        pending["describe_pending"] = json!({"a": "not built yet"});
+        assert!(describe_problems(&pending).is_empty());
+        let mut stale = rows(json!("a.describe"));
+        stale["describe_pending"] = json!({"a": "not built yet"});
+        assert!(describe_problems(&stale)[0].contains("remove it"));
+        let mut orphan = rows(json!("a.describe"));
+        orphan["describe_pending"] = json!({"b": "gone"});
+        assert!(describe_problems(&orphan)[0].contains("no surface row"));
+    }
+
+    #[test]
+    fn the_committed_registry_has_describe_on_every_surface() {
+        let registry: Value =
+            serde_json::from_str(include_str!("../../../spec/api-registry.json")).unwrap();
+        assert_eq!(describe_problems(&registry), Vec::<String>::new());
     }
 
     #[test]

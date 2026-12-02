@@ -250,6 +250,48 @@ func (value *AddTabsToTabGroupOptions) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// APIListRequest is the exact api-list wire payload.
+type APIListRequest struct {
+}
+
+func (value *APIListRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APIListRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APIListRequest: %w", err)
+	}
+	type wire APIListRequest
+	var decoded wire
+	*value = APIListRequest(decoded)
+	return nil
+}
+
+type APIListResult = JSONValue
+
+// APILlmsRequest is the exact api-llms wire payload.
+type APILlmsRequest struct {
+}
+
+func (value *APILlmsRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode APILlmsRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode APILlmsRequest: %w", err)
+	}
+	type wire APILlmsRequest
+	var decoded wire
+	*value = APILlmsRequest(decoded)
+	return nil
+}
+
+type APILlmsResult = JSONValue
+
 // ApplyLayoutRequest is the exact apply-layout wire payload.
 type ApplyLayoutRequest struct {
 	Cols      Presence[uint16]  `json:"-"`
@@ -13696,6 +13738,27 @@ func (value *DeleteWorkspaceGroupRequest) UnmarshalJSON(data []byte) error {
 }
 
 type DeleteWorkspaceGroupResult = JSONValue
+
+// DescribeAPIRequest is the exact describe-api wire payload.
+type DescribeAPIRequest struct {
+}
+
+func (value *DescribeAPIRequest) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode DescribeAPIRequest: expected object")
+	}
+	var fields struct {
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode DescribeAPIRequest: %w", err)
+	}
+	type wire DescribeAPIRequest
+	var decoded wire
+	*value = DescribeAPIRequest(decoded)
+	return nil
+}
+
+type DescribeAPIResult = JSONValue
 
 // DetachAttachedViewRequest is the exact detach-attached-view wire payload.
 type DetachAttachedViewRequest struct {
@@ -38405,6 +38468,20 @@ func (c *Client) AddTabsToTabGroup(ctx context.Context, request AddTabsToTabGrou
 	return result, err
 }
 
+// APIList sends api-list. Protocol v12; authority control.
+func (c *Client) APIList(ctx context.Context) (APIListResult, error) {
+	var result APIListResult
+	err := c.requestGenerated(ctx, commandMetadata["api-list"], "api-list", nil, &result)
+	return result, err
+}
+
+// APILlms sends api-llms. Protocol v12; authority control.
+func (c *Client) APILlms(ctx context.Context) (APILlmsResult, error) {
+	var result APILlmsResult
+	err := c.requestGenerated(ctx, commandMetadata["api-llms"], "api-llms", nil, &result)
+	return result, err
+}
+
 // ApplyLayout sends apply-layout. Protocol v6; authority control.
 func (c *Client) ApplyLayout(ctx context.Context, request ApplyLayoutRequest) (ApplyLayoutResult, error) {
 	var result ApplyLayoutResult
@@ -39453,6 +39530,13 @@ func (c *Client) DeleteTerminalCommands(ctx context.Context, options DeleteTermi
 func (c *Client) DeleteWorkspaceGroup(ctx context.Context, group string) (DeleteWorkspaceGroupResult, error) {
 	var result DeleteWorkspaceGroupResult
 	err := c.requestGenerated(ctx, commandMetadata["delete-workspace-group"], "delete-workspace-group", map[string]any{"group": group}, &result)
+	return result, err
+}
+
+// DescribeAPI sends describe-api. Protocol v12; authority control.
+func (c *Client) DescribeAPI(ctx context.Context) (DescribeAPIResult, error) {
+	var result DescribeAPIResult
+	err := c.requestGenerated(ctx, commandMetadata["describe-api"], "describe-api", nil, &result)
 	return result, err
 }
 

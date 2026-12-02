@@ -1,5 +1,8 @@
 {
   "about": "One row per daemon surface cmux serves: its spec, its method lists, and the method that describes it over its own socket (null: it does not yet). hq RFD versioned-method-registry. Counts and digests are written by `cargo run -p cmux-api-compat --bin api-compat-check --locked -- --registry --write` from cmux-tui/; CI fails when they drift or a method-list spec has no row.",
+  "describe_pending": {
+    "device-hub": "TypeScript Cloudflare worker with no machine-readable spec; GET /v1/api is the RFD building row \"device hub\", not built"
+  },
   "not_api": {
     "cmux-tui/spec/inventory.json": "derived index of the mux protocol's command names per profile, not a served surface; sdk-schema.json is the source"
   },
@@ -8,18 +11,18 @@
     {
       "compat": "cmux-tui/spec/api-compat.json",
       "counts": {
-        "commands": 318,
+        "commands": 321,
         "events": 102
       },
       "daemon": "cmux-tui daemon (Mac, Linux, and the session host on every Cloud machine)",
-      "digest": "fnv1a64:7dd69953a1a8d111",
-      "gap": "identify {\"revisions\": true} reports the revision range and capability names, not schemas",
+      "digest": "fnv1a64:a8a1bfffae9306fb",
+      "gap": "api-list answers every method and event with its since, capability and authority, and api-llms the same as text; not per-method schemas (api.describe {method}) yet",
       "id": "mux",
       "lists": {
         "commands": "/commands",
         "events": "/events"
       },
-      "served_by": null,
+      "served_by": "describe-api, api-list, api-llms (section mux; capabilities api-describe-v1, api-list-v1)",
       "spec": "cmux-tui/spec/sdk-schema.json",
       "transport": "unix socket, JSON lines (private mux protocol)"
     },
@@ -31,13 +34,13 @@
       },
       "daemon": "cmux-tui daemon (public cmux.protocol/2 boundary for the CLI and SDKs)",
       "digest": "fnv1a64:b8cb74a4807ed0e7",
-      "gap": "only settings.schema is served; operations are not",
+      "gap": "api-list answers every operation with its class, and api-llms the same as text; not per-operation schemas yet",
       "id": "resource-api-v2",
       "lists": {
         "errors": "/errors",
         "operations": "/operations"
       },
-      "served_by": null,
+      "served_by": "describe-api, api-list, api-llms on the daemon socket (section resource-api-v2)",
       "spec": "cmux-tui/spec/resource-operations-v2.json",
       "transport": "unix socket, cmux.protocol/2 envelopes"
     },
@@ -78,12 +81,12 @@
       },
       "daemon": "browser host listener (cmux-browser-host)",
       "digest": "fnv1a64:c7f8e178d3b140b6",
-      "gap": "catalog is committed, not served",
+      "gap": "browser.describe answers the catalog version, every method, digest and counts, not schemas",
       "id": "browser-host",
       "lists": {
         "operations": "/operations"
       },
-      "served_by": null,
+      "served_by": "browser.describe",
       "spec": "cmux-tui/spec/browser-host-operations.json",
       "transport": "JSON lines {id, method, params, origin}"
     },

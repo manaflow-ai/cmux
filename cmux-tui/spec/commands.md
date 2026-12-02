@@ -472,6 +472,90 @@ Example:
 {"id":2,"ok":true,"data":{"accepted":true,"pid":12345,"generation":"boot-uuid"}}
 ```
 
+### describe-api
+
+| Field | Value |
+| --- | --- |
+| name | `describe-api` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-describe-v1` |
+
+What this daemon serves, one section per `spec/api-registry.json` surface it answers on this socket
+(`mux` and `resource-api-v2`), so a client of another build can tell before calling what it may use
+(hq RFD versioned-method-registry). A daemon without `api-describe-v1` in `identify` answers
+`unknown command`; fall back to `identify {"revisions": true}`.
+
+Params: none.
+
+Result:
+
+```text
+object{registry:"cmux.api-registry/1",surfaces:array<object{id:string,protocol:uint32|string,version:uint32,min_version:uint32,api_version?:string|null,min_api_version?:string|null,capabilities:array<string>,digest:string,counts:object}>}
+```
+
+`version` and `min_version` are the newest and oldest revision served (`mux`: `api_revision` and
+`min_api_revision`; `resource-api-v2`: the catalog's `schema_version`). `capabilities` is
+`identify`'s list for `mux` and the operation names for `resource-api-v2`. `digest` and `counts` are
+the registry row's: equal digests mean equal method lists. Built once per process.
+
+Errors: none.
+
+### api-list
+
+| Field | Value |
+| --- | --- |
+| name | `api-list` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+The `cmux.api/1` list (hq RFD versioned-method-registry): `describe-api`'s answer with each
+section's methods and events, read from the specs this build was cut from (`spec/sdk-schema.json`,
+compiled in compressed, and `spec/resource-operations-v2.json`). A daemon without `api-list-v1` in
+`identify` answers `unknown command`; fall back to `describe-api`.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",registry:"cmux.api-registry/1",surfaces:array<object{...describe-api section,methods:array<object>,events?:array<object>}>}
+```
+
+`mux` methods are `object{name:string,since:uint32,capability:string|null,authority:string,stream:string|null}`
+(`stream` is the stream kind of a streaming command) and its events
+`object{name:string,since:uint32,capability:string|null,streams:array<string>}`. `resource-api-v2`
+methods are `object{name:string,class:string}`; that section has no events. Lists are sorted by name and
+their lengths equal the section's `counts`. Built once per process on the first call.
+
+Errors: none.
+
+### api-llms
+
+| Field | Value |
+| --- | --- |
+| name | `api-llms` |
+| status | implemented |
+| since | protocol 12 |
+| capability | `api-list-v1` |
+
+`api-list` as Markdown for an agent to call from: per section its version range and digest, then one
+line per method (request fields, `?` when optional, its gate and the first line of its contract),
+event and operation.
+
+Params: none.
+
+Result:
+
+```text
+object{envelope:"cmux.api/1",format:"text/markdown",text:string}
+```
+
+Built once per process on the first call.
+
+Errors: none.
+
 ### ping
 
 | Field | Value |
