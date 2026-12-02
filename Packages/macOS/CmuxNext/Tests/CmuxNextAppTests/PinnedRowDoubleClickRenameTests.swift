@@ -233,6 +233,7 @@ struct PinnedRowDoubleClickRenameTests {
         try harness.doubleClick(at: point)
 
         let field = try #require(harness.field, "\(Self.pinTitles[index]): a double-click on the pinned row opened no rename editor")
+        #expect(!field.drawsBackground, "the rename field draws a second fill over the pinned row")
         #expect(field.stringValue == Self.pinTitles[index], "the editor holds \(field.stringValue)")
         #expect(field.font == font, "the editor's font \(String(describing: field.font)) is not the title's \(String(describing: font))")
         let scale = harness.window.backingScaleFactor
@@ -244,6 +245,9 @@ struct PinnedRowDoubleClickRenameTests {
         Self.expectSameFrames(before, harness.frames, "while renaming")
         let editingRow = try harness.pin(pinItem.id)
         #expect(editingRow === row, "the pinned row's view was replaced while renaming")
+        #expect(editingRow.hoverClose?.isHidden != false, "the pinned row's close x stayed visible while renaming")
+        #expect(editingRow.hoverMore?.isHidden != false, "the pinned row's more button stayed visible while renaming")
+        #expect(editingRow.hoverUnpin?.isHidden != false, "the pinned row's unpin button stayed visible while renaming")
         if let more {
             #expect(editingRow.hoverMore.map { $0.convert($0.bounds, to: nil) } == more, "the more button moved while renaming")
             #expect(field.frame.maxX <= editingRow.convert(editingRow.hoverMore!.frame, to: field.superview).minX,
@@ -297,6 +301,7 @@ struct PinnedRowDoubleClickRenameTests {
         harness.hover(point)
         row = try #require(harness.list.rowViews[.workspace(id)] as? WorkspaceRowView)
         row.layoutSubtreeIfNeeded()
+        #expect(row.closeSlot.made.map { !$0.isHidden && $0.alphaValue > 0 } == true, "the hovered list row shows no close x")
         let before = harness.frames
         let scale = harness.window.backingScaleFactor
         let pen = Self.titlePen(row, scale: scale)
@@ -305,6 +310,9 @@ struct PinnedRowDoubleClickRenameTests {
         try harness.doubleClick(at: point)
 
         let field = try #require(harness.field, "pinned \(pinned): a double-click on the list row opened no rename editor")
+        row.layoutSubtreeIfNeeded()
+        #expect(!field.drawsBackground, "the rename field draws a second fill over the list row")
+        #expect(row.closeSlot.made.map { $0.isHidden || $0.alphaValue == 0 } == true, "the list row's close x stayed visible while renaming")
         let editing = try Self.editorPen(field)
         #expect(SidebarRenameInPlaceTests.samePixel(editing, pen, scale: scale), "the editor's text starts at \(editing), the title's at \(pen)")
         #expect(harness.list.drag == nil && harness.lifts.isEmpty, "the double-click lifted or dragged the row")
