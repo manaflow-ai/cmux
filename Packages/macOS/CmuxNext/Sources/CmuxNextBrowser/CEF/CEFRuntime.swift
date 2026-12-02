@@ -87,7 +87,7 @@ final class CEFRuntime {
                 return CEFPageRendererGC.Page(browser: browser, isCmuxPage: CEFPageRendererGC.isCmuxPage(tab.state.url), rendererClients: clients)
             }
         },
-        heapUsed: { [weak self] browser in await self?.rendererHeapUsed(browser) },
+        heapUsed: { [weak self] browser in await CEFPageRendererGC.heapUsed(of: browser, in: self) },
         collect: { [weak self] browser in
             guard let tab = self?.tabsByBrowser[browser] else { return }
             _ = try? await tab.devTools(method: "HeapProfiler.collectGarbage", params: [:], timeout: .seconds(10))
@@ -447,8 +447,7 @@ final class CEFRuntime {
         CEFStartSteps.shared.point("keychain_done")
         let read = await prep.value
         CEFStartSteps.shared.point("launch_prep_read")
-        // The Screen Sharing helper, for `useHelperLocation` in `initialize`: only for an engine that takes captures from it.
-        if case .success(let library) = loaded, library.shim.capture.isSupported { _ = await stores.pageCapture.foundHelper() }
+        await stores.pageCapture.prepareLocation(engine: try? loaded.get().shim.capture)  // before Chromium starts
         if await Self.waitForInitializeGate(initializeAfter) { CEFStartSteps.shared.point("first_frame_waited") }
         // Another awaiter finished first, or the app began to quit.
         if let error = startError() { throw error }
@@ -743,7 +742,6 @@ final class CEFRuntime {
         let locale = library.locale
         logger.info("CEF locale \(locale.locale, privacy: .public), accept-languages \(locale.acceptLanguages, privacy: .public)")
         let context = Unmanaged.passUnretained(self).toOpaque()
-        stores.pageCapture.useHelperLocation()
         // Chromium never opens a window (fork API 8) nor focuses a page of its own.
         shim.setWindowRequestHandler(cefWindowRequestCallback)
         shim.setFocusRequestHandler(cefFocusRequestCallback)
