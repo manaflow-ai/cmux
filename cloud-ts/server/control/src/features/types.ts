@@ -51,11 +51,15 @@ export interface Feature {
    * (e.g. boot from an environment's snapshot). Return null to fall through.
    */
   placeThread?(req: CreateThreadRequest, principal: Principal | null, ctx: FeatureCtx): Promise<{ machineId: string } | null>;
-  /** Runs after the machine is linked, before session.start (e.g. clone the repo). */
+  /**
+   * Runs after the machine is linked, before session.start (e.g. clone the repo). `context` is
+   * text put in front of the first prompt (e.g. team knowledge); the stored user event keeps
+   * the person's own words.
+   */
   beforeSessionStart?(
     a: { thread: ThreadInfo; machine: MachineInfo; req: CreateThreadRequest },
     ctx: FeatureCtx,
-  ): Promise<{ cwd?: string; env?: Record<string, string> } | void>;
+  ): Promise<{ cwd?: string; env?: Record<string, string>; context?: string } | void>;
   onThreadCreated?(thread: ThreadInfo, principal: Principal | null, ctx: FeatureCtx): void;
   onThreadEvent?(thread: ThreadInfo, e: StoredEvent, ctx: FeatureCtx): void;
   onMachineExt?(machineId: string, msg: Ext, ctx: FeatureCtx): void;
