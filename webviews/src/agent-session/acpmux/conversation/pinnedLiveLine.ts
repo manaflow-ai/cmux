@@ -58,9 +58,6 @@ type Pinned = {
   painted?: number;
   /// The reader took the view: the line and its clips hold where they are drawn.
   held?: boolean;
-  /// The thread offset this placement pass already drew the pin against (the chase's frame draws it
-  /// before the pass's glides start), cleared as the pass begins (`notePinPass`).
-  drawnThisPass?: number;
   /// The nearest row over the line when it was taken, and its layout bottom: a pass that finds the line
   /// where it was under the same row keeps the pin as it is (`pinLiveLine`).
   first: Element | null;
@@ -221,7 +218,6 @@ export function drawPinned(thread: HTMLElement, x: number): void {
 function drawPinRows(thread: HTMLElement, rows: Pinned, x: number): void {
   rows.cap = Math.max(0, Math.min(rows.cap, x));
   rows.x = x;
-  rows.drawnThisPass = x;
   // Held back by what the thread is drawn away past the line's cap.
   const held = x - rows.cap;
   // Read every gliding offset before changing any row's translate or clip: first the rows the held
@@ -277,19 +273,12 @@ export function pinnedLiveRow(thread: HTMLElement | null): HTMLElement | undefin
 /// `geometry`: a size observer can settle DOM heights before another placement takes the pin. Rebuild
 /// only the span its held position reaches, plus the first clear predecessor; chase frames keep using
 /// that cache without layout reads. Retain the pin's cap and held offset, so this refresh moves no line.
-/// `unchanged`: the pass's glides started, ended or retargeted nothing (tailGlide `place` returned false).
-/// A pin this pass already drew at this same offset then draws the same translate and clips again, so it
-/// is not drawn: that draw read every animation in the thread (`playingOn`) after the chase's writes, a
-/// forced layout and style recalc a streamed frame (bench/orchestrator-16.bench.ts ORCH_LAYOUT=1,
-/// 5.5 ms/s of layout and 8.8 ms/s of style).
-export function refreshPinned(thread: HTMLElement | null, geometry = false, unchanged = false): void {
+export function refreshPinned(thread: HTMLElement | null, geometry = false): void {
   if (!thread) return;
   const rows = pinned.get(thread);
   if (!rows) return;
   if (!geometry) {
-    const x = threadY(thread);
-    if (unchanged && !rows.held && rows.drawnThisPass === x) return;
-    drawPinned(thread, x);
+    drawPinned(thread, threadY(thread));
     return;
   }
   const previous = rows.above;
@@ -312,9 +301,7 @@ export function refreshPinned(thread: HTMLElement | null, geometry = false, unch
 /// 105 px when a steer prompt came over it in turn-transition-jumps steer-tools). O(1).
 export function notePinPass(thread: HTMLElement | null): void {
   const rows = thread ? pinned.get(thread) : undefined;
-  if (!rows) return;
-  rows.painted = rows.x - rows.cap;
-  rows.drawnThisPass = undefined;
+  if (rows) rows.painted = rows.x - rows.cap;
 }
 
 /// Pins the live line in `thread` (or unpins it, `pin` false) for this placement pass, which draws it
