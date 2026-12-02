@@ -196,36 +196,33 @@ struct TaskComposerOptionsSheet: View {
 /// one held and starts an empty one. The rows are the shared infinite-scroll list's
 /// (``PagedList``): read from the saved drafts a page at a time, at most
 /// ``TaskDraftsList/window`` of them in memory, and a draft saved while the list is open lands
-/// without moving the row being read.
+/// without moving the row being read. The first page is the drafts the store holds, so the sheet
+/// slides up with its rows drawn, as the `List` it replaced did.
 struct TaskComposerDraftsSheet: View {
     @Bindable var creator: WorkspaceCreator
     let macName: String
-    @State private var list: TaskDraftsList?
+    @State private var made = MadeOnce<TaskDraftsList>()
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        // Made in the sheet's first body pass, with its first page, and kept while it is open.
+        let list = made { TaskDraftsList(store: creator.taskDrafts, excluding: creator.taskDraft.id) }
         NavigationStack {
             Group {
-                if !creator.taskDrafts.isLoaded {
+                if !creator.taskDrafts.isLoaded, list.model.phase == .loading {
                     loading
-                } else if isEmpty {
+                } else if isEmpty(list.model) {
                     ContentUnavailableView {
                         Label("No Other Drafts", systemImage: "tray")
                     } description: {
                         Text("Leave New Task with a task you haven't started and it's saved here.")
                     }
                     .accessibilityIdentifier("taskComposer.drafts.empty")
-                } else if let list {
-                    rows(list.model)
                 } else {
-                    loading
+                    rows(list.model)
                 }
             }
-            .task {
-                let list = list ?? TaskDraftsList(store: creator.taskDrafts, excluding: creator.taskDraft.id)
-                self.list = list
-                await list.run()
-            }
+            .task { await list.run() }
             .navigationTitle("Drafts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -252,8 +249,8 @@ struct TaskComposerDraftsSheet: View {
 
     /// No other draft: the store says so before the list's first page is read (so the state shows
     /// at once), and the list says so after (the last one deleted).
-    private var isEmpty: Bool {
-        guard let model = list?.model, model.phase != .loading else { return creator.otherTaskDraftCount == 0 }
+    private func isEmpty(_ model: PagedListModel<SavedTaskDraft>) -> Bool {
+        guard model.phase != .loading else { return creator.otherTaskDraftCount == 0 }
         return model.total == 0 && model.edge == .end
     }
 
@@ -314,15 +311,14 @@ final class TaskDraftsList {
         model = PagedListModel(direction: .down, source: source, memory: .window(window))
     }
 
-    /// Follows the saved drafts' changes and reads the first page (from the list's `.task`).
+    /// Follows the saved drafts' changes and reads the first page (from the list's `.task`). The
+    /// first page was on hand when the model was made (``TaskDraftsListSource/firstPageNow()``),
+    /// so this read lands over the rows shown, as a refresh does; a list made before the store's
+    /// first read shows its rows from it.
     func run() async {
-        if model.phase == .loading {
-            async let follows: Void = model.listen()
-            await model.loadFirst()
-            await follows
-        } else {
-            await model.listen()
-        }
+        async let follows: Void = model.listen()
+        await model.loadFirst()
+        await follows
     }
 }
 
@@ -347,6 +343,11 @@ final class TaskDraftsListSource: PagedListSource {
         self.excluding = excluding
         self.pageSize = pageSize
         saved = store.changes()
+    }
+
+    /// The drafts the store holds (its newest): the sheet's first frame draws them.
+    func firstPageNow() -> PagedListPage<SavedTaskDraft>? {
+        store.firstPageNow(limit: pageSize, excluding: excluding).map { PagedListPage(items: $0.drafts, nextCursor: $0.next?.string) }
     }
 
     func page(after cursor: String?) async throws -> PagedListPage<SavedTaskDraft> {

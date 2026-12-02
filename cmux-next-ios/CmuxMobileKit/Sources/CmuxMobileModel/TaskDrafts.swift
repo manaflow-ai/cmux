@@ -342,6 +342,20 @@ public final class TaskDraftStore {
                                excluding: excluding)
     }
 
+    /// The first page from the drafts held in memory, without reading the disk, so the drafts
+    /// list draws its rows in its first frame: the newest `limit` without `excluding`, and a
+    /// cursor when more may follow (read with ``page(after:limit:excluding:)``). Nil before the
+    /// index is read, or when every draft held was deleted and the next are only on disk.
+    public func firstPageNow(limit: Int, excluding: UUID? = nil) -> TaskDraftPage? {
+        guard isLoaded else { return nil }
+        let others = drafts.filter { $0.id != excluding }
+        let page = Array(others.prefix(max(1, limit)))
+        // The drafts held are the newest of them all: more follow past the page, or on disk.
+        let more = others.count > page.count || !(holdsAll || drafts.count >= count)
+        if more, page.isEmpty { return nil }
+        return TaskDraftPage(drafts: page, next: more ? page.last.map { TaskDraftCursor($0) } : nil)
+    }
+
     /// The changes to the drafts from now on, until the caller stops reading.
     public func changes() -> AsyncStream<TaskDraftChange> {
         let (stream, continuation) = AsyncStream.makeStream(of: TaskDraftChange.self)

@@ -30,6 +30,37 @@ import UIKit
         return list.convert(attributes.frame.origin, to: nil).y
     }
 
+    /// The sheet slides up with its rows, as the `List` it replaced did: its first layout pass,
+    /// before any task or run loop turn, draws the drafts, never "Loading drafts…" (the first
+    /// page is the drafts the store holds, `TaskDraftsListSource.firstPageNow()`).
+    @Test func theSheetsFirstLayoutPassShowsTheRowsWithNoLoadingState() throws {
+        let defaults = try #require(UserDefaults(suiteName: "drafts.first.\(UUID().uuidString)"))
+        let creator = WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: MockWorkspaceCreationBackend(latency: .zero),
+                                       defaults: defaults, taskDrafts: TaskDraftStore(directory: nil))
+        for index in 0..<40 {
+            creator.taskDrafts.save(TaskDraft(prompt: "Saved task \(index)", picks: [TaskAgentPick(harness: "claude")]),
+                                    now: Date(timeIntervalSince1970: 1_000 + Double(index)))
+        }
+        let host = UIHostingController(rootView: TaskComposerDraftsSheet(creator: creator, macName: "Mac Studio"))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        // One layout pass: no await, so no task (the list's own first read) has run.
+        window.layoutIfNeeded()
+        #expect(Self.view(in: host.view, identifier: "drafts.loading") == nil, "the first frame shows the loading state")
+        #expect(Self.view(in: host.view, identifier: "taskComposer.draftsList.loading") == nil, "the first frame shows the list's loading state")
+        let list = try #require(Self.collectionView(in: host.view), "the first layout pass draws the list, not a loading state")
+        let items = (0..<list.numberOfSections).reduce(0) { $0 + list.numberOfItems(inSection: $1) }
+        #expect(items >= 40, "the first layout pass lists the 40 drafts: \(items)")
+    }
+
+    static func view(in view: UIView, identifier: String) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for sub in view.subviews { if let found = Self.view(in: sub, identifier: identifier) { return found } }
+        return nil
+    }
+
     @Test func aDraftSavedWhileTheListIsOpenMovesNothingTheyRead() async throws {
         let defaults = try #require(UserDefaults(suiteName: "drafts.shift.\(UUID().uuidString)"))
         let creator = WorkspaceCreator(store: AppStore.mock(tabMemory: .inMemory()), backend: MockWorkspaceCreationBackend(latency: .zero),

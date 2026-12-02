@@ -32,6 +32,45 @@ import Testing
         #expect(store.draftsInMemory <= TaskDraftStore.memoryLimit, "\(store.draftsInMemory) drafts held")
     }
 
+    /// The first page from the drafts held (``TaskDraftStore/firstPageNow(limit:excluding:)``, the
+    /// sheet's first frame): the newest, the composer's own left out, and a cursor that reads on
+    /// from disk with no draft skipped or listed twice.
+    @Test func theFirstPageNowIsTheNewestHeldAndReadsOnFromDisk() async throws {
+        let folder = try TaskDraftsMemoryCapTests.folder(drafts: 300)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = TaskDraftStore(directory: folder)
+        #expect(store.firstPageNow(limit: 50) == nil, "nothing before the index is read")
+        await store.load()
+        let everything = await Self.readAll(store, limit: 1_000)
+        let composer = everything[3].id
+        let first = try #require(store.firstPageNow(limit: 50, excluding: composer))
+        #expect(first.drafts.count == 50)
+        #expect(!first.drafts.contains { $0.id == composer })
+        #expect(first.drafts.first?.prompt == "Task 299")
+        let cursor = try #require(first.next, "older drafts follow on disk")
+        var all = first.drafts
+        var next: TaskDraftCursor? = cursor
+        while let at = next {
+            let page = await store.page(after: at, limit: 50, excluding: composer)
+            all += page.drafts
+            next = page.next
+        }
+        #expect(all.map(\.id) == everything.map(\.id).filter { $0 != composer }, "skipped or repeated drafts")
+        #expect(store.draftsInMemory <= TaskDraftStore.memoryLimit)
+
+        // Few drafts, all held: one page and no cursor.
+        let few = TaskDraftStore(directory: nil)
+        for index in 0..<3 {
+            few.save(TaskDraft(prompt: "Few \(index)", picks: [TaskAgentPick(harness: "claude")]),
+                     now: Date(timeIntervalSince1970: 1_000 + Double(index)))
+        }
+        let page = try #require(few.firstPageNow(limit: 50))
+        #expect(page.drafts.map(\.prompt) == ["Few 2", "Few 1", "Few 0"])
+        #expect(page.next == nil)
+        #expect(TaskDraftStore(directory: nil).firstPageNow(limit: 50).map { $0.drafts.isEmpty && $0.next == nil } == true,
+                "no drafts: an empty page at once (the empty state), not nil")
+    }
+
     /// Saves and deletes not on disk yet (a failed write's included) show in the pages as they are.
     @Test func pagesShowChangesNotOnDiskYet() async throws {
         let folder = try TaskDraftsMemoryCapTests.folder(drafts: 300)
