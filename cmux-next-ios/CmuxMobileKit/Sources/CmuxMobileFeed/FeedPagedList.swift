@@ -242,6 +242,14 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         }
         #if DEBUG
         if FeedStressRig.shared.config.autoscrollPasses != nil { FeedScreenRig.scroller.attach(scroll) }
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] == "1" { recordShownFrames() }
+        FeedShiftProbe.shared.attach(scroll, rowCount: { [weak self] in self?.rows.count ?? 0 }, rowTops: { [weak self] in
+            guard let self, let list = self.list else { return [] }
+            return self.cells.allObjects.compactMap { cell in
+                guard cell.window != nil, cell.isDescendant(of: list), let id = cell.layout?.key.item.id else { return nil }
+                return (id, cell.convert(cell.bounds, to: list).minY)
+            }
+        })
         #endif
     }
 
@@ -254,6 +262,9 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
 
     private func scrolled() {
+        #if DEBUG
+        if let list { FeedShiftProbe.shared.scrolled(list) }
+        #endif
         syncWebBodies()
     }
 
@@ -616,6 +627,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         let inset = FeedReplyReveal.bottomInset(keyboardUp: top != nil, covered: top.map { max(0, list.bounds.maxY - $0) } ?? 0,
                                                 systemInset: list.adjustedContentInset.bottom - list.contentInset.bottom, room: bottomRoom)
         guard abs(list.contentInset.bottom - inset) > 0.25 else { return }
+        trace("bottom inset \(Int(list.contentInset.bottom))->\(Int(inset)) keyboard=\(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none")")
         list.contentInset.bottom = inset
         list.verticalScrollIndicatorInsets.bottom = inset
     }
@@ -636,7 +648,12 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
             systemInset: inset.bottom - list.contentInset.bottom, ownInset: list.contentInset.bottom,
             minOffset: -inset.top, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
         ) else { return }
+        trace("reply \(id) (\(why)) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
+        #if DEBUG
+        FeedShiftProbe.shared.correcting { list.contentOffset.y = y }
+        #else
         list.contentOffset.y = y
+        #endif
     }
 
     private func withKeyboardAnimation(_ changes: @escaping () -> Void) {
@@ -658,7 +675,71 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         collection.scrollToItem(at: IndexPath(item: index, section: 1), at: .top, animated: animated && !reducesMotion())
     }
 
+    // MARK: Trace (DEBUG)
+
+    /// DEBUG: what moved the list (a reply field shown, the keyboard's inset), newest last, as the list's
+    /// accessibility value (UI tests attach it). Release: nothing.
+    private func trace(_ line: @autoclosure () -> String) {
+        #if DEBUG
+        jumpTrace.append(String(format: "%.2f ", CACurrentMediaTime()) + line())
+        if jumpTrace.count > traceCap { jumpTrace.removeFirst(jumpTrace.count - traceCap) }
+        list?.accessibilityValue = jumpTrace.joined(separator: "\n") + FeedShiftProbe.shared.stackText
+        #endif
+    }
+
     #if DEBUG
+    @ObservationIgnored private var jumpTrace: [String] = []
+    @ObservationIgnored private var traceCap = 40
+    @ObservationIgnored private var shownLink: CADisplayLink?
+    @ObservationIgnored private var lastShown = ""
+
+    /// DEBUG: what the screen can show of an open reply goes to the trace as a `shown` line (its row's top,
+    /// its field and the keyboard's top, in the window) whenever it changed: each run-loop turn's commit, and
+    /// each display frame mid-animation. UI tests: CMUX_MOBILE_FEED_SHOWN_FRAMES=1.
+    func recordShownFrames() {
+        guard shownLink == nil else { return }
+        traceCap = 400
+        let link = CADisplayLink(target: FeedShownFrameTarget(self), selector: #selector(FeedShownFrameTarget.frame(_:)))
+        link.add(to: .main, forMode: .common)
+        shownLink = link
+        // Core Animation commits at the end of each turn (its observer's order is 2,000,000); this reads after it.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] observer, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+                self.recordShownFrame(committed: true)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    func recordShownFrame(committed: Bool) {
+        guard let list, let window = list.window else { return }
+        for cell in cells.allObjects where cell.window != nil {
+            guard let field = cell.shownComposer, let id = cell.layout?.key.item.id else { continue }
+            let row = Self.frame(cell, in: window, shown: !committed), box = Self.frame(field, in: window, shown: !committed)
+            let keyboard = keyboardEnd.map { window.convert($0, from: window.screen.coordinateSpace).minY }
+            let line = "shown \(id) row \(Int(row.minY.rounded())) field \(Int(box.minY.rounded()))-\(Int(box.maxY.rounded())) keyboard \(keyboard.map { "\(Int($0.rounded()))" } ?? "none")"
+            if line != lastShown {
+                lastShown = line
+                trace(line + (committed ? " (commit)" : " (frame)"))
+            }
+            return
+        }
+    }
+
+    /// Where `view` is in `window`: as committed (the model layers), or as shown now (each layer's presentation).
+    private static func frame(_ view: UIView, in window: UIWindow, shown: Bool) -> CGRect {
+        guard shown else { return view.convert(view.bounds, to: window) }
+        var layer: CALayer? = view.layer
+        var rect = (view.layer.presentation() ?? view.layer).bounds
+        while let current = layer, current !== window.layer {
+            let at = current.presentation() ?? current
+            rect = rect.offsetBy(dx: at.frame.minX - at.bounds.minX, dy: at.frame.minY - at.bounds.minY)
+            layer = current.superlayer
+        }
+        return rect
+    }
+
     func demo(_ command: DemoDirector.Command) {
         switch command {
         case .feedExpand(let id):
@@ -702,6 +783,15 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
     #endif
 }
+
+#if DEBUG
+/// The frame recorder's display-link target (a link keeps its target; the model stays weak).
+@MainActor private final class FeedShownFrameTarget: NSObject {
+    weak var model: FeedPagedModel?
+    init(_ model: FeedPagedModel) { self.model = model }
+    @objc func frame(_ link: CADisplayLink) { model?.recordShownFrame(committed: false) }
+}
+#endif
 
 /// A Feed row on PagedList: the row's UIKit view (``FeedRowCell``, placed at its ``FeedRowLayout``'s frames,
 /// no SwiftUI inside), at its layout's height.

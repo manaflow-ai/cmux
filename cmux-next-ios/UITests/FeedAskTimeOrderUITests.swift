@@ -19,7 +19,7 @@ final class FeedAskTimeOrderUITests: XCTestCase {
         app.launch()
         _ = feedChipsAfterSetup(app)
 
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 30), "the Feed's table\n\(app.debugDescription)")
         let question = list.cells["feed.row.f-question"]
         let reply = list.cells["feed.row.f-pricing"]

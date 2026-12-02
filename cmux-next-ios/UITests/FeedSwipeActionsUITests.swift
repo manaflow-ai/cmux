@@ -22,7 +22,7 @@ final class FeedSwipeActionsUITests: XCTestCase {
         if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
 
         // The Feed is a UITableView: UIKit owns its rows' swipe actions.
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 30), "the Feed's table\n\(app.debugDescription)")
         // A permission row: Deny (outermost, the full swipe) and Allow.
         let permission = list.cells["feed.row.f-permission"]

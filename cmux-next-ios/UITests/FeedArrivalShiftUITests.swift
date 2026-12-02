@@ -123,7 +123,7 @@ final class FeedArrivalShiftUITests: XCTestCase {
         _ = feedChipsAfterSetup(app)
         // Finished: only the rig's finished events, newest first, so its new rows land on top, above the reader.
         app.buttons["Finished"].firstMatch.tap()
-        let list = app.tables["feed.list"]
+        let list = app.collectionViews["feed.list"]
         XCTAssertTrue(list.waitForExistence(timeout: 20), "\(which.rawValue): no Feed list")
 
         // Placing the list, before the load starts. RestJustBelowTop: the probe places it when the signal comes.
