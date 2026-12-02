@@ -28,7 +28,6 @@ mod cmux_link;
 mod composer_outbox;
 mod feed_list_edit;
 mod follow_camera;
-mod lan;
 mod last_place;
 mod link_progress;
 mod link_side;
@@ -403,9 +402,8 @@ fn timing_marks(timeline: &Timeline) -> Vec<TimingMark> {
 pub struct LinkHandle {
     link: cmux_mobile_link::Link,
     /// The (shared, warm) signaling socket this link was dialed on; it
-    /// stays open for the next dial while the warm pool holds it. `None` for a
-    /// link resumed on a dormant tunnel (no signaling ran) or one that came up
-    /// directly on the LAN (`lan.rs`).
+    /// stays open for the next dial while the warm pool holds it.
+    /// `None` for a link resumed on a dormant tunnel (no signaling ran).
     _signaling: Option<Arc<WarmSocket>>,
     transport: Transport,
     path: tokio::sync::watch::Receiver<cmux_mobile_link::LinkPath>,
@@ -1090,18 +1088,7 @@ async fn connect_on(
     let timeline = Timeline::new();
     let transport = request.transport;
     emit(&observer, LinkEvent::Connecting { transport });
-    // The relay dial may itself come back without a socket (a dormant resume), so the race's
-    // "no socket" and the dial's fold into one. A simulated distant network (relay only, UDP blocked,
-    // proxy only, WireGuard dropped, HTTPS relay only) dials the relayed paths alone: a LAN or tailnet
-    // link would hide the path it tests (`simulation`).
-    let relayed = dial(pool, &request, &timeline);
-    let result = if simulation::Simulation::of(&request).direct_paths_off() {
-        timeline.mark("direct_paths_off");
-        relayed.await.map(|(connected, signaling)| (connected, Some(signaling)))
-    } else {
-        lan::race(&request.mac_device_id, &timeline, relayed).await
-    }
-    .map(|(connected, signaling)| (connected, signaling.flatten()));
+    let result = dial(pool, &request, &timeline).await;
     let (connected, signaling) = match result {
         Ok(ok) => ok,
         Err(error) => {
@@ -1129,7 +1116,6 @@ async fn finish_link(
         Some(socket) if connected.webrtc_media => Some(media_manager(pool, request, &connected, socket)),
         _ => None,
     };
-    lan::enroll_later(connected.link.clone(), request.mac_device_id.clone());
     let mut media_status = media.as_ref().map(cmux_mobile_link::hybrid::MediaManager::status);
     let link = connected.link.clone();
     let watcher = tokio::spawn(async move {
@@ -1202,7 +1188,6 @@ async fn finish_link(
         timeline.clone(),
         match &signaling {
             Some(socket) => current_signaling(pool, socket),
-            // A LAN direct link (lan.rs) has no socket of its own: the pool's, when one is open.
             None => pooled_signaling(pool, request),
         },
         connected.session_id.clone(),

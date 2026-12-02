@@ -175,7 +175,6 @@ pub async fn serve_with_upload_timeout(
         Some(HostService::Bundle) => crate::bundle::serve(&config, &peer, &args, &sender, receiver).await,
         Some(HostService::Version) => version(&config, &sender).await,
         Some(HostService::Api) => api(&config, &args, &sender).await,
-        Some(HostService::Lan) => crate::lan::enroll(&peer, &args, &sender).await,
         Some(HostService::Machine) => {
             let grants = machine_grants.and_then(Result::ok).unwrap_or_default();
             let name = std::env::var("CMUX_MOBILE_DEVICE_NAME").unwrap_or_else(|_| crate::config::hostname());
@@ -367,10 +366,6 @@ pub fn capabilities(config: &ServiceConfig) -> Vec<&'static str> {
     }
     if crate::site_data::enabled() && control::enabled() {
         out.push(names::SITE_DATA_HANDOFF);
-    }
-    if crate::lan::running() {
-        // The phone may enroll for the LAN direct path (`lan`, lan.rs).
-        out.push(crate::lan::CAPABILITY);
     }
     if crate::try_pr::available() {
         out.push(crate::try_pr::CAPABILITY);

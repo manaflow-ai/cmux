@@ -285,10 +285,6 @@ public final class SettingsStore {
     /// Settings → Transport → Align Keepalives (off by default): every keepalive goes out on
     /// one 10 s beat. Read by the dial and by the app's timers (`KeepaliveBeat`) through the same key.
     public var alignKeepalives: Bool { didSet { save(alignKeepalives, "alignKeepalives") } }
-    /// Settings → Transport → Direct on Wi-Fi (on by default): talk to a Mac directly when the
-    /// phone and the Mac share a network. Off: always the relay. Read at each dial
-    /// (`FFIMacLinkDialer`) through the same key.
-    public var lanDirect: Bool { didSet { save(lanDirect, "lanDirect") } }
     /// Settings → Transport → Tailscale Carrier (off by default). Read at each dial
     /// (`FFIMacLinkDialer.applyTailnetCarrierToCore`) through the same key.
     public var tailnetCarrier: TailnetCarrier { didSet { save(tailnetCarrier.rawValue, "tailnetCarrier") } }
@@ -377,7 +373,6 @@ public final class SettingsStore {
         // Saved now: the dial reads this key, and the earlier switch is retired below.
         defaults.set(ultra.rawValue, forKey: "cmuxMobile.settings.ultra")
         alignKeepalives = bool("alignKeepalives", false)
-        lanDirect = bool("lanDirect", true)
         tailnetCarrier = string("tailnetCarrier").flatMap(TailnetCarrier.init(rawValue:)) ?? .off
         quietCloudConnect = bool("quietCloudConnect", false)
         tailscaleFallback = bool("tailscaleFallback", false)

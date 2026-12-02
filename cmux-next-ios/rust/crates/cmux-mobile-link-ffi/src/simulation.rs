@@ -3,9 +3,8 @@
 //! (`CMUX_MOBILE_DEV_*`, which `review.sh`'s relay-only relaunch and the simulator soaks set).
 //!
 //! Read in one place so every path of a dial agrees: the relayed dial's options (`dial_options`), and
-//! the two direct racers beside it, the enrolled LAN dial (`lan::race`) and the nearby Mac's hub dial
-//! (`local_link::dial_local`). Each simulation is a network where the phone must not reach the Mac
-//! directly, so both racers sit it out. Before, the LAN race read none of them and the hub dial only the
+//! the direct racer beside it, the nearby Mac's hub dial (`local_link::dial_local`). Each simulation
+//! is a network where the phone must not reach the Mac directly, so the racer sits it out. Before, the LAN race read none of them and the hub dial only the
 //! request's own fields: a phone with Local Network access, launched with `CMUX_MOBILE_DEV_RELAY_ONLY=1`,
 //! linked over the LAN and the hand-off's relay-only check failed.
 
