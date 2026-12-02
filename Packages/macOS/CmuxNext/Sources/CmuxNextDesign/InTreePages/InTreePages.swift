@@ -46,7 +46,10 @@ public final class InTreePages {
         descriptor: TunableDescriptor(
             key: key, section: section, label: "Pages in the window's view tree",
             help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 39; an older engine keeps child-window pages. The default is this build's own (the CMUX_IN_TREE_PAGES environment variable, else On for a build tagged in-tree-pages).",
-            kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable"),
+            kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable",
+            // Latched once at launch (`latch`, which reads the file through `settledOverride`): Debug Settings shows
+            // "Needs relaunch" and `debug.tunables` reports `applies: false` for a change this launch did not take.
+            readCadence: .launch),
         defaultValue: false)
 
     public static var all: [TunableDescriptor] { [tunable.descriptor] }
