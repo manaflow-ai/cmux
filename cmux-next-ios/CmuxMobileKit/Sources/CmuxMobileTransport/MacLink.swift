@@ -4,11 +4,16 @@ import Foundation
 public enum TransportKind: String, CaseIterable, Codable, Sendable {
     case webRTC = "webrtc"
     case wireGuard = "wireguard"
+    /// Tailscale only: plain TCP over the person's tailnet, through the
+    /// Tailscale app's VPN (PROTOCOL.md "Tailscale-only links"). The built-in
+    /// WireGuard never runs.
+    case tailnet = "tailnet"
 
     public var displayName: String {
         switch self {
         case .webRTC: "WebRTC"
         case .wireGuard: "WireGuard"
+        case .tailnet: "Tailscale"
         }
     }
 }
@@ -252,6 +257,23 @@ public struct LinkError: Error, Equatable, Sendable {
     /// known (`cmux_mobile_link_ffi::NETWORK_BLOCKED`); the message is the
     /// record as JSON (``NetworkBlock``).
     public static let networkBlocked = "network_blocked"
+    /// Tailscale only: this iPhone has no tailnet address (the Tailscale app is off).
+    public static let tailscaleOffPhone = "tailscale_off_phone"
+    /// Tailscale only: the Mac has no tailnet address.
+    public static let tailscaleOffMac = "tailscale_off_mac"
+    /// Tailscale only: the Mac's tailnet addresses did not answer.
+    public static let tailscaleUnreachable = "tailscale_unreachable"
+    /// Tailscale only: the Mac never answered the dial (an older cmux, or it slept).
+    public static let tailscaleNoAnswer = "tailscale_no_answer"
+    /// Tailscale only: the cmux service does not relay the dial yet.
+    public static let tailscaleUnsupported = "tailscale_unsupported"
+
+    /// Whether this failure means Tailscale itself is not usable for this dial (the
+    /// built-in transport may still reach the Mac): what the fallback switch acts on.
+    public var isTailscaleUnavailable: Bool {
+        [Self.tailscaleOffPhone, Self.tailscaleOffMac, Self.tailscaleNoAnswer, Self.tailscaleUnsupported,
+         Self.tailscaleUnreachable].contains(code)
+    }
 
     public init(code: String, message: String) {
         self.code = code
@@ -262,23 +284,36 @@ public struct LinkError: Error, Equatable, Sendable {
 /// What a person reads for a link error: never the code or the type.
 extension LinkError: LocalizedError {
     /// The codes with fixed copy: a fragment for status lines ("WebRTC failed: …")
-    /// and a sentence for alerts and failure states. None asks the person to repeat the step: the link
-    /// redials on its own (backoff, the Mac's signal, foreground), so allowing the iPhone or
-    /// opening cmux on the Mac is noticed without the person repeating anything.
+    /// and a sentence for alerts and failure states.
     private var known: (reason: String, sentence: String)? {
         switch code {
         case _ where isTimeout:
             return (reason: LinkError.timeoutReason, sentence: LinkError.timeoutSentence)
         case "not_admitted":
             return (reason: "the Mac refused this phone",
-                    sentence: "Your Mac didn't allow this iPhone. Allow it on your Mac.")
+                    sentence: "Your Mac didn't allow this iPhone. Allow it on your Mac, then try again.")
         case "offline":
-            return (reason: "the Mac is offline", sentence: "Your Mac isn't connected. Open cmux on your Mac.")
+            return (reason: "the Mac is offline", sentence: "Your Mac isn't connected. Open cmux on your Mac, then try again.")
         case LinkError.unauthorized:
             return (reason: "the cmux service refused the request", sentence: "Your session expired. Sign in again.")
         case LinkError.networkBlocked:
             let block = NetworkBlock(json: message)
             return (reason: block.reason, sentence: block.sentence)
+        case LinkError.tailscaleOffPhone:
+            return (reason: "Tailscale is off on this iPhone",
+                    sentence: "Tailscale isn't connected on this iPhone. Open the Tailscale app and connect, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleOffMac:
+            return (reason: "Tailscale is off on the Mac",
+                    sentence: "Tailscale isn't running on your Mac. Connect Tailscale on the Mac, or turn off Tailscale Only in Settings → Transport.")
+        case LinkError.tailscaleUnreachable:
+            return (reason: "the Mac isn't reachable on your tailnet",
+                    sentence: "Your Mac isn't reachable on your tailnet. Make sure both devices are on the same tailnet and the Mac is awake.")
+        case LinkError.tailscaleNoAnswer:
+            return (reason: "the Mac's cmux can't take Tailscale Only yet",
+                    sentence: "Your Mac can't take a Tailscale Only connection yet. Update cmux on your Mac and make sure it's awake, then try again.")
+        case LinkError.tailscaleUnsupported:
+            return (reason: "Tailscale Only isn't available yet",
+                    sentence: "The cmux service doesn't support Tailscale Only yet. Turn it off in Settings → Transport for now.")
         default:
             return nil
         }
@@ -291,7 +326,7 @@ extension LinkError: LocalizedError {
     /// A status line's fragment for a timeout: the connection is being re-established.
     public static let timeoutReason = "reconnecting to the Mac"
     /// A failure state's sentence for a timeout that outlasted the quiet retries.
-    public static let timeoutSentence = "Can't reach your Mac right now. Make sure it's awake and cmux is open."
+    public static let timeoutSentence = "Can't reach your Mac right now. Make sure it's awake and cmux is open, then try again."
 
     /// The Mac's or the link's own message, when it reads as a sentence for a person (never
     /// for a timeout: that message is a diagnostic).
@@ -313,7 +348,7 @@ extension LinkError: LocalizedError {
     /// A sentence: the Mac's own message when it is prose, else the code's copy.
     public var errorDescription: String? {
         if code == LinkError.unauthorized { return known?.sentence }
-        return proseMessage ?? known?.sentence ?? "Something went wrong talking to your Mac."
+        return proseMessage ?? known?.sentence ?? "Something went wrong talking to your Mac. Try again."
     }
 }
 

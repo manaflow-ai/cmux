@@ -44,6 +44,9 @@ export type AgentSessionTheme = {
   /// the running line's words (acpmux conversation/agentSignatureModel.ts). Absent or false draws nothing
   /// and asks acpmux for nothing.
   agentSignature?: boolean;
+  /// Whether a slow command offers "Run on a bigger machine" (acpmux conversation/runElsewhereModel.ts).
+  /// Off by default: absent or false shows no chip and asks acpmux for no plan.
+  runElsewhere?: boolean;
   /// A collapsed tool run's look (acpmux toolRunLook.ts): `kind` (absent), `pencil`, `quiet` or
   /// `quiet-pencil`. Only the gallery sends it, for the versions it keeps beside the default.
   toolRunLook?: string;

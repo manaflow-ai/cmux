@@ -21,8 +21,8 @@
 # persisted copy. The persisted file always mirrors the newest boot env.
 
 # The edge terminates the coderouter session with the platform CA it
-# installs at boot (Freestyle's freestyle-tls.crt, or cmux-vmd-edge.crt on an
-# own host, which cmux-vmd writes with --edge). curl, python, bun, and codex
+# installs at boot (Freestyle's freestyle-tls.crt, or the second file below on
+# other hosts). curl, python, bun, and codex
 # trust the system store; Node (Claude Code, pi) does not, so point it at the
 # CA when present. A user-set NODE_EXTRA_CA_CERTS wins.
 if [ -z "${NODE_EXTRA_CA_CERTS-}" ]; then

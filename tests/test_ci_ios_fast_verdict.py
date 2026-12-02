@@ -324,6 +324,75 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(seen[1][1]["description"]), 140)
 
 
+    def post_against(self, answers, env):
+        """post_status against ANSWERS (token -> list of (status, headers)), the clock moved by its sleeps."""
+        clock, slept, asked = [1000.0], [], []
+
+        def fake(req, seconds=0, **kw):
+            token = req.headers["Authorization"].split()[-1]
+            asked.append(token)
+            queue = answers[token]
+            status, headers = queue.pop(0) if len(queue) > 1 else queue[0]
+            body = b'{"message": "API rate limit exceeded for installation."}' if status == 403 else b"{}"
+            return status, body, headers
+
+        def sleep(s):
+            slept.append(s)
+            clock[0] += s
+
+        old = (fv.gh_http.request, fv.time.sleep)
+        fv.gh_http.request, fv.time.sleep = fake, sleep
+        try:
+            with mock.patch.dict(os.environ, env, clear=False), contextlib.redirect_stderr(io.StringIO()):
+                for k in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT", "GH_HTTP_DEADLINE_S"):
+                    if k not in env:
+                        os.environ.pop(k, None)
+                ok = fv.post_status("success", "d", "o/r", "abc", list(answers), pause=0,
+                                    clock=lambda: clock[0], now=lambda: clock[0])
+        finally:
+            fv.gh_http.request, fv.time.sleep = old
+        return ok, slept, asked
+
+    def test_a_rate_limit_on_every_live_token_waits_for_its_reset(self) -> None:
+        # Jobs 141764218409, 141701361944, 141697724686: GITHUB_TOKEN refused for its hour with the reset 5-25 min
+        # out, both pool tokens 401, and the job went red at 240 s; its rerun posted.
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1000 + 1200)})
+        ok, slept, asked = self.post_against({"job": [limited, (201, {})], "pool1": [(401, {})], "pool2": [(401, {})]},
+                                             {"JOB_END_EPOCH": str(1000 + 3840)})
+        self.assertTrue(ok)
+        self.assertEqual(len(slept), 1)
+        self.assertAlmostEqual(slept[0], 1203, delta=2)
+        self.assertEqual(asked, ["job", "pool1", "pool2", "job"])
+
+    def test_the_soonest_reset_of_several_limited_tokens_is_waited(self) -> None:
+        ok, slept, _ = self.post_against({
+            "app": [(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1300"}), (201, {})],
+            "job": [(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "2000"})]},
+            {"JOB_END_EPOCH": "5000"})
+        self.assertTrue(ok)
+        self.assertAlmostEqual(slept[0], 303, delta=2)
+
+    def test_a_reset_past_the_jobs_bound_is_not_waited(self) -> None:
+        limited = (403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(1000 + 1200)})
+        ok, slept, _ = self.post_against({"job": [limited]}, {"JOB_END_EPOCH": str(1000 + 240)})
+        self.assertFalse(ok)
+        self.assertEqual(slept, [])
+
+    def test_a_non_quota_refusal_is_three_rounds(self) -> None:
+        ok, slept, asked = self.post_against({"job": [(500, {})]}, {})
+        self.assertFalse(ok)
+        self.assertEqual(asked, ["job"] * 3)
+
+    def test_status_job_waits_an_hour_and_posts_with_the_app_token_first(self) -> None:
+        for name in ("pr-router.yml", "ios-fast-verdict-dispatch.yml"):
+            text = (ROOT / ".github/workflows" / name).read_text()
+            job = text[text.index("  ios-fast-status:"):]
+            job = job[:job.index("python3 -I scripts/ci/ios_fast_verdict.py status")]
+            self.assertIn("timeout-minutes: 65", job, name)
+            self.assertIn('GH_HTTP_DEADLINE_S: "3840"', job, name)
+            self.assertIn("TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }}", job, name)
+
+
 class ReuseTest(unittest.TestCase):
     """A head whose cmux/ios-fast passed on the same iOS inputs takes no Mac again (30 of 156 jobs, 405 of 2154 Mac
     min in the 4 h to 2026-11-27 23:00Z)."""
@@ -1024,6 +1093,62 @@ class LinuxAppBuildTest(unittest.TestCase):
         jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
         run = next(s for s in jobs["ios-fast"]["steps"] if "ios_fast_verdict.sh" in s.get("run", ""))
         self.assertEqual(run["env"]["CMUX_IOS_APP_BUILD_LINUX"], "${{ vars.CMUX_IOS_APP_BUILD_LINUX || 'shadow' }}")
+
+
+
+class FailedCaseRerunTest(unittest.TestCase):
+    """cmux#70817 run 46566464554: the Macs' /bin/bash 3.2 has no mapfile, so after real failures the verdict died on
+    "failed_ids: unbound variable" and never named the failed tests. The rerun block runs here under set -u with
+    mapfile and readarray disabled, as bash 3.2 has them."""
+
+    SCRIPT = (ROOT / "scripts/ci/ios_fast_verdict.sh").read_text()
+
+    def run_block(self, failed: str, test_exit: int, rerun_exit: int) -> tuple[int, str]:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        (d / "cmux-next-ios/CmuxMobileKit").mkdir(parents=True)
+        (d / "scripts/ci").mkdir(parents=True)
+        (d / "scripts/ci/hung_test_watchdog.py").write_text(
+            "import sys\nprint('RERUN', *sys.argv[1:])\nsys.exit(%d)\n" % rerun_exit)
+        failed_file = d / "failed.txt"
+        failed_file.write_text(failed)
+        block = self.SCRIPT[self.SCRIPT.index("    # FLAKE_RERUN_ALONE"):
+                            self.SCRIPT.index('phase "kit rerun of the failed cases"')]
+        body = "\n".join([
+            "enable -n mapfile readarray", "set -uo pipefail", f"tmp={d}", f"failed_file={failed_file}",
+            f"GITHUB_WORKSPACE_ROOT={d}", f"summary={d}/summary.md", "width=4", "status=1",
+            f"test_exit={test_exit}", "test_common=(-scheme X)", 'phase() { echo "phase $1"; }',
+            "if true; then", block, "    fi", "fi", 'echo "STATUS=$status"'])
+        r = subprocess.run(["bash", "-c", body], cwd=d, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_failures_are_named_and_rerun_without_mapfile(self) -> None:
+        code, out = self.run_block("A/B/one()\nA/B/two()\n", test_exit=65, rerun_exit=0)
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("unbound variable", out)
+        self.assertNotIn("command not found", out)
+        self.assertIn("rerunning 2 failed case(s) alone: A/B/one() A/B/two()", out)
+        self.assertIn("-only-testing:A/B/one() -only-testing:A/B/two()", out)
+        self.assertIn("STATUS=0", out)
+
+    def test_a_second_failure_stays_red(self) -> None:
+        code, out = self.run_block("A/B/one()\n", test_exit=65, rerun_exit=1)
+        self.assertNotIn("unbound variable", out)
+        self.assertIn("STATUS=1", out)
+
+    def test_no_failed_ids_is_no_crash(self) -> None:
+        # A crash before any case result (an empty file, or no trailing newline) reads as zero ids, not a crash.
+        for failed in ("", "A/B/one()"):
+            code, out = self.run_block(failed, test_exit=65, rerun_exit=0)
+            self.assertNotIn("unbound variable", out)
+            self.assertEqual(code, 0, out)
+
+    def test_no_bash4_only_builtins(self) -> None:
+        # The Macs run /bin/bash 3.2: no mapfile/readarray, associative arrays, case-folding expansions or wait -n.
+        code = "\n".join(l for l in self.SCRIPT.splitlines() if not l.lstrip().startswith("#"))
+        for pattern in (r"\bmapfile\b", r"\breadarray\b", r"declare -A", r"\$\{\w+(,,|\^\^)\}", r"wait -n"):
+            self.assertIsNone(re.search(pattern, code), pattern)
 
 
 if __name__ == "__main__":
