@@ -14,9 +14,10 @@
 //! the cursor (used by the quit census, which does not subscribe to changes).
 //!
 //! `peer`, `status`, `localOnly`, `topLevelOnly`, `excludeStatus`, `query` and `archived` narrow
-//! the list before it is paged (`query`, `archived`: `session_list_search.rs`) (`topLevelOnly`: no side chat and no session another chat's agent started, the rows a
-//! chat list shows on their own, `session_order::top_level_summary`). A caller that only needs this daemon's live sessions can therefore
-//! avoid walking the peer mirror. Only
+//! the list before it is paged (`topLevelOnly`: no side chat and no session another chat's agent
+//! started, the rows a chat list shows on their own, `session_order::top_level_summary`; `query`
+//! and `archived`: a search, `session_list_search.rs`). A caller that only needs this daemon's
+//! live sessions can therefore avoid walking the peer mirror. Only
 //! `_acpmux/sessions` takes them: a watch streams every session's changes, so
 //! a filtered first page would promise a scope its events do not keep
 //! (`refuse_watch_filters`).
@@ -277,6 +278,11 @@ pub(crate) fn refuse_watch_filters(params: &Value) -> Result<(), RpcError> {
     if crate::session_list_search::ListSearch::of(params)?.is_some() {
         return Err(RpcError::invalid_params(
             "query and archived filter _acpmux/sessions only: a watch streams every session",
+        ));
+    }
+    if params.get("ids").is_some_and(|ids| !ids.is_null()) {
+        return Err(RpcError::invalid_params(
+            "ids reads _acpmux/sessions only: a watch streams every session",
         ));
     }
     for name in [

@@ -62,6 +62,20 @@ import Testing
         }
         func openChatFolderInTerminal(_ tab: WorkspaceTab, in workspace: Workspace) async throws -> WorkspaceTab { throw WorkspaceCreationError("no") }
         func stopAgentChat(_ chat: AgentChatListing, on macID: String) async throws {}
+
+        // What the Mac told this phone live (CHATS-LIVE).
+        var revision = 0
+        var told: Set<String> = []
+        var live: [String: AgentChatLive] = [:]
+        func agentChatsRevision(on macID: String) -> Int { revision }
+        func agentChatChanges(on macID: String, since: Int) -> AgentChatChanges { AgentChatChanges(revision: revision, ids: told) }
+        func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { live[id] }
+        /// The Mac tells this phone chat `id` changed to `state` (nil: it went).
+        func tell(_ id: String, _ state: AgentChatLive?) {
+            revision += 1
+            told = [id]
+            live[id] = state
+        }
     }
 
     /// Ten thousand chats; c3 and c9995 archived, c7 about the ledger, c9 about LED lights, c9990
@@ -240,6 +254,25 @@ import Testing
         // The first page's 100 chats less c3 (archived) and c7 (just archived).
         #expect(model.visible.count == 98)
         #expect(model.edge == .more)
+    }
+
+    /// CHATS-LIVE while a search shows: a match takes the state the Mac tells (its Working dot) in
+    /// place, and a match told gone leaves; no match moves.
+    @Test func aMatchShownFollowsTheMac() async throws {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        model.query = "app5"
+        await model.searchOnMac()
+        let shown = model.visible.map(\.id)
+        let match = try #require(shown.dropFirst(3).first)
+        mac.tell(match, AgentChatLive(id: match, title: "Chat number 26", status: "running", updatedAt: nil,
+                                      lastPrompt: nil, archived: false, local: true))
+        model.liveChanged()
+        #expect(model.visible.map(\.id) == shown)
+        #expect(model.visible.first { $0.id == match }?.status == "running")
+        mac.tell(match, nil)
+        model.liveChanged()
+        #expect(model.visible.map(\.id) == shown.filter { $0 != match })
     }
 
     @Test func theSearchShown() {

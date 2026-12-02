@@ -116,7 +116,7 @@ public final class AgentChatsModel {
     }
 
     /// The first page (again, for pull to refresh: `pulled`, whose own control shows progress).
-    /// A search shown is asked again too.
+    /// A search shown is asked of the Mac again too.
     public func load(pulled: Bool = false) async {
         // Asked for by the person (or the screen opening): the patience starts over.
         retryTask?.cancel()
@@ -124,7 +124,7 @@ public final class AgentChatsModel {
         interruptedSince = nil
         retryAttempt = 0
         await loadFirstPage(pulled: pulled)
-        if let search = shownSearch, found?.search == search { await searchOnMac(refresh: true) }
+        if shownSearch != nil { await searchOnMac(refresh: true) }
     }
 
     private func loadFirstPage(pulled: Bool) async {
@@ -293,6 +293,7 @@ public final class AgentChatsModel {
             positionsValid = false
         }
         if patched || !removed.isEmpty { chats = next }
+        if found != nil { patchFound(named, backend: backend) }
         // A row that went changes the list a reopen starts from. A state patched in place does not
         // (the reopen reads the first page again at once): no write to the phone per change.
         if !removed.isEmpty { remember() }
@@ -300,6 +301,26 @@ public final class AgentChatsModel {
             toldUnlisted.formUnion(unknown)
             readHead()
         }
+    }
+
+    /// The Mac's matches a search shows take what the Mac told, as the list's rows do: a told chat's
+    /// state in place (`named`; nil: every match), and a chat told gone leaves. A match never moves.
+    private func patchFound(_ named: Set<String>?, backend: any AgentChatsBackend) {
+        guard var shown = found else { return }
+        var changed = false
+        shown.chats = shown.chats.compactMap { chat in
+            guard named?.contains(chat.id) ?? true else { return chat }
+            guard let live = backend.liveAgentChat(chat.id, on: macID) else {
+                // Told gone (purged on the Mac); a full pass keeps a match the backend doesn't hold.
+                changed = changed || named != nil
+                return named == nil ? chat : nil
+            }
+            if let was = chat.updatedAt, let told = live.updatedAt, told < was { return chat }
+            let updated = chat.applying(live)
+            changed = changed || updated != chat
+            return updated
+        }
+        if changed { found = shown }
     }
 
     /// The newest page, merged over the head: a chat started on the Mac shows at the top. One read

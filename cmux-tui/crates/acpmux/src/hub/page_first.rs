@@ -514,6 +514,77 @@ impl Hub {
         let text = |row: &Unbuilt| list.text(self, row, with_tools);
         super::list_guard::bounded(list.rows(), text, params, budget)
     }
+
+    /// `_acpmux/sessions {ids}`: the rows of the chats `ids` names that `reach` holds, newest
+    /// first as the list sorts them, none built yet, and the ids it has no row for, in the order
+    /// asked. This daemon's chats by id, in memory or evicted (none is read back into memory for
+    /// it); then, for an id that is not one of them, the peers' and the hub machines' rows with
+    /// that `sessionId`. It costs the ids asked, and a walk of the mirrored rows only when one of
+    /// them is not this daemon's.
+    pub(crate) fn rows_by_id(&self, ids: &[String], reach: Reach) -> (ListRows, Vec<String>) {
+        // The handles are copied and the map's lock let go before any metadata is read, as
+        // `session_handles` does.
+        let own: Vec<(&str, Arc<Session>)> = {
+            let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            ids.iter().filter_map(|id| Some((id.as_str(), sessions.get(id)?.clone()))).collect()
+        };
+        let mut found: HashSet<&str> = own.iter().map(|(id, _)| *id).collect();
+        let mut rows: Vec<Unbuilt> = own.into_iter().map(|(_, s)| Unbuilt::local(s)).collect();
+        for id in ids {
+            if !found.contains(id.as_str())
+                && let Some(row) = self.evicted.get(id)
+            {
+                rows.push(Unbuilt::evicted(row));
+                found.insert(id.as_str());
+            }
+        }
+        let unfound: HashSet<&str> =
+            ids.iter().map(String::as_str).filter(|id| !found.contains(id)).collect();
+        if !unfound.is_empty() {
+            let named = |row: &RemoteSession| {
+                row.summary.session_id().is_some_and(|id| unfound.contains(id))
+            };
+            let mut mirrored: Vec<Arc<RemoteSession>> = Vec::new();
+            if reach.peers {
+                let remote = self.remote_sessions.snapshot();
+                mirrored.extend(remote.in_order(None, false).filter(|r| named(r)).cloned());
+                drop(remote);
+            }
+            if reach.hub {
+                mirrored.extend(self.mesh_book_rows(named));
+            }
+            for row in mirrored {
+                if let Some(&id) = row.summary.session_id().and_then(|id| unfound.get(id)) {
+                    found.insert(id);
+                }
+                rows.push(Unbuilt::mirrored(row));
+            }
+        }
+        sort_rows(&mut rows);
+        let states = if reach.is_own() { HashMap::new() } else { self.peer_link_states() };
+        let missing = ids.iter().filter(|id| !found.contains(id.as_str())).cloned().collect();
+        (ListRows { rows, states }, missing)
+    }
+
+    /// [`Self::rows_by_id`]'s reply: `{"sessions": [...], "missing": [...]}`, each row found built
+    /// as a list builds it (no tools) and cut to its share of `budget` bytes
+    /// (`list_guard::fit_row`), so every row found goes and no cursor is needed.
+    pub(crate) fn rows_by_id_text(&self, ids: &[String], reach: Reach, budget: usize) -> String {
+        let (list, missing) = self.rows_by_id(ids, reach);
+        let share = budget / list.rows().len().max(1);
+        let mut text = String::from("{\"sessions\":[");
+        for (at, row) in list.rows().iter().enumerate() {
+            let built = list.text(self, row, false);
+            if at > 0 {
+                text.push(',');
+            }
+            text.push_str(&super::list_guard::fit_row(&built, row, share));
+        }
+        text.push_str("],\"missing\":");
+        text.push_str(&Value::from(missing).to_string());
+        text.push('}');
+        text
+    }
 }
 
 impl Hub {

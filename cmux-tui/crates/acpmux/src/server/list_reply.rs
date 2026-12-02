@@ -72,6 +72,7 @@ fn whole(params: &Value) -> bool {
         "query",
         "archived",
         "idsOnly",
+        "ids",
     ]
     .into_iter()
     .all(unset)
@@ -219,6 +220,9 @@ async fn list(
     if crate::hub::session_pages::bool_filter(params, "pendingOnly")? {
         return pending(hub, raw, params);
     }
+    if params.get("ids").is_some_and(|ids| !ids.is_null()) {
+        return by_ids(hub, conn, params).await;
+    }
     if crate::hub::session_pages::bool_filter(params, "idsOnly")? {
         return ids_page(hub, conn, params);
     }
@@ -260,10 +264,75 @@ pub(super) fn ids_reply(ids: Vec<String>, next: Option<Value>) -> Value {
     json!({"sessions": [], "sessionIds": ids, "more": more, "nextCursor": next.unwrap_or(Value::Null)})
 }
 
+/// The most chats one `_acpmux/sessions {ids}` read names.
+pub(super) const IDS_MOST: usize = 64;
+
+/// `_acpmux/sessions {ids}` (capability `session-list-ids-v1`): the rows of the chats `ids`
+/// names, newest first and built as a list page builds them, and as `missing` the ids it has no
+/// row for, in the order asked. For a client that holds part of the list and needs a few rows it
+/// does not hold (the phone's capped link hub: a chat a screen shows, a workspace row's chat
+/// title), without paging the list to find them. At most [`IDS_MOST`] ids. It takes `localOnly`
+/// and no other filter, page, order or `withTools`, and every row it finds goes, each cut to its
+/// share of the reply's bytes (`Hub::rows_by_id_text`), so it has no cursor.
+async fn by_ids(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    const OTHERS: [&str; 12] = [
+        "limit",
+        "cursor",
+        "peer",
+        "status",
+        "topLevelOnly",
+        "excludeStatus",
+        "orderBy",
+        "pendingOnly",
+        "withTools",
+        "query",
+        "archived",
+        "idsOnly",
+    ];
+    // A flag sent false asks for nothing.
+    let set = |v: &Value| !v.is_null() && *v != Value::Bool(false);
+    if let Some(name) = OTHERS.into_iter().find(|k| params.get(*k).is_some_and(set)) {
+        return Err(RpcError::invalid_params(format!("ids takes no {name}")));
+    }
+    let ids = asked_ids(params)?;
+    let reach = if crate::hub::session_pages::bool_filter(params, "localOnly")? {
+        crate::hub::page_replies::Reach::OWN
+    } else {
+        reach(conn)
+    };
+    let raw = conn.raw_text;
+    // Built off the runtime's workers, as a page is.
+    let text = crate::qos::off_worker(|| {
+        within_limit(raw, LIST_PAGE_BYTES, |budget| Ok(hub.rows_by_id_text(&ids, reach, budget)))
+    })?;
+    send_list(hub, conn, text).await
+}
+
+/// `ids`: 1 to [`IDS_MOST`] chat ids, each a non-empty string, in the order asked; a repeat is
+/// read once.
+fn asked_ids(params: &Value) -> Result<Vec<String>, RpcError> {
+    let Some(Value::Array(ids)) = params.get("ids") else {
+        return Err(RpcError::invalid_params("ids must be an array of chat ids"));
+    };
+    if ids.is_empty() || ids.len() > IDS_MOST {
+        return Err(RpcError::invalid_params(format!("ids takes 1 to {IDS_MOST} chat ids")));
+    }
+    let mut asked: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(id) = id.as_str().filter(|id| !id.is_empty()) else {
+            return Err(RpcError::invalid_params("ids must hold chat ids, non-empty strings"));
+        };
+        if !asked.iter().any(|seen| seen == id) {
+            asked.push(id.to_owned());
+        }
+    }
+    Ok(asked)
+}
+
 /// `_acpmux/sessions {pendingOnly: true}`: the sessions with a pending ask
 /// (`Hub::pending_session_summaries`): it summarizes only those chats. It takes no other filter.
 fn pending(hub: &Hub, raw: bool, params: &Value) -> Result<Value, RpcError> {
-    const OTHERS: [&str; 11] = [
+    const OTHERS: [&str; 12] = [
         "limit",
         "peer",
         "status",
@@ -275,6 +344,7 @@ fn pending(hub: &Hub, raw: bool, params: &Value) -> Result<Value, RpcError> {
         "query",
         "archived",
         "idsOnly",
+        "ids",
     ];
     if let Some(name) = OTHERS.into_iter().find(|k| params.get(*k).is_some_and(|v| !v.is_null())) {
         return Err(RpcError::invalid_params(format!("pendingOnly takes no {name}")));

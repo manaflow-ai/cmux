@@ -232,3 +232,53 @@ async fn an_ids_only_page_is_its_ids_in_order_and_no_row() {
         listed(&hub, Origin::Local, &[json!({"idsOnly": true, "limit": 1, "cursor": next})]).await;
     assert_eq!(rest[0]["result"]["sessionIds"], json!([OWN]), "{}", rest[0]);
 }
+
+/// `ids` (the phone's capped link hub, paging-design 3.5): the rows of the chats named, newest
+/// first, this daemon's and a peer's, built as a list page builds them, with the ids that have
+/// none as `missing` in the order asked, and no cursor. `localOnly` leaves the peer's out. At most
+/// 64 ids, and no page, other filter or tools; a watch refuses it.
+#[tokio::test]
+async fn an_ids_read_is_those_rows_and_the_ids_with_none() {
+    let hub = hub_with_a_mirrored_row().await;
+    let too_many: Vec<String> = (0..65).map(|n| format!("c{n}")).collect();
+    let replies = listed(
+        &hub,
+        Origin::Local,
+        &[
+            json!({"ids": [OWN, "gone", "m1", OWN]}),
+            json!({"ids": ["m1", OWN], "localOnly": true}),
+            json!({"limit": 10}),
+            json!({"ids": []}),
+            json!({"ids": too_many}),
+            json!({"ids": [OWN], "limit": 5}),
+            json!({"ids": [OWN], "cursor": "k1.2"}),
+            json!({"ids": [OWN], "withTools": true}),
+            json!({"ids": [OWN], "query": "own"}),
+            json!({"ids": [OWN], "pendingOnly": true}),
+            json!({"ids": [3]}),
+            json!({"ids": OWN}),
+        ],
+    )
+    .await;
+    let result = |at: usize| replies[at]["result"].clone();
+    let ids = |at: usize| -> Vec<String> {
+        let rows = result(at)["sessions"].as_array().cloned().unwrap_or_default();
+        rows.iter().map(|row| row["sessionId"].as_str().unwrap_or_default().to_owned()).collect()
+    };
+    // The peer's row is newer (updatedAt 5) than this daemon's (1); a repeat is read once.
+    assert_eq!(ids(0), ["m1", OWN], "{}", replies[0]);
+    assert_eq!(result(0)["missing"], json!(["gone"]));
+    assert!(result(0).get("nextCursor").is_none(), "{}", replies[0]);
+    assert_eq!(ids(1), [OWN], "{}", replies[1]);
+    assert_eq!(result(1)["missing"], json!(["m1"]));
+    // Each row is the one a page of the list sends.
+    let rows = |at: usize| result(at)["sessions"].as_array().cloned().unwrap_or_default();
+    for row in rows(0) {
+        assert!(rows(2).contains(&row), "{row} is not the list's row: {}", replies[2]);
+    }
+    for refused in &replies[3..] {
+        assert!(refused.get("error").is_some(), "{refused}");
+    }
+    assert!(crate::hub::session_pages::refuse_watch_filters(&json!({"ids": [OWN]})).is_err());
+    assert!(crate::hub::session_pages::refuse_watch_filters(&json!({"ids": null})).is_ok());
+}

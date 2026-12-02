@@ -252,7 +252,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
 
     /// This Mac's acpmux once it is ready: a channel coming back (a reconnect) is waited for,
     /// bounded, rather than refused at once.
-    private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
+    func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
         guard let acpmux else {
             throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)

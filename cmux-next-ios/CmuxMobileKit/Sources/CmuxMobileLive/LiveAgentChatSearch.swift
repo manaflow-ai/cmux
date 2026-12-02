@@ -10,13 +10,18 @@ extension LiveWorkspaceCreationBackend {
     /// The acpmux capability that searches the list before it is paged (acpmux `capabilities.rs`).
     nonisolated static let chatSearchCapability = "session-list-query-v1"
 
+    /// The capability the Mac's acpmux named when it last initialized: a channel coming back keeps
+    /// it, and the search's read waits for the channel, as the list's does.
     public func searchesAgentChats(on macID: String) -> Bool {
-        canListAgentChats(on: macID) && acpmux?.capabilities.contains(Self.chatSearchCapability) == true
+        canManage(on: macID) && acpmux?.capabilities.contains(Self.chatSearchCapability) == true
     }
 
     public func agentChats(on macID: String, matching search: AgentChatSearch, cursor: String?) async throws -> AgentChatPage {
-        guard canManage(on: macID), let acpmux, acpmux.isReady else {
-            // The channel is coming back: the list says so and asks again.
+        // As the list's own read: a channel coming back is waited for, bounded.
+        let acpmux: AcpmuxHub
+        do {
+            acpmux = try await readyAcpmux(macID)
+        } catch let error as WorkspaceCreationError where error.isForPerson {
             throw ConnectionInterrupted()
         }
         let reply: JSONValue

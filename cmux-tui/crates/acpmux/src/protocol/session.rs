@@ -1116,6 +1116,11 @@ pub struct SessionsParams {
     /// (capability `session-list-query-v1`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ids_only: Option<bool>,
+    /// `_acpmux/sessions` only (a watch refuses it): the rows of these chats alone (1 to 64 ids),
+    /// newest first, with the ids it has no row for as `missing`; takes `localOnly` and no other
+    /// filter, page or `withTools`, and has no cursor (capability `session-list-ids-v1`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ids: Option<Vec<String>>,
 }
 
 /// `_acpmux/usage` (capability `session-usage-v1`): what Session Info's Usage reads.
@@ -1172,6 +1177,10 @@ pub struct SessionsResult {
     /// whether its `nextCursor` reads more.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_ids: Option<Vec<String>>,
+    /// With `ids`: the ids asked that this daemon has no row for (a chat purged, or never
+    /// listed here), in the order asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<Vec<String>>,
     /// With `follow`: the rows that went since `afterSeq`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub gone: Option<Vec<GoneRow>>,

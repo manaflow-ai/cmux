@@ -97,6 +97,6 @@ pub(crate) fn summary_archived(summary: &Value) -> bool {
         || summary.get("archived") == Some(&Value::Bool(true))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "session_list_search_tests.rs"]
 mod tests;
