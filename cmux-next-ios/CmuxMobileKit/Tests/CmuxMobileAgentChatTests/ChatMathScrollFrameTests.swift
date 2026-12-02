@@ -364,6 +364,44 @@ import UIKit
         #expect(held.isEmpty, "\(held.count) of the transcript's math bodies hold a web view with no transcript: \(needs)")
     }
 
+    /// A height a math body's page draws while the transcript moves waits until the transcript rests, then goes in:
+    /// no row on screen changes height under the reader's finger. The height is the page's own message for the
+    /// body's current render (its web view's `onHeight`), sent in a frame the transcript moves in, so the check does
+    /// not depend on when a page happens to report: `mathScrollsInDrawnAndNoRowResizesWhileTheTranscriptMoves` sees
+    /// a body resize while moving only if a page reports mid-drag, which a fast host may never do (a SwiftUI body
+    /// that took its height while moving went unnoticed there).
+    @Test func aHeightDrawnWhileTheTranscriptMovesWaitsUntilItRests() async throws {
+        let rig = try await Self.rig(turns: 40, salt: " (\(UUID().uuidString.prefix(8)))")
+        defer {
+            rig.window.rootViewController = nil
+            rig.window.isHidden = true
+        }
+        // A math body on screen, away from the edges, holding its web view.
+        let middle = rig.scroll.convert(rig.scroll.bounds, to: rig.window).midY
+        let host = try #require(Self.mathOnScreen(rig).filter { $0.heldWebView != nil }
+            .min { abs($0.convert($0.bounds, to: rig.window).midY - middle) < abs($1.convert($1.bounds, to: rig.window).midY - middle) },
+            "no math body on screen holds a web view")
+        let web = try #require(host.heldWebView)
+        let drawn = host.drawnBodyHeight ?? host.bounds.height
+        let height = drawn + 40
+        // The reader moves the transcript: 2 pt a frame.
+        func step() async {
+            rig.scroll.contentOffset.y -= 2
+            await Self.frames(rig.window, 1)
+        }
+        for _ in 0 ..< 3 { await step() }
+        try #require(WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript did not read as moving")
+        // The page reports its body's new height in a frame the transcript moves in.
+        web.onHeight?(height)
+        #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in at once (waiting: \(String(describing: host.waitingHeight)))")
+        for _ in 0 ..< 3 { await step() }
+        #expect(host.waitingHeight == height, "a height drawn while the transcript moved went in before it rested")
+        // Still: it goes in once the transcript has rested (`WebMarkdownPlaces.rest`).
+        await Self.wait(seconds: 2, in: rig.window) { host.waitingHeight == nil }
+        #expect(host.waitingHeight == nil, "the held height did not go in once the transcript rested")
+        #expect(!WebMarkdownPlaces.shared.isMoving(host.scroller), "the transcript still read as moving")
+    }
+
     /// The renderer's whole cap in use and bodies on screen waiting for a web view, through drags at listperf's
     /// speed (40 pt a frame, 2,400 pt/s) and rests: no math body takes a web view in a frame the transcript moves in
     /// (one coming on screen keeps its text; a hand-off re-parents a web view and renders, most of a frame), and no

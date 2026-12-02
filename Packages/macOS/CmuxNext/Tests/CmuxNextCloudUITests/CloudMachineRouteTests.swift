@@ -1,5 +1,5 @@
 import CmuxNextCloud
-import CmuxNextCloudUI
+@testable import CmuxNextCloudUI
 import Foundation
 import Testing
 
