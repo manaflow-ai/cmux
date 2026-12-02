@@ -297,8 +297,15 @@ class ArchiveSource(unittest.TestCase):
             (mirror / "glaeda-repair-pending").touch()
             self.assertEqual(warm(), "")
             (mirror / "glaeda-repair-pending").unlink()
+            # #69216: a commit the mirror lacks takes its commit and trees from GitHub. When that fetch fails the
+            # step fails (it is continue-on-error) with no directory, so "Checkout the commit" takes over.
             env["SHA"] = "1" * 40
-            self.assertEqual(warm(), "")
+            env["GH_TOKEN"] = "unused"
+            output.write_text("")
+            miss = subprocess.run(["bash", "-c", kept], cwd=root, env=env, capture_output=True, text=True)
+            self.assertNotEqual(miss.returncode, 0, miss.stdout)
+            self.assertIn(f"could not fetch {env['SHA']} from GitHub", miss.stdout)
+            self.assertEqual(output.read_text().strip(), "")
             env["SHA"] = sha
             for mode in ("full", "sparse", "mirror"):
                 start = time.monotonic()
