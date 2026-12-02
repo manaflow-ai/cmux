@@ -69,6 +69,8 @@ mod logical_text;
 
 mod clear_history;
 
+mod prompt_redraw;
+
 mod history_runs;
 #[cfg(test)]
 use history_runs::*;
@@ -517,43 +519,7 @@ impl Terminal {
             unsafe { sys::ghostty_terminal_free(raw) };
             return Err(error);
         }
-        // A resize clears the prompt the cursor is at (OSC 133 marks) for
-        // the shell to redraw, as in the Ghostty app. libghostty-vt starts
-        // with it off, for embedders that run shells without the
-        // integration, and turns it on only for a `133;A;redraw=1` mark.
-        // The daemon injects Ghostty's integration, but a theme that sets
-        // PS1 in a precmd hook it keeps last (powerlevel10k) leaves a new
-        // pane's first prompt with the line-init fallback marks, which carry
-        // no redraw: the resize reflowed that prompt and zsh redrew it at
-        // the wrong rows, stacking pieces of it in a narrow pane. A shell
-        // without marks never has its cursor at a prompt, so nothing clears
-        // for it; bash's marks still say redraw=last.
-        let prompt_redraw = true;
-        if let Err(error) = check(unsafe {
-            sys::ghostty_terminal_set(
-                raw,
-                sys::GHOSTTY_TERMINAL_OPT_SHELL_REDRAWS_PROMPT,
-                (&prompt_redraw as *const bool).cast(),
-            )
-        }) {
-            unsafe { sys::ghostty_terminal_free(raw) };
-            return Err(error);
-        }
-        // A resize's prompt clear (OSC 133 redraw=1) waits for the shell's
-        // next byte and runs only if the grid then differs from the grid
-        // the shell drew at. A bounce (34 -> 35 -> 34 columns) whose
-        // SIGWINCHes the shell reads as one keeps its prompt: zsh redraws
-        // nothing for an unchanged size, so an immediate clear left a new
-        // pane empty (close-then-type P0). The host and the daemon's
-        // mirror get the same bytes and resizes, so both stay the same.
-        let prompt_clear_waits = true;
-        if let Err(error) = check(unsafe {
-            sys::ghostty_terminal_set(
-                raw,
-                sys::GHOSTTY_TERMINAL_OPT_PROMPT_REDRAW_WAITS_FOR_SHELL,
-                (&prompt_clear_waits as *const bool).cast(),
-            )
-        }) {
+        if let Err(error) = prompt_redraw::configure(raw) {
             unsafe { sys::ghostty_terminal_free(raw) };
             return Err(error);
         }
