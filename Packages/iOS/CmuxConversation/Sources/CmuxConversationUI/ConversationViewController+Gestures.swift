@@ -49,7 +49,6 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             pressLiftUptime = nil
         }
         guard gestureRecognizer.name == "conversation.doubleTap" else { return true }
-        guard options.supportsReactions else { return false }
         // Not while bubble text is selected: that tap only ends the selection, at once.
         return !isSelecting && textSelection == nil
             && messageCell(at: touch.location(in: collectionView), requireContentHit: true)?.model?.message.seq != nil
@@ -219,7 +218,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
     }
 
     @objc private func handleDoubleTap(_ tap: UITapGestureRecognizer) {
-        guard options.supportsReactions, tap.state == .ended, tapMayOpenItem(tap),
+        guard tap.state == .ended, tapMayOpenItem(tap),
               let cell = messageCell(at: tap.location(in: collectionView), requireContentHit: true),
               let model = cell.model else { return }
         presentActions(for: model, cell: cell, mode: .tapbacks)
@@ -244,7 +243,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             presentNotUnsent(messageID: notice.messageID)
             return
         }
-        if options.supportsReactions, !isSelecting, let cell = reactionBadgeCell(at: point), let model = cell.model {
+        if !isSelecting, let cell = reactionBadgeCell(at: point), let model = cell.model {
             presentActions(for: model, cell: cell, mode: .reactionDetail)
             return
         }
@@ -278,6 +277,10 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             openThread(rootID: model.message.id)
             return
         }
+        if let replies = cell.cellLayout?.quoteRepliesFrame, replies.contains(local), let parent = model.message.replyToID {
+            openThread(rootID: parent)
+            return
+        }
         if let quote = cell.cellLayout?.quoteFrame, quote.contains(local), let parent = model.message.replyToID {
             openThread(rootID: parent)
             return
@@ -295,6 +298,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             return
         }
         if let textFrame = cell.cellLayout?.textFrame, textFrame.contains(local), let url = link(in: model, at: cell.textLabel.convert(local, from: cell)) {
+            if onOpenLink?(url) == true { return }
             UIApplication.shared.open(url)
         }
     }
@@ -320,11 +324,13 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
     private func presentRetry(for model: MessageRowModel) {
         let sheet = UIAlertController(
             title: model.message.isScheduled
+                // retry-prompt-ok: re-sends a scheduled message
                 ? String(localized: "conversation.sendLater.failedTryAgain", defaultValue: "Your scheduled message was not sent. Tap “Try Again” to schedule this message.", bundle: .module)
                 : String(localized: "conversation.retry.title", defaultValue: "Your message was not delivered.", bundle: .module),
             message: nil,
             preferredStyle: .actionSheet
         )
+        // retry-prompt-ok: re-sends a failed message
         sheet.addAction(UIAlertAction(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), style: .default) { [weak self] _ in
             self?.store.retry(rowID: model.rowID)
         })
@@ -338,8 +344,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
     /// Tapping "(!) Not Unsent": Try Again while the two-minute window is
     /// open, otherwise just the explanation (ChatKit's two alerts).
     func presentNotUnsent(messageID: String) {
-        guard options.supportsUnsend,
-              let message = store.message(id: messageID), message.unsendFailed else { return }
+        guard let message = store.message(id: messageID), message.unsendFailed else { return }
         let title = String(localized: "conversation.notUnsent.title", defaultValue: "Message Not Unsent", bundle: .module)
         let alert: UIAlertController
         if store.canRetryUnsend(message) {
@@ -349,9 +354,13 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
                 preferredStyle: .alert
             )
             alert.addAction(UIAlertAction(title: String(localized: "conversation.retry.cancel", defaultValue: "Cancel", bundle: .module), style: .cancel))
-            alert.addAction(UIAlertAction(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), style: .default) { [weak self] _ in
+            // retry-prompt-ok: re-sends a failed message
+            let tryAgain = UIAlertAction(title: String(localized: "conversation.retry.tryAgain", defaultValue: "Try Again", bundle: .module), style: .default) { [weak self] _ in
                 self?.store.retryUnsend(messageID: messageID)
-            })
+            }
+            alert.addAction(tryAgain)
+            // The likely choice is the preferred action (bold, Return), not Cancel (HIG Alerts).
+            alert.preferredAction = tryAgain
         } else {
             alert = UIAlertController(
                 title: title,
@@ -381,7 +390,7 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
         header.setTrailingMode(selecting ? .cancel : (replyTarget != nil ? .close : .action), animated: true)
         // Messages swaps the back button for the trailing X while selecting.
         header.setBackHidden(selecting, animated: true)
-        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
+        UIView.animateUnlessReduceMotion(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.9, initialSpringVelocity: 0) {
             for case let cell as MessageCell in self.collectionView.visibleCells {
                 cell.setSelectionMode(selecting, selected: self.selectedRowIDs.contains(cell.model?.rowID ?? ""), animated: false)
             }
@@ -435,11 +444,13 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             bar.addSubview(forward)
             bar.alpha = 0
             view.addSubview(bar)
+            // motion: allow crossfade, the Reduce Motion form
             UIView.animate(withDuration: 0.25) {
                 bar.alpha = 1
                 self.composerContainer.alpha = 0
             }
         } else if let bar = view.viewWithTag(tag) {
+            // motion: allow crossfade, the Reduce Motion form
             UIView.animate(withDuration: 0.25) {
                 bar.alpha = 0
                 self.composerContainer.alpha = 1
@@ -545,7 +556,7 @@ extension MessageCell {
             self.selectionShift = selecting && !isOutgoing ? 42 : 0
         }
         if animated {
-            UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, animations: apply)
+            UIView.animateUnlessReduceMotion(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, animations: apply)
         } else {
             apply()
         }

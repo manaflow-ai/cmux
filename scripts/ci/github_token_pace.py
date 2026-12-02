@@ -20,7 +20,7 @@ reset, so the hour so far is known to every job without a server. A spender is o
 
 and ahead of pace otherwise. `wait` sleeps the calls it is ahead by at the line's rate, plus a random 0-JITTER s so
 waiters that read the same counter do not wake together, then reads again, at most --max-wait seconds in all
-(default 600), and not at all when the line or the reset is further off than that; `hold` writes held=true for a recurring job that can skip a tick instead. A pool that cannot be
+(default 600); `hold` writes held=true for a recurring job that can skip a tick instead. A pool that cannot be
 read is on pace (an unread pool never stops a job), and every outcome exits 0.
 
 The line opens at BURST_SHARE of the limit and rises evenly to the limit at the reset: 200, then 80 a
@@ -89,9 +89,7 @@ def wait(tag: str, env: Mapping[str, str], *, max_wait: float = DEFAULT_MAX_WAIT
     pool = read(key) if key else None
     while pool is not None:
         due = seconds_ahead(pool, now())
-        # A wait that cannot reach the line (or the reset) inside the bound only holds the runner: the call spends the
-        # same quota a few minutes later, so it is not taken (the gh shim's rule too).
-        if due <= 0 or waited >= max_wait or due > max_wait - waited:
+        if due <= 0 or waited >= max_wait:
             break
         step = min(due + spread(), max_wait - waited)
         sleep(step)

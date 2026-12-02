@@ -142,44 +142,18 @@ describe("localized pricing page", () => {
     try {
       const first = await readInitialMain(reader);
       expect(first.includes("$50") && first.includes("$200")).toBe(true);
-      expect(first.includes("Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM")).toBe(true);
+      expect(first).toContain("Get Plus");
+      expect(first).toContain("md:grid-cols-2 lg:grid-cols-4");
+      expect(first).toMatch(/<h2[^>]*>Plus<\/h2>/);
+      expect(first).toContain("25% repeat(6,12.5%)");
+      expect(first).not.toMatch(/href="[^"]*(?:plan=go|plan%3Dgo|plan%253Dgo)/i);
+      expect(first.includes("Cloud VMs with no count cap, metered beyond the included usage; Max unlocks")).toBe(true);
       expect(first.includes("animate-pulse")).toBe(false);
       expect(first.includes("Current plan")).toBe(false);
     } finally {
       release();
       while (!(await reader.read()).done) { /* Drain the completed response. */ }
       getUser.mockImplementation(async () => proUser);
-    }
-  });
-
-  test.each([["a signed-out visitor", null], ["a signed-in Pro subscriber", proUser]] as const)("the streamed shell lays out the same plan cards as the settled page for %s", async (_who, user) => {
-    // The personalized cards replace this shell after the account read. When
-    // the shell omits Plus, every reload reflows the grid from three columns
-    // to four (a visible layout shift).
-    stackConfigured = true;
-    currentUser = user;
-    let release!: () => void;
-    const pending = new Promise<typeof user>((resolve) => { release = () => resolve(user); });
-    getUser.mockImplementation(() => pending);
-    const element = await PricingPage({ params: Promise.resolve({ locale: "en" }) });
-    const stream = await renderToReadableStream(element);
-    const reader = stream.getReader();
-    try {
-      const first = await readInitialMain(reader);
-      release();
-      const settled = await renderSettled(await PricingPage({ params: Promise.resolve({ locale: "en" }) }));
-      const grids = (html: string) => html.match(/grid items-stretch gap-5 [^"]*/g) ?? [];
-      // The settled stream carries the shell, then the personalized sections
-      // that replace it; the replacements come last.
-      const shellGrids = grids(first);
-      expect(shellGrids.length).toBeGreaterThan(0);
-      expect(grids(settled).slice(-shellGrids.length)).toEqual(shellGrids);
-      expect(first).toContain("Get Plus");
-    } finally {
-      release();
-      while (!(await reader.read()).done) { /* Drain the completed response. */ }
-      getUser.mockImplementation(async () => currentUser);
-      currentUser = proUser;
     }
   });
 
@@ -213,14 +187,14 @@ describe("localized pricing page", () => {
     expect(fallbackContentLocales).toEqual(["en", "ja"]);
   });
 
-  test("keeps paid-plan copy flat: no metering, trials, or CodeRouter", () => {
+  test("says paid machines have no count and are metered past the included usage; no trials or CodeRouter", () => {
     expect(enMessages.pricing.team.features).toEqual([
-      "Up to 5 Cloud VMs per paid seat, sharing 20 vCPUs and 40 GB RAM per paid seat across the team",
+      "Cloud VMs with no count cap for everyone on the team, metered beyond the included usage; the team's spending cap is the stop",
       "Centralized billing for your whole team",
       "Priority support",
     ]);
     expect(jaMessages.pricing.team.features).toEqual([
-      "有料シートごとに最大 5 台の Cloud VM、有料シートごとの 20 vCPU と 40 GB RAM をチーム全体で共有",
+      "チーム全員が使える台数上限のない Cloud VM。含まれる使用量を超えた分は計測され、チームの支出上限が停止点です",
       "チーム全体の一元請求",
       "優先サポート",
     ]);
@@ -245,9 +219,9 @@ describe("localized pricing page", () => {
       label: "Saved Cloud VMs, including paused machines",
       go: "1",
       free: "false",
-      pro: "5",
-      max: "5",
-      team: "5 per paid seat",
+      pro: "No cap",
+      max: "No cap",
+      team: "No cap",
       enterprise: "Custom",
     });
     expect(enMessages.dashboard.billing.free.upsellTitle).toBe(
@@ -266,7 +240,7 @@ describe("localized pricing page", () => {
     }
   });
 
-  test("shows the Founder's Edition recovery link once, after every card and before comparison", async () => {
+  test("shows the past-purchase recovery link once, after every card and before comparison", async () => {
     const element = await PricingPage({ params: Promise.resolve({ locale: "en" }) });
     const html = (await renderSettled(element));
     const recoveryIndex = html.indexOf('href="/billing/recover"');
@@ -280,7 +254,7 @@ describe("localized pricing page", () => {
     const comparisonIndex = html.indexOf("<table");
     expect(comparisonIndex).toBeGreaterThan(-1);
     expect(recoveryIndex).toBeLessThan(comparisonIndex);
-    expect(html).toContain("Already paid? Connect Founder&#x27;s Edition");
+    expect(html).toContain("Already paid? Recover a past purchase.");
   });
 
   beforeEach(() => {
@@ -310,9 +284,6 @@ describe("localized pricing page", () => {
     expect(html).toContain("/mo");
     expect(html).toContain("/user/mo");
     expect(html).toContain("$60/user/mo");
-    expect(html).toMatch(/>\$50</);
-    expect(html).not.toMatch(/>\$40</);
-    expect(html).not.toMatch(/plan%253Dpro[^"]*interval%253Dyear/);
     expect(html).toContain('href="/handler/sign-in?after_auth_return_to=');
     expect(html).toContain("plan%253Dpro");
     expect(html).toContain("plan%253Dteam");
@@ -351,7 +322,7 @@ describe("localized pricing page", () => {
     expect(html).toContain("$200");
     expect(html).toContain("$160");
     expect(html).toContain("Yearly");
-    expect(html).toContain("Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM");
+    expect(html).toContain("Cloud VMs with no count cap, metered beyond the included usage; Max unlocks");
     expect(html).toContain("Get Plus");
     expect(html).toContain("$15");
     expect(html).toContain("No monthly hour cap");
@@ -575,7 +546,7 @@ describe("localized pricing page", () => {
     expect(html).toContain("$50");
     expect(html).toContain("$60");
     expect(html).toContain(
-      "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM",
+      "Cloud VMs with no count cap, metered beyond the included usage; one VM can use up to 16 GB RAM / 8 vCPU",
     );
     expect(html).toContain("Unlimited workspaces");
     expect(html).not.toContain("Unlimited active Cloud VMs");

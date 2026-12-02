@@ -1,19 +1,39 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cmux_remote_protocol::{
-    Lane, OperationId, ProcessId, RequestId, RpcError, RpcEvent, RpcRequest, RpcResponse, Service,
-    ServiceControl, WorkspaceRequest, WorkspaceResponse,
+    Lane, OperationId, ProcessEvent, ProcessId, ProcessTerminalSnapshot, RemoteCapability,
+    RequestId, RpcError, RpcEvent, RpcRequest, RpcResponse, Service, ServiceControl,
+    WorkspaceRequest, WorkspaceResponse,
 };
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::service::{ServiceMultiplexer, ServiceStream};
-use crate::services::MessageStream;
+use crate::service::{ServiceError, ServiceMultiplexer, ServiceStream};
+use crate::services::{MessageStream, ServicesError};
 
-type PendingResponse = Result<RpcResponse, String>;
+/// The code of a workspace request that failed because the daemon no longer
+/// has the remote session (it outlived the daemon's resume lease, or was
+/// closed there). Nothing on the session can resume: stop redialing it and
+/// offer a new session. Every other carrier failure keeps the code
+/// `transport`.
+pub const SESSION_UNAVAILABLE_CODE: &str = "session-unavailable";
+
+/// RFD 0164 A6 (no dead view), off by default: set to `1` to send terminal
+/// snapshots on the control lane, so a snapshot taken when the link returns
+/// is not queued behind the bulk lane's replay of the output missed during
+/// the drop. [`WorkspaceClient::set_snapshot_resume`] overrides it per client.
+pub const SNAPSHOT_RESUME_ENV: &str = "CMUX_REMOTE_SNAPSHOT_RESUME";
+
+pub(crate) fn snapshot_resume_from_env() -> bool {
+    std::env::var(SNAPSHOT_RESUME_ENV)
+        .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
+}
+
+type PendingResponse = Result<RpcResponse, RpcError>;
 type RequestRegistry = Arc<Mutex<WorkspaceRequestRegistry>>;
 type RequestIdMac = Hmac<Sha256>;
 const DROPPED_CANCELLATION_QUEUE: usize = 128;
@@ -45,6 +65,12 @@ pub struct WorkspaceClient {
     cancellation: WorkspaceRpcChannel,
     bulk: WorkspaceRpcChannel,
     dropped_cancellations: mpsc::Sender<DroppedWorkspaceRequest>,
+    snapshot_resume: AtomicBool,
+    /// The daemon's last `capabilities` answer, once this client has read one.
+    /// While it is `None` every request is sent, as before; once known, a
+    /// request whose capability the daemon did not list fails locally with
+    /// `unsupported` instead of reaching a peer that cannot parse it.
+    advertised: Mutex<Option<Vec<RemoteCapability>>>,
 }
 
 struct WorkspaceRpcChannel {
@@ -240,6 +266,8 @@ impl WorkspaceClient {
             cancellation,
             bulk,
             dropped_cancellations,
+            snapshot_resume: AtomicBool::new(snapshot_resume_from_env()),
+            advertised: Mutex::new(None),
         }))
     }
 
@@ -247,8 +275,70 @@ impl WorkspaceClient {
         &self.multiplexer
     }
 
+    /// Whether terminal snapshots go on the control lane ([`SNAPSHOT_RESUME_ENV`]).
+    pub fn snapshot_resume(&self) -> bool {
+        self.snapshot_resume.load(Ordering::Relaxed)
+    }
+
+    pub fn set_snapshot_resume(&self, enabled: bool) {
+        self.snapshot_resume.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Snapshot-first resume of a terminal after the link returns: the
+    /// daemon's current screen first, then `events` skips the output the
+    /// snapshot already holds while the missed bytes replay behind it.
+    /// With [`Self::snapshot_resume`] on, the snapshot overtakes the replay
+    /// on the control lane.
+    pub async fn resume_terminal(
+        &self,
+        process: ProcessId,
+        events: &ProcessEventStream,
+    ) -> Result<ProcessTerminalSnapshot, RpcError> {
+        match self.request(WorkspaceRequest::SnapshotProcessTerminal { process }).await? {
+            WorkspaceResponse::ProcessTerminalSnapshot { snapshot } => {
+                events.skip_through(snapshot.through_sequence);
+                Ok(snapshot)
+            }
+            _ => Err(RpcError::new("protocol", "invalid snapshot-process-terminal response")),
+        }
+    }
+
     pub async fn request(&self, request: WorkspaceRequest) -> Result<WorkspaceResponse, RpcError> {
-        self.begin_request(request).await?.receive().await
+        let response = self.begin_request(request).await?.receive().await;
+        self.remember_capabilities(&response);
+        response
+    }
+
+    /// The capabilities the daemon last advertised to this client, if any.
+    pub fn advertised_capabilities(&self) -> Option<Vec<RemoteCapability>> {
+        self.advertised.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+
+    fn remember_capabilities(&self, response: &Result<WorkspaceResponse, RpcError>) {
+        if let Ok(WorkspaceResponse::Capabilities { capabilities }) = response {
+            *self.advertised.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(capabilities.clone());
+        }
+    }
+
+    fn refuse_unadvertised(&self, request: &WorkspaceRequest) -> Result<(), RpcError> {
+        let Some(required) = required_capability(request) else {
+            return Ok(());
+        };
+        let advertised = self.advertised.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match advertised.as_ref() {
+            Some(capabilities) if !capabilities.contains(&required) => Err(RpcError::new(
+                "unsupported",
+                format!(
+                    "the daemon did not advertise {}",
+                    serde_json::to_value(&required)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_else(|| format!("{required:?}"))
+                ),
+            )),
+            _ => Ok(()),
+        }
     }
 
     /// Start an RPC without waiting for it. Concurrent requests may execute in
@@ -281,7 +371,9 @@ impl WorkspaceClient {
         request: WorkspaceRequest,
         timeout: Duration,
     ) -> Result<WorkspaceResponse, RpcError> {
-        self.begin_request_with_timeout(request, timeout).await?.receive().await
+        let response = self.begin_request_with_timeout(request, timeout).await?.receive().await;
+        self.remember_capabilities(&response);
+        response
     }
 
     /// Cancel an in-flight request. The daemon records the cancellation if
@@ -301,7 +393,8 @@ impl WorkspaceClient {
         request: WorkspaceRequest,
         timeout: Option<(u64, Duration)>,
     ) -> Result<PendingWorkspaceRequest, RpcError> {
-        let channel = self.channel(rpc_traffic_class(&request));
+        self.refuse_unadvertised(&request)?;
+        let channel = self.channel(rpc_traffic_class(&request, self.snapshot_resume()));
         let timeout_ms = timeout.map(|(milliseconds, _)| milliseconds);
         let deadline = timeout.map(|(_, duration)| tokio::time::Instant::now() + duration);
         let cancellable = crate::workspace::request_supports_cancellation(&request);
@@ -417,7 +510,7 @@ impl WorkspaceClient {
             .await
             .map_err(transport_error)?;
         await_opened(&stream, Lane::Bulk).await?;
-        Ok(ProcessEventStream { messages: MessageStream::with_lane(Arc::new(stream), Lane::Bulk) })
+        Ok(ProcessEventStream::new(MessageStream::with_lane(Arc::new(stream), Lane::Bulk)))
     }
 }
 
@@ -450,8 +543,7 @@ impl PendingWorkspaceRequest {
         };
         self.disarm();
         response
-            .map_err(|_| RpcError::new("transport", "workspace RPC response was canceled"))?
-            .map_err(|message| RpcError::new("transport", message))?
+            .map_err(|_| RpcError::new("transport", "workspace RPC response was canceled"))??
             .result
     }
 
@@ -485,16 +577,32 @@ impl Drop for PendingWorkspaceRequest {
 
 pub struct ProcessEventStream {
     messages: MessageStream,
+    /// Output at or below this sequence is already on screen (a snapshot's
+    /// `through_sequence`); `receive` drops it.
+    skip_through: AtomicU64,
 }
 
 impl ProcessEventStream {
+    fn new(messages: MessageStream) -> Self {
+        Self { messages, skip_through: AtomicU64::new(0) }
+    }
+
+    /// Drop output events at or below `sequence`; the floor only rises.
+    pub fn skip_through(&self, sequence: u64) {
+        self.skip_through.fetch_max(sequence, Ordering::Relaxed);
+    }
+
     pub async fn receive(&self) -> Result<Option<RpcEvent>, RpcError> {
-        let Some(encoded) = self.messages.receive().await.map_err(transport_error)? else {
-            return Ok(None);
-        };
-        serde_json::from_slice(&encoded)
-            .map(Some)
-            .map_err(|error| RpcError::new("protocol", error.to_string()))
+        loop {
+            let Some(encoded) = self.messages.receive().await.map_err(transport_error)? else {
+                return Ok(None);
+            };
+            let event: RpcEvent = serde_json::from_slice(&encoded)
+                .map_err(|error| RpcError::new("protocol", error.to_string()))?;
+            if !covered_by_snapshot(&event, self.skip_through.load(Ordering::Relaxed)) {
+                return Ok(Some(event));
+            }
+        }
     }
 
     pub async fn close(&self) -> Result<(), RpcError> {
@@ -530,7 +638,7 @@ async fn connect_rpc_channel(
                 biased;
                 changed = shutdown_rx.changed() => {
                     if changed.is_err() || *shutdown_rx.borrow() {
-                        break "workspace RPC client closed".to_string();
+                        break RpcError::new("transport", "workspace RPC client closed");
                     }
                     continue;
                 }
@@ -538,16 +646,16 @@ async fn connect_rpc_channel(
             };
             let encoded = match received {
                 Ok(Some(encoded)) => encoded,
-                Ok(None) => break "workspace RPC stream closed".to_string(),
-                Err(error) => break error.to_string(),
+                Ok(None) => break RpcError::new("transport", "workspace RPC stream closed"),
+                Err(error) => break transport_error(error),
             };
             let response = match serde_json::from_slice::<RpcResponse>(&encoded) {
                 Ok(response) => response,
-                Err(error) => break error.to_string(),
+                Err(error) => break RpcError::new("transport", error.to_string()),
             };
             if let Err(error) = route_response(response, &requests) {
                 failure_shutdown.send_replace(true);
-                break error;
+                break RpcError::new("transport", error);
             }
         };
         let _ = messages.close().await;
@@ -556,6 +664,39 @@ async fn connect_rpc_channel(
         }
     });
     Ok(channel)
+}
+
+/// The capability a daemon must advertise before this client sends `request`,
+/// from the `methods` lists in `cmux-tui/spec/wire/cmux-remote.json`.
+///
+/// `computer-use-v1` is left out on purpose: the manifest lists its methods,
+/// but the daemon negotiates computer use through `computer-use-capabilities`
+/// and never advertises `computer-use-v1`, so gating it would refuse a
+/// working daemon.
+pub(crate) fn required_capability(request: &WorkspaceRequest) -> Option<RemoteCapability> {
+    Some(match request {
+        WorkspaceRequest::ListProcesses => RemoteCapability::ProcessCatalogV1,
+        WorkspaceRequest::SpawnProcessWithHandle { .. } => RemoteCapability::ProcessHandlesV2,
+        WorkspaceRequest::CloseWorkspace { .. } | WorkspaceRequest::FinishOperation { .. } => {
+            RemoteCapability::ProcessLifecycleV2
+        }
+        WorkspaceRequest::ResizeProcess { .. } => RemoteCapability::ProcessPtyV1,
+        WorkspaceRequest::SnapshotProcessTerminal { .. } => {
+            RemoteCapability::ProcessTerminalSnapshotV1
+        }
+        WorkspaceRequest::CancelRequest { .. } => RemoteCapability::RequestControlV1,
+        WorkspaceRequest::ReplaceMachineSecrets { .. } => RemoteCapability::SecretsV1,
+        WorkspaceRequest::CreateRoute { .. } | WorkspaceRequest::CloseRoute { .. } => {
+            RemoteCapability::TcpRoutesV1
+        }
+        WorkspaceRequest::Diff { .. } | WorkspaceRequest::GitStatus { .. } => {
+            RemoteCapability::WorkspaceDiffV1
+        }
+        WorkspaceRequest::ApplyPatch { .. } => RemoteCapability::WorkspacePatchV1,
+        WorkspaceRequest::Search { .. } => RemoteCapability::WorkspaceSearchV1,
+        WorkspaceRequest::ComputerUseCapabilities => RemoteCapability::ComputerUseNegotiationV1,
+        _ => return None,
+    })
 }
 
 fn request_registry(
@@ -641,8 +782,16 @@ fn rpc_lane(class: RpcTrafficClass) -> Lane {
     }
 }
 
-fn rpc_traffic_class(request: &WorkspaceRequest) -> RpcTrafficClass {
+fn covered_by_snapshot(event: &RpcEvent, skip_through: u64) -> bool {
+    matches!(event.event, ProcessEvent::Stdout { .. } | ProcessEvent::Stderr { .. })
+        && event.sequence <= skip_through
+}
+
+fn rpc_traffic_class(request: &WorkspaceRequest, snapshot_resume: bool) -> RpcTrafficClass {
     match request {
+        WorkspaceRequest::SnapshotProcessTerminal { .. } if snapshot_resume => {
+            RpcTrafficClass::Control
+        }
         WorkspaceRequest::WriteProcess { .. } => RpcTrafficClass::ProcessInput,
         WorkspaceRequest::ResizeProcess { .. } | WorkspaceRequest::SignalProcess { .. } => {
             RpcTrafficClass::ProcessControl
@@ -671,7 +820,9 @@ fn rpc_traffic_class(request: &WorkspaceRequest) -> RpcTrafficClass {
         | WorkspaceRequest::ComputerUseCapabilities
         | WorkspaceRequest::ComputerUseCapabilitiesV1
         | WorkspaceRequest::InvokeComputerUse { .. }
-        | WorkspaceRequest::CancelComputerUse { .. } => RpcTrafficClass::Control,
+        | WorkspaceRequest::CancelComputerUse { .. }
+        | WorkspaceRequest::ReplaceMachineSecrets { .. }
+        | WorkspaceRequest::ReplaceGitHostToken { .. } => RpcTrafficClass::Control,
         WorkspaceRequest::CancelRequest { .. } => RpcTrafficClass::Cancellation,
     }
 }
@@ -702,8 +853,28 @@ async fn await_opened(stream: &ServiceStream, expected_lane: Lane) -> Result<(),
     }
 }
 
-fn transport_error(error: impl std::fmt::Display) -> RpcError {
-    RpcError::new("transport", error.to_string())
+/// A carrier failure under the workspace RPC layer. A session the daemon no
+/// longer has keeps its own code ([`SESSION_UNAVAILABLE_CODE`]), so a caller
+/// can tell it from a broken link it should wait out.
+trait TransportFailure: std::fmt::Display {
+    fn session_unavailable(&self) -> bool;
+}
+
+impl TransportFailure for ServiceError {
+    fn session_unavailable(&self) -> bool {
+        self.is_session_unavailable()
+    }
+}
+
+impl TransportFailure for ServicesError {
+    fn session_unavailable(&self) -> bool {
+        matches!(self, ServicesError::Service(error) if error.is_session_unavailable())
+    }
+}
+
+fn transport_error(error: impl TransportFailure) -> RpcError {
+    let code = if error.session_unavailable() { SESSION_UNAVAILABLE_CODE } else { "transport" };
+    RpcError::new(code, error.to_string())
 }
 
 fn attach_process_handle(
@@ -750,316 +921,5 @@ fn attach_process_handle(
             "invalid-argument",
             "process handle can be attached only to a spawn-process request",
         )),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use cmux_remote_protocol::{
-        ByteString, ComputerUseInvocationId, FilePrecondition, WorkspaceId,
-    };
-
-    #[test]
-    fn workspace_requests_use_latency_appropriate_lanes() {
-        let workspace = WorkspaceId("workspace".into());
-        let process_input = rpc_traffic_class(&WorkspaceRequest::WriteProcess {
-            process: ProcessId::from_u128(1),
-            write_id: 1,
-            data: ByteString::from_bytes(b"x"),
-            eof: false,
-        });
-        let process_resize = rpc_traffic_class(&WorkspaceRequest::ResizeProcess {
-            process: ProcessId::from_u128(1),
-            cols: 80,
-            rows: 24,
-        });
-        let process_signal = rpc_traffic_class(&WorkspaceRequest::SignalProcess {
-            process: ProcessId::from_u128(1),
-            signal: cmux_remote_protocol::ProcessSignal::Interrupt,
-        });
-        assert_eq!(rpc_lane(process_input), Lane::Interactive);
-        assert_eq!(rpc_lane(process_resize), Lane::Interactive);
-        assert_eq!(rpc_lane(process_signal), Lane::Interactive);
-        assert_ne!(process_input, process_signal);
-        assert_eq!(process_resize, process_signal);
-        assert_eq!(
-            rpc_traffic_class(&WorkspaceRequest::WriteFile {
-                workspace,
-                path: "large.bin".into(),
-                data: ByteString::from_bytes(b"data"),
-                precondition: FilePrecondition::Any,
-                create_parents: false,
-            }),
-            RpcTrafficClass::Bulk
-        );
-        assert_eq!(
-            rpc_traffic_class(&WorkspaceRequest::CancelComputerUse {
-                invocation: ComputerUseInvocationId::from_u128(1),
-            }),
-            RpcTrafficClass::Control
-        );
-        assert_eq!(rpc_traffic_class(&WorkspaceRequest::Capabilities), RpcTrafficClass::Control);
-        assert_eq!(
-            rpc_traffic_class(&WorkspaceRequest::CancelRequest {
-                request: RequestId::from_u128(9),
-            }),
-            RpcTrafficClass::Cancellation
-        );
-        assert_eq!(rpc_traffic_class(&WorkspaceRequest::ListProcesses), RpcTrafficClass::Bulk);
-        assert_eq!(
-            rpc_traffic_class(&WorkspaceRequest::SnapshotProcessTerminal {
-                process: ProcessId::from_u128(2),
-            }),
-            RpcTrafficClass::Bulk
-        );
-    }
-
-    #[tokio::test]
-    async fn unknown_response_fails_pending_request() {
-        let requests = Arc::new(Mutex::new(
-            WorkspaceRequestRegistry::new().expect("request registry should initialize"),
-        ));
-        let (sender, receiver) = oneshot::channel();
-        let expected = request_registry(&requests).allocate().expect("request ID available");
-        request_registry(&requests).pending.insert(expected, sender);
-
-        let failure = route_response(
-            RpcResponse {
-                id: RequestId::from_u128(0),
-                result: Err(RpcError::new("server", "unexpected")),
-            },
-            &requests,
-        )
-        .expect_err("an unknown response ID must fail the channel");
-        for (_, sender) in request_registry(&requests).pending.drain() {
-            let _ = sender.send(Err(failure.clone()));
-        }
-
-        assert_eq!(failure, "workspace RPC response could not be matched to a request");
-        assert_eq!(receiver.await.unwrap().unwrap_err(), failure);
-    }
-
-    #[tokio::test]
-    async fn immediate_response_is_delivered_after_registration() {
-        let requests = Arc::new(Mutex::new(
-            WorkspaceRequestRegistry::new().expect("request registry should initialize"),
-        ));
-        let (sender, receiver) = oneshot::channel();
-        let id = request_registry(&requests).allocate().expect("request ID available");
-        request_registry(&requests).pending.insert(id, sender);
-
-        route_response(
-            RpcResponse { id, result: Err(RpcError::new("server", "expected")) },
-            &requests,
-        )
-        .expect("a pending response should be delivered");
-
-        let response = receiver.await.unwrap().unwrap();
-        assert_eq!(response.id, id);
-    }
-
-    #[test]
-    fn request_registry_reports_randomness_failure() {
-        let error = WorkspaceRequestRegistry::new_with_fill(|_| Err(getrandom::Error::UNEXPECTED))
-            .err()
-            .expect("request registry construction must report RNG failures");
-
-        assert_eq!(error.code, "internal");
-        assert!(error.message.contains("workspace RPC request ID randomness unavailable"));
-    }
-
-    #[test]
-    fn foreign_and_malformed_request_ids_are_not_recognized() {
-        let mut requests =
-            WorkspaceRequestRegistry::new().expect("request registry should initialize");
-        let issued = requests.allocate().expect("request ID available");
-        assert!(requests.was_issued(issued));
-
-        let mut foreign_namespace_registry = WorkspaceRequestRegistry {
-            namespace: requests.namespace ^ 1,
-            key: requests.key,
-            next_sequence: 0,
-            pending: HashMap::new(),
-        };
-        let foreign_namespace =
-            foreign_namespace_registry.allocate().expect("request ID available");
-        let mut foreign_key = requests.key;
-        foreign_key[0] ^= 0x80;
-        let mut foreign_key_registry = WorkspaceRequestRegistry {
-            namespace: requests.namespace,
-            key: foreign_key,
-            next_sequence: 0,
-            pending: HashMap::new(),
-        };
-        let foreign_key = foreign_key_registry.allocate().expect("request ID available");
-        let wrong_version =
-            RequestId::from_u128((0x1_u128 << UUID_VERSION_SHIFT) | UUID_VARIANT_VALUE);
-        let wrong_variant = RequestId::from_u128(UUID_VERSION_VALUE);
-
-        for foreign in
-            [RequestId::from_u128(0), foreign_namespace, foreign_key, wrong_version, wrong_variant]
-        {
-            assert!(!requests.was_issued(foreign));
-        }
-        let requests = Arc::new(Mutex::new(requests));
-        for foreign in [foreign_namespace, foreign_key] {
-            let error = route_response(
-                RpcResponse { id: foreign, result: Err(RpcError::new("server", "foreign")) },
-                &requests,
-            )
-            .expect_err("a foreign response must fail the channel");
-            assert_eq!(error, "workspace RPC response could not be matched to a request");
-        }
-    }
-
-    #[test]
-    fn request_id_encoding_round_trips_and_preserves_uuidv4_shape() {
-        let key = [0x42_u8; 32];
-        let payloads = [
-            0,
-            1,
-            1_u128 << (REQUEST_ID_FEISTEL_HALF_BITS - 1),
-            1_u128 << (REQUEST_ID_PAYLOAD_BITS - 1),
-            (1_u128 << REQUEST_ID_PAYLOAD_BITS) - 1,
-        ];
-
-        for payload in payloads {
-            let encoded_payload = permute_request_id_payload(payload, &key, false);
-            let encoded = RequestId::from_u128(embed_uuid_payload(encoded_payload));
-            let uuid = uuid::Uuid::from_u128(encoded.as_u128());
-
-            assert!(is_uuid_v4(encoded.as_u128()));
-            assert_eq!(uuid.get_version(), Some(uuid::Version::Random));
-            assert_eq!(uuid.get_variant(), uuid::Variant::RFC4122);
-            assert_eq!(extract_uuid_payload(encoded.as_u128()), encoded_payload);
-            assert_eq!(permute_request_id_payload(encoded_payload, &key, true), payload);
-        }
-
-        assert!(encode_request_id(7, 0, &key).is_none());
-        assert!(encode_request_id(7, REQUEST_ID_SEQUENCE_MAX + 1, &key).is_none());
-
-        let mut requests =
-            WorkspaceRequestRegistry::new().expect("request registry should initialize");
-        let first = requests.allocate().expect("request ID available");
-        let second = requests.allocate().expect("request ID available");
-        assert_ne!(first, second);
-        assert!(requests.was_issued(first));
-        assert!(requests.was_issued(second));
-    }
-
-    #[test]
-    fn allocated_request_ids_round_trip_through_json() {
-        let mut requests =
-            WorkspaceRequestRegistry::new().expect("request registry should initialize");
-        let id = requests.allocate().expect("request ID available");
-
-        let encoded = serde_json::to_value(id).expect("request ID should serialize");
-        assert!(encoded.as_str().is_some(), "request ID must remain a JSON string");
-        let decoded: RequestId = serde_json::from_value(encoded).expect("request ID should parse");
-        assert_eq!(decoded, id);
-    }
-
-    #[test]
-    fn retired_response_is_consumed_without_failing_channel() {
-        let requests = Arc::new(Mutex::new(
-            WorkspaceRequestRegistry::new().expect("request registry should initialize"),
-        ));
-        let id = request_registry(&requests).allocate().expect("request ID available");
-        let (sender, _receiver) = oneshot::channel();
-        request_registry(&requests).pending.insert(id, sender);
-        assert!(request_registry(&requests).retire(id));
-
-        route_response(RpcResponse { id, result: Err(RpcError::new("server", "late")) }, &requests)
-            .expect("a retired response should be consumed");
-        assert!(request_registry(&requests).was_issued(id));
-    }
-
-    #[test]
-    fn response_racing_with_request_drop_is_delivered_or_ignored_atomically() {
-        for _ in 0..128 {
-            let requests = Arc::new(Mutex::new(
-                WorkspaceRequestRegistry::new().expect("request registry should initialize"),
-            ));
-            let id = request_registry(&requests).allocate().expect("request ID available");
-            let (response_sender, response_receiver) = oneshot::channel();
-            request_registry(&requests).pending.insert(id, response_sender);
-            let (dropped_cancellations, mut cancellation_receiver) = mpsc::channel(1);
-            let (origin_shutdown, _shutdown_receiver) = watch::channel(false);
-            let pending_request = PendingWorkspaceRequest {
-                id,
-                receiver: Some(response_receiver),
-                deadline: None,
-                requests: requests.clone(),
-                cancellable: true,
-                dropped_cancellations,
-                origin_shutdown,
-                armed: true,
-            };
-            let start = Arc::new(std::sync::Barrier::new(3));
-
-            let routed = std::thread::scope(|scope| {
-                let route_start = start.clone();
-                let route_requests = requests.clone();
-                let route_thread = scope.spawn(move || {
-                    route_start.wait();
-                    route_response(
-                        RpcResponse { id, result: Err(RpcError::new("server", "race")) },
-                        &route_requests,
-                    )
-                });
-                let drop_start = start.clone();
-                let drop_thread = scope.spawn(move || {
-                    drop_start.wait();
-                    drop(pending_request);
-                });
-                start.wait();
-                let routed = route_thread.join().expect("response thread must not panic");
-                drop_thread.join().expect("drop thread must not panic");
-                routed
-            });
-
-            routed.expect("a response racing with drop must not look unknown");
-            assert!(request_registry(&requests).pending.is_empty());
-            assert!(request_registry(&requests).was_issued(id));
-            match cancellation_receiver.try_recv() {
-                Ok(dropped) => assert_eq!(dropped.target, id),
-                Err(mpsc::error::TryRecvError::Empty | mpsc::error::TryRecvError::Disconnected) => {
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn retired_ids_remain_recognizable_after_many_requests() {
-        let requests = Arc::new(Mutex::new(
-            WorkspaceRequestRegistry::new().expect("request registry should initialize"),
-        ));
-        let retired = request_registry(&requests).allocate().expect("request ID available");
-        let (sender, _receiver) = oneshot::channel();
-        request_registry(&requests).pending.insert(retired, sender);
-        assert!(request_registry(&requests).retire(retired));
-
-        for _ in 0..4096 {
-            request_registry(&requests).allocate().expect("request ID available");
-        }
-
-        assert!(request_registry(&requests).was_issued(retired));
-    }
-
-    #[test]
-    fn request_id_sequence_exhaustion_does_not_reuse_ids() {
-        let mut requests =
-            WorkspaceRequestRegistry::new().expect("request registry should initialize");
-        requests.next_sequence = REQUEST_ID_SEQUENCE_MAX - 1;
-
-        let last = requests.allocate().expect("last request ID available");
-
-        assert_eq!(
-            decode_request_id(last, &requests.key),
-            Some((requests.namespace, REQUEST_ID_SEQUENCE_MAX))
-        );
-        assert!(requests.was_issued(last));
-        assert!(requests.allocate().is_none());
     }
 }

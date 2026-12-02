@@ -93,7 +93,7 @@ export function AppPricingContent({
   const appStorePaymentGated = isAppStoreDistributionMode(params);
   // An App Store subscriber manages personal plans in the App Store, never
   // through Stripe checkout or a portal plan switch it has no customer for.
-  const appStoreManaged = (snapshot.billingSource === "apple" || snapshot.appStoreSubscription === true) && !appStorePaymentGated;
+  const appStoreManaged = snapshot.billingSource === "apple" && !appStorePaymentGated;
   const proAction = personalPlanActionState({
     isCurrent: isProCurrent,
     appStorePaymentGated,
@@ -234,8 +234,8 @@ export function AppPricingContent({
                 <DisabledButton>{pricing.currentPlan}</DisabledButton>
               )}
             </div>
-          ) : appStorePaymentGated ? (
-            <DisabledButton>{pricing.billingUnavailable}</DisabledButton>
+          ) : appStorePaymentGated || pending ? (
+            <DisabledButton>{pending ? pricing.go.cta : pricing.billingUnavailable}</DisabledButton>
           ) : (
             <PricingCheckoutButton
               href={appPricingCheckoutURL(
@@ -262,7 +262,7 @@ export function AppPricingContent({
         name={pricing.pro.name}
         surface="app_pricing"
         monthlyOnly={isGo}
-        initialInterval={firstParam(params.interval) === "year" ? "year" : "month"}
+        initialInterval={firstParam(params.interval) === "month" ? "month" : "year"}
         labels={proAnnualLabelSet}
         checkoutHrefs={proCheckoutHrefs}
         location="app_pricing"
@@ -294,7 +294,7 @@ export function AppPricingContent({
         pricing={MAX_PRICING_USD}
         surface="app_pricing"
         monthlyOnly={false}
-        initialInterval={firstParam(params.interval) === "year" ? "year" : "month"}
+        initialInterval={firstParam(params.interval) === "month" ? "month" : "year"}
         labels={proAnnualLabelSet}
         checkoutHrefs={maxCheckoutHrefs}
         location="app_pricing"
@@ -408,8 +408,18 @@ export function AppPricingContent({
         style={appPricingStyle(theme)}
       >
         <div className="mx-auto w-full max-w-6xl">
-          {personalization?.banner ??
-            (banner ? <BillingBanner banner={banner} /> : null)}
+          <div className="mb-8 grid">
+            {/* Account state can resolve after the cards paint. Size the slot
+                with the signed-out notice at the actual viewport width. */}
+            <div
+              aria-hidden="true"
+              className={`invisible ${billingBannerClassName}`}
+            >
+              {pricing.signedOutNotice} {pricing.signedOutSignIn}
+            </div>
+            {personalization?.banner ??
+              (banner ? <BillingBanner banner={banner} /> : null)}
+          </div>
 
           <>
             <h1 className="text-2xl font-medium tracking-tight">
@@ -461,8 +471,6 @@ export type AppPlanSnapshot = {
   billingManagement: BillingManagementKind;
   /** An App Store subscriber manages personal plans in the App Store. */
   billingSource?: PersonalBillingSource;
-  /** An App Store subscription that can still charge, even if it grants nothing now; checkout refuses it. */
-  appStoreSubscription?: boolean;
   /** The Stripe subscription ends at period end; pricing offers Resume. */
   cancelScheduled?: boolean;
   /** The Stripe subscription has a failed payment to fix before a switch. */
@@ -555,18 +563,6 @@ type BillingBannerModel = {
   action?: { href: string; label: string };
 };
 
-/** The page's own sign-in link, built from the request before the page renders. */
-export function appPricingRequestSignInHref(
-  params: Record<string, string | string[] | undefined>,
-  headersList: Headers,
-): string {
-  const cmuxScheme = validatedNativeCallbackScheme(
-    firstParam(params.cmux_scheme),
-    appPricingRequest(headersList),
-  );
-  return appPricingSignInHref(cmuxScheme, params);
-}
-
 /// In-webview sign-in that also signs the native app in: Stack sign-in sets
 /// the webview's session cookies, then /handler/after-sign-in hands tokens to
 /// the app through its <scheme>://auth-callback URL. The app applies this
@@ -655,11 +651,14 @@ function pricingMessage(
   });
 }
 
+const billingBannerClassName =
+  "col-start-1 row-start-1 border border-border bg-code-bg px-4 py-3 text-sm";
+
 function BillingBanner({ banner }: { banner: BillingBannerModel }) {
   return (
     <div
       role="status"
-      className="mb-8 border border-border bg-code-bg px-4 py-3 text-sm"
+      className={billingBannerClassName}
     >
       {banner.message}
       {banner.action ? (

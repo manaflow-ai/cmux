@@ -1,9 +1,6 @@
 #!/usr/bin/env bash
 # Behavioral tests for the checksum-pinned actionlint downloader.
 set -euo pipefail
-# These cases count GitHub download calls; a fleet host with the machine release cache
-# (/run/cmux/git-cache/base) would add one, so the cache stays off here.
-export CMUX_TRANSPORT_REWRITE=0
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT_DIR/scripts/ci/install-actionlint.sh"
