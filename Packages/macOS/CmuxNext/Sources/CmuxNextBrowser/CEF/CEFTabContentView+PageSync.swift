@@ -1,6 +1,7 @@
 import AppKit
+import CmuxNextDesign
 
-/// Why a tab container's page windows wait for their frame at each new pane size (``CEFTabContentView/pageSyncReasons``).
+/// Why a tab container's page windows follow each pane size, waiting for none (``CEFTabContentView/pageSyncReasons``).
 nonisolated enum CEFPageSyncReason: Hashable, Sendable {
     /// A person drags a divider or edge of the pane.
     case drag
@@ -11,8 +12,8 @@ nonisolated enum CEFPageSyncReason: Hashable, Sendable {
     case paneSpring
 }
 
-/// Page sync (fork API 27): every page window over this pane waits, up to a bounded deadline, for Chromium's frame at each
-/// new pane size, so the page shows that size in the same commit as its pane (`CEFLayerHosting.paneResizeDrag`).
+/// Page sync (fork API 27): each page window over this pane takes each new pane size in its pane's frame and trails it;
+/// it waits for Chromium's frame at that size only if `CMUX_CEF_*_RESIZE_SYNC_MS` gives it a deadline, a measured arm.
 ///
 /// FRAME OWNER REFACTOR S5 (cmux-ad m14, the only path since 2026-11-06): in a key resize and in a divider drag the page never
 /// keeps an old size (no hold, no anchored old frame). Its host view takes the pane's page area in every frame and the
@@ -24,7 +25,7 @@ nonisolated enum CEFPageSyncReason: Hashable, Sendable {
 ///
 /// A drag and a key resize can overlap (a key press during a drag): the shares last while either runs and end with the last.
 extension CEFTabContentView {
-    /// A resize for `reason` began: the page windows over this pane wait for their frame at each size until it ends.
+    /// A resize for `reason` began: the page windows over this pane follow each size, waiting for none, until it ends.
     func beginPageSync(_ reason: CEFPageSyncReason) {
         pageSyncReasons.insert(reason)
         startSyncedDrag()
@@ -91,5 +92,13 @@ extension CEFTabContentView {
         let hostings = syncedDragHostings
         syncedDragHostings = []
         for hosting in hostings { hosting.paneResizeDrag(active: false) }
+    }
+}
+
+/// A drag's start finds the container in its window's list (``PaneResizeGestureFollowers``).
+extension CEFTabContentView {
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
 }
