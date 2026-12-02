@@ -12,16 +12,19 @@
 # never a red head.
 #
 # A refusal is no verdict too. cmux-ci exits 1 for a step that ran red, but also when the controller answered one of
-# its requests with an error (a 4xx, or a 5xx other than the busy codes, which exit 69), when the client itself gave
-# up (a RuntimeError, ValueError or OSError: these handlers end on a "Repair: " line), for a cancelled step, and for
-# a step that failed with no exit code (a worker fault): at the submit, where nothing ran, or while following a step.
+# its requests with an error (a 4xx or 5xx other than the busy 429, 502, 503 and 504, which exit 69), when the
+# client itself gave up (a RuntimeError, ValueError or OSError: these handlers end on a "Repair: " line), for a
+# cancelled step, and for a step that failed with no exit code (a worker fault): at the submit, where nothing ran,
+# or while following a step.
 # So:
 #   linux (`cmux-ci run ... feat-parity-check.sh head-check BASE`): red only when this run's log holds the script's own
-#     verdict, finish's "feat-parity-check: RED (first red step exit 1)", whatever cmux-ci's exit; else no verdict. A
-#     step spilled to the overflow pool is read from its GitHub job log (`cmux-ci wait ID --full-log`, else
-#     `cmux-ci log ID`). A RED with no source error and no stale Cargo.lock is no verdict too when its log names a
-#     runner fault (a killed or out-of-memory rustc, a full disk, a broken build cache) or the only failed step is the
-#     lock check that could not judge (cargo-locks' exit 2).
+#     verdict, finish's "feat-parity-check: RED (first red step exit 1)", whatever cmux-ci's exit, and only on positive
+#     evidence: a source error (rustc's) or a stale Cargo.lock (cargo-locks' "stale:" line). A RED with neither is a
+#     runner fault (a killed or out-of-memory rustc, a full disk, a broken build cache, the network, the compiler
+#     wrapper) or a check that crashed or could not judge: no verdict, as in the build legs, which call a failure a
+#     compile error only on a rustc error (cmux_tui_linux_retry_plan.py compile_error). A real error with no source
+#     line is a missed red the build legs still catch. A step that failed on the overflow pool is read from its GitHub
+#     job log (`cmux-ci wait ID --full-log`, else `cmux-ci log ID`, each bounded).
 #   app (`cmux-ci compile-check`, which prints its own verdict and turns a refused submit into 69 itself): exit 1 is
 #     red unless the log ends on cmux-ci's "Repair: " line or holds a Python traceback.
 # On 2026-12-02 from 17:04Z the controller refused every `feat-parity-check.sh head-check BASE` at the submit (HTTP
@@ -30,7 +33,8 @@
 # hours (cmux-tui artifacts run 46937633476; fixed in #73020).
 #
 # Env: CMUX_CI_CLIENT (default ~/.local/bin/cmux-ci); HEAD_COMPILE_QUEUE_TIMEOUT (1800 s);
-# HEAD_COMPILE_TIMEOUT (2400 s, from the claim).
+# HEAD_COMPILE_TIMEOUT (2400 s, from the claim); HEAD_COMPILE_SPILL_WAIT (120 s for each read of a spilled step's
+# log: cmux-tui-compile-beside.sh runs this inside a 25-minute job).
 set -uo pipefail
 sha="${1:?sha}" base="${2:?base}" checks="${3:?checks}"
 client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
@@ -57,27 +61,23 @@ if [[ ",$checks," == *,linux,* ]]; then
 fi
 [ "${#pids[@]}" -gt 0 ] || { echo "head-compile: no check named in '$checks'"; exit 2; }
 # linux_verdict LOG: feat-parity-check.sh head-check's verdict in LOG, from cmux-ci's last "the step restarted" line
-# on (a GitHub job log's timestamps stripped). Exit 10: red, finish's "feat-parity-check: RED (...)". 11: no RED line.
-# 12: a RED that is a runner fault, not a compile error: no source error (cargo --message-format=short's
-# "path:line:col: error...") and no stale lock (cargo-locks' "stale: ...Cargo.lock: does not match its manifests"),
-# and either the log names a runner fault (the build legs' RUNNER_FAULT and RUNNER_CODES,
-# cmux_tui_linux_retry_plan.py; rustc's "memory allocation of N bytes failed") or the only failed step is
-# cargo-locks' could-not-judge exit 2. Any other exit (awk's own 2) is an unreadable log.
+# on (a GitHub job log's timestamps stripped). Exit 10: red, finish's "feat-parity-check: RED (...)" with a source
+# error or a stale lock. 11: no RED line. 12: a RED with neither. Any other exit (awk's own 2) is an unreadable log.
+# A source error is cargo --message-format=short's "path:line:col: error..." or a coded rustc error with no span
+# ("error[E0601]: ..."), but not the build legs' RUNNER_CODES (rustc's metadata errors, a broken warm target:
+# cmux_tui_linux_retry_plan.py). A stale lock is cargo-locks' own "stale: ...Cargo.lock: does not match its
+# manifests" line; its exit 1 alone is not, since an uncaught exception exits 1 too.
 linux_verdict() {
   awk '{ sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z /, "") }
-    /^cmux-ci: the step restarted; its log starts again$/ { red = fault = source = stale = unjudged = cargo = 0 }
+    /^cmux-ci: the step restarted; its log starts again$/ { red = source = stale = 0 }
     /^feat-parity-check: RED / { red = 1 }
-    /signal: 9([^0-9]|$)|SIGKILL|SIGSEGV|out of memory|No space left on device|(^|[^A-Za-z0-9_])Killed([^A-Za-z0-9_]|$)|memory allocation of [0-9]+ bytes failed/ { fault = 1 }
-    /error\[E0(46[0-4]|514|519|523|786)\]/ { fault = 1; next }
-    /^[^ :]+:[0-9]+:[0-9]+: error/ { source = 1 }
+    /error\[E0(46[0-4]|514|519|523|786)\]/ { next }
+    /^[^ :]+:[0-9]+:[0-9]+: error/ || /(^|[^A-Za-z0-9_])error\[E[0-9][0-9][0-9][0-9]\]/ { source = 1 }
     /^stale: ([^ ]*\/)?Cargo\.lock: does not match its manifests/ { stale = 1 }
-    /^every Cargo\.lock matches its manifests +FAIL \(exit 2\)/ { unjudged = 1 }
-    /^cargo check --workspace --all-targets --locked \(cmux-tui\) +FAIL / { cargo = 1 }
     END {
       if (!red) exit 11
       if (source || stale) exit 10
-      if (fault || (unjudged && !cargo)) exit 12
-      exit 10
+      exit 12
     }' "$1"
 }
 red=0 unknown=0
@@ -94,16 +94,21 @@ for i in "${!pids[@]}"; do
     && refused="the build controller refused a request (${last#cmux-ci: })"
   if [[ "$leg" == linux && "$code" != 0 ]]; then
     # Red only on the step's own verdict, whatever cmux-ci's exit (a 69 or 124 after the RED was read is still red);
-    # a refusal, a give-up, a cancel, a worker fault and a setup failure (exit 3, before finish) never print it.
+    # a refusal, a give-up, a cancel, a worker fault and head-check's own setup failure (exit 3, before finish) never
+    # print it, and a RED is red only beside a source error or a stale lock (linux_verdict).
     log="$dir/$leg.log" v=0
     linux_verdict "$log" || v=$?
     # A step spilled to the overflow pool streams only the controller's lines: its output is its GitHub job log,
-    # which `cmux-ci wait ID --full-log` writes once the controller has stored it (no gh needed; up to 600 s), else
-    # `cmux-ci log ID` prints or reads through gh.
-    spill="$(grep -oE 'cmux-ci: step [^ ]+ [a-z_]+ on (pool|blacksmith)-step-overflow' "$log" | tail -n 1 | cut -d' ' -f3)"
+    # which `cmux-ci wait ID --full-log` writes once the controller has stored it (no gh needed), else `cmux-ci log ID`
+    # prints or reads through gh. Only a step that failed: the controller stores no log for a cancelled one
+    # (step_spill_full_log.go), and the wait would sit its whole 600 s. Each read is bounded (perl's alarm: macOS has
+    # no timeout(1)).
+    spill="$(grep -oE 'cmux-ci: step [^ ]+ failed on (pool|blacksmith)-step-overflow' "$log" | tail -n 1 | cut -d' ' -f3)"
     if [[ "$v" == 11 && -n "$spill" ]]; then
-      "$client" wait "$spill" --full-log "$dir/$leg.spill.log" > /dev/null 2>&1 || true
-      [[ -s "$dir/$leg.spill.log" ]] || "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
+      bound="${HEAD_COMPILE_SPILL_WAIT:-120}"
+      perl -e 'alarm shift; exec @ARGV' "$bound" "$client" wait "$spill" --full-log "$dir/$leg.spill.log" > /dev/null 2>&1 || true
+      [[ -s "$dir/$leg.spill.log" ]] \
+        || perl -e 'alarm shift; exec @ARGV' "$bound" "$client" log "$spill" > "$dir/$leg.spill.log" 2>&1 || true
       echo "=== ${leg}: step ${spill} ran on the overflow pool; its log"
       cat "$dir/$leg.spill.log"
       v=0
@@ -114,7 +119,7 @@ for i in "${!pids[@]}"; do
       11) ;;
       12)
         unknown=1
-        echo "head-compile: ${leg} gave no verdict at ${sha}: feat-parity-check said RED, but with no source error or stale lock its log names a runner fault (a killed or out-of-memory rustc, a full disk, a broken build cache, a lock check that could not judge); a runner fault is never a compile error"
+        echo "head-compile: ${leg} gave no verdict at ${sha}: feat-parity-check said RED, but its log shows no source error and no stale Cargo.lock, so what failed was a runner fault (a killed or out-of-memory rustc, a full disk, a broken build cache, the network, the compiler wrapper) or a check that crashed or could not judge; only a source error or a stale lock is a compile red"
         continue
         ;;
       *)
