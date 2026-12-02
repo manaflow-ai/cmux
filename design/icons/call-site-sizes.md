@@ -212,6 +212,7 @@ The repo has not adopted D1: `design-scale.json`, grid.md, `iconSize.ts`, `check
 | `agent-session/acpmux/header/HeaderNewButton.tsx:134` | `KIND_ICONS[kind]` | 14 | 14 |  | 11 | 14.3 | 14.3 | line | 0.15 | 1.9 | inline | preview caption, line-height 1.3 |
 | `agent-session/acpmux/header/LiveTreePill.tsx:48` | `git.worktree` | 14 | 14 |  | 12 | 16 | 16 | line | 1 | 2.75 | inline | acpmux-header-tool |
 | `agent-session/acpmux/header/PullRequestChip.tsx:66` | `git.pullrequest` | 14 | 14 |  | 12 | 16 | 16 | line | 1 | 2.75 | inline | acpmux-header-tool |
+| `agent-session/acpmux/header/WorktreePill.tsx:53` | `git.worktree` | 14 | 14 |  | 12 | 16 | 16 | line | 1 | 2.75 | inline | acpmux-header-tool |
 | `agent-session/acpmux/newtab/NewTabScreen.tsx:2493` | `rowGlyphName(returnAction)` | 14 | 14 |  | inh. | inh. | - | - | - | - | inline |  |
 | `agent-session/acpmux/newtab/NewTabWidgets.tsx:288` | `status.attention` | 12 | 12 |  | 12 | 16 | 16 | line | 2 | 3.5 | inline | nt-widget-notice |
 | `agent-session/acpmux/offer/OfferOptions.tsx:116` | `defaults?.machine ?` | 12 | 12 |  | 13 | 18 | 18 | line | 3 | 4.5 | inline | acpmux-task-options-body |
