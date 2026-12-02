@@ -270,13 +270,41 @@ fn ensure_refuses_the_owner_of_a_recreated_state_dir(round: usize) {
     assert!(error["message"].as_str().is_some_and(|m| m.contains("stop")), "{error}");
 }
 
-/// The NEXT app launcher owns its state dir: its ensure stops the owner of a
-/// deleted and recreated state dir and starts its own, instead of being
-/// refused at every retry while that owner keeps a client (the app's launch
-/// never finished: probe cloud-desktop-agent-production, 2026-11-30).
+#[test]
+fn app_launcher_ensure_preserves_the_owner_of_an_intact_state_dir() {
+    let fixture = EnsureFixture::new("intact-app");
+    let first = fixture.run("ensure");
+    assert_eq!(first["status"], "started", "{first}");
+
+    let output = fixture
+        .command("ensure")
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", fixture.dir.join("other-state"))
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success(), "the app replaced a live owner: {output:?}");
+    let error: serde_json::Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["code"], "server.different_state", "{error}");
+    let owner = fixture.run("status");
+    assert_eq!(owner["pid"], first["pid"], "{owner}");
+}
+
+/// The NEXT app launcher can recover when a connected client keeps the old
+/// owner alive after its state directory has gone.
 #[test]
 fn app_launcher_ensure_replaces_the_owner_of_a_recreated_state_dir() {
-    let fixture = EnsureFixture::new("recreated-app");
+    app_launcher_ensure_replaces_the_owner_of_lost_state(true);
+}
+
+#[test]
+fn app_launcher_ensure_replaces_the_owner_of_a_removed_other_state_dir() {
+    app_launcher_ensure_replaces_the_owner_of_lost_state(false);
+}
+
+fn app_launcher_ensure_replaces_the_owner_of_lost_state(recreate: bool) {
+    let fixture = EnsureFixture::new("lost-app");
     let first = fixture.run("ensure");
     assert_eq!(first["status"], "started", "{first}");
     let first_pid = first["pid"].as_u64().expect("owner pid");
@@ -293,11 +321,19 @@ fn app_launcher_ensure_replaces_the_owner_of_a_recreated_state_dir() {
     let deleted = fixture.dir.join("state-deleted");
     fs::rename(&state, &deleted).unwrap();
     let _ = fs::remove_dir_all(&deleted);
-    fs::create_dir_all(&state).unwrap();
 
+    let requested_state = if recreate {
+        fs::create_dir_all(&state).unwrap();
+        state
+    } else {
+        fixture.dir.join("other-state")
+    };
     let mut ensure = fixture.command("ensure");
     // Only the launcher marker: no Cloud runtime, so no backend check runs.
-    ensure.env("CMUX_NEXT_CLOUD_LAUNCHER", "1").env_remove("CMUX_NEXT_CLOUD_RUNTIME");
+    ensure
+        .env("CMUX_NEXT_CLOUD_LAUNCHER", "1")
+        .env_remove("CMUX_NEXT_CLOUD_RUNTIME")
+        .env("CMUX_TUI_STATE_DIR", requested_state);
     let second = parse_success("ensure", &ensure.output().unwrap());
     drop(client);
     assert_eq!(second["status"], "started", "{second}");

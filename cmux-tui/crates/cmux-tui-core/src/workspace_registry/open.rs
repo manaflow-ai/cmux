@@ -64,11 +64,20 @@ impl WorkspaceRegistry {
     /// no registry exists there, so no owner of that state dir is running.
     pub fn stored_registry_id(root: &Path, session_name: &str) -> anyhow::Result<Option<String>> {
         let root = platform::normalize_filesystem_path(root.to_path_buf());
-        let db_path = platform::normalize_filesystem_path(
-            persistent_session_state_dir(&root, session_name).join(WORKSPACE_REGISTRY_FILE),
-        );
-        if !db_path.is_file() {
-            return Ok(None);
+        let session_dir = persistent_session_state_dir(&root, session_name);
+        Self::stored_registry_id_at_session_dir(&session_dir)
+    }
+
+    /// Reads the registry in an already resolved session directory. A missing
+    /// registry returns `None`; an inaccessible registry returns an error.
+    pub fn stored_registry_id_at_session_dir(session_dir: &Path) -> anyhow::Result<Option<String>> {
+        let db_path =
+            platform::normalize_filesystem_path(session_dir.join(WORKSPACE_REGISTRY_FILE));
+        match std::fs::metadata(&db_path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
         }
         let connection = open_registry_database_read_only(&db_path)?;
         connection.busy_timeout(std::time::Duration::from_millis(500))?;
