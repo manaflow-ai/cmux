@@ -407,7 +407,7 @@ struct AgentPaneDocumentCoverTests {
             await Self.paintReport(view)
             let frames = sampler.stop()
             let before = sampler.before.filter { $0 == .blank }.count
-            let recovery = try #require(view.documentCover.recoveries.last, "round \(round): the cover never ended")
+            let recovery = try #require(view.documentCover.recoveries.last, "round \(round): the cover never ended (shown=\(view.documentCover.isShown) cause=\(String(describing: view.documentCover.cause)) docsSince=\(view.documentCover.documentsSince) loaded=\(page.loaded) crashNotice=\(view.crashNotice != nil) realPicture=\(realPicture) loadingUp=\(view.loadingView.superview === view) leaving=\(view.loadingView.isLeaving) covered_ms=\(covered.milliseconds))")
             print("reload-cover: round=\(round) cause=\(cause) engine=webkit cover_ms=\(covered.milliseconds) new_document_loaded_ms=\(loaded.milliseconds) first_paint_report_ms=\(recovery.milliseconds) picture=\(recovery.picture) real_picture=\(realPicture) frames=\(frames.count) blank_before=\(before) blank=\(frames.filter { $0 == .blank }.count) picture_frames=\(frames.filter { $0 == .picture }.count) loading_frames=\(frames.filter { $0 == .loading }.count)")
             #expect(!frames.contains(.blank), "round \(round) (\(cause)): \(frames.filter { $0 == .blank }.count) of \(frames.count) sampled frames showed nothing")
             #expect(recovery.milliseconds < 10_000, "round \(round) (\(cause)): the new document took \(recovery.milliseconds) ms to paint")
