@@ -12,11 +12,11 @@ export default settingsPageEntry({
     empty: { section: "cloud" },
     "environments-unsupported": {
       section: "cloud",
-      environments: { available: false, unsupported: true, loading: false, environments: [], error: null },
+      legacyEnvironments: { available: false, unsupported: true, loading: false, environments: [], error: null },
     },
     "default-image-late-list": {
       section: "cloud",
-      environments: { available: false, loading: true, environments: [], error: null },
+      legacyEnvironments: { available: false, loading: true, environments: [], error: null },
       environmentsLate: {
         reads: 2,
         then: {

@@ -24,6 +24,7 @@ import type { MockEndpoint } from "../pages/settings/mockAgents";
 import type { BranchPickerGroup } from "../diff/generated/protocol";
 import type { SourceOption } from "../toolbar-model";
 import type { CloudEnvironment } from "../pages/cloud/environmentModel";
+import type { CloudEnvironmentsState } from "../pages/settings/ops";
 import type {
   AccountsState,
   AgentsState,
@@ -62,6 +63,10 @@ export type SettingsPageVariant = VariantBase & {
   accounts?: AccountsState;
   /** Settings > Cloud > Cloud Environments: the account's environments the platform lists. */
   environments?: CloudEnvironment[];
+  /** Settings > Cloud > Default Image: the old `cmux.settings.environments.state` the Default Image editor reads. */
+  legacyEnvironments?: CloudEnvironmentsState;
+  /** The first `reads` legacy refreshes find the list unread (`legacyEnvironments` as given); the next serves `then`. */
+  environmentsLate?: { reads: number; then: CloudEnvironmentsState };
   /** Settings > Privacy and Security > Shared Links fixture state; default the mock's shares. */
   sharedLinks?: SharesState;
   library?: LibraryListing;
