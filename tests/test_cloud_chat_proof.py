@@ -35,8 +35,9 @@ class FakeCodexImport:
     made: list = []
     answer: dict = {}
 
-    def __init__(self):
+    def __init__(self, config_file=None):
         self.prepared, self.cleared = None, False
+        self.config_file = config_file
         FakeCodexImport.made.append(self)
 
     def prepare(self, bundle, auth_text):
@@ -466,6 +467,12 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertEqual(evidence["claude_login"]["cached"], False)
         self.assertNotIn("pick claude login", [step["step"] for step in evidence["steps"]])
         self.assertFalse(any(words[:3] == ["cloud", "secret", "set"] for words in calls))
+        # Staging run 46680357562: the import daemon wrote its route under ~/.config/cmux/routes while the app's daemon,
+        # launched with the run's CMUX_NEXT_CONFIG_FILE, reads routes beside that file, so the start saw no Cloud-serving
+        # Codex connection. The import is given the same config file the app is launched with.
+        config_file = FakeCodexImport.made[0].config_file
+        self.assertIsNotNone(config_file)
+        self.assertEqual(Path(config_file).name, "cmux-next.json")
 
     def test_a_refused_codex_import_fails_before_the_launch(self):
         code, evidence, calls = self.run_proof(agent="codex", codex_import={
@@ -718,6 +725,34 @@ class CloudPausedCaptureTests(unittest.TestCase):
         code, evidence, _, _ = self.run_capture(cleanup_exit=1)
         self.assertEqual(code, 1)
         self.assertEqual(evidence["result"], "fail: the capture passed but its machine was not killed")
+
+
+class CodexImportRoutesTests(unittest.TestCase):
+    """The import writes its route where the app's acpmux reads routes: beside CMUX_NEXT_CONFIG_FILE when the run sets
+    one (acpmux routes.rs `places`), else ~/.config/cmux/routes (staging run 46680357562)."""
+
+    def test_the_import_daemon_reads_the_runs_config_file(self):
+        home = Path("/tmp/ccp-home")
+        config = Path("/tmp/cmux-proof-config-x/cmux-next.json")
+        env = codex_chatgpt_import.daemon_env(Path("/tmp/acp"), Path("/tmp/acp/i.sock"), home, config)
+        self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], str(config))
+        self.assertNotIn("CMUX_NEXT_CONFIG_FILE", codex_chatgpt_import.daemon_env(Path("/tmp/acp"), Path("/s"), home))
+        self.assertEqual(codex_chatgpt_import.route_file(home, config_file=config),
+                         Path("/tmp/cmux-proof-config-x/routes/chatgpt.toml"))
+        self.assertEqual(codex_chatgpt_import.route_file(home), home / ".config/cmux/routes/chatgpt.toml")
+
+    def test_clear_removes_the_route_beside_the_config_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, config = Path(tmp, "home"), Path(tmp, "cfg", "cmux-next.json")
+            routes = config.parent / "routes"
+            routes.mkdir(parents=True)
+            run = Mock()
+            job = codex_chatgpt_import.Import(user_home=home, config_file=config, run=run)
+            job.route_existed, job.routes_before = False, set()
+            job.connection = {"id": "chatgpt"}
+            (routes / "chatgpt.toml").write_text("x")
+            self.assertEqual(job.clear(), [])
+            self.assertFalse((routes / "chatgpt.toml").exists())
 
 
 if __name__ == "__main__":

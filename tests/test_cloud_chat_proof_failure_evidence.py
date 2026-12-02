@@ -174,6 +174,10 @@ elif verb == "cloud kill-machine":
         sys.stderr.write("Couldn't delete machine vm_abc123: paused machines can't be deleted\n"
                          "token=abcdef123456\n" + "x" * 3000 + "\n")
         sys.exit(1)
+    if os.environ.get("FAKE_KILL") == "resuming" and calls < 2:
+        sys.stderr.write(json.dumps({"code": "cloud.kill_failed",
+                                     "message": "This machine is resuming. Try again once it is running."}) + "\n")
+        sys.exit(1)
     if calls == 0:
         sys.stderr.write(json.dumps({"code": "cloud.kill_failed", "message": "busy"}) + "\n")
         sys.exit(1)
@@ -218,6 +222,20 @@ class CloudChatProofCleanupTests(unittest.TestCase):
             self.assertEqual(steps["cloud kill-machine"]["stderr"], "cloud.kill_failed: busy")
             self.assertEqual(steps["cloud kill-machine retry"]["exit"], 0)
             self.assertIn("cloud machine-status after kill", steps)
+
+    def test_cleanup_waits_out_a_resuming_machine(self) -> None:
+        # Staging run 46680357562: both kills came while the machine resumed ("Try again once it is running") and the
+        # machine was left. A kill refused for a machine between states is asked again after a wait.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            done = self.run_proof(tmp_path, "--cleanup-machine", "vm_abc123", kill="resuming")
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            evidence = json.loads((tmp_path / "evidence.json").read_text())
+            self.assertEqual(evidence["result"], "pass")
+            retries = [step for step in evidence["steps"] if step["step"] == "cloud kill-machine retry"]
+            self.assertEqual([step["exit"] for step in retries], [1, 0])
+            self.assertGreater(retries[-1]["waited_s"], 0)
+            self.assertEqual((tmp_path / "calls").read_text(), "3")
 
     def test_failed_kill_keeps_its_raw_output_without_secrets(self) -> None:
         # Run 41867887577: the kill exited 1 twice with no JSON error, and the evidence kept nothing.
