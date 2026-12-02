@@ -3,18 +3,77 @@
 // row (MoreOptions.tsx, opening in place) and leaves "hidden" rows off the page (search, the palette,
 // the CLI and cmux.json still have them). Small cards merge into one.
 import type { CategoryGroup } from "./categories";
-import type { SchemaRow } from "./schema";
+import { rowsByKey, type SchemaRow } from "./schema";
 import { ROW_LEVELS } from "./rowLevelsData";
+import { PHASE1_PAGES, isPhase1CustomRowKey, type Phase1CustomRowKey, type Phase1LeadWidget } from "./phase1Overhaul";
+
+export type Phase1GroupEntry = { kind: "schema"; row: SchemaRow } | { kind: "custom"; key: Phase1CustomRowKey };
 
 /** A card as the page draws it: its main rows, the rows behind More Options, and whether
  * it is a merged card that draws no title. */
-export type ArrangedGroup = CategoryGroup & { more?: SchemaRow[]; untitled?: boolean };
+export type ArrangedGroup = CategoryGroup & {
+  more?: SchemaRow[];
+  untitled?: boolean;
+  leadWidget?: Phase1LeadWidget;
+  entries?: readonly Phase1GroupEntry[];
+};
 
 export function arrangeGroups(
   categoryId: string,
   groups: readonly CategoryGroup[],
   focus: string | null = null,
 ): ArrangedGroup[] {
+  // Phase 1 pages (General, Updates, Appearance, Sidebar) render exact curated cards in display
+  // order with zero More Options drawers; a deep link or search hit for a hidden key still reveals
+  // that row in its own card so navigation never lands on an empty page.
+  const phase1 = PHASE1_PAGES[categoryId];
+  if (phase1) {
+    const byKey = new Map<string, SchemaRow>();
+    for (const group of groups) {
+      for (const row of group.rows) byKey.set(row.key, row);
+    }
+    const placed = new Set<string>();
+    const cards: ArrangedGroup[] = [];
+    for (const spec of phase1) {
+      const rows: SchemaRow[] = [];
+      const entries: Phase1GroupEntry[] = [];
+      for (const key of spec.rows) {
+        if (isPhase1CustomRowKey(key)) {
+          entries.push({ kind: "custom", key });
+          continue;
+        }
+        const row = byKey.get(key) ?? rowsByKey.get(key);
+        if (!row) continue;
+        placed.add(key);
+        rows.push(row);
+        entries.push({ kind: "schema", row });
+      }
+      if (spec.leadWidget === "backgroundShelf") {
+        placed.add("appearance.background");
+      }
+      if (entries.length > 0 || spec.leadWidget) {
+        cards.push({
+          key: `${categoryId}.${spec.id}`,
+          title: { text: spec.title, key: null },
+          rows,
+          leadWidget: spec.leadWidget,
+          entries,
+        });
+      }
+    }
+    if (focus && !placed.has(focus)) {
+      const focusedRow = byKey.get(focus);
+      if (focusedRow) {
+        cards.push({
+          key: `${categoryId}.focused`,
+          title: focusedRow.group,
+          rows: [focusedRow],
+        });
+      }
+    }
+    return cards;
+  }
+
   // A link to a hidden row (a search result, Return in search) shows it behind its card's More
   // Options, which the link opens, so the link never lands on a page without its row.
   const level = (row: SchemaRow) => {

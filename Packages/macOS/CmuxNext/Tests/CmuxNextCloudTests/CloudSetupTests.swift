@@ -229,6 +229,28 @@ struct CloudSetupTests {
         #expect(await setup(connections).decide(harness: "claude", model: "claude-opus-5-5") == .start)
     }
 
+    /// A spare's home warm carries no credential, so it is skipped for a person whose home chat launches on their own
+    /// connection (its agent would never be taken); the organization's key, team gateway or machine login keys Claude
+    /// with the matching auth choice, and no read leaves it plain.
+    @Test func aHomeChatOnTheOwnersConnectionSkipsTheUncredentialedWarm() async {
+        let own = Connections(.init(personal: [.init(id: "claude-login", families: ["claude"])], organization: []))
+        #expect(await setup(own).homeChatCarriesConnection())
+        #expect(await setup(own).homeChatWarmPlan() == .skip)
+        let team = Connections(.init(personal: [], organization: CloudSetup.Snapshot.organization(keys: [("claude", true)])))
+        #expect(await !setup(team).homeChatCarriesConnection())
+        #expect(await setup(team).homeChatWarmPlan() == .warm(claudeAuth: .team))
+        let gw = setup(Connections(.init(personal: [], organization: [])))
+        gw.gateway = { ["claude"] }
+        #expect(await gw.homeChatWarmPlan() == .warm(claudeAuth: .team))
+        let login = setup(Connections(.init(personal: [], organization: [])))
+        #expect(await login.homeChatWarmPlan(readyClaude: true) == .warm(claudeAuth: .own))
+        login.readClaudeMachineLogin = { $0 == "vm_ready" }
+        #expect(await login.homeChatWarmPlan(machine: "vm_ready") == .warm(claudeAuth: .own))
+        #expect(await login.homeChatWarmPlan(machine: "vm_plain") == .warm(claudeAuth: nil))
+        #expect(await !CloudSetup().homeChatCarriesConnection())
+        #expect(await CloudSetup().homeChatWarmPlan() == .warm(claudeAuth: nil))
+    }
+
     @Test func noConnectionShowsSetUpNamingTheModel() async {
         let connections = Connections(.init(personal: [.init(id: "codex-login", families: ["codex"])], organization: []))
         #expect(await setup(connections).decide(harness: "claude", model: "claude-opus-5-5") == .setup(family: "claude", model: "claude-opus-5-5"))
