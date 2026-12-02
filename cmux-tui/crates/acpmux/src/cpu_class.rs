@@ -111,6 +111,18 @@ pub mod pressure;
 /// The knob, in a profile's env or the daemon's.
 pub const ENV: &str = "ACPMUX_SESSION_CPU_CLASS";
 
+/// The flag over the 2026-12-02 default flip (`normal` to `dynamic`), on unless the daemon's env
+/// sets it to `0` or `off`: then a session that names no class runs at `normal`, as before. It
+/// stays until the flip is tested on a real device, then goes.
+pub const DYNAMIC_DEFAULT_FLAG: &str = "ACPMUX_DYNAMIC_CPU_DEFAULT";
+
+/// [`DEFAULT`] behind [`DYNAMIC_DEFAULT_FLAG`]: `flag` is the flag's value, if set.
+pub fn flagged_default(class: CpuClass, flag: Option<&str>) -> CpuClass {
+    let off = flag
+        .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
+    if off && class == CpuClass::Dynamic { CpuClass::Normal } else { class }
+}
+
 /// The CPU class a session's harness runs at once its start is over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -187,7 +199,9 @@ impl CpuClass {
     ) -> Self {
         let profile = harness_env.into_iter().find(|(k, _)| *k == ENV).map(|(_, v)| v);
         let config = crate::config::Config::load().ok().and_then(|c| c.session.cpu_class);
-        Self::resolve(profile, std::env::var(ENV).ok(), config, default_for(kind, argv))
+        let flag = std::env::var(DYNAMIC_DEFAULT_FLAG).ok();
+        let default = flagged_default(default_for(kind, argv), flag.as_deref());
+        Self::resolve(profile, std::env::var(ENV).ok(), config, default)
     }
 
     /// Off macOS: `normal`, with nothing read.

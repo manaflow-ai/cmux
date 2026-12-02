@@ -231,3 +231,17 @@ fn a_persons_turn_lifts_a_background_harness_and_its_end_lowers_it_again() {
 fn linux_harness_cpu_ticks_reads_one_process_record() {
     assert!(harness_cpu_ticks(std::process::id()).is_some());
 }
+
+/// The default flip sits behind its flag until a real device tested it: off gives `normal` back,
+/// and the flag never changes a class something named.
+#[test]
+fn the_dynamic_default_has_a_flag_that_turns_it_back_to_normal() {
+    assert_eq!(flagged_default(DEFAULT, None), CpuClass::Dynamic);
+    assert_eq!(flagged_default(DEFAULT, Some("1")), CpuClass::Dynamic);
+    for off in ["0", "off", " OFF ", "false"] {
+        assert_eq!(flagged_default(DEFAULT, Some(off)), CpuClass::Normal, "{off}");
+    }
+    assert_eq!(flagged_default(CpuClass::Background, Some("0")), CpuClass::Background);
+    let named = CpuClass::resolve(Some("dynamic"), None, None, flagged_default(DEFAULT, Some("0")));
+    assert_eq!(named, CpuClass::Dynamic);
+}
