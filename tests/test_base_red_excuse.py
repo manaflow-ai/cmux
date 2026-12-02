@@ -20811,6 +20811,8 @@ class OtherPrPeerVerdict(unittest.TestCase):
                     step["conclusion"] = "skipped"
                 if step["name"] == peer["step"]:
                     step["conclusion"] = "failure"
+            if peer["conclusion"] == "success" and peer["step"] is None:
+                job["conclusion"] = "success"
             jobs[job_id], logs[job_id] = job, peer_log
             runs[run_id] = {"id": run_id, "head_sha": peer["sha"], "head_branch": f"lane/peer-{peer['index']}",
                             "pull_requests": [{"number": peer["number"], "base": {"ref": peer["base"]}}],
@@ -20913,6 +20915,21 @@ class OtherPrPeerVerdict(unittest.TestCase):
                       "workflow has a verdict, and 'backend' failed at step 'Join tailnet' the same way on #44001 at "
                       f"{'1' * 12}, #44002 at {'2' * 12}, #44003 at {'3' * 12}", said)
         self.assertIn(f"change none of the workflow's 17 file(s) ({self.PATH} and the paths it names)", said)
+
+    def test_successful_runs_do_not_exhaust_job_reads_before_matching_failures(self):
+        noise = [self.peer(i, step=None, conclusion="success") for i in range(1, 11)]
+        github = self.github(noise + [self.peer(i) for i in (11, 12, 13)])
+
+        self.assertIn("#44011 at bbbbbbbbbbbb, #44012 at cccccccccccc, #44013 at dddddddddddd", self.judge(github))
+        read = {int(run) for route in github.routes for run in re.findall(r"/actions/runs/(500\d{2})/jobs", route)}
+        self.assertEqual(read, {50011, 50012, 50013})
+
+    def test_newer_success_still_supersedes_a_failed_run_of_the_same_pr(self):
+        newer = self.peer(1, number=44004, step=None, conclusion="success")
+        github = self.github([newer] + [self.peer(i) for i in (2, 3, 4)])
+
+        with self.assertRaisesRegex(excuse.Refused, r"on 2 other PR head\(s\) \(#44002 .* #44003 "):
+            self.judge(github)
 
     def test_two_matching_peers_do_not(self):
         with self.assertRaisesRegex(excuse.Refused, f"{self.REFUSED}.*not the workflow's red on other PRs: 'backend' "
