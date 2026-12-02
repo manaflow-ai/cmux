@@ -1137,7 +1137,8 @@ class DivergedPromotionTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def setUp(self):
-        self.now = dt.datetime.now(dt.timezone.utc)
+        # One clock for the fixtures and the rule (--now): a promotion 30 s old stays 30 s old however slow the run.
+        self.now = dt.datetime(2026, 12, 2, 15, 0, tzinfo=dt.timezone.utc)
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
         self.tmp = Path(scratch.name)
@@ -1181,7 +1182,7 @@ class DivergedPromotionTests(unittest.TestCase):
                "GIT_TERMINAL_PROMPT": "0"}
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--repo", "example/repo", "--tip", self.tip, "--window-minutes", "5",
-             "--cadence-minutes", "10", "--slots", "1"],
+             "--cadence-minutes", "10", "--slots", "1", "--now", self.now.isoformat()],
             cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         answer = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)

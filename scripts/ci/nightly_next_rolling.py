@@ -797,9 +797,12 @@ def main(argv: list[str]) -> int:
                         help="minimum minutes between build starts (default $NIGHTLY_NEXT_CADENCE_MINUTES, else 20; 0 is off)")
     parser.add_argument("--slots", default=os.environ.get("NIGHTLY_NEXT_SLOTS", ""),
                         help="signer slots (1 or 2; default $NIGHTLY_NEXT_SLOTS, else 1)")
+    parser.add_argument("--now", default="", help="the clock the rule decides at, ISO 8601 (default the real one)")
     args = parser.parse_args(argv)
     slots = slots_from(args.slots)
-    go, reason = evaluate(dt.datetime.now(dt.timezone.utc), args.repo, args.tip, api=production_api,
+    now = (dt.datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now
+           else dt.datetime.now(dt.timezone.utc))
+    go, reason = evaluate(now, args.repo, args.tip, api=production_api,
                           window_minutes=args.window_minutes,
                           ls_remote=watch.ls_remote_sha, local_gap=git_oldest_after, slots=slots,
                           cadence_minutes=args.cadence_minutes, fast_pass=fast_pass_rule.evaluate,

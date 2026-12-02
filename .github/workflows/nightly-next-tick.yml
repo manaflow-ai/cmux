@@ -432,12 +432,21 @@ jobs:
             #    held nightly-next and the walk stopped at 120, so the newest green commit (4ef8b54a0e28,
             #    just above nightly-next, every newer compile red) was never asked and each tick
             #    refused all 120 ("0 to ask, 120 passed over"). Deepen until nightly-next is here,
-            #    then walk every commit above it, up to TICK_WALK_MAX_COMMITS.
+            #    then walk every commit above it, up to TICK_WALK_MAX_COMMITS. A failed fetch is
+            #    tried again within the three.
             for _ in 1 2 3; do
               [[ -n "$promoted" ]] && ! git cat-file -e "$promoted^{commit}" 2>/dev/null || break
-              timeout -k 5 120 git fetch -q --no-tags --deepen=150 origin "$(git rev-parse HEAD)" 2>/dev/null || break
+              timeout -k 5 120 git fetch -q --no-tags --deepen=300 origin "$(git rev-parse HEAD)" 2>/dev/null || true
             done
-            git cat-file -e "${promoted:-0}^{commit}" 2>/dev/null && dedupe=1 || promoted=""
+            # 6b. nightly-next read but still not here (the fetches failed, or it is over about 1,000
+            #     commits down): no commit's fast-forward from it can be checked, so none is asked.
+            #     The first-parent walk below would ask lines without it, which main's promote job
+            #     refuses (item 6).
+            if [[ -n "$promoted" ]] && ! git cat-file -e "$promoted^{commit}" 2>/dev/null; then
+              echo "::warning title=nightly-next tick::nightly-next (${promoted:0:12}) is not in this checkout after deepening it (a fetch failed, or it is over about 1,000 commits below $(git rev-parse --short=12 HEAD)), so no commit here can be checked to fast-forward from it; nothing is requested"
+              exit 0
+            fi
+            [[ -z "$promoted" ]] || dedupe=1
           fi
           # 6. Only commits that fast-forward from nightly-next: main's promote job refuses any other
           #    ("<nightly-next> is not an ancestor of <sha> (compare status diverged)"). feat-cmux-next's
@@ -448,9 +457,9 @@ jobs:
           #    and again at 15:32Z (ticks 46908648465, 46913833471). So the walk is every commit above
           #    nightly-next that contains it (rev-list --ancestry-path), whatever the parent order, newest
           #    first, up to TICK_WALK_MAX_COMMITS; the precheck scan reads the same list. nightly-next
-          #    unread or not in this checkout: the first-parent walk as before (the promote job refuses
-          #    a diverged one). The list is a file, read whole: `git rev-list | head` dies of SIGPIPE
-          #    under pipefail.
+          #    unread (git ls-remote failed, or no such branch): the first-parent walk as before (the
+          #    promote job refuses a diverged one). The list is a file, read whole: `git rev-list | head`
+          #    dies of SIGPIPE under pipefail.
           walk="$RUNNER_TEMP/walk.txt"
           if [[ -n "$promoted" ]]; then
             git rev-list --date-order --ancestry-path "$promoted..HEAD" > "$walk.all"
@@ -473,7 +482,7 @@ jobs:
             walk_n=120
             (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
             git rev-list --first-parent -n "$walk_n" HEAD > "$walk"
-            echo "walking $walk_n first-parent commits (nightly-next unread or not in this checkout)"
+            echo "walking $walk_n first-parent commits (nightly-next unread)"
           fi
           # 3b. The stall alarm, before the walk. The walk takes up to TICK_WALK_BUDGET_SECONDS and
           #     about 95% of ticks are replaced (concurrency group) before it ends, so the
