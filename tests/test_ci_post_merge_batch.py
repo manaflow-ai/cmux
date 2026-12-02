@@ -1254,7 +1254,7 @@ class EarlyJudgeTest(unittest.TestCase):
         run = next(st for st in job["steps"] if st.get("id") == "judge")["run"]
         self.assertIn('--suites "$POST_MERGE_EARLY_SUITES"', run)
         self.assertIn("inputs.mode != 'probe'", job["if"])
-        self.assertIn("vars.POST_MERGE_EARLY_JUDGE != '0'", job["if"])
+        self.assertIn("format('{0}', vars.POST_MERGE_EARLY_JUDGE) != '0'", job["if"])
         self.assertIn("!cancelled()", job["if"])
 
     def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:

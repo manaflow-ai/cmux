@@ -720,12 +720,21 @@ class WorkflowTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.jobs = yaml.safe_load((ROOT / ".github/workflows/pr-pipeline.yml").read_text())["jobs"]
 
-    def test_the_default_on_switch_normalizes_an_unset_variable(self) -> None:
+    def test_the_picker_excludes_pull_requests_and_normalizes_the_default_on_switch(self) -> None:
         # GitHub coerces null and '0' to numeric zero. String normalization keeps an
         # unset switch enabled and still lets an explicit '0' disable the verdict.
         # The hosted control probe is recorded in the 2026-11-27-ios-fast-unset-switch workflow note.
-        self.assertEqual(self.jobs["ios-fast-runner"]["if"],
-                         "${{ !cancelled() && !inputs.web_browser_only && !inputs.ios_fast_skip && format('{0}', vars.CI_IOS_FAST_VERDICT) != '0' }}")
+        condition = self.jobs["ios-fast-runner"]["if"]
+        self.assertCountEqual(
+            condition.removeprefix("${{ ").removesuffix(" }}").split(" && "),
+            [
+                "github.event_name != 'pull_request'",
+                "!cancelled()",
+                "!inputs.web_browser_only",
+                "!inputs.ios_fast_skip",
+                "format('{0}', vars.CI_IOS_FAST_VERDICT) != '0'",
+            ],
+        )
 
     def test_the_picker_plans_then_picks_only_when_a_target_changed(self) -> None:
         runner = self.jobs["ios-fast-runner"]
@@ -760,7 +769,8 @@ class WorkflowTest(unittest.TestCase):
     def test_a_skipped_caller_need_never_skips_the_picker(self) -> None:
         # pr-router.yml's pipeline needs fast-gates, which skips on a landing head; the implicit success() reads the
         # caller's needs too, so without !cancelled() the picker skipped and cmux/ios-fast stayed pending (cmux#57755).
-        self.assertTrue(self.jobs["ios-fast-runner"]["if"].startswith("${{ !cancelled() && "))
+        condition = self.jobs["ios-fast-runner"]["if"]
+        self.assertIn("!cancelled()", condition.removeprefix("${{ ").removesuffix(" }}").split(" && "))
 
     def test_the_mac_job_runs_the_plan_warm(self) -> None:
         job = self.jobs["ios-fast"]
