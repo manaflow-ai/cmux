@@ -34,7 +34,7 @@ export default componentEntry<Props>({
       note: "After Send Code: the emailed code, with a way back to a different email.",
       props: { ...base, step: "code", code: "123456" },
     },
-    signedOut: {
+    "signed-out": {
       note: "The hub revoked or refused this browser's device: same flow, says it was signed out.",
       props: { ...base, reason: "device.revoked" },
     },
