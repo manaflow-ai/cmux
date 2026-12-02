@@ -123,19 +123,32 @@ impl Look {
     /// `prev` after one check that found `seen` at `at` (Unix ms).
     pub fn next(prev: Option<Look>, seen: Seen, at: u64, offered_commit: Option<&str>) -> Look {
         let prev = prev.unwrap_or_default();
-        // A run is open while its last check was held, busy, off or failed.
-        let open = prev.seen_at.is_some()
+        let offered_swap = prev.swapped.as_ref().is_some_and(|swap| {
+            prev.offered_commit.as_deref().is_some_and(|commit| swap.commit == short(commit))
+                // A swap reconstructed from an older pending record has second precision.
+                && prev.seen_at.is_some_and(|at| swap.at / 1000 >= at / 1000)
+        });
+        // An offerless failure can bridge two checks for an active offer. A
+        // completed or withdrawn offer must not be reopened by that failure.
+        let open = !offered_swap
+            && prev.seen_at.is_some()
             && matches!(prev.outcome.as_str(), "held" | "busy" | "off" | "failed");
         let mut look = Look { at, reason: None, ..prev };
         let offered_commit = match &seen {
             Seen::Swapped(commit) => Some(commit.as_str()),
             _ => offered_commit,
         };
-        if let Some(commit) = offered_commit
-            && (!open || look.offered_commit.as_deref() != Some(commit))
+        if let Some(commit) = offered_commit {
+            if !open || look.offered_commit.as_deref() != Some(commit) {
+                look.offered_commit = Some(commit.to_owned());
+                look.seen_at = Some(at);
+                look.waited = None;
+            }
+        } else if !offered_swap
+            && (!open || matches!(seen, Seen::Current | Seen::Older | Seen::RolledBackBefore))
         {
-            look.offered_commit = Some(commit.to_owned());
-            look.seen_at = Some(at);
+            look.offered_commit = None;
+            look.seen_at = None;
             look.waited = None;
         }
         look.outcome = match seen {

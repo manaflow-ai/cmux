@@ -827,19 +827,7 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
         *STEPPED_AT.lock().unwrap_or_else(|e| e.into_inner()) =
             Some((crate::linux::realtime_minus_boottime_ns(), crate::agent::PAUSES.pause_seq()));
     }
-    let outcome = match first {
-        First::NotFirst(_) => return None,
-        First::Current(commit) => Outcome::Current(commit),
-        First::Flipped(commit) => {
-            log(&format!(
-                "before the first bind: updated in {} ms; restarting the service",
-                started.elapsed().as_millis()
-            ));
-            Outcome::Updating(commit)
-        }
-        First::OnImage(why) => Outcome::Failed(why),
-    };
-    save_outcome(paths, &outcome, "before the first bind: ", None);
+    let outcome = first.outcome()?;
     Some(next_look(&outcome, jitter_draw()))
 }
 

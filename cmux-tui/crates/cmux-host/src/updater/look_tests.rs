@@ -76,6 +76,27 @@ fn a_new_rollout_offer_starts_its_own_wait() {
 }
 
 #[test]
+fn an_offerless_failure_does_not_reopen_a_withdrawn_rollout_offer() {
+    let held = Look::next(None, Seen::Held("rollout".into()), T, Some(A));
+    let current = Look::next(Some(held), Seen::Current, T + 1, None);
+    let failed = Look::next(Some(current), Seen::Failed("channel-read"), T + 2, None);
+    let swapped = Look::with_pending(Some(failed), A, T + 3);
+    assert_eq!(swapped.offered_commit.as_deref(), Some(A));
+    assert_eq!(swapped.seen_at, Some(T + 3));
+    assert_eq!(swapped.waited, None);
+}
+
+#[test]
+fn a_swap_reconstructed_from_a_pending_record_keeps_its_wait_after_current() {
+    let held = Look::next(None, Seen::Held("rollout".into()), T + 50, Some(A));
+    let swapped = Look::with_pending(Some(held), A, T);
+    let current = Look::next(Some(swapped), Seen::Current, T + 1000, None);
+    assert_eq!(current.offered_commit.as_deref(), Some(A));
+    assert_eq!(current.seen_at, Some(T + 50));
+    assert_eq!(current.waited.as_deref(), Some("held:rollout"));
+}
+
+#[test]
 fn a_pending_swap_does_not_attribute_a_legacy_wait_to_its_build() {
     let legacy = serde_json::from_value(json!({
         "outcome": "held", "reason": "rollout", "at": T, "seen_at": T, "waited": "held:rollout"
