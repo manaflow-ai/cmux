@@ -71,10 +71,34 @@ describe("machine card usage", () => {
     expect(card.usage.kind).toBe("readings");
     if (card.usage.kind !== "readings") return;
     expect(card.usage.load).toEqual({ load: 0.4, cores: 4, fraction: 0.1 });
-    // 12.9 decimal GB free is 12 GB in the size's binary GB.
+    // 12.9 decimal GB free is 12 GB in the size's binary GB, so 4 of 16 GB used.
     expect(card.usage.memory?.freeGB).toBe(12);
+    expect(card.usage.memory?.usedGB).toBe(4);
     expect(card.usage.memory?.totalGB).toBe(16);
     expect(card.usage.memory?.fraction).toBeCloseTo(0.25, 2);
+    // No disk reading reported -> omitted, never a fake 0%.
+    expect(card.usage.disk).toBeUndefined();
+  });
+
+  test("disk usage is computed when reported and uses host total RAM when machine size is absent", () => {
+    const card = machineCard({
+      name: "box",
+      connected: true,
+      resources: {
+        ...reading,
+        ramFreeGB: 16.2,
+        ramTotalGB: 16.75,
+        diskFreeGB: 60.13,
+        diskTotalGB: 68.72,
+      },
+    });
+    expect(card.usage.kind).toBe("readings");
+    if (card.usage.kind !== "readings") return;
+    expect(card.usage.memory?.usedGB).toBe(0.5);
+    expect(card.usage.memory?.totalGB).toBe(15.6);
+    expect(card.usage.disk?.usedGB).toBe(8);
+    expect(card.usage.disk?.totalGB).toBe(64);
+    expect(card.usage.disk?.fraction).toBeCloseTo(0.125, 2);
   });
 
   test("a load past the cores fills the bar and says how far past", () => {

@@ -19,7 +19,8 @@ const STARTING = new Set(["requesting", "creating", "booting", "connecting", "re
 /// so the row says its number with no bar.
 export type MachineCardReading = { fraction?: number };
 export type MachineCardLoad = MachineCardReading & { load: number; cores: number };
-export type MachineCardMemory = MachineCardReading & { freeGB: number; totalGB?: number };
+export type MachineCardMemory = MachineCardReading & { freeGB: number; usedGB?: number; totalGB?: number };
+export type MachineCardDisk = MachineCardReading & { usedGB: number; totalGB: number };
 
 export type MachineCardModel = {
   /// The machine's name: the chat's machine as the chip names it.
@@ -32,7 +33,7 @@ export type MachineCardModel = {
   /// it is awake with no reading yet, `asleep` while it is not awake (a reading from before it
   /// paused would be stale, so none is shown).
   usage:
-    | { kind: "readings"; load?: MachineCardLoad; memory?: MachineCardMemory }
+    | { kind: "readings"; load?: MachineCardLoad; memory?: MachineCardMemory; disk?: MachineCardDisk }
     | { kind: "unread" }
     | { kind: "asleep" };
 };
@@ -110,15 +111,50 @@ export function machineCard({
   const load = resources.load1 ?? resources.coresBusy;
   const loadRow: MachineCardLoad | undefined =
     resources.cores > 0 ? { load, cores: resources.cores, fraction: clamp(load / resources.cores) } : undefined;
-  // Free memory is measured (decimal GB in the reading); the total is the machine's size, so the
-  // bar is the share in use of what the machine was given. Without a size, the free number alone.
+  // Free memory is measured (decimal GB in the reading); total comes from the machine's size or host
+  // health, so both the text ("0.5 of 15.6 GB") and bar show the share in use. Without a total, the
+  // free number alone with no bar.
   const freeGB = round1((resources.ramFreeGB * 1e9) / GIB);
-  const totalGB = machine?.size?.memoryMb ? machine.size.memoryMb / 1024 : undefined;
+  const totalGB = machine?.size?.memoryMb
+    ? machine.size.memoryMb / 1024
+    : resources.ramTotalGB !== undefined && resources.ramTotalGB > 0
+      ? (resources.ramTotalGB * 1e9) / GIB
+      : undefined;
+  const roundedTotalGB = totalGB !== undefined ? round1(totalGB) : undefined;
+  const clampedFreeGB = roundedTotalGB !== undefined ? Math.min(freeGB, roundedTotalGB) : freeGB;
   const memory: MachineCardMemory =
-    totalGB !== undefined
-      ? { freeGB: Math.min(freeGB, round1(totalGB)), totalGB: round1(totalGB), fraction: clamp(1 - freeGB / totalGB) }
+    totalGB !== undefined && roundedTotalGB !== undefined && totalGB > 0
+      ? {
+          freeGB: clampedFreeGB,
+          usedGB: round1(Math.max(0, roundedTotalGB - clampedFreeGB)),
+          totalGB: roundedTotalGB,
+          fraction: clamp(1 - freeGB / totalGB),
+        }
       : { freeGB };
-  return { ...base, usage: { kind: "readings", ...(loadRow ? { load: loadRow } : {}), memory } };
+  // Disk usage: omitted when no disk reading is reported (never a fake 0%).
+  const diskTotalRaw =
+    resources.diskTotalGB !== undefined && resources.diskTotalGB > 0
+      ? (resources.diskTotalGB * 1e9) / GIB
+      : machine?.size?.diskMb
+        ? machine.size.diskMb / 1024
+        : undefined;
+  const disk: MachineCardDisk | undefined =
+    resources.diskFreeGB !== undefined && diskTotalRaw !== undefined && diskTotalRaw > 0
+      ? (() => {
+          const diskFreeGB = round1((resources.diskFreeGB * 1e9) / GIB);
+          const diskTotalGB = round1(diskTotalRaw);
+          const clampedDiskFree = Math.min(diskFreeGB, diskTotalGB);
+          return {
+            usedGB: round1(Math.max(0, diskTotalGB - clampedDiskFree)),
+            totalGB: diskTotalGB,
+            fraction: clamp(1 - diskFreeGB / diskTotalRaw),
+          };
+        })()
+      : undefined;
+  return {
+    ...base,
+    usage: { kind: "readings", ...(loadRow ? { load: loadRow } : {}), memory, ...(disk ? { disk } : {}) },
+  };
 }
 
 /// What a machine card puts in the environment picker's popover (EnvironmentPicker `card`): the card
