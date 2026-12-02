@@ -41,6 +41,12 @@ ENTITLEMENTS = {
     "CmuxMobileNotificationContent.appex": "cmux-next-ios/NotificationContent/NotificationContent.entitlements",
     "CmuxMobileNotificationService.appex": "cmux-next-ios/NotificationService/NotificationService.entitlements",
 }
+# Each bundle's id under the app's own (dev.cmux.mobile.<tag>): what a profile must cover before an app exists.
+BUNDLE_SUFFIX = {
+    "CmuxMobileApp.app": "",
+    "CmuxMobileNotificationContent.appex": ".notification-content",
+    "CmuxMobileNotificationService.appex": ".notification-service",
+}
 PROFILE_DIRS = ("~/Library/Developer/Xcode/UserData/Provisioning Profiles", "~/Library/MobileDevice/Provisioning Profiles")
 
 
@@ -179,9 +185,21 @@ def load_profiles(dirs):
     return out
 
 
+def identity_list(valid_only=True):
+    """This keychain's code signing identities as (SHA-1 upper hex, name, problem) tuples: the identities
+    `security find-identity` lists (a certificate with its private key). valid_only lists only the ones that
+    can sign now (problem is then ""); otherwise the others come too, with what macOS says is wrong (for
+    example CSSMERR_TP_NOT_TRUSTED: the Apple WWDR intermediate is missing; CSSMERR_TP_CERT_EXPIRED)."""
+    args = ["security", "find-identity", "-p", "codesigning"] + (["-v"] if valid_only else [])
+    out = subprocess.run(args, capture_output=True, text=True).stdout
+    found = {}
+    for m in re.finditer(r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"([^"]*)"\s*(?:\(([^)]*)\))?', out, re.M):
+        found.setdefault(m.group(1).upper(), (m.group(1).upper(), m.group(2), m.group(3) or ""))
+    return list(found.values())
+
+
 def identities():
-    out = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"], capture_output=True, text=True).stdout
-    return {m.group(1).upper() for m in re.finditer(r"\b([0-9A-Fa-f]{40})\b", out)}
+    return {sha1 for sha1, _name, _problem in identity_list()}
 
 
 def codesign(identity, path, ents=None, workdir=None):
@@ -228,25 +246,34 @@ def sign(a):
          "uuid": step["profile"].get("UUID"), "identity": step["identity"]} for step in plan]}))
 
 
+def fit_bundle(name, bundle_id, app_bundle_id, checkout, team, devices, profiles, identities_found, now):
+    """The (profile path, profile, entitlements) that sign bundle NAME (its directory name in the app) as
+    BUNDLE_ID for DEVICES. Raises SignError naming the bundle when no profile fits or the chosen one refuses its
+    entitlements. Shared with setup_device_signing.py's check, so it says what this signer will do."""
+    if name not in ENTITLEMENTS:
+        raise SignError(f"{name} has no entitlements mapping in sign_device_app.py; add its target's file")
+    try:
+        path, profile = choose_profile(profiles, team, bundle_id, devices, identities_found, now)
+    except SignError as error:
+        raise SignError(f"{name}: {error}") from None
+    source = read_text(os.path.join(checkout, ENTITLEMENTS[name]))
+    ents = entitlements(source, team, bundle_id, app_bundle_id)
+    reason = allowed(ents, profile)
+    if reason:
+        raise SignError(f"{name}: {reason} ({profile.get('Name')})")
+    return path, profile, ents
+
+
 def plan_bundles(app, app_bundle_id, checkout, team, devices, profiles, identities_found, now):
     """What signs each bundle (extensions first, then the app): its own profile, identity and entitlements.
     Raises SignError naming the bundle that has no fitting profile or whose entitlements the profile refuses."""
     plan = []
     for bundle, name in bundles(app):
-        if name not in ENTITLEMENTS:
-            raise SignError(f"{name} has no entitlements mapping in sign_device_app.py; add its target's file")
         bundle_id = read_plist(os.path.join(bundle, "Info.plist")).get("CFBundleIdentifier", "")
         if bundle != app and not bundle_id.startswith(app_bundle_id + "."):
             raise SignError(f"{name} is {bundle_id}, not under {app_bundle_id}")
-        try:
-            path, profile = choose_profile(profiles, team, bundle_id, devices, identities_found, now)
-        except SignError as error:
-            raise SignError(f"{name}: {error}") from None
-        source = read_text(os.path.join(checkout, ENTITLEMENTS[name]))
-        ents = entitlements(source, team, bundle_id, app_bundle_id)
-        reason = allowed(ents, profile)
-        if reason:
-            raise SignError(f"{name}: {reason} ({profile.get('Name')})")
+        path, profile, ents = fit_bundle(name, bundle_id, app_bundle_id, checkout, team, devices, profiles,
+                                         identities_found, now)
         plan.append({"path": bundle, "bundle_id": bundle_id, "profile_path": path, "profile": profile,
                      "identity": certificate(profile, identities_found), "entitlements": ents})
     return plan

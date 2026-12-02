@@ -8,6 +8,7 @@ relaunch), the readiness receipt checker, the local signer's profile and entitle
 the fleet step's handoff arguments.
 Run: python3 ios/tests/test_cnx_review.py
 """
+import base64
 import datetime
 import importlib.util
 import json
@@ -61,7 +62,8 @@ def devices_json(*phones):
 class ReviewRunTests(unittest.TestCase):
     """review_run's states, with the fleet, the Mac and each phone's checks replaced by stand-ins."""
 
-    def run_review(self, phones, overrides):
+    def run_review(self, phones, overrides, route='mac', env_extra=None, setup=None):
+        # route mac: the fleet Mac step, as before the Linux build pool (LinuxRouteTests covers that route).
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / 'bin').mkdir()
@@ -71,10 +73,13 @@ class ReviewRunTests(unittest.TestCase):
                              % (root / 'devices.json'))
             xcrun.chmod(0o755)
             (root / 'config').mkdir()
+            if setup:
+                setup(root)
             script = f'''
 set -euo pipefail
 source "{REVIEW}"
 SLUG={TAG} SHA={SHA} BUNDLE_ID=dev.cmux.mobile.{TAG} STATE="{root}/state/{SHA}" TAG_STATE="{root}/state"
+IPHONE_ROUTE={route}
 PERSONAL_EMAIL=me@example.com PERSONAL_PASSWORD=pw-secret PERSONAL_ACCOUNT=me@example.com
 REVIEW_PHONES_FILE="{root}/config/iphone-device-ids"
 fleet_start_sim() {{ :; }}
@@ -90,7 +95,8 @@ phone_after_mac_restart() {{ PHONE_VERDICT="signed in (restored), paired and lin
 {overrides}
 review_run
 '''
-            env = {'PATH': f"{root / 'bin'}:{os.environ['PATH']}", 'HOME': str(root), 'CMUX_CONFIG_DIR': str(root / 'config')}
+            env = {'PATH': f"{root / 'bin'}:{os.environ['PATH']}", 'HOME': str(root), 'CMUX_CONFIG_DIR': str(root / 'config'),
+                   **(env_extra(root) if env_extra else {})}
             return bash(script, env)
 
     def test_every_phone_passes(self):
@@ -2224,7 +2230,7 @@ case "$*" in *-r1*) echo "cmux-ci: step 0123456789abcdef01234567 (simulator)" >&
 echo "cmux-ci: controller HTTP 409: step_key already names a different step" >&2; exit 1
 """)
             ci.chmod(0o755)
-            r = bash(f'''source "{TRY}"; SHA={SHA} STATE="{temp}" TRY_LABEL="PR #1" CMUX_CI="{ci}"
+            r = bash(f'''source "{TRY}"; SHA={SHA} STATE="{temp}" TRY_LABEL="PR #1" CMUX_CI="{ci}" IPHONE_MAC_BUILD=1
 try_script_mode() {{ echo try; }}; try_get_app || echo "fail=$TRY_FAIL"''', {'CMUX_CI': str(ci)})
             keys = (Path(temp) / 'keys').read_text().split()
             self.assertEqual(keys, [f'cnx-ios-try-try-{SHA[:12]}', f'cnx-ios-try-try-{SHA[:12]}-r1'], r.stdout + r.stderr)
@@ -2265,7 +2271,7 @@ try_script_mode() {{ echo try; }}; try_get_app || echo "fail=$TRY_FAIL"''', {'CM
             r = bash(f'CNX_TRY_HOME="{temp}" "{TRY}" status')
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn('built ahead or cached: n=1 p50=40 s', r.stdout)
-            self.assertIn('cold (fleet build): n=1 p50=600 s', r.stdout)
+            self.assertIn('cold (fleet Mac build): n=1 p50=600 s', r.stdout)
 
     def test_list_shows_the_iphone_prs_and_their_build_state(self):
         check, fleet = 'cmux Dev try build (ahead)', 'cmux Dev try build (fleet)'
@@ -2417,6 +2423,907 @@ case " $* " in *" --detach "*) echo "cmux-ci: step {step} (simulator, key k) det
         # The controller posts exit 3 as failure; in try mode the script exits 69 (neutral) for a setup failure.
         sim = (ROOT / 'scripts/ci/cmux-next-ios-sim.sh').read_text()
         self.assertIn('if [[ "$mode" == try && "$result" == 3 ]]; then result=69; fi', sim)
+
+
+# --- the iPhone app from the Linux build pool ------------------------------------------------------------------
+
+# A stand-in for `cmux-ci ios-build --what device-app` (the Linux build pool). FAKE_ROOT/mode says how it answers:
+# ok, exitN, wrong-json (another bundle id in device-app.json), wrong-app (another bundle in the zip), old-sdk.
+FAKE_DEVICE_APP_CI = r'''#!/usr/bin/env python3
+import json, os, plistlib, sys, zipfile
+root = os.environ["FAKE_ROOT"]
+args = sys.argv[1:]
+with open(os.path.join(root, "ci-calls"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+if args[:1] != ["ios-build"]:
+    sys.exit(1)
+mode = open(os.path.join(root, "mode")).read().strip()
+if mode.startswith("exit"):
+    print("cmux-ci: answered " + mode, file=sys.stderr)
+    sys.exit(int(mode[4:]))
+get = lambda flag: args[args.index(flag) + 1]
+tag, sdk, out = get("--tag"), get("--sdk"), get("--out")
+bundle = "dev.cmux.mobile." + tag
+manifest = {"schema": "cmux.ios-device-app.v1", "source_sha": get("--ref"), "bundle_id": bundle, "tag": tag,
+            "display_name": "cmux Dev" if tag == "dev" else "cmux " + tag, "configuration": "Demo",
+            "sdk": sdk + ".2", "sdk_build": "27C5", "xcode": sdk + ".2 (27B52)", "build_seconds": 300}
+app_id = bundle
+if mode == "wrong-json":
+    manifest["bundle_id"] = "dev.cmux.mobile.other"
+if mode == "wrong-app":
+    app_id = "dev.cmux.mobile.other"
+if mode == "old-sdk":
+    manifest["sdk"] = "26.1"
+with open(os.path.join(out, "device-app.json"), "w") as f:
+    json.dump(manifest, f)
+with zipfile.ZipFile(os.path.join(out, "CmuxMobileApp-device-unsigned.app.zip"), "w") as z:
+    z.writestr("CmuxMobileApp.app/Info.plist",
+               plistlib.dumps({"CFBundleIdentifier": app_id, "DTPlatformVersion": sdk + ".2"}))
+'''
+
+# macOS's ditto, as safe_unzip and review.sh use it, on Linux.
+FAKE_DITTO = '''#!/bin/sh
+if [ "$1" = -x ]; then exec python3 -m zipfile -e "$3" "$4"; fi
+exec cp -R "$1" "$2"
+'''
+
+
+def fake_device_app_bin(root, mode):
+    bin_dir = root / 'bin'
+    bin_dir.mkdir(exist_ok=True)
+    ci = bin_dir / 'fake-cmux-ci'
+    ci.write_text(FAKE_DEVICE_APP_CI)
+    ci.chmod(0o755)
+    ditto = bin_dir / 'ditto'
+    ditto.write_text(FAKE_DITTO)
+    ditto.chmod(0o755)
+    (root / 'mode').write_text(mode)
+    return ci
+
+
+def ci_calls(root):
+    path = root / 'ci-calls'
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+class LinuxRouteTests(unittest.TestCase):
+    """review.sh's iPhone app from the Linux build pool, and its fall back to the fleet Mac step: a Linux-only failure
+    never blocks the person."""
+
+    STUBS = """fleet_start_sim() { echo SIM_STARTED; }
+read_ios_artifact() { echo READ_ARTIFACT; REPORT_SIM="fleet simulator (aws-m4pro-3, iPhone-17 on iOS-26-5), signed in: /e"; }
+trap '{ sed "s/^/CI_CALL /" "$FAKE_ROOT/ci-calls" 2>/dev/null || true; }
+if [ -f "$STATE/device/CmuxMobileApp.app/Info.plist" ]; then echo DEVICE_APP_IN_PLACE; fi' EXIT
+"""
+
+    def review(self, mode, overrides='', route='linux'):
+        return ReviewRunTests.run_review(
+            self, [(PHONE, 'iPhone')], self.STUBS + overrides, route=route,
+            setup=lambda root: fake_device_app_bin(root, mode),
+            env_extra=lambda root: {'CMUX_CI': str(root / 'bin/fake-cmux-ci'), 'FAKE_ROOT': str(root)})
+
+    @staticmethod
+    def calls(out):
+        return [json.loads(line[len('CI_CALL '):]) for line in out.splitlines() if line.startswith('CI_CALL ')]
+
+    def test_the_linux_build_is_the_iphone_app_and_its_route_has_no_simulator_check(self):
+        r = self.review('ok')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn('SIM_STARTED', r.stdout)
+        self.assertIn('DEVICE_APP_IN_PLACE', r.stdout)
+        self.assertIn('iPhone app: Linux build pool, iOS SDK 27.2 (Xcode 27.2 (27B52), built in 300 s)', r.stdout)
+        self.assertIn('Simulator:  not run: the iPhone app came from the Linux build pool, which has no simulator check',
+                      r.stdout)
+        self.assertIn(f'iPhone:     iPhone (iPhone 16 Plus, {PHONE}): installed', r.stdout)
+        calls = self.calls(r.stdout)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:7], ['ios-build', '--what', 'device-app', '--ref', SHA, '--tag', TAG])
+        self.assertEqual(calls[0][calls[0].index('--sdk') + 1], '27')
+        self.assertIn('--out', calls[0])
+
+    def test_every_answer_without_a_build_falls_back_to_the_fleet_mac_and_says_why(self):
+        for mode, why in (
+                ('exit2', 'this cmux-ci client has no Linux device-app build (exit 2'),
+                ('exit69', 'the Linux build pool gave no verdict (exit 69)'),
+                ('exit75', 'the Linux build is still queued (exit 75)'),
+                ('exit124', 'the Linux build timed out (exit 124)'),
+                ('exit1', 'the Linux build failed (exit 1, compile or assemble: cmux-ci: answered exit1'),
+                ('exit3', 'the Linux build ended with exit 3'),
+                ('wrong-json', "the Linux build's device-app.json does not match this run: bundle_id is 'dev.cmux.mobile.other'"),
+                ('wrong-app', f'the Linux build made dev.cmux.mobile.other, not dev.cmux.mobile.{TAG}'),
+                ('old-sdk', "the Linux build's device-app.json does not match this run: sdk is '26.1', expected iOS SDK 27")):
+            with self.subTest(mode=mode):
+                r = self.review(mode)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)  # the phone still gets the app
+                self.assertIn('SIM_STARTED', r.stdout)
+                self.assertIn('READ_ARTIFACT', r.stdout)
+                self.assertIn(f'==> iPhone app: {why}', r.stdout)
+                self.assertIn('building it on a fleet Mac instead, with its simulator check', r.stdout)
+                self.assertIn('iPhone app: fleet Mac step not created (handoff mode), iOS SDK unknown (FALLBACK: ' + why, r.stdout)
+                self.assertIn('Simulator:  fleet simulator (aws-m4pro-3', r.stdout)
+                self.assertNotIn('DEVICE_APP_IN_PLACE', r.stdout)  # a wrong app never lands where the install looks
+
+    def test_a_failed_linux_build_is_not_asked_again_for_its_commit(self):
+        # The first run fails on Linux (exit 1); the second goes straight to the fleet Mac, though Linux would build now.
+        again = """review_run >/dev/null 2>&1 || true
+echo ok > "$FAKE_ROOT/mode"
+IPHONE_ROUTE=linux IPHONE_FALLBACK="" REVIEW_TARGETS=() PASSED_PHONES=" " REVIEW_PHONE_STATUS=""
+"""
+        r = self.review('exit1', again)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.calls(r.stdout)), 1)
+        self.assertIn('==> iPhone app: the Linux build of this commit failed before (exit 1: cmux-ci: answered exit1;', r.stdout)
+        self.assertIn('to try it again)', r.stdout)
+        self.assertIn('SIM_STARTED', r.stdout)
+
+    def test_a_rerun_reuses_this_heads_linux_build(self):
+        again = """review_run >/dev/null 2>&1 || true
+echo exit1 > "$FAKE_ROOT/mode"; rm -rf "$STATE/device"
+IPHONE_ROUTE=linux REVIEW_TARGETS=() PASSED_PHONES=" " REVIEW_PHONE_STATUS=""
+"""
+        r = self.review('ok', again)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.calls(r.stdout)), 1)
+        self.assertIn("==> iPhone app: reusing this head's Linux build (iOS SDK 27.2)", r.stdout)
+        self.assertIn('DEVICE_APP_IN_PLACE', r.stdout)
+        self.assertIn('iPhone app: Linux build pool, iOS SDK 27.2', r.stdout)
+
+    def test_mac_build_goes_to_the_fleet_mac_first_and_sdk_picks_the_linux_sdk(self):
+        r = self.review('ok', 'IPHONE_MAC_BUILD=1', route='mac')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.calls(r.stdout), [])
+        self.assertIn('SIM_STARTED', r.stdout)
+        self.assertIn('iPhone app: fleet Mac step not created (handoff mode), iOS SDK unknown (--mac-build)', r.stdout)
+        r = self.review('ok', 'IPHONE_SDK=26 IPHONE_SDK_SET=1')
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        calls = self.calls(r.stdout)
+        self.assertEqual(calls[0][calls[0].index('--sdk') + 1], '26')
+        self.assertIn('iPhone app: Linux build pool, iOS SDK 26.2', r.stdout)
+
+    def test_the_flags_and_the_retry(self):
+        r = bash(f'source "{REVIEW}"; SLUG={TAG} IPHONE_MAC_BUILD=1 IPHONE_SDK=26 IPHONE_SDK_SET=1; retry_command')
+        self.assertEqual(r.stdout, f'cmux-next-ios/scripts/review.sh --tag {TAG} --mac-build --sdk 26')
+        r = bash(f'"{REVIEW}" --tag {TAG} --sdk 25')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('--sdk takes 26 or 27', r.stderr)
+        self.assertIn('--mac-build', REVIEW.read_text().split('set -euo pipefail')[0])
+
+
+class DeviceAppManifestTests(unittest.TestCase):
+    """handoff_receipt.py read-device-app: the Linux build's device-app.json against this run."""
+
+    good = {'schema': 'cmux.ios-device-app.v1', 'source_sha': SHA, 'bundle_id': f'dev.cmux.mobile.{TAG}', 'tag': TAG,
+            'display_name': f'cmux {TAG}', 'configuration': 'Demo', 'sdk': '27.2', 'sdk_build': '27C5',
+            'xcode': '27.2 (27B52)', 'build_seconds': 312}
+
+    def read(self, body, tag=TAG, sdk='27'):
+        with tempfile.TemporaryDirectory() as temp:
+            f = Path(temp) / 'device-app.json'
+            if body is not None:
+                f.write_text(json.dumps(body))
+            return subprocess.run(['python3', str(RECEIPT), 'read-device-app', str(f), '--tag', tag, '--sha', SHA,
+                                   '--bundle-id', f'dev.cmux.mobile.{tag}', '--sdk', sdk], capture_output=True, text=True)
+
+    def test_a_matching_build_prints_its_sdk_xcode_and_seconds(self):
+        r = self.read(self.good)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ['27.2', '27.2 (27B52)', '312'])
+
+    def test_each_mismatch_is_named(self):
+        for change, words in ((('source_sha', 'c' * 40), "source_sha is 'cccc"),
+                              (('bundle_id', 'dev.cmux.mobile.x'), "bundle_id is 'dev.cmux.mobile.x'"),
+                              (('schema', 'other'), "schema is 'other'"),
+                              (('tag', 'x'), "tag is 'x'"),
+                              (('sdk', '26.1'), "sdk is '26.1', expected iOS SDK 27"),
+                              (('sdk', None), 'sdk is None, expected iOS SDK 27')):
+            with self.subTest(change=change):
+                r = self.read({**self.good, change[0]: change[1]})
+                self.assertEqual(r.returncode, 1)
+                self.assertIn('device-app.json does not match this run: ' + words, r.stderr)
+        r = self.read(None)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn('device-app.json is missing or unreadable', r.stderr)
+
+    def test_the_dev_app_may_name_no_tag(self):
+        dev = {**self.good, 'bundle_id': 'dev.cmux.mobile.dev', 'tag': None}
+        self.assertEqual(self.read(dev, tag='dev').returncode, 0)
+        self.assertEqual(self.read({**dev, 'tag': 'dev'}, tag='dev').returncode, 0)
+        self.assertEqual(self.read({**dev, 'tag': 'other'}, tag='dev').returncode, 1)
+        self.assertEqual(self.read({**self.good, 'tag': None}).returncode, 1)  # a hand-off app always names its tag
+
+
+class TryLinuxRouteTests(unittest.TestCase):
+    """try.sh's cmux Dev app from the Linux build pool (tag dev), its fall back, the cache rules and the history."""
+
+    def get_app(self, mode, extra='', state_setup=None):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            ci = fake_device_app_bin(root, mode)
+            state = root / 'state'
+            state.mkdir()
+            if state_setup:
+                state_setup(state)
+            r = bash(f'''source "{TRY}"; SHA={SHA} STATE="{state}" TRY_LABEL="PR #1" {extra}
+try_script_mode() {{ echo try; }}
+try_fleet() {{ echo FLEET_STEP_SENT; return 1; }}
+if try_get_app; then echo "OK route=$TRY_ROUTE sdk=$TRY_SDK how=$TRY_HOW"; else echo "FAIL fallback=$TRY_FALLBACK"; fi
+echo "FILES route=$(cat "$STATE/route" 2>/dev/null) sdk=$(cat "$STATE/sdk" 2>/dev/null)"
+[ -f "$STATE/device/CmuxMobileApp.app/Info.plist" ] && echo DEVICE_APP_CACHED
+[ -f "$STATE/linux-sdk27/out/CmuxMobileApp-device-unsigned.app.zip" ] && echo ZIP_KEPT
+true''', {'PATH': f"{root / 'bin'}:{os.environ['PATH']}", 'CMUX_CI': str(ci), 'FAKE_ROOT': str(root)})
+            return r, ci_calls(root)
+
+    @staticmethod
+    def cached(route, sdk, plist_sdk='27.2'):
+        def setup(state):
+            app = state / 'device/CmuxMobileApp.app'
+            app.mkdir(parents=True)
+            (app / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'dev.cmux.mobile.dev',
+                                                             'DTPlatformVersion': plist_sdk}))
+            if route:
+                (state / 'route').write_text(route + '\n')
+                (state / 'sdk').write_text(sdk + '\n')
+                (state / 'how').write_text(f'{route} build\n')
+        return setup
+
+    def test_the_linux_build_fills_the_cache(self):
+        r, calls = self.get_app('ok')
+        self.assertIn('OK route=linux sdk=27.2 how=Linux build pool, iOS SDK 27.2 (Xcode 27.2 (27B52), built in 300 s)',
+                      r.stdout, r.stderr)
+        self.assertIn('FILES route=linux sdk=27.2', r.stdout)
+        self.assertIn('DEVICE_APP_CACHED', r.stdout)
+        self.assertNotIn('ZIP_KEPT', r.stdout)  # unpacked into the cache, the zip goes
+        self.assertNotIn('FLEET_STEP_SENT', r.stdout)
+        self.assertEqual(calls[0][:7], ['ios-build', '--what', 'device-app', '--ref', SHA, '--tag', 'dev'])
+        self.assertEqual(calls[0][calls[0].index('--sdk') + 1], '27')
+
+    def test_a_linux_failure_falls_back_to_the_fleet_mac_step(self):
+        for mode, why in (('exit2', 'this cmux-ci client has no Linux device-app build (exit 2'),
+                          ('exit69', 'the Linux build pool gave no verdict (exit 69)'),
+                          ('exit1', 'the Linux build failed (exit 1'),
+                          ('wrong-app', 'the Linux build made dev.cmux.mobile.other, not dev.cmux.mobile.dev')):
+            with self.subTest(mode=mode):
+                r, _calls = self.get_app(mode)
+                self.assertIn('FLEET_STEP_SENT', r.stdout, r.stderr)
+                self.assertIn(f'==> cmux Dev for PR #1: {why}', r.stdout)
+                self.assertIn('building it on a fleet Mac instead', r.stdout)
+                self.assertIn(f'FAIL fallback={why}', r.stdout)
+                self.assertNotIn('DEVICE_APP_CACHED', r.stdout)
+
+    def test_mac_build_skips_the_linux_build(self):
+        r, calls = self.get_app('ok', 'IPHONE_MAC_BUILD=1')
+        self.assertEqual(calls, [])
+        self.assertIn('FLEET_STEP_SENT', r.stdout)
+
+    def test_the_cache_serves_unless_another_route_or_sdk_is_asked_for(self):
+        r, calls = self.get_app('ok', state_setup=self.cached('linux', '27.2'))
+        self.assertIn('OK route=cache sdk=27.2 how=cached on this Mac (linux build)', r.stdout, r.stderr)
+        self.assertEqual(calls, [])
+        r, calls = self.get_app('ok', 'IPHONE_MAC_BUILD=1', state_setup=self.cached('linux', '27.2'))
+        self.assertIn('the cached app came from the Linux build pool; --mac-build builds it on a fleet Mac', r.stdout)
+        self.assertIn('FLEET_STEP_SENT', r.stdout)
+        r, calls = self.get_app('ok', 'IPHONE_SDK=26 IPHONE_SDK_SET=1', state_setup=self.cached('linux', '27.2'))
+        self.assertIn('the cached app has iOS SDK 27.2; --sdk 26 builds it again', r.stdout)
+        self.assertIn('OK route=linux sdk=26.2', r.stdout)
+        self.assertEqual(calls[0][calls[0].index('--sdk') + 1], '26')
+        # A cache from before the route files came from a fleet Mac: --mac-build takes it; its SDK is the app's own.
+        r, calls = self.get_app('ok', 'IPHONE_MAC_BUILD=1', state_setup=self.cached('', '', plist_sdk='26.1'))
+        self.assertIn('OK route=cache sdk=26.1', r.stdout, r.stderr)
+        self.assertEqual(calls, [])
+
+    def test_the_history_and_status_keep_the_route_and_sdk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            r = bash(f'''source "{TRY}"; SHA={SHA} TRY_HOME="{temp}" TRY_LABEL="PR #1" TRY_HOW="fleet Mac step s (try mode), iOS SDK 26.2"
+TRY_ROUTE=mac TRY_SDK=26.2 TRY_FALLBACK="the Linux build timed out (exit 124)"
+try_record ok 900 850 1
+TRY_ROUTE=linux TRY_SDK=27.2 TRY_FALLBACK="" TRY_HOW="Linux build pool, iOS SDK 27.2"; try_record ok 300 250 1
+TRY_ROUTE=cache TRY_HOW="cached on this Mac (Linux build pool, iOS SDK 27.2)"; try_record ok 40 1 1''')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            rows = [json.loads(line) for line in Path(temp, 'history.jsonl').read_text().splitlines()]
+            self.assertEqual([(row['route'], row['sdk']) for row in rows], [('mac', '26.2'), ('linux', '27.2'), ('cache', '27.2')])
+            self.assertEqual(rows[0]['fallback'], 'the Linux build timed out (exit 124)')
+            self.assertNotIn('fallback', rows[1])
+            r = bash(f'CNX_TRY_HOME="{temp}" "{TRY}" status')
+            self.assertIn('built ahead or cached: n=1 p50=40 s', r.stdout, r.stderr)
+            self.assertIn('cold (Linux build): n=1 p50=300 s', r.stdout)
+            self.assertIn('cold (fleet Mac build): n=1 p50=900 s', r.stdout)
+
+    def test_the_flags(self):
+        r = bash(f'CNX_TRY_HOME=/tmp/x "{TRY}" {SHA} --dry-run')
+        self.assertIn('built on the Linux build pool with iOS SDK 27, else a fleet Mac', r.stdout, r.stderr)
+        r = bash(f'CNX_TRY_HOME=/tmp/x "{TRY}" {SHA} --sdk 26 --dry-run')
+        self.assertIn('with iOS SDK 26', r.stdout, r.stderr)
+        r = bash(f'CNX_TRY_HOME=/tmp/x "{TRY}" {SHA} --mac-build --dry-run')
+        self.assertIn('built on a fleet Mac (--mac-build)', r.stdout, r.stderr)
+        r = bash(f'"{TRY}" {SHA} --sdk 25')
+        self.assertEqual(r.returncode, 2)
+        self.assertIn('--sdk takes 26 or 27', r.stderr)
+        r = bash(f'source "{TRY}"; IPHONE_MAC_BUILD=1 IPHONE_SDK=26 IPHONE_SDK_SET=1; try_flags')
+        self.assertEqual(r.stdout, ' --mac-build --sdk 26')
+
+
+# --- setup-device-signing.sh ------------------------------------------------------------------------------------
+
+SETUP = ROOT / 'cmux-next-ios/scripts/setup_device_signing.py'
+SETUP_SH = ROOT / 'cmux-next-ios/scripts/setup-device-signing.sh'
+OTHER_PHONE = '00008110-000000000000001E'
+CERT = b'certificate-of-this-mac'
+NEW_CERT = b'certificate-made-by-fix'
+
+
+def sha1_hex(der):
+    import hashlib
+    return hashlib.sha1(der).hexdigest().upper()
+
+
+def load_setup():
+    spec = importlib.util.spec_from_file_location('setup_device_signing', SETUP)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class SetupDeviceSigningTests(unittest.TestCase):
+    """setup_device_signing.py: check's items and fixes, and --fix against a stand-in App Store Connect (asc) and
+    keychain. No Apple tool and no network: the Mac and the account are fakes."""
+
+    now = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
+
+    def local_profile(self, devices, certs, name='iOS Team Provisioning Profile: *', app_id='7WLXT3NR37.*',
+                      uuid=None, dev=True, groups=('7WLXT3NR37.*', 'com.apple.token'), expires=2027):
+        import uuid as uuid_mod
+        return {'Name': name, 'UUID': uuid or str(uuid_mod.uuid4()),
+                'Entitlements': {'application-identifier': app_id, 'get-task-allow': dev, 'keychain-access-groups': list(groups)},
+                'ExpirationDate': datetime.datetime(expires, 6, 1), 'ProvisionedDevices': list(devices),
+                'DeveloperCertificates': list(certs)}
+
+    def setUp(self):
+        self.m = m = load_setup()
+        test = self
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.decoded = {}
+
+        class FakeSystem(m.System):
+            def __init__(s):
+                super().__init__(xcode='/Applications/Xcode.app', config_dir=test.temp.name)
+                s.xcode_state = {'path': '/Applications/Xcode.app', 'present': True, 'version': '27.2 (27B52)',
+                                 'devicectl': '/x/devicectl'}
+                s.ids = [{'sha1': sha1_hex(CERT), 'name': 'Apple Development: Jane (ABCDE12345)', 'team': '7WLXT3NR37',
+                          'expires': '2027-06-01', 'problem': ''}]
+                s.phone_list = [{'udid': PHONE, 'name': 'iPhone', 'model': 'iPhone 16 Plus', 'transport': 'wired',
+                                 'paired': True, 'developer_mode': 'enabled'}]
+                s.known = (set(), '', set())
+                s.local = [('wild.mobileprovision', test.local_profile([PHONE], [CERT]))]
+                s.commands, s.key_files = [], []
+
+            def xcode_info(s):
+                return dict(s.xcode_state)
+
+            def identities(s):
+                return [dict(i) for i in s.ids]
+
+            def phones(s):
+                return None if s.phone_list is None else [dict(p) for p in s.phone_list]
+
+            def known_phones(s):
+                return s.known
+
+            def profiles(s):
+                # What `install` put in place, when a test points HOME at its own folder (never the runner's own).
+                folder = Path(os.path.expanduser(m.PROFILE_INSTALL_DIR))
+                mine = folder.is_dir() and str(folder).startswith(test.temp.name)
+                sent = [(str(f), test.decoded[f.read_text()]) for f in sorted(folder.glob('*.mobileprovision'))
+                        if f.read_text() in test.decoded] if mine else []
+                return list(s.local) + sent
+
+            def now(s):
+                return test.now
+
+            def login_keychain(s):
+                return '/fake/login.keychain-db'
+
+            def decode_profile(s, path):
+                return test.decoded[Path(path).read_text()]
+
+            def run(s, args, env=None):
+                s.commands.append(list(args))
+                ok = subprocess.CompletedProcess(args, 0, '', '')
+                if args[:2] == ['/usr/bin/openssl', 'genrsa']:
+                    key = args[args.index('-out') + 1]
+                    Path(key).write_text('-----BEGIN RSA PRIVATE KEY-----\nSECRETKEYBODY\n-----END RSA PRIVATE KEY-----\n')
+                    s.key_files.append(key)
+                    return ok
+                if args[:2] == ['/usr/bin/openssl', 'req']:
+                    Path(args[args.index('-out') + 1]).write_text('-----BEGIN CERTIFICATE REQUEST-----\nCSR\n')
+                    return ok
+                if args[:2] == ['security', 'import']:
+                    if args[args.index('-t') + 1] == 'cert':
+                        s.ids.append({'sha1': sha1_hex(Path(args[2]).read_bytes()), 'name': 'Apple Development: API (QW12)',
+                                      'team': '7WLXT3NR37', 'expires': '2027-12-01', 'problem': ''})
+                    return ok
+                return subprocess.CompletedProcess(args, 1, '', 'unexpected command')
+
+        WRITES = {('devices', 'register'), ('devices', 'update'), ('certificates', 'create'), ('bundle-ids', 'create'),
+                  ('profiles', 'create'), ('profiles', 'delete')}
+
+        class FakeAsc(m.Asc):
+            """App Store Connect as asc answers it. Every read must carry --read-only, every write must not."""
+
+            def __init__(a, creds=True):
+                super().__init__(binary='/fake/bin/asc')
+                a.creds, a.cmds, a.system, a.n = creds, [], None, 0
+                a.devices = []
+                a.certs = [test.asc_cert('c1', CERT)]
+                a.bundles = [{'id': 'b-wild', 'attributes': {'identifier': '*', 'platform': 'IOS', 'name': 'XC Wildcard'}}]
+                a.profiles = []
+
+            def writes(a):
+                return [c for c in a.cmds if '--read-only' not in c and c[1:3] != ['auth', 'status']]
+
+            def execute(a, cmd):
+                a.cmds.append(cmd)
+                a.n += 1
+                args = [x for x in cmd[1:] if x != '--read-only']
+                opt = lambda flag: args[args.index(flag) + 1] if flag in args else None
+                ok = lambda body: (0, json.dumps(body), '')
+                if args[:2] == ['auth', 'status']:
+                    return ok({'credentials': [{'name': 'team', 'keyId': 'K'}] if a.creds else [],
+                               'environmentCredentialsComplete': False})
+                head = tuple(args[:2])
+                test.assertEqual('--read-only' not in cmd, head in WRITES, cmd)
+                if head == ('devices', 'list'):
+                    return ok({'data': a.devices})
+                if head == ('devices', 'register'):
+                    d = {'id': f'd{len(a.devices) + 1}', 'attributes': {'udid': opt('--udid'), 'name': opt('--name'),
+                                                                        'platform': opt('--platform'), 'status': 'ENABLED'}}
+                    a.devices.append(d)
+                    return ok({'data': d})
+                if head == ('devices', 'update'):
+                    for d in a.devices:
+                        if d['id'] == opt('--id'):
+                            d['attributes']['status'] = opt('--status')
+                    return ok({'data': {}})
+                if head == ('certificates', 'list'):
+                    return ok({'data': a.certs})
+                if head == ('certificates', 'create'):
+                    test.assertTrue(Path(opt('--csr')).exists())
+                    a.certs.append(test.asc_cert('c-new', NEW_CERT, '2027-12-01T00:00:00Z'))
+                    return ok({'data': a.certs[-1]})
+                if head == ('bundle-ids', 'list'):
+                    return ok({'data': a.bundles})
+                if head == ('profiles', 'list'):
+                    return ok({'data': [{'id': p['id'], 'type': 'profiles', 'attributes': p['attributes']}
+                                        for p in a.profiles if p['attributes']['name'] == opt('--name')]})
+                if head == ('profiles', 'links'):
+                    p = next(p for p in a.profiles if p['id'] == opt('--id'))
+                    if args[2] == 'bundle-id':
+                        return ok({'data': {'type': 'bundleIds', 'id': p['_bundle']}})
+                    return ok({'data': [{'type': args[2], 'id': x} for x in sorted(p['_' + args[2]])]})
+                if head == ('profiles', 'delete'):
+                    test.assertIn('--confirm', args)
+                    a.profiles = [p for p in a.profiles if p['id'] != opt('--id')]
+                    return ok({})
+                if head == ('profiles', 'create'):
+                    import uuid as uuid_mod
+                    p = {'id': f'p{a.n}', 'attributes': {'name': opt('--name'), 'profileType': opt('--profile-type'),
+                                                         'profileState': 'ACTIVE', 'uuid': str(uuid_mod.uuid4()),
+                                                         'expirationDate': '2027-12-01T00:00:00Z'},
+                         '_devices': set(opt('--device').split(',')), '_certificates': set(opt('--certificate').split(',')),
+                         '_bundle': opt('--bundle')}
+                    a.profiles.append(p)
+                    return ok({'data': {'id': p['id'], 'type': 'profiles', 'attributes': p['attributes']}})
+                if args[:3] == ['profiles', 'local', 'install']:
+                    p = next(p for p in a.profiles if p['id'] == opt('--id'))
+                    udids = [d['attributes']['udid'] for d in a.devices if d['id'] in p['_devices']]
+                    ders = [base64.b64decode(c['attributes']['certificateContent']) for c in a.certs
+                            if c['id'] in p['_certificates']]
+                    a.system.local.append((p['attributes']['uuid'], test.local_profile(
+                        udids, ders, name=p['attributes']['name'], uuid=p['attributes']['uuid'])))
+                    return ok({})
+                if head == ('profiles', 'download'):
+                    Path(opt('--output')).write_text('profile ' + opt('--id'))
+                    return ok({})
+                return 1, '', 'fake asc: unknown command ' + ' '.join(args)
+
+        self.FakeSystem, self.FakeAsc = FakeSystem, FakeAsc
+
+    @staticmethod
+    def asc_cert(cid, der, expires='2027-06-01T00:00:00Z'):
+        return {'id': cid, 'attributes': {'certificateType': 'DEVELOPMENT', 'expirationDate': expires,
+                                          'certificateContent': base64.b64encode(der).decode()}}
+
+    @staticmethod
+    def asc_profile(pid, devices, certs, expires='2027-12-01T00:00:00Z', state='ACTIVE', uuid='11111111-2222-3333-4444-555555555555'):
+        return {'id': pid, 'attributes': {'name': 'cmux dev jane wildcard', 'profileType': 'IOS_APP_DEVELOPMENT',
+                                          'profileState': state, 'uuid': uuid, 'expirationDate': expires},
+                '_devices': set(devices), '_certificates': set(certs), '_bundle': 'b-wild'}
+
+    def tool(self, argv, system, asc=None, ask=None):
+        lines = []
+        rc = self.m.main(argv, system=system, asc=asc, ask=ask, out=lines.append)
+        return rc, '\n'.join(lines)
+
+    def bundles(self, tag='dev'):
+        return [f'dev.cmux.mobile.{tag}', f'dev.cmux.mobile.{tag}.notification-content',
+                f'dev.cmux.mobile.{tag}.notification-service']
+
+    # check
+
+    def test_check_on_a_ready_mac(self):
+        rc, out = self.tool(['--owner', 'jane'], self.FakeSystem())
+        self.assertEqual(rc, 0, out)
+        self.assertIn('ok       Xcode: /Applications/Xcode.app 27.2 (27B52), devicectl found', out)
+        self.assertIn(f'ok       Apple Development identity: Apple Development: Jane (ABCDE12345) (SHA-1 {sha1_hex(CERT)}, '
+                      'expires 2027-06-01)', out)
+        self.assertIn(f'ok       iPhone iPhone (iPhone 16 Plus, {PHONE}): connected by USB, paired, Developer Mode on', out)
+        for bundle in self.bundles():
+            self.assertIn(f'ok       profile for {bundle} on iPhone: "iOS Team Provisioning Profile: *" (team wildcard), '
+                          'expires 2027-06-01', out)
+        self.assertIn('ready: a phone build signs and installs on 1 iPhone(s) (iPhone)', out)
+        self.assertNotIn('fix:', out)
+        rc, out = self.tool(['--json', '--tag', 'cnx-x', '--tag', 'dev'], self.FakeSystem())
+        body = json.loads(out)
+        self.assertEqual(rc, 0)
+        self.assertEqual((body['schema'], body['team'], body['ready'], body['iphones']),
+                         ('cmux.ios-device-signing.v1', '7WLXT3NR37', True, [PHONE]))
+        profiles = [i['item'] for i in body['items'] if i['item'].startswith('profile:')]
+        self.assertEqual(profiles, [f'profile:{PHONE}:{b}' for b in self.bundles('cnx-x') + self.bundles()])
+
+    def test_check_names_each_missing_item_and_its_fix(self):
+        s = self.FakeSystem()
+        s.xcode_state.update(present=False, devicectl='', version='')
+        rc, out = self.tool(['--owner', 'jane'], s)
+        self.assertEqual(rc, 1)
+        self.assertIn('missing  Xcode: /Applications/Xcode.app is not installed', out)
+        self.assertIn('fix: install Xcode in /Applications/Xcode.app', out)
+        self.assertIn('missing  iPhones: not listed: devicectl needs Xcode', out)
+        self.assertIn('not ready:', out)
+
+        s = self.FakeSystem()
+        s.ids = []
+        rc, out = self.tool(['--owner', 'jane'], s)
+        self.assertEqual(rc, 1)
+        self.assertIn('missing  Apple Development identity: none of team 7WLXT3NR37 with its private key in this keychain', out)
+        self.assertIn('fix: cmux-next-ios/scripts/setup-device-signing.sh --fix (makes one through App Store Connect), or in '
+                      'Xcode: Settings > Accounts', out)
+        self.assertIn('has no certificate in this keychain', out)  # every profile then fails the signer's own check
+
+        for problem, fix in (('CSSMERR_TP_NOT_TRUSTED', 'Worldwide Developer Relations - G3'),
+                             ('CSSMERR_TP_CERT_EXPIRED', 'Manage Certificates')):
+            s = self.FakeSystem()
+            s.ids[0]['problem'] = problem
+            rc, out = self.tool([], s)
+            self.assertEqual(rc, 1)
+            self.assertIn(f'cannot sign: {problem}', out)
+            self.assertIn(fix, out)
+        s = self.FakeSystem()
+        s.ids[0]['team'] = 'OTHERTEAM1'
+        self.assertIn('none of team 7WLXT3NR37', self.tool([], s)[1])
+
+        s = self.FakeSystem()
+        s.phone_list[0]['developer_mode'] = 'disabled'
+        rc, out = self.tool([], s)
+        self.assertEqual(rc, 1)
+        self.assertIn(f'missing  iPhone iPhone (iPhone 16 Plus, {PHONE}): connected by USB, paired, Developer Mode disabled', out)
+        self.assertIn('fix: on the iPhone: Settings > Privacy & Security > Developer Mode > On', out)
+        s = self.FakeSystem()
+        s.phone_list[0]['paired'] = False
+        rc, out = self.tool([], s)
+        self.assertIn('connected by USB, not paired with this Mac', out)
+        self.assertIn('tap Trust', out)
+
+        s = self.FakeSystem()
+        s.local = [('wild', self.local_profile([OTHER_PHONE], [CERT]))]
+        rc, out = self.tool(['--owner', 'jane'], s)
+        self.assertEqual(rc, 1)
+        for bundle in self.bundles():
+            self.assertIn(f'missing  profile for {bundle} on iPhone: ', out)
+        self.assertIn(f'iOS Team Provisioning Profile: *: does not name {PHONE}', out)
+        self.assertIn('fix: cmux-next-ios/scripts/setup-device-signing.sh --fix (registers the phone and makes your profile '
+                      '"cmux dev jane wildcard")', out)
+        self.assertIn(f'--fix --udid {PHONE} --owner jane --cert-sha1 {sha1_hex(CERT)} --out jane.mobileprovision, and you '
+                      'run: cmux-next-ios/scripts/setup-device-signing.sh install jane.mobileprovision', out)
+
+        s = self.FakeSystem()
+        s.phone_list = []
+        rc, out = self.tool([], s)
+        self.assertEqual(rc, 1)
+        self.assertIn('missing  iPhone: no connected iPhone of yours', out)
+        self.assertIn('fix: connect your iPhone to this Mac by USB', out)
+
+    def test_whose_phone_follows_the_hand_offs_rule(self):
+        spare = {'udid': OTHER_PHONE, 'name': 'Spare', 'model': 'iPhone 15', 'transport': 'localNetwork', 'paired': True,
+                 'developer_mode': 'enabled'}
+        s = self.FakeSystem()
+        s.phone_list.append(dict(spare))
+        rc, out = self.tool([], s)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f'skipped  iPhone Spare (iPhone 15, {OTHER_PHONE}): not registered on this Mac and reached only over Wi-Fi', out)
+        self.assertNotIn('on Spare', out)
+        s.known = ({OTHER_PHONE.lower()}, '', set())
+        rc, out = self.tool([], s)
+        self.assertEqual(rc, 1)  # this Mac knows it: it is checked, and no profile names it
+        self.assertIn('missing  profile for dev.cmux.mobile.dev on Spare', out)
+        s.known = (set(), '', {PHONE.lower()})
+        rc, out = self.tool([], s)
+        self.assertIn('listed in iphone-device-ids-ignored', out)
+        rc, out = self.tool(['--device-id', OTHER_PHONE.lower()], self.FakeSystem())
+        self.assertIn(f'missing  iPhone {OTHER_PHONE.lower()}: asked for with --device-id, not connected', out)
+
+    def test_the_check_makes_the_signers_own_choice(self):
+        # The app's exact profile wins over the wildcard (as when it signs), and a keychain group it lacks fails the app.
+        s = self.FakeSystem()
+        s.local.append(('exact', self.local_profile([PHONE], [CERT], name='exact', app_id='7WLXT3NR37.dev.cmux.mobile.dev',
+                                                    groups=['7WLXT3NR37.dev.cmux.mobile.dev'])))
+        rc, out = self.tool([], s)
+        self.assertEqual(rc, 1)
+        self.assertIn('missing  profile for dev.cmux.mobile.dev on iPhone: CmuxMobileApp.app: keychain group '
+                      '7WLXT3NR37.dev.cmux.mobile.dev.push is not in the profile (exact)', out)
+        self.assertIn('ok       profile for dev.cmux.mobile.dev.notification-service on iPhone: "iOS Team Provisioning Profile: *"', out)
+
+    def test_parse_devices_takes_the_reachable_physical_phones(self):
+        data = json.loads(devices_json((PHONE, 'iPhone')))
+        data['result']['devices'][0]['deviceProperties']['developerModeStatus'] = 'enabled'
+        base = lambda name, udid, conn, props=None, reality='physical': {
+            'hardwareProperties': {'platform': 'iOS', 'reality': reality, 'udid': udid, 'marketingName': 'iPhone 15'},
+            'connectionProperties': conn, 'deviceProperties': {'name': name, **(props or {})}}
+        data['result']['devices'] += [
+            base('Away', '00008110-00000000000000AA', {'pairingState': 'paired', 'transportType': 'localNetwork',
+                                                       'tunnelState': 'unavailable'}, {'developerModeStatus': 'enabled'}),
+            base('New', '00008110-00000000000000BB', {'pairingState': 'unpaired', 'transportType': 'wired'}),
+            base('Sim', 'SIM-UDID', {'pairingState': 'paired'}, {'bootState': 'booted'}, reality='virtual')]
+        phones = self.m.parse_devices(data)
+        self.assertEqual([(p['name'], p['paired'], p['transport'], p['developer_mode']) for p in phones],
+                         [('iPhone', True, 'wired', 'enabled'), ('New', False, 'wired', '')])
+
+    # --fix
+
+    def test_fix_makes_what_is_missing_once_and_a_second_run_changes_nothing(self):
+        s = self.FakeSystem()
+        s.ids, s.local = [], []
+        asc = self.FakeAsc()
+        asc.system, asc.certs = s, []
+        rc, out = self.tool(['--fix', '--yes', '--owner', 'jane'], s, asc)
+        self.assertEqual(rc, 0, out)
+        writes = asc.writes()
+        self.assertEqual([c[1:3] for c in writes], [['devices', 'register'], ['certificates', 'create'], ['profiles', 'create']])
+        self.assertEqual(writes[0][writes[0].index('--udid') + 1], PHONE)
+        self.assertEqual(writes[0][writes[0].index('--name') + 1], 'iPhone (jane)')
+        self.assertEqual(writes[1][writes[1].index('--certificate-type') + 1], 'DEVELOPMENT')
+        create = writes[2]
+        for flag, value in (('--name', 'cmux dev jane wildcard'), ('--profile-type', 'IOS_APP_DEVELOPMENT'),
+                            ('--bundle', 'b-wild'), ('--certificate', 'c-new'), ('--device', 'd1')):
+            self.assertEqual(create[create.index(flag) + 1], value)
+        install = [c for c in asc.cmds if c[1:4] == ['--read-only', 'profiles', 'local']]
+        self.assertEqual(len(install), 1)
+        self.assertTrue(install[0][install[0].index('--install-dir') + 1].endswith('Library/Developer/Xcode/UserData/Provisioning Profiles'))
+        # The key: made here, imported for codesign into the login keychain, then gone; never printed.
+        imports = [c for c in s.commands if c[:2] == ['security', 'import']]
+        self.assertEqual([c[c.index('-t') + 1] for c in imports], ['priv', 'cert'])
+        self.assertIn('/usr/bin/codesign', imports[0])
+        self.assertEqual(imports[0][imports[0].index('-k') + 1], '/fake/login.keychain-db')
+        self.assertTrue(s.key_files)
+        self.assertFalse(any(Path(k).exists() for k in s.key_files))
+        self.assertNotIn('SECRETKEYBODY', out)
+        self.assertNotIn('PRIVATE KEY', out)
+        self.assertIn('==> register iPhone iPhone (jane)', out)
+        self.assertIn('ready: a phone build signs and installs on 1 iPhone(s)', out)
+        before = len(asc.cmds)
+        rc, out = self.tool(['--fix', '--yes', '--owner', 'jane'], s, asc)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(asc.cmds), before)
+        self.assertIn('==> nothing to change in App Store Connect', out)
+
+    def test_fix_reads_first_a_complete_profile_is_kept_and_only_installed(self):
+        s = self.FakeSystem()
+        s.local = []
+        asc = self.FakeAsc()
+        asc.system = s
+        asc.devices = [{'id': 'd1', 'attributes': {'udid': PHONE.lower(), 'name': 'iPhone (jane)', 'status': 'ENABLED'}}]
+        asc.profiles = [self.asc_profile('p1', ['d1'], ['c1'])]
+        rc, out = self.tool(['--fix', '--yes', '--owner', 'jane'], s, asc)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(asc.writes(), [])
+        self.assertIn('==> nothing to change in App Store Connect', out)
+        self.assertIn('==> installing "cmux dev jane wildcard"', out)
+        self.assertIn('ready:', out)
+
+    def test_fix_replaces_a_profile_that_lacks_this_phone_and_keeps_what_it_listed(self):
+        for case in ('lacks-phone', 'expiring', 'invalid'):
+            with self.subTest(case=case):
+                s = self.FakeSystem()
+                s.local = []
+                asc = self.FakeAsc()
+                asc.system = s
+                asc.certs.append(self.asc_cert('c0', b'certificate-of-my-other-mac'))
+                asc.devices = [{'id': 'd1', 'attributes': {'udid': OTHER_PHONE, 'name': 'Spare (jane)', 'status': 'ENABLED'}},
+                               {'id': 'd2', 'attributes': {'udid': PHONE, 'name': 'iPhone (jane)', 'status': 'ENABLED'}}]
+                if case == 'lacks-phone':
+                    asc.profiles = [self.asc_profile('p1', ['d1'], ['c0'])]
+                elif case == 'expiring':
+                    asc.profiles = [self.asc_profile('p1', ['d1', 'd2'], ['c0', 'c1'], expires='2026-12-20T00:00:00Z')]
+                else:
+                    asc.profiles = [self.asc_profile('p1', ['d1', 'd2'], ['c0', 'c1'], state='INVALID')]
+                rc, out = self.tool(['--fix', '--yes', '--owner', 'jane'], s, asc)
+                self.assertEqual(rc, 0, out)
+                writes = asc.writes()
+                self.assertEqual([c[1:3] for c in writes], [['profiles', 'delete'], ['profiles', 'create']])
+                self.assertEqual(writes[0][writes[0].index('--id') + 1], 'p1')
+                self.assertEqual(writes[1][writes[1].index('--device') + 1], 'd1,d2')
+                self.assertEqual(writes[1][writes[1].index('--certificate') + 1], 'c0,c1')
+
+    def test_fix_with_no_terminal_lists_each_change_and_makes_none(self):
+        s = self.FakeSystem()
+        s.ids, s.local = [], []
+        asc = self.FakeAsc()
+        asc.system, asc.certs = s, []
+        rc, out = self.tool(['--fix', '--owner', 'jane'], s, asc, ask=None)
+        self.assertEqual(rc, 1)
+        self.assertIn(f'would: register iPhone iPhone (jane) ({PHONE}) in App Store Connect', out)
+        self.assertIn('would: create an Apple Development certificate for jane in App Store Connect', out)
+        self.assertIn('would: create the development profile "cmux dev jane wildcard" in App Store Connect (team wildcard '
+                      'App ID; 1 certificate(s); phones: iPhone (jane))', out)
+        self.assertIn('would make 3 App Store Connect change(s), listed above; nothing was changed', out)
+        self.assertEqual(asc.writes(), [])
+        self.assertEqual(s.commands, [])  # no key made either
+
+    def test_fix_asks_before_each_write_and_stops_at_a_no(self):
+        s = self.FakeSystem()
+        s.local = []
+        asc = self.FakeAsc()
+        asc.system = s
+        asked = []
+        rc, out = self.tool(['--fix', '--owner', 'jane'], s, asc, ask=lambda d: asked.append(d) or False)
+        self.assertEqual(rc, 1)
+        self.assertEqual(asked, [f'register iPhone iPhone (jane) ({PHONE}) in App Store Connect'])
+        self.assertIn('stopped: you said no to: register iPhone', out)
+        self.assertEqual(asc.writes(), [])
+        asked = []
+        rc, out = self.tool(['--fix', '--owner', 'jane'], s, asc, ask=lambda d: asked.append(d) or True)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(asked), 2)  # the phone, then the profile (this Mac has an identity)
+        self.assertEqual([c[1:3] for c in asc.writes()], [['devices', 'register'], ['profiles', 'create']])
+
+    def test_fix_without_a_key_changes_nothing_and_prints_the_other_ways(self):
+        s = self.FakeSystem()
+        s.local = []
+        asc = self.FakeAsc(creds=False)
+        rc, out = self.tool(['--fix', '--yes', '--owner', 'jane'], s, asc)
+        self.assertEqual(rc, 1)
+        self.assertIn('App Store Connect: asc has no App Store Connect API key. Nothing was changed. The other ways:', out)
+        self.assertIn('1Password', out)
+        self.assertIn('`asc auth login`', out)
+        self.assertIn(f'--fix --udid {PHONE} --owner jane --cert-sha1 {sha1_hex(CERT)} --out jane.mobileprovision; then '
+                      'install what they send: cmux-next-ios/scripts/setup-device-signing.sh install jane.mobileprovision', out)
+        self.assertEqual([c[1:3] for c in asc.cmds], [['auth', 'status']])
+        asc = self.FakeAsc()
+        asc.binary = ''
+        rc, out = self.tool(['--fix', '--yes'], s, asc)
+        self.assertIn('App Store Connect: the asc CLI is not installed (brew install asc)', out)
+        self.assertEqual(asc.cmds, [])
+
+    def test_an_admin_makes_someone_elses_profile_and_writes_it_out(self):
+        s = self.FakeSystem()  # the admin's own Mac is ready, and is left alone
+        asc = self.FakeAsc()
+        asc.system = s
+        asc.certs.append(self.asc_cert('c-jane', b'certificate-of-jane'))
+        out_file = Path(self.temp.name) / 'jane.mobileprovision'
+        rc, out = self.tool(['--fix', '--yes', '--udid', f'{OTHER_PHONE}=Jane iPhone', '--owner', 'jane',
+                             '--cert-sha1', sha1_hex(b'certificate-of-jane').lower(), '--out', str(out_file)], s, asc)
+        self.assertEqual(rc, 0, out)
+        writes = asc.writes()
+        self.assertEqual([c[1:3] for c in writes], [['devices', 'register'], ['profiles', 'create']])
+        self.assertEqual(writes[0][writes[0].index('--name') + 1], 'Jane iPhone')
+        self.assertEqual(writes[1][writes[1].index('--certificate') + 1], 'c-jane')
+        self.assertEqual(writes[1][writes[1].index('--device') + 1], 'd1')  # Jane's phone only
+        self.assertFalse([c for c in asc.cmds if c[1:4] == ['--read-only', 'profiles', 'local']])
+        self.assertTrue(out_file.exists())
+        self.assertIn('its owner installs it with: cmux-next-ios/scripts/setup-device-signing.sh install jane.mobileprovision', out)
+        rc, out = self.tool(['--fix', '--yes', '--cert-sha1', 'ab'], s, asc)
+        self.assertEqual(rc, 1)
+        self.assertIn('needs their phone: --udid UDID', out)
+
+    def test_a_disabled_phone_is_enabled(self):
+        s = self.FakeSystem()
+        s.local = []
+        asc = self.FakeAsc()
+        asc.system = s
+        asc.devices = [{'id': 'd1', 'attributes': {'udid': PHONE, 'name': 'iPhone (jane)', 'status': 'DISABLED'}}]
+        rc, out = self.tool(['--fix', '--yes', '--owner', 'jane'], s, asc)
+        self.assertEqual(rc, 0, out)
+        writes = asc.writes()
+        self.assertEqual([c[1:3] for c in writes], [['devices', 'update'], ['profiles', 'create']])
+        self.assertEqual(writes[0][writes[0].index('--status') + 1], 'ENABLED')
+        self.assertEqual(writes[1][writes[1].index('--device') + 1], 'd1')
+
+    def test_install_puts_a_sent_profile_in_place(self):
+        from unittest import mock
+        uuid = '0A1B2C3D-0000-1111-2222-333344445555'
+        sent = Path(self.temp.name) / 'jane.mobileprovision'
+        sent.write_text('sent-profile')
+        with mock.patch.dict(os.environ, {'HOME': self.temp.name}):
+            s = self.FakeSystem()
+            s.local = []
+            self.decoded['sent-profile'] = self.local_profile([PHONE], [CERT], name='cmux dev jane wildcard', uuid=uuid)
+            rc, out = self.tool(['install', str(sent)], s)
+            self.assertEqual(rc, 0, out)
+            self.assertIn(f'==> installed "cmux dev jane wildcard" ({uuid})', out)
+            self.assertTrue((Path(self.temp.name) / f'Library/Developer/Xcode/UserData/Provisioning Profiles/{uuid}.mobileprovision').exists())
+            for bad, words in ((dict(dev=False), 'is not a development profile'),
+                               (dict(app_id='OTHERTEAM1.*'), 'is not a profile of team 7WLXT3NR37'),
+                               (dict(expires=2025), 'expired on 2025-06-01')):
+                self.decoded['sent-profile'] = self.local_profile([PHONE], [CERT], uuid=uuid, **bad)
+                rc, out = self.tool(['install', str(sent)], s)
+                self.assertEqual(rc, 1)
+                self.assertIn(words, out)
+
+    def test_the_command_line(self):
+        r = subprocess.run(['bash', str(SETUP_SH), '--help'], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('--fix', r.stdout)
+        for argv, words in ((['--udid', PHONE], '--udid, --cert-sha1, --out and --yes go with --fix'),
+                            (['install'], 'install takes one FILE'),
+                            (['--tag', 'Bad_Tag'], '--tag Bad_Tag')):
+            with self.subTest(argv=argv):
+                r = subprocess.run(['bash', str(SETUP_SH), *argv], capture_output=True, text=True)
+                self.assertEqual(r.returncode, 2)
+                self.assertIn(words, r.stderr)
+        text = SETUP_SH.read_text()
+        self.assertIn('exec /usr/bin/python3 -I', text)
+        # Reads go with --read-only, so only an asked-for write can change the account.
+        self.assertEqual(self.m.Asc(binary='/x/asc').command(['devices', 'list']), ['/x/asc', '--read-only', 'devices', 'list'])
+        self.assertEqual(self.m.Asc(profile='team', binary='/x/asc').command(['devices', 'register'], write=True),
+                         ['/x/asc', '--profile', 'team', 'devices', 'register'])
+
+
+class SignerIdentityTests(unittest.TestCase):
+    """sign_device_app.py's shared pieces: the keychain's identities and fit_bundle, which check reuses."""
+
+    ALL = '''Policy: Code Signing
+  Matching identities
+  1) 1111111111111111111111111111111111111111 "Apple Development: Jane (ABCDE12345)"
+  2) 2222222222222222222222222222222222222222 "Apple Development: Old (ZZZZZ12345)" (CSSMERR_TP_CERT_EXPIRED)
+     2 identities found
+
+  Valid identities only
+  1) 1111111111111111111111111111111111111111 "Apple Development: Jane (ABCDE12345)"
+     1 valid identities found
+'''
+    VALID = '''  1) 1111111111111111111111111111111111111111 "Apple Development: Jane (ABCDE12345)"
+     1 valid identities found
+'''
+
+    def test_identity_list_reads_find_identity(self):
+        from unittest import mock
+        s = load_signer()
+        fake = lambda args, **kw: subprocess.CompletedProcess(args, 0, self.VALID if '-v' in args else self.ALL, '')
+        with mock.patch.object(s.subprocess, 'run', fake):
+            self.assertEqual(s.identity_list(valid_only=False), [
+                ('1' * 40, 'Apple Development: Jane (ABCDE12345)', ''),
+                ('2' * 40, 'Apple Development: Old (ZZZZZ12345)', 'CSSMERR_TP_CERT_EXPIRED')])
+            self.assertEqual(s.identities(), {'1' * 40})
+
+    def test_fit_bundle_covers_every_bundle_before_an_app_exists(self):
+        s = load_signer()
+        self.assertEqual(set(s.BUNDLE_SUFFIX), set(s.ENTITLEMENTS))
+        now = datetime.datetime(2026, 12, 2, tzinfo=datetime.timezone.utc)
+        ids = {sha1_hex(CERT)}
+        wild = {'Name': 'wild', 'Entitlements': {'application-identifier': '7WLXT3NR37.*', 'get-task-allow': True,
+                                                 'keychain-access-groups': ['7WLXT3NR37.*']},
+                'ExpirationDate': datetime.datetime(2027, 1, 1), 'ProvisionedDevices': [PHONE], 'DeveloperCertificates': [CERT]}
+        _path, profile, ents = s.fit_bundle('CmuxMobileNotificationService.appex', 'dev.cmux.mobile.t.notification-service',
+                                            'dev.cmux.mobile.t', str(ROOT), '7WLXT3NR37', [PHONE], [('w', wild)], ids, now)
+        self.assertEqual(profile['Name'], 'wild')
+        self.assertEqual(ents['keychain-access-groups'], ['7WLXT3NR37.dev.cmux.mobile.t.push'])
+        with self.assertRaises(s.SignError) as e:  # no profile: the bundle is named, before any app exists
+            s.fit_bundle('CmuxMobileApp.app', 'dev.cmux.mobile.t', 'dev.cmux.mobile.t', str(ROOT), '7WLXT3NR37', [PHONE],
+                         [], ids, now)
+        self.assertIn('CmuxMobileApp.app: no development profile on this Mac fits dev.cmux.mobile.t', str(e.exception))
+        with self.assertRaises(s.SignError) as e:
+            s.fit_bundle('Other.appex', 'x', 'x', str(ROOT), '7WLXT3NR37', [PHONE], [], ids, now)
+        self.assertIn('no entitlements mapping', str(e.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

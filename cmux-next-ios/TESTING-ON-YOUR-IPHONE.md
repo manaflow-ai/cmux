@@ -50,8 +50,10 @@ cmux-next-ios/scripts/try.sh 58841        # a PR, branch, commit, or . for this 
 cmux-next-ios/scripts/try.sh status       # the last tries
 ```
 
-Run this on the Mac the phone is plugged into or paired with over the network. A fleet Mac builds the app, then your
-Mac signs it, installs it as cmux Dev and launches it. Your sign-in and pairing stay. This is the fastest loop: no
+Run this on the Mac the phone is plugged into or paired with over the network. The Linux build pool builds the app (a
+fleet Mac when it cannot, and it says why), then your Mac signs it, installs it as cmux Dev and launches it. The first
+time on a Mac, run `cmux-next-ios/scripts/setup-device-signing.sh` and follow its fixes
+([docs/ios-iterate.md](../docs/ios-iterate.md#phone-builds-one-time-setup)). Your sign-in and pairing stay. This is the fastest loop: no
 TestFlight processing, and only the one PR. Details are in `cmux-next-ios/CLAUDE.md`, "Try a PR on the person's phone".
 
 ## Report a bug in one step

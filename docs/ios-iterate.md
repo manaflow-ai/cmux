@@ -29,10 +29,47 @@ scripts/ios-live/ios-live lease release       # back at the base for the next ag
 | The phone's Rust (`cmux-next-ios/rust`) | `ios-live swap` | FFI rebuild first: minutes |
 | Rust behind the Mac's daemon or hostd | the daemon's live apply | ~3 s; the slot's app shows it |
 | Unit and UI tests, screenshots for a PR | `ios-live test MODE ARGS` (MODE `test`, `shots` or `build`) | the run's own minutes; no queue |
-| On a real iPhone | `cmux-next-ios/scripts/try.sh <PR>` from the Mac the phone is on ([TESTING-ON-YOUR-IPHONE.md](../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md)); live Swift on a phone: `scripts/live-code/ios-device.sh` ([live-code.md](cmux-next/live-code.md)) | a signed install, or a Mac-signed patch for body edits |
+| On a real iPhone | `cmux-next-ios/scripts/try.sh <PR>` from the Mac the phone is on ([TESTING-ON-YOUR-IPHONE.md](../cmux-next-ios/TESTING-ON-YOUR-IPHONE.md); first time on a Mac: [Phone builds: one-time setup](#phone-builds-one-time-setup)); live Swift on a phone: `scripts/live-code/ios-device.sh` ([live-code.md](cmux-next/live-code.md)) | a signed install, or a Mac-signed patch for body edits |
 
 `swift` refuses a change it cannot patch (it names the functions, and a `some View` type change), and the app keeps
 running: use `swap` for that change. `ios-live undo [--all]` takes patches back.
+
+## Phone builds: one-time setup
+
+A phone build (`try.sh`, `review.sh`) is made unsigned on the Linux build pool (`cmux-ci ios-build --what
+device-app`). Your Mac only signs it with your own Apple Development identity and installs it. For that, a person
+does this once per Mac:
+
+1. Install Xcode in `/Applications/Xcode.app` and open it once. Nothing builds with it here; devicectl and the
+   signing tools come with it.
+2. Plug the iPhone in by USB, unlock it, tap Trust, and turn on Developer Mode (Settings > Privacy & Security >
+   Developer Mode).
+3. Run `cmux-next-ios/scripts/setup-device-signing.sh`. It only reads, prints one line per item (`ok`, `missing`
+   or `skipped`) with the exact fix under each missing one, and exits 0 when a phone build would sign and install
+   on every phone of yours.
+4. If anything is missing, run `setup-device-signing.sh --fix` in a terminal. Through App Store Connect it
+   registers the phone, makes an Apple Development identity if the Mac has none (the key is made on the Mac, goes
+   into the login keychain, and is never printed), and makes or refreshes your own development profile,
+   `cmux dev <login> wildcard`, then installs it. It asks before each App Store Connect change, and a second run
+   changes nothing. It needs the team's App Store Connect API key set up in `asc` (`asc auth login`). Without
+   the key, an admin runs `setup-device-signing.sh --fix --udid <UDID> --owner <login> --cert-sha1 <SHA-1>
+   --out <login>.mobileprovision` (the UDID and SHA-1 are in your `check` output), and you run
+   `setup-device-signing.sh install <login>.mobileprovision`.
+
+What an agent runs: `setup-device-signing.sh check` (`--json` for one object) before the first phone build on a
+Mac, and reports each missing line with its fix. It runs `--fix` only when the person asks. It adds `--yes`, which
+answers each App Store Connect question, only after the person agreed to those changes. Without a terminal or
+`--yes`, `--fix` lists what it would change and changes nothing.
+
+When a phone build goes wrong:
+
+- A phone line says `BLOCKED: signing failed`: run `check`. It names the missing piece and its fix.
+- The Linux build fails, is still queued, or the cmux-ci client predates it: the script builds on a fleet Mac
+  instead and says why on its `iPhone app:` line (`FALLBACK: ...`). Nothing blocks. `--mac-build` goes to the
+  fleet Mac first, and `--sdk 26|27` picks the Linux build's iOS SDK (27 by default).
+- A failed Linux build is not asked again for that commit; the message names the file to delete to retry it.
+- On the Linux route `review.sh` reports `Simulator: not run`: that route has no simulator check. Use
+  `--mac-build` when the hand-off needs one.
 
 ## Proof for a PR
 
