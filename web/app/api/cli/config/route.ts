@@ -1,6 +1,6 @@
 import {
-  hostedSubrouterBaseURL,
-} from "@/services/subrouter/constants";
+  hostedModelPoolBaseURL,
+} from "@/services/modelPool/constants";
 
 
 const DEFAULT_STACK_API_URL = "https://api.stack-auth.com/api/v1";
@@ -23,22 +23,22 @@ export function GET(request: Request): Response {
   const projectId = process.env.NEXT_PUBLIC_STACK_PROJECT_ID?.trim();
   const publishableClientKey =
     process.env.NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY?.trim();
-  if (!projectId || !publishableClientKey) {
+  if (!projectId) {
     return unavailableResponse();
   }
   const configuredHostedURL = process.env.SUBROUTER_HOSTED_URL?.trim();
-  let hostedSubrouter:
+  let hostedModelPool:
     | { readonly url: string; readonly exchangeUrl: string }
     | undefined;
   if (configuredHostedURL) {
-    let subrouterUrl: string;
+    let modelPoolUrl: string;
     try {
-      subrouterUrl = hostedSubrouterBaseURL(configuredHostedURL);
+      modelPoolUrl = hostedModelPoolBaseURL(configuredHostedURL);
     } catch {
       return unavailableResponse();
     }
-    hostedSubrouter = {
-      url: subrouterUrl,
+    hostedModelPool = {
+      url: modelPoolUrl,
       exchangeUrl: new URL(
         "/api/subrouter/tenant-exchange",
         request.url,
@@ -55,7 +55,9 @@ export function GET(request: Request): Response {
           process.env.NEXT_PUBLIC_STACK_API_URL?.trim() ||
           DEFAULT_STACK_API_URL,
         projectId,
-        publishableClientKey,
+        // Omitted when the project does not require one; clients then send no
+        // key, which Stack accepts, instead of a key that can be revoked.
+        ...(publishableClientKey ? { publishableClientKey } : {}),
         // Start and complete the CLI login against the same deployment so the
         // confirmation page uses the Stack project that issued the login code.
         confirmUrl: cliAuthConfirmationURL(request),
@@ -73,9 +75,12 @@ export function GET(request: Request): Response {
         ).toString(),
         openaiBaseUrl: new URL("/v1", request.url).toString(),
       },
-      // Hosted Subrouter is opt-in. Do not advertise the retired default
+      // Hosted model pool gateway is opt-in. Do not advertise the retired default
       // origin to released sr clients when the deployment has no hosted URL.
-      ...(hostedSubrouter ? { subrouter: hostedSubrouter } : {}),
+      // New clients read `modelPool`.
+      ...(hostedModelPool ? { modelPool: hostedModelPool } : {}),
+      // fleet-only-ok: pre-existing response key kept for shipped CLIs; neutral key added alongside
+      ...(hostedModelPool ? { subrouter: hostedModelPool } : {}),
     },
     {
       headers: {

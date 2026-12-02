@@ -407,12 +407,14 @@ _cmux_private_path_chain() {
         current="${current%/*}"
         [[ -n "$current" ]] || current="/"
     done
-    # ${start:A} is realpath(3) in this shell, not a forked /usr/bin/realpath:
-    # this check runs at startup, and a login shell whose tty is revoked can
-    # spin forever reaping a command substitution's child (a build Mac, 11-29:
-    # an orphaned -zsh at 99% CPU for 6 days in hasprocs, its realpath a zombie).
+    # Resolve in-process with zsh's :A modifier (realpath(3)), never a
+    # $(...) subshell around /usr/bin/realpath: that forked subshell waits on
+    # its child from inside a function, and when the terminal is revoked
+    # mid-startup the orphaned subshell (PPID 1) spins in zsh's job wait at
+    # ~100% CPU forever with realpath left a zombie (seen running 6 days).
+    # Nothing forks here now.
     canonical="${start:A}"
-    [[ -n "$canonical" && -e "$canonical" ]] || return 1
+    [[ -n "$canonical" ]] || return 1
     [[ "$canonical" == "$start" ]] || _cmux_private_path_chain_resolved "$canonical"
 }
 
@@ -427,28 +429,43 @@ _cmux_private_path_chain_resolved() {
     done
 }
 
-# Glob qualifiers lstat the path itself (as find -P did) without forking:
-# U owned by this euid, u0 by root, f:go-w: no group or other write bit,
-# t sticky, / a directory, @ a symlink.
 _cmux_private_path_node() {
     builtin emulate -L zsh
     local current="$1"
-    local -a hit
+    # In-process glob qualifiers (lstat), never a forked /usr/bin/find: each
+    # forked subshell is a place an orphaned login shell (revoked tty, PPID 1)
+    # spins forever waiting on its child, the same way the old forked realpath
+    # here did (2026-11-29, about 5 cores per ultra). U = owned by our euid,
+    # u0 = owned by root, f:go-w: = no group or other write, t = sticky.
+    local -a node
     if [[ -d "$current" && ! -L "$current" ]]; then
-        hit=( "$current"(N/U) "$current"(N/u0) )
-        (( ${#hit} )) || return 1
-        hit=( "$current"(N/f:go-w:) "$current"(N/t) )
-        (( ${#hit} ))
+        node=( "$current"(N/U) "$current"(N/u0) )
+        (( ${#node} )) || return 1
+        node=( "$current"(N/f:go-w:) )
+        (( ${#node} )) && return 0
+        node=( "$current"(N/t) )
+        (( ${#node} ))
         return $?
     fi
     if [[ -L "$current" ]]; then
-        hit=( "$current"(N@U) "$current"(N@u0) )
-        (( ${#hit} ))
+        node=( "$current"(N@U) "$current"(N@u0) )
+        (( ${#node} ))
         return $?
     fi
     return 1
 }
 
+_cmux_resolve_path() {
+    if [[ -x /usr/bin/realpath ]]; then
+        /usr/bin/realpath -- "$1"
+    elif [[ -x /bin/realpath ]]; then
+        /bin/realpath -- "$1"
+    elif [[ -x /usr/bin/readlink ]]; then
+        /usr/bin/readlink -f -- "$1"
+    else
+        return 1
+    fi
+}
 typeset -g _CMUX_CLAUDE_WRAPPER_SHIM_VERIFIED=""
 _cmux_install_cli_command_shim() {
     local command_name="$1"
@@ -1109,6 +1126,14 @@ _cmux_report_shell_activity_state() {
 
 _cmux_reset_terminal_keyboard_protocols() {
     [[ -t 1 || -n "${CMUX_TEST_FORCE_KEYBOARD_RESET:-}${CMUX_TEST_FORCE_KITTY_RESET:-}" ]] || return 0
+    # Powerlevel10k's remote worker performs its first prompt handshake through
+    # the same PTY boundary.  Sending the Kitty reset while that worker is
+    # waiting can leave the worker and the interactive shell polling forever
+    # (cmux#4148).  Keep the reset for every other shell, including local p10k.
+    if [[ "${CMUX_REMOTE_TRANSPORT:-}" == ws ]] &&
+       (( $+functions[p10k] || $+functions[_p9k_init] )); then
+        return 0
+    fi
     # A crashed TUI may leave keyboard protocol state pushed. At a fresh shell
     # prompt, return terminal input encoding to plain readline bytes.
     printf '\033[>m\033[<8u'
@@ -1577,7 +1602,7 @@ _cmux_pr_debug_log() {
     local now="${EPOCHSECONDS:-$SECONDS}"
     local REPLY
     _cmux_pr_state_dir 1 || return 0
-    printf '%s\tbranch=%s\tevent=%s\n' "$now" "$branch" "$event" >>| "$REPLY/debug.log"
+    printf '%s\tbranch=%s\tevent=%s\n' "$now" "$branch" "$event" >> "$REPLY/debug.log"
 }
 
 _cmux_pr_cache_clear() {
@@ -2143,7 +2168,6 @@ _cmux_command_runs_claude() {
 }
 
 _cmux_preexec() {
-    _cmux_exit_if_terminal_gone
     local cmd="${1## }"
     # $3 is the alias-expanded command line.
     if _cmux_command_runs_claude "$cmd" || _cmux_command_runs_claude "${3:-}"; then
@@ -2222,27 +2246,11 @@ _cmux_terminal_history_precmd() {
     # command; it was never meant to be kept, so it is not recorded either.
     local line="$(builtin fc -ln -1 2>/dev/null)"
     [[ -o hist_ignore_space && "$line" == ' '* ]] && return 0
-    # `>>|` appends even under noclobber, which refuses to create the file
-    # with a plain `>>` and prints an error after every command (#26514).
-    print -r -- "$line" >>| "$CMUX_HISTORY_FILE"
-}
-
-# A shell that had a terminal ($TTY) and whose stdin is no longer one has lost
-# it: the pane closed or the app that held the pty master died, and the tty was
-# revoked. Nothing can read this shell again, so end it rather than run the
-# prompt hooks forever: on build Macs, 2026-11-29, 9 such -zsh shells (a fuzz
-# harness's DEV app's panes, PPID 1) spun at 99% CPU in precmd's command
-# substitutions. [[ -t 0 ]] is isatty(3), with no fork. zshexit still runs, so
-# the git and PR watchers stop with the shell.
-_cmux_exit_if_terminal_gone() {
-    [[ -n "${TTY:-}" && ! -t 0 ]] || return 0
-    builtin setopt no_check_jobs no_check_running_jobs 2>/dev/null
-    builtin exit 129
+    print -r -- "$line" >> "$CMUX_HISTORY_FILE"
 }
 
 _cmux_precmd() {
     local last_status=$?
-    _cmux_exit_if_terminal_gone
     _cmux_terminal_history_precmd
     # Ghostty integration can initialize after this file, so retry its job-table
     # guards when each prompt begins.

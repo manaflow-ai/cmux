@@ -53,7 +53,6 @@ export const requiredRuntimeEnvKeys = [
   "CODEROUTER_KMS_KEY_ID",
   "FREESTYLE_API_KEY",
   "NEXT_PUBLIC_STACK_PROJECT_ID",
-  "NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY",
   "DATABASE_URL",
   "STACK_SECRET_SERVER_KEY",
 ];
@@ -142,7 +141,7 @@ export const legacyCloudVmEnvKeys = [
   "RIVET_PUBLIC_ENDPOINT",
   "RIVET_RUNNER_VERSION",
   "RIVET_TOKEN",
-  // Subrouter and coderouter access gates were removed: team membership is
+  // model pool gateway and coderouter access gates were removed: team membership is
   // the only requirement. The runtime ignores these keys; delete them.
   "SUBROUTER_ENFORCE_STACK_PERMISSIONS",
   "SUBROUTER_ALLOWED_TEAM_IDS",

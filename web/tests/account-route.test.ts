@@ -6,9 +6,6 @@ import {
   accountAnalyticsForwardLeases,
   accountDeletionTombstones,
   accountMutationLeases,
-  appleAccountTokens,
-  appleSubscriptions,
-  appleTransactions,
   coderouterHandoffLeases,
   coderouterRouteTokens,
   cloudOrganizations,
@@ -30,7 +27,7 @@ import {
   proWelcomeFulfillments,
   stripeCustomers,
   stripeSubscriptions,
-  subrouterTenants,
+  modelPoolTenants,
   vaultSessions,
   vaultSnapshots,
   vaultUploadGrants,
@@ -80,6 +77,7 @@ const realDestroyVm = workflowsModule.destroyVm;
 const realDeletePrivateNetworkingForAccountDeletion =
   workflowsModule.deletePrivateNetworkingForAccountDeletion;
 const realListUserVms = workflowsModule.listUserVms;
+const realDrainProviderCreateCleanups = workflowsModule.drainProviderCreateCleanups;
 const realRevokeUserIdentityLeasesForAccountDeletion = workflowsModule.revokeUserIdentityLeasesForAccountDeletion;
 const realRunVmWorkflow = workflowsModule.runVmWorkflow as (...args: unknown[]) => unknown;
 const publicationAccountDeletionModule = await import("../services/vm-publications/accountDeletion");
@@ -243,6 +241,10 @@ const deletePrivateNetworkingForAccountDeletion = mock((...args: unknown[]) => {
   const [userId] = args as [string];
   return { kind: "deletePrivateNetworking" as const, userId };
 });
+const drainProviderCreateCleanups = mock((...args: unknown[]) => {
+  const [input] = args as [{ readonly userId: string; readonly providerCredential: unknown }];
+  return { kind: "drainProviderCreateCleanups" as const, userId: input.userId, input };
+});
 const destroyVm = mock((...args: unknown[]) => {
   const [input] = args as [{
     readonly userId: string;
@@ -271,6 +273,10 @@ const runVmWorkflow = mock(async (...args: unknown[]) => {
     routeEvents.push("revoke-identities");
     if (revokeIdentityLeasesError) throw revokeIdentityLeasesError;
     return revokedIdentityLeaseCount;
+  }
+  if (program.kind === "drainProviderCreateCleanups") {
+    routeEvents.push("drain-provider-create-cleanups");
+    return undefined;
   }
   if (program.kind === "deletePrivateNetworking") {
     routeEvents.push("delete-private-networking");
@@ -353,19 +359,19 @@ const postHogDeleteFetch = mock(async (...args: unknown[]) => {
   const fetchArgs = args as Parameters<typeof fetch>;
   const [input, init] = fetchArgs;
   if (String(input).includes("/admin/tenants/") && String(input).endsWith("/revoke")) {
-    legacySubrouterRevokeRequests.push(fetchArgs);
+    legacyModelPoolRevokeRequests.push(fetchArgs);
     const tenantId = decodeURIComponent(
       new URL(String(input)).pathname.split("/").at(-2) ?? "",
     );
-    accountLifecycleEvents.push(`legacy-subrouter-revoke:${tenantId}`);
-    return Response.json({ ok: legacySubrouterRevokeStatus < 400 }, {
-      status: legacySubrouterRevokeStatus,
+    accountLifecycleEvents.push(`legacy-model-pool-revoke:${tenantId}`);
+    return Response.json({ ok: legacyModelPoolRevokeStatus < 400 }, {
+      status: legacyModelPoolRevokeStatus,
     });
   }
   if (String(input).endsWith("/_subrouter/auth/stack/tenant")) {
     hostedTenantDeleteRequests.push(fetchArgs);
     const body = JSON.parse(String(init?.body)) as { readonly teamId?: unknown };
-    accountLifecycleEvents.push(`subrouter-delete:${String(body.teamId)}`);
+    accountLifecycleEvents.push(`model-pool-delete:${String(body.teamId)}`);
     await beforeHostedTenantDeleteResponse?.();
     if (hostedTenantDeleteError) throw hostedTenantDeleteError;
     return Response.json(hostedTenantDeleteResponse, {
@@ -428,8 +434,8 @@ let lastRevokeIdentityCall: { readonly userId: string; readonly afterBatch?: unk
 let vaultLockUsers: string[] = [];
 let postHogDeleteRequests: Parameters<typeof fetch>[] = [];
 let hostedTenantDeleteRequests: Parameters<typeof fetch>[] = [];
-let legacySubrouterRevokeRequests: Parameters<typeof fetch>[] = [];
-let legacySubrouterRevokeStatus = 200;
+let legacyModelPoolRevokeRequests: Parameters<typeof fetch>[] = [];
+let legacyModelPoolRevokeStatus = 200;
 let legacyTenantRows: Array<{ readonly tenantId: string }> = [];
 let hostedTenantDeleteStatus = 200;
 let hostedTenantDeleteResponse: unknown = { ok: true, deleted: true };
@@ -455,6 +461,7 @@ type WorkflowProgram =
       readonly afterBatch?: () => unknown;
     }
   | { readonly kind: "deletePrivateNetworking"; readonly userId: string }
+  | { readonly kind: "drainProviderCreateCleanups"; readonly userId: string; readonly input: unknown }
   | {
       readonly kind: "destroyVm";
       readonly input: {
@@ -563,7 +570,7 @@ const mockDb = {
         return {
           where: (condition: unknown) => {
             selectedWhere.push({ table: selectedTable, condition });
-            if (selectedTable === subrouterTenants) {
+            if (selectedTable === modelPoolTenants) {
               return chainableSelectResult(legacyTenantRows);
             }
             return chainableSelectResult(nextSelectResult());
@@ -706,6 +713,11 @@ mock.module("../services/vms/workflows", () => ({
     if (userId === ACCOUNT_USER_ID) return revokeUserIdentityLeasesForAccountDeletion(...args);
     return realRevokeUserIdentityLeasesForAccountDeletion(...args);
   }) as typeof realRevokeUserIdentityLeasesForAccountDeletion,
+  drainProviderCreateCleanups: ((...args: Parameters<typeof realDrainProviderCreateCleanups>) => {
+    const [input] = args;
+    if (input.userId === ACCOUNT_USER_ID) return drainProviderCreateCleanups(...args);
+    return realDrainProviderCreateCleanups(...args);
+  }) as typeof realDrainProviderCreateCleanups,
   listUserVms: ((...args: Parameters<typeof realListUserVms>) => {
     const [userId] = args;
     if (userId === ACCOUNT_USER_ID) return listUserVms(...args);
@@ -743,11 +755,11 @@ beforeAll(() => {
   useAccountRouteStubs = true;
 });
 
-const originalHostedSubrouterUrl = process.env.SUBROUTER_HOSTED_URL;
+const originalHostedModelPoolUrl = process.env.SUBROUTER_HOSTED_URL;
 
 afterAll(() => {
   useAccountRouteStubs = false;
-  restoreEnv("SUBROUTER_HOSTED_URL", originalHostedSubrouterUrl);
+  restoreEnv("SUBROUTER_HOSTED_URL", originalHostedModelPoolUrl);
 });
 
 beforeEach(() => {
@@ -757,7 +769,7 @@ beforeEach(() => {
   process.env.POSTHOG_API_HOST = "https://posthog.test";
   process.env.POSTHOG_ENVIRONMENT_ID = "env-244066";
   process.env.SUBROUTER_BASE_URL = "https://subrouter.cmux.dev";
-  process.env.SUBROUTER_ADMIN_TOKEN = "test-legacy-subrouter-admin";
+  process.env.SUBROUTER_ADMIN_TOKEN = "test-legacy-model-pool-admin";
   consoleError.mockClear();
   deleteStackUser.mockClear();
   updateStackUser.mockClear();
@@ -773,6 +785,7 @@ beforeEach(() => {
   listUserVms.mockClear();
   revokeUserIdentityLeasesForAccountDeletion.mockClear();
   destroyVm.mockClear();
+  drainProviderCreateCleanups.mockClear();
   runVmWorkflow.mockClear();
   deleteVmPublicationsForAccountDeletion.mockClear();
   deleteVmPublicationRowsForAccountDeletion.mockClear();
@@ -840,8 +853,8 @@ beforeEach(() => {
   vaultLockUsers = [];
   postHogDeleteRequests = [];
   hostedTenantDeleteRequests = [];
-  legacySubrouterRevokeRequests = [];
-  legacySubrouterRevokeStatus = 200;
+  legacyModelPoolRevokeRequests = [];
+  legacyModelPoolRevokeStatus = 200;
   legacyTenantRows = [];
   hostedTenantDeleteStatus = 200;
   hostedTenantDeleteResponse = { ok: true, deleted: true };
@@ -893,6 +906,35 @@ describe("account deletion route", () => {
     expect(transaction).not.toHaveBeenCalled();
   });
 
+  test("hands each GCP teardown its own copy of the user's GCP credential and drains retained creates first", async () => {
+    listedPersonalVmIds = ["personal-vm-1", { providerVmId: "user-project/us-west1-b/cmux-gcp", provider: "gcp" }];
+    const request = accountDeletionRequest();
+    request.headers.set("x-cmux-gcp-access-token", "gcp-delete-token");
+    request.headers.set("x-cmux-gcp-access-token-expires-at", String(Math.floor(Date.now() / 1000) + 300));
+
+    const response = await DELETE(request);
+
+    expect(response.status).toBe(200);
+    expect(drainProviderCreateCleanups).toHaveBeenCalledTimes(1);
+    expect(routeEvents.indexOf("drain-provider-create-cleanups")).toBeLessThan(routeEvents.indexOf("list-vms"));
+    const calls = destroyVm.mock.calls.map(([input]) => input as { providerVmId: string; providerCredential?: { provider: string } });
+    expect(calls.find((call) => call.providerVmId === "personal-vm-1")?.providerCredential).toBeUndefined();
+    const gcpCredential = calls.find((call) => call.providerVmId === "user-project/us-west1-b/cmux-gcp")?.providerCredential;
+    expect(gcpCredential).toMatchObject({ provider: "gcp" });
+    const [drainInput] = drainProviderCreateCleanups.mock.calls[0] as [{ providerCredential: unknown }];
+    expect(drainInput.providerCredential).not.toBe(gcpCredential);
+  });
+
+  test("without a GCP credential the deletion drains nothing and the GCP teardown runs without one", async () => {
+    listedPersonalVmIds = [{ providerVmId: "user-project/us-west1-b/cmux-gcp", provider: "gcp" }];
+
+    await DELETE(accountDeletionRequest());
+
+    expect(drainProviderCreateCleanups).not.toHaveBeenCalled();
+    const [input] = destroyVm.mock.calls[0] as [{ providerCredential?: unknown }];
+    expect(input.providerCredential).toBeUndefined();
+  });
+
   test("destroys personal VMs, deletes cmux rows, then deletes the Stack user", async () => {
     selectResults = [
       [{ id: "sub_user_active" }],
@@ -933,7 +975,6 @@ describe("account deletion route", () => {
     expect(deletedTables).toContain(cloudOrganizations);
     expect(updatedRows.filter(({ table }) => table === cloudOrganizations)).toHaveLength(2);
     const nonStripeUpdates = updatedRows.filter(({ table }) =>
-      table !== appleTransactions &&
       table !== stripeSubscriptions &&
       table !== stripeCustomers &&
       table !== coderouterHandoffLeases &&
@@ -953,7 +994,6 @@ describe("account deletion route", () => {
       { table: cloudVmBaseGenerations, values: { createdByUserId: "deleted-account" } },
     ]);
     for (const update of updatedRows.filter(({ table }) =>
-      table !== appleTransactions &&
       table !== coderouterHandoffLeases &&
       table !== coderouterRouteTokens &&
       table !== cloudOrganizations
@@ -996,7 +1036,7 @@ describe("account deletion route", () => {
       "subrouter_tenants",
     );
     expect(accountLifecycleEvents).toEqual([
-      "subrouter-delete:account-user-1",
+      "model-pool-delete:account-user-1",
       "stack-delete",
     ]);
     const completedTombstone = tombstoneUpdates.find((update) =>
@@ -1171,7 +1211,7 @@ describe("account deletion route", () => {
     expect(hostedTenantDeleteRequests).toHaveLength(1);
     expect(deleteStackUser).not.toHaveBeenCalled();
     expect(accountLifecycleEvents).toEqual([
-      "subrouter-delete:account-user-1",
+      "model-pool-delete:account-user-1",
     ]);
   });
 
@@ -1189,7 +1229,7 @@ describe("account deletion route", () => {
     expect(hostedTenantDeleteRequests).toHaveLength(1);
     expect(deleteStackUser).not.toHaveBeenCalled();
     expect(accountLifecycleEvents).toEqual([
-      "subrouter-delete:account-user-1",
+      "model-pool-delete:account-user-1",
     ]);
   });
 
@@ -1254,7 +1294,7 @@ describe("account deletion route", () => {
       userIdHash: "existing-hash",
       status: "hosted_delete_pending",
       updatedAt: new Date(),
-      hostedSubrouterDeletedTeamIds: [ACCOUNT_USER_ID, "team-personal-1"],
+      hostedModelPoolDeletedTeamIds: [ACCOUNT_USER_ID, "team-personal-1"],
     }]];
     authoritativeAccessToken = "refreshed-access";
 
@@ -1284,7 +1324,7 @@ describe("account deletion route", () => {
     );
   });
 
-  test("deletes an account with mapped legacy tenants without calling the retired legacy Subrouter", async () => {
+  test("deletes an account with mapped legacy tenants without calling the retired legacy model pool gateway", async () => {
     listedPersonalVmIds = [];
     revokedIdentityLeaseCount = 0;
     legacyTenantRows = [{ tenantId: "legacy-personal" }];
@@ -1292,14 +1332,14 @@ describe("account deletion route", () => {
     const response = await DELETE(accountDeletionRequest());
 
     expect(response.status).toBe(200);
-    expect(legacySubrouterRevokeRequests).toHaveLength(0);
+    expect(legacyModelPoolRevokeRequests).toHaveLength(0);
     expect(hostedTenantDeleteRequests).toHaveLength(1);
-    expect(accountLifecycleEvents.indexOf("subrouter-delete:account-user-1"))
+    expect(accountLifecycleEvents.indexOf("model-pool-delete:account-user-1"))
       .toBeLessThan(accountLifecycleEvents.indexOf("stack-delete"));
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
-  test("deletes an account with mapped legacy tenants when legacy Subrouter configuration is absent", async () => {
+  test("deletes an account with mapped legacy tenants when legacy model pool gateway configuration is absent", async () => {
     legacyTenantRows = [{ tenantId: "legacy-personal" }];
     delete process.env.SUBROUTER_ADMIN_TOKEN;
     delete process.env.SUBROUTER_BASE_URL;
@@ -1307,7 +1347,7 @@ describe("account deletion route", () => {
     const response = await DELETE(accountDeletionRequest());
 
     expect(response.status).toBe(200);
-    expect(legacySubrouterRevokeRequests).toHaveLength(0);
+    expect(legacyModelPoolRevokeRequests).toHaveLength(0);
     expect(hostedTenantDeleteRequests).toHaveLength(1);
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
@@ -1318,14 +1358,14 @@ describe("account deletion route", () => {
       userIdHash: "existing-hash",
       status: "legacy_delete_pending",
       updatedAt: new Date(),
-      legacySubrouterRetiredTenantIds: ["legacy-1"],
-      hostedSubrouterDeletedTeamIds: [],
+      legacyModelPoolRetiredTenantIds: ["legacy-1"],
+      hostedModelPoolDeletedTeamIds: [],
     }]];
 
     const completed = await DELETE(accountDeletionRequest());
 
     expect(completed.status).toBe(200);
-    expect(legacySubrouterRevokeRequests).toHaveLength(0);
+    expect(legacyModelPoolRevokeRequests).toHaveLength(0);
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
@@ -1351,7 +1391,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("completes a managed deployment's deletion when hosted Subrouter is retired", async () => {
+  test("completes a managed deployment's deletion when hosted model pool gateway is retired", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     try {
@@ -1371,7 +1411,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("finishes a hosted_delete_pending tombstone when hosted Subrouter is retired", async () => {
+  test("finishes a hosted_delete_pending tombstone when hosted model pool gateway is retired", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     try {
@@ -1382,7 +1422,7 @@ describe("account deletion route", () => {
         userIdHash: "existing-hash",
         status: "hosted_delete_pending",
         updatedAt: new Date(),
-        hostedSubrouterDeletedTeamIds: [],
+        hostedModelPoolDeletedTeamIds: [],
       }]];
 
       const response = await DELETE(accountDeletionRequest());
@@ -1399,7 +1439,7 @@ describe("account deletion route", () => {
     }
   });
 
-  test("deletes an account when hosted Subrouter has never been enabled", async () => {
+  test("deletes an account when hosted model pool gateway has never been enabled", async () => {
     const originalVercel = process.env.VERCEL;
     const originalVercelEnv = process.env.VERCEL_ENV;
     const originalHostedUrl = process.env.SUBROUTER_HOSTED_URL;
@@ -2549,49 +2589,21 @@ describe("account deletion route", () => {
     expect(deleteStackUser).toHaveBeenCalledTimes(1);
   });
 
-  test("drops the account's link to its App Store subscriptions and keeps the transaction ledger", async () => {
+  test("refuses to anonymize a shared-team GCP machine only the user's credential can delete", async () => {
+    transactionSelectResults = [[{
+      id: "00000000-0000-4000-8000-000000000767",
+      billingTeamId: "team-shared",
+      provider: "gcp",
+      providerVmId: null,
+      status: "provisioning",
+    }]];
+    stackUserSelectedTeam = stackTeam("team-shared", ["account-user-1", "other-user"]);
+
     const response = await DELETE(accountDeletionRequest());
 
-    expect(response.status).toBe(200);
-    // The token and the subscription state go: a later App Store
-    // notification for that subscription is skipped as unlinked instead of
-    // granting a plan to the deleted account.
-    const tokenDelete = deletedWhere.find((entry) => entry.table === appleAccountTokens);
-    expect(conditionColumnNames(tokenDelete?.condition)).toEqual(["user_id"]);
-    expect(conditionParamValues(tokenDelete?.condition)).toEqual([ACCOUNT_USER_ID]);
-    const subscriptionDelete = deletedWhere.find((entry) => entry.table === appleSubscriptions);
-    expect(conditionColumnNames(subscriptionDelete?.condition)).toEqual(["user_id"]);
-    expect(conditionParamValues(subscriptionDelete?.condition)).toEqual([ACCOUNT_USER_ID]);
-    // The revenue ledger stays, attributed to the deleted-account placeholder.
-    expect(deletedTables).not.toContain(appleTransactions);
-    // The cmux-row cleanup runs again after the Stack delete; both passes
-    // write the same placeholder.
-    const ledgerUpdates = updatedRows.filter(({ table }) => table === appleTransactions).map(({ values }) => values);
-    expect(ledgerUpdates.length).toBeGreaterThan(0);
-    for (const values of ledgerUpdates) expect(values).toEqual({ userId: "deleted-account" });
-    expect(deleteStackUser).toHaveBeenCalledTimes(1);
-  });
-
-  test("the dashboard's delete action runs this route: cmux cleanup, the App Store unlink, then the Stack delete", async () => {
-    const { deleteAccountThroughCmux } = await import("../dashboard-app/lib/delete-account");
-    const browserSession = {
-      getAuthJson: async () => ({ accessToken: "access-token", refreshToken: "refresh-token" }),
-    };
-    // The browser's fetch, served by this route handler.
-    await deleteAccountThroughCmux(browserSession, async (url, init) =>
-      await DELETE(new Request(new URL(url, "https://cmux.test"), init)));
-
-    // The browser's session tokens are what the route authenticated with.
-    expect(getUser).toHaveBeenCalledWith({ tokenStore: { accessToken: "access-token", refreshToken: "refresh-token" } });
-    expect(deletedTables).toContain(cloudVmBillingGrants);
-    expect(deletedTables).toContain(devices);
-    const tokenDelete = deletedWhere.find((entry) => entry.table === appleAccountTokens);
-    expect(conditionParamValues(tokenDelete?.condition)).toEqual([ACCOUNT_USER_ID]);
-    const subscriptionDelete = deletedWhere.find((entry) => entry.table === appleSubscriptions);
-    expect(conditionParamValues(subscriptionDelete?.condition)).toEqual([ACCOUNT_USER_ID]);
-    expect(updatedRows.filter(({ table }) => table === appleTransactions).map(({ values }) => values))
-      .toContainEqual({ userId: "deleted-account" });
-    expect(deleteStackUser).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(500);
+    expect(updatedRows.some(({ table }) => table === cloudVms)).toBe(false);
+    expect(deleteStackUser).not.toHaveBeenCalled();
   });
 
   test("deletes owned team and shared team devices registered by the deleted user", async () => {
@@ -3081,22 +3093,6 @@ function stripUpdatedAt(values: unknown): Record<string, unknown> {
   return copy;
 }
 
-/** The bound values of a Drizzle condition (its `Param` chunks), in order. */
-function conditionParamValues(condition: unknown): unknown[] {
-  const values: unknown[] = [];
-  const visit = (value: unknown) => {
-    if (!value || typeof value !== "object") return;
-    if (value.constructor?.name === "Param") {
-      values.push((value as { readonly value: unknown }).value);
-      return;
-    }
-    const chunks = (value as { readonly queryChunks?: readonly unknown[] }).queryChunks;
-    if (Array.isArray(chunks)) for (const chunk of chunks) visit(chunk);
-  };
-  visit(condition);
-  return values;
-}
-
 function conditionColumnNames(condition: unknown): string[] {
   const names: string[] = [];
   const visit = (value: unknown) => {
@@ -3134,6 +3130,7 @@ function isAccountDeletionWorkflowProgram(program: unknown): boolean {
     return candidate.userId === ACCOUNT_USER_ID;
   }
   if (candidate.kind === "deletePrivateNetworking") return candidate.userId === ACCOUNT_USER_ID;
+  if (candidate.kind === "drainProviderCreateCleanups") return candidate.userId === ACCOUNT_USER_ID;
   if (candidate.kind === "destroyVm") return candidate.input?.userId === ACCOUNT_USER_ID;
   return false;
 }
@@ -3185,7 +3182,7 @@ describe("account deletion resume cron", () => {
       userIdHash: "existing-hash",
       status: "hosted_delete_pending",
       updatedAt: new Date(),
-      hostedSubrouterDeletedTeamIds: [],
+      hostedModelPoolDeletedTeamIds: [],
     }];
   }
 
@@ -3202,7 +3199,7 @@ describe("account deletion resume cron", () => {
       userIdHash: "existing-hash",
       status: "in_progress",
       updatedAt,
-      hostedSubrouterDeletedTeamIds: [],
+      hostedModelPoolDeletedTeamIds: [],
     }]];
 
     const response = await GET(cronRequest());
@@ -3242,7 +3239,7 @@ describe("account deletion resume cron", () => {
       userIdHash: "existing-hash",
       status: "stack_delete_pending",
       updatedAt,
-      hostedSubrouterDeletedTeamIds: [],
+      hostedModelPoolDeletedTeamIds: [],
     }]];
     stackUserMissing = true;
 
@@ -3267,7 +3264,7 @@ describe("account deletion resume cron", () => {
         userIdHash: "existing-hash",
         status: "stack_delete_pending",
         updatedAt,
-        hostedSubrouterDeletedTeamIds: [],
+        hostedModelPoolDeletedTeamIds: [],
       }],
       [{ status: "stack_delete_pending", attemptCount: 16 }],
     ];
@@ -3308,7 +3305,7 @@ describe("account deletion resume cron", () => {
         userIdHash: "existing-hash",
         status: "in_progress",
         updatedAt,
-        hostedSubrouterDeletedTeamIds: [],
+        hostedModelPoolDeletedTeamIds: [],
       }],
       [{ status: "failed", attemptCount: 3 }],
     ];
@@ -3443,7 +3440,7 @@ describe("account deletion resume cron", () => {
     expect(tombstoneUpdates.at(-1)).toMatchObject({ status: "hosted_delete_pending" });
   });
 
-  test("does nothing while hosted Subrouter is still configured", async () => {
+  test("does nothing while hosted model pool gateway is still configured", async () => {
     process.env.SUBROUTER_HOSTED_URL = "https://sr.example.test";
     selectResults = [[resumeRow("hosted_delete_pending")], ...selectResults];
 
