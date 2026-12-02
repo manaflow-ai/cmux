@@ -3,6 +3,7 @@ import CmuxMobileBrowserStream
 import CmuxMobileModel
 import Foundation
 import Observation
+import UIKit
 
 /// Browser tabs this iPhone shows in its own web view instead of mirroring the
 /// Mac's page ("Open on iPhone" in the tab's page menu). The choice is per tab and
@@ -28,7 +29,15 @@ public final class NativeBrowserTabs {
     /// re-renders when a tab flips; where the page is changes nothing they show).
     private var nativeKeys: Set<String>
     @ObservationIgnored private var entries: [String: Entry]
+    /// Maximum live browser tab models (and their WKWebViews) held at once.
+    public static let modelCap = 8
+    /// Maximum paused (mirrored-back) browser models retained for instant return.
+    static let pausedModelCap = 2
     @ObservationIgnored private var models: [String: BrowserTabModel] = [:]
+    @ObservationIgnored private var lastUsed: [String: UInt64] = [:]
+    @ObservationIgnored private var useClock: UInt64 = 0
+    @ObservationIgnored nonisolated(unsafe) private var memoryObserver: NSObjectProtocol?
+    var liveModelCount: Int { models.count }
     /// The forwarding targets each tab opened; they stay live until the tab mirrors or closes.
     @ObservationIgnored private var tabTargets: [String: Set<LocalhostForwarder.Target>] = [:]
     @ObservationIgnored private let defaults: UserDefaults
@@ -84,6 +93,19 @@ public final class NativeBrowserTabs {
         placed = defaults.stringArray(forKey: Self.placedKey) ?? []
         placedSet = Set(placed)
         seededMacs = Set(defaults.stringArray(forKey: Self.seededKey) ?? [])
+        memoryObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.trimInactive() }
+        }
+    }
+
+    deinit {
+        if let memoryObserver {
+            NotificationCenter.default.removeObserver(memoryObserver)
+        }
     }
 
     // MARK: Placement of new pages (Settings → Browser → Open New Pages)
@@ -260,11 +282,28 @@ public final class NativeBrowserTabs {
         nativeKeys.contains(Self.key(tab: tab, macID: macID))
     }
 
+    /// An already-instantiated phone page for this tab without creating a new `WKWebView`.
+    public func existingModel(tab: String, macID: String?) -> BrowserTabModel? {
+        let key = Self.key(tab: tab, macID: macID)
+        guard nativeKeys.contains(key) else { return nil }
+        return models[key]
+    }
+
+    /// The remembered URL of a native tab, without instantiating its `WKWebView`.
+    public func savedURL(tab: String, macID: String?) -> URL? {
+        let key = Self.key(tab: tab, macID: macID)
+        guard nativeKeys.contains(key) else { return nil }
+        return entries[key]?.url.flatMap(URL.init(string:))
+    }
+
     /// The phone's page of a tab shown on this iPhone (nil: the tab is mirrored).
     public func model(tab: String, macID: String?) -> BrowserTabModel? {
         let key = Self.key(tab: tab, macID: macID)
         guard nativeKeys.contains(key) else { return nil }
-        if let model = models[key] { return model }
+        if let model = models[key] {
+            touch(key)
+            return model
+        }
         // Shown on the phone before this launch: the page opens where it was.
         return makeModel(key: key, url: entries[key]?.url.flatMap(URL.init(string:)))
     }
@@ -285,6 +324,7 @@ public final class NativeBrowserTabs {
             // Back on the phone after mirroring: the page follows the Mac, keeping
             // the phone's own history behind it.
             existing.clearProblem()
+            touch(key)
             model = existing
         } else {
             model = makeModel(key: key, url: nil)
@@ -311,9 +351,11 @@ public final class NativeBrowserTabs {
         let model = models[key]
         // Read before pausing: stopping a load puts the web view back on the last page.
         let now = model?.problem?.url ?? model?.url ?? entry.url.flatMap(URL.init(string:))
-        // The web view stays for the next "Open on iPhone" (its history and scroll),
-        // but stops playing or loading behind the mirror.
+        // A bounded number of paused web views stay for the next "Open on iPhone"
+        // (history and scroll), but stop playing or loading behind the mirror.
         model?.pause()
+        if model != nil { touch(key) }
+        enforceCap(sparing: nil)
         retainPorts()
         guard entry.browsed, let now, now.absoluteString != "about:blank" else { return nil }
         return now
@@ -327,20 +369,22 @@ public final class NativeBrowserTabs {
     /// The tabs the Macs list now: pages of tabs closed elsewhere (on the Mac, by
     /// another viewer) go, with their web views.
     public func retain(tabs: Set<String>) {
-        for key in Array(nativeKeys) where !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
+        for key in Set(nativeKeys).union(models.keys) where !tabs.contains(Self.tab(ofKey: key)) { forget(key) }
     }
 
     /// A new workspace's placeholder tab became the Mac's real tab.
     public func rename(tab old: String, to new: String) {
         guard old != new else { return }
-        for key in Array(nativeKeys) where Self.tab(ofKey: key) == old {
+        for key in Set(nativeKeys).union(models.keys) where Self.tab(ofKey: key) == old {
             let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
-            entries[next] = entries.removeValue(forKey: key)
-            models[next] = models.removeValue(forKey: key)
-            tabTargets[next] = tabTargets.removeValue(forKey: key)
-            nativeKeys.remove(key)
-            nativeKeys.insert(next)
-            if let model = models[next] { observe(model, key: next) }
+            if let entry = entries.removeValue(forKey: key) { entries[next] = entry }
+            if let model = models.removeValue(forKey: key) {
+                models[next] = model
+                observe(model, key: next)
+            }
+            if let stamp = lastUsed.removeValue(forKey: key) { lastUsed[next] = stamp }
+            if let targets = tabTargets.removeValue(forKey: key) { tabTargets[next] = targets }
+            if nativeKeys.remove(key) != nil { nativeKeys.insert(next) }
         }
         for (index, key) in placed.enumerated() where Self.tab(ofKey: key) == old {
             let next = key.replacingOccurrences(of: old, with: new, options: [.anchored, .backwards])
@@ -353,7 +397,7 @@ public final class NativeBrowserTabs {
     }
 
     private func forget(_ key: String) {
-        models.removeValue(forKey: key)?.pause()
+        evictModel(for: key)
         nativeKeys.remove(key)
         if entries.removeValue(forKey: key) != nil { save() }
         retainPorts()
@@ -363,8 +407,51 @@ public final class NativeBrowserTabs {
         let model = BrowserTabModel(url: nil, guardsMacAddresses: true, storeIdentifier: storeIdentifier(for: key))
         observe(model, key: key)
         models[key] = model
+        touch(key)
+        enforceCap(sparing: key)
         if let url { model.load(url) }
         return model
+    }
+
+    private func touch(_ key: String) {
+        useClock &+= 1
+        lastUsed[key] = useClock
+    }
+
+    private func evictModel(for key: String) {
+        models.removeValue(forKey: key)?.tearDown()
+        lastUsed.removeValue(forKey: key)
+    }
+
+    private func enforceCap(sparing protectedKey: String?) {
+        let pausedKeys = models.keys.filter { !nativeKeys.contains($0) && $0 != protectedKey }
+        if pausedKeys.count > Self.pausedModelCap {
+            let excess = pausedKeys.sorted { (lastUsed[$0] ?? 0) < (lastUsed[$1] ?? 0) }
+                .prefix(pausedKeys.count - Self.pausedModelCap)
+            for key in excess { evictModel(for: key) }
+        }
+        while models.count > Self.modelCap {
+            let candidates = models.keys.filter { $0 != protectedKey }
+            guard let victim = candidates.min(by: { lhs, rhs in
+                let lhsPaused = !nativeKeys.contains(lhs)
+                let rhsPaused = !nativeKeys.contains(rhs)
+                if lhsPaused != rhsPaused { return lhsPaused }
+                let lhsOffscreen = models[lhs]?.webView.window == nil
+                let rhsOffscreen = models[rhs]?.webView.window == nil
+                if lhsOffscreen != rhsOffscreen { return lhsOffscreen }
+                return (lastUsed[lhs] ?? 0) < (lastUsed[rhs] ?? 0)
+            }) else { break }
+            evictModel(for: victim)
+        }
+    }
+
+    /// Drops paused and off-screen browser web views on memory pressure; native tabs keep their saved URLs.
+    func trimInactive() {
+        for (key, model) in Array(models) {
+            if !nativeKeys.contains(key) || model.webView.window == nil {
+                evictModel(for: key)
+            }
+        }
     }
 
     private func observe(_ model: BrowserTabModel, key: String) {

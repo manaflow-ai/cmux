@@ -133,7 +133,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "theme",
@@ -1297,7 +1297,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "transparency",
@@ -1366,7 +1366,7 @@
           "default": null,
           "default_label": {
             "key": "settings.source.ghostty",
-            "text": "Ghostty"
+            "text": "Ghostty config"
           },
           "keywords": [
             "blur",

@@ -637,7 +637,7 @@ impl Hub {
 
 /// End one pooled session: continue a parked harness, end it through its
 /// host, then by nonce proof if the host still runs.
-pub(super) async fn end_pooled(p: Pooled) {
+pub(in crate::hub) async fn end_pooled(p: Pooled) {
     #[cfg(unix)]
     if p.parked {
         signal_harness(&p.record, libc::SIGCONT);
@@ -654,7 +654,7 @@ pub(super) async fn end_pooled(p: Pooled) {
 
 /// End a pooled host by nonce proof (when it still runs) and remove its
 /// pool-directory files.
-pub(super) async fn end_pooled_host(record: &HostRecord) {
+pub(in crate::hub) async fn end_pooled_host(record: &HostRecord) {
     end_pooled_host_only(record).await;
     // No chat claimed it: its `cmux` server and MCP config go too (`mcp_gateway::pooled_ended`).
     crate::mcp_gateway::pooled_ended(&crate::config::home(), &record.session_id, false);
