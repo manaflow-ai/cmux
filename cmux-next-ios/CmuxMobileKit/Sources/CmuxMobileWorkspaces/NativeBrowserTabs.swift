@@ -52,6 +52,12 @@ public final class NativeBrowserTabs {
     /// Whether a Mac's localhost service can resolve and connect to named private hosts.
     @ObservationIgnored public var macForwardsPrivateHost: @MainActor (_ macID: String?) -> Bool = { _ in false }
     public static let privateHostForwardCapability = "localhost-hosts-v1"
+    /// The owner's Cloud machine a tab's `localhost` pages run on (its key), reached
+    /// through the tab's Mac (`localhost` with `machine`); nil: the Mac itself.
+    @ObservationIgnored public var machineOfTab: @MainActor (_ key: String) -> String? = { _ in nil }
+    /// Whether a Mac forwards to its owner's Cloud machines (`version` says `localhost-machine-v1`).
+    @ObservationIgnored public var macForwardsMachines: @MainActor (_ macID: String?) -> Bool = { _ in false }
+    public static let machineForwardCapability = "localhost-machine-v1"
     /// The Mac's hand-off of a tab's site data on Open on iPhone (`site-data`): its
     /// frame for (Mac, tab key, address), or nil. Nil: pages open signed out.
     @ObservationIgnored public var siteData: (@MainActor (_ macID: String?, _ tab: String, _ url: String) async -> Data?)?
@@ -226,11 +232,18 @@ public final class NativeBrowserTabs {
         guard allowed else {
             return .macOnly(detail: String(localized: "Update cmux on the Mac to open its localhost pages on this iPhone. The mirrored page can show it now."))
         }
-        // One port, one Mac: the port forwards to another Mac whose tab on this iPhone
-        // still shows it (a tab that was refused the port never holds it).
-        let owner = forwarder.forwardsElsewhere(host: target.host, port: target.port, than: macID)
+        // A Cloud machine's `localhost` page goes through a Mac that names the machine;
+        // an older Mac would serve its own port instead, so the tab mirrors.
+        let machine = target.host == nil ? machineOfTab(key) : nil
+        if machine != nil, !macForwardsMachines(macID) {
+            return .macOnly(detail: String(localized: "Update cmux on the Mac to open its Cloud machines' localhost pages on this iPhone. The mirrored page can show it now."))
+        }
+        // One port, one Mac (or Cloud machine): the port forwards elsewhere and a tab
+        // there on this iPhone still shows it (a tab that was refused the port never holds it).
+        let owner = forwarder.forwardsElsewhere(host: target.host, port: target.port, than: macID, machine: machine)
         let shownThere = nativeKeys.contains { other in
-            other != key && Self.macID(ofKey: other) != macID && models[other]?.problem == nil
+            other != key && (Self.macID(ofKey: other) != macID || (target.host == nil && machineOfTab(other) != machine))
+                && models[other]?.problem == nil
                 && entries[other]?.url.flatMap(URL.init(string:)).flatMap(PhoneReach.forwardingTarget) == target
         }
         if owner && shownThere {
@@ -247,7 +260,7 @@ public final class NativeBrowserTabs {
         }
         guard target.host == nil else { return .macOnly(detail: nil) }
         do throws(LocalhostForwarder.Failure) {
-            try await forwarder.forward(port: target.port, host: target.host, macID: Self.macID(ofKey: key))
+            try await forwarder.forward(port: target.port, host: target.host, macID: Self.macID(ofKey: key), machine: machineOfTab(key))
             // The tab closed or mirrored while the port was starting: nothing keeps it.
             guard nativeKeys.contains(key) else {
                 retainPorts()

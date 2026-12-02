@@ -79,6 +79,14 @@ final class OpenLog: @unchecked Sendable {
     var all: [(macID: String?, port: UInt16)] { lock.withLock { opened } }
 }
 
+/// The Cloud machines the forwarder named (nil: the Mac itself).
+final class MachineLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var named: [String?] = []
+    func note(_ machine: String?) { lock.withLock { named.append(machine) } }
+    var all: [String?] { lock.withLock { named } }
+}
+
 /// A native browser tab's `localhost:<port>` reaches the Mac's loopback through
 /// this iPhone's own listener: the request goes over the link, the reply comes back.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2))) struct LocalhostForwarderTests {
@@ -243,11 +251,11 @@ final class OpenLog: @unchecked Sendable {
     }
 
     /// A free port on this machine's loopback (a forward on a used one says `portInUse`).
-    func forwardOnFreePort(_ forwarder: LocalhostForwarder, macID: String?) async throws -> UInt16 {
+    func forwardOnFreePort(_ forwarder: LocalhostForwarder, macID: String?, machine: String? = nil) async throws -> UInt16 {
         for _ in 0..<20 {
             let port = UInt16.random(in: 20000...60000)
             do throws(LocalhostForwarder.Failure) {
-                try await forwarder.forward(port: port, macID: macID)
+                try await forwarder.forward(port: port, macID: macID, machine: machine)
                 return port
             } catch .portInUse {
                 continue
@@ -281,6 +289,49 @@ final class OpenLog: @unchecked Sendable {
         forwarder.retain(ports: [])
         #expect(forwarder.ports.isEmpty)
         #expect(await fetch(port) == nil)
+    }
+
+    /// A Cloud machine's tab (RFD 0089 "Any machine's dev server"): each connection opens
+    /// through its Mac naming the machine; the same port on the Mac itself is elsewhere.
+    @Test func aCloudMachinesPortOpensThroughItsMacNamingTheMachine() async throws {
+        let opened = OpenLog()
+        let machines = MachineLog()
+        let forwarder = LocalhostForwarder(openOn: { macID, machine, port in
+            opened.note(macID, port)
+            machines.note(machine)
+            return FakeLoopbackChannel(body: "served on the Cloud machine")
+        })
+        let port = try await forwardOnFreePort(forwarder, macID: "mac-studio", machine: "cmux-vm-7")
+        #expect(await fetch(port)?.body == "served on the Cloud machine")
+        #expect(!machines.all.isEmpty)
+        #expect(machines.all.allSatisfy { $0 == "cmux-vm-7" })
+        #expect(opened.all.allSatisfy { $0.macID == "mac-studio" && $0.port == port })
+        #expect(!forwarder.forwardsElsewhere(port, than: "mac-studio", machine: "cmux-vm-7"))
+        #expect(forwarder.forwardsElsewhere(port, than: "mac-studio"), "the Mac's own port is another place")
+
+        // The tab moves back to the Mac's own page: the next connection names no machine.
+        try await forwarder.forward(port: port, macID: "mac-studio")
+        let before = machines.all.count
+        #expect(await fetch(port)?.body == "served on the Cloud machine")
+        #expect(machines.all.count > before)
+        #expect(machines.all[before...].allSatisfy { $0 == nil })
+        forwarder.retain(ports: [])
+    }
+
+    /// A forwarder that only reaches Macs' loopback never serves a Cloud machine's
+    /// port from the Mac's own one.
+    @Test func aLoopbackOnlyForwarderRefusesACloudMachinesPort() async throws {
+        let opened = OpenLog()
+        let forwarder = LocalhostForwarder { macID, port in
+            opened.note(macID, port)
+            return FakeLoopbackChannel(body: "the Mac's own page")
+        }
+        let port = try await forwardOnFreePort(forwarder, macID: "mac-studio", machine: "cmux-vm-7")
+        #expect(await fetch(port) == nil, "the page gets no reply")
+        #expect(opened.all.isEmpty)
+        for _ in 0..<200 where forwarder.refusals[port] == nil { await Task.yield() }
+        #expect(forwarder.refusals[port] == "This Mac does not forward Cloud machine ports")
+        forwarder.retain(ports: [])
     }
 
     @Test func theMacsRefusalIsKeptForTheCard() async throws {

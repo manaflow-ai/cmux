@@ -52,11 +52,13 @@ public final class StreamedBrowserDirectory {
 
     public var isLive: Bool { opener != nil || macOpener != nil }
 
-    /// Native browser tabs' `localhost:<port>` pages, forwarded to their Mac's loopback.
-    public private(set) lazy var localhost = LocalhostForwarder(openHost: { [weak self] macID, host, port in
+    /// Native browser tabs' `localhost:<port>` pages, forwarded to their Mac's loopback,
+    /// or through it to the owner's Cloud machine the tab is on.
+    public private(set) lazy var localhost = LocalhostForwarder(openOn: { [weak self] macID, host, machine, port in
         guard let link = await self?.link(macID: macID) else {
             throw LinkError(code: "no-link", message: "Not connected to the Mac")
         }
+        if let machine { return try await link.openLocalhost(port: port, machine: machine) }
         return try await link.openLocalhost(port: port, host: host)
     })
 
