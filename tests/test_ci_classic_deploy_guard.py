@@ -359,6 +359,7 @@ def live_api(live: object, compares: dict[str, str], commits: list[str]) -> "Fak
         "actions/workflows/classic-deploy-guard.yml/runs\\?branch=main&event=push&status=success":
             {"workflow_runs": [{"head_sha": BASE}]},
         r"api\.vercel\.com/v13/deployments/cmux\.com\?": live,
+        r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha=": {"workflow_runs": [{"status": "completed"}]},
     }
     for pair, status in compares.items():
         routes[rf"compare/{re.escape(pair)}\?per_page=1$"] = {"status": status, "total_commits": 1, "commits": []}
@@ -416,6 +417,40 @@ class LiveProductionBaselineTests(unittest.TestCase):
         code, out = self.run_live(api)
         self.assertEqual(code, 1, out)
         self.assertIn(f"commits/{B}/pulls", " ".join(url for _m, url in api.calls))
+
+    def test_a_live_commit_whose_own_guard_run_is_still_going_is_not_a_baseline(self) -> None:
+        # Review of #72548: overlapping pushes. A's deploy is READY before A's run cancels it; B's run must not
+        # skip A while A's run can still refuse it.
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [A, B])
+        api.routes[r"actions/workflows/classic-deploy-guard\.yml/runs\?head_sha="] = {
+            "workflow_runs": [{"status": "in_progress"}]}
+        code, out = self.run_live(api)
+        self.assertEqual(code, 1, out)
+        self.assertIn(f"head_sha={A}", " ".join(url for _m, url in api.calls))
+
+    def test_the_docs_seed_check_waits_out_a_rate_limit(self) -> None:
+        # Review of #72548: only the best-effort live read gives up at once; the docs seed check waits like the rest.
+        waited: list[str] = []
+        api = live_api(production(A), {}, [A, B])
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": [{"head_sha": BASE}]}
+
+        def compare(url: str, token: object, method: str = "GET", accept: str = "", timeout: float = 30,
+                    sleep: object = None) -> object:
+            if f"compare/{SEED}...{BASE}?per_page=1" in url:
+                waited.append("no-wait" if sleep is guard._no_wait else "waits")
+                return {"status": "ahead"}
+            return api(url, token, method, accept, timeout, sleep)
+
+        original = guard._request
+        guard._request = compare
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                guard.main(["check", "--repo", "o/r", "--before", A, "--after", B,
+                            "--baseline-workflow", "docs-channels.yml"])
+        finally:
+            guard._request = original
+        self.assertEqual(waited, ["waits"])
 
     def test_a_live_deploy_of_another_vercel_project_keeps_the_green_baseline(self) -> None:
         api = live_api(production(A, name="cmux-next-site"), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"},
@@ -483,6 +518,7 @@ class LiveProductionBaselineTests(unittest.TestCase):
             "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
         code, out = self.run_live(api, env={}, extra=("--baseline-workflow", "docs-channels.yml"))
         self.assertIn(f"compare/{SEED}...{B}?per_page=100", " ".join(url for _m, url in api.calls), out)
+        self.assertEqual(code, 1, out)  # A (a non-teammate API change since the seed) is refused
 
     def test_the_check_step_names_the_docs_baseline_for_the_docs_role(self) -> None:
         text = WORKFLOW.read_text()
