@@ -174,6 +174,21 @@ class CompileErrorFailureTests(unittest.TestCase):
                 job(2, "build / build aarch64-apple-darwin", "failure", "Build")]
         self.assertTrue(self.compile_error(jobs, {1: E0062, 2: "The operation was canceled."}))
 
+    def test_compile_error_ignores_runner_faults_quoted_in_the_script(self):
+        text = ("2026-11-24T17:25:00.0000000Z ##[group]Run cargo build\n"
+                "2026-11-24T17:25:00.0000001Z \x1b[36;1m# Historical SIGKILL during linking\x1b[0m\n"
+                "2026-11-24T17:25:00.0000002Z shell: /usr/bin/bash -e {0}\n"
+                "2026-11-24T17:25:00.0000003Z ##[endgroup]\n" + E0062)
+        jobs = [job(1, "build-linux / build x86_64-unknown-linux-musl", "failure", "Build")]
+        self.assertTrue(self.compile_error(jobs, {1: text}))
+
+    def test_runner_failure_can_interrupt_a_step_header(self):
+        text = (E0062 + "##[group]Run cargo build\n"
+                "\x1b[36;1mcargo build\x1b[0m\n"
+                "##[error]The runner has received a shutdown signal\n")
+        jobs = [job(1, "build-linux / build x86_64-unknown-linux-musl", "failure", "Build")]
+        self.assertFalse(self.compile_error(jobs, {1: text}))
+
     def test_a_killed_or_starved_rustc_is_the_runners(self):
         for fault in ("process didn't exit successfully: `rustc` (signal: 9, SIGKILL: kill)",
                       "No space left on device (os error 28)", "memory allocation of 4096 bytes failed"):

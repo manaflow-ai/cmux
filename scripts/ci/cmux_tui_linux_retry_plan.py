@@ -18,8 +18,12 @@ Prints `target_set=<linux|linux-x86_64|linux-aarch64|>` and one `note=` line per
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import re
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I and pin-cmux-tui.sh's file import
+from github_job_log import job_output  # noqa: E402
 
 TARGET_SETS = {
     "x86_64-unknown-linux-musl": "linux-x86_64",
@@ -48,11 +52,11 @@ COULD_NOT_COMPILE = re.compile(r"\berror: could not compile `")
 RUNNER_FAULT = re.compile(r"signal: 9\b|SIGKILL|SIGSEGV|out of memory|No space left on device|\bKilled\b")
 
 
-def compile_error(log_text: str | None) -> str | None:
-    """The first rustc error of the source's in LOG_TEXT ("error[E0308]: mismatched types"), or None."""
-    if not log_text or not COULD_NOT_COMPILE.search(log_text) or RUNNER_FAULT.search(log_text):
+def compile_error(output: str) -> str | None:
+    """The first rustc error of the source's in the job output, or None."""
+    if not COULD_NOT_COMPILE.search(output) or RUNNER_FAULT.search(output):
         return None
-    for match in RUSTC_ERROR.finditer(log_text):
+    for match in RUSTC_ERROR.finditer(output):
         if match.group(1) not in RUNNER_CODES:
             return match.group(0).strip()[:160]
     return None
@@ -69,12 +73,13 @@ def classify(job: dict, log_text: str | None = None) -> tuple[str, str]:
     runner = job.get("runner_name") or "its runner"
     if not failed:
         return "lost-runner", f"ended {conclusion} with no failed step on {runner} (a lost runner)"
-    if log_text and RUNNER_LOST.search(log_text):
+    output = job_output(log_text) if log_text else ""
+    if RUNNER_LOST.search(output):
         return "lost-runner", f"its log says {runner} went away in '{failed[0]}' (a lost runner)"
     verdicts = [name for name in failed if name.startswith(VERDICT_STEPS)]
     if not verdicts:
         return "setup", f"failed in the setup step '{failed[0]}', before its compile"
-    error = compile_error(log_text)
+    error = compile_error(output)
     if error:
         return "compile-error", f"failed in '{verdicts[0]}' with {error}"
     return "build-failed", f"failed in '{verdicts[0]}'"

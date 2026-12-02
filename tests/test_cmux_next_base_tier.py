@@ -1465,6 +1465,22 @@ class Workflows(unittest.TestCase):
         checkout = next(step for step in steps if "actions/checkout@" in step.get("uses", ""))
         self.assertIn("scripts/ci/github_quota_client.py", checkout["with"]["sparse-checkout"])
 
+    def test_sparse_checkout_can_read_a_tree_publisher_compile_failure(self):
+        steps = yaml.safe_load(KICK.read_text())["jobs"]["kick"]["steps"]
+        checkout = next(step for step in steps if "actions/checkout@" in step.get("uses", ""))
+        with tempfile.TemporaryDirectory() as directory:
+            for path in checkout["with"]["sparse-checkout"].splitlines():
+                destination = Path(directory) / path
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(ROOT / path, destination)
+            result = subprocess.run(
+                [sys.executable, "-I", "-B", "-c",
+                 "import sys; sys.path.insert(0, 'scripts/ci'); "
+                 "from cmux_tui_tree_request_rerun import failed_on_compile_error"],
+                cwd=directory, capture_output=True, text=True, timeout=10,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_sleeping_dispatcher_takes_the_one_linux_label(self):
         # A pure Python timer/API call takes the one Linux label, cmux-linux, never a fixed
         # Blacksmith size that can stall (tests/test_ci_linux_single_size.py).

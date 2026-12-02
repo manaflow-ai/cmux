@@ -181,6 +181,13 @@ class CompileErrorTests(unittest.TestCase):
     def test_main_holds_a_compile_red_run(self):
         self.assertEqual(self._main(COMPILE_LOG), [])
 
+    def test_main_holds_a_compile_red_run_with_an_echoed_runner_fault(self):
+        log = ("##[group]Run cargo build\n"
+               "\x1b[36;1m# Historical SIGKILL during linking\x1b[0m\n"
+               "shell: /usr/bin/bash -e {0}\n"
+               "##[endgroup]\n" + COMPILE_LOG)
+        self.assertEqual(self._main(log), [])
+
     def test_main_reruns_when_the_log_is_not_a_compile_error_or_unreadable(self):
         for text in ("error: process didn't exit successfully (signal: 9, SIGKILL)\n", None):
             with self.subTest(text=text):
