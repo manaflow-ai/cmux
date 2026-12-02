@@ -351,6 +351,19 @@ public final class PagedListCollectionView: UICollectionView {
     /// The host's own work after each layout pass, after the list's (a host that places its rows
     /// against a composer: ``PagedListEngineList``).
     public var onLayout: (() -> Void)?
+    /// While set (an update placing the reader), the host's ``onLayout`` waits for the update's restore:
+    /// a host that moved the rows inside the pass (a clamp to the content's end, a fold held while it
+    /// closes) would otherwise read as the anchored row moving, and the restore would undo the move.
+    var defersOnLayout = false
+    private var deferredOnLayout = false
+
+    /// Runs the host's work a deferred pass held back.
+    func flushOnLayout() {
+        defersOnLayout = false
+        guard deferredOnLayout else { return }
+        deferredOnLayout = false
+        onLayout?()
+    }
     /// A top edge the host draws over the rows (a header that consumed the safe area): the system's
     /// top edge effect starts under it.
     public var edgeTopInset: CGFloat = 0 {
@@ -400,7 +413,7 @@ public final class PagedListCollectionView: UICollectionView {
         willLayout?()
         super.layoutSubviews()
         didLayout?()
-        onLayout?()
+        if defersOnLayout { deferredOnLayout = true } else { onLayout?() }
     }
 
     /// The layer's layout ended (the outermost one): UIKit's own work after `layoutSubviews` is done.
@@ -452,6 +465,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private let listLayout: PagedListLayout?
     /// The engine that lays out and draws the rows, when the screen brings one.
     private let engine: Engine?
+    /// How the engine's layout talks back (the engine holds it weakly: the list keeps it).
+    private let engineLink: PagedListEngineLink?
     /// A row engine's hooks, typed by the list's ids.
     struct Engine {
         /// Nil once the engine is gone (the list's own empty cell stands in).
@@ -666,6 +681,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         self.row = row
         self.edgeView = edgeView
         self.engine = engine
+        engineLink = link
         hostFollows = engine != nil
         pinning = direction == .up ? .ridesBottomEdge : .keepsRows
         let box = PagedListLayoutBox()
@@ -1023,7 +1039,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
         // A host that follows the newest row keeps it on its bottom edge itself: only a reader away
         // from it is kept here.
-        let keeps = hostFollows ? !followsNewest : (!follows || slidesDown || holdsForSlide)
+        // A host that holds the place moves the rows itself (a fold closing): nothing is kept then.
+        let keeps = hostFollows ? (!followsNewest && !hostHoldsPlace) : (!follows || slidesDown || holdsForSlide)
         let anchor = (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && keeps
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
@@ -1089,11 +1106,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             layout.invalidateLayout()
         }
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
+        // A host's own pass work (its insets, a clamp to the end) runs after the restore below.
+        collectionView.defersOnLayout = hostFollows && anchor != nil
         collectionView.layoutIfNeeded()
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
         let used = anchor.flatMap { restore($0) }
+        collectionView.flushOnLayout()
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined(separator: ",")
         placing = false
         // The update placed the reader with its own anchor: the place kept from before it is older
