@@ -1324,21 +1324,7 @@ jobs:
           job: compile-rust
           key: ${{ steps.tree-key.outputs.key }}
 
-      - name: Install Linux build dependencies
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
-
-      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        run: bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Install zig
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        run: ./scripts/install-zig-ci.sh
-
+      # Package selection uses cargo metadata even when the input result is already cached.
       - name: Set up pinned Rust
         if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
@@ -1376,6 +1362,21 @@ jobs:
           mode: restore
           job: compile-rust-inputs
           key: ${{ steps.inputs-key.outputs.key }}
+
+      - name: Install Linux build dependencies
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+
+      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        run: ./scripts/install-zig-ci.sh
 
       - name: Cap cargo jobs at this runner's memory
         if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
