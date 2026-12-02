@@ -126,7 +126,7 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
   # shimed"). Every job's GITHUB_TOKEN draws on one 5,000-an-hour pool for the whole repository, and it ran dry
   # 26.7 minutes into the 2026-12-01 00:56Z hour (ci-token-budget-sampler.yml: used 5000, 27.4 minutes at zero,
   # about 11,000 asked) while each quota-goblin App had most of its own 12,500 left. A workflow that sets
-  # CI_READ_POOL_TOKENS (space-separated: secrets CI_READ_POOL_TOKEN_1..3, one-hour read-only tokens for this
+  # CI_READ_POOL_TOKENS (space-separated: secrets CI_POOL_TOKEN_3..5, one-hour read-only tokens for this
   # repository alone, each its own App's hour; leo-workspace machines/gh-app-roles.json push.actions_secrets) sends
   # a read here to the one with the most core left instead, when the call's own token is on a 5,000 hour. A read
   # is `gh api` GET of /repos/$GITHUB_REPOSITORY/... (no --input, no --hostname), or `gh pr|issue|run|release|label
