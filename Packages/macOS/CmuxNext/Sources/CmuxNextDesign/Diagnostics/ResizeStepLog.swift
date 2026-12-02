@@ -34,14 +34,9 @@ import os
 @MainActor
 enum ResizeStepLog {
     static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "live-resize")
-    /// The same subsystem and category as ``logger``, for the enabled check.
-    private static let log = OSLog(subsystem: "com.cmuxterm.app.next", category: "live-resize")
 
-    /// Someone streams the log's debug messages. `OSLog.isEnabled(type:)` (C's `os_log_type_enabled`), not
-    /// `Logger.isEnabled(type:)`: the 27.2 SDK compiles that one at the macOS 14 floor with no warning, but its symbol
-    /// ships only in macOS 27's libswiftos, so the app did not launch on macOS 26 (dyld: Symbol not found
-    /// `$s2os6LoggerV9isEnabled4type...`). tests/test_swift_floor_symbols.py keeps it out.
-    static var isStreaming: Bool { log.isEnabled(type: .debug) }
+    /// Someone streams the log's debug messages.
+    static var isStreaming: Bool { logger.isEnabled(type: .debug) }
 
     /// The step being timed: from its start until its run-loop turn has committed (``committed(_:)``).
     struct Step {
