@@ -26,7 +26,7 @@ final class ScreenTargetSource: PaletteTargetSource {
             let options = next.targets(of: kind)
             guard options.isEmpty else { return options }
             let shown = services.windows.active?.content?.workspace.id
-            return services.machines.allWorkspaces.map(\.0).filter { $0.id != shown }.map { workspace in
+            return services.machines.workspaceModels.filter { $0.id != shown }.map { workspace in
                 PaletteTargetOption(id: workspace.id, title: workspace.displayName, symbol: "rectangle.stack")
             }
         default:

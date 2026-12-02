@@ -195,6 +195,11 @@ final class MachineRegistry {
         daemons.flatMap { daemon in daemon.store.workspaces.map { ($0, daemon) } }
     }
 
+    /// The same order as `allWorkspaces`, without pairing each workspace with its daemon.
+    var workspaceModels: [WorkspaceModel] {
+        daemons.flatMap { $0.store.workspaces }
+    }
+
     // MARK: Cloud sessions (CloudService only)
 
     func add(_ session: CloudMachineSession) {

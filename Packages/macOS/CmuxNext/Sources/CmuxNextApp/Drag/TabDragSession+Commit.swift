@@ -238,12 +238,8 @@ extension TabDragSession {
     }
 
     func paneModel(id: String) -> PaneModel? {
-        for (workspace, _) in services.machines.allWorkspaces {
-            for screen in workspace.screens {
-                if let pane = screen.panes.first(where: { $0.id == id }) { return pane }
-            }
-        }
-        return nil
+        let screens = services.machines.workspaceModels.lazy.flatMap(\.screens)
+        return screens.flatMap(\.panes).first { $0.id == id }
     }
 
     /// The layout pane id of the pane the drag empties (it closes with the move); nil when it keeps a tab.

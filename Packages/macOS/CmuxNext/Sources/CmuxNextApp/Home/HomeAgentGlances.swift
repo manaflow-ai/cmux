@@ -29,7 +29,7 @@ struct HomeAgentGlances {
     /// Each workspace's agents while `shows`, machine by machine in each store's workspace order (nil while not: then no
     /// tab is read). One observation for each workspace: a tab that comes, goes or changes reads its own workspace again.
     func feed(while shows: @escaping @MainActor @Sendable () -> Bool) -> ObservedItemsFeed<WorkspaceModel, [HomeAgentGlance]> {
-        ObservedItemsFeed(list: { [services] in shows() ? services.machines.allWorkspaces.map { $0.0 } : nil },
+        ObservedItemsFeed(list: { [services] in shows() ? services.machines.workspaceModels : nil },
                           id: { "\(ObjectIdentifier($0))" }, item: { [services] in HomeAgentGlances(services: services).glances(in: $0) })
     }
 
@@ -48,7 +48,7 @@ struct HomeAgentGlances {
 extension HomeAgentGlances {
     /// Only mirror reads: no new PR queries, timers or hidden-conversation work.
     func starters(agents: [HomeAgentGlance], badges: [WorkspaceID: SidebarPullRequestBadge]) -> HomeStarterContext {
-        let workspaces = services.machines.allWorkspaces.map { $0.0 }.filter { $0.kind != "home" && !$0.isProvisional }
+        let workspaces = services.machines.workspaceModels.filter { $0.kind != "home" && !$0.isProvisional }
         let requests = workspaces.flatMap { badges[WorkspaceID($0.id)]?.items ?? [] }
             .filter { $0.state != .closed && $0.state != .merged }
         return HomeStarterContext(workspaces: workspaces.map(\.displayName),

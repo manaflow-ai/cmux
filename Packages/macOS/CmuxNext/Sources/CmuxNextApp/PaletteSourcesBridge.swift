@@ -181,7 +181,7 @@ enum PaletteSourcesBridge {
 
         // An open Cmd-P lists a workspace that reaches the stores after its sidebar row showed (CmdPSwitchMovesSidebarSelectionTests).
         func followChanges(_ changed: @escaping @MainActor () -> Void) -> AnyObject? {
-            PaletteSourceFollow(listing: { [weak services] in services.map { app in app.machines.allWorkspaces.map { "\($0.0.id)\u{1F}\(app.shownWorkspaceName($0.0))" } } ?? [] }, changed: changed)
+            PaletteSourceFollow(listing: { [weak services] in services.map { app in app.machines.workspaceModels.map { "\($0.id)\u{1F}\(app.shownWorkspaceName($0))" } } ?? [] }, changed: changed)
         }
         func selectWorkspace(id: String) {
             // No active window (all closed, CLI run): show it in its own window, else a new one.
@@ -217,7 +217,7 @@ enum PaletteSourcesBridge {
             let selected = services.windows.active?.focusedPane?.selectedTab?.id
             // The strip's title rule: an agent chat by its chat, never its record's `about:blank`.
             var titles = TabTitleResolver(services: services)
-            return services.machines.allWorkspaces.map(\.0).flatMap { workspace in
+            return services.machines.workspaceModels.flatMap { workspace in
                 titles.workspaceName = AgentChatTabTitle.workspaceName(workspace)
                 return workspace.screens.flatMap(\.panes).flatMap(\.tabs).map { tab in
                     PaletteTab(id: tab.id, title: titles.title(tab),

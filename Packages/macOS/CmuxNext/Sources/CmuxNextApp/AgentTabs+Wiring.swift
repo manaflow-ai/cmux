@@ -546,7 +546,7 @@ extension AgentTabStore {
         }
         tabs.listTabsScoped = { [weak services] in
             guard let services else { return [] }
-            return services.machines.allWorkspaces.flatMap { workspace, _ in
+            return services.machines.workspaceModels.flatMap { workspace in
                 workspace.screens.flatMap(\.panes).flatMap(\.tabs).compactMap { tab in tab.agentSession.map { (key: tab.id, record: $0, machine: services.machines.daemon(forTab: tab).machineID) } }
             }
         }
