@@ -25,6 +25,9 @@ SCRIPT = ROOT / "scripts" / "ci" / "head_compile.py"
 def load():
     spec = importlib.util.spec_from_file_location("head_compile", SCRIPT)
     module = importlib.util.module_from_spec(spec)
+    # Registered before it runs: its @dataclass reads the module's namespace through sys.modules (it has
+    # `from __future__ import annotations`), and every HeadCompileTests test errored on load without this.
+    sys.modules["head_compile"] = module
     spec.loader.exec_module(module)
     return module
 
@@ -165,6 +168,126 @@ class HeadCompileTests(unittest.TestCase):
         self.assertEqual(self.hc.pr_of("acpmux: the daemon outranks the work (RFD 0049 R3) (#51052)"), 51052)
         self.assertEqual(self.hc.pr_of('Revert "Agent chat: no wait" (#51319)'), 51319)
         self.assertIsNone(self.hc.pr_of("cmux-app-ffi: Cargo.lock in sync"))
+
+
+# What cmux-ci printed for the warm compile check of 4eb0d969 (cmux-tui artifacts run 46937633476, 2026-12-02 18:19Z):
+# the build controller refused the `feat-parity-check.sh head-check BASE` step before anything ran, and cmux-ci
+# exited 1, the code a red step gives.
+REFUSED = """cmux-ci: warning: --queue-timeout 300 s is shorter than the p90 queue wait of class light steps (1562 s over the last 24 h); this client may stop waiting before the step starts (it stays queued).
+cmux-ci: controller HTTP 400: invalid ci-step: script scripts/ci/feat-parity-check.sh takes one of [sdk-rust sdk-msrv cef-shim-cpp web notices], [rust-workspace swift-portable] and one path, or [clippy-changed react-doctor] and one commit
+Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md#builds-from-a-host-outside-the-company-tailnet
+"""
+# A step that ran and found a compile error. The step's own output may quote a refusal (a nested client); the
+# client's own last word is that the job failed.
+RAN_RED = """cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)
+   Compiling cmux-cloud-api v0.1.0
+cmux-ci: controller HTTP 404: no such job (a nested client in the step's own output)
+error[E0308]: mismatched types
+  --> crates/cmux-cloud-api/src/lib.rs:240:31
+cmux-ci: step 9f2c41 failed on worker-1
+"""
+# A fake cmux-ci: `run` (the linux leg) and `compile-check` (the app leg) each print their FAKE_* file and exit with
+# its FAKE_*_CODE.
+FAKE_CLIENT = """#!/bin/bash
+case "$1" in
+  run) cat "$FAKE_RUN"; exit "$FAKE_RUN_CODE" ;;
+  compile-check) cat "$FAKE_APP"; exit "$FAKE_APP_CODE" ;;
+esac
+exit 2
+"""
+
+
+class HeadCompileReadsTheClient(unittest.TestCase):
+    """scripts/ci/head-compile.sh reads cmux-ci's exit and words: a refused step is no verdict, never red.
+
+    2026-12-02 from 17:04Z (cmux#72981 let the cmux-tui artifacts warm compile check run): the
+    controller refused every `feat-parity-check.sh head-check BASE` step with HTTP 400, cmux-ci exited 1, and
+    head-compile.sh read that as "linux red". cmux-tui-compile-beside.sh then cancelled every feat-cmux-next tree
+    run's Linux build legs, no cmux-tui tree was published, and the NIGHTLY could promote nothing for hours."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.client = self.dir / "cmux-ci"
+        self.client.write_text(FAKE_CLIENT)
+        self.client.chmod(0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def env(self, run: tuple[int, str], app: tuple[int, str] = (0, "app compiles\n")) -> dict[str, str]:
+        (self.dir / "run.txt").write_text(run[1])
+        (self.dir / "app.txt").write_text(app[1])
+        env = {**os.environ, "CMUX_CI_CLIENT": str(self.client), "FAKE_RUN": str(self.dir / "run.txt"),
+               "FAKE_RUN_CODE": str(run[0]), "FAKE_APP": str(self.dir / "app.txt"), "FAKE_APP_CODE": str(app[0]),
+               "RUNNER_TEMP": str(self.dir), "GITHUB_OUTPUT": str(self.dir / "github-output")}
+        env.pop("HEAD_COMPILE", None)
+        return env
+
+    def head_compile(self, checks: str, env: dict[str, str]) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", str(ROOT / "scripts/ci/head-compile.sh"), "f" * 40, "a" * 40, checks],
+                              capture_output=True, text=True, env=env, timeout=60)
+
+    def compile_beside(self, env: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
+        """cmux-tui-compile-beside.sh with the real head-compile.sh beside it: red=true is what cancels the tree run's
+        Linux build legs (stop-linux-legs-on-compile-red in cmux-tui-artifacts.yml)."""
+        done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), "f" * 40, "a" * 40],
+                              capture_output=True, text=True, env=env, timeout=60)
+        return done, (self.dir / "github-output").read_text().strip()
+
+    def test_a_refused_step_is_no_verdict_never_red(self):
+        done = self.head_compile("linux", self.env((1, REFUSED)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+        self.assertIn("refused", done.stdout)
+
+    def test_a_refused_app_compile_is_no_verdict_never_red(self):
+        # Today's `cmux-ci compile-check` turns a refused submit into 69 itself; this holds the script to the same
+        # reading if a client ever exits 1 on one.
+        refused = REFUSED.replace("script scripts/ci/feat-parity-check.sh takes", "compile-check takes")
+        done = self.head_compile("app", self.env((0, ""), (1, refused)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("app red", done.stdout)
+
+    def test_a_step_that_ran_red_is_red(self):
+        # The control: a compile error is still red, though the step's own output quotes a refusal.
+        done = self.head_compile("linux", self.env((1, RAN_RED)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_refusal_while_following_a_step_is_no_verdict(self):
+        # Submitted, then a 4xx before cmux-ci read the step's end: the step's result is unknown, not red.
+        lost = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\n   Compiling cmux-cloud-api v0.1.0\n"
+                "cmux-ci: controller HTTP 404: no such job\nRepair: https://example.invalid/repair\n")
+        done = self.head_compile("linux", self.env((1, lost)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_read_step_end_is_the_verdict_even_glued_to_a_quoted_refusal(self):
+        # The step's own output ends on a quoted refusal with no final newline, so cmux-ci's "step ID failed on W"
+        # lands on the same line: the step's end was read, and its exit 1 is red.
+        glued = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\nerror[E0308]: mismatched types\n"
+                 "cmux-ci: controller HTTP 400: quoted by the step cmux-ci: step 9f2c41 failed on worker-1\n")
+        done = self.head_compile("linux", self.env((1, glued)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
+    def test_a_red_leg_beside_a_refused_one_is_red(self):
+        done = self.head_compile("app,linux", self.env((1, REFUSED), (1, RAN_RED)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("app red", done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+
+    def test_a_refused_warm_check_cancels_no_build_leg(self):
+        done, output = self.compile_beside(self.env((1, REFUSED)))
+        self.assertEqual((done.returncode, output), (0, "red=false"), done.stdout)
+        self.assertNotIn("::error", done.stdout)
+        self.assertIn("no fast compile verdict", done.stdout)
+
+    def test_a_compile_error_still_cancels_the_build_legs(self):
+        done, output = self.compile_beside(self.env((1, RAN_RED)))
+        self.assertEqual((done.returncode, output), (0, "red=true"), done.stdout)
+        self.assertIn("error[E0308]: mismatched types", done.stdout)
 
 
 if __name__ == "__main__":
