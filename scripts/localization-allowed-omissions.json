@@ -8591,10 +8591,6 @@
     "class": "format",
     "source": "%1$lld × %2$lld"
   },
-  "browser.screenShare.menuItem": {
-    "class": "format",
-    "source": "%1$@ (%2$@)"
-  },
   "menu.menuBar.chat.nameInWorkspace": {
     "class": "format",
     "source": "%1$@ · %2$@"

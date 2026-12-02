@@ -16,8 +16,6 @@ final class PromptBarView: NSView {
     private let alwaysCheck = ThemedCheckbox(checkboxWithTitle: "", target: nil, action: nil)
     /// A page's screen share: the Screen Sharing helper's displays and windows.
     private let picker = ScreenSharePickerView()
-    /// The looks of the screen-share picker and the helper's grant notice (#13742; a scene shows each).
-    var screenShareDesign = ScreenShareDesign.current
     private let buttons = NSStackView()
     private let stack = NSStackView()
     private let density = DensityBinding()
@@ -204,7 +202,7 @@ final class PromptBarView: NSView {
         case .screenShareSources(let helper, let sources, let justGranted):
             let question = Strings.screenSharePick(prompt.origin)
             messageLabel.stringValue = justGranted ? "\(Strings.screenShareHelperReady(helper))\n\(question)" : question
-            picker.show(sources, style: screenShareDesign.picker)
+            picker.show(sources)
             picker.isHidden = false
             addButton(Strings.screenShareDontAllow, prominent: false, response: .deny)
             addButton(Strings.screenShareShare, prominent: true, response: nil)
@@ -255,22 +253,18 @@ final class PromptBarView: NSView {
         }
     }
 
-    /// The Screen Sharing helper's grant notice, in the look `screenShareDesign.grant` picks: Settings says where the
-    /// switch is at once; Ask asks first (Continue), then lists the steps.
+    /// The Screen Sharing helper's grant notice: first the person's OK before macOS asks (Continue), then the steps
+    /// to turn the helper on.
     private func showHelperNotice(helper: String, stage: BrowserHelperGrantStage, origin: String) {
-        let steps = screenShareDesign.grant == .ask
         switch stage {
         case .ask:
             messageLabel.stringValue = Strings.helperCaptureAsk(helper: helper, origin: origin)
             addButton(Strings.screenShareDontAllow, prominent: false, response: .cancel)
             addButton(Strings.helperCaptureContinue, prominent: true, response: .accept)
         case .needed, .stillOff:
-            messageLabel.stringValue = switch (stage, steps) {
-            case (.needed, false): Strings.helperCaptureNeeded(helper: helper)
-            case (.needed, true): Strings.helperCaptureSteps(helper: helper, origin: origin)
-            case (_, false): Strings.helperCaptureStillOff(helper: helper, origin: origin)
-            case (_, true): Strings.helperCaptureStepsStillOff(helper: helper, origin: origin)
-            }
+            messageLabel.stringValue = stage == .needed
+                ? Strings.helperCaptureSteps(helper: helper)
+                : Strings.helperCaptureStepsStillOff(helper: helper, origin: origin)
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
             addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
         case .notRunning:

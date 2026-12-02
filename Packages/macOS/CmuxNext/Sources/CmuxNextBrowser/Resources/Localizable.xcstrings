@@ -32126,292 +32126,13 @@
         }
       }
     },
-    "browser.screenShare.menuItem": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ (%2$@)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@（%2$@）"
-          }
-        }
-      }
-    },
-    "browser.screenShare.helperNeeded": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To share your screen, allow %1$@ in System Settings › Privacy & Security › Screen & System Audio Recording. %2$@ doesn’t need to restart."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لمشاركة شاشتك، اسمح لـ %1$@ في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام. لا يحتاج %2$@ إلى إعادة التشغيل."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Da biste dijelili ekran, dozvolite %1$@ u Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema. %2$@ ne treba ponovo pokretati."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For at dele din skærm skal du tillade %1$@ i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd. %2$@ behøver ikke at genstarte."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Um deinen Bildschirm zu teilen, erlaube %1$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme. %2$@ muss nicht neu gestartet werden."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Para compartir tu pantalla, permite %1$@ en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema. No hace falta reiniciar %2$@."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pour partager votre écran, autorisez %1$@ dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système. Inutile de redémarrer %2$@."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Per condividere lo schermo, consenti %1$@ in Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema. Non serve riavviare %2$@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "画面を共有するには、システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %1$@ を許可してください。%2$@ を再起動する必要はありません。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ដើម្បីចែករំលែកអេក្រង់របស់អ្នក សូមអនុញ្ញាត %1$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ។ %2$@ មិនចាំបាច់ចាប់ផ្ដើមឡើងវិញទេ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "화면을 공유하려면 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %1$@을(를) 허용하세요. %2$@은(는) 다시 시작할 필요가 없습니다."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "For å dele skjermen må du tillate %1$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak. %2$@ trenger ikke å starte på nytt."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aby udostępnić ekran, zezwól na %1$@ w: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego. Nie trzeba ponownie uruchamiać %2$@."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Para compartilhar sua tela, permita %1$@ em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema. Não é preciso reiniciar o %2$@."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Чтобы показать экран, разрешите %1$@ в разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио. Перезапускать %2$@ не нужно."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "หากต้องการแชร์หน้าจอ ให้อนุญาต %1$@ ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ไม่ต้องรีสตาร์ท %2$@"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ekranınızı paylaşmak için Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %1$@ uygulamasına izin verin. %2$@ uygulamasının yeniden başlatılması gerekmez."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Щоб поширити екран, дозвольте %1$@ у розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо. Перезапускати %2$@ не потрібно."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Để chia sẻ màn hình, hãy cho phép %1$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống. Không cần khởi động lại %2$@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要共享屏幕，请在“系统设置 › 隐私与安全性 › 录屏与系统录音”中允许 %1$@。%2$@ 无需重新启动。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "若要分享螢幕，請在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中允許 %1$@。%2$@ 不需要重新啟動。"
-          }
-        }
-      }
-    },
-    "browser.screenShare.helperStillOff": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ still can’t record the screen, so %2$@ is waiting to share it. Turn on %3$@ in System Settings › Privacy & Security › Screen & System Audio Recording."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لا يزال %1$@ غير قادر على تسجيل الشاشة، لذا ينتظر %2$@ لمشاركتها. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام."
-          }
-        },
-        "bs": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ još ne može snimati ekran, pa %2$@ čeka da ga dijeli. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema."
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ kan stadig ikke optage skærmen, så %2$@ venter på at dele den. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ kann den Bildschirm noch nicht aufnehmen, daher wartet %2$@ mit dem Teilen. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ todavía no puede grabar la pantalla, así que %2$@ está esperando para compartirla. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ ne peut toujours pas enregistrer l’écran, donc %2$@ attend pour le partager. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ non può ancora registrare lo schermo, quindi %2$@ è in attesa di condividerlo. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ はまだ画面を収録できないため、%2$@ は共有を待っています。システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %3$@ をオンにしてください。"
-          }
-        },
-        "km": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ នៅតែមិនអាចថតអេក្រង់បាន ដូច្នេះ %2$@ កំពុងរង់ចាំចែករំលែកវា។ សូមបើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ។"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@에서 아직 화면을 녹화할 수 없어 %2$@이(가) 공유를 기다리고 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %3$@을(를) 켜세요."
-          }
-        },
-        "nb": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ kan fortsatt ikke ta opp skjermen, så %2$@ venter på å dele den. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ nadal nie może nagrywać ekranu, więc %2$@ czeka z jego udostępnieniem. Włącz %3$@ w: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ ainda não pode gravar a tela, então %2$@ está aguardando para compartilhá-la. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ всё ещё не может записывать экран, поэтому %2$@ ждёт, чтобы его показать. Включите %3$@ в разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио."
-          }
-        },
-        "th": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ ยังบันทึกหน้าจอไม่ได้ %2$@ จึงรอที่จะแชร์ เปิด %3$@ ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ hâlâ ekranı kaydedemiyor, bu yüzden %2$@ paylaşmak için bekliyor. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %3$@ uygulamasını açın."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ досі не може записувати екран, тому %2$@ чекає, щоб його поширити. Увімкніть %3$@ у розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо."
-          }
-        },
-        "vi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ vẫn chưa thể ghi màn hình, nên %2$@ đang chờ để chia sẻ. Hãy bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 仍无法录制屏幕，因此 %2$@ 正在等待共享。请在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %3$@。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 仍無法錄製螢幕，因此 %2$@ 正在等待分享。請在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %3$@。"
-          }
-        }
-      }
-    },
     "browser.screenShare.helperAsk": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ wants to share your screen. %2$@ shares it through %3$@, which macOS asks you to allow once."
+            "value": "%1$@ wants to share your screen. %2$@ shares it through %3$@, and macOS will ask you to allow it once."
           }
         },
         "ar": {
@@ -32542,127 +32263,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow %1$@ to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %2$@.\n2. Come back to %3$@. %4$@ starts sharing, and %5$@ doesn’t restart."
+            "value": "Allow %1$@ to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %2$@.\n2. Come back to %3$@ and choose what to share."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اسمح لـ %1$@ بتسجيل الشاشة:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %2$@.\n2. عُد إلى %3$@. سيبدأ %4$@ المشاركة، ولن يُعاد تشغيل %5$@."
+            "value": "اسمح لـ %1$@ بتسجيل الشاشة:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %2$@.\n2. عُد إلى %3$@ واختر ما تريد مشاركته."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dozvolite %1$@ da snima ekran:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %2$@.\n2. Vratite se u %3$@. %4$@ počinje dijeliti, a %5$@ se ne pokreće ponovo."
+            "value": "Dozvolite %1$@ da snima ekran:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %2$@.\n2. Vratite se u %3$@ i odaberite šta želite dijeliti."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tillad %1$@ at optage skærmen:\n1. Slå %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %3$@. %4$@ begynder at dele, og %5$@ genstarter ikke."
+            "value": "Tillad %1$@ at optage skærmen:\n1. Slå %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %3$@, og vælg, hvad der skal deles."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erlaube %1$@, den Bildschirm aufzunehmen:\n1. Aktiviere %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %3$@ zurück. %4$@ beginnt mit dem Teilen, und %5$@ startet nicht neu."
+            "value": "Erlaube %1$@, den Bildschirm aufzunehmen:\n1. Aktiviere %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %3$@ zurück und wähle aus, was geteilt werden soll."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permite que %1$@ grabe la pantalla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %2$@.\n2. Vuelve a %3$@. %4$@ empieza a compartir y %5$@ no se reinicia."
+            "value": "Permite que %1$@ grabe la pantalla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %2$@.\n2. Vuelve a %3$@ y elige qué compartir."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Autorisez %1$@ à enregistrer l’écran :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %2$@.\n2. Revenez dans %3$@. %4$@ commence le partage, et %5$@ ne redémarre pas."
+            "value": "Autorisez %1$@ à enregistrer l’écran :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %2$@.\n2. Revenez dans %3$@ et choisissez ce que vous voulez partager."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Consenti a %1$@ di registrare lo schermo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %2$@.\n2. Torna su %3$@. %4$@ inizia la condivisione e %5$@ non si riavvia."
+            "value": "Consenti a %1$@ di registrare lo schermo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %2$@.\n2. Torna su %3$@ e scegli cosa condividere."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ に画面の収録を許可してください：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %2$@ をオンにします。\n2. %3$@ に戻ります。%4$@ が共有を開始し、%5$@ は再起動しません。"
+            "value": "%1$@ に画面の収録を許可してください：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %2$@ をオンにします。\n2. %3$@ に戻り、共有するものを選びます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អនុញ្ញាតឱ្យ %1$@ ថតអេក្រង់៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %2$@។\n2. ត្រឡប់ទៅ %3$@ វិញ។ %4$@ ចាប់ផ្ដើមចែករំលែក ហើយ %5$@ មិនចាប់ផ្ដើមឡើងវិញទេ។"
+            "value": "អនុញ្ញាតឱ្យ %1$@ ថតអេក្រង់៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %2$@។\n2. ត្រឡប់ទៅ %3$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@에서 화면을 녹화하도록 허용하세요.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %2$@을(를) 켭니다.\n2. %3$@(으)로 돌아옵니다. %4$@에서 공유를 시작하며, %5$@은(는) 다시 시작되지 않습니다."
+            "value": "%1$@에서 화면을 녹화하도록 허용하세요.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %2$@을(를) 켭니다.\n2. %3$@(으)로 돌아와 공유할 항목을 선택합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tillat %1$@ å ta opp skjermen:\n1. Slå på %2$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %3$@. %4$@ begynner å dele, og %5$@ starter ikke på nytt."
+            "value": "Tillat %1$@ å ta opp skjermen:\n1. Slå på %2$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %3$@, og velg hva som skal deles."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zezwól %1$@ na nagrywanie ekranu:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %2$@.\n2. Wróć do %3$@. %4$@ zacznie udostępniać, a %5$@ nie uruchomi się ponownie."
+            "value": "Zezwól %1$@ na nagrywanie ekranu:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %2$@.\n2. Wróć do %3$@ i wybierz, co udostępnić."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permita que o %1$@ grave a tela:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %2$@.\n2. Volte ao %3$@. %4$@ começa a compartilhar, e o %5$@ não reinicia."
+            "value": "Permita que o %1$@ grave a tela:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %2$@.\n2. Volte ao %3$@ e escolha o que compartilhar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разрешите %1$@ записывать экран:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %2$@.\n2. Вернитесь в %3$@. %4$@ начнёт показ, а %5$@ не перезапустится."
+            "value": "Разрешите %1$@ записывать экран:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %2$@.\n2. Вернитесь в %3$@ и выберите, что показать."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อนุญาตให้ %1$@ บันทึกหน้าจอ:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %2$@\n2. กลับมาที่ %3$@ %4$@ จะเริ่มแชร์ และ %5$@ จะไม่รีสตาร์ท"
+            "value": "อนุญาตให้ %1$@ บันทึกหน้าจอ:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %2$@\n2. กลับมาที่ %3$@ แล้วเลือกสิ่งที่จะแชร์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ uygulamasının ekranı kaydetmesine izin verin:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %2$@ uygulamasını açın.\n2. %3$@ uygulamasına dönün. %4$@ paylaşmaya başlar ve %5$@ yeniden başlamaz."
+            "value": "%1$@ uygulamasının ekranı kaydetmesine izin verin:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %2$@ uygulamasını açın.\n2. %3$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дозвольте %1$@ записувати екран:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %2$@.\n2. Поверніться до %3$@. %4$@ почне поширення, а %5$@ не перезапуститься."
+            "value": "Дозвольте %1$@ записувати екран:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %2$@.\n2. Поверніться до %3$@ і виберіть, що поширити."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cho phép %1$@ ghi màn hình:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %2$@.\n2. Quay lại %3$@. %4$@ sẽ bắt đầu chia sẻ và %5$@ không khởi động lại."
+            "value": "Cho phép %1$@ ghi màn hình:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %2$@.\n2. Quay lại %3$@ và chọn nội dung để chia sẻ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 %1$@ 录制屏幕：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %2$@。\n2. 回到 %3$@。%4$@ 将开始共享，%5$@ 不会重新启动。"
+            "value": "允许 %1$@ 录制屏幕：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %2$@。\n2. 回到 %3$@ 并选择要共享的内容。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "允許 %1$@ 錄製螢幕：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %2$@。\n2. 回到 %3$@。%4$@ 會開始分享，%5$@ 不會重新啟動。"
+            "value": "允許 %1$@ 錄製螢幕：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %2$@。\n2. 回到 %3$@ 並選擇要分享的內容。"
           }
         }
       }
@@ -32673,127 +32394,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ is still off, so %2$@ is waiting to share your screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@.\n2. Come back to %4$@."
+            "value": "%1$@ still can’t record the screen, so %2$@ is waiting to share it:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@.\n2. Come back to %4$@ and choose what to share."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يزال %1$@ متوقفًا، لذا ينتظر %2$@ لمشاركة شاشتك:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %3$@.\n2. عُد إلى %4$@."
+            "value": "لا يزال %1$@ غير قادر على تسجيل الشاشة، لذا ينتظر %2$@ لمشاركتها:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %3$@.\n2. عُد إلى %4$@ واختر ما تريد مشاركته."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ je i dalje isključen, pa %2$@ čeka da dijeli vaš ekran:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %3$@.\n2. Vratite se u %4$@."
+            "value": "%1$@ još ne može snimati ekran, pa %2$@ čeka da ga dijeli:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %3$@.\n2. Vratite se u %4$@ i odaberite šta želite dijeliti."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ er stadig slået fra, så %2$@ venter på at dele din skærm:\n1. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %4$@."
+            "value": "%1$@ kan stadig ikke optage skærmen, så %2$@ venter på at dele den:\n1. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %4$@, og vælg, hvad der skal deles."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ist noch deaktiviert, daher wartet %2$@ damit, deinen Bildschirm zu teilen:\n1. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %4$@ zurück."
+            "value": "%1$@ kann den Bildschirm noch nicht aufnehmen, daher wartet %2$@ mit dem Teilen:\n1. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %4$@ zurück und wähle aus, was geteilt werden soll."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ sigue desactivado, así que %2$@ está esperando para compartir tu pantalla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %3$@.\n2. Vuelve a %4$@."
+            "value": "%1$@ todavía no puede grabar la pantalla, así que %2$@ está esperando para compartirla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %3$@.\n2. Vuelve a %4$@ y elige qué compartir."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ est toujours désactivé, donc %2$@ attend pour partager votre écran :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %3$@.\n2. Revenez dans %4$@."
+            "value": "%1$@ ne peut toujours pas enregistrer l’écran, donc %2$@ attend pour le partager :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %3$@.\n2. Revenez dans %4$@ et choisissez ce que vous voulez partager."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ è ancora disattivato, quindi %2$@ è in attesa di condividere lo schermo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %3$@.\n2. Torna su %4$@."
+            "value": "%1$@ non può ancora registrare lo schermo, quindi %2$@ è in attesa di condividerlo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %3$@.\n2. Torna su %4$@ e scegli cosa condividere."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ はまだオフのため、%2$@ は画面の共有を待っています：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %3$@ をオンにします。\n2. %4$@ に戻ります。"
+            "value": "%1$@ はまだ画面を収録できないため、%2$@ は共有を待っています：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %3$@ をオンにします。\n2. %4$@ に戻り、共有するものを選びます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ នៅតែបិទ ដូច្នេះ %2$@ កំពុងរង់ចាំចែករំលែកអេក្រង់របស់អ្នក៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %3$@។\n2. ត្រឡប់ទៅ %4$@ វិញ។"
+            "value": "%1$@ នៅតែមិនអាចថតអេក្រង់បាន ដូច្នេះ %2$@ កំពុងរង់ចាំចែករំលែកវា៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %3$@។\n2. ត្រឡប់ទៅ %4$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@이(가) 아직 꺼져 있어 %2$@이(가) 화면 공유를 기다리고 있습니다.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %3$@을(를) 켭니다.\n2. %4$@(으)로 돌아옵니다."
+            "value": "%1$@에서 아직 화면을 녹화할 수 없어 %2$@이(가) 공유를 기다리고 있습니다.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %3$@을(를) 켭니다.\n2. %4$@(으)로 돌아와 공유할 항목을 선택합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ er fortsatt slått av, så %2$@ venter på å dele skjermen din:\n1. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %4$@."
+            "value": "%1$@ kan fortsatt ikke ta opp skjermen, så %2$@ venter på å dele den:\n1. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %4$@, og velg hva som skal deles."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ jest nadal wyłączony, więc %2$@ czeka z udostępnieniem ekranu:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %3$@.\n2. Wróć do %4$@."
+            "value": "%1$@ nadal nie może nagrywać ekranu, więc %2$@ czeka z jego udostępnieniem:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %3$@.\n2. Wróć do %4$@ i wybierz, co udostępnić."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O %1$@ ainda está desativado, então %2$@ está aguardando para compartilhar sua tela:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %3$@.\n2. Volte ao %4$@."
+            "value": "%1$@ ainda não pode gravar a tela, então %2$@ está aguardando para compartilhá-la:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %3$@.\n2. Volte ao %4$@ e escolha o que compartilhar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ всё ещё выключен, поэтому %2$@ ждёт, чтобы показать ваш экран:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %3$@.\n2. Вернитесь в %4$@."
+            "value": "%1$@ всё ещё не может записывать экран, поэтому %2$@ ждёт, чтобы его показать:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %3$@.\n2. Вернитесь в %4$@ и выберите, что показать."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ยังปิดอยู่ %2$@ จึงรอที่จะแชร์หน้าจอของคุณ:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %3$@\n2. กลับมาที่ %4$@"
+            "value": "%1$@ ยังบันทึกหน้าจอไม่ได้ %2$@ จึงรอที่จะแชร์:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %3$@\n2. กลับมาที่ %4$@ แล้วเลือกสิ่งที่จะแชร์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ hâlâ kapalı, bu yüzden %2$@ ekranınızı paylaşmak için bekliyor:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %3$@ uygulamasını açın.\n2. %4$@ uygulamasına dönün."
+            "value": "%1$@ hâlâ ekranı kaydedemiyor, bu yüzden %2$@ paylaşmak için bekliyor:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %3$@ uygulamasını açın.\n2. %4$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ досі вимкнено, тому %2$@ чекає, щоб поширити ваш екран:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %3$@.\n2. Поверніться до %4$@."
+            "value": "%1$@ досі не може записувати екран, тому %2$@ чекає, щоб його поширити:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %3$@.\n2. Поверніться до %4$@ і виберіть, що поширити."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ vẫn đang tắt, nên %2$@ đang chờ để chia sẻ màn hình của bạn:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %3$@.\n2. Quay lại %4$@."
+            "value": "%1$@ vẫn chưa thể ghi màn hình, nên %2$@ đang chờ để chia sẻ:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %3$@.\n2. Quay lại %4$@ và chọn nội dung để chia sẻ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 仍处于关闭状态，因此 %2$@ 正在等待共享你的屏幕：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %3$@。\n2. 回到 %4$@。"
+            "value": "%1$@ 仍无法录制屏幕，因此 %2$@ 正在等待共享：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %3$@。\n2. 回到 %4$@ 并选择要共享的内容。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 仍處於關閉狀態，因此 %2$@ 正在等待分享你的螢幕：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %3$@。\n2. 回到 %4$@。"
+            "value": "%1$@ 仍無法錄製螢幕，因此 %2$@ 正在等待分享：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %3$@。\n2. 回到 %4$@ 並選擇要分享的內容。"
           }
         }
       }

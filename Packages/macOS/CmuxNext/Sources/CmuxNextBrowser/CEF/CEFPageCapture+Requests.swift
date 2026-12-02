@@ -78,14 +78,9 @@ extension CEFPageCapture {
         guard !request.isFinished else { return }
         guard await startWorker(), let granted = await screenRecordingGranted() else { return refuse(request) }
         if granted { return await offerSources(request, justGranted: false) }
-        switch ScreenShareDesign.current.grant {
-        case .settings:
-            // macOS's own prompt for the helper (the first time it ever asks), and the bar says where the switch is.
-            if await screenRecordingGranted(request: true) == true { return await offerSources(request, justGranted: true) }
-            wait(request, stage: .needed)
-        case .ask:
-            wait(request, stage: .ask)
-        }
+        // The bar asks first: macOS's own prompt for the helper comes only after the person's Continue, so a reflexive
+        // Don't Allow in it never costs a trip to System Settings.
+        wait(request, stage: .ask)
     }
 
     /// The picker: the person's pick is the grant (the shim mints its consent and continues Chromium's request).

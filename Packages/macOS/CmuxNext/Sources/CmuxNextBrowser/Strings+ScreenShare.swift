@@ -32,43 +32,26 @@ extension Strings {
         String(localized: "browser.screenShare.size", defaultValue: "\(width) × \(height)", bundle: .localizedModule)
     }
 
-    static func screenShareMenuItem(_ title: String, detail: String) -> String {
-        String(localized: "browser.screenShare.menuItem", defaultValue: "\(title) (\(detail))", bundle: .localizedModule)
-    }
-
-    /// The grant notice, the Settings variant: where to turn the helper on.
-    static func helperCaptureNeeded(helper: String) -> String {
-        let app = systemCaptureAppName
-        return String(localized: "browser.screenShare.helperNeeded",
-                      defaultValue: "To share your screen, allow \(helper) in System Settings › Privacy & Security › Screen & System Audio Recording. \(app) doesn’t need to restart.",
-                      bundle: .localizedModule)
-    }
-
-    static func helperCaptureStillOff(helper: String, origin: String) -> String {
-        String(localized: "browser.screenShare.helperStillOff",
-               defaultValue: "\(helper) still can’t record the screen, so \(origin) is waiting to share it. Turn on \(helper) in System Settings › Privacy & Security › Screen & System Audio Recording.",
-               bundle: .localizedModule)
-    }
-
-    /// The grant notice, the Ask variant: the person's OK before macOS asks.
+    /// The grant notice, first: the person's OK before macOS asks for the helper.
     static func helperCaptureAsk(helper: String, origin: String) -> String {
         let app = systemCaptureAppName
         return String(localized: "browser.screenShare.helperAsk",
-                      defaultValue: "\(origin) wants to share your screen. \(app) shares it through \(helper), which macOS asks you to allow once.",
+                      defaultValue: "\(origin) wants to share your screen. \(app) shares it through \(helper), and macOS will ask you to allow it once.",
                       bundle: .localizedModule)
     }
 
-    static func helperCaptureSteps(helper: String, origin: String) -> String {
+    /// The grant notice after macOS asked: the steps to turn the helper on.
+    static func helperCaptureSteps(helper: String) -> String {
         let app = systemCaptureAppName
         return String(localized: "browser.screenShare.helperSteps",
-                      defaultValue: "Allow \(helper) to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app). \(origin) starts sharing, and \(app) doesn’t restart.",
+                      defaultValue: "Allow \(helper) to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app) and choose what to share.",
                       bundle: .localizedModule)
     }
 
     static func helperCaptureStepsStillOff(helper: String, origin: String) -> String {
         let app = systemCaptureAppName
         return String(localized: "browser.screenShare.helperStepsStillOff",
-                      defaultValue: "\(helper) is still off, so \(origin) is waiting to share your screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app).",
+                      defaultValue: "\(helper) still can’t record the screen, so \(origin) is waiting to share it:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on \(helper).\n2. Come back to \(app) and choose what to share.",
                       bundle: .localizedModule)
     }
 

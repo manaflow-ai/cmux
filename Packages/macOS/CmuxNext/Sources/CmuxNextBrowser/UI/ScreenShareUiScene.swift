@@ -3,10 +3,8 @@ public import AppKit
 import CmuxNextDesign
 
 /// DEBUG ONLY: the UI shell's screen-share scenes (Prototypes/UiLayerHost `cmux-ui-browser --shoot DIR --scene
-/// screen-share-picker-menu,...`): every state of the screen-share picker and of the Screen Sharing helper's grant
-/// notice in the real prompt bar (``PromptBarView``), each look of each (``ScreenShareDesign``) in its own scene,
-/// one window per state, captioned. The pictures posted to https://github.com/manaflow-ai/cmux/issues/13742 for the
-/// pick between the looks come from these.
+/// screen-share-picker,screen-share-grant`): every state of the screen-share picker and of the Screen Sharing
+/// helper's grant notice in the real prompt bar (``PromptBarView``), one window per state, captioned.
 @MainActor
 public struct ScreenShareUiScene {
     public init() {}
@@ -14,46 +12,36 @@ public struct ScreenShareUiScene {
     static let helper = "cmux NIGHTLY Helper"
     static let origin = "meet.example.com"
 
-    /// Opens the scene `name`'s windows (`screen-share-picker-menu`, `-picker-list`, `-grant-settings`, `-grant-ask`) and
-    /// returns what the caller keeps alive for the shot.
+    /// Opens the scene `name`'s windows (`screen-share-picker`, `screen-share-grant`) and returns what the caller
+    /// keeps alive for the shot.
     public static func show(_ name: String) -> [AnyObject] {
         switch name {
-        case "screen-share-picker-menu": picker(.menu)
-        case "screen-share-picker-list": picker(.list)
-        case "screen-share-grant-settings": grant(.settings)
-        case "screen-share-grant-ask": grant(.ask)
+        case "screen-share-picker": picker()
+        case "screen-share-grant": grant()
         default: []
         }
     }
 
-    private static func picker(_ style: ScreenShareDesign.Picker) -> [AnyObject] {
-        let design = ScreenShareDesign(picker: style)
-        let look = style == .menu ? "Picker A, menu" : "Picker B, list"
+    private static func picker() -> [AnyObject] {
+        let three = [sources[0], sources[1], sources[2]]
+        let longTitle = sources.last.map { [sources[0], $0] } ?? []
         return [
-            open("\(look): one display", .screenShareSources(helper: helper, sources: Array(sources.prefix(1)), justGranted: false), design),
-            open("\(look): three sources", .screenShareSources(helper: helper, sources: [sources[0], sources[1], sources[2]], justGranted: false),
-                 design),
-            open("\(look): many sources (\(sources.count))", .screenShareSources(helper: helper, sources: sources, justGranted: false), design),
-            open("\(look): right after the helper's grant", .screenShareSources(helper: helper, sources: [sources[0], sources[1], sources[2]],
-                                                                               justGranted: true), design),
+            open("One display", .screenShareSources(helper: helper, sources: Array(sources.prefix(1)), justGranted: false)),
+            open("Three sources", .screenShareSources(helper: helper, sources: three, justGranted: false)),
+            open("Many sources (\(sources.count)): it scrolls", .screenShareSources(helper: helper, sources: sources, justGranted: false)),
+            open("A long window title", .screenShareSources(helper: helper, sources: longTitle, justGranted: false)),
+            open("Right after the helper's grant", .screenShareSources(helper: helper, sources: three, justGranted: true)),
         ]
     }
 
-    private static func grant(_ grant: ScreenShareDesign.Grant) -> [AnyObject] {
-        let design = ScreenShareDesign(grant: grant)
-        let look = grant == .settings ? "Notice A, Settings" : "Notice B, Ask"
-        var windows: [AnyObject] = []
-        if grant == .ask {
-            windows.append(open("\(look): before macOS asks", .helperCaptureOff(helper: helper, stage: .ask), design))
-        }
-        windows += [
-            open("\(look): before the grant", .helperCaptureOff(helper: helper, stage: .needed), design),
-            open("\(look): back in cmux, still off", .helperCaptureOff(helper: helper, stage: .stillOff), design),
-            open("\(look): after the grant", .screenShareSources(helper: helper, sources: [sources[0], sources[1], sources[2]], justGranted: true),
-                 design),
-            open("\(look): the helper did not start", .helperCaptureOff(helper: helper, stage: .notRunning), design),
+    private static func grant() -> [AnyObject] {
+        [
+            open("Before macOS asks", .helperCaptureOff(helper: helper, stage: .ask)),
+            open("Before the grant", .helperCaptureOff(helper: helper, stage: .needed)),
+            open("Back in cmux, still off", .helperCaptureOff(helper: helper, stage: .stillOff)),
+            open("After the grant", .screenShareSources(helper: helper, sources: [sources[0], sources[1], sources[2]], justGranted: true)),
+            open("The helper did not start", .helperCaptureOff(helper: helper, stage: .notRunning)),
         ]
-        return windows
     }
 
     /// Two displays, then windows of other apps, as the worker lists them.
@@ -71,12 +59,11 @@ public struct ScreenShareUiScene {
         return list
     }()
 
-    private static func open(_ caption: String, _ kind: BrowserPromptKind, _ design: ScreenShareDesign) -> NSWindow {
+    private static func open(_ caption: String, _ kind: BrowserPromptKind) -> NSWindow {
         let content = SceneBackdrop()
         let label = content.caption
         label.stringValue = caption
         let bar = PromptBarView()
-        bar.screenShareDesign = design
         bar.show(BrowserPrompt(kind: kind, origin: origin) { _ in })
         for view in [label, bar] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
