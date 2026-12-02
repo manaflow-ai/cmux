@@ -20,8 +20,9 @@ name: cmux NEXT Stable
 # Not a gate: CmuxNext's unit suites. Stable gates on the behavior people use (the UI journey on the
 # signed app, crash classes, perf, soak), not on every unit test of the commit (Aziz 2026-11-03).
 #   smoke-27      UI tests of the signed stable app on an owned M4 Pro mini, macOS 27: fresh-home
-#                 launch, then a first session (terminal echo, split, Chromium and WebKit pages,
-#                 palette, Settings, sidebar, close, Home, quit), scripts/ci/stable_next_ui_journey.py
+#                 launch, then a first session (terminal echo, split, Chromium and WebKit pages, a
+#                 Markdown file and the diff viewer rendering content, palette, Settings, sidebar,
+#                 close, Home, quit), scripts/ci/stable_next_ui_journey.py
 #   smoke-26      the same UI tests on Blacksmith macOS 26 (the basic sanity on 26)
 #   soak          the build is still on the cmux NEXT feed, was never pulled, has no fail verdict,
 #                 and Sentry saw no new unhandled issue first seen in its release
