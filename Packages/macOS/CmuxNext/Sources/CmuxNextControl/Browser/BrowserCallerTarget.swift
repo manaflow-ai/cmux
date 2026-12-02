@@ -80,7 +80,7 @@ struct BrowserCallerTarget: Sendable, Equatable {
     static func notFound(near location: ControlCallerLocation) -> ControlError {
         ControlError(code: "not_found",
                      message: ControlStrings.format("control.error.noBrowserNearCaller",
-                                                    "No browser in workspace %@ or its sidebar group; open your own with `cmux browser page new-tab URL`, or list every tab with `cmux browser page tabs --all` and name one (`cmux browser tab_… <verb>`)",
+                                                    "No browser in workspace %@ or its sidebar group; open one with `cmux browser page new-tab URL`, or name one from `cmux browser page tabs --all`.",
                                                     location.workspace.publicID),
                      data: ["workspace": .string(location.workspace.publicID)])
     }

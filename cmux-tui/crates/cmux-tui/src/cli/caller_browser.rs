@@ -42,9 +42,9 @@ pub(super) fn apply(params: &mut Map<String, Value>, identity: &Value) -> Result
         return Err(error(
             "selector.not_found",
             format!(
-                "no browser in workspace {} or its sidebar group; open your own with \
-                 `cmux browser page new-tab URL`, or list every tab with \
-                 `cmux browser page tabs --all` and name one (`cmux browser tab_… <verb>`)",
+                "no browser in workspace {} or its sidebar group; open one with \
+                 `cmux browser page new-tab URL`, or name one from \
+                 `cmux browser page tabs --all`",
                 workspace.unwrap_or_default()
             ),
             json!({"workspace": workspace}),

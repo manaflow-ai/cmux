@@ -182,7 +182,7 @@ struct CloudStartChatMachineTests {
             let down = try #require(CloudMoveFailure.linkDown(CloudAppOpFailure(code: code, message: "needs the cmux Mac app connected")), "\(code)")
             #expect(down.code == "cloud.app_not_connected")
             #expect(down.message.contains("needs the cmux Mac app connected"))
-            #expect(down.message.contains("quit and reopen cmux"))
+            #expect(down.message.contains("stays on this Mac"))
             #expect(down.sendAgain, "the card keeps Retry for once the link registers again")
             #expect(core.paneRecovery(code: down.code, message: down.message, retryable: true, reruns: 0, elapsedMs: 0) == .surface)
         }

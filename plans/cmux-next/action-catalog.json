@@ -68912,7 +68912,7 @@
       "targets" : [
 
       ],
-      "title" : "Allow and Go to Next Waiting Agent",
+      "title" : "Allow, Then Next Waiting Agent",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
