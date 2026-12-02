@@ -12,7 +12,7 @@ import Testing
         let services = MockAccountsServices()
         let row = AccountsModel(services: services).pageState.cmux
         #expect(row.status == "Signed in")
-        #expect(row.detail == "d…@e…")
+        #expect(row.detail == "dev@example.com")
         #expect(ids(row) == ["cmux.switchAccount", "cmux.signOut"])
         #expect(row.buttons.last?.destructive == true)
     }
@@ -61,7 +61,7 @@ import Testing
         services.cmuxSignInState = CmuxAccountState(signedIn: false, signingIn: true)
         let row = AccountsModel(services: services).pageState.cmux
         #expect(row.status == "Signing in…")
-        #expect(row.detail == "d…@e…")
+        #expect(row.detail == "dev@example.com")
         #expect(row.busy)
         #expect(ids(row) == ["cmux.continueInBrowser", "cmux.cancelSignIn"])
     }
@@ -124,10 +124,17 @@ import Testing
         source.signInWaitsInBrowser = false
         source.isSignedIn = true
         source.accountEmail = "leo@example.com"
-        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "l…@e…"))
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "leo@example.com"))
         // Switch Account signs in again while signed in; the row shows both.
         source.isSigningIn = true
-        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "l…@e…", signingIn: true))
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "leo@example.com", signingIn: true))
+        // Whitespace email falls back to trimmed accountName; both blank yields nil.
+        source.isSigningIn = false
+        source.accountEmail = "   "
+        source.accountName = "  Leo  "
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: "Leo"))
+        source.accountName = " "
+        #expect(CmuxAccountState(source) == CmuxAccountState(signedIn: true, label: nil))
     }
 
     @Test func gesturesRunTheSourcesSignInAndTheAppsSignOut() async {
