@@ -29397,6 +29397,11 @@ Result<Json> Codec<ListWorkspacesRequest>::encode(const ListWorkspacesRequest& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("limit", std::move(encoded).value());
     }
+    if (!value.order.is_absent()) {
+        auto encoded = encode_value(value.order);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("order", std::move(encoded).value());
+    }
     if (!value.since.is_absent()) {
         auto encoded = encode_value(value.since);
         if (!encoded) return std::move(encoded).error();
@@ -29437,6 +29442,16 @@ Result<ListWorkspacesRequest> Codec<ListWorkspacesRequest>::decode(const Json& v
             auto decoded = decode_value<std::uint64_t>(*field_limit);
             if (!decoded) return std::move(decoded).error();
             result.limit = Field<std::uint64_t>(std::move(decoded).value());
+        }
+    }
+    const Json* field_order = value.find("order");
+    if (field_order) {
+        if (field_order->is_null()) {
+            result.order = Field<std::string>::null();
+        } else {
+            auto decoded = decode_value<std::string>(*field_order);
+            if (!decoded) return std::move(decoded).error();
+            result.order = Field<std::string>(std::move(decoded).value());
         }
     }
     const Json* field_since = value.find("since");
@@ -50448,10 +50463,11 @@ constexpr std::array<CommandFieldRequirement, 3> kCommand135FieldRequirements{{
     {"restore_progress", 12U, ""},
     {"revisions", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 4> kCommand151FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 5> kCommand151FieldRequirements{{
     {"after", 12U, "list-workspaces-page-v1"},
     {"known", 12U, "list-workspaces-known-v1"},
     {"limit", 12U, "list-workspaces-limit-v1"},
+    {"order", 0U, "list-workspaces-recent-v1"},
     {"since", 0U, "workspace-list-delta-v1"},
 }};
 constexpr std::array<CommandFieldRequirement, 1> kCommand165FieldRequirements{{

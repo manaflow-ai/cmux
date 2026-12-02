@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a";
+pub const ir_sha256 = "49af6d81075c25e9d3af5cef09eba5f724742704243f579d1906e0e7556ee5eb";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -7750,6 +7750,7 @@ pub const ListWorkspacesRequest = struct {
     after: wire.Field(u64) = .absent,
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
+    order: wire.Field([]const u8) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
 };
 
@@ -7767,6 +7768,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
                 .{ .name = "after", .since = 12, .capability = "list-workspaces-page-v1" },
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
+                .{ .name = "order", .since = null, .capability = "list-workspaces-recent-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
             },
         },

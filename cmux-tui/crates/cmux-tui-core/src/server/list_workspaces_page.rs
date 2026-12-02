@@ -20,6 +20,8 @@ pub const LIST_WORKSPACES_LIMIT_CAPABILITY: &str = "list-workspaces-limit-v1";
 /// last. A `limit` page also stops at [`LIST_WORKSPACES_PAGE_BYTES`] of rows, so the phone's
 /// first window costs the same at 10, 100 and 1,000 workspaces.
 pub const LIST_WORKSPACES_PAGE_CAPABILITY: &str = "list-workspaces-page-v1";
+/// `order: "recent"` on a bounded page: the active workspace and then most recently focused.
+pub const LIST_WORKSPACES_RECENT_CAPABILITY: &str = "list-workspaces-recent-v1";
 /// The rows one `limit` page carries at most, in bytes (at least one row): well under the
 /// 4 MiB frame cap (handbook: whole-list-reply-near-frame-cap).
 pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
@@ -122,9 +124,27 @@ pub(super) fn list_workspaces_reply_first(
     hidden: Option<&incognito_remote::Hidden>,
 ) -> anyhow::Result<(Value, bool)> {
     let order = SidebarOrder::read(mux)?;
+    list_workspaces_reply_page(mux, after, |state| order.page(state, after, limit, hidden))
+}
+
+pub(super) fn list_workspaces_reply_recent(
+    mux: &Mux,
+    limit: usize,
+    after: usize,
+    hidden: Option<&incognito_remote::Hidden>,
+) -> anyhow::Result<Value> {
+    list_workspaces_reply_page(mux, after, |state| recent_page(state, after, limit, hidden))
+        .map(|(reply, _whole)| reply)
+}
+
+fn list_workspaces_reply_page(
+    mux: &Mux,
+    after: usize,
+    select: impl FnOnce(&State) -> (Vec<usize>, usize),
+) -> anyhow::Result<(Value, bool)> {
     let notifications = mux.tree_decorations();
     let (mut reply, whole) = mux.with_state(|state| {
-        let (page, total) = order.page(state, after, limit, hidden);
+        let (page, total) = select(state);
         let (mut reply, taken) = tree_json::workspaces_json_at(
             state,
             &notifications,
@@ -143,6 +163,41 @@ pub(super) fn list_workspaces_reply_first(
     reply.set("generation", json!(generation));
     reply.set("terminal_revision", json!(mux.terminal_registry_revision()?));
     Ok((reply, whole))
+}
+
+fn recent_page(
+    state: &State,
+    after: usize,
+    limit: usize,
+    hidden: Option<&incognito_remote::Hidden>,
+) -> (Vec<usize>, usize) {
+    use std::cmp::Reverse;
+
+    // Rank scalar keys, not serialized rows. Only the requested prefix needs to be sorted.
+    let mut visible = state
+        .workspaces
+        .iter()
+        .enumerate()
+        .filter(|(_, workspace)| {
+            hidden.is_none_or(|hidden| !hidden.hides_workspace(workspace.public_id.as_str()))
+        })
+        .map(|(index, workspace)| {
+            let focus = workspace
+                .active_screen_ref()
+                .and_then(|screen| state.panes.get(&screen.active_pane))
+                .map_or(0, |pane| pane.focused_at);
+            (Reverse((index == state.active_workspace, focus, workspace.id)), index)
+        })
+        .collect::<Vec<_>>();
+    let total = visible.len();
+    if after >= total || limit == 0 {
+        return (Vec::new(), total);
+    }
+    let end = after.saturating_add(limit).min(total);
+    let prefix =
+        if end < total { visible.select_nth_unstable(end).0 } else { visible.as_mut_slice() };
+    prefix.sort_unstable();
+    (prefix.iter().skip(after).map(|(_, index)| *index).collect(), total)
 }
 
 /// The sidebar order `limit` reads (`list_workspaces_reply_first`).

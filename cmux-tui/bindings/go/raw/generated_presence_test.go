@@ -25337,6 +25337,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "limit", true, "1")
 	})
+	t.Run("ListWorkspacesRequest.Order", func(t *testing.T) {
+		var missing ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Order.IsAbsent() {
+			t.Fatal("Order did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "order", false, "")
+		var nullValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"order\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Order.IsNull() {
+			t.Fatal("Order did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "order", true, "null")
+		var presentValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"order\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Order.Get(); !ok {
+			t.Fatal("Order did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "order", true, "\"value\"")
+	})
 	t.Run("ListWorkspacesRequest.Since", func(t *testing.T) {
 		var missing ListWorkspacesRequest
 		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
@@ -70447,8 +70473,8 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 1981
-	generatedOptionalNullableFieldCount    = 1369
+	generatedFieldShapeCount               = 1982
+	generatedOptionalNullableFieldCount    = 1370
 	generatedRequiredNullableFieldCount    = 179
 	generatedOptionalNonnullableFieldCount = 433
 	generatedRequiredFieldCount            = 1676

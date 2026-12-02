@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "b4ce05d94d9c691c0cd1804e70e359550b231bca9565382a75c1c2196b92522a" as const;
+export const SDK_IR_SHA256 = "49af6d81075c25e9d3af5cef09eba5f724742704243f579d1906e0e7556ee5eb" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1827,6 +1827,10 @@ export const COMMAND_METADATA = {
       "limit": {
         "since": 12,
         "capability": "list-workspaces-limit-v1"
+      },
+      "order": {
+        "since": null,
+        "capability": "list-workspaces-recent-v1"
       },
       "since": {
         "since": null,
@@ -25216,7 +25220,7 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
         "after": {
           "capability": "list-workspaces-page-v1",
           "constraints": [
-            "With limit: skip this many workspaces in sidebar order first (the next of the page before). Ignored without limit."
+            "With limit: skip this many workspaces in the requested order first (the next of the page before). Ignored without limit."
           ],
           "default": null,
           "nullable": true,
@@ -25253,6 +25257,19 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "type": {
             "kind": "scalar",
             "name": "uint64"
+          }
+        },
+        "order": {
+          "capability": "list-workspaces-recent-v1",
+          "constraints": [
+            "With limit: recent starts with the active workspace, then most recently focused, then by newest identity. Otherwise uses sidebar order. A recent page has no tree_revision; use the canonical form for mutations and restore."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
+          "type": {
+            "kind": "scalar",
+            "name": "string"
           }
         },
         "since": {
