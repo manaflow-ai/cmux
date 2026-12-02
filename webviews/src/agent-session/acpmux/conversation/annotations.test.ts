@@ -38,5 +38,7 @@ test("the prompt carries each annotation as a numbered quote and comment", () =>
     "Comments on your reply:\n\n1. On this part of your reply:\n> line one\n> line two\n\nExplain\n\n2. On this part of your reply:\n> x\n\nDrop\n\nThanks",
   );
   expect(annotationsPrompt("Hi", [])).toBe("Hi");
-  expect(annotationsPrompt("", [list[1]!])).toBe("Comments on your reply:\n\n1. On this part of your reply:\n> x\n\nDrop");
+  expect(annotationsPrompt("", [list[1]!])).toBe(
+    "Comments on your reply:\n\n1. On this part of your reply:\n> x\n\nDrop",
+  );
 });

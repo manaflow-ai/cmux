@@ -19,6 +19,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, memo } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
+import { Button } from "../../../ui/Button";
 import { Quote } from "./icons";
 import { Icon } from "../icons/Icon";
 import { addAnnotation } from "./annotations";
@@ -211,7 +212,7 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
         }}
       >
         <textarea
-          autoFocus
+          ref={(field) => field?.focus()}
           rows={2}
           value={comment}
           placeholder={t("annotations.placeholder")}
@@ -228,53 +229,52 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
             }
           }}
         />
-        <button type="submit" className="cv-annotation-add" disabled={!comment.trim()}>
+        <Button bare type="submit" className="cv-annotation-add" disabled={!comment.trim()}>
           {t("annotations.add")}
-        </button>
+        </Button>
       </form>,
       doc.body,
     );
   return createPortal(
     <>
-    <button
-      ref={chip}
-      style={where}
-      type="button"
-      className="cv-selection-reply ui-glass"
-      data-look={current}
-      data-hidden={hidden ? "true" : undefined}
-      aria-hidden={hidden ? true : undefined}
-      aria-label={label}
-      // tooltip-allow: only the icon look has a tooltip; the chip look shows its words and has none.
-      title={current === "icon" ? label : undefined}
-      // Pressing the chip keeps the selection it quotes.
-      onPointerDown={(event) => event.preventDefault()}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={quote}
-    >
-      <Quote size={14} />
-      {current === "chip" && <span>{label}</span>}
-    </button>
-    <button
-      type="button"
-      className="cv-selection-comment ui-glass"
-      data-look={current}
-      data-hidden={hidden ? "true" : undefined}
-      // Beside Reply, at its right edge (the chip's own width, measured with it).
-      style={
-        placed
-          ? { left: placed.left + (chip.current?.offsetWidth ?? 0) + 4, top: placed.top }
-          : { visibility: "hidden", pointerEvents: "none", left: 0, top: 0 }
-      }
-      aria-label={t("annotations.comment")}
-      title={current === "icon" ? t("annotations.comment") : undefined}
-      onPointerDown={(event) => event.preventDefault()}
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={startComment}
-    >
-      <Icon name="agent.chat" size={14} />
-      {current === "chip" && <span>{t("annotations.comment")}</span>}
-    </button>
+      <button
+        ref={chip}
+        style={where}
+        type="button"
+        className="cv-selection-reply ui-glass"
+        data-look={current}
+        data-hidden={hidden ? "true" : undefined}
+        aria-hidden={hidden ? true : undefined}
+        aria-label={label}
+        // tooltip-allow: only the icon look has a tooltip; the chip look shows its words and has none.
+        title={current === "icon" ? label : undefined}
+        // Pressing the chip keeps the selection it quotes.
+        onPointerDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={quote}
+      >
+        <Quote size={14} />
+        {current === "chip" && <span>{label}</span>}
+      </button>
+      <Button
+        bare
+        className="cv-selection-comment ui-glass"
+        data-look={current}
+        data-hidden={hidden ? "true" : undefined}
+        // Beside Reply, at its right edge (the chip's own width, measured with it).
+        style={
+          placed
+            ? { left: placed.left + (chip.current?.offsetWidth ?? 0) + 4, top: placed.top }
+            : { visibility: "hidden", pointerEvents: "none", left: 0, top: 0 }
+        }
+        aria-label={t("annotations.comment")}
+        onPointerDown={(event) => event.preventDefault()}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={startComment}
+      >
+        <Icon name="agent.chat" size={14} />
+        {current === "chip" && <span>{t("annotations.comment")}</span>}
+      </Button>
     </>,
     doc.body,
   );

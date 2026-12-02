@@ -3,6 +3,7 @@
 // that edits the comment in place and a trash can that deletes it (as the Codex app draws them).
 import { useState } from "react";
 import { useT } from "../i18n";
+import { Button } from "../../../ui/Button";
 import { Icon } from "../icons/Icon";
 import { Pencil } from "./icons";
 import { editAnnotation, removeAnnotation, useAnnotations, type Annotation } from "./annotations";
@@ -25,7 +26,8 @@ function AnnotationRow({ chat, one, index }: { chat: string; one: Annotation; in
         {editing ? (
           <textarea
             className="cv-annotation-edit"
-            autoFocus
+            aria-label={t("annotations.edit")}
+            ref={(field) => field?.focus()}
             value={draft}
             rows={2}
             onChange={(event) => setDraft(event.target.value)}
@@ -46,8 +48,8 @@ function AnnotationRow({ chat, one, index }: { chat: string; one: Annotation; in
         )}
       </div>
       <div className="cv-annotation-actions">
-        <button
-          type="button"
+        <Button
+          bare
           className="cv-iconbtn cv-iconbtn--compact"
           aria-label={t("annotations.edit")}
           onClick={() => {
@@ -56,15 +58,15 @@ function AnnotationRow({ chat, one, index }: { chat: string; one: Annotation; in
           }}
         >
           <Pencil size={14} />
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          bare
           className="cv-iconbtn cv-iconbtn--compact"
           aria-label={t("annotations.delete")}
           onClick={() => removeAnnotation(chat, one.id)}
         >
           <Icon name="action.delete" size={14} />
-        </button>
+        </Button>
       </div>
     </li>
   );
@@ -85,15 +87,10 @@ export function AnnotationsCard({ chat }: { chat: string }) {
           ))}
         </ol>
       )}
-      <button
-        type="button"
-        className="cv-annotations-chip"
-        aria-expanded={open}
-        onClick={() => setOpen((was) => !was)}
-      >
+      <Button bare className="cv-annotations-chip" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
         <Icon name="agent.chat" size={14} />
         <span>{t("annotations.count", { count: list.length })}</span>
-      </button>
+      </Button>
     </div>
   );
 }

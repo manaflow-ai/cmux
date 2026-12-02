@@ -46,10 +46,7 @@ export default agentPaneEntry({
   area: "Agent pane",
   height: 640,
   widths: { narrow: 400, normal: 760 },
-  covers: [
-    "agent-session/acpmux/conversation/AnnotationsCard.tsx",
-    "agent-session/acpmux/conversation/annotations.ts",
-  ],
+  covers: ["agent-session/acpmux/conversation/AnnotationsCard.tsx", "agent-session/acpmux/conversation/annotations.ts"],
   variants: {
     "comment-chip": {
       note: "Selecting reply text shows Comment beside Reply.",

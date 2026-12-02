@@ -9794,11 +9794,11 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: calc(6 * var(--ui-px, 1px));
+  gap: var(--ds-space-1);
   width: min(calc(320 * var(--ui-px, 1px)), calc(100% - 16 * var(--ui-px, 1px)));
   padding: calc(8 * var(--ui-px, 1px));
   border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
-  border-radius: 10px;
+  border-radius: var(--ds-radius-popup);
   --glass-tint: color-mix(in srgb, var(--glass-surface) 96%, transparent);
   --glass-backdrop: blur(var(--glass-frost)) saturate(var(--ds-glass-saturation));
   --glass-elevation: var(--elevation-2);
@@ -9819,9 +9819,9 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 }
 .cv-annotation-add {
   height: calc(24 * var(--ui-px, 1px));
-  padding-inline: calc(10 * var(--ui-px, 1px));
+  padding-inline: var(--ds-space-2);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--ds-radius-md);
   background: var(--agent-text);
   color: var(--agent-page-bg, var(--glass-surface));
   font: inherit;
@@ -9833,8 +9833,8 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: calc(6 * var(--ui-px, 1px));
-  margin-bottom: calc(6 * var(--ui-px, 1px));
+  gap: var(--ds-space-1);
+  margin-bottom: var(--ds-space-1);
 }
 .cv-annotations-list {
   box-sizing: border-box;
@@ -9845,7 +9845,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   padding: calc(4 * var(--ui-px, 1px)) calc(8 * var(--ui-px, 1px));
   list-style: none;
   border: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   --glass-tint: color-mix(in srgb, var(--glass-surface) 96%, transparent);
   --glass-backdrop: blur(var(--glass-frost)) saturate(var(--ds-glass-saturation));
   color: var(--agent-text);
@@ -9856,7 +9856,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
   display: grid;
   grid-template-columns: auto 1fr auto;
   gap: calc(8 * var(--ui-px, 1px));
-  padding: calc(6 * var(--ui-px, 1px)) 0;
+  padding: var(--ds-space-1) 0;
 }
 .cv-annotation + .cv-annotation {
   border-top: var(--cmux-hairline, 0.5px) solid var(--acpmux-composer-edge);
@@ -9882,7 +9882,7 @@ button.cv-worked.is-toggle:is(:hover, :focus-visible) * {
 .cv-annotation-actions {
   display: flex;
   align-items: flex-start;
-  gap: calc(2 * var(--ui-px, 1px));
+  gap: var(--ds-space-1);
 }
 .cv-annotations-chip {
   display: inline-flex;
