@@ -9,7 +9,12 @@ The cases need this tree's cmux-tui (`SameTreeDaemonBinary`). `swift-test-cloud-
 - the tree is not published;
 - the fetch failed after placing the binary, so its companions are missing.
 
-Without a binary, the suite's trait skips every case. A run in which no case ran gives no verdict, and it is never a pass. The same holds for a run whose cases did not fit before the job's deadline (`JOB_END_EPOCH`). In these cases the script writes the reason to `CLOUD_BRING_BACK_NO_VERDICT` (`GITHUB_ENV`) and ends its own step green, and this step fails with:
+Without a binary, the suite's trait skips every case. A run in which no case ran gives no verdict, and it is never a pass. The same holds for:
+
+- a run whose cases did not fit before the job's deadline (`JOB_END_EPOCH`) or the step's own timeout (`CLOUD_BRING_BACK_STEP_SECONDS`);
+- a `swift test list` that still fails on SwiftPM's package state after two more tries (the signature `swift-test-with-hang-sampler.sh` retries).
+
+In these cases the script writes the reason to `CLOUD_BRING_BACK_NO_VERDICT` (`GITHUB_ENV`) and ends its own step green, and this step fails with:
 
 ```
 ::error title=CloudBringBack no verdict::required tests did not run: ...
@@ -28,7 +33,12 @@ The red needs its own step because of how the readers of a failed step treat it:
 
   The job still fails, so the range summary still lists it.
 
-Two other readers already treat `required tests did not run` as a run that is not whole, never a pass and never a base red: `test_reds.py` and `base_red_excuse.py` (`NO_RESULT`). The fleet suite lanes print the same line for a suite whose cases skipped for the missing cmux-tui (`package-test-lane.sh`, #26870).
+Other readers already treat `required tests did not run` as a run that is not whole, never a pass and never a base red:
+
+- `test_reds.py` (`NO_RESULT`), and `base_red_excuse.py` through it.
+- `next_batch.py`, for which "cmux-next swift test" is a heavy check: the line reads as truncated, so the job is never a base red and the batch is not green. It gets one rerun, then the batch is bisected.
+
+The fleet suite lanes print the same line for a suite whose cases skipped for the missing cmux-tui (`package-test-lane.sh`, #26870).
 
 ## Known gap: the fleet route
 
