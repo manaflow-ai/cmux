@@ -68,12 +68,12 @@ pub mod services;
 pub mod site_data;
 pub mod size_release;
 pub mod surface;
-pub mod tab_agent_screen;
 pub mod tab_snapshots;
 pub mod traffic;
 pub mod try_pr;
 pub mod viewport_link;
 pub mod viewport_sync;
 
+mod daemon_trace;
 mod side_completion;
 mod workspace_cache;
