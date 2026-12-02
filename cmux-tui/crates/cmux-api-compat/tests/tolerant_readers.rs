@@ -50,11 +50,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "intended strict: TransportHandshake is the auth frame (a bearer token and ticket; nothing else is read before auth)",
     ),
     (
-        "cmux-tui/crates/acpmux/src/protocol/composer_status.rs",
-        2,
-        "StatusKind, FactKind: become `#[serde(other)] Unknown` once renderers skip it",
-    ),
-    (
         "cmux-tui/crates/cmux-pane-protocol/src/token.rs",
         2,
         "intended strict: signed token Header and Claims",
@@ -63,32 +58,6 @@ const STRICT_READERS: &[(&str, usize, &str)] = &[
         "cmux-tui/crates/cmux-terminal-host-protocol/src/terminal_host_protocol.rs",
         2,
         "TerminalExitOutcome, TerminalExit: drop deny_unknown_fields",
-    ),
-    ("cmux-tui/crates/acpmux/src/wireguard.rs", 1, "StaticPeer: drop deny_unknown_fields"),
-    (
-        "cmux-tui/crates/acpmux/src/placement/sub_fork_wire.rs",
-        1,
-        "Frame: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/acpmux/src/protocol/auth.rs",
-        1,
-        "SessionAuthLoginKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/acpmux/src/protocol/here.rs",
-        1,
-        "HereKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/acpmux/src/protocol/session.rs",
-        1,
-        "RetryKind: becomes `#[serde(other)] Unknown`",
-    ),
-    (
-        "cmux-tui/crates/cmux-auto-session/src/wire/owner.rs",
-        1,
-        "AssignmentKind: becomes `#[serde(other)] Unknown`",
     ),
     (
         "cmux-tui/crates/cmux-home-rules/src/mapping/wire.rs",
