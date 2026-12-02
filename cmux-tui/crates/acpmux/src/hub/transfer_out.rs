@@ -386,8 +386,28 @@ pub(super) mod transfer_precopy;
 /// turn lock is fair, so a prompt queued before the move runs first; the queue's later prompts
 /// move with the chat.
 const AFTER_TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
-/// How often a move that waits for the running turn looks again for a turn that holds no lock.
-const AFTER_TURN_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// A move that waits for the running turn wakes when it ends (`Session::turn_ended_wake`); this
+/// is only the backstop for a turn row cleared by a path that does not wake it.
+const AFTER_TURN_BACKSTOP: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Counts an `--after-turn` move as waiting on its chat while it lives (`Session::move_waits`):
+/// queued prompts neither start nor steer meanwhile. Dropped when the move holds the lock (it
+/// marks the chat moving next) or gives up; then the queue looks at its head again.
+struct MoveWaits<'a>(&'a Session);
+
+impl<'a> MoveWaits<'a> {
+    fn enter(session: &'a Session) -> Self {
+        session.move_waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(session)
+    }
+}
+
+impl Drop for MoveWaits<'_> {
+    fn drop(&mut self) {
+        self.0.move_waits.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        self.0.queue_moved.notify_waiters();
+    }
+}
 
 /// How long a `transfer_begin` with `afterTurn` waits for the running turn: its
 /// `afterTurnTimeoutMs` (the mover's `--timeout`), at most [`AFTER_TURN_WAIT`]; that when absent.
@@ -683,7 +703,15 @@ impl Hub {
                 );
                 transfer_error("busy", why)
             };
+            // From here no queued prompt starts or steers a turn ahead of this move: with prompts
+            // coming steadily, each would start the next turn in the gap after one ended and the
+            // move would wait out its whole bound (the ring probe's 180 s stall, 2026-11-30).
+            let _waits = MoveWaits::enter(session);
             loop {
+                // Enabled before the turn is read, so a turn that ends in between wakes it.
+                let ended = session.queue_moved.notified();
+                tokio::pin!(ended);
+                ended.as_mut().enable();
                 let left = deadline.saturating_duration_since(tokio::time::Instant::now());
                 let Ok(guard) = tokio::time::timeout(left, session.turn_lock.lock()).await else {
                     return Err(busy());
@@ -695,7 +723,8 @@ impl Hub {
                 if tokio::time::Instant::now() >= deadline {
                     return Err(busy());
                 }
-                tokio::time::sleep(AFTER_TURN_POLL).await;
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                let _ = tokio::time::timeout(left.min(AFTER_TURN_BACKSTOP), ended).await;
             }
         } else {
             None
@@ -1285,3 +1314,7 @@ mod fencing_tests;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_out_after_turn_wait_tests.rs"]
 mod after_turn_wait_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "transfer_out_after_turn_wake_tests.rs"]
+mod after_turn_wake_tests;

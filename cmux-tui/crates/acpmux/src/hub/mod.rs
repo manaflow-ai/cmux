@@ -2646,15 +2646,11 @@ impl Hub {
             queue: StdMutex::new(Vec::new()),
             prepared: StdMutex::new(std::collections::VecDeque::new()),
             prepared_done: StdMutex::new(std::collections::VecDeque::new()),
-            cloud_generation: AtomicU64::new(
-                std::env::var("CMUX_CLOUD_GENERATION")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0),
-            ),
+            cloud_generation: AtomicU64::new(session::cloud_generation_env()),
             team_information: Default::default(),
             queue_moved: Notify::new(),
             moving: StdMutex::new(moving),
+            move_waits: Default::default(),
             ownership_epoch: AtomicU64::new(0),
             ownership_epoch_valid: AtomicBool::new(true),
             transfer_authority: StdMutex::new(Some((0, false))),
