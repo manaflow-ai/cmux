@@ -49,8 +49,6 @@ export function newTabStart(
         ? undefined
         : defaultHarness(agents, lastAgent);
   if (!harness) return { harness, snapshot };
-  const pickedEffort =
-    harness === picked && remembered?.effort && remembered.effort !== "default" ? remembered.effort : undefined;
   return {
     harness,
     snapshot: {
@@ -67,7 +65,6 @@ export function newTabStart(
             : undefined) ??
           defaultModel(harness, snapshot.catalog, undefined, folder, true) ??
           "default",
-        ...(pickedEffort ? { pendingEffort: pickedEffort } : {}),
       },
     },
   };

@@ -46,8 +46,6 @@ import "./NextStepCard.css";
 /// answer may wait in the queue behind a running turn, where no row settles it until the turn ends
 /// (Leo, 2026-11-17, on a card that kept its buttons after "Plugged in": "after i click the
 /// behaviour is very weird"). A send that fails brings the buttons back with "not sent".
-/// The agent's own wrap-up call (wrapUp.ts) adds its recap, muted at the top of the same box
-/// (reference claude/web/october-recap-card); with no question the box holds the recap alone.
 /// It is drawn as the question card (QuestionCard.tsx, Lucas 2026-11-24: one look for every ask): the
 /// "Needs your input" line (with close where it can be dismissed), the question as the title, the
 /// answers as numbered rows where a click (or its number key) sends, the arrow on the row ⌘↩ sends,
@@ -133,7 +131,6 @@ export const NextStepCard = memo(function NextStepCard({
     line?: string;
     note?: string;
   }>();
-  // A recap alone has no answer to send, so it leaves ⌘↩ to the composer.
   const shown = answer ?? givenAnswer(state);
   const settled = shown !== undefined || superseded;
   const pending = !settled && onAnswer !== undefined && ask.options.length > 0;
@@ -189,15 +186,13 @@ export const NextStepCard = memo(function NextStepCard({
     observer.observe(element);
     return () => observer.disconnect();
   }, [ask.question, ask.detail, whole, settled]);
-  const recap = ask.recap ? <p className="acpmux-next-step__recap">{inlineText(ask.recap)}</p> : null;
-  // A wrap-up with nothing to decide (wrapUp.ts): the recap alone, in the same box.
-  if (!ask.question) return recap ? <div className="acpmux-next-step acpmux-next-step--recap">{recap}</div> : null;
+  // A wrap-up with nothing to decide (wrapUp.ts) draws nothing: its recap is the agent's answer.
+  if (!ask.question) return null;
   if (settled) {
     // An answer the card made up (Yes, Not now) reads in the pane's words.
     const made = ask.options.find((option) => option.key && option.label === shown)?.key;
     return (
       <div className="acpmux-question-answered acpmux-next-step acpmux-next-step--answered">
-        {recap}
         <span className="acpmux-hidden-label">{t("question.answered")}</span>
         <div className="acpmux-question-answered-item">
           <span className="acpmux-question-answered-prompt">
@@ -271,7 +266,6 @@ export const NextStepCard = memo(function NextStepCard({
         </span>
         {onDismiss && <CardDismiss label={t("message.dismiss")} onDismiss={onDismiss} />}
       </div>
-      {recap}
       <div ref={textRef} className="acpmux-next-step__text" data-whole={whole || undefined}>
         <p className="acpmux-next-step__question">
           {chip}
