@@ -68,6 +68,16 @@ void RememberPopup(int opener, int popup_id, const std::string& url, int disposi
   pending_popups().Remember(opener, std::move(popup));
 }
 
+void RememberLinkOpen(int opener, const std::string& url, int disposition, bool user_gesture) {
+  PendingPopup popup;
+  popup.popup_id = PendingPopups::kLinkOpen;
+  popup.url = url;
+  popup.disposition = disposition;
+  popup.user_gesture = user_gesture;
+  popup.at_ms = NowMs();
+  pending_popups().Remember(opener, std::move(popup));
+}
+
 void AbortPopup(int opener, int popup_id) {
   pending_popups().Abort(opener, popup_id);
 }

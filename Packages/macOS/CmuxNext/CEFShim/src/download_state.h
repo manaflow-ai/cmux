@@ -215,6 +215,23 @@ class PendingPopups {
     return false;
   }
 
+  // The link open (kLinkOpen) a tab with no opener belongs to: the oldest live
+  // one of any page whose URL is exactly `url`; `opener` gets its page. False
+  // for an unknown (empty) URL, as for Take. Popups are never taken here: a
+  // popup goes only with a tab its own page opened.
+  bool TakeLinkOpen(const std::string& url, int64_t now_ms, int* opener, PendingPopup* out) {
+    Expire(now_ms);
+    if (url.empty()) return false;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+      if (entries_[i].popup.popup_id != kLinkOpen || entries_[i].popup.url != url) continue;
+      *opener = entries_[i].opener;
+      *out = std::move(entries_[i].popup);
+      entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(i));
+      return true;
+    }
+    return false;
+  }
+
   // The opener closed.
   void Forget(int opener) {
     for (size_t i = 0; i < entries_.size();) {
@@ -251,13 +268,19 @@ class PendingPopups {
 // What a tab Chromium created itself says at its AFTER_CREATED: b's packing,
 // opener << 32 | user_gesture << 16 | disposition, with the popup's window
 // features and target URL. `opener` is the new tab's opener (0 when it has
-// none) and `visible` its pending URL. A tab with no opener gets 0.
+// none) and `visible` its pending URL. A tab with no opener is the tab of a
+// link its page opened (Command-click, middle click: OpenURLFromTab, which
+// gives the new tab no opener) when a live link open has its URL: it names
+// that page, the click's disposition and gesture. Any other tab with no
+// opener gets 0.
 inline int64_t TakeCreatedBy(PendingPopups& popups, int opener, const std::string& visible, int64_t now_ms,
                              std::string* features, std::string* url) {
+  PendingPopup popup;
+  bool found = false;
+  if (opener <= 0) found = popups.TakeLinkOpen(visible, now_ms, &opener, &popup);
   if (opener <= 0) return 0;
   int disposition = 0;
-  PendingPopup popup;
-  if (popups.Take(opener, visible, now_ms, &popup)) {
+  if (found || popups.Take(opener, visible, now_ms, &popup)) {
     disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
     *features = popup.features;
     *url = popup.url;
