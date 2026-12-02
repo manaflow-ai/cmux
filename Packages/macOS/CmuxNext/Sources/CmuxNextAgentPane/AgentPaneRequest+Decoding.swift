@@ -123,6 +123,18 @@ extension AgentPaneRequest {
                   let data = try? JSONSerialization.data(withJSONObject: params),
                   let text = String(data: data, encoding: .utf8) else { self = .unsupported(method); return }
             self = .uiPointerReport(text)
+        case "newTab.toolbarMenu":
+            let number: (String) -> Double? = { key in
+                guard let value = params?[key], !(value is Bool), let double = (value as? NSNumber)?.doubleValue, double.isFinite else { return nil }
+                return double
+            }
+            if let button = (params?["button"] as? String).flatMap(AgentPaneNewTabToolbarButton.init(rawValue:)),
+               let x = number("x"), let y = number("y"), let width = number("width"), let height = number("height"),
+               width > 0, height > 0 {
+                self = .newTabToolbarMenu(button: button, x: x, y: y, width: width, height: height)
+            } else {
+                self = .unsupported(method)
+            }
         case "pane.saveLog":
             if let save = AgentPaneSave(text: params?["text"], suggestedName: params?["suggestedName"], kind: .log) {
                 self = .saveFile(save)

@@ -17,12 +17,8 @@ import Foundation
 ///   `cd '<folder>' && clear` typed into it (`changeDirectoryLine`, which refuses a folder
 ///   that could edit the shell line), as Duplicate Workspace and Open Folder do.
 extension LiveWorkspaceCreationBackend: AgentChatsBackend {
-    /// First page of the Chats list: a small recency window for fast first paint; older pages load
-    /// in larger chunks as the reader scrolls (Leo: "why not just have recency for
-    /// workspaces/chats? like no more than a dozen or so, but regardless, load fast").
-    nonisolated static let firstChatPageSize = 16
-    /// Older pages read after the first page.
-    nonisolated static let chatPageSize = 50
+    /// The page size of the Chats list.
+    nonisolated static let chatPageSize = 100
 
     public func canListAgentChats(on macID: String) -> Bool {
         canManage(on: macID) && acpmux?.isReady == true
@@ -38,8 +34,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         }
         // acpmux drops side chats and sessions another chat's agent started (`topLevelOnly`)
         // before it pages; `listing` drops a peer's chats.
-        let limit = cursor == nil ? Self.firstChatPageSize : Self.chatPageSize
-        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(limit))]
+        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(Self.chatPageSize))]
         if let cursor { params["cursor"] = .string(cursor) }
         let reply: JSONValue
         do {
@@ -50,6 +45,31 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             throw ConnectionInterrupted()
         }
         return Self.chatPage(reply)
+    }
+
+    /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
+    /// chat acpmux tells this phone about (`_acpmux/session_changed`, a follow, a page).
+    public func agentChatsRevision(on macID: String) -> Int {
+        guard canManage(on: macID), let acpmux else { return 0 }
+        return acpmux.listRevision
+    }
+
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        guard canManage(on: macID), let acpmux else { return AgentChatChanges(revision: revision, ids: []) }
+        return AgentChatChanges(revision: acpmux.listRevision, ids: acpmux.changedSessions(since: revision))
+    }
+
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? {
+        guard canManage(on: macID), let session = acpmux?.sessions[id] else { return nil }
+        return Self.live(session)
+    }
+
+    /// The hub's row of a chat as the list's live state, read as ``listing(_:)`` reads a page's row.
+    nonisolated static func live(_ session: AcpmuxSession) -> AgentChatLive {
+        AgentChatLive(id: session.id, title: (session.title ?? session.lastPrompt).map { String($0.prefix(200)) },
+                      status: session.status, updatedAt: session.updatedAt,
+                      lastPrompt: session.lastPrompt.map { String($0.prefix(500)) },
+                      archived: session.archived, local: session.peer == nil)
     }
 
     /// A `_acpmux/sessions` reply as the list's page.

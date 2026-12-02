@@ -37,7 +37,9 @@ import { historyPages } from "../queue/historyPages";
 import type { AllChatsPage } from "../newtab/allChatsListModel";
 import { newTabScreenActions } from "../newtab/screenActions";
 import { cloudSendAgent } from "../cloudModePick";
-import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
+import { cloudAgentPick, cloudStartPick } from "../cloudAgentPick";
+import type { CloudLastPick } from "../cloudLastPick";
+import type { NewChatModeBucket } from "../newChatMode";
 import { jumpSide } from "../jumpPlace";
 import type { ComposerPlace } from "../composerPlace.experiment";
 import { StyleSwitch } from "../newtab/StyleSwitch";
@@ -271,6 +273,8 @@ export type PaneBodyDeps = NewTabShown &
     cloudSendHeld: boolean;
     cloudPageHeld: boolean;
     cloudRetryFolder: React.RefObject<{ cwd: string } | { home: true } | undefined>;
+    cloudLast: CloudLastPick | undefined;
+    modeFor: (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined;
     sendToCloud: SendToCloud;
     sandboxing: boolean;
     startSandbox: (text: string, attachmentCount: number, harness: string | undefined) => string | boolean;
@@ -507,9 +511,12 @@ export type PaneBodyDeps = NewTabShown &
 /// where the floating stack lies (bottomStack.css `[data-dock=float] > .acpmux-dock`). The dock is
 /// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
 /// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
-/// (gallery-health `agent-pane.new-tab` undeclared layout move).
+/// (gallery-health `agent-pane.new-tab` undeclared layout move). Transparent too, as PARKED_STYLE: a
+/// fit label that sets `visibility: visible` (composerLocation.css) still painted under a hidden dock,
+/// and the New Tab suggestions' glass, which no longer keeps its underlay there, would show it.
 const PARKED_DOCK_STYLE = {
   visibility: "hidden",
+  opacity: 0,
   position: "absolute",
   right: 0,
   bottom: 0,
@@ -602,6 +609,8 @@ export function drawPaneBody({
   cloudSendHeld,
   cloudPageHeld,
   cloudRetryFolder,
+  cloudLast,
+  modeFor,
   sendToCloud,
   sandboxing,
   startSandbox,
@@ -1066,18 +1075,22 @@ export function drawPaneBody({
                                   // Cloud's own pick, with its mode, never this Mac's.
                                   ...(() => {
                                     const family = snapshot.catalog.find((entry) => entry.id === harness)?.family;
-                                    const pick = cloudStartPick({
-                                      harness,
-                                      ...(model ? { model } : {}),
-                                      ...(family ? { family } : {}),
-                                    });
+                                    const pick = cloudStartPick(
+                                      {
+                                        harness,
+                                        ...(model ? { model } : {}),
+                                        ...(family ? { family } : {}),
+                                      },
+                                      cloudLast ?? null,
+                                    );
                                     return {
                                       ...cloudSendAgent(
                                         snapshot.catalog.find((entry) => entry.id === pick.harness)?.family ??
                                           pick.harness,
                                         pick.harness,
                                         pick.model,
-                                        (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
+                                        (cloudAgentPick() ?? cloudLast) !== undefined,
+                                        modeFor("cloud", pick.harness) ?? null,
                                       ),
                                       ...(pick.effort && pick.effort !== "default" ? { effort: pick.effort } : {}),
                                     };

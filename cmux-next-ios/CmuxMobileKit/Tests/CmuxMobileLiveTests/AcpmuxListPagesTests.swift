@@ -153,7 +153,7 @@ import Testing
         let bound = Task { await hub.bind(mac) }
         // Ready while the later pages are still on their way.
         #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
-        #expect(mac.params("_acpmux/watch")?["limit"] as? Int == AcpmuxHub.firstPageRows)
+        #expect(mac.params("_acpmux/watch")?["limit"] as? Int == 100)
         #expect(hub.sessions.count == 100)
         #expect(hub.sessions["s0"] != nil && hub.sessions["s120"] == nil)
 

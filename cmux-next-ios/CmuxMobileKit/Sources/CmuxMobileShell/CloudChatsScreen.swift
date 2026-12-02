@@ -288,10 +288,9 @@ private struct CloudMachineChatsScreen: View {
     @State private var starting = false
     @State private var startFailed = false
     @State private var startError = ""
-    /// How many of the machine's chats the list draws, newest first (starts with a tight recency
-    /// window for fast first paint, then grows by ``CloudChatList/pageSize`` on scroll, on the
-    /// shared ``PagedList``). Kept over a reconnect.
-    @State private var shown = CloudChatList.firstPageSize
+    /// How many of the machine's chats the list draws, newest first (a page more as the reader nears
+    /// the end, on the shared ``PagedList``). Kept over a reconnect.
+    @State private var shown = CloudChatList.pageSize
     /// The `shown` the drawn page was read for: below `shown`, a page more is on its way.
     @State private var pageShown = 0
     /// The last list read failed: keep the last page and offer Retry.
@@ -303,6 +302,8 @@ private struct CloudMachineChatsScreen: View {
     @State private var listRequest = 0
     /// nil until this account, team, Mac and machine have returned a valid page.
     @State private var page: CloudChatList.CachedPage?
+    @State private var listed: CloudChatList.Listed?
+    @State private var loadedOlder = false
 
     init(live: LiveCoordinator?, macID: String, machine: CloudChatMachine, macName: String,
          preferredSession: String?, cachedList: LastKnownList?) {
@@ -312,9 +313,11 @@ private struct CloudMachineChatsScreen: View {
         self.macName = macName
         self.preferredSession = preferredSession
         self.cachedList = cachedList
-        let cached = cachedList?.read(CloudChatList.CachedPage.self)
-        _page = State(initialValue: cached)
-        _pageShown = State(initialValue: cached?.rows.count ?? 0)
+        if let cached = cachedList?.read(CloudChatList.CachedPage.self) {
+            let rows = Array(cached.rows.prefix(CloudChatList.pageSize))
+            _page = State(initialValue: .init(rows: rows, hasOlder: false))
+            _pageShown = State(initialValue: CloudChatList.pageSize)
+        }
     }
 
     var body: some View {
@@ -340,7 +343,7 @@ private struct CloudMachineChatsScreen: View {
                     hasOlder: page.hasOlder, pageShown: pageShown, shown: shown, failure: moreError)
                 CloudMachineChatsList(state: state, shown: $shown, select: { selectedSession = $0 },
                                       retry: { moreError = nil; listRetry += 1 }, refresh: { await refreshList() },
-                                      readAheadScreens: 0.5)
+                                      waitsForScroll: true)
                     .safeAreaInset(edge: .top, spacing: 0) { notices(listErrorOnTop: !state.readsOlder) }
             } else {
                 // Nothing read yet for this machine: what to say, if anything, and no rows.
@@ -397,7 +400,7 @@ private struct CloudMachineChatsScreen: View {
         .task(id: ListRead(ready: relay?.hub.isReady == true, revision: relay?.hub.listRevision ?? 0,
                            shown: shown, retry: listRetry)) {
             guard let hub = relay?.hub, hub.isReady else { return }
-            await readList(hub, settle: page != nil)
+            await readList(hub, settle: listed != nil)
         }
         // placeholder-ok: a New Chat the user tapped is starting; there is no chat to show yet.
         .overlay { if starting { CmuxSpinner(label: Text("Starting chat…")) } }
@@ -417,28 +420,43 @@ private struct CloudMachineChatsScreen: View {
         }
     }
 
-    /// Reads the first `shown` chats. A failed read keeps the last page visible and offers Retry.
-    private func readList(_ hub: AcpmuxHub, settle: Bool) async {
+    /// A failed read keeps the last page visible and offers Retry.
+    private func readList(_ hub: AcpmuxHub, settle: Bool, reset: Bool = false) async {
         listRequest += 1
         let request = listRequest
-        if settle { try? await Task.sleep(for: .milliseconds(250)) }
-        guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
         let asked = shown
+        let cursor = !reset && asked > pageShown ? listed?.nextCursor : nil
+        if settle, cursor == nil { try? await Task.sleep(for: .milliseconds(250)) }
+        guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
         do {
-            let page = try await CloudChatList.newest(hub, shown: asked)
+            let reply = try await CloudChatList.read(hub, after: cursor)
             guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
-            let snapshot = CloudChatList.CachedPage(rows: page.sessions(in: hub).map(CloudChatList.CachedRow.init),
-                                                    hasOlder: page.hasOlder)
+            var result = listed ?? reply
+            if cursor != nil {
+                result.append(reply)
+                loadedOlder = true
+            } else if loadedOlder {
+                result.updateFront(reply)
+            } else {
+                result = reply
+                loadedOlder = false
+            }
+            listed = result
+            let snapshot = CloudChatList.CachedPage(rows: result.sessions(in: hub).map(CloudChatList.CachedRow.init),
+                                                    hasOlder: result.hasOlder)
             self.page = snapshot
             pageShown = asked
             listError = nil
             moreError = nil
-            cachedList?.save(snapshot)
+            if cursor == nil {
+                cachedList?.save(CloudChatList.CachedPage(rows: reply.sessions(in: hub).map(CloudChatList.CachedRow.init),
+                                                        hasOlder: reply.hasOlder))
+            }
         } catch {
             guard !Task.isCancelled, request == listRequest, hub === relay?.hub else { return }
             // A page more that failed says so at the list's end (Try Again); a failed read of the
             // chats drawn says so over them.
-            if self.page?.hasOlder == true, asked > pageShown {
+            if cursor != nil {
                 moreError = "Couldn't load older chats."
             } else {
                 listError = "Couldn't load chats. Try again."
@@ -448,7 +466,7 @@ private struct CloudMachineChatsScreen: View {
 
     /// Pull to refresh: the list read again on a live link, else the machine connected again.
     private func refreshList() async {
-        if let hub = relay?.hub, hub.isReady { await readList(hub, settle: false) }
+        if let hub = relay?.hub, hub.isReady { await readList(hub, settle: false, reset: true) }
         else { refresh += 1 }
     }
 
@@ -533,11 +551,11 @@ struct CloudMachineChatsList: View {
     /// Pull to refresh (nil: none).
     var refresh: (@MainActor () async -> Void)?
     var probe: PagedListProbe?
-    var readAheadScreens: CGFloat = 2
+    var waitsForScroll: Bool
 
     init(state: CloudChatsListState, shown: Binding<Int>, select: @escaping @MainActor (String) -> Void,
          retry: @escaping @MainActor () -> Void, refresh: (@MainActor () async -> Void)? = nil,
-         probe: PagedListProbe? = nil, readAheadScreens: CGFloat = 2) {
+         probe: PagedListProbe? = nil, waitsForScroll: Bool = false) {
         rows = state.rows
         edge = state.edge
         hasOlder = state.hasOlder
@@ -547,7 +565,7 @@ struct CloudMachineChatsList: View {
         self.retry = retry
         self.refresh = refresh
         self.probe = probe
-        self.readAheadScreens = readAheadScreens
+        self.waitsForScroll = waitsForScroll
     }
 
     var body: some View {
@@ -564,8 +582,8 @@ struct CloudMachineChatsList: View {
                                    description: Text("Tap New Chat to start one on this Cloud machine."))
         }
         .pagedIdentifier("cloudChats.list")
-        .pagedReadAheadScreens(readAheadScreens)
         .pagedProbe(probe)
+        .pagedWaitForScrollBeforeReadingOlder(waitsForScroll)
         if let refresh { list.pagedRefresh(refresh) } else { list }
     }
 }
