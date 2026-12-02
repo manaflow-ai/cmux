@@ -561,10 +561,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-braid-carrier"
-version = "0.1.0"
-
-[[package]]
 name = "cmux-braid-class"
 version = "0.1.0"
 
@@ -806,7 +802,6 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bytes",
- "cmux-braid-carrier",
  "cmux-braid-class",
  "cmux-build-space",
  "cmux-bundle",

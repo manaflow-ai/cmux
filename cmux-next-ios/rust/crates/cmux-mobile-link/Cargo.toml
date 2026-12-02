@@ -21,7 +21,6 @@ anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
 bytes.workspace = true
-cmux-braid-carrier.workspace = true
 cmux-braid-class.workspace = true
 cmux-build-space.workspace = true
 cmux-bundle.workspace = true
