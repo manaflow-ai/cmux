@@ -118,8 +118,11 @@ struct AgentPaneDocumentCoverTests {
     /// a busy fleet Mac its commit came after the test's cover went up (read as that cover's new document: no reload
     /// left to wait on, and both uncommitted-reload tests sat out their 30 s settle) or never came (the page then
     /// shows nothing once the cover goes).
-    private static func paintedWithPicture(chromium: Bool = false, loaded: Bool = false) async throws -> (AgentPaneView, NSWindow) {
+    /// `fading`: the loading state leaves in its fade, as on a Mac with a display (a headless one shows the page at once,
+    /// ``AgentPaneView/pageFades(hasNewTab:isVisible:fromKeptTail:settled:)`` with no window on screen).
+    private static func paintedWithPicture(chromium: Bool = false, loaded: Bool = false, fading: Bool = false) async throws -> (AgentPaneView, NSWindow) {
         let (view, window) = try await pane(chromium: chromium)
+        if fading { view.loadingView.leave(over: view.pageContent, fades: true) }
         if loaded {
             let page = try #require(view.page)
             try await settle(.seconds(40)) { page.loaded }
@@ -284,11 +287,10 @@ struct AgentPaneDocumentCoverTests {
     /// `loadingUp=true painted=true`, no cover, `cause=nil`).
     @Test(.timeLimit(.minutes(1)))
     func aNewDocumentDuringTheLoadingFadeIsCovered() async throws {
-        let (view, window) = try await Self.paintedWithPicture()
+        let (view, window) = try await Self.paintedWithPicture(fading: true)
         let page = try #require(view.page)
         defer { page.close(); window.close() }
-        try #require(view.loadingView.superview === view && view.loadingView.isLeaving,
-                     "the loading state left without a fade; this test needs it still fading")
+        try #require(view.loadingView.superview === view && view.loadingView.isLeaving, "the loading state's fade already ended")
         page.reload()
         #expect(view.documentCover.isShown, "a reload during the loading state's fade got no cover")
         try await Self.settle(.seconds(5)) { view.loadingView.superview !== view }
@@ -394,6 +396,7 @@ struct AgentPaneDocumentCoverTests {
             let sampler = Sampler()
             sampler.start(view)
             let start = ContinuousClock.now
+            let pidBefore = PageTermination.webContentPid(of: page.webView)
             if cause == "kill" {
                 try #require(page.killWebContentProcess(), "this WebKit has no _killWebContentProcess")
                 try await Self.settle { view.documentCover.isShown }
@@ -407,7 +410,7 @@ struct AgentPaneDocumentCoverTests {
             await Self.paintReport(view)
             let frames = sampler.stop()
             let before = sampler.before.filter { $0 == .blank }.count
-            let recovery = try #require(view.documentCover.recoveries.last, "round \(round): the cover never ended (shown=\(view.documentCover.isShown) cause=\(String(describing: view.documentCover.cause)) docsSince=\(view.documentCover.documentsSince) loaded=\(page.loaded) crashNotice=\(view.crashNotice != nil) realPicture=\(realPicture) loadingUp=\(view.loadingView.superview === view) leaving=\(view.loadingView.isLeaving) covered_ms=\(covered.milliseconds))")
+            let recovery = try #require(view.documentCover.recoveries.last, "round \(round): the cover never ended (shown=\(view.documentCover.isShown) cause=\(String(describing: view.documentCover.cause)) docsSince=\(view.documentCover.documentsSince) loaded=\(page.loaded) crashNotice=\(view.crashNotice != nil) realPicture=\(realPicture) loadingUp=\(view.loadingView.superview === view) leaving=\(view.loadingView.isLeaving) covered_ms=\(covered.milliseconds) pid_before=\(pidBefore) pid_now=\(PageTermination.webContentPid(of: page.webView)) before_alive=\(pidBefore > 0 && kill(pidBefore, 0) == 0) termination=\(String(describing: page.lastTermination)))")
             print("reload-cover: round=\(round) cause=\(cause) engine=webkit cover_ms=\(covered.milliseconds) new_document_loaded_ms=\(loaded.milliseconds) first_paint_report_ms=\(recovery.milliseconds) picture=\(recovery.picture) real_picture=\(realPicture) frames=\(frames.count) blank_before=\(before) blank=\(frames.filter { $0 == .blank }.count) picture_frames=\(frames.filter { $0 == .picture }.count) loading_frames=\(frames.filter { $0 == .loading }.count)")
             #expect(!frames.contains(.blank), "round \(round) (\(cause)): \(frames.filter { $0 == .blank }.count) of \(frames.count) sampled frames showed nothing")
             #expect(recovery.milliseconds < 10_000, "round \(round) (\(cause)): the new document took \(recovery.milliseconds) ms to paint")
