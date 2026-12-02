@@ -1,5 +1,6 @@
 import CmuxNextCompat
 import CmuxNextDesign
+import CmuxNextEngine
 import CmuxNextHostPressureTunables
 import AppKit
 import Observation
@@ -149,8 +150,17 @@ final class HostPressureService {
         lastLevel = level
     }
 
-    /// Stops one session's agent: no agent daemon answers now, so always false.
-    func stopSession(_ session: HostBudgetSession) async -> Bool { false }
+    /// Stops one session's agent (the engine's `thread.stop`, resumable); false when the engine refused
+    /// or is not running. A forced level's sessions are samples, so their Stop asks nothing.
+    func stopSession(_ session: HostBudgetSession) async -> Bool {
+        guard forced == nil, let chats = EngineChats.shared else { return false }
+        do {
+            try await chats.dispatch(EngineThreadCommand.stop(thread: session.sessionId, reason: "host pressure"))
+            return true
+        } catch {
+            return false
+        }
+    }
 
     /// The forced level's numbers (`HostBudgetVerdict.sample`).
     static func sample(_ level: HostPressureLevel) -> HostBudgetVerdict { .sample(critical: level == .critical) }
