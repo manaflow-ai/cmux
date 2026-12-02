@@ -370,14 +370,18 @@ def live_api(live: object, compares: dict[str, str], commits: list[str]) -> "Fak
     return FakeApi(routes)
 
 
-def production(sha: str, state: str = "READY") -> dict:
-    return {"target": "production", "readyState": state, "meta": {"githubCommitSha": sha}}
+def production(sha: str, state: str = "READY", name: str = "cmux") -> dict:
+    return {"name": name, "target": "production", "readyState": state, "meta": {"githubCommitSha": sha}}
 
 
 class LiveProductionBaselineTests(unittest.TestCase):
     """2026-12-02 (run 46811508130): main's guard stayed red on refused commits that were already live on cmux.com,
     so every later push was cancelled, an approved teammate merge included, and production needed a hand deploy.
-    A commit production already serves has shipped; refusing it again only blocks what comes after it."""
+    A commit production already serves has shipped; refusing it again only blocks what comes after it.
+
+    Accepted trade-off (Lawrence, 2026-12-02: "check only commits since the live deploy sha"): a refused commit
+    whose deploy went live before the cancel step reached it (the cancel step fails "went live ... roll it back")
+    is not refused again by the next push unless production is rolled back first."""
 
     def run_live(self, api: "FakeApi", env: dict[str, str] | None = None) -> tuple[int, str]:
         env = {"VERCEL_TOKEN": "t", "VERCEL_ORG_ID": "team_x"} if env is None else env
@@ -393,6 +397,17 @@ class LiveProductionBaselineTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn(f"compare/{A}...{B}?per_page=100", " ".join(url for _m, url in api.calls))
         self.assertIn("production", out)
+
+    def test_a_refused_commit_that_went_live_before_its_cancel_passes_the_next_push(self) -> None:
+        # A is a non-teammate PR without the label (refused); its deploy reached READY before the cancel.
+        api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
+        self.assertEqual(self.run_live(api)[0], 0)
+        self.assertFalse([url for _m, url in api.calls if f"commits/{A}" in url])
+
+    def test_a_live_deploy_of_another_vercel_project_keeps_the_green_baseline(self) -> None:
+        api = live_api(production(A, name="cmux-next-site"), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"},
+                       [A, B])
+        self.assertEqual(self.run_live(api)[0], 1)
 
     def test_a_live_deploy_off_mains_history_keeps_the_green_baseline(self) -> None:
         api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "diverged"}, [A, B])
@@ -423,9 +438,18 @@ class LiveProductionBaselineTests(unittest.TestCase):
     def test_the_check_step_gets_the_vercel_read_credentials(self) -> None:
         text = WORKFLOW.read_text()
         check = text[text.index("Judge the commits"):text.index("Cancel the refused")]
-        self.assertIn("VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}", check)
-        self.assertIn("VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}", check)
+        # Not on workflow_dispatch: a dry run of one commit never reads the live deploy.
+        self.assertIn("VERCEL_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_TOKEN || '' }}",
+                      check)
+        self.assertIn("VERCEL_ORG_ID: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_ORG_ID || '' }}",
+                      check)
         self.assertEqual(CFG["deploy_guard"]["production_domain"], "cmux.com")
+
+    def test_the_docs_caller_judges_from_the_same_live_deploy(self) -> None:
+        text = DOCS.read_text()
+        guard_job = text[text.index("  guard:"):text.index("  nightly:")]
+        self.assertIn("VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}", guard_job)
+        self.assertIn("VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}", guard_job)
 
 
 class CancelTests(unittest.TestCase):
