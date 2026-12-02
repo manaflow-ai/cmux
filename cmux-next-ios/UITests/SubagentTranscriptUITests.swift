@@ -180,7 +180,8 @@ final class SubagentTranscriptUITests: XCTestCase {
         attach(app, "2-not-found")
     }
 
-    /// SUB-11: the Mac goes offline mid-run: the rows stay, the footer says so, no spinner.
+    /// SUB-11: the Mac goes offline mid-run: the rows stay, the footer says so once the outage has lasted
+    /// QuietStatusGate's threshold (10 s, inside the 20 s wait), no spinner.
     @MainActor
     func testMacOfflineMidRunStopsTheFooter() {
         let app = launch("subagent", count: 20, stream: true, edge: "offline")

@@ -65,7 +65,9 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/")
 # clients/ts and config/vite-plus hold TypeScript that only the web bundles import (the Cloud page's wire types,
 # clients/ts/cloud/src/generated.ts) or lint with: nothing native reads them (cmux_next_route.py BUNDLE_INPUTS).
-WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/")
+# The root .node-version is the Node every web bundle build runs on (#44131, a BUNDLE_INPUTS entry): a new bundle,
+# hot-swapped like any web change.
+WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/|^\.node-version$")
 # String catalogs: gen-strings.mjs builds the web pages' strings from them, and a Swift string shows its source
 # text without the compiled table, so trying the change needs no build; only the translations do.
 STRINGS = re.compile(r"\.xcstrings$")
