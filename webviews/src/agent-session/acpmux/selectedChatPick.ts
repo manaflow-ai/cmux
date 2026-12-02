@@ -10,7 +10,7 @@
 //
 // Before, a pick in a started chat was that chat's only (#63966, Leo 2026-11-27: "it should purely
 // just be new tab"), so Cmd+N from a chat on Fable 5.2 opened on Opus 5.5, New Tab's own last pick.
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { chatMachine, chatPlace } from "./chatMachine";
 import { cloudLastPick, rememberCloudPick } from "./cloudLastPick";
 import { isDefaultChoice } from "./defaultChoice";
@@ -134,17 +134,49 @@ function pageHasFocus(): boolean {
   }
 }
 
-/// Notes `chat` (``noteSelectedChat``) while its page has the keyboard: now when it has it, again when
-/// its agent, model, level, folder or place changes, and each time the page takes focus. Undefined (no
-/// started chat, a harness still switching) notes nothing.
-export function useSelectedChatPick(chat: SelectedChat | undefined): void {
+function pageIsVisible(): boolean {
+  try {
+    return globalThis.document?.visibilityState === "visible";
+  } catch {
+    return false;
+  }
+}
+
+/// Notes `chat` (``noteSelectedChat``) while its page is shown or has the keyboard: when it takes
+/// focus, when its workspace/tab becomes visible (e.g. switching workspaces from the sidebar while
+/// focus stays outside the chat WebView), when its agent, model, level, folder or place changes while
+/// focused, or once its session/options load while already visible. Undefined (no started chat, a
+/// harness still switching) notes nothing.
+export function useSelectedChatPick(chat: SelectedChat | undefined, sessionId?: string): void {
   const key = chat ? JSON.stringify(chat) : "";
+  const visibleKey = chat
+    ? `${sessionId ?? ""}\u0000${chat.optionsLoaded !== false ? "1" : "0"}\u0000${chat.mode ? "1" : "0"}`
+    : "";
+  const notedVisible = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!key) return;
     const parsed = JSON.parse(key) as SelectedChat;
-    const note = () => noteSelectedChat(parsed);
-    if (pageHasFocus()) note();
+    const note = () => {
+      if (pageIsVisible()) notedVisible.current = visibleKey;
+      noteSelectedChat(parsed);
+    };
+    if (pageHasFocus()) {
+      note();
+    } else if (pageIsVisible() && notedVisible.current !== visibleKey) {
+      note();
+    }
+    const onVisibility = () => {
+      if (pageIsVisible()) {
+        note();
+      } else {
+        notedVisible.current = undefined;
+      }
+    };
     globalThis.addEventListener?.("focus", note);
-    return () => globalThis.removeEventListener?.("focus", note);
-  }, [key]);
+    globalThis.document?.addEventListener?.("visibilitychange", onVisibility);
+    return () => {
+      globalThis.removeEventListener?.("focus", note);
+      globalThis.document?.removeEventListener?.("visibilitychange", onVisibility);
+    };
+  }, [key, visibleKey]);
 }

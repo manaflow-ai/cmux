@@ -1486,6 +1486,15 @@ if [[ "${CMUX_ALLOW_LOW_SPACE_BUILD:-}" != "1" ]]; then
   echo "==> cmux-next: lifting the local build guard's floor for this build"
   export CMUX_ALLOW_LOW_SPACE_BUILD=1
 fi
+# pin-cmux-tui.sh (fetch, fetch-acpmux, the Bundle cmux-tui phase's key and path) memoizes its tree
+# keys here, addressed by commit, key script and inputs list: one reload computed the same keys
+# about ten times. An explicit CMUX_TUI_TREE_KEY_CACHE wins; set empty, every key is computed.
+if [[ -z "${CMUX_TUI_TREE_KEY_CACHE+x}" ]] &&
+  cmux_tui_key_cache="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [[ -d "$cmux_tui_key_cache" ]]; then
+  export CMUX_TUI_TREE_KEY_CACHE="$cmux_tui_key_cache/cmux-tui-tree-keys"
+  # Entries are 41 bytes, a few per commit reloaded; ones older than 30 days go (recomputed on use).
+  find "$CMUX_TUI_TREE_KEY_CACHE" -type f -mtime +30 -delete 2>/dev/null || true
+fi
 if [[ -n "${CMUX_NEXT_TUI_BIN:-}" ]]; then
   echo "==> cmux-next: bundling cmux-tui from CMUX_NEXT_TUI_BIN=$CMUX_NEXT_TUI_BIN"
 else

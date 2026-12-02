@@ -802,9 +802,16 @@ fi
 # pinned xcodegen's temp dir and, once made, the simulator device set.
 xcodegen_dir=""
 sims=""
+sim_proc_watch=""  # sim_proc_bound.py watch, once the step has its device set
 perf_udid=""
 cleanup() {
   local result=$?
+  if [[ -n "${sim_proc_watch:-}" ]]; then kill "$sim_proc_watch" 2>/dev/null || true; wait "$sim_proc_watch" 2>/dev/null || true; fi
+  if [[ -n "${work:-}" && -s "$work/sim-proc-bound.json" ]]; then
+    note "$(python3 -I scripts/ci/sim_proc_bound.py summary "$work/sim-proc-bound.json" 2>&1)" || true
+    if [[ -n "${out:-}" && -d "${out:-}" ]]; then cp "$work/sim-proc-bound.json" "$out/" || true; fi
+    result=1
+  fi
   rm -f "${TMPDIR:-/tmp}/cmux-sim-display.$$."* 2>/dev/null || true  # sim_display's answers
   # A cancelled UI test profile: stop xctrace before its simulator goes.
   if [[ -n "${profile_waiter:-}" ]]; then kill "$profile_waiter" 2>/dev/null || true; fi
@@ -901,6 +908,8 @@ sim_create() {
   local attempt udid
   for attempt in 1 2 3; do
     if udid="$(sim_create_once "$@")"; then
+      # The simulator process bound (sim_proc_bound.py) follows every device the step makes.
+      if [[ -n "${work:-}" ]]; then printf '%s\n' "$udid" >>"$work/sim-proc-udids" || true; fi
       printf '%s\n' "$udid"
       return 0
     fi
@@ -1003,11 +1012,19 @@ if [[ "$mode" != release-build && "$mode" != try && "$mode" != ui-build ]]; then
   # The step's iPhone is made before anything is built (booted after the build), so a creation that
   # cannot succeed fails the step in seconds, not after the build.
   sims="$(sim_set_dir "$work" "$(df -P "$work" | awk 'NR==2 {print $6}')")"
+  rm -f "$work/sim-proc-udids" "$work/sim-proc-bound.json"  # a kept work dir's, from another step
   sim_name=cmux-next-ios-sim
   if [[ "$mode" == screen-proof ]]; then
     sim_name="screen-proof-$(python3 -c 'import secrets; print(secrets.token_hex(8))')"
   fi
   udid="$(sim_create "$sim_name" "$device_type" "$runtime" "$sims")"
+  # A bound on the processes the step's simulators run (CMUX_SIM_PROC_CAP, default 400; a healthy app runs under
+  # 60): on 2026-12-01 one UI-test simulator held about 6,600 WebContent processes and used up its macOS user's
+  # process limit, so every other job of that user on the Mac failed to fork. Past the bound the device is shut
+  # down and the step fails with the top processes (cleanup's summary row). Guard: tests/test_sim_proc_bound.py.
+  python3 -I scripts/ci/sim_proc_bound.py watch --set-dir "$sims" --udids "$work/sim-proc-udids" \
+    --cap "${CMUX_SIM_PROC_CAP:-400}" --report "$work/sim-proc-bound.json" >/dev/null 2>&1 &
+  sim_proc_watch=$!
 fi
 # A device type with two displays (iPhone Duo, the iOS 27.2 runtime's fallback phone) refuses
 # `io UDID screenshot` and `recordVideo` with "Cannot choose between 2 displays" (exit 22) unless
