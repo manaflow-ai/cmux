@@ -104,12 +104,13 @@ jobs:
           AFTER: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.event.after }}
           BASELINE: ${{ github.event_name == 'workflow_dispatch' && 'before' || 'auto' }}
           # The docs projects have shipped only what a green docs-channels run deployed.
+          ROLE: ${{ inputs.role }}
           BASELINE_WORKFLOW: ${{ inputs.role == 'docs' && 'docs-channels.yml' || 'classic-deploy-guard.yml' }}
           # Used here only to read the commit cmux.com serves now: commits production already serves are not
           # judged again. A dispatch dry run judges one commit and never reads it.
           VERCEL_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_TOKEN || '' }}
           VERCEL_ORG_ID: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_ORG_ID || '' }}
-        run: python3 scripts/ci/classic_deploy_guard.py check --repo "$REPOSITORY" --before "$BEFORE" --after "$AFTER" --baseline "$BASELINE" --baseline-workflow "$BASELINE_WORKFLOW"
+        run: python3 scripts/ci/classic_deploy_guard.py check --repo "$REPOSITORY" --before "$BEFORE" --after "$AFTER" --baseline "$BASELINE" --baseline-workflow "$BASELINE_WORKFLOW" --role "$ROLE"
 
       # From 2026-11-22 Vercel's Git integration made no deployment at all for most main pushes (cmux.com stayed
       # on 435d8365 for hours; closing #50837 and reconnecting the Git links did not help, #72717). After a passed

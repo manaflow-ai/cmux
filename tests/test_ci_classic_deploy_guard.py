@@ -82,6 +82,21 @@ class JudgeTests(unittest.TestCase):
         refusals, _ = judge(["web/app/api/vm/route.ts"], [pr(labels=("classic-migration",), base="feat-cmux-next")])
         self.assertEqual(len(refusals), 1)
 
+    def test_docs_role_skips_commits_outside_the_docs_zone(self) -> None:
+        # the 2026-12-02 refusals that kept the nightly docs zone 15 days stale
+        for path in ("web/services/coderouter/claudeFallback.ts", ".vercelignore", "web/db/schema.ts",
+                     "web/app/api/admin/subscriptions/double-billing/handlers.ts",
+                     "web/app/[locale]/(landing)/pricing/page.tsx",
+                     "web/app/[locale]/(landing)/extensions/link/page.tsx"):
+            self.assertEqual(len(judge([path], [pr()])[0]), 1, path)  # classic push run still refuses
+            refusals, _ = guard.judge(CFG, [SHA], lambda _s, p=path: [p], lambda _s: [pr()], role="docs")
+            self.assertEqual(refusals, [], path)
+
+    def test_docs_role_still_refuses_a_docs_zone_change_without_the_label(self) -> None:
+        for path in ("web/app/[locale]/(landing)/docs/api/page.tsx", "web/data/next-docs/pages.ts", "web/next.config.ts"):
+            refusals, _ = guard.judge(CFG, [SHA], lambda _s, p=path: [p], lambda _s: [pr()], role="docs")
+            self.assertEqual(len(refusals), 1, path)
+
     def test_non_deployed_paths_pass(self) -> None:
         refusals, notices = judge(["web/tests/foo.test.ts", "web/scripts/x.ts", "web/README.md", "Sources/A.swift"],
                                   [])
