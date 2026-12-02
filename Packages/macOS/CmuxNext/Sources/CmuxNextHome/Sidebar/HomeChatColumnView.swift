@@ -64,11 +64,14 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
         return (homeLightsRow(band: HomeSidebarHeaderLayout.band) ?? reserve?.line, reserve?.clear)
     }
 
-    /// Relays out only when the traffic lights over the column changed (the page moved in its window).
+    /// Re-places Chats and compose when the traffic lights over the column changed (the page moved in its window), at
+    /// once. The lights decide only where the buttons sit, so nothing else is laid out here: a live window resize moves
+    /// the main pane on every step, and laying out the column's whole subtree (the chat and its transcript) at its size
+    /// before the panes took their new one, which the pass then laid out again, cost about 1.6 ms of a 21.7 ms step.
     func updateWindowControlsAvoidance() {
-        guard currentWindowControls != windowControls else { return }
-        needsLayout = true
-        layoutSubtreeIfNeeded()
+        let controls = currentWindowControls
+        guard controls != windowControls else { return }
+        placeButtons(controls)
     }
 
     override func viewDidMoveToWindow() {
@@ -85,8 +88,13 @@ final class HomeChatColumnView: NSView, WindowControlsAvoiding {
 
     override func layout() {
         super.layout()
-        windowControls = currentWindowControls
-        let frames = Self.buttonFrames(height: bounds.height, row: windowControls.row, over: windowControls.over,
+        placeButtons(currentWindowControls)
+    }
+
+    /// Chats and compose for `controls` (``currentWindowControls``), kept as the column's last.
+    private func placeButtons(_ controls: (row: CGRect?, over: CGRect?)) {
+        windowControls = controls
+        let frames = Self.buttonFrames(height: bounds.height, row: controls.row, over: controls.over,
                                        scale: window?.backingScaleFactor ?? 2)
         chats.frame = frames.chats
         compose.frame = frames.compose
