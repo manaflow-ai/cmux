@@ -35,7 +35,7 @@ import Testing
         #expect(!windows.isTransitioning(window))
         // A transition AppKit gives up on ends too (its delegate hears `windowDidFailToEnterFullScreen`).
         center.post(name: NSWindow.willEnterFullScreenNotification, object: window)
-        windows.endTransition(of: window)
+        windows.endTransition(of: window, inFullScreen: false)
         #expect(!windows.isTransitioning(window), "a failed enter holds the window's springs forever")
         center.post(name: NSWindow.willExitFullScreenNotification, object: window)
         center.post(name: NSWindow.willCloseNotification, object: window)

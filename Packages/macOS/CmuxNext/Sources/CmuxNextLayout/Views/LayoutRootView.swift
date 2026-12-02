@@ -132,6 +132,9 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     public internal(set) var panesMovedInLastOverlaySync: Set<PaneID> = []
     /// Whether a layout motion runs now (``observeLayoutMotion(_:)``).
     public private(set) var isLayoutInMotion = false
+    /// What started the springs of the last sync that started any (`split`, `close`, `zoom`, `reflow`): the resize step
+    /// log names a spring's gesture by it (`LayoutRootView+AvoiderBatch`).
+    var springCause = "reflow"
     /// Layout motion observers by id (`observeLayoutMotion`).
     var layoutMotionObservers: [Int: (Bool) -> Void] = [:]
     /// Work waiting for the layout to be still (``whenStill(_:on:_:)``), by key, with the queue it runs on.
@@ -480,6 +483,7 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
                 if view.update(layout: screen.layout, zoomed: screen.zoomed, canvas: canvas,
                                animated: (animated || reflows) && staysShown, snapWaitsForFrame: isLive && driver.isAttached) {
                     needsFrames = true
+                    springCause = screen.springCause(from: old)
                 }
                 // The focus ring of a split's new pane appears with the pane; the focus flash still
                 // runs, so the pane after a close or a link's new pane shows where focus went.
@@ -691,23 +695,17 @@ public final class LayoutRootView: NSView, FrameNoticeReadersHosting {
     public static var layoutPasses: UInt64 = 0
     /// Panes whose chrome (ring, dim, tab emphasis) a sync re-ran, all windows (`debug.layout_counters`).
     public static var paneChromeUpdates: UInt64 = 0
+
     override public func layout() {
-        let live = window?.inLiveResize
-        let superStart = ResizeStepTimes.startIfLive(live)
-        super.layout()
-        ResizeStepTimes.recordLive("root_super_layout", since: superStart)
+        ResizeStepTimes.live("root_super_layout", in: window) { super.layout() } // a resize step's phases (ResizeStepTimes)
         Self.layoutPasses &+= 1
         // A window edge drag runs in AppKit's tracking loop, which the app's event monitor does not see:
         // each live-resize pass notes the drag, so low background work waits until it ends.
         if window?.inLiveResize == true { Interactivity.note(.drag) }
-        let fitStart = ResizeStepTimes.startIfLive(live)
-        fitScreensToBounds()
-        ResizeStepTimes.recordLive("root_fit_screens", since: fitStart)
+        ResizeStepTimes.live("root_fit_screens", in: window) { fitScreensToBounds() }
         updateVisibility()
         if overlayPlane.syncFrame() { overlayIsStale = true }
-        let syncStart = ResizeStepTimes.startIfLive(live)
-        flushOverlaySync()
-        ResizeStepTimes.recordLive("root_overlay_sync", since: syncStart)
+        ResizeStepTimes.live("root_overlay_sync", in: window) { flushOverlaySync() }
         planeHost?.planeDidLayout(overlayPlane)
     }
 

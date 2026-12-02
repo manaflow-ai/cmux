@@ -56,8 +56,7 @@ export function cloudPlanBadgeName(plan: CloudPlanId): string {
 /// vCPUs per ladder size (cmux-platform domain/Sizes.ts), for the plan a locked size needs.
 const SIZE_CPU: Record<CloudSize, number> = { sm: 2, md: 4, lg: 8, xl: 16, "2xl": 32 };
 
-/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does (`2xl`: cmux
-/// NEXT Max stops at 16 vCPU, so the row stays locked with no upgrade to offer).
+/// The smallest plan the pricing card offers whose largest machine holds `size`; none when no plan does.
 export function upgradePlanFor(size: CloudSize): CloudPlanId | undefined {
   return CLOUD_PLAN_IDS.find((plan) => CLOUD_PLANS[plan].cpu >= SIZE_CPU[size]);
 }
