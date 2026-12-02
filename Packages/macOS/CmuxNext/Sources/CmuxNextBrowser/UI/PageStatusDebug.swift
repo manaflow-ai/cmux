@@ -25,6 +25,8 @@ public struct PageStatusDebug {
     public let fields: [String: String]
 
     public init(_ chrome: BrowserChromeView, press: String? = nil) {
+        // The find bar's and zoom bubble's actions first, so the holes and fields below see their result.
+        let bubbles = BrowserBubblesDebug(chrome, press: press)
         let status = chrome.pageStatus
         // Only the views made so far: a view never shown is hidden (and stays unmade).
         let error = status.errorViewIfMade.flatMap { $0.isHidden ? nil : $0 }
@@ -40,7 +42,7 @@ public struct PageStatusDebug {
         case "reload" where gone: goneView?.pressReload(); pressed = true
         case "wait" where unresponsive: card?.onWait?(); pressed = true
         case "exit" where unresponsive: card?.onExit?(); pressed = true
-        default: pressed = false
+        default: pressed = bubbles.pressed
         }
         fields = [
             "pressed": pressed ? "1" : "0",
@@ -56,7 +58,7 @@ public struct PageStatusDebug {
             "title": chrome.tab.state.title ?? "",
             "holes": "\(((chrome.tab as? CEFTab)?.pageWindowHoles ?? []).map { [$0.minX, $0.minY, $0.width, $0.height] })",
             "events": CEFEventTrace.recent((chrome.tab as? CEFTab)?.browserID).joined(separator: " | "),
-        ].merging(BrowserBubblesDebug(chrome, press: press).fields) { own, _ in own }
+        ].merging(bubbles.fields) { own, _ in own }
     }
 
     private static func webProcess(_ webView: WKWebView) -> Int32? {

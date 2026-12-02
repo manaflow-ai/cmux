@@ -16,8 +16,7 @@ extension BrowserChromeView {
     @discardableResult
     func showZoomBubble(reason: ZoomBubbleView.Reason) -> Bool {
         let omnibox = addressBar.pill
-        guard omnibox.window != nil, !omnibox.isHiddenOrHasHiddenAncestor, omnibox.bounds.width > 0,
-              contentContainer.bounds.width >= ZoomBubbleView.Chrome.minimumWidth + FindBarView.Chrome.fieldLeading else { return false }
+        guard omnibox.window != nil, !omnibox.isHiddenOrHasHiddenAncestor, omnibox.bounds.width > 0, zoomBubbleFits else { return false }
         let bubble = pageBars.zoomBubble
         bubble.onZoom = { [weak self] command in self?.perform(command) }
         bubble.onClose = { [weak self] in self?.hideZoomBubble() }
@@ -28,6 +27,13 @@ extension BrowserChromeView {
             needsLayout = true
         }
         return true
+    }
+
+    /// Whether the room the bubble gets (from the page's leading inset to the omnibox's end, `BrowserPageBars`) holds its
+    /// level, - and +.
+    var zoomBubbleFits: Bool {
+        let omniboxEnd = addressBar.pill.convert(addressBar.pill.bounds, to: contentContainer).maxX + FindBarView.Chrome.trailingOutset
+        return min(omniboxEnd, contentContainer.bounds.width) - FindBarView.Chrome.fieldLeading >= ZoomBubbleView.Chrome.minimumWidth
     }
 
     /// Hides the zoom bubble (its timer, a click elsewhere, another tab).

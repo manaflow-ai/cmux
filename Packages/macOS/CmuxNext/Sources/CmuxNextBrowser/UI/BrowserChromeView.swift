@@ -476,6 +476,7 @@ public final class BrowserChromeView: NSView {
         // page bar's glass two levels down on its first show (its hole in the page would be empty).
         for view in [addressBar as NSView] + pageBars.shown.map(\.bar) { view.layoutSubtreeIfNeeded() }
         addressBar.followLayout()
+        if shownZoomBubble != nil, !zoomBubbleFits { hideZoomBubble() }
         updateOcclusion()
         fitLinkStatus()
         syncPageOverlays()

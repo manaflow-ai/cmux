@@ -10,6 +10,8 @@ import AppKit
 @MainActor
 public struct BrowserBubblesDebug {
     public let fields: [String: String]
+    /// `press` named one of these actions.
+    let pressed: Bool
 
     /// - Parameter press: The action, `find_type:TEXT` for typing.
     public init(_ chrome: BrowserChromeView, press: String?) {
@@ -30,7 +32,9 @@ public struct BrowserBubblesDebug {
         case "bubble_reset": chrome.shownZoomBubble?.resetButton.performClick(nil)
         default: break
         }
-        chrome.layoutSubtreeIfNeeded()
+        pressed = Self.actions.contains(action ?? "")
+        // Only after an action: page_status is polled (error-pages-live.py) and a plain read lays nothing out.
+        if pressed { chrome.layoutSubtreeIfNeeded() }
         let find = chrome.shownFindBar
         let zoom = chrome.shownZoomBubble
         fields = [
@@ -47,6 +51,9 @@ public struct BrowserBubblesDebug {
             "page_zoom": "\(Int((chrome.tab.state.zoom * 100).rounded()))",
         ]
     }
+
+    static let actions: Set<String> = ["find", "find_type", "find_next", "find_previous", "find_close", "zoom_in", "zoom_out",
+                                       "zoom_reset", "zoom_pin", "bubble_in", "bubble_out", "bubble_reset"]
 
     /// `view`'s frame in its window, from the top left (`x,y,w,h`).
     static func frame(_ view: NSView) -> String {
