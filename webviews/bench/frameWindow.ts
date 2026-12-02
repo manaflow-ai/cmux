@@ -1,12 +1,12 @@
 type FrameSamples = { frames: number[]; work: number[]; longTasks: number[] };
-type SamplingWindow = Window & {
+type SamplingWindow = {
   __longTasks: number[];
   __finishFrameWindow?: () => FrameSamples;
 };
 
 // Playwright serializes this function for the page, so its runtime dependencies are browser globals.
 export function startFrameWindow() {
-  const w = window as SamplingWindow;
+  const w = window as unknown as SamplingWindow;
   const frames: number[] = [];
   const work: number[] = [];
   w.__longTasks.length = 0;
@@ -32,7 +32,7 @@ export function startFrameWindow() {
 }
 
 export function stopFrameWindow(): FrameSamples {
-  const w = window as SamplingWindow;
+  const w = window as unknown as SamplingWindow;
   const finish = w.__finishFrameWindow;
   if (!finish) throw new Error("No frame window to stop");
   delete w.__finishFrameWindow;
