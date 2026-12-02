@@ -97,6 +97,9 @@ test("an asking that differs only in case or spacing is the same question", () =
   mixed.push(line("s4", "turnSummary", { status: "completed" }));
   const later = [...mixed, peer("m5", "Pushed 5."), line("a5", "assistant", { text: "Noted." })];
   expect(drawn(later)).toHaveLength(1);
+  // The louder asking settles the three before it: normalization reads them as one question.
+  const askings = turnView(later, new Set()).filter((row) => row.nextStep?.ask.question);
+  expect(askings.map((row) => row.nextStep?.superseded === true)).toEqual([true, true, true, false]);
 });
 
 test("answering the newest asking clears the older askings too", () => {
