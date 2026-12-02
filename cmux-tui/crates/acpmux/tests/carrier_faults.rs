@@ -1336,7 +1336,6 @@ async fn hub_outage_delivers_a_waiting_message_once_when_the_hub_returns() {
             format!("refused({reason})")
         }
     };
-    let turns = if sent.is_ok() { 2 } else { 1 };
     // Long enough for B's relay to meet the outage and back off once.
     tokio::time::sleep(OUTAGE_HOLD).await;
     let restored_at = Instant::now();
@@ -1344,18 +1343,41 @@ async fn hub_outage_delivers_a_waiting_message_once_when_the_hub_returns() {
     let read = fake
         .until("B's relay reads the hub again", |s| s.acks.iter().any(|(m, _)| m == "msg_waiting"))
         .await;
+    // The outage send A's outbox kept, as the hub knows it once the outbox posts it.
+    let kept_acks = || {
+        let s = fake.state.lock().unwrap();
+        let id = s.keys.get("prompt-outage").cloned();
+        let acks: Vec<String> = s
+            .acks
+            .iter()
+            .filter(|(m, _)| Some(m) == id.as_ref())
+            .map(|(_, a)| a.detail.clone().unwrap_or_default())
+            .collect();
+        acks
+    };
+    // B takes a kept send as a turn, or into the idle chat's inbox when the page rule holds it
+    // there (`inbox_admit.rs` `would_strand`): either way once.
+    let want = |acks: &[String]| {
+        let inboxed = acks.iter().any(|d| d.starts_with("inbox"));
+        if sent.is_ok() && !inboxed { 2 } else { 1 }
+    };
     let mut info = Value::Null;
+    let mut turns = want(&[]);
     let deadline = Instant::now() + STEP;
     while Instant::now() < deadline {
         info = on_b.call(method::MUX_INFO, json!({"sessionId": session})).await.unwrap();
+        let acks = kept_acks();
+        turns = want(&acks);
+        let landed = sent.is_err() || !acks.is_empty();
         let ran = info["turnCount"].as_u64().unwrap_or(0) >= turns;
-        if ran && info.get("turn").is_none_or(Value::is_null) {
+        if landed && ran && info.get("turn").is_none_or(Value::is_null) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+    let kept = kept_acks();
     // Each message once: the waiting one, and the outage send if A's outbox kept it.
-    if info["turnCount"] != turns {
+    if info["turnCount"] != turns || (sent.is_ok() && kept.len() != 1) {
         let delivery =
             sent.as_ref().ok().and_then(|r| r["deliveryId"].as_str()).unwrap_or_default();
         let status = sender
@@ -1376,7 +1398,7 @@ async fn hub_outage_delivers_a_waiting_message_once_when_the_hub_returns() {
             .await
             .map_or_else(|e| e.to_string(), |v| v.to_string());
         panic!(
-            "{turns} messages ran {} turns (outage send {outage_send}); A's status {status}; hub {hub}; B's events {events}; B {info}",
+            "{turns} turns wanted, {} ran, kept send acked {kept:?} (outage send {outage_send}); A's status {status}; hub {hub}; B's events {events}; B {info}",
             info["turnCount"]
         );
     }
