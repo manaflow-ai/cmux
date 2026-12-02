@@ -31,6 +31,14 @@ struct WorkspaceAutoNameWiring {
     /// Variant B's focused-chat naming (`WorkspaceAutoNamer`) on every daemon that
     /// serves the name-source capability, once settings load.
     func start(settings: SettingsController) {
+        Task { [weak services, weak settings] in
+            await settings?.waitForLoad(atLeast: 1)
+            guard let services else { return }
+            await WorkspaceAutoNameWiring(services: services).run()
+        }
+    }
+
+    func run() async {
         let namer = WorkspaceAutoNamer(
             names: reader, workspaces: { [weak services] in
                 guard let services else { return [] }
@@ -60,9 +68,6 @@ struct WorkspaceAutoNameWiring {
                 }
                 return true
             })
-        Task { [weak settings] in
-            await settings?.waitForLoad(atLeast: 1)
-            await namer.run()
-        }
+        await namer.run()
     }
 }
