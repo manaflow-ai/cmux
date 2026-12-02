@@ -503,7 +503,7 @@ def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, s
             d = ours[0]
             if state(d) == "ERROR":
                 return 0, [f"::warning::Vercel's production build of {sha[:12]} in {project} failed "
-                           f"({d.get('uid')}); it does not have it"]
+                           f"({d.get('uid')}); {project} does not have it"]
             return 0, [f"::notice::Vercel made its own {project} production deployment of {sha[:12]}: {d.get('uid')} "
                        f"({state(d)}{', skipped or cancelled' if state(d) == 'CANCELED' else ''})"]
         if clock() >= deadline:
@@ -538,14 +538,26 @@ def ensure_all(config: dict, sha: str, token: str, team: str, repo_id: int, serv
                request: Callable[..., object] | None = None, sleep: Callable[[float], None] = time.sleep,
                clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
     """ensure_deploy for every project in deploy_guard.ensure_projects (cmux.com, then cmux-staging, whose production
-    target also follows main). Only the first waits for Vercel: by then the others had the same time. A failure in
-    one project does not stop the next."""
+    target also follows main, as it did when Vercel's Git integration deployed main: an approved main push replaces a
+    hand deploy there). One WAIT_S window from the start covers all of them: a project gets what is left of it. The
+    newer-head check is read once, so every project decides on the same answer. COUNT_CANCELLED applies only to the
+    guarded project (the only one the guard cancels in). A failure in one project does not stop the next."""
     code, out = 0, []
-    for index, target in enumerate(config["deploy_guard"]["ensure_projects"]):
+    deadline = clock() + wait_s
+    head: list[str | None] = []
+
+    def covering_once() -> str | None:
+        if not head:
+            head.append(covering_head())
+        return head[0]
+
+    guarded = config["deploy_guard"]["vercel_project"]
+    for target in config["deploy_guard"]["ensure_projects"]:
         try:
             one, lines = ensure_deploy(config, sha, token, team, repo_id, lambda t=target: serving(t), precedes,
-                                       wait_s if index == 0 else 0, covering_head, branch, count_cancelled, step_s,
-                                       request, sleep, clock, project=target["project"])
+                                       max(0.0, deadline - clock()), covering_once, branch,
+                                       count_cancelled or target["project"] != guarded, step_s, request, sleep,
+                                       clock, project=target["project"])
         except Exception as exc:  # noqa: BLE001
             one, lines = 1, [f"::warning::Could not make sure {target['project']} deploys {sha[:12]} ({exc})"]
         code, out = max(code, one), out + lines
@@ -644,7 +656,7 @@ def main(argv: list[str] | None = None) -> int:
                 lambda a, b: github.precedes(a, b, wait=False), args.wait, covering_head, args.branch,
                 count_cancelled=os.environ.get("GITHUB_RUN_ATTEMPT", "1") == "1")
         except Exception as exc:  # noqa: BLE001
-            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); cmux.com may not have it")
+            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); production may not have it")
             return 1
         for line in lines:
             print(line)
