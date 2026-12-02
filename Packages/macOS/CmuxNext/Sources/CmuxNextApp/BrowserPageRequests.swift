@@ -5,6 +5,7 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserHistory
 import CmuxNextBrowserTabs
+import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesignTokens
 import CmuxNextMacScreen
@@ -85,6 +86,8 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// Pages created by an engine for a daemon tab that is still being
     /// created, by the new tab's surface. `TabContentCache` takes them.
     private var adoptions: [SurfaceID: any BrowserTab] = [:]
+    /// The wait of a background tab's page for its daemon tab's record (``mountPage(on:)``).
+    private var pageMounts: [SurfaceID: Task<Void, Never>] = [:]
     /// Adopted pages that closed before their daemon tab existed (an
     /// extension's chrome.tabs.remove right after chrome.tabs.create).
     /// Weak: a page closed by its user (already uninstalled) lands here too
@@ -421,7 +424,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
                 let surface = try await openers.open(opener, foreground: !background, in: pane, browserTabs: browserTabs) { after in
                     try await browserTabs.open(choice, in: pane, url: address, profile: profile, activate: !background, after: after)
                 }
-                if let child { self?.adopt(child, surface: surface) }
+                if let child { self?.adopt(child, surface: surface) } else if background { self?.mountPage(on: surface) }
                 return nil
             } catch {
                 child?.close()
@@ -452,6 +455,26 @@ final class BrowserPageRequests: BrowserTabDelegate {
             services.cache.replacePage(of: tab, with: page)
         } else {
             adoptions[surface] = page
+            mountPage(on: surface)
+        }
+    }
+
+    /// The page of the browser tab on `surface` joins its tab as soon as the tab's record exists, not when the tab
+    /// is first shown: an engine's page (`adoptions`) that loads already, else a new page of the record's address.
+    /// A background tab then loads now, as in Chrome, and its strip item and record follow the load (the spinner,
+    /// then its title and favicon); it never reads "New Tab" (Lawrence 2026-12-02: a Command-click's tab showed
+    /// its bare address, then New Tab, and loaded nothing a person could see until it was selected). A hidden page
+    /// loads at its engine's background priority and takes no focus.
+    func mountPage(on surface: SurfaceID) {
+        guard let services else { return }
+        if let tab = services.locateTab(surface: surface) { _ = services.cache.browser(for: tab); return }
+        pageMounts[surface]?.cancel()
+        pageMounts[surface] = Task { @MainActor [weak self] in
+            for await found in ObservationStream({ services.locateTab(surface: surface) != nil }) where found {
+                self?.pageMounts[surface] = nil
+                if let tab = services.locateTab(surface: surface) { _ = services.cache.browser(for: tab) }
+                return
+            }
         }
     }
 
@@ -473,7 +496,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// The page made for daemon tab `tab` before it appeared, else a
     /// restored WebKit page for a reopened tab with a saved history (cx-d0d.59).
     func takeAdoption(for tab: TabModel) -> (any BrowserTab)? {
-        if let page = adoptions.removeValue(forKey: tab.surface) { return page }
+        if let page = adoptions.removeValue(forKey: tab.surface) { pageMounts.removeValue(forKey: tab.surface)?.cancel(); return page }
         // A person's new tab (a stand-in) is never a reopen: no closed tab's history (#37384).
         guard tab.browserEngine != BrowserEngineTag.cef.rawValue, !ProvisionalTab.isProvisional(surface: tab.surface),
               let services, services.machines.daemon(forTab: tab).isLocal,
@@ -498,6 +521,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     private func pageClosedBeforeAdoption(_ page: any BrowserTab) {
         if let surface = adoptions.first(where: { $0.value === page })?.key {
             adoptions[surface] = nil
+            pageMounts.removeValue(forKey: surface)?.cancel()
             closeDaemonTab(on: surface)
         } else {
             closedBeforeAdoption.removeAll { $0.page == nil || $0.page === page }

@@ -135,7 +135,7 @@ struct PaneBrowserTabOpener {
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
                                                    activate: !background && !beside, after: after)
                     }
-                    if let child { pageRequests.adopt(child, surface: surface) }
+                    if let child { pageRequests.adopt(child, surface: surface) } else if background { pageRequests.mountPage(on: surface) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
                                               outbound: outbound)
