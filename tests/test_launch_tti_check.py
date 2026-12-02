@@ -353,6 +353,20 @@ class KeptMarksTests(unittest.TestCase):
         for name, value in late.items():
             self.assertEqual(value, kept[name])
 
+    def test_native_handshake_substages_survive_a_full_line(self):
+        marks = {f"cef.step.s{i:03d}": float(i) for i in range(tti.KEPT_MARKS_MAX + 30)}
+        handshake = {"agent_pane.ready_received": 1500.0, "agent_pane.handshake_task_start": 1502.0,
+                     "agent_pane.handshake_start": 1503.0, "agent_pane.ready.host": 1600.0,
+                     "agent_pane.handshake_endpoint": 1601.0, "agent_pane.handshake_machine": 1610.0,
+                     "agent_pane.ready.folders": 1710.0, "agent_pane.handshake_folders": 1711.0,
+                     "agent_pane.ready.repository": 1760.0, "agent_pane.handshake_github": 1761.0,
+                     "agent_pane.handshake_wake": 1810.0, "agent_pane.ready.wake": 1811.0,
+                     "agent_pane.handshake_end": 1820.0, "agent_pane.transport_open_start": 1821.0}
+        marks.update(handshake)
+        kept = tti.kept_marks(marks)
+        self.assertEqual(tti.KEPT_MARKS_MAX, len(kept))
+        self.assertEqual(handshake, {name: kept[name] for name in handshake})
+
     def test_page_timeline_uses_process_start_and_the_callers_timeout(self):
         inst = tti.rr.Instance("/tmp/chat.sock", "/test.app", "/test")
         with patch.object(tti.rr, "call", side_effect=[
