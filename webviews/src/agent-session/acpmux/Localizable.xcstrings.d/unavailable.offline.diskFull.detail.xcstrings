@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "حرّر بعض المساحة على {subject}. تفتح الدردشة هنا بمجرد اتصاله."
+            "value" : "حرّر بعض المساحة على {subject}."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Oslobodite malo prostora na {subject}. Chat se otvara ovdje čim se poveže."
+            "value" : "Oslobodite malo prostora na {subject}."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Frigør noget plads på {subject}. Chatten åbner her, når den har forbindelse."
+            "value" : "Frigør noget plads på {subject}."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Gib auf {subject} etwas Speicher frei. Der Chat öffnet sich hier, sobald er verbunden ist."
+            "value" : "Gib auf {subject} etwas Speicher frei."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Free up some space on {subject}. The chat opens here once it connects."
+            "value" : "Free up some space on {subject}."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Libera espacio en {subject}. El chat se abrirá aquí cuando se conecte."
+            "value" : "Libera espacio en {subject}."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Libérez de l’espace sur {subject}. La discussion s'ouvrira ici dès sa connexion."
+            "value" : "Libérez de l’espace sur {subject}."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Libera un po’ di spazio su {subject}. La chat si apre qui appena si connette."
+            "value" : "Libera un po’ di spazio su {subject}."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{subject} の空き容量を確保してください。接続されると、ここでチャットが開きます。"
+            "value" : "{subject} の空き容量を確保してください。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "សូមបង្កើនទំហំទំនេរនៅលើ {subject}។ ការជជែកនឹងបើកនៅទីនេះ នៅពេលវាភ្ជាប់។"
+            "value" : "សូមបង្កើនទំហំទំនេរនៅលើ {subject}។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{subject}의 공간을 확보하세요. 연결되면 여기에서 채팅이 열립니다."
+            "value" : "{subject}의 공간을 확보하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Frigjør litt plass på {subject}. Chatten åpnes her når den kobler til."
+            "value" : "Frigjør litt plass på {subject}."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Zwolnij trochę miejsca na {subject}. Czat otworzy się tutaj po połączeniu."
+            "value" : "Zwolnij trochę miejsca na {subject}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Libere espaço em {subject}. O chat abre aqui assim que ela se conectar."
+            "value" : "Libere espaço em {subject}."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Освободите место на {subject}. Чат откроется здесь, как только он подключится."
+            "value" : "Освободите место на {subject}."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "เพิ่มพื้นที่ว่างบน {subject} แชทจะเปิดที่นี่เมื่อเชื่อมต่อแล้ว"
+            "value" : "เพิ่มพื้นที่ว่างบน {subject}"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "{subject} üzerinde biraz yer açın. Bağlandığında sohbet burada açılır."
+            "value" : "{subject} üzerinde biraz yer açın."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Звільніть місце на {subject}. Чат відкриється тут, щойно він під'єднається."
+            "value" : "Звільніть місце на {subject}."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "Hãy giải phóng dung lượng trên {subject}. Cuộc trò chuyện sẽ mở ở đây khi máy kết nối."
+            "value" : "Hãy giải phóng dung lượng trên {subject}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "请释放 {subject} 上的一些空间。连接后聊天会在这里打开。"
+            "value" : "请释放 {subject} 上的一些空间。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "needs_review",
-            "value" : "請釋放 {subject} 上的一些空間。連線後聊天會在這裡開啟。"
+            "value" : "請釋放 {subject} 上的一些空間。"
           }
         }
       }

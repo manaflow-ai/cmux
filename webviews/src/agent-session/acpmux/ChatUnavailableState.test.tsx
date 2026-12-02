@@ -336,11 +336,8 @@ test.each(OFFLINE_TITLES.flatMap(([why, title]) => [false, true].map((line) => [
 // Lifecycle audit part 9 (offline and degraded): a machine down on a full disk tells the person what
 // to do, with or without a last-seen time; any other reason keeps the plain wait.
 test.each([
-  [
-    Date.now() - 60_000,
-    "Last seen 1 minute ago. Free up some space on cloud-vm. The chat opens here once it connects.",
-  ],
-  [undefined, "Free up some space on cloud-vm. The chat opens here once it connects."],
+  [Date.now() - 60_000, "Last seen 1 minute ago. Free up some space on cloud-vm."],
+  [undefined, "Free up some space on cloud-vm."],
 ] as const)("a full disk's detail says to free space (lastSeen %p)", async (lastSeen, detail) => {
   const container = installDom();
   root = createRoot(container);
