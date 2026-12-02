@@ -84,7 +84,7 @@ class SelectorTests(unittest.TestCase):
         selection = rti.select(fixture(), hunk("Sources/Feed/FeedCoordinator.swift", 5))
         self.assertIsNone(selection.fallback)
         self.assertEqual(selection.suites, {"FeedCoordinatorTests"})
-        [seed] = [seed for seed in selection.reached if seed.how != "owner-type"]
+        [seed] = [seed for seed in selection.reached if seed.how not in ("owner-type", "type-named")]
         self.assertEqual((seed.name, seed.owner, seed.how), ("refreshFeed", "FeedCoordinator", "member"))
 
     def test_package_sources_count_as_app_code(self) -> None:
@@ -138,6 +138,26 @@ class SelectorTests(unittest.TestCase):
         self.assertEqual(selection.suites, {"FeedCoordinatorTests", "FeedCoordinatorStateTests"})
         self.assertIn(("FeedCoordinator", "owner-type"), {(seed.name, seed.how) for seed in selection.reached})
 
+    def test_a_suite_named_after_the_changed_type_is_selected_however_hot_the_type_is(self) -> None:
+        # RestorableAgentSessionIndexTests asserts through other API and the
+        # type is mentioned everywhere, so no reference search reaches it; its
+        # name does.
+        files = fixture(**{
+            "cmuxTests/FeedCoordinatorLoaderTests.swift": (
+                "final class FeedCoordinatorLoaderTests: XCTestCase {\n"
+                "    func testLoad() { XCTAssertTrue(true) }\n"
+                "}\n"
+            ),
+        })
+        for index in range(rti.OWNER_TYPE_TEST_FILES + rti.HOT_TEST_FILES):
+            files[f"cmuxTests/Uses{index}Tests.swift"] = (
+                f"final class Uses{index}Tests: XCTestCase {{\n"
+                "    func testUse() { _ = FeedCoordinator() }\n"
+                "}\n"
+            )
+        selection = rti.select(files, hunk("Sources/Feed/FeedCoordinator.swift", 5))
+        self.assertEqual(selection.suites, {"FeedCoordinatorTests", "FeedCoordinatorLoaderTests"})
+
     def test_a_hot_owner_type_adds_nothing(self) -> None:
         files = fixture()
         for index in range(rti.OWNER_TYPE_TEST_FILES + 1):
@@ -154,7 +174,7 @@ class SelectorTests(unittest.TestCase):
         # name; refreshFeed() calls it.
         selection = rti.select(fixture(), hunk("Sources/Feed/FeedCoordinator.swift", 9))
         self.assertEqual(selection.suites, {"FeedCoordinatorTests"})
-        [seed] = [seed for seed in selection.reached if seed.how != "owner-type"]
+        [seed] = [seed for seed in selection.reached if seed.how not in ("owner-type", "type-named")]
         self.assertEqual((seed.name, seed.owner, seed.how), ("refreshFeed", "FeedCoordinator", "via-private"))
 
     def test_a_test_helper_continues_the_trail_to_its_suites(self) -> None:

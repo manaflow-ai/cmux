@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -45,7 +46,50 @@ TEST_PATHS = ["cmuxTests", ".github/workflows/ci-macos.yml"]
 
 
 def git(root: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["/usr/bin/git", "-C", str(root), *args], check=True, capture_output=True, text=True).stdout
+
+
+SUITE_DECL = re.compile(r"^[ \t]*(?:@\w+(?:\([^)\n]*\))?\s+)*(?:(?:final|public|internal|open|private|fileprivate)\s+)*(?:class|struct)\s+(\w+Tests)\b", re.M)
+
+
+def fix_suites(root: Path, fix: str) -> set[str]:
+    """Suites declared in the cmuxTests/ files a fix commit edits: what it repaired."""
+    paths = [
+        path for path in git(root, "show", "--name-only", "--format=", fix).split()
+        if path.startswith("cmuxTests/") and path.endswith(".swift")
+    ]
+    if not paths:
+        return set()
+    git(root, "checkout", "-q", "--detach", fix)
+    names: set[str] = set()
+    for path in paths:
+        try:
+            text = (root / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue  # deleted by the fix
+        names |= {f"cmuxTests/{name}" for name in SUITE_DECL.findall(text)}
+    return names
+
+
+def red_fix_pairs(root: Path, ref: str, since: str, pattern: str) -> list[tuple[str, str]]:
+    """(fix, culprit): commits that repaired cmuxTests after main went red, and the
+    app-touching commits their message names as #N."""
+    pairs = []
+    fixes = git(root, "log", ref, f"--since={since}", "-i", "-E", f"--grep={pattern}", "--format=%H", "--", "cmuxTests").split()
+    for fix in fixes:
+        message = git(root, "show", "-s", "--format=%B", fix)
+        own = re.findall(r"\(#(\d+)\)", message.splitlines()[0])
+        for number in dict.fromkeys(re.findall(r"#(\d+)", message)):
+            if number in own:
+                continue
+            # The squash commit whose subject ends in (#N); a message that only
+            # mentions #N is not it.
+            for line in git(root, "log", ref, "--format=%H %s", f"--grep=(#{number})", "--", *APP_PATHS).splitlines():
+                sha, _, subject = line.partition(" ")
+                if subject.rstrip().endswith(f"(#{number})") and sha != fix:
+                    pairs.append((fix, sha))
+                    break
+    return pairs
 
 
 def select(root: Path, commit: str, work: Path, tools: Path) -> dict:
@@ -56,7 +100,7 @@ def select(root: Path, commit: str, work: Path, tools: Path) -> dict:
     (work / "tests.diff").write_text(git(root, "diff", "--no-renames", "-U0", base, commit, "--", *TEST_PATHS))
     (work / "app.diff").write_text(git(root, "diff", "--no-renames", "-U0", base, commit, "--", *APP_PATHS))
     (work / "event.json").write_text('{"pull_request":{"labels":[]}}')
-    out = subprocess.run(
+    chosen = subprocess.run(
         [
             sys.executable, str(tools / "choose_ci_suite.py"),
             "--event-name", "pull_request", "--pull-request-policy", "compile-only",
@@ -64,8 +108,13 @@ def select(root: Path, commit: str, work: Path, tools: Path) -> dict:
             "--diff-from", str(work / "tests.diff"), "--app-diff-from", str(work / "app.diff"),
             "--root", str(root),
         ],
-        check=True, capture_output=True, text=True,
-    ).stdout
+        capture_output=True, text=True,
+    )
+    if chosen.returncode != 0:
+        # In CI this step fails the run loudly; it is never a silent skip.
+        return {"unit_suite": "error", "selectors": [], "left_out": 0, "unattributed": 0,
+                "error": chosen.stderr.strip().splitlines()[-1:] or ["?"]}
+    out = chosen.stdout
     result = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
     result["selectors"] = result.get("unit_selectors", "").split()
     left_out = 0
@@ -96,6 +145,11 @@ def main() -> int:
     parser.add_argument("--since", default="2026-11-05")
     parser.add_argument("--limit", type=int, default=40)
     parser.add_argument("--tools", type=Path, default=HERE, help="the scripts/ci directory whose selector to judge")
+    parser.add_argument("--reds", action="store_true", help="also find main-red fix commits in the window and replay their culprits")
+    parser.add_argument(
+        "--reds-pattern",
+        default=r"(main|base)[^.]{0,30}(red|broke|fail)|(red|broken|failing)[^.]{0,20}main|unbreak|fix main|main.s (red|ci)",
+    )
     parser.add_argument("--truth", action="append", default=[], metavar="FIX=CULPRIT[,CULPRIT]")
     args = parser.parse_args()
     root = args.root.resolve()
@@ -116,11 +170,14 @@ def main() -> int:
 
     scratch = Path(keep.name) / "tree"
     git(root, "worktree", "add", "-q", "--no-checkout", "--detach", str(scratch), args.ref)
+    git(scratch, "config", "core.sparseCheckout", "true")
+    git(scratch, "sparse-checkout", "init", "--no-cone")
     git(scratch, "sparse-checkout", "set", "--no-cone", *(f"/{path}/" for path in (*APP_PATHS, "cmuxTests")),
         "/scripts/ci/", "/.github/workflows/ci-macos.yml")
+    git(scratch, "checkout", "-q")
     commits = git(
         root, "log", args.ref, f"--since={args.since}", "--format=%h", "--", *APP_PATHS, "cmuxTests"
-    ).split()[: args.limit]
+    ).split()[: args.limit] if args.limit else []
     print(f"full suite: {total_ms / 60000:.1f} serial min, {total_ms / 60000 / shards:.1f} min over {shards} shards")
     print(f"{'commit':14}{'unit':>6}{'suites':>8}{'serial min':>11}{'left out':>9}{'unattrib':>9}  note")
     rows = {}
@@ -133,23 +190,32 @@ def main() -> int:
             note = "every suite" if row["unit_suite"] == "true" and not selectors else ""
             note = note or ("no unit tests" if row["unit_suite"] != "true" else "")
             print(f"{commit:14}{row['unit_suite']:>6}{len(selectors):>8}{minutes(selectors):>11.1f}{row['left_out']:>9}{row['unattributed']:>9}  {note}")
-        missed = 0
-        for case in args.truth:
-            fix, _, culprits = case.partition("=")
-            failing = {
-                f"cmuxTests/{Path(path).stem}"
-                for path in git(root, "show", "--name-only", "--format=", fix).split()
-                if path.startswith("cmuxTests/") and path.endswith(".swift")
-            }
-            for culprit in culprits.split(","):
-                row = rows.get(culprit) or select(scratch, culprit, Path(tmp), tools)
-                chosen = set(row["selectors"])
-                every = row["unit_suite"] == "true" and not chosen
-                lost = sorted(failing - chosen) if not every else []
-                # A fix's edited files are suites or their helpers; only report suites the culprit's run could name.
-                verdict = "every suite" if every else ("caught" if not lost else "MISSED " + " ".join(lost))
-                missed += bool(lost)
-                print(f"truth {fix} <- {culprit}: {verdict}")
+        pairs = [(fix, culprit) for case in args.truth for fix, _, culprits in [case.partition("=")] for culprit in culprits.split(",")]
+        if args.reds:
+            pairs += red_fix_pairs(root, args.ref, args.since, args.reds_pattern)
+        cache: dict[str, dict] = {}
+        suites_caught = suites_failing = pairs_missed = 0
+        print(f"\n{'fix':14}{'culprit':14}{'failing':>8}{'caught':>7}  verdict")
+        for fix, culprit in pairs:
+            failing = fix_suites(scratch, fix)
+            if not failing:
+                continue
+            row = cache.get(culprit) or rows.get(culprit)
+            if row is None:
+                work = Path(tmp) / f"truth-{culprit}"
+                work.mkdir(exist_ok=True)
+                row = cache[culprit] = select(scratch, culprit, work, tools)
+            chosen = set(row["selectors"])
+            every = row["unit_suite"] == "true" and not chosen
+            lost = [] if every else sorted(failing - chosen)
+            suites_failing += len(failing)
+            suites_caught += len(failing) - len(lost)
+            pairs_missed += bool(lost)
+            verdict = "every suite" if every else ("caught" if not lost else "MISSED " + " ".join(name.split("/")[1] for name in lost))
+            print(f"{fix[:12]:14}{culprit[:12]:14}{len(failing):>8}{len(failing) - len(lost):>7}  {verdict}")
+        if pairs:
+            print(f"recall: {suites_caught}/{suites_failing} failing suites selected over {len(pairs)} (fix, culprit) pairs; {pairs_missed} pairs with a miss")
+        missed = pairs_missed
     git(root, "worktree", "remove", "--force", str(scratch))
     return 1 if missed else 0
 
