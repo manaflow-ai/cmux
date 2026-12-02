@@ -234,8 +234,27 @@ final class WorkspacesListFeed {
         if !changes.isEmpty {
             changesSent += changes.count
             model.receive(changes)
+            #if DEBUG
+            noteApply()
+            #endif
         }
     }
+
+    #if DEBUG
+    private var applyNoted = false
+    /// Tells the list rig once per list update (the model applies its changes once per run-loop
+    /// turn; this runs right after, in the same turn's queue): applies per second, WS-9.
+    private func noteApply() {
+        guard !applyNoted else { return }
+        applyNoted = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.applyNoted = false
+                ListApplyProbe.shared.applied("workspaces")
+            }
+        }
+    }
+    #endif
 
     /// The list model's items, in order, with their sections.
     func entries(_ list: WorkspacesListModel) -> [WorkspacesListEntry] {
