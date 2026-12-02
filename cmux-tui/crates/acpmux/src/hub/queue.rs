@@ -311,6 +311,11 @@ pub(super) fn queue_waits(session: &Session) -> bool {
 /// [`queue_waits`] for a prompt about to start; the person's (`agent` false) does not count
 /// another agent's message waiting out its gather window (`digest.rs` `AGENT_GATHER_MS`).
 fn queue_waits_for(session: &Session, agent: bool) -> bool {
+    // An `--after-turn` move waits for the turn lock: a new prompt queues behind it rather than
+    // start another turn ahead of it (`Session::move_waits`).
+    if session.move_waiting() {
+        return true;
+    }
     let gather = if agent { None } else { super::digest::open_gather(session) };
     let queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     queue.iter().any(|q| !q.aside() && gather.as_ref().is_none_or(|t| *t != q.turn_id))
@@ -1153,8 +1158,9 @@ impl Hub {
                             && !q.awaiting_owner
                     },
                 );
-            // A chat being moved sends nothing into its turn; an abort lets it steer again.
-            if steer && session.moving().is_none() {
+            // A chat being moved sends nothing into its turn; an abort lets it steer again. Nor
+            // does one an `--after-turn` move waits on: a steer would keep its turn going.
+            if steer && session.moving().is_none() && !session.move_waiting() {
                 return Wait::Steer;
             }
             // Another agent's message to an idle chat waits out its gather window first
@@ -1214,7 +1220,9 @@ impl Hub {
                 let head = queue.iter().find(|q| !waits(q)).is_none_or(|q| q.turn_id == turn_id);
                 (head, held, provenance)
             };
-            let moving = session.moving().is_some();
+            // An `--after-turn` move waiting for the turn to end goes first: the prompt moves
+            // with the queue (`Session::move_waits`), and runs here if the move gives up.
+            let moving = session.moving().is_some() || session.move_waiting();
             let rate_held = Self::rate_holds(session, provenance.as_ref());
             if head && !held && !moving && !rate_held && session.turn().is_none() {
                 if !self.shutting_down() {
