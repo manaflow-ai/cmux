@@ -43,8 +43,14 @@ describe("dev server cold start", () => {
     try {
       const started = Date.now();
       const warm = Bun.spawn(
-        [process.execPath, new URL("../scripts/warm-dev-server.ts", import.meta.url).pathname,
-          `http://127.0.0.1:${server.port}`, "--timeout-s", "60", "/src/entry.ts"],
+        [
+          process.execPath,
+          new URL("../scripts/warm-dev-server.ts", import.meta.url).pathname,
+          `http://127.0.0.1:${server.port}`,
+          "--timeout-s",
+          "60",
+          "/src/entry.ts",
+        ],
         { stdout: "pipe", stderr: "pipe" },
       );
       const code = await warm.exited;
