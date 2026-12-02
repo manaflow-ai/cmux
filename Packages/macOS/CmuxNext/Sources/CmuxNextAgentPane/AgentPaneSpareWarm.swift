@@ -17,12 +17,15 @@ import CmuxNextWakeups
 /// ```
 @MainActor
 public final class AgentPaneSpareWarm {
-    private let timer = DemandTimer(owner: "NewTabSparePool.warm")
+    private let timer: DemandTimer
     private var monitor: Any?
     /// The latest arm: a fire of an earlier one does nothing.
     private var generation = 0
 
-    public init() {}
+    /// `owner`: the wakeup ledger's name for the deadline's fires.
+    public init(owner: String = "NewTabSparePool.warm") {
+        timer = DemandTimer(owner: owner)
+    }
 
     /// A deadline is set and its fire is not claimed yet (tests hold the main actor until the claim).
     var deadlinePending: Bool { timer.isScheduled }
@@ -38,7 +41,7 @@ public final class AgentPaneSpareWarm {
     }
 
     /// Calls `input` at each key, click or scroll (the pool arms again: input pushes the warm back), until
-    /// ``stopWatchingInput()``.
+    /// ``stopWatchingInput()``. A call while input is watched keeps the earlier `input`.
     public func watchInput(_ input: @escaping @MainActor @Sendable () -> Void) {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) { event in

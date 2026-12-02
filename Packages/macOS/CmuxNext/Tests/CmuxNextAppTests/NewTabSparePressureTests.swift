@@ -199,16 +199,18 @@ struct NewTabSparePressureTests {
     }
 
     /// How many times a pool's warm deadline fired in this process: the wakeup ledger counts a fire once its timer
-    /// claimed it, before the warm reaches the main actor.
+    /// claimed it, before the warm reaches the main actor. The ledger names the owner, not the pool (a test seam on the
+    /// pool would not build at the base the red runs on), so the hold also outlasts this pool's own deadline.
     private static func warmFires() -> UInt64 {
         WakeupLedger.shared.snapshot().filter { $0.owner == "NewTabSparePool.warm" }.reduce(0) { $0 + $1.count }
     }
 
     /// Blocks the main thread, as a loaded Mac's launch does, until a warm deadline fired after `fires` and the launch
-    /// warm's `openSettle` passed (`Thread.sleep` is not allowed in an async function).
+    /// warm's deadline passed: `openSettle` and its timer's leeway, a tenth (`Thread.sleep` is not allowed in an async
+    /// function).
     private static func holdMainUntilTheWarmFired(after fires: UInt64) throws {
-        let start = ContinuousClock.now
-        while warmFires() <= fires || ContinuousClock.now - start < NewTabSparePool.openSettle, ContinuousClock.now - start < .seconds(5) {
+        let start = ContinuousClock.now, deadline = NewTabSparePool.openSettle * 1.2
+        while warmFires() <= fires || ContinuousClock.now - start < deadline, ContinuousClock.now - start < .seconds(5) {
             Thread.sleep(forTimeInterval: 0.001)
         }
         try #require(warmFires() > fires, "fixture: the launch warm's deadline never fired")
