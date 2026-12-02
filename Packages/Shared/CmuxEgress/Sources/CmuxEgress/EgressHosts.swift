@@ -36,6 +36,7 @@ enum EgressHosts {
         "api.morphllm.com",
         "api.open-meteo.com",
         "api.openai.com",
+        "api.planetscale.com",
         "api.stack-auth.com",
         "api.tailscale.com",
         "api.together.ai",
