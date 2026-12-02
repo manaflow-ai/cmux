@@ -132,24 +132,55 @@ export type CreateTlsRule = {
   transform: Array<{ headers: Record<string, string> }>;
 };
 
-export async function createVm(fs: Freestyle, ledger: Ledger, options: { name: string; snapshotId: string; allowUnprefixed?: boolean; tlsRules?: CreateTlsRule[] }): Promise<{ vm: Vm; vmId: string; createMs: number; t0: number }> {
+/** Waits before each retry of a create the provider answered 5xx: 4 tries over 70 s. */
+export const CREATE_RETRY_DELAYS_MS: readonly number[] = [10_000, 20_000, 40_000];
+
+// A provider 5xx on create is retried (image rolls 46811592214 and 46823768006, 2026-12-02: the bake's builder
+// create answered `FreestyleApiError: Internal server error` 57 s in, before any VM id came back, and the roll
+// failed with nothing made). The capacity seam (capacity.ts) retries only 429s the provider refused before doing
+// anything; a 500 may have made a VM whose id never reached us. That VM is never in this run's ledger, but it carries
+// this run's cmuxnp-dev-vmimg- name, pauses after HARNESS_IDLE_TIMEOUT_SECONDS, and gc-stale-vms.ts deletes it before
+// a later bake, so one more try costs at most a paused leftover. Any other error, a 4xx, a timeout (the create may
+// still be running) and a 5xx that outlasts the delays go to the caller as before. createMs and t0 time the try
+// that answered, so a smoke clone's latency is that create's, not the retries'.
+export async function createVm(
+  fs: Freestyle, ledger: Ledger, options: { name: string; snapshotId: string; allowUnprefixed?: boolean; tlsRules?: CreateTlsRule[] },
+  deps: { sleep?: (ms: number) => Promise<unknown>; delaysMs?: readonly number[]; log?: (line: string) => void } = {},
+): Promise<{ vm: Vm; vmId: string; createMs: number; t0: number }> {
   assertResourceName(options.name, options.allowUnprefixed);
-  const t0 = Date.now();
-  const { vm, vmId } = await fs.vms.create({
-    snapshotId: options.snapshotId,
-    displayName: options.name,
-    // Outbound-only: the bake downloads its inputs; nothing dials in.
-    firewall: { rules: [{ action: "allow", source: {}, destination: { public: true } }] },
-    // A run that dies without cleanup (lost laptop, killed harness) must not
-    // leave a VM running: Freestyle pauses it after this much network idleness
-    // (Lawrence, 2026-10-07). Product machines are created by CloudDO with -1.
-    idleTimeoutSeconds: HARNESS_IDLE_TIMEOUT_SECONDS,
-    ...(options.tlsRules?.length ? { tls: { rules: options.tlsRules } } : {}),
-  });
-  const createMs = Date.now() - t0;
-  ledger.record(vmId, "vm", options.name);
-  trackLiveVm({ vm, vmId, name: options.name, ledger });
-  return { vm, vmId, createMs, t0 };
+  const delays = deps.delaysMs ?? CREATE_RETRY_DELAYS_MS;
+  for (let attempt = 0; ; attempt++) {
+    const t0 = Date.now();
+    let created: { vm: Vm; vmId: string };
+    try {
+      created = await fs.vms.create({
+        snapshotId: options.snapshotId,
+        displayName: options.name,
+        // Outbound-only: the bake downloads its inputs; nothing dials in.
+        firewall: { rules: [{ action: "allow", source: {}, destination: { public: true } }] },
+        // A run that dies without cleanup (lost laptop, killed harness) must not
+        // leave a VM running: Freestyle pauses it after this much network idleness
+        // (Lawrence, 2026-10-07). Product machines are created by CloudDO with -1.
+        idleTimeoutSeconds: HARNESS_IDLE_TIMEOUT_SECONDS,
+        ...(options.tlsRules?.length ? { tls: { rules: options.tlsRules } } : {}),
+      });
+    } catch (error) {
+      const status = (error as { status?: unknown } | null)?.status;
+      if (typeof status === "number" && status >= 500 && attempt < delays.length) {
+        (deps.log ?? ((line: string) => console.error(line)))(
+          `PROVIDER CREATE ${status}: ${options.name}: ${String(error).slice(0, 160)}; retry ${attempt + 1}/${delays.length} in ${(delays[attempt] / 1000).toFixed(0)}s`,
+        );
+        await (deps.sleep ?? sleep)(delays[attempt]);
+        continue;
+      }
+      throw error;
+    }
+    const { vm, vmId } = created;
+    const createMs = Date.now() - t0;
+    ledger.record(vmId, "vm", options.name);
+    trackLiveVm({ vm, vmId, name: options.name, ledger });
+    return { vm, vmId, createMs, t0 };
+  }
 }
 
 /** Waits before each retry of a delete the provider answered 5xx, or that timed out: 4 tries over 35 s. */
