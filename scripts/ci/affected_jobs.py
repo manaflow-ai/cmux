@@ -51,6 +51,7 @@ import posixpath
 import re
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -426,28 +427,32 @@ def job_block(text: str, job_id: str) -> str | None:
 
 @dataclass
 class Placement:
-    """One job's inputs and where every cmux-tui path falls, read once at a commit: for a router outside this file
-    (scripts/ci/cmux_next_route.py's daemon tier), which asks it about many changes."""
+    """One job's inputs, with other jobs' inputs loaded when packages alone cannot place the change."""
     inputs: list[str]
     packages: list[str]
-    every_input: list[str]
+    every_input: list[str] | None
+
+    def covers(self, changed: Iterable[str]) -> bool:
+        """Can this placement classify CHANGED with the inputs it already holds?"""
+        return self.every_input is not None or not any(unplaced(path, self.packages, ()) for path in changed)
 
     def unknown(self, path: str) -> bool:
-        """Graph.unknown: a path the graph cannot place, which runs the job."""
-        return unplaced(path, self.packages, self.every_input)
+        return unplaced(path, self.packages, self.every_input or ())
 
 
-def placement(job_id: str, tree: git_tree.GitTree, root: Path = ROOT, map_text: str | None = None) -> Placement:
-    """JOB_ID's Placement at TREE's commit, with the map read from ROOT (or MAP_TEXT). Raises git_tree.Unreadable
-    (ValueError on a manifest it cannot parse, KeyError on a job the map lacks) when the graph cannot be read: run the
-    job then."""
+def placement(job_id: str, tree: git_tree.GitTree, root: Path = ROOT, map_text: str | None = None, *,
+              changed: Iterable[str] | None = None) -> Placement:
+    """JOB_ID's Placement for CHANGED at TREE's commit, with the map read from ROOT (or MAP_TEXT).
+    If a required part of the graph cannot be read, let the caller fall back."""
     workspace_inputs, jobs = load_map(map_text if map_text is not None else (root / MAP).read_text(encoding="utf-8"))
     job = next((j for j in jobs if j.id == job_id), None)
     if job is None:
         raise KeyError(f"{MAP} lists no job {job_id}")
     graph = Graph(tree, workspace_inputs, jobs)
-    return Placement(graph.inputs(job), graph.packages(),
-                     sorted({entry for other in jobs for entry in graph.inputs(other)}))
+    found = Placement(graph.inputs(job), graph.packages(), None)
+    if changed is None or not found.covers(changed):
+        found.every_input = sorted({entry for other in jobs for entry in graph.inputs(other)})
+    return found
 
 
 def key_entries(text: str) -> list[str]:
