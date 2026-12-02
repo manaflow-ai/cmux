@@ -290,8 +290,9 @@ private final class ExtensionsMenuSectionHeader: NSView {
 
     override var isFlipped: Bool { true }
 
-    /// `text` on fixed lines of `lineHeight`, each glyph line centered in its line (AppKit puts a taller
-    /// line's extra space above the glyphs; the baseline offset moves half of it below).
+    /// `text` on fixed lines of `lineHeight`, each glyph line centered in its line (a label puts a taller
+    /// line's extra space below the glyphs; the negative baseline offset moves half of it above, so the caps
+    /// sit where Chrome's do: measured 5 points lower than without it, capture 7e47970c vs reference).
     private static func lines(_ text: String, font: NSFont, lineHeight: CGFloat, color: NSColor) -> NSAttributedString {
         let paragraph = NSMutableParagraphStyle()
         paragraph.minimumLineHeight = lineHeight
@@ -299,7 +300,7 @@ private final class ExtensionsMenuSectionHeader: NSView {
         paragraph.lineBreakMode = .byWordWrapping
         let natural = font.ascender - font.descender
         return NSAttributedString(string: text, attributes: [
-            .font: font, .foregroundColor: color, .paragraphStyle: paragraph, .baselineOffset: (lineHeight - natural) / 2,
+            .font: font, .foregroundColor: color, .paragraphStyle: paragraph, .baselineOffset: -(lineHeight - natural) / 2,
         ])
     }
 
