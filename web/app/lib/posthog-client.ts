@@ -2,9 +2,10 @@
 
 import posthog from "posthog-js";
 
-// From 2026-11-24 to 2026-12-01 the Site asked before running analytics and
-// stored the answer under this key. PostHog runs for every visitor, except in
-// a browser that answered "No thanks" then: that refusal stays honored.
+// From 2026-11-24 until this notice was removed, the Site asked before running
+// analytics and stored the answer under this key. PostHog runs for every
+// visitor, except in a browser that answered "No thanks" then: that refusal
+// stays honored (no capture, no PostHog storage, no identity lookup).
 const EARLIER_REFUSAL_KEY = "cmux.analytics-consent";
 
 function refusedEarlier(): boolean {

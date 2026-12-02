@@ -1,8 +1,7 @@
 import { expect, mock, test } from "bun:test";
 
 // A browser that chose "No thanks" in the analytics notice the Site showed
-// from 2026-11-24 to 2026-12-01 keeps PostHog off: nothing is captured or
-// stored for it.
+// from 2026-11-24 keeps PostHog off: nothing is captured or stored for it.
 const initOptions: Array<Record<string, unknown>> = [];
 mock.module("posthog-js", () => ({
   default: {

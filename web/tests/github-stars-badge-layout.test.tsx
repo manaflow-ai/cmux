@@ -13,5 +13,6 @@ test("the server-rendered badge reserves its box before the star count loads", (
   const html = renderToString(<GitHubStarsBadge />);
   expect(html).toContain('href="https://github.com/manaflow-ai/cmux"');
   expect(html).toContain("<svg");
+  expect(html).toContain('<span class="sr-only">GitHub</span>');
   expect(html).toMatch(/<span[^>]*class="[^"]*min-w-\[[^\]]+\][^"]*"[^>]*>/);
 });

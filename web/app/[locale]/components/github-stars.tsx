@@ -104,6 +104,7 @@ export function GitHubStarsBadge({
       className={classes}
     >
       {GITHUB_ICON}
+      <span className="sr-only">GitHub</span>
       {stars === null && unavailable ? null : (
         <span className="inline-block min-w-[5ch] text-xs tabular-nums">
           {stars === null ? null : formatStars(stars)}

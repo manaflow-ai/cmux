@@ -21,6 +21,9 @@ function PageviewTracker() {
 
   useLayoutEffect(() => {
     if (!pathname || !posthog) return;
+    // A browser that refused analytics earlier (see posthog-client) gets no
+    // identity lookup, identify or stored account id either.
+    if (posthog.has_opted_out_capturing()) return;
 
     let activeController: AbortController | null = null;
     let generation = 0;
