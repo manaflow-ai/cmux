@@ -22,11 +22,12 @@ extension DaemonTerminalSession {
         programName: String = "zsh",
         clientInfo: [String: String] = [:],
         open: @escaping @Sendable () async throws -> DaemonClient,
-        openInput: (@Sendable () async throws -> DaemonClient)? = nil
+        openInput: (@Sendable () async throws -> DaemonClient)? = nil,
+        openBackground: (@Sendable () async throws -> DaemonClient)? = nil
     ) -> DaemonTerminalSession {
         let session = DaemonTerminalSession(
             surface: surface, terminalID: terminalID, programName: programName,
-            clientInfo: clientInfo, open: open, openInput: openInput)
+            clientInfo: clientInfo, open: open, openInput: openInput, openBackground: openBackground)
         session.livenessSendWait = patientLiveness
         session.livenessQuietWait = patientLiveness
         session.livenessPingTimeout = patientLiveness

@@ -226,6 +226,23 @@ public final class DaemonTerminalSession: TerminalSession {
     private let open: @Sendable () async throws -> DaemonClient
     private let clientInfo: [String: String]
     private let openInput: (@Sendable () async throws -> DaemonClient)?
+    /// A daemon channel on the link's background class (RFD 0229 class 3,
+    /// `openBackgroundChannel`): the history prefetch's replay rides it, so
+    /// keys and live output on the link never wait behind it.
+    private let openBackground: (@Sendable () async throws -> DaemonClient)?
+    /// The next attach (the history prefetch) opens on ``openBackground``.
+    private var backgroundFetch = false
+    /// The next attach is the return of a background fetch to the live lane:
+    /// a byte resume from ``streamPosition`` (`terminal-resume-v1`), so the
+    /// Mac sends only what the mirror missed, never the history again.
+    private var returnsToLive = false
+    /// Tries left to find a stream position before the return gives up and
+    /// stays on the background channel.
+    private var liveReturnTries = 0
+    static let liveReturnRetry: Duration = .milliseconds(100)
+    static let maxLiveReturnTries = 50
+    /// This session's live stream is on a background channel now.
+    private(set) var onBackgroundChannel = false
     private var client: DaemonClient?
     /// The input-lane channel for `send`, once open.
     private var inputClient: DaemonClient?
@@ -498,7 +515,8 @@ public final class DaemonTerminalSession: TerminalSession {
         programName: String = "zsh",
         clientInfo: [String: String] = [:],
         open: @escaping @Sendable () async throws -> DaemonClient,
-        openInput: (@Sendable () async throws -> DaemonClient)? = nil
+        openInput: (@Sendable () async throws -> DaemonClient)? = nil,
+        openBackground: (@Sendable () async throws -> DaemonClient)? = nil
     ) {
         self.surface = surface
         self.terminalID = terminalID
@@ -507,6 +525,7 @@ public final class DaemonTerminalSession: TerminalSession {
         self.clientInfo = clientInfo
         self.open = open
         self.openInput = openInput
+        self.openBackground = openBackground
     }
 
     public func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {
@@ -1326,13 +1345,22 @@ public final class DaemonTerminalSession: TerminalSession {
     /// `attach-surface` for this surface at `size`, with the history the
     /// next replay holds: the window far above the screen, or the newest
     /// ``historyAllowance`` rows (nil: all of them).
-    private func historyAttachParams(size: (columns: Int, rows: Int)) -> sending [String: Any] {
+    private func historyAttachParams(size: (columns: Int, rows: Int), resume: Bool = false) -> sending [String: Any] {
         var params: [String: Any] = ["surface": surface, "cols": size.columns, "rows": size.rows]
         if windowReplay, let start = historyWindowStart {
             params["replay_history_rows"] = Self.historyWindowRows
             params["replay_history_start"] = start
         } else if let rows = historyAllowance {
             params["replay_history_rows"] = rows
+        }
+        // The return to the live lane after a background fetch: only the bytes since the position.
+        if resume, !hybridWanted, let position = streamPosition,
+           let known = knownDaemon, known.capabilities.contains(Self.terminalResumeCapability) {
+            params["resume_offset"] = position.offset
+            params["resume_generation"] = position.generation
+            if known.capabilities.contains(Self.terminalResumeBoundedCapability) {
+                params["resume_max_bytes"] = max(Self.minResumeBytes, lastReplayBytes ?? 0)
+            }
         }
         return params
     }
@@ -1394,7 +1422,36 @@ public final class DaemonTerminalSession: TerminalSession {
         // At most the tail a scroll could grow to (``maxTailHistoryRows``): past
         // it a scroll to the top moves the window (#43189), as before.
         historyAllowance = total <= Self.prefetchHistoryRows ? nil : Self.prefetchHistoryRows
-        log.notice("surface \(self.surface, privacy: .public): history prefetched behind the screen (\(self.historyRowsOmitted, privacy: .public) rows on the Mac, allowance \(self.historyAllowance.map(String.init) ?? "all", privacy: .public))")
+        // The replay rides the background class only when a byte resume can
+        // bring the live stream back to its own lane after it.
+        backgroundFetch = openBackground != nil && !hybridWanted
+            && (knownDaemon?.capabilities.contains(Self.terminalResumeCapability) ?? false)
+        log.notice("surface \(self.surface, privacy: .public): history prefetched behind the screen (\(self.historyRowsOmitted, privacy: .public) rows on the Mac, allowance \(self.historyAllowance.map(String.init) ?? "all", privacy: .public), background \(self.backgroundFetch, privacy: .public))")
+        replacing = client
+        Task { await attach() }
+    }
+
+    /// After a background history fetch, the live stream goes back to the
+    /// link's own lane: a replacing attach that resumes the bytes from the
+    /// mirror's position (`resume: exact`), so the history is never sent twice.
+    /// It waits for the replay to land and a position to be known; without one
+    /// the stream stays on the background channel (correct, only slower under load).
+    private func scheduleLiveReturn() {
+        Task { [weak self] in
+            try? await Task.sleep(for: Self.liveReturnRetry)
+            self?.returnToLiveNow()
+        }
+    }
+
+    private func returnToLiveNow() {
+        guard onBackgroundChannel, attached, !ended, handler != nil, let client else { return }
+        guard !attaching, replacing == nil, !awaitingReplay, inputInFlight == 0, streamPosition != nil else {
+            liveReturnTries += 1
+            if liveReturnTries < Self.maxLiveReturnTries { scheduleLiveReturn() }
+            else { log.notice("surface \(self.surface, privacy: .public): live stream stays on the background channel (no stream position)") }
+            return
+        }
+        returnsToLive = true
         replacing = client
         Task { await attach() }
     }
@@ -1487,8 +1544,12 @@ public final class DaemonTerminalSession: TerminalSession {
         }
         // A history fetch: the attach it replaces is live on this daemon.
         let replacement = replacing != nil
+        let onBackground = replacement && backgroundFetch
+        let liveReturn = replacement && returnsToLive
+        backgroundFetch = false
+        returnsToLive = false
         do {
-            let client = try await open()
+            let client = try await (onBackground ? (openBackground ?? open) : open)()
             guard handler != nil, epoch == attachEpoch else {
                 Task { await client.close() }
                 return
@@ -1560,7 +1621,8 @@ public final class DaemonTerminalSession: TerminalSession {
             let resumeFrom = hybridWanted ? hybridResume : nil
             // A reattach in bytes mode from a known position (`terminal-resume-v1`). Not a
             // history fetch: it replaces the mirror with more rows on purpose.
-            let bytesFrom = !hybridWanted && !replacement ? streamPosition : nil
+            // The return from a background fetch is a byte resume too: the mirror already holds the history.
+            let bytesFrom = !hybridWanted && (!replacement || liveReturn) ? streamPosition : nil
             let resumeAlternate = (resumeFrom != nil || bytesFrom != nil) && isAlternateScreen
             let bytesResume = bytesFrom != nil
             eventTask = Task.detached { [weak self] in
@@ -1610,7 +1672,7 @@ public final class DaemonTerminalSession: TerminalSession {
                 if let historyRows = historyAllowance { params["replay_history_rows"] = historyRows }
                 batch.append((cmd: "attach-surface", params: params))
             } else if let quickSize {
-                batch.append((cmd: "attach-surface", params: historyAttachParams(size: quickSize)))
+                batch.append((cmd: "attach-surface", params: historyAttachParams(size: quickSize, resume: liveReturn)))
             }
             // Fenced reattaches name the boot and terminal identity in the same
             // setup write. They are mutually exclusive with the requests above.
@@ -1904,6 +1966,11 @@ public final class DaemonTerminalSession: TerminalSession {
             drainInput()
             openInputLane(for: client)
             armLiveness()
+            onBackgroundChannel = onBackground
+            if onBackground {
+                liveReturnTries = 0
+                scheduleLiveReturn()
+            }
             scheduleHistoryPrefetch()
         } catch let refused as FencedAttachRefused {
             // The Mac restarted (another boot), the terminal moved to another

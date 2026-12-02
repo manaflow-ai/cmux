@@ -494,6 +494,7 @@ impl LinkHandle {
         service: String,
         args_json: String,
         lane: cmux_mobile_link::Lane,
+        background: bool,
     ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
         let mut args: serde_json::Value = if args_json.trim().is_empty() {
             serde_json::json!({})
@@ -516,7 +517,11 @@ impl LinkHandle {
         let hub = (daemon && self.viewport.requests_sync()).then(|| self.viewport.clone());
         let link = self.link.clone();
         Ok(on_runtime(async move {
-            let channel = link.open_on(&service, args, lane).await?;
+            let channel = if background {
+                link.open_background(&service, args).await?
+            } else {
+                link.open_on(&service, args, lane).await?
+            };
             Ok::<_, cmux_mobile_link::LinkError>(ChannelHandle::from_channel(&service, channel, hub))
         })
         .await?)
@@ -533,7 +538,7 @@ impl LinkHandle {
         service: String,
         args_json: String,
     ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
-        self.open(service, args_json, cmux_mobile_link::Lane::Bulk).await
+        self.open(service, args_json, cmux_mobile_link::Lane::Bulk, false).await
     }
 
     /// `open_channel` on the input lane (PROTOCOL.md "Lanes"): for terminal
@@ -545,7 +550,20 @@ impl LinkHandle {
         service: String,
         args_json: String,
     ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
-        self.open(service, args_json, cmux_mobile_link::Lane::Input).await
+        self.open(service, args_json, cmux_mobile_link::Lane::Input, false).await
+    }
+
+    /// `open_channel` in braid class 3 (RFD 0229 "Next 6"): for file reads
+    /// and uploads. Both sides send its frames only when no bulk frame
+    /// waits (one chunk per 250 ms regardless), so a download never sits
+    /// ahead of a terminal's live output. An older Mac ignores the request
+    /// and replies at bulk priority, as `open_channel`.
+    pub async fn open_background_channel(
+        &self,
+        service: String,
+        args_json: String,
+    ) -> Result<Arc<ChannelHandle>, CmuxMobileError> {
+        self.open(service, args_json, cmux_mobile_link::Lane::Bulk, true).await
     }
 
     /// Whether the link has its own input-lane stream now.

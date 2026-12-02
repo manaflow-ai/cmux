@@ -918,6 +918,12 @@ extension LiveCoordinator {
             let link = try await self.pairedLink(owner)
             let channel = try await link.openInputChannel(service: "daemon", args: [:])
             return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
+        }, openBackground: { [weak self] in
+            // The history prefetch's replay rides the link's background class (RFD 0229),
+            // so it never holds up live output or keys on the same link.
+            guard let link = await self?.session(macID: macID)?.servedLink else { throw LinkError(code: "no-link", message: "Not connected to the Mac") }
+            let channel = try await link.openBackgroundChannel(service: "daemon", args: [:])
+            return DaemonClient(channel: channel, eventCapacity: BoundedDaemonEventBuffer.defaultCapacity)
         })
         terminal.macName = owner.name
         terminal.scrollFramesSink = { [weak self] pan in await self?.sendScrollFrames(pan, macID: macID) }
