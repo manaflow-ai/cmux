@@ -1006,6 +1006,11 @@ class NamedStepTest(unittest.TestCase):
         [step.swift]
         job = "mac"
         run = "echo swift-ran"
+        [step.placement]
+        job = "mac"
+        tier = "manual"
+        inputs = ["probe.py"]
+        run = "echo placement-ran"
     ''')
 
     def step(self, name: str, system: str = "Linux") -> tuple[int, str]:
@@ -1025,6 +1030,19 @@ class NamedStepTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("lint-ran", out)
         self.assertNotIn("other-ran", out)
+
+    def test_manual_step_only_runs_when_called_by_name(self) -> None:
+        steps = table(self.TABLE, jobs='linux = "l"\nadvisory = "a"\nmac = "m"')
+        for paths in (None, ["probe.py"], ["scripts/ci/ci_steps.py"]):
+            for tier in ("pr", "full"):
+                self.assertNotIn("placement", ci_steps.route(steps, paths, tier=tier).get("mac", []))
+        out = io.StringIO()
+        self.assertEqual(ci_steps.run_job(steps, "mac", None, only=["placement"], out=out), 0)
+        self.assertNotIn("placement-ran", out.getvalue())
+        code, output = self.step("placement", system="Darwin")
+        self.assertEqual(code, 0, output)
+        self.assertIn("placement-ran", output)
+        self.assertNotIn("swift-ran", output)
 
     def test_a_non_blocking_step_that_fails_fails_the_run(self) -> None:
         code, out = self.step("warns")
@@ -2314,7 +2332,9 @@ class PipelineTest(unittest.TestCase):
                 # job on linux's.
                 if name not in ("mac", "ios"):
                     self.assertEqual(job["runs-on"], wf["jobs"]["linux"]["runs-on"])
-                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
+                loaded = ci_steps.load()
+                steps = [loaded.steps[key] for key in ci_steps.route(loaded, None).get(name, [])
+                         if key not in elsewhere]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
                         + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -2830,8 +2850,11 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        mac_steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        steps = [s for s in mac_steps if s.klass == "pr"]
+        named = [s for s in mac_steps if s.klass == "named"]
         self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        self.assertTrue(named)
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -2840,6 +2863,9 @@ class MacJobTest(unittest.TestCase):
                 self.assertTrue(first.startswith(f"python3 -I scripts/ci/mac_tiers.py has {tier} "), first)
                 self.assertTrue(first.endswith("|| exit 0"), first)
                 self.assertTrue(step.inputs and step.blocks)
+        for step in named:
+            with self.subTest(named_step=step.name):
+                self.assertFalse(step.run.strip().splitlines()[0].startswith("python3 -I scripts/ci/mac_tiers.py has "))
         self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:

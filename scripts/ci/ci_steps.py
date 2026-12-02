@@ -212,7 +212,7 @@ class Step:
     inputs_from: str = ""
 
 
-TIERS = ("pr", "push")
+TIERS = ("pr", "push", "manual")
 
 
 @dataclass
@@ -321,6 +321,8 @@ def parse(doc: dict) -> Table:
             raise TableError(f"step {name}: `nightly` lists a blocking step's nightly.yml:<job>:<step> counterparts")
         if not isinstance(step.land_gate, bool) or (step.land_gate and not step.blocks):
             raise TableError(f"step {name}: `land_gate` is true or false, on a blocking step")
+        if step.tier == "manual" and (step.nightly or step.land_gate):
+            raise TableError(f"step {name}: a manual step cannot have a nightly or landing gate")
         if step.klass not in CLASSES:
             raise TableError(f"step {name}: class {step.klass!r} is not one of {CLASSES}")
         if not step.blocks and (step.job != ADVISORY_JOB or step.klass != "idle"):
@@ -396,6 +398,8 @@ def named_input(glob: str) -> bool:
 def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     """Whether a diff of `paths` needs the step. No inputs, or an unknown diff, routes it. PR_SCOPE: only the step's
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
+    if step.tier == "manual":
+        return False
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
         return True
@@ -420,7 +424,7 @@ def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, .
 
 def route(table: Table, paths: list[str] | None, label: str | None = None,
           pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
-    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"`; "full" keeps every step."""
+    """Each job's routed steps. "pr" leaves out push steps; "full" keeps them. Manual steps never route."""
     jobs: dict[str, list[str]] = {}
     for step in table.steps.values():
         if tier == "pr" and step.tier == "push":
@@ -927,8 +931,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
-    names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
+            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None,
+            named_step: str | None = None) -> int:
+    names = ([named_step] if named_step is not None
+             else route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, []))
     if shard is not None:
         index, count = shard
         owner = shard_of(table, job, count)
@@ -1165,8 +1171,8 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     label = step.labels[0] if step.labels else None
     print(f"ci/run step: {name} (job {step.job}{', label ' + label if label else ''})", file=out, flush=True)
-    code = run_job(table, step.job, None, label, out=out, workers=workers, only=[name], store=None, root=root,
-                   tier="full", alone_on_red=True, strict=True)
+    code = run_job(table, step.job, None, label, out=out, workers=workers, store=None, root=root,
+                   alone_on_red=True, strict=True, named_step=name)
     return code
 
 
