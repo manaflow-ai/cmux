@@ -82,7 +82,7 @@ export const ENTRANCE_HOLD = "data-entrance-hold";
 /// is resolved, so the entrance starts paused at its first keyframe, and the task after the next
 /// frame takes the mark off. `getAnimations()` there resolved the whole page's dirty style in the
 /// commit, about 8 ms a turn's end under a streaming chat, once per entering row (Leo, 2026-11-30:
-/// "we should be abel to get a buttry 120hz even when s***'s going terribly"). Returns the
+/// "we should be able to get a smooth 120hz even when the app is under heavy load"). Returns the
 /// cancel, which also takes the mark off.
 export function holdRowEntranceForFirstFrame(row: Element, frames: Frames | undefined = windowFrames()): () => void {
   if (!frames) return () => {};

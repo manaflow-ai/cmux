@@ -1,5 +1,5 @@
 // l10n-allow-file: the transcript fixture text is test data, not shipped UI.
-// Leo 2026-11-30: "we should be abel to get a buttry 120hz even when s***'s going terribly".
+// Leo 2026-11-30: "we should be able to get a smooth 120hz even when the app is under heavy load".
 //
 // An entering row's entrance is held for its first frame without reading the page: the mounting
 // commit marks the row (data-entrance-hold, conversation.css pauses its animation) and the task
@@ -84,6 +84,27 @@ const row = (id: string, text: string): AcpmuxRow => ({
   at: Date.now(),
 });
 
+const waitForEntranceRelease = (node: HTMLElement) => {
+  if (!node.hasAttribute("data-entrance-hold")) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const observer = new dom.window.MutationObserver((records) => {
+      if (
+        records.some(
+          (record) => record.target === node && record.attributeName === "data-entrance-hold" && record.oldValue === "",
+        )
+      ) {
+        observer.disconnect();
+        resolve();
+      }
+    });
+    observer.observe(node, { attributes: true, attributeFilter: ["data-entrance-hold"], attributeOldValue: true });
+    if (!node.hasAttribute("data-entrance-hold")) {
+      observer.disconnect();
+      resolve();
+    }
+  });
+};
+
 test("an entering row is marked for its first frame, not read, then unmarked", async () => {
   const Row = ({ row: item }: { row: AcpmuxRow }) => <div className="cv-tools">{item.text}</div>;
   const registry = { user: Row, assistant: Row } as never;
@@ -112,8 +133,7 @@ test("an entering row is marked for its first frame, not read, then unmarked", a
     expect(node?.classList.contains("acpmux-row--enter")).toBe(true);
     expect({ marked, reads }).toEqual({ marked: ["notice-2"], reads: 0 });
     // The frame renders, then the posted task lets the entrance play.
-    for (let tries = 0; tries < 40 && node!.hasAttribute("data-entrance-hold"); tries++)
-      await act(async () => void (await new Promise((done) => setTimeout(done, 20))));
+    await waitForEntranceRelease(node!);
     expect(node!.hasAttribute("data-entrance-hold")).toBe(false);
     expect(reads).toBe(0);
   } finally {

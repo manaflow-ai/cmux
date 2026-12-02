@@ -1,5 +1,5 @@
 // Leo 2026-11-30: "me scrolling through teh scroll rail and hovering shouldnt be lagging so hard",
-// "we should be abel to get a buttry 120hz even when shit's going terribly".
+// "we should be able to get a smooth 120hz even when the app is under heavy load".
 //
 // threadMinimap/listOrigin.ts in jsdom with the list's box stubbed: the rail is sticky at the top of
 // the transcript scroller, which scrolls every frame while a reply streams. That scroll keeps the
@@ -33,16 +33,29 @@ function page() {
     return { top, left: 0, right: 10, bottom: top + 100, width: 10, height: 100, x: 0, y: top, toJSON: () => ({}) };
   };
   const frames: FrameRequestCallback[] = [];
+  const posted: Array<() => void> = [];
+  class QueuedMessageChannel {
+    port1 = {
+      onmessage: null as ((event: MessageEvent) => void) | null,
+      close: () => {},
+    };
+    port2 = {
+      postMessage: () => {
+        posted.push(() => this.port1.onmessage?.({} as MessageEvent));
+      },
+      close: () => {},
+    };
+  }
   (window as unknown as { requestAnimationFrame: (run: FrameRequestCallback) => number }).requestAnimationFrame = (
     run,
   ) => frames.push(run);
-  (window as unknown as { MessageChannel: typeof MessageChannel }).MessageChannel = MessageChannel;
+  (window as unknown as { MessageChannel: typeof MessageChannel }).MessageChannel =
+    QueuedMessageChannel as unknown as typeof MessageChannel;
   const scroll = (id: string) =>
     document.getElementById(id)!.dispatchEvent(new window.Event("scroll", { bubbles: false }));
-  const frame = async () => {
+  const frame = () => {
     for (const run of frames.splice(0)) run(0);
-    // The measure posted for after the frame.
-    await new Promise((done) => setTimeout(done, 5));
+    for (const run of posted.splice(0)) run();
   };
   return {
     list,
