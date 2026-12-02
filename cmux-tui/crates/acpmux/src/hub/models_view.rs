@@ -71,11 +71,38 @@ fn curated_json(model: &HarnessModel, catalog: &Catalog) -> Value {
     v
 }
 
+/// Catalog metadata for a reported model id: exact key in `catalog.models`, else for bare ids
+/// (like Antigravity's `gemini-4-neon` or `claude-opus-5-5`) the canonical curated reference
+/// matching that id, else a unique `provider/<id>` entry in `catalog.models`.
+fn catalog_model_info<'a>(id: &str, catalog: &'a Catalog) -> Option<&'a crate::catalog::ModelInfo> {
+    if let Some(info) = catalog.models.get(id) {
+        return Some(info);
+    }
+    if id.contains('/') {
+        return None;
+    }
+    for harness in &catalog.harnesses {
+        if let Some(info) = harness
+            .models
+            .iter()
+            .find(|m| m.id == id)
+            .and_then(|m| m.reference.as_deref())
+            .and_then(|r| catalog.models.get(r))
+        {
+            return Some(info);
+        }
+    }
+    let suffix = format!("/{id}");
+    let mut matches = catalog.models.iter().filter(|(k, _)| k.ends_with(&suffix)).map(|(_, v)| v);
+    let first = matches.next()?;
+    matches.next().is_none().then_some(first)
+}
+
 /// A reported model, with the catalog's metadata when `models` describes its id.
 fn reported_json((id, name): &(String, String), catalog: &Catalog) -> Value {
     let mut v = json!({"id": id, "name": name, "curated": false});
     if let (Some(out), Some(Ok(Value::Object(extra)))) =
-        (v.as_object_mut(), catalog.models.get(id).map(serde_json::to_value))
+        (v.as_object_mut(), catalog_model_info(id, catalog).map(serde_json::to_value))
     {
         for (k, x) in extra {
             if k != "name" {
