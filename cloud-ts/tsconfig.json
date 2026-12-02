@@ -21,6 +21,12 @@
       "@cloud-ts/protocol": [
         "./packages/protocol/src/index.ts"
       ],
+      "@cloud-ts/protocol/ext": [
+        "./packages/protocol/src/ext/index.ts"
+      ],
+      "@cloud-ts/protocol/ext/*": [
+        "./packages/protocol/src/ext/*.ts"
+      ],
       "@cloud-ts/client": [
         "./packages/client/src/index.ts"
       ]

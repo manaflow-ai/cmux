@@ -7,7 +7,7 @@ import type {
   RestoreMachineResponse,
   SnapshotInfo,
   SparesResponse,
-} from "../packages/protocol/src/ext/lifecycle.ts";
+} from "@cloud-ts/protocol/ext/lifecycle";
 import type { LocalDriver } from "../server/control/src/drivers/local.ts";
 import { SPARE_TEAM, machinesLifecycle } from "../server/control/src/features/machines-lifecycle.ts";
 import { start } from "../server/control/src/main.ts";

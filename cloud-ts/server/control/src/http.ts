@@ -41,6 +41,10 @@ export function coreRoutes(control: Control): Routes {
       const m = await control.createMachine({ size: b.size ?? "sm", name: b.name, teamId: rc.principal?.teamId ?? null });
       return json({ machine: control.machineInfo(m) });
     },
+    "GET /v1/machines/:id": (req, rc) => {
+      const m = machineFor(req.params.id!, rc.principal);
+      return m ? json({ machine: m }) : json({ error: "not found" }, 404);
+    },
     "POST /v1/machines/:id/:action": async (req, rc) => {
       const { id, action } = req.params;
       if (!machineFor(id!, rc.principal)) return json({ error: "not found" }, 404);
@@ -65,7 +69,9 @@ export function coreRoutes(control: Control): Routes {
       } catch (e) {
         return json({ error: (e as Error).message }, 400);
       }
-      return json({ error: `unknown action ${action}` }, 404);
+      // Not an action this server has: answer as any unknown route does (plain text), so a client
+      // can tell a missing feature from a missing record.
+      return new Response("not found", { status: 404 });
     },
     "GET /v1/threads": (_r, rc) => json({ threads: control.listThreads(rc.principal) }),
     "POST /v1/threads": async (req, rc) => {

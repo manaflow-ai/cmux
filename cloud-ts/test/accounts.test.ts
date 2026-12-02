@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FromControl, MachineInfo, Principal, ThreadInfo, ToControl } from "@cloud-ts/protocol";
 import { deviceSignIn, SignInError } from "../packages/client/src/auth.ts";
-import type * as A from "../packages/protocol/src/ext/auth.ts";
+import type * as A from "@cloud-ts/protocol/ext/auth";
 import { start } from "../server/control/src/main.ts";
 
 const ISSUER = "https://idp.test/projects/p1";

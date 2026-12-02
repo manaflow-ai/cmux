@@ -18,8 +18,9 @@ import {
   type GithubTokenRequest,
   type GithubTokenResult,
   parseRepoPath,
-} from "../../../../packages/protocol/src/ext/github.ts";
+} from "@cloud-ts/protocol/ext/github";
 import { visibleTo } from "../control.ts";
+import { type GitCredentialProvider, gitCredentialProviders } from "./repos.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
 
 // GitHub for cloud-ts: App connect per team, repo listing, and short-lived credentials for
@@ -374,6 +375,33 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
     return credentialFor({ teamId: thread?.teamId ?? machine.teamId, repo, sessionId: thread?.sessionId });
   }
 
+  // ---------- clones at thread start (the repos feature asks; see gitCredentialProviders) ----------
+
+  /** "owner/name" when the URL is a repo on the GitHub this control plane talks to; else null. */
+  function repoOfUrl(url: string): string | null {
+    const web = cfg?.web ?? "https://github.com";
+    try {
+      const u = new URL(url);
+      const w = new URL(web);
+      if (u.protocol !== w.protocol || u.host !== w.host) return null;
+      return parseRepoPath(u.pathname);
+    } catch {
+      return null;
+    }
+  }
+
+  const provider: GitCredentialProvider = async (a, c) => {
+    if (c !== ctx) return null; // another control plane in this process
+    const repo = repoOfUrl(a.url);
+    if (!repo) return null;
+    try {
+      const cred = await credentialFor({ teamId: a.teamId, repo, sessionId: a.sessionId });
+      return { token: cred.token, username: GITHUB_TOKEN_USER };
+    } catch {
+      return null; // nothing serves the repo: the clone runs with what the machine has (a public repo still works)
+    }
+  };
+
   // ---------- connect ----------
 
   /** With OAuth credentials set: is this installation one the person who came back can see? */
@@ -589,6 +617,12 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
               web: (e.CLOUD_TS_GITHUB_WEB_URL ?? "https://github.com").replace(/\/+$/, ""),
             }
           : null;
+      if (!gitCredentialProviders.includes(provider)) gitCredentialProviders.push(provider);
+    },
+
+    shutdown() {
+      const i = gitCredentialProviders.indexOf(provider);
+      if (i >= 0) gitCredentialProviders.splice(i, 1);
     },
 
     routes: () => routes,
@@ -638,4 +672,18 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   };
 }
 
-export const github = githubFeature();
+// The registered feature keeps one instance per control plane, so two in one process (tests) never share state.
+const instances = new WeakMap<FeatureCtx, GithubFeature>();
+function forCtx(ctx: FeatureCtx): GithubFeature {
+  let f = instances.get(ctx);
+  if (!f) instances.set(ctx, (f = githubFeature()));
+  return f;
+}
+export const github: Feature = {
+  name: "github",
+  init: (ctx) => forCtx(ctx).init!(ctx),
+  routes: (ctx) => forCtx(ctx).routes!(ctx),
+  beforeSessionStart: (a, ctx) => forCtx(ctx).beforeSessionStart!(a, ctx),
+  onMachineExt: (id, msg, ctx) => forCtx(ctx).onMachineExt!(id, msg, ctx),
+  shutdown: (ctx) => instances.get(ctx)?.shutdown?.(ctx),
+};

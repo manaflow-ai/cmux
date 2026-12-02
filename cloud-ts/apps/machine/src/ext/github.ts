@@ -12,7 +12,7 @@ import {
   type GithubTokenRequest,
   type GithubTokenResult,
   parseRepoPath,
-} from "../../../../packages/protocol/src/ext/github.ts";
+} from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // git and gh on the machine, with no GitHub secret on disk.

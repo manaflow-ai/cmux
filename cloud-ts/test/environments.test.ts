@@ -2,8 +2,8 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { FromControl } from "@cloud-ts/protocol";
-import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from "../packages/protocol/src/ext/env.ts";
-import type { RepoCdResponse } from "../packages/protocol/src/ext/repo.ts";
+import type { EnvironmentBuild, EnvironmentBuildResponse, EnvironmentInfo } from "@cloud-ts/protocol/ext/env";
+import type { RepoCdResponse } from "@cloud-ts/protocol/ext/repo";
 import { environments } from "../server/control/src/features/environments.ts";
 import { repos } from "../server/control/src/features/repos.ts";
 import { start } from "../server/control/src/main.ts";
@@ -167,8 +167,9 @@ test("changing the definition makes the snapshot stale and rebuilds; threads use
   const e = await ready(envId, firstBuild);
   expect(e.snapshot!.head).toBe(head2);
   expect(e.staleReason).toBeNull();
-  // The old snapshot is replaced (the local driver has no snapshot delete, so both stay on disk).
-  expect(snapshots()).toHaveLength(2);
+  // The old snapshot is replaced and deleted (the local driver deletes snapshots since the
+  // machine lifecycle area added `deleteSnapshot`); the thread above booted from its own copy.
+  await until(() => snapshots().length === 1);
   const u = await startThread(app, { environmentId: envId });
   expect(readFileSync(join(u.cwd!, "deps.txt"), "utf8")).toBe("deps for mint\n");
   expect(readFileSync(join(u.cwd!, "second.txt"), "utf8")).toBe("second\n");

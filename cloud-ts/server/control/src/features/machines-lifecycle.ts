@@ -12,7 +12,7 @@ import type {
   RestoreMachineRequest,
   SnapshotInfo,
   SparesResponse,
-} from "../../../../packages/protocol/src/ext/lifecycle.ts";
+} from "@cloud-ts/protocol/ext/lifecycle";
 import { visibleTo } from "../control.ts";
 import type { Feature, FeatureCtx, MachineAdmission, RequestCtx, RouteHandler, RouteRequest, Routes } from "./types.ts";
 
@@ -501,4 +501,18 @@ export function machinesLifecycle(): MachinesLifecycle {
   };
 }
 
-export const machinesLifecycleFeature = machinesLifecycle();
+// The registered feature keeps one instance per control plane, so two in one process (tests) never share state.
+const instances = new WeakMap<FeatureCtx, MachinesLifecycle>();
+function forCtx(ctx: FeatureCtx): MachinesLifecycle {
+  let f = instances.get(ctx);
+  if (!f) instances.set(ctx, (f = machinesLifecycle()));
+  return f;
+}
+export const machinesLifecycleFeature: Feature = {
+  name: "machines-lifecycle",
+  init: (ctx) => forCtx(ctx).init!(ctx),
+  shutdown: (ctx) => instances.get(ctx)?.shutdown!(ctx),
+  admitMachine: (a, ctx) => forCtx(ctx).admitMachine!(a, ctx),
+  placeThread: (req, p, ctx) => forCtx(ctx).placeThread!(req, p, ctx),
+  routes: (ctx) => forCtx(ctx).routes!(ctx),
+};

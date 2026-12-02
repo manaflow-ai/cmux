@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { defaultRepoDir, ensureRepo } from "../apps/machine/src/ext/repo.ts";
-import type { RepoCdResponse, RepoListResponse } from "../packages/protocol/src/ext/repo.ts";
+import type { RepoCdResponse, RepoListResponse } from "@cloud-ts/protocol/ext/repo";
 import { environments } from "../server/control/src/features/environments.ts";
 import { gitCredentialProviders, repos, resolveRepo } from "../server/control/src/features/repos.ts";
 import { start } from "../server/control/src/main.ts";

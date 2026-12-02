@@ -6,6 +6,7 @@ import type { AgentHost, AgentSession, Emit, StartOpts } from "./types.ts";
  * A deterministic stand-in for a model-backed harness: it answers with the prompt's words
  * as text deltas. It isolates the platform's own overhead from model latency in benches.
  * ECHO_FIRST_TOKEN_MS / ECHO_TOKEN_MS simulate model timing when wanted.
+ * "Ask permission: TITLE" shows a permission card (allow / deny) and answers with the choice.
  */
 export class EchoHost implements AgentHost {
   readonly kind = "echo" as const;
@@ -20,13 +21,25 @@ export class EchoHost implements AgentHost {
     const firstMs = Number(process.env.ECHO_FIRST_TOKEN_MS ?? 0);
     const tokMs = Number(process.env.ECHO_TOKEN_MS ?? 0);
     let cancelled = false;
+    let asked = 0;
+    let answer: ((optionId: string) => void) | null = null;
     const session: AgentSession = {
       cwd,
       async prompt(text: string) {
         cancelled = false;
         emit({ t: "status", status: "working" });
         if (firstMs) await Bun.sleep(firstMs);
-        const words = (text.startsWith("Reply with exactly: ") ? text.slice(20) : `echo: ${text}`).split(/(\s+)/);
+        let say = text.startsWith("Reply with exactly: ") ? text.slice(20) : `echo: ${text}`;
+        if (text.startsWith("Ask permission: ")) {
+          const id = `perm-${++asked}`;
+          emit({ t: "permission", id, title: text.slice(16), options: [{ id: "allow", label: "Allow" }, { id: "deny", label: "Deny" }] });
+          const choice = await new Promise<string>((res) => {
+            answer = res;
+          });
+          answer = null;
+          say = choice === "cancelled" ? "" : choice === "allow" ? "allowed" : "denied";
+        }
+        const words = say.split(/(\s+)/);
         for (const w of words) {
           if (cancelled) break;
           if (w) emit({ t: "text", text: w });
@@ -37,8 +50,11 @@ export class EchoHost implements AgentHost {
       },
       cancel() {
         cancelled = true;
+        answer?.("cancelled");
       },
-      answerPermission() {},
+      answerPermission(_requestId, optionId) {
+        answer?.(optionId);
+      },
       close() {},
     };
     return { session, warmHit: true };

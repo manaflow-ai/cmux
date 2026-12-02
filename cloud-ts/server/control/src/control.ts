@@ -601,7 +601,7 @@ export class Control {
 
   shutdown() {
     if (this.idleTimer) clearInterval(this.idleTimer);
-    for (const f of this.features) f.shutdown?.();
+    for (const f of this.features) f.shutdown?.(this.ctx);
     this.o.store.flush();
   }
 }

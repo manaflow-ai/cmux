@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Principal } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
-import type * as A from "../../../../packages/protocol/src/ext/auth.ts";
-import { TEAM_HEADER, TEAM_SUBPROTOCOL, TICKET_SUBPROTOCOL, TOKEN_PREFIX } from "../../../../packages/protocol/src/ext/auth.ts";
+import type * as A from "@cloud-ts/protocol/ext/auth";
+import { TEAM_HEADER, TEAM_SUBPROTOCOL, TICKET_SUBPROTOCOL, TOKEN_PREFIX } from "@cloud-ts/protocol/ext/auth";
 import type { SqlDb } from "../sql.ts";
 import { JwtVerifier, type JwtClaims, type JwtProvider, looksLikeJwt, providersFromEnv } from "./accounts-jwt.ts";
 import type { Feature, FeatureCtx, RequestCtx, RouteHandler, RouteRequest, Routes } from "./types.ts";

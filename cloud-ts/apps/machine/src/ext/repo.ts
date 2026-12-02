@@ -11,7 +11,7 @@ import {
   type RepoRunLog,
   type RepoRunRequest,
   type RepoRunResult,
-} from "../../../../packages/protocol/src/ext/repo.ts";
+} from "@cloud-ts/protocol/ext/repo";
 import type { MachineApi, MachineExt } from "./types.ts";
 
 // Machine side of repos and environments: clone or reuse a checkout, run a setup script with

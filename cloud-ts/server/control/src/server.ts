@@ -64,6 +64,9 @@ export function serve(control: Control, o: ServerOpts) {
     port: o.port,
     hostname: o.hostname ?? "127.0.0.1",
     development: o.development ? { hmr: true, console: true } : false,
+    // A held request may be quiet for a while (exec of a slow command). 255 s is Bun's ceiling;
+    // /mcp, whose waits run longer, keeps its response alive itself (features/mcp.ts).
+    idleTimeout: 255,
     routes: { "/": webIndex, "/t/:id": webIndex, "/app/*": webIndex },
     async fetch(req, srv) {
       const url = new URL(req.url);

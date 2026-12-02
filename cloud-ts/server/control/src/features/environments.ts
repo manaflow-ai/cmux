@@ -10,8 +10,8 @@ import {
   type EnvironmentCreateRequest,
   type EnvironmentInfo,
   type EnvironmentUpdateRequest,
-} from "../../../../packages/protocol/src/ext/env.ts";
-import type { RepoEnsureResult, RepoThreadRequest } from "../../../../packages/protocol/src/ext/repo.ts";
+} from "@cloud-ts/protocol/ext/env";
+import type { RepoEnsureResult, RepoThreadRequest } from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
 import { type ResolvedRepo, ensureOnMachine, gitCredential, note, resolveRepo, runOnMachine, sessionEnvHooks, threadRepo } from "./repos.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
@@ -313,7 +313,8 @@ class Envs {
     this.saveBuild(b);
     this.log(b, `[build] ${line ?? status}\n`);
     const body: EnvironmentBuildNotice = { environmentId: b.environmentId, buildId: b.id, status };
-    this.ctx.broadcast({ op: "ext", ns: ENV_NS, type: "build", body });
+    // Only the environment's team hears about its builds.
+    this.ctx.broadcast({ op: "ext", ns: ENV_NS, type: "build", body }, this.get(b.environmentId)?.teamId ?? null);
   }
 
   private async runBuild(b: Build, e: Env) {
@@ -479,7 +480,7 @@ class Envs {
     const fromSnapshot = machine.environmentId === e.id;
     const repo: ResolvedRepo = { ...e.repo, ref: req.repo?.ref ?? e.repo.ref };
     const token = req.gitToken ?? e.gitToken;
-    const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null }, token);
+    const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId }, token);
     const env = this.sessionEnv(e, token);
     const noteId = `env-${thread.id}`;
     const title = `Environment ${e.name}`;

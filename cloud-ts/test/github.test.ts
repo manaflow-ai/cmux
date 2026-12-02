@@ -11,7 +11,7 @@ import {
   type GithubThreadOptions,
   type GithubThreadStatus,
   parseRepoPath,
-} from "../packages/protocol/src/ext/github.ts";
+} from "@cloud-ts/protocol/ext/github";
 import { GithubError, githubFeature, pkcs8FromPem } from "../server/control/src/features/github.ts";
 import type { FeatureCtx, RouteHandler, RouteRequest } from "../server/control/src/features/types.ts";
 import { start } from "../server/control/src/main.ts";

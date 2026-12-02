@@ -14,7 +14,7 @@ import {
   type RepoRunResult,
   type RepoSpec,
   type RepoThreadRequest,
-} from "../../../../packages/protocol/src/ext/repo.ts";
+} from "@cloud-ts/protocol/ext/repo";
 import { visibleTo } from "../control.ts";
 import type { Feature, FeatureCtx } from "./types.ts";
 
@@ -55,8 +55,10 @@ export function resolveRepo(spec: RepoSpec | null | undefined, env: Record<strin
 // ---- credentials (the contract is in packages/protocol/src/ext/repo.ts) ----
 
 export type GitCredential = { token: string; username?: string };
+/** `sessionId`: the thread's session, when a thread asks (a carried login is per session). */
+export type GitCredentialAsk = { url: string; teamId: string | null; userId: string | null; sessionId?: string };
 export type GitCredentialProvider = (
-  a: { url: string; teamId: string | null; userId: string | null },
+  a: GitCredentialAsk,
   ctx: FeatureCtx,
 ) => GitCredential | null | Promise<GitCredential | null>;
 
@@ -66,7 +68,7 @@ export const gitCredentialProviders: GitCredentialProvider[] = [];
 /** The credential for a clone: the explicit token when given, else the first provider's answer. */
 export async function gitCredential(
   ctx: FeatureCtx,
-  a: { url: string; teamId: string | null; userId: string | null },
+  a: GitCredentialAsk,
   explicit?: string | null,
 ): Promise<GitCredential | null> {
   if (explicit) return { token: explicit };
@@ -135,7 +137,7 @@ export const repos: Feature = {
     const r = req as RepoThreadRequest;
     if (!r.repo || r.environmentId) return; // an environment thread is the environments feature's
     const repo = resolveRepo(r.repo, ctx.env);
-    const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null }, r.gitToken);
+    const cred = await gitCredential(ctx, { url: repo.url, teamId: thread.teamId ?? null, userId: thread.createdBy ?? null, sessionId: thread.sessionId }, r.gitToken);
     const label = `${repo.owner ? `${repo.owner}/` : ""}${repo.name}${repo.ref ? ` @ ${repo.ref}` : ""}`;
     const noteId = `repo-${thread.id}`;
     note(ctx, thread.id, noteId, `Clone ${label}`, "running");
@@ -172,7 +174,7 @@ export const repos: Feature = {
         const machineId = t.machineId;
         try {
           if (control.getMachine(machineId)?.state === "paused") await control.resumeMachine(machineId);
-          const cred = await gitCredential(ctx, { url: repo.url, teamId: t.teamId ?? null, userId: t.createdBy ?? null }, b.gitToken);
+          const cred = await gitCredential(ctx, { url: repo.url, teamId: t.teamId ?? null, userId: t.createdBy ?? null, sessionId: t.sessionId }, b.gitToken);
           const checkout = await ensureOnMachine(ctx, machineId, repo, { cred, update: b.update, mode: b.mode });
           await ctx.requestMachine<RepoDetachResult>(machineId, REPO_NS, "detach", { sessionId: t.sessionId });
           let env: Record<string, string> = {};
