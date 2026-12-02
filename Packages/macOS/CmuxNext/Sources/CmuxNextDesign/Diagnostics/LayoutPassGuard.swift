@@ -132,6 +132,8 @@ public final class LayoutPassGuard {
 
     /// The launch's first window layout pass by view class (`LayoutPassGuard+FirstPass.swift`).
     public var onFirstPass: (([String: Double]) -> Void)?
+    /// A launch harness is collecting subclass overrides in the first window's layout pass.
+    public var timesFirstPassOverrides = false
     var firstPass = FirstPassTiming()
 
     /// Clears the counts and reports (`debug.layers` `reset`, stress runs).
@@ -163,6 +165,7 @@ public final class LayoutPassGuard {
 
     private func dropLeakedWindowLayouts() {
         if !windowLayouts.isEmpty { windowLayouts.removeAll() }
+        resetFirstPassAttribution()
     }
 
     /// Layout calls of one view in one window layout above which the window

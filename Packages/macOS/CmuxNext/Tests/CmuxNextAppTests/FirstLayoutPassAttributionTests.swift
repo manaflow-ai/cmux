@@ -32,8 +32,13 @@ struct FirstLayoutPassAttributionTests {
         guardian.rearmFirstPassAttributionForTesting()
         var handed: [[String: Double]] = []
         let before = guardian.onFirstPass
+        let wasTimingOverrides = guardian.timesFirstPassOverrides
         guardian.onFirstPass = { handed.append($0) }
-        defer { guardian.onFirstPass = before }
+        guardian.timesFirstPassOverrides = true
+        defer {
+            guardian.onFirstPass = before
+            guardian.timesFirstPassOverrides = wasTimingOverrides
+        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.titled], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         defer { window.close() }
@@ -44,11 +49,11 @@ struct FirstLayoutPassAttributionTests {
 
         let method = class_getInstanceMethod(SlowChild.self, #selector(NSView.layout))
         let original = method.map { unsafeBitCast(method_getImplementation($0), to: UInt.self) }
-        guardian.timingFirstPass(in: window, includeOverrides: true) { window.layoutIfNeeded() }
+        guardian.timingFirstPass(in: window) { window.layoutIfNeeded() }
         // The original override is back before any subsequent window layout.
         #expect(original != nil)
         #expect(method.map { unsafeBitCast(method_getImplementation($0), to: UInt.self) } == original)
-        guardian.timingFirstPass(in: window, includeOverrides: true) { window.layoutIfNeeded() }
+        guardian.timingFirstPass(in: window) { window.layoutIfNeeded() }
 
         #expect(handed.count == 1)
         let times = handed.first ?? [:]

@@ -53,11 +53,12 @@ class LaunchRowBinders(unittest.TestCase):
         self.assertEqual(list(tti.binder_medians(rows).items()), [("b", 60.0), ("a", 20.0)])
 
     def test_streamed_layout_does_not_require_the_launch_times_row(self):
-        marks = {"first_pass_ms.layout.SlowView": 12.3, "window.present.layout_done": 70.0}
-        self.assertEqual(tti.round_binders(marks, None), {"layout.SlowView": 12.3})
+        marks = {"first_pass_ms.layout.SlowView%3CA,%20B%3E": 12.3, "first_pass_ms.outside": 2.0,
+                 "window.present.layout_done": 70.0}
+        self.assertEqual(tti.round_binders(marks, None), {"layout.SlowView<A, B>": 12.3, "layout.(outside view layout)": 2.0})
         self.assertEqual(
-            tti.round_binders(marks, {"bindApp": 4.5, "layout.SlowView": 12.34}),
-            {"bindApp": 4.5, "layout.SlowView": 12.34},
+            tti.round_binders(marks, {"bindApp": 4.5, "layout.SlowView<A, B>": 12.34}),
+            {"bindApp": 4.5, "layout.SlowView<A, B>": 12.34, "layout.(outside view layout)": 2.0},
         )
         self.assertIsNone(tti.round_binders({"window.present.layout_done": 70.0}, None))
 

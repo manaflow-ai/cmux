@@ -3,7 +3,6 @@ import CmuxNextAgentCursor
 import CmuxNextAgentPane
 import CmuxNextActions
 import CmuxNextCompat
-import CmuxNextControl
 import CmuxNextDaemonRecovery
 import CmuxNextHistory
 import CmuxNextBridge
@@ -575,9 +574,7 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
         #endif
         let layouts = LayoutPassGuard.shared.viewLayoutCalls // AppKit runs this pass before every display (each key): one that laid out no view moved no traffic light
         overlayLayer.windowWillLayout()
-        DebugTimings.markLaunch("window.present.layout_start")
-        LayoutPassGuard.shared.timingFirstPass(in: self, includeOverrides: LaunchMarkSink.shared.isActive) { super.layoutIfNeeded() }
-        DebugTimings.markLaunch("window.present.layout_done")
+        DebugTimings.markLaunch("window.present.layout_start"); LayoutPassGuard.shared.timingFirstPass(in: self) { super.layoutIfNeeded() }; DebugTimings.markLaunch("window.present.layout_done") // startup-tti: the first window layout pass
         // The outermost pass only, and before the overlay layer's own after-pass work, so an occluder change it causes joins that work.
         if overlayLayer.layoutDepth == 1 {
             (contentView as? WindowRootView)?.windowDidLayout(placesTrafficLights: !LayoutPassGuard.shared.isInstalled || LayoutPassGuard.shared.viewLayoutCalls != layouts)

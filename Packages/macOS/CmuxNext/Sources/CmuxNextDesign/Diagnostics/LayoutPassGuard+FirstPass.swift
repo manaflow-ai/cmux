@@ -3,7 +3,7 @@ import os
 import QuartzCore
 
 /// The launch's first window layout pass, timed by view class.
-/// ``LayoutPassGuard/timingFirstPass(in:includeOverrides:_:)`` keeps
+/// ``LayoutPassGuard/timingFirstPass(in:_:)`` keeps
 /// `layout.<view class>`, each class's own `layout()` milliseconds (its subviews' layouts taken out), and
 /// `layout.(outside view layout)`, the rest of the pass (constraints, display-cycle work), for
 /// ``LayoutPassGuard/onFirstPass`` (the app hands it a ``LayoutPassTimes``, read from any thread). The app's launch-times row
@@ -19,6 +19,7 @@ public nonisolated final class LayoutPassTimes: Sendable {
 struct FirstPassTiming {
     var attributing = false
     var attributed = false
+    var overrides: [LayoutPassGuard.LayoutOverride] = []
     /// Finished view layouts not yet claimed by a parent (post-order: a parent takes those that began after it).
     var finished: [(began: Double, seconds: Double)] = []
     var seconds: [ObjectIdentifier: (type: AnyClass, seconds: Double)] = [:]
@@ -27,31 +28,36 @@ struct FirstPassTiming {
 extension LayoutPassGuard {
     /// Times the first window layout pass. A launch harness can include the full bodies of overrides in the
     /// window tree. Normal launches continue to time the base hook only.
-    public func timingFirstPass(in window: NSWindow, includeOverrides: @autoclosure () -> Bool, _ pass: () -> Void) {
+    public func timingFirstPass(in window: NSWindow, _ pass: () -> Void) {
         guard isInstalled, !firstPass.attributed else { return pass() }
         firstPass.attributed = true
-        let overrides = includeOverrides() ? wrapLayoutOverrides(in: window) : []
+        if timesFirstPassOverrides { firstPass.overrides = wrapLayoutOverrides(in: window) }
         firstPass.attributing = true
         let began = CACurrentMediaTime()
         pass()
-        let elapsed = CACurrentMediaTime() - began
-        for override in overrides.reversed() { override.restore() }
-        endFirstPassAttribution(seconds: elapsed)
+        endFirstPassAttribution(seconds: CACurrentMediaTime() - began)
     }
 
     /// Ends the first pass's timing (`seconds`: the whole pass) and hands it to ``onFirstPass``.
     private func endFirstPassAttribution(seconds: Double) {
-        firstPass.attributing = false
-        firstPass.finished.removeAll()
+        guard firstPass.attributing else { return }
+        let measured = firstPass.seconds
+        resetFirstPassAttribution()
         var times: [String: Double] = [:]
         var inViews = 0.0
-        for entry in firstPass.seconds.values {
+        for entry in measured.values {
             inViews += entry.seconds
             times["layout." + String(String(describing: entry.type).prefix(80)), default: 0] += entry.seconds * 1_000
         }
         times["layout.(outside view layout)"] = max(0, seconds - inViews) * 1_000
-        firstPass.seconds.removeAll()
         onFirstPass?(times)
+    }
+
+    /// Also called when an AppKit exception skips the end of a window's layout.
+    func resetFirstPassAttribution() {
+        guard firstPass.attributing else { return }
+        for override in firstPass.overrides.reversed() { override.restore() }
+        firstPass = FirstPassTiming(attributed: true)
     }
 
     #if DEBUG

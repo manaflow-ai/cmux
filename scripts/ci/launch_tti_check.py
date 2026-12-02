@@ -117,6 +117,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import unquote
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 HERE = Path(__file__).resolve().parent
@@ -1158,7 +1159,10 @@ def launch_row_binders(home: str, app: Path, since: float, wait: float = 3.0) ->
 def round_binders(marks: dict, recorded: dict | None) -> dict | None:
     """Use piped layout durations even when the launch-times row arrives after the interaction."""
     prefix = "first_pass_ms."
-    streamed = {name[len(prefix):]: ms for name, ms in marks.items() if name.startswith(prefix + "layout.")}
+    streamed = {unquote(name[len(prefix):]): ms for name, ms in marks.items() if name.startswith(prefix + "layout.")}
+    outside = marks.get(prefix + "outside")
+    if outside is not None:
+        streamed["layout.(outside view layout)"] = outside
     return {**streamed, **(recorded or {})} if streamed else recorded
 
 
