@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-ios-verify-auto.yml"
 ROUTES = ROOT / "scripts/ci/ios_verify_routes.py"
 VERIFY = next(s for s in yaml.safe_load(WORKFLOW.read_text())["jobs"]["verify-fleet"]["steps"]
-              if s.get("name") == "Run cmux ios verify and post the record")
+              if s.get("name") == "Run cmux ios verify")
 
 
 class WorkflowRoute(unittest.TestCase):

@@ -188,10 +188,46 @@ class SpoolTest(unittest.TestCase):
         with mock.patch.object(ios_verify, "post_proof", broken):
             ios_verify.flush_spool()
         self.assertTrue((d / "post.json").is_file(), "a post that failed again stays kept")
-        with mock.patch.object(ios_verify, "post_proof", ok):
+        with mock.patch.object(ios_verify, "post_proof", ok), \
+                mock.patch.object(ios_verify, "rerun_gate", return_value="reran") as rerun:
             ios_verify.flush_spool()
+        rerun.assert_called_once_with("o/r", "c" * 40)
         self.assertEqual(posted, [("o/r", 7, "c" * 40, "the body")])
         self.assertFalse(d.exists())
+
+    def test_publish_uses_a_fresh_token_and_refreshes_the_gate(self) -> None:
+        d = self.tmp / "staged"
+        head = "c" * 40
+        record = {"verdict": "pass", "captures": []}
+        ios_verify.save_post(d, "o/r", 7, head, record, "the body")
+
+        def gh(cmd, **kw):
+            env = kw.get("env") or os.environ
+            if env.get("GH_TOKEN") != "fresh":
+                return subprocess.CompletedProcess(cmd, 1, "", "HTTP 401: Bad credentials")
+            out = json.dumps({"headRefOid": head, "body": ""}) if cmd[2] == "view" else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+
+        with mock.patch.dict(os.environ, {"GH_TOKEN": "fresh", "CMUX_IOS_VERIFY_POST_TOKEN": ""}), \
+                mock.patch.object(ios_verify.subprocess, "run", side_effect=gh) as run, \
+                mock.patch.object(ios_verify, "rerun_gate", return_value="reran") as rerun:
+            self.assertEqual(ios_verify.main(["--publish", str(d)]), 0)
+        self.assertEqual([call.args[0][2] for call in run.call_args_list], ["view", "comment", "view"])
+        rerun.assert_called_once_with("o/r", head)
+        self.assertFalse(d.exists())
+
+    def test_mint_failure_preserves_the_completed_proof(self) -> None:
+        d = self.tmp / "staged"
+        head = "c" * 40
+        ios_verify.save_post(d, "o/r", 7, head, {"verdict": "pass"}, "the body")
+        with mock.patch.dict(os.environ, {"GH_TOKEN": ""}), \
+                mock.patch.object(ios_verify, "post_proof") as post, \
+                self.assertRaisesRegex(SystemExit, "no posting token was minted.*\\n.*proof kept"):
+            ios_verify.main(["--publish", str(d)])
+        post.assert_not_called()
+        kept = ios_verify.SPOOL / ("o-r-7-" + head[:12])
+        self.assertEqual((kept / "comment.md").read_text(), "the body")
+        self.assertEqual(json.loads((kept / "post.json").read_text())["head"], head)
 
 
 class PostTokenTest(unittest.TestCase):
@@ -218,14 +254,26 @@ class PostTokenTest(unittest.TestCase):
     def test_the_heads_scripts_never_see_the_post_token(self) -> None:
         self.assertIn("CMUX_IOS_VERIFY_POST_TOKEN", ios_verify.SCRUBBED)
 
-    def test_the_workflow_hands_a_cmux_bot_write_token_to_the_post(self) -> None:
+    def test_the_workflow_mints_the_write_token_after_the_proof_is_ready(self) -> None:
         wf = (ROOT / ".github/workflows/cmux-next-ios-verify-auto.yml").read_text()
-        mint = wf.split("- name: Mint the cmux-bot post token", 1)[1].split("- name:", 1)[0]
+        verify_start = wf.index("- name: Run cmux ios verify\n")
+        mint_start = wf.index("- name: Mint the cmux-bot post token")
+        publish_start = wf.index("- name: Publish the iOS verification record")
+        self.assertLess(verify_start, mint_start)
+        self.assertLess(mint_start, publish_start)
+
+        verify = wf[verify_start:mint_start]
+        self.assertIn("--defer-post", verify)
+        self.assertNotIn("steps.post-token.outputs.token", verify)
+        mint = wf[mint_start:publish_start]
+        self.assertIn("steps.verify.outputs.publish != ''", mint)
         self.assertIn("CMUX_BOT_APP_ID", mint)
+        self.assertIn("permission-actions: write", mint)
         self.assertIn("permission-issues: write", mint)
         self.assertIn("permission-pull-requests: write", mint)
-        step = wf.split("- name: Run cmux ios verify and post the record", 1)[1].split("\n      - name:", 1)[0]
-        self.assertIn("CMUX_IOS_VERIFY_POST_TOKEN: ${{ steps.post-token.outputs.token }}", step)
+        publish = wf[publish_start:].split("\n      - name:", 1)[0]
+        self.assertIn("GH_TOKEN: ${{ steps.post-token.outputs.token }}", publish)
+        self.assertIn('--publish "$RUNNER_TEMP/ios-verify-post"', publish)
 
 
 if __name__ == "__main__":

@@ -1492,21 +1492,35 @@ def drop_work(work: Path) -> None:
     shutil.rmtree(work, ignore_errors=True)
 
 
-def spool(repo: str, number: int, head: str, record: dict, body: str) -> Path:
-    d = SPOOL / f"{repo.replace('/', '-')}-{number}-{head[:12]}"
+def save_post(d: Path, repo: str, number: int, head: str, record: dict, body: str) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     (d / "comment.md").write_text(body)
     (d / "post.json").write_text(json.dumps({"repo": repo, "pr": number, "head": head, "record": record}, indent=1))
     return d
 
 
-def repost(d: Path) -> str:
-    """Post the spooled proof in D: "posted", "stale" (the PR head moved; nothing to post), or raise SystemExit."""
+def spool(repo: str, number: int, head: str, record: dict, body: str) -> Path:
+    return save_post(SPOOL / f"{repo.replace('/', '-')}-{number}-{head[:12]}", repo, number, head, record, body)
+
+
+def repost(d: Path, *, staged: bool = False) -> str:
+    """Post the proof in D, or discard it if the head moved. Keep a failed staged post in the spool."""
     meta = json.loads((d / "post.json").read_text())
-    ok = post_proof(meta["repo"], meta["pr"], meta["head"], meta["record"], (d / "comment.md").read_text(), d)
+    proof = (meta["repo"], meta["pr"], meta["head"], meta["record"], (d / "comment.md").read_text())
+    try:
+        if staged and not os.environ.get("GH_TOKEN"):
+            raise SystemExit("ios verify: no posting token was minted")
+        ok = post_proof(*proof, d)
+    except SystemExit as e:
+        if not staged:
+            raise
+        kept = spool(*proof)
+        raise SystemExit(f"{e}\nios verify: proof kept in {kept}; replay with ios_verify.py --repost {kept}") from None
     for f in ("comment.md", "post.json", "pr-body.md"):
         (d / f).unlink(missing_ok=True)
     d.rmdir()
+    if ok:
+        print(rerun_gate(meta["repo"], meta["head"]), file=sys.stderr)
     return "posted" if ok else "stale"
 
 
@@ -1586,18 +1600,25 @@ def main(argv: list[str] | None = None) -> int:
                     f"nothing is posted, exit {QUEUED_EXIT} (default: IOS_VERIFY_QUEUE_TIMEOUT_S, unset: wait without limit)")
     ap.add_argument("--queued-out", metavar="PATH", help=f"on exit {QUEUED_EXIT}, write the queued step ids here, "
                     "joined by '.' (the workflow's parked key)")
-    ap.add_argument("--repost", metavar="DIR", help=f"post a proof kept after its post failed (exit {SPOOLED_EXIT} "
-                    "printed DIR) and exit")
+    recovery = ap.add_mutually_exclusive_group()
+    recovery.add_argument("--repost", type=Path, metavar="DIR", help=f"post a proof kept after its post failed (exit "
+                          f"{SPOOLED_EXIT} printed DIR) and exit")
+    recovery.add_argument("--publish", type=Path, metavar="DIR", help="post a proof staged by --defer-post and exit")
     ap.add_argument("--plan", action="store_true")
-    ap.add_argument("--no-post", action="store_true")
+    posting = ap.add_mutually_exclusive_group()
+    posting.add_argument("--no-post", action="store_true")
+    posting.add_argument("--defer-post", type=Path, metavar="DIR",
+                         help="stage the completed proof for a later --publish with a fresh credential")
     ap.add_argument("--out", help="write the record here too")
     ap.add_argument("--scripts-at", help="run the flows' scripts in this tree (a head worktree), with no token in "
                     "their environment")
     a = ap.parse_args(argv)
-    if a.repost:
-        print(f"ios verify: {repost(Path(a.repost))}", file=sys.stderr)
+    if a.repost or a.publish:
+        print(f"ios verify: {repost(a.repost or a.publish, staged=bool(a.publish))}", file=sys.stderr)
+        if a.publish:
+            flush_spool()
         return 0
-    if not (a.plan or a.no_post):
+    if not (a.plan or a.no_post or a.defer_post):
         flush_spool()
     global SCRIPTS_AT
     if a.scripts_at:
@@ -1748,7 +1769,9 @@ def main(argv: list[str] | None = None) -> int:
                             *(w for r in runs for w in r.get("refused_workers") or [])])
         if a.out:
             Path(a.out).write_text(json.dumps(record, indent=1))
-        if not a.no_post:
+        if a.defer_post:
+            save_post(a.defer_post, repo, int(view["number"]), head, record, body)
+        elif not a.no_post:
             try:
                 posted = post_proof(repo, view["number"], head, record, body, work)
             except SystemExit as e:
