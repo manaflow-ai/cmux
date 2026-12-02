@@ -58,12 +58,16 @@ EMPTY_CASE_ARM = re.compile(r"^[ \t]*[^\n#()]+\)[ \t]*;;[^\n]*$", re.MULTILINE)
 HOME_PATH = re.compile(r"(?:~|\$\{?(?:HOME|home)\}?|\{home\})/[^\s\"'`]*")
 
 
-def names_path(text: str, pattern: str) -> bool:
-    """Whether TEXT names a NO_APP_INPUT PATTERN's path anywhere but an empty `case` arm or under a home folder
-    (scripts/cmux-next/migrate-journey-ci.sh seeds a throwaway HOME's `.claude/projects`)."""
-    prefix = pattern.removesuffix("*")
-    named = re.compile(r"(^|[^A-Za-z0-9_.-])" + re.escape(prefix) + ("" if prefix.endswith("/") else r"\b"))
-    return named.search(HOME_PATH.sub(" ", EMPTY_CASE_ARM.sub("", text))) is not None
+def named_paths(text: str, patterns: tuple[str, ...]) -> list[str]:
+    """Which excluded paths TEXT names outside an empty `case` arm or a path under a home folder."""
+    text = HOME_PATH.sub(" ", EMPTY_CASE_ARM.sub("", text))
+    matches = []
+    for pattern in patterns:
+        prefix = pattern.removesuffix("*")
+        named = re.compile(r"(^|[^A-Za-z0-9_.-])" + re.escape(prefix) + ("" if prefix.endswith("/") else r"\b"))
+        if named.search(text):
+            matches.append(pattern)
+    return matches
 
 
 def call_arguments(text: str, index: int) -> str:
@@ -558,20 +562,22 @@ class PullRequestTiers(unittest.TestCase):
         inputs += sorted(ROOT.glob("scripts/*.sh")) + sorted(ROOT.glob("scripts/cmux-next/**/*.sh"))
         inputs += [p for p in ROOT.glob("Packages/macOS/CmuxNext/**/*.sh") if ".build" not in p.parts]
         self.assertGreater(len(inputs), 50)
-        for pattern in route_module.NO_APP_INPUT:
-            for path in inputs:
-                with self.subTest(pattern=pattern, input=str(path.relative_to(ROOT))):
-                    self.assertFalse(names_path(path.read_text(encoding="utf-8", errors="replace"), pattern))
+        for path in inputs:
+            with self.subTest(input=str(path.relative_to(ROOT))):
+                text = path.read_text(encoding="utf-8", errors="replace")
+                self.assertEqual(named_paths(text, route_module.NO_APP_INPUT), [])
 
     def test_a_path_only_an_empty_case_arm_names_is_not_read(self):
         """swap-binary.sh (#46110) lists paths a swap ignores as empty `case` arms (`images/*) ;;`): naming a path to
         do nothing with it is not reading it. A non-empty arm, or any other mention, still is."""
         ignored = 'case "$p" in\n  .agents/*|tests_v2/*) ;;\n  art/*|images/*) ;;       # not in the app\nesac\n'
-        self.assertFalse(names_path(ignored, "images/*"))
-        self.assertFalse(names_path(ignored, ".agents/*"))
-        self.assertTrue(names_path('case "$p" in\n  images/*) cp -R "$p" "$out" ;;\nesac\n', "images/*"))
-        self.assertTrue(names_path("cp -R images/ \"$out\"\n", "images/*"))
-        self.assertTrue(names_path('"images/*"\n', "images/*"))
+        patterns = ("images/*", ".agents/*", ".claude/*")
+        self.assertEqual(named_paths(ignored, patterns), [])
+        self.assertEqual(named_paths('case "$p" in\n  images/*) cp -R "$p" "$out" ;;\nesac\n', patterns), ["images/*"])
+        self.assertEqual(named_paths("cp -R images/ \"$out\"\n", patterns), ["images/*"])
+        self.assertEqual(named_paths('"images/*"\n', patterns), ["images/*"])
+        self.assertEqual(named_paths('cp -R images/ .agents/ "$HOME/.claude/projects"\n', patterns),
+                         ["images/*", ".agents/*"])
 
     def test_cmux_tui_a_dev_build_still_bundles_it(self):
         result = tiers(["cmux-tui/crates/acpmux/src/peer.rs"], labels=frozenset({"dev-build"}))

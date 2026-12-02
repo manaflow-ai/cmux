@@ -855,9 +855,10 @@ def fork_excluded_job_lines(text: str) -> set[int]:
     that could contain another job or workflow-level value.
     """
     jobs = workflow_jobs.jobs(text)
-    if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(text)):
+    loader = workflow_jobs.SAFE_YAML_LOADER
+    if any(isinstance(token, yaml.tokens.AliasToken) for token in yaml.scan(text, Loader=loader)):
         return set()
-    document = yaml.compose(text)
+    document = yaml.compose(text, Loader=loader)
     excluded = set()
     for key, value in document.value:
         if key.value != "jobs" or not isinstance(value, yaml.MappingNode) or value.flow_style:
@@ -1514,6 +1515,16 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     with patch(__name__ + ".fork_exercised_workflows", return_value=[path]):
                         with self.assertRaisesRegex(AssertionError, "MACOS_RUNNER_PR"):
                             self.test_fork_pull_requests_into_manaflow_ai_never_reach_an_owned_runner_label()
+
+    def test_job_gate_excludes_only_the_guarded_block_with_either_yaml_loader(self) -> None:
+        source = ('name: "café"\n'
+                  'jobs:\n  guarded: &job\n    if: false\n    runs-on: macos-26\n'
+                  '  sibling:\n    runs-on: ubuntu-24.04\n')
+        aliased = source + '  shared:\n    <<: *job\n    if: true\n'
+        for loader in (yaml.SafeLoader, workflow_jobs.SAFE_YAML_LOADER):
+            with self.subTest(loader=loader.__name__), patch.object(workflow_jobs, "SAFE_YAML_LOADER", loader):
+                self.assertEqual(fork_excluded_job_lines(source), {4, 5})
+                self.assertEqual(fork_excluded_job_lines(aliased), set())
 
     def test_pull_request_xcode_pin_follows_the_same_repository_lane(self) -> None:
         """A fork PR leaves MACOS_RUNNER_PR, so it must leave its Xcode pin too.

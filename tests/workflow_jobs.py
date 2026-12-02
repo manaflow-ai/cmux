@@ -30,6 +30,7 @@ from typing import Any, NamedTuple
 import yaml
 
 ALL_SECRETS = "*"
+SAFE_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
 # `secrets.NAME` in text outside `${{ }}`: an `if:` is an expression without the braces. Inside `${{ }}` every form
 # is read by tokens (context_reads), never by a regex over the expression: in a run script `secrets[@]` is a shell
@@ -174,11 +175,11 @@ def _input_reads(text: str) -> list[str]:
     return list(names)
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+class _UniqueKeyLoader(SAFE_YAML_LOADER):
     """SafeLoader that refuses a repeated mapping key."""
 
 
-def _unique_mapping(loader: yaml.SafeLoader, node: yaml.MappingNode, deep: bool = False) -> dict:
+def _unique_mapping(loader: yaml.constructor.SafeConstructor, node: yaml.MappingNode, deep: bool = False) -> dict:
     # Only the keys written in this mapping count: a `<<: *anchor` merge may supply a key the
     # mapping then overrides, which is how merges are meant to be used.
     seen = set()
