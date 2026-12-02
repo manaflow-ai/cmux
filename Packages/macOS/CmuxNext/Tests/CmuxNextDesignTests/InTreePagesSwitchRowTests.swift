@@ -6,7 +6,7 @@ import Testing
 /// `in-tree-pages…` (user, 34f21f2f): the switch showed Off (Default: Off) while the build tag had turned the mode on.
 /// The row's default is the build's own (the environment, else On), so the switch shows the state with no file
 /// override, and an override of the file still differs from it (the dot, Reset).
-@MainActor @Suite(.serialized) struct InTreePagesSwitchRowTests {
+@MainActor @Suite(.serialized, .inTreePagesHeld) struct InTreePagesSwitchRowTests {
     @Test func aBuildShowsTheSwitchOnByDefault() {
         defer { InTreePages.shared.setForTesting(requested: nil) }
         InTreePages.shared.setForTesting(requested: nil)

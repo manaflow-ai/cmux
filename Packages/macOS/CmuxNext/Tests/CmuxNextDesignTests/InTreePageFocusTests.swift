@@ -7,7 +7,7 @@ import Testing
 /// window's first responder only for the person's input aimed at it, a focus-model move to its pane, a routed move
 /// naming it, or cmux's own grant. Chromium focusing its page by itself is refused. A fake page (a container with a
 /// view inside, as Chromium's `RenderWidgetHostViewCocoa` sits in the fork's `WebContentsViewCocoa`) stands in.
-@MainActor @Suite(.closesItsWindows, .serialized) struct InTreePageFocusTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesHeld) struct InTreePageFocusTests {
     /// The page container, as `CEFInTreePageView` is to the browser.
     /// It names no pane (the browser cannot); the window's `paneOf` says where it shows, as the app reads it from its
     /// view tree.

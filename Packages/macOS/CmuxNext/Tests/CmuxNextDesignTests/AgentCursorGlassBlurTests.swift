@@ -8,7 +8,7 @@ import Testing
 /// the Chromium page windows, so a behind-window visual effect view in that
 /// panel blurs the page under the tag; a mask layer cuts it to the tag shapes.
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct AgentCursorGlassBlurTests {
     @Test func theCursorGlassBlursWhatIsBehindTheOverlayWindow() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.titled],
