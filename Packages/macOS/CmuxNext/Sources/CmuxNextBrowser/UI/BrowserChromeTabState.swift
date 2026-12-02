@@ -98,8 +98,8 @@ public final class BrowserChromeTabState: Sendable {
     public var noticeText: String? { chrome?.noticeText ?? pendingNotice?.text }
     /// The omnibar as the tab left it: its address, or the text typed and left there, with its selection.
     var omnibar: OmnibarState?
-    /// The find pill showed, with this query and match-case setting.
-    var find: (query: String, matchCase: Bool)?
+    /// The find bar showed, with this query.
+    var find: String?
     var isOmnibarHidden = false
     var wakingAddress: BrowserTabState?
     /// Whether this tab has the keyboard in its window: its page, address bar, find bar or docked DevTools.
@@ -198,7 +198,7 @@ struct BrowserChromeTabSwitch {
         if bar.controller.state.hasFocus { bar.controller.send(.focusLost) }
         state.omnibar = bar.controller.state
         if let shown = chrome.shownFindBar {
-            state.find = (shown.pill.query, shown.pill.matchCase)
+            state.find = shown.query
             shown.isHidden = true
         } else {
             state.find = nil
@@ -228,12 +228,11 @@ struct BrowserChromeTabSwitch {
         chrome.loads = state.loads
     }
 
-    /// The tab's find pill, as it left it: shown with its query, not focused (the page keeps the keyboard).
+    /// The tab's find bar, as it left it: shown with its query, not focused (the page keeps the keyboard).
     private func restoreFind(_ state: BrowserChromeTabState) {
         guard let find = state.find else { return }
         let bar = chrome.findBar
-        bar.pill.query = find.query
-        bar.pill.matchCase = find.matchCase
+        bar.query = find
         bar.alphaValue = 1
         bar.isHidden = false
         chrome.needsLayout = true

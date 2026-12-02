@@ -13,7 +13,7 @@ extension CEFPaneHost {
         if activate {
             lastActivated = browser
             tabSwitchMark("activate")
-            _ = runtime.shim?.tabActivate(browser)
+            hostView.inTree.movingPage { _ = runtime.shim?.tabActivate(browser) }
             tabSwitchMark("activated")
         }
         hostView.layerHosting.pageShown(browser: browser)
