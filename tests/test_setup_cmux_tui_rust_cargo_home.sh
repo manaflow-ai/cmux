@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT/.github/actions/runner-cargo-home/runner-cargo-home.sh"
 listener_pids=""
-TMP="$(mktemp -d)"; trap '[ -z "$listener_pids" ] || kill $listener_pids 2>/dev/null; rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)"; trap '[ -z "$listener_pids" ] || kill $listener_pids 2>/dev/null || true; rm -rf "$TMP"' EXIT
 TMP="$(cd "$TMP" && pwd -P)"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }

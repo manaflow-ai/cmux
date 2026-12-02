@@ -32,10 +32,10 @@
 # cargo failed canonicalizing that package root after rustc finished:
 # "could not parse/generate dep info at: .../target/debug/deps/syn-*.d ... No such
 # file or directory" (nightly App Store shelf, jobs 143643045587 on ovh-3-el-w7
-# at 17:12:14Z, 1.5 s after ovh-3-el-w14's strip, and 143699857213 on
-# ovh-1-el-w11 at 19:10:32Z, during ovh-1-el-w3's rust-cache post step;
-# 2026-12-02). 19 of 35 failed cargo jobs sampled on elastic slots on
-# 2026-12-01/02 failed this way.
+# at 17:12:14Z, when the syn it had compiled since 17:11:54Z finished, its sources
+# removed at 17:12:10Z by ovh-3-el-w14's strip; and 143699857213 on ovh-1-el-w11
+# at 19:10:32Z, during ovh-1-el-w3's rust-cache post step; 2026-12-02). 19 of 35
+# failed cargo jobs sampled on elastic slots on 2026-12-01/02 failed this way.
 set -euo pipefail
 
 : "${GITHUB_ENV:?GITHUB_ENV is required}"
