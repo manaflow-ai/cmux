@@ -60,6 +60,20 @@ public final class AgentChatsModel {
     @ObservationIgnored private weak var backend: (any AgentChatsBackend)?
     /// Each Mac's chats as this run last listed them: a list opened again starts from them.
     @ObservationIgnored private let memory: AgentChatsMemory?
+    /// The backend's live revision the rows are current to (nil: no page read yet).
+    @ObservationIgnored private var liveSeen: Int?
+    /// Each chat's row, by id: a live change finds its row without a scan.
+    @ObservationIgnored private var positions: [String: Int] = [:]
+    @ObservationIgnored private var positionsValid = false
+    /// Chats told live that a read of the newest page did not list (a peer's, a subagent's, a side
+    /// chat: acpmux leaves them out of the list): never read for again.
+    @ObservationIgnored private var unlisted: Set<String> = []
+    /// The read of the newest page a chat told live but not listed asks for (one at a time).
+    @ObservationIgnored private(set) var headRead: Task<Void, Never>?
+    /// Another such chat was told while it ran: it reads once more.
+    @ObservationIgnored private var headAgain = false
+    /// The chats told but not listed that the next read of the newest page is for.
+    @ObservationIgnored private var toldUnlisted: Set<String> = []
 
     /// Starts from the chats `memory` kept for the Mac (shown at once, then read again by
     /// ``load()``), else from the loading state.
@@ -112,6 +126,8 @@ public final class AgentChatsModel {
         if chats.isEmpty, !keepingFailure { phase = .loading }
         listGeneration &+= 1
         let generation = listGeneration
+        // Changes told while the page is read are laid over it once it lands.
+        let revision = backend.agentChatsRevision(on: macID)
         loadingFirstPage = true
         refreshing = !chats.isEmpty && !pulled
         defer {
@@ -131,6 +147,7 @@ public final class AgentChatsModel {
                 chats = page.chats
                 nextCursor = page.nextCursor
             }
+            positionsValid = false
             moreFailure = nil
             phase = .loaded
             listedByMac = true
@@ -138,6 +155,9 @@ public final class AgentChatsModel {
             stale = false
             interruptedSince = nil
             retryAttempt = 0
+            unlisted = []
+            if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
+            liveChanged()
             remember()
         } catch is CancellationError {
         } catch let error as ConnectionInterrupted {
@@ -188,6 +208,7 @@ public final class AgentChatsModel {
             guard generation == listGeneration else { return }
             let known = Set(chats.map(\.id))
             chats += page.chats.filter { !known.contains($0.id) }
+            positionsValid = false
             nextCursor = page.nextCursor
             remember()
         } catch let error as ConnectionInterrupted {
@@ -199,6 +220,67 @@ public final class AgentChatsModel {
             guard generation == listGeneration else { return }
             moreFailure = Self.message(error)
         }
+    }
+
+    // MARK: Live (CHATS-LIVE)
+
+    /// The backend's live revision: the list's live follower reads it under observation, so each
+    /// chat the Mac tells this phone about redraws only that follower, once per frame.
+    var liveRevision: Int { backend?.agentChatsRevision(on: macID) ?? 0 }
+
+    /// The Mac told this phone chats changed (once per frame at most, from ``AgentChatsLiveFollower``):
+    /// each row told changed takes its new state in place (its Working and Needs-you dot, its
+    /// title), by id; a chat told but not listed yet (started on the Mac, or an older one working
+    /// again) reads the newest page once, merged over the head (``readHead()``). Rows never move
+    /// here: what lands above the reader is counted by the list, not shown by moving it (SH-11).
+    public func liveChanged() {
+        // Red scaffolding: the list does not follow the Mac yet (base behavior).
+    }
+
+    /// The newest page, merged over the head: a chat started on the Mac shows at the top. One read
+    /// at a time; a chat told while it runs reads once more after it. A failure says nothing (the
+    /// next change, a pull or a reopen reads again).
+    private func readHead() {
+        guard headRead == nil else {
+            headAgain = true
+            return
+        }
+        headRead = Task { [weak self] in
+            await self?.readHeadOnce()
+            guard let self else { return }
+            self.headRead = nil
+            if self.headAgain {
+                self.headAgain = false
+                self.readHead()
+            }
+        }
+    }
+
+    private func readHeadOnce() async {
+        guard let backend, !loadingFirstPage else { return }
+        let generation = listGeneration
+        // The chats told before this read: one it does not list is not the list's. One told while
+        // it runs may be newer than its page, and is read for again.
+        let asked = toldUnlisted
+        toldUnlisted = []
+        let revision = backend.agentChatsRevision(on: macID)
+        guard let page = try? await backend.agentChats(on: macID, cursor: nil),
+              generation == listGeneration, phase == .loaded else { return }
+        if let merged = chats.mergingFirstPage(page.chats, hasMore: page.nextCursor != nil) {
+            chats = merged
+        } else {
+            // More new chats than a page (or the whole list): the page and its cursor replace the
+            // list, as a first page read again does.
+            listGeneration &+= 1
+            chats = page.chats
+            nextCursor = page.nextCursor
+        }
+        positionsValid = false
+        unlisted.formUnion(asked.subtracting(page.chats.map(\.id)))
+        if unlisted.count > 4096 { unlisted = asked.subtracting(page.chats.map(\.id)) }
+        remember()
+        if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
+        liveChanged()
     }
 
     /// The list's paging edge: older chats are read as the reader scrolls near the end.
@@ -421,8 +503,11 @@ struct AgentChatsList: View {
         }
         .pagedRefresh { await model.load(pulled: true) }
         .pagedIdentifier("agentChats.list")
+        .newChatsPill(!rows.isEmpty)
         // R1/R2: rows kept on this phone, until the Mac's first page lists them.
         .firstContentMark("chats_list", hasContent: !rows.isEmpty, cached: !model.listedByMac)
+        // CHATS-LIVE: the rows take what the Mac tells this phone while the list is open.
+        .background { AgentChatsLiveFollower(model: model) }
     }
 
     @ViewBuilder
@@ -469,6 +554,31 @@ struct AgentChatsList: View {
         Button(chat.archived ? "Unarchive" : "Archive", systemImage: chat.archived ? "tray.and.arrow.up" : "archivebox") {
             Task { await model.setArchived(chat, !chat.archived) }
         }
+    }
+}
+
+extension PagedList {
+    /// Chats started on the Mac above a reader who scrolled down are counted on the Feed's "N new"
+    /// pill, not shown by moving the list (SH-11). Only with rows: an empty list keeps the plain
+    /// list's empty state, which a pull refreshes (the pill's host draws the empty state over the rows).
+    fileprivate func newChatsPill(_ shown: Bool) -> Self {
+        guard shown else { return self }
+        return pagedNewestIndicator { newest in
+            NewRowsPill(newest, identifier: "agentChats.newPill") { $0 == 1 ? "1 new chat" : "\($0) new chats" }
+        }
+    }
+}
+
+/// Follows the Mac's live changes for the Chats list (CHATS-LIVE). Only this empty view reads the
+/// backend's revision, so a change redraws it alone; SwiftUI draws it at most once a frame, so a
+/// burst of changes is one ``AgentChatsModel/liveChanged()``, which patches the rows told by id.
+struct AgentChatsLiveFollower: View {
+    let model: AgentChatsModel
+
+    var body: some View {
+        Color.clear
+            .accessibilityHidden(true)
+            .onChange(of: model.liveRevision) { model.liveChanged() }
     }
 }
 

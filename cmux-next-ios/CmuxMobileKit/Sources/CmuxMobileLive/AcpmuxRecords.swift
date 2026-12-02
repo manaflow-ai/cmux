@@ -256,6 +256,8 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var agentSessionID: String?
     /// `watching`: a View Only chat of a conversation another app (a terminal) runs.
     public var watching = false
+    /// Archived on the Mac (its `archived` tag), read as the Chats list's page reads it.
+    public var archived = false
 
     /// The name a person gave the chat, or nil when it is an id the system made: the Chief's own
     /// sessions (optchat-chief names them `optchat-<home>-<n>`, `optchat-sub-<home>-a<n>`,
