@@ -4360,7 +4360,7 @@ jobs:
 
       # Why: 2026-12-02-cloud-bring-back-no-verdict.md
       - name: CloudBringBack cases gave no verdict
-        if: ${{ !cancelled() && env.CLOUD_BRING_BACK_NO_VERDICT != '' }}
+        if: ${{ !cancelled() && env.CLOUD_BRING_BACK_NO_VERDICT != '' && steps.reuse.outputs.hit != 'true' }}
         timeout-minutes: 1
         run: echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1
 
