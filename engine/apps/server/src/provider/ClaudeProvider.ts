@@ -713,21 +713,31 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
 
   if (Result.isFailure(versionProbe)) {
     const error = versionProbe.failure;
+    const missing = isCommandMissingCause(error);
+    // The command, its kind of failure and the system call name the cause; none of them is a secret.
     yield* Effect.logWarning("Claude Agent CLI health check failed.", {
       errorTag: error._tag,
+      reason: "reason" in error ? error.reason._tag : undefined,
+      syscall: "reason" in error && "syscall" in error.reason ? error.reason.syscall : undefined,
+      binaryPath: claudeSettings.binaryPath,
+      pathEntries: (resolvedEnvironment.PATH ?? "").split(":").filter(Boolean).length,
     });
+    // A path with a folder is never looked up on PATH: name it, so a wrong path reads as one.
+    const explicitPath = claudeSettings.binaryPath.includes("/");
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
       checkedAt,
       models: allModels,
       probe: {
-        installed: !isCommandMissingCause(error),
+        installed: !missing,
         version: null,
         status: "error",
         auth: { status: "unknown" },
-        message: isCommandMissingCause(error)
-          ? "Claude Agent CLI (`claude`) was not found on PATH."
+        message: missing
+          ? explicitPath
+            ? `Claude Agent CLI was not found at \`${claudeSettings.binaryPath}\`. Check Settings → Providers → Claude → Binary path.`
+            : `Claude Agent CLI (\`${claudeSettings.binaryPath}\`) was not found on PATH.`
           : "Failed to execute Claude Agent CLI health check.",
       },
     });
