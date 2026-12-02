@@ -255,7 +255,12 @@ impl ThreadLog {
     /// A whole projection, oldest first: the messages, the runtime requests'
     /// states, then each run with its items in order.
     fn apply_projection(&mut self, p: &Value, effects: &mut Vec<Effect>) {
-        let list = |key: &str| p.get(key).and_then(Value::as_array).cloned().unwrap_or_default();
+        let list = |key: &str| {
+            p.get(key)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
         for message in list("messages") {
             self.note_message(&message);
         }
@@ -272,7 +277,10 @@ impl ThreadLog {
         let mut runs = list("runs");
         runs.sort_by_key(|r| r.get("ordinal").and_then(Value::as_u64).unwrap_or(0));
         // Items of no run first (notices), then each run in order.
-        for item in items.iter().filter(|i| i.get("runId").is_none_or(Value::is_null)) {
+        for item in items
+            .iter()
+            .filter(|i| i.get("runId").is_none_or(Value::is_null))
+        {
             self.apply_item(item, None, effects);
         }
         for run in &runs {
@@ -300,7 +308,10 @@ impl ThreadLog {
 
     fn note_message(&mut self, message: &Value) {
         if let Some(id) = message.get("id").and_then(Value::as_str) {
-            let by = message.get("createdBy").and_then(Value::as_str).unwrap_or("");
+            let by = message
+                .get("createdBy")
+                .and_then(Value::as_str)
+                .unwrap_or("");
             let source = message
                 .get("creationSource")
                 .and_then(Value::as_str)
@@ -346,8 +357,7 @@ impl ThreadLog {
         if status != "pending" {
             self.pending.remove(id);
         }
-        if status != "pending" && before.as_deref() != Some(status) && self.announced.contains(id)
-        {
+        if status != "pending" && before.as_deref() != Some(status) && self.announced.contains(id) {
             let outcome = match request.get("decision").and_then(Value::as_str) {
                 Some(decision) if status == "resolved" => {
                     json!({"outcome": "selected", "optionId": decision})
@@ -408,7 +418,11 @@ impl ThreadLog {
         if (is_live_run(status) || is_final_run(status)) && !started {
             self.runs.get_mut(id).expect("present").started = true;
             if background {
-                self.mux("background_turn", json!({"state": "started", "runId": id}), at);
+                self.mux(
+                    "background_turn",
+                    json!({"state": "started", "runId": id}),
+                    at,
+                );
                 if self.route.is_none() {
                     effects.push(Effect::Agent(AgentEvent::BackgroundTurn {
                         session_id: self.thread.clone(),
@@ -425,7 +439,11 @@ impl ThreadLog {
             let error = seen.error.clone();
             let usage = seen.usage.clone();
             if background {
-                self.mux("background_turn", json!({"state": "ended", "runId": id}), at);
+                self.mux(
+                    "background_turn",
+                    json!({"state": "ended", "runId": id}),
+                    at,
+                );
                 if self.route.is_none() {
                     effects.push(Effect::Agent(AgentEvent::BackgroundTurn {
                         session_id: self.thread.clone(),
@@ -496,7 +514,10 @@ impl ThreadLog {
                     // A second answer of the turn starts a paragraph of its own.
                     if from == 0
                         && !sub
-                        && self.last_text_item.as_deref().is_some_and(|last| last != id)
+                        && self
+                            .last_text_item
+                            .as_deref()
+                            .is_some_and(|last| last != id)
                     {
                         delta.insert_str(0, "\n\n");
                     }
@@ -564,7 +585,13 @@ impl ThreadLog {
         }
     }
 
-    fn apply_approval(&mut self, id: &str, item: &Value, at: Option<u64>, effects: &mut Vec<Effect>) {
+    fn apply_approval(
+        &mut self,
+        id: &str,
+        item: &Value,
+        at: Option<u64>,
+        effects: &mut Vec<Effect>,
+    ) {
         let Some(request) = item.get("requestId").and_then(Value::as_str) else {
             return;
         };

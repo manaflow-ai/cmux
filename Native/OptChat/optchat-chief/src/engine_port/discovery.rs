@@ -66,6 +66,23 @@ impl Source {
         }
     }
 
+    /// The source a host of Chief home `home` waits on: the configured one
+    /// ([`Source::from_env`]), else the home's own endpoint file, which the
+    /// app writes once its engine is ready.
+    pub fn for_home(home: &Path) -> Source {
+        Source::from_env()
+            .unwrap_or_else(|| Source::File(home.join("state").join(ENDPOINT_FILE_NAME)))
+    }
+
+    /// The endpoint file this source names when it is missing (None: present,
+    /// or not a file source).
+    pub fn file_missing(&self) -> Option<&Path> {
+        match self {
+            Source::File(path) if !path.is_file() => Some(path),
+            _ => None,
+        }
+    }
+
     /// Reads the endpoint now.
     pub fn read(&self) -> Result<Endpoint, String> {
         match self {

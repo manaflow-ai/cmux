@@ -174,7 +174,9 @@ pub fn other_users(
 
 /// The engine port (`engine_port::discovery`), connected for one short
 /// command. acpmux is removed, so the engine is the only agent port.
-fn engine(wait: Duration) -> Result<Option<std::sync::Arc<crate::engine_port::EnginePort>>, String> {
+fn engine(
+    wait: Duration,
+) -> Result<Option<std::sync::Arc<crate::engine_port::EnginePort>>, String> {
     let source = crate::engine_port::Source::from_env()
         .ok_or_else(|| "the cmux engine is not running (no endpoint file)".to_owned())?;
     crate::engine_port::EnginePort::connect_for_cli(source, wait).map(Some)
@@ -190,7 +192,9 @@ fn run_engine(
         mine(port.sessions()?)
             .into_iter()
             .find(|s| s.name == name || s.session_id == name)
-            .ok_or_else(|| format!("no agent {name} started by the Chief (see `chief agents list`)"))
+            .ok_or_else(|| {
+                format!("no agent {name} started by the Chief (see `chief agents list`)")
+            })
     };
     match verb {
         "list" => {
@@ -202,7 +206,10 @@ fn run_engine(
                     } else {
                         String::new()
                     };
-                    format!("{}\t{:?}\t{}\t{}{pending}", s.name, s.status, s.harness, s.cwd)
+                    format!(
+                        "{}\t{:?}\t{}\t{}{pending}",
+                        s.name, s.status, s.harness, s.cwd
+                    )
                 })
                 .collect();
             Ok(if rows.is_empty() {
@@ -220,7 +227,9 @@ fn run_engine(
             let target = child(name)?;
             let prompt_id = format!("chief-cli-{}", std::process::id());
             port.tell(&target.session_id, &text, &prompt_id)?;
-            Ok(format!("sent to {name}; its report comes back as a message"))
+            Ok(format!(
+                "sent to {name}; its report comes back as a message"
+            ))
         }
         "allow" | "deny" => {
             let name = args.first().ok_or(USAGE)?;
@@ -232,9 +241,9 @@ fn run_engine(
                 .ok_or_else(|| format!("{name} has no pending permission"))?;
             cli_may_answer(&target, &json!({"request": request}))?;
             let option = if verb == "allow" {
-                args.get(1)
-                    .cloned()
-                    .or_else(|| crate::approval::option_for(&request, crate::approval::Answer::Allow))
+                args.get(1).cloned().or_else(|| {
+                    crate::approval::option_for(&request, crate::approval::Answer::Allow)
+                })
             } else {
                 crate::approval::option_for(&request, crate::approval::Answer::Deny)
             };

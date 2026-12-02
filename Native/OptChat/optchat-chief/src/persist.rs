@@ -169,8 +169,9 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 /// What the memory's repository never tracks: process state, temporary
 /// files, the export's watermark, and the database itself when it sits in
 /// the chat directory (tests; the host keeps it one level up).
-const IGNORED: [&str; 6] = [
+const IGNORED: [&str; 7] = [
     "lock",
+    "lock.alias",
     "*.tmp*",
     "takeover.flock",
     ".export.json",

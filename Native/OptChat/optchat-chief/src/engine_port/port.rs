@@ -247,7 +247,9 @@ impl EnginePort {
         for (k, v) in order {
             let tag = format!("{k}={v}");
             let why = if tag.chars().count() > TAG_MAX || tag.chars().any(char::is_control) {
-                Some(format!("longer than {TAG_MAX} characters, or a control character"))
+                Some(format!(
+                    "longer than {TAG_MAX} characters, or a control character"
+                ))
             } else if out.len() >= TAGS_MAX {
                 Some(format!("past the engine's {TAGS_MAX} tags"))
             } else {
@@ -379,10 +381,8 @@ impl EnginePort {
                     .log(&format!("engine: watching thread {thread} again: {e}"));
             }
         }
-        self.shared.log(&format!(
-            "engine connected at {}",
-            endpoint.ws_base
-        ));
+        self.shared
+            .log(&format!("engine connected at {}", endpoint.ws_base));
         Ok(closed_rx)
     }
 
@@ -421,8 +421,7 @@ impl EnginePort {
     }
 
     fn dispatch(&self, command: Value) -> Result<Value, String> {
-        self.conn()?
-            .call("orchestration.dispatchCommand", command)
+        self.conn()?.call("orchestration.dispatchCommand", command)
     }
 
     /// The provider instance and model selection for a harness, model, effort and tier.
@@ -446,7 +445,11 @@ impl EnginePort {
         };
         let mut options = Vec::new();
         if let Some(effort) = &spec.effort {
-            let id = if driver == "codex" { "reasoningEffort" } else { "effort" };
+            let id = if driver == "codex" {
+                "reasoningEffort"
+            } else {
+                "effort"
+            };
             options.push(json!({"id": id, "value": effort}));
         }
         if spec.fast {
@@ -488,9 +491,7 @@ impl EnginePort {
             }),
         )?;
         let id = project["id"].as_str().map_or(id, str::to_owned);
-        lock(&self.shared.state)
-            .projects
-            .insert(id.clone(), root);
+        lock(&self.shared.state).projects.insert(id.clone(), root);
         Ok(id)
     }
 
@@ -509,7 +510,11 @@ impl EnginePort {
         if port.wait_connected(wait) {
             Ok(port)
         } else {
-            Err(format!("{} did not answer in {} s", port.describe(), wait.as_secs()))
+            Err(format!(
+                "{} did not answer in {} s",
+                port.describe(),
+                wait.as_secs()
+            ))
         }
     }
 
@@ -530,7 +535,12 @@ impl EnginePort {
         Ok(lock(&self.shared.state)
             .threads
             .get(session)
-            .map(|t| t.pending.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .map(|t| {
+                t.pending
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect()
+            })
             .unwrap_or_default())
     }
 
@@ -546,7 +556,10 @@ impl EnginePort {
             Some(run) => json!({"type": "steer_active", "targetRunId": run}),
             None => json!({"type": "queue_after_active"}),
         };
-        match self.send_message(session, blocks, prompt_id, mode, None)?.recv() {
+        match self
+            .send_message(session, blocks, prompt_id, mode, None)?
+            .recv()
+        {
             Ok(result) => result.map(|_| ()),
             Err(_) => Err("the engine connection closed".into()),
         }
@@ -591,9 +604,10 @@ impl EnginePort {
         let message_id = format!("chief-{}", crate::analytics::uuid_v4());
         {
             let mut state = lock(&self.shared.state);
-            state
-                .prompts
-                .insert(prompt_id.to_owned(), (session.to_owned(), message_id.clone()));
+            state.prompts.insert(
+                prompt_id.to_owned(),
+                (session.to_owned(), message_id.clone()),
+            );
             let thread = state
                 .threads
                 .entry(session.to_owned())
@@ -770,7 +784,10 @@ fn on_shell(shared: &Arc<Shared>, conn: &Weak<Connection>, item: StreamItem) {
                     if archived {
                         summary.status = SessionStatus::Closed;
                     }
-                    let unwatched = state.threads.get(id).is_none_or(|t| t.subscription.is_none());
+                    let unwatched = state
+                        .threads
+                        .get(id)
+                        .is_none_or(|t| t.subscription.is_none());
                     // An approval or a background run on a Chief thread nobody watches.
                     if unwatched
                         && !summary.tags.is_empty()
@@ -855,7 +872,10 @@ fn resolve_provider<'a>(providers: &'a [Value], harness: &str) -> Option<&'a Val
 /// The family and acpmux-style kind of an engine driver.
 fn family_of(driver: &str) -> (&'static str, String) {
     match driver {
-        "claudeAgent" => ("claude", cmux_chief::policy::harness::CLAUDE_STDIO.to_owned()),
+        "claudeAgent" => (
+            "claude",
+            cmux_chief::policy::harness::CLAUDE_STDIO.to_owned(),
+        ),
         "codex" => ("codex", "codex-acp".to_owned()),
         other => ("other", other.to_owned()),
     }
@@ -926,18 +946,20 @@ fn summary_of(row: &Value, projects: &HashMap<String, String>) -> SessionSummary
     } else {
         status
     };
-    let last_message = row["latestVisibleMessage"].as_object().map(|m| LastMessage {
-        role: match m.get("role").and_then(Value::as_str) {
-            Some("assistant") => "agent".into(),
-            Some(other) => other.to_owned(),
-            None => "agent".into(),
-        },
-        text: m
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
-    });
+    let last_message = row["latestVisibleMessage"]
+        .as_object()
+        .map(|m| LastMessage {
+            role: match m.get("role").and_then(Value::as_str) {
+                Some("assistant") => "agent".into(),
+                Some(other) => other.to_owned(),
+                None => "agent".into(),
+            },
+            text: m
+                .get("text")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned(),
+        });
     SessionSummary {
         session_id: row["id"].as_str().unwrap_or("").to_owned(),
         name,
@@ -982,7 +1004,10 @@ fn blocks_text(blocks: &[Value]) -> (String, usize) {
             }
             Some("resource_link") => {
                 if let Some(uri) = block["uri"].as_str() {
-                    parts.push(format!("[{}]({uri})", block["name"].as_str().unwrap_or(uri)));
+                    parts.push(format!(
+                        "[{}]({uri})",
+                        block["name"].as_str().unwrap_or(uri)
+                    ));
                 }
             }
             Some("image") | Some("audio") => dropped += 1,
@@ -1124,7 +1149,9 @@ impl AgentPort for EnginePort {
                 "threadId": session,
             }),
         };
-        self.dispatch(command).map(|_| ()).map_err(|e| format!("cancel: {e}"))
+        self.dispatch(command)
+            .map(|_| ())
+            .map_err(|e| format!("cancel: {e}"))
     }
 
     fn remove_queued(&self, session: &str, prompt_id: &str) -> Result<bool, String> {
@@ -1394,7 +1421,10 @@ fn session_options(spec: &SessionSpec, preset: Option<&Preset>) -> (Value, Vec<S
     {
         // acpmux passed the preset's text as `--system-prompt-file`: it
         // replaces Claude Code's own prompt.
-        options.insert("systemPrompt".into(), json!({"mode": "replace", "text": text}));
+        options.insert(
+            "systemPrompt".into(),
+            json!({"mode": "replace", "text": text}),
+        );
     }
     // The preset's env (what it cannot carry is logged at `with_presets`),
     // then the session's own over it.
@@ -1420,7 +1450,9 @@ fn session_options(spec: &SessionSpec, preset: Option<&Preset>) -> (Value, Vec<S
     if !env.is_empty() {
         options.insert("environment".into(), Value::Object(env));
     }
-    let args = preset.map(|p| ClaudeArgs::parse(&p.args)).unwrap_or_default();
+    let args = preset
+        .map(|p| ClaudeArgs::parse(&p.args))
+        .unwrap_or_default();
     let sources = args
         .setting_sources
         .unwrap_or_else(|| DEFAULT_SETTING_SOURCES.map(str::to_owned).to_vec());

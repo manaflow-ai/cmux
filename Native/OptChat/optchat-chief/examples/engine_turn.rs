@@ -87,8 +87,12 @@ fn stored_options(source: &Source, thread: &str) -> Option<Value> {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut harness, mut cwd, mut model, mut prompt) =
-        ("claude".to_owned(), "/tmp/chief-engine-e2e".to_owned(), None, None);
+    let (mut harness, mut cwd, mut model, mut prompt) = (
+        "claude".to_owned(),
+        "/tmp/chief-engine-e2e".to_owned(),
+        None,
+        None,
+    );
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--harness" => harness = args.next().expect("--harness NAME"),
@@ -99,7 +103,8 @@ fn main() {
     }
     let prompt = prompt.unwrap_or_else(|| "Reply with exactly: engine port ok".into());
     std::fs::create_dir_all(&cwd).expect("creating the cwd");
-    let source = Source::from_env().expect("no engine endpoint (CMUX_ENGINE_WS_URL + CMUX_ENGINE_TOKEN_FILE)");
+    let source = Source::from_env()
+        .expect("no engine endpoint (CMUX_ENGINE_WS_URL + CMUX_ENGINE_TOKEN_FILE)");
     // A turn preset as host.rs builds one: system prompt, env (one name the
     // engine refuses, logged), isolation args.
     let preset = Preset {
@@ -131,7 +136,10 @@ fn main() {
         }),
         Arc::new(|line: &str| eprintln!("link: {line}")),
     );
-    assert!(port.wait_connected(Duration::from_secs(20)), "the engine did not answer");
+    assert!(
+        port.wait_connected(Duration::from_secs(20)),
+        "the engine did not answer"
+    );
     let catalog = port.harness_catalog().expect("harness catalog");
     eprintln!("catalog: {catalog}");
     let spec = SessionSpec {
@@ -162,17 +170,33 @@ fn main() {
             && o["stopCondition"] == "The reply says engine port ok."
             && o["tools"] == json!(["Bash", "Read"])
             && o["disallowedTools"] == json!(["WebFetch", "Bash(rm *)"])
-            && ["CMUX_WORKSPACE_ID", "OPTCHAT_E2E_PRESET", "CLAUDE_CODE_DISABLE_CLAUDE_MDS", "CODEX_HOME"]
-                .iter()
-                .all(|k| o["environmentKeys"].as_array().is_some_and(|a| a.contains(&json!(k))))
+            && [
+                "CMUX_WORKSPACE_ID",
+                "OPTCHAT_E2E_PRESET",
+                "CLAUDE_CODE_DISABLE_CLAUDE_MDS",
+                "CODEX_HOME",
+            ]
+            .iter()
+            .all(|k| {
+                o["environmentKeys"]
+                    .as_array()
+                    .is_some_and(|a| a.contains(&json!(k)))
+            })
             && !o.to_string().contains("SUBROUTER_SESSION_KEY")
             && !o.to_string().contains("ws_e2e")
-            && o["tags"].as_array().is_some_and(|t| t.contains(&json!("cmux.chief=e2e")))
+            && o["tags"]
+                .as_array()
+                .is_some_and(|t| t.contains(&json!("cmux.chief=e2e")))
     });
     let (tx, rx) = channel();
     let started = Instant::now();
-    port.start_prompt(&session, vec![json!({"type": "text", "text": prompt})], "e2e-1", tx)
-        .expect("start prompt");
+    port.start_prompt(
+        &session,
+        vec![json!({"type": "text", "text": prompt})],
+        "e2e-1",
+        tx,
+    )
+    .expect("start prompt");
     let mut signals = 0;
     let answer = loop {
         match rx.recv_timeout(Duration::from_secs(300)) {
@@ -182,7 +206,10 @@ fn main() {
             Err(_) => panic!("no answer in 300 s"),
         }
     };
-    eprintln!("answer after {:?} and {signals} signals: {answer:?}", started.elapsed());
+    eprintln!(
+        "answer after {:?} and {signals} signals: {answer:?}",
+        started.elapsed()
+    );
     let events = port.events(&session, 0).expect("events");
     let mut fold = TurnFold::new();
     for event in &events {

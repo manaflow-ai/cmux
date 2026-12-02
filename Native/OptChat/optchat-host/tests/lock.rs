@@ -120,3 +120,81 @@ fn a_closed_chat_is_free_while_a_forked_process_still_holds_its_socket() {
     let second = second.expect("the closed chat opens again");
     assert_eq!(second.append(Kind::User, "mine").unwrap(), 0);
 }
+
+/// A chat directory whose `lock` path does not fit `sun_path` (104 bytes on
+/// macOS, 108 on Linux): a Chief home under a capture lease home or a long
+/// user name stopped the host with "path must be shorter than SUN_LEN". The
+/// lock binds a short alias instead and keeps one holder: another process is
+/// refused, a symlinked spelling of the directory is refused, and a closed
+/// chat opens again.
+#[test]
+fn a_chat_whose_lock_path_is_longer_than_sun_path_still_locks() {
+    if let Ok(dir) = std::env::var("OPTCHAT_LONG_LOCK_CHILD_DIR") {
+        let r = OptChat::open_with(
+            &dir,
+            config(128_000).0,
+            instant(200),
+            std::sync::Arc::new(SystemClock),
+        );
+        std::process::exit(match r {
+            Err(Error::Locked) => 3,
+            Ok(_) => 4,
+            Err(_) => 5,
+        });
+    }
+    let root = tempfile::tempdir().unwrap();
+    let long = root
+        .path()
+        .join("a-very-long-capture-lease-home-0123456789abcdef")
+        .join(".cmux/chief/isolated/a-long-build-tag-and-bundle-id-capslot1")
+        .join("optchat/chat");
+    std::fs::create_dir_all(&long).unwrap();
+    let lock_path = std::fs::canonicalize(&long).unwrap().join("lock");
+    let len = lock_path.as_os_str().len();
+    assert!(len > 108, "the lock path is only {len} bytes");
+
+    let first = open(&long, 128_000, instant(200));
+    let socket = short_socket::path(&lock_path);
+    assert!(short_socket::is_alias(&socket), "{}", socket.display());
+    assert!(socket.as_os_str().len() <= short_socket::MAX_PATH_BYTES);
+    assert!(std::os::unix::net::UnixStream::connect(&socket).is_ok());
+    println!(
+        "lock path {len} bytes: {}\nbound at {} ({} bytes)",
+        lock_path.display(),
+        socket.display(),
+        socket.as_os_str().len()
+    );
+    {
+        use std::os::unix::fs::MetadataExt;
+        let alias_dir = std::fs::symlink_metadata(socket.parent().unwrap()).unwrap();
+        assert_eq!(alias_dir.mode() & 0o777, 0o700);
+        assert_eq!(alias_dir.uid(), unsafe { libc::getuid() });
+    }
+
+    // Another process, by the same path and by a symlinked spelling.
+    let link = root.path().join("l");
+    std::os::unix::fs::symlink(&long, &link).unwrap();
+    for dir in [long.clone(), link.clone()] {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "a_chat_whose_lock_path_is_longer_than_sun_path_still_locks",
+                "--exact",
+                "--nocapture",
+            ])
+            .env("OPTCHAT_LONG_LOCK_CHILD_DIR", &dir)
+            .status()
+            .unwrap();
+        assert_eq!(
+            status.code(),
+            Some(3),
+            "a second holder at {}",
+            dir.display()
+        );
+    }
+    first.append(Kind::User, "still mine").unwrap();
+    first.shutdown();
+    drop(first);
+    assert!(!socket.exists(), "the closed chat removed its socket");
+    let second = open(&long, 128_000, instant(200));
+    assert_eq!(second.append(Kind::User, "now yours").unwrap(), 1);
+}

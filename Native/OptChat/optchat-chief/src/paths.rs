@@ -153,7 +153,9 @@ impl Paths {
             memory_db: root.join("memory.sqlite3"),
             session: root.join("session"),
             state: root.join("host.json"),
-            tools_socket: root.join("tools.sock"),
+            // A long home's socket path does not fit sun_path: a short alias
+            // (optchat_host::short_socket), the same in the host and its clients.
+            tools_socket: optchat_host::short_socket::path(&root.join("tools.sock")),
             bin: root.join("bin"),
             claude_config: root.join("claude"),
             compactor_config: root.join("compactor-claude"),
