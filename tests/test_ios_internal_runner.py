@@ -15,6 +15,7 @@ import gzip
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -272,9 +273,12 @@ class ArchiveSource(unittest.TestCase):
             input_file = "cmux-next-ios/App/Info.plist"
             catalog = "cmux-next-ios/verify/nested/example.xcstrings"
             media = "cmux-next-ios/verify/nested/recording.mp4"
-            build_dirs = ("Packages", "vendor/stack-auth-swift-sdk-prerelease", "AppIcon.icon", "cmux-tui",
-                          "schemas", "backend/catalog", "backend/packages", "plans/cmux-next", "skills", "mux", "samples")
-            build_inputs = [f"{directory}/input" for directory in build_dirs]
+            # The source step's own list (testflight-build.sh `paths=(...)`), read here rather than copied: #67207 added
+            # two files to it that a hand-kept copy lacked, and the step's `ls-files --error-unmatch` failed on them.
+            listed = re.search(r"^paths=\((.*?)\)", (ROOT / "cmux-next-ios/scripts/testflight-build.sh").read_text(),
+                               re.M | re.S)
+            build_inputs = [name if (ROOT / name).is_file() else f"{name}/input"
+                            for name in listed.group(1).split() if name != "cmux-next-ios"]
             for name in [input_file, catalog, media, "web/unrelated.bin", ".gitmodules", *build_inputs]:
                 path = seed / name
                 path.parent.mkdir(parents=True, exist_ok=True)
