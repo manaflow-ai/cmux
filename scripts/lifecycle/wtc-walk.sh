@@ -54,7 +54,7 @@ mnt="$work/mnt"; mkdir -p "$mnt" "$work/app"
 hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$work/nightly.dmg" >/dev/null || exit 3
 ditto "$(find "$mnt" -maxdepth 1 -name '*.app' | head -1)" "$work/app/cmux NIGHTLY.app"
 hdiutil detach "$mnt" >/dev/null; mnt=""
-pb() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
+pb() { [[ -f "$1/Contents/Info.plist" ]] || return 0; /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null || true; }
 echo "WTC app build $(pb "$work/app/cmux NIGHTLY.app" CFBundleVersion) commit $(pb "$work/app/cmux NIGHTLY.app" CMUXCommit)"
 "$side" make "$name" --from "$work/app/cmux NIGHTLY.app" --label "cmux wtc walk" --neutral-shell >"$out/side.log" 2>&1 \
   || { echo "WTC FAIL rig: side make"; cat "$out/side.log"; exit 3; }
