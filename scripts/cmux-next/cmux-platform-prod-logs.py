@@ -185,6 +185,7 @@ PLATFORM_MSGS = frozenset({
     # unresolved line's guest DNS facts keep only counts and flags (edge_dns_guest).
     "cloud.machine.edge_dns",
     "cloud.machine.exec_wake",
+    "cloud.machine.inbound_repause_confirmed",
     "cloud.machine.ledger_wake",
     "cloud.machine.mesh_enroll",
     "cloud.machine.mesh_unenrolled",
@@ -1480,6 +1481,25 @@ def machine_event(j):
     return out
 
 
+INBOUND_REPAUSE_TIMESTAMP_FIELDS = ("wake_observed_at", "pause_asked_at", "at")
+
+
+def inbound_repause_confirmed(j):
+    """Keep the confirmed re-pause receipt's tagged ids, fixed reason, and numeric timing fields."""
+    out = {"msg": "cloud.machine.inbound_repause_confirmed"}
+    for key in ("team", "machine"):
+        value = base.typed(ID, j.get(key))
+        if value is not None:
+            out[key] = value
+    if j.get("reason") in ("idle", "person"):
+        out["reason"] = j["reason"]
+    for key in INBOUND_REPAUSE_TIMESTAMP_FIELDS:
+        value = j.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 100_000_000_000_000:
+            out[key] = value
+    return out
+
+
 def public_log(j):
     """(fields, why): fields only for an allowlisted platform msg or cmux-vm event, else None and the drop reason."""
     if any(k in j for k in base.TENANT_KEYS):
@@ -1499,6 +1519,8 @@ def public_log(j):
         return None, "unlisted"
     if msg == "cloud.idle.kept":
         return idle_kept(j), None
+    if msg == "cloud.machine.inbound_repause_confirmed":
+        return inbound_repause_confirmed(j), None
     if msg.startswith("cloud.work_machine."):
         return work_machine(j), None
     if msg == "machine.reap_stranded":
@@ -1512,11 +1534,6 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
-    if msg == "cloud.machine.woken_behind_ledger":
-        for k in ("quick_wakes", "held_ms"):
-            v = base.typed(INT, j.get(k))
-            if v is not None:
-                out[k] = v
     # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
     if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
         out["budget"] = j["budget"]

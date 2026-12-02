@@ -667,6 +667,22 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
+    def test_a_confirmed_inbound_repause_keeps_timing_and_fixed_reason_only(self):
+        row = logs.line(event({"msg": "cloud.machine.inbound_repause_confirmed", "team": TEAM, "machine": VM,
+                               "reason": "idle", "wake_observed_at": 1794400000100,
+                               "pause_asked_at": 1794400000200, "at": 1794400003300,
+                               "provider": "secret", "raw": {"token": "hunter2"}}))
+        self.assertEqual(row["log"], {"msg": "cloud.machine.inbound_repause_confirmed", "team": logs.base.tag(TEAM),
+                                      "machine": logs.base.tag(VM), "reason": "idle",
+                                      "wake_observed_at": 1794400000100, "pause_asked_at": 1794400000200,
+                                      "at": 1794400003300})
+        self.assertNotIn("hunter2", json.dumps(row))
+        for reason in ("person", "other", 7):
+            row = logs.line(event({"msg": "cloud.machine.inbound_repause_confirmed", "reason": reason,
+                                   "wake_observed_at": -1, "pause_asked_at": 10**15, "at": True}))
+            self.assertEqual(row["log"], {"msg": "cloud.machine.inbound_repause_confirmed",
+                                          **({"reason": reason} if reason in ("person",) else {})})
+
     def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
         # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
         # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
@@ -892,24 +908,13 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("caller", row["log"])
         self.assertNotIn(VM, json.dumps(row))
 
-    def test_a_behind_ledger_wake_keeps_pause_and_hold_timing(self):
-        for extra, expected in (
-            ({}, {}),
-            ({"quick_wakes": 1, "held_ms": 0}, {"quick_wakes": 1, "held_ms": 0}),
-            ({"quick_wakes": 6, "held_ms": 900000}, {"quick_wakes": 6, "held_ms": 900000}),
-            ({"quick_wakes": True, "held_ms": "900000"}, {}),
-        ):
-            with self.subTest(extra=extra):
-                row = logs.line(event({"msg": "cloud.machine.woken_behind_ledger", "team": TEAM, "machine": VM,
-                                       "paused_for_ms": 4200, **extra}))
-                self.assertEqual(row["log"], {"msg": "cloud.machine.woken_behind_ledger",
-                                              "team": logs.base.tag(TEAM), "machine": logs.base.tag(VM),
-                                              "paused_for_ms": 4200, **expected})
-                for identifier in (TEAM, VM):
-                    self.assertNotIn(identifier, json.dumps(row))
-
-        row = logs.line(event({"msg": "cloud.machine.person_pause_rewoken", "quick_wakes": 6, "held_ms": 900000}))
-        self.assertEqual(row["log"], {"msg": "cloud.machine.person_pause_rewoken"})
+    def test_a_behind_ledger_wake_keeps_how_long_it_was_paused(self):
+        # cmux-platform CloudDO reconcileWokenPaused: how soon after its pause an inbound wake landed tells a client's
+        # redial (seconds) from a person's return (hours), the census's inbound_soon share.
+        row = logs.line(event({"msg": "cloud.machine.woken_behind_ledger", "team": TEAM, "machine": VM,
+                               "paused_for_ms": 4200}))
+        self.assertEqual(row["log"]["paused_for_ms"], 4200)
+        self.assertNotIn(VM, json.dumps(row))
 
     def test_a_work_machine_line_keeps_its_size_policy_and_why(self):
         # RFD agent-work-placement (cmux-platform#2099 start size, #2108 turn_end pause): worker-log-read.yml gets 403
