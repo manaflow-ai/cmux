@@ -100,11 +100,11 @@ rm -f "$slot/.cmux-testbox-source-mtimes.tsv"; checkout_again; restore
 grep -q "has no recorded build" "$TMP/restore.log" && [[ ! -e "$slot" ]] || fail "a tree without a manifest is moved out"
 rm -rf "$repo/ws/target"
 
-# An empty pool tree with the R2 fallback on: not linked, so the R2 cargo restore runs.
+# An empty pool tree: not linked, so the R2 cargo restore runs (keep=true stays, so record keeps the tree).
 rm -rf "$TMP/home/.cache"; : > "$TMP/out"; TARGET=""
 CMUX_POOL_WARM_TARGET_MISS_R2=1 pool restore > "$TMP/restore.log"
-grep -q "R2 cargo build restores instead" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
-[[ ! -s "$TMP/env" && ! -s "$TMP/out" ]] || fail "a deferred miss links nothing"
+grep -q "R2 restore, and record keeps" "$TMP/restore.log" || fail "an empty pool tree defers to R2"
+[[ ! -s "$TMP/env" ]] && ! grep -q '^linked=true' "$TMP/out" || fail "a deferred miss links nothing"
 
 # Anywhere else: nothing linked, nothing recorded.
 : > "$TMP/out"
