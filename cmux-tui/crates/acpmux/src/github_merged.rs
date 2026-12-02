@@ -166,6 +166,6 @@ pub fn line_from_pull(repo: &str, number: u64, pull: &Value) -> Option<String> {
     Some(merge_line(repo, &number.to_string(), oid, head))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "github_merged_tests.rs"]
 mod tests;

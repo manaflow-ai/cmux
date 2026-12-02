@@ -72,10 +72,10 @@ import Testing
         let page = Self.window(try WindowHoldsKeyboardTests.pageWindowClass())
         shellA.addChildWindow(page, ordered: .above)
         defer { shellA.removeChildWindow(page); page.close() }
-        let before = InTreeRetiredGuards.shared.crossWindowInput
+        let before = InTreePages.shared.guards.crossWindowInput
         #expect(!CrossWindowInputGuard.drops(keyTypedInto: page, keyWindow: shellB, router: router),
                 "in tree, the retired page-window case was judged")
-        #expect(InTreeRetiredGuards.shared.crossWindowInput == before + 1, "a key the retired case would have dropped was not counted")
+        #expect(InTreePages.shared.guards.crossWindowInput == before + 1, "a key the retired case would have dropped was not counted")
     }
 
     /// The responder gate counts a refused move to an unseen view as the retired page-window branch only when the view is
@@ -97,10 +97,10 @@ import Testing
             content.addSubview(hidden)
             host.makeFirstResponder(shown)
             try #require(host.firstResponder === shown)
-            let before = InTreeRetiredGuards.shared.unseenKeyboardPageWindow
+            let before = InTreePages.shared.guards.unseenKeyboardPageWindow
             let gate = ResponderMoveGate(window: host, log: nil, inInputEvent: false, focusModelApplies: false)
             #expect(gate.refuses(hidden, or: { false }), "the gate let the keyboard move to an unseen view")
-            return InTreeRetiredGuards.shared.unseenKeyboardPageWindow - before
+            return InTreePages.shared.guards.unseenKeyboardPageWindow - before
         }
         #expect(try refusal(in: Self.window()) == 0, "a sheet or popover host's refusal counted as a page window's")
         #expect(try refusal(in: Self.window(try WindowHoldsKeyboardTests.pageWindowClass())) == 1,

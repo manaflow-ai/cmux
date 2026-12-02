@@ -81,7 +81,7 @@ extension WindowOverlayHost {
         guard !isAppHost, let window, let source = event.window, source !== panel, source === window || source.parent === window,
               panel.parent === window, panel.isVisible else { return false }
         // Counted when the mode is active but this host still has a panel (`debug.focus` in_tree_guards).
-        InTreeRetiredGuards.shared.fired(.takeEventFromBelow)
+        InTreePages.shared.guards.fired(.takeEventFromBelow)
         let screen = source.convertPoint(toScreen: event.locationInWindow)
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel:

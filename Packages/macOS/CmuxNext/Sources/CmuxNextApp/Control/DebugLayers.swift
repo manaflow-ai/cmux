@@ -103,7 +103,7 @@ enum DebugLayers {
             var fields: [String: JSONValue] = [
                 "pane": .string(pane.paneKey),
                 "engine": .string(String(describing: entry.tab.engineKind)),
-                "presentation": .string(Self.presentationName(entry.tab.presentation)),
+                "presentation": .string(entry.tab.presentation.debugName),
                 "content_in_window": .bool(content.window === window),
             ]
             if entry.tab.presentation == .inTree {
@@ -167,17 +167,12 @@ enum DebugLayers {
             // A view with no pane is parked, never shown: `parking` says where (`pageParking`); "unplaced" is a page view
             // nothing accounts for, which a check fails on.
             "page_views": .array(pageViews.map { view in
-                let census = view.inTreeCensus
                 let pane = controller.inTreePagePane(of: view)
-                let parking = pane == nil ? pageParking(of: view, controller: controller) : nil
-                return .object([
-                    "pane": pane.map(JSONValue.string) ?? .null,
-                    "parked": .bool(pane == nil),
-                    "parking": parking.map(JSONValue.string) ?? .null,
-                    "frame_in_window": rect(view.convert(view.bounds, to: nil)),
-                    "rwhv_in_window": .bool(census.contentInWindow),
-                    "widget_drawing": .number(Double(census.widgetDrawing)), "geometry": .string(view.inTreeGeometry),
-                ])
+                var row = view.censusRow
+                row["pane"] = pane.map { $0 as Any } ?? NSNull()
+                row["parked"] = pane == nil
+                row["parking"] = pane == nil ? pageParking(of: view, controller: controller) as Any : NSNull()
+                return JSONValue(foundation: row) ?? .null
             }),
             // In-tree pages: page child windows that showed over this window (`WindowOverlayLayer`); must stay empty.
             "retired_page_windows": .array(layer.retiredPageWindowSightings.map(JSONValue.string)),
@@ -333,14 +328,6 @@ enum DebugLayers {
         if child === layer.overlayPanel { return "overlay" }
         if WindowOverlayLayer.isContent(child) { return "content" }
         return "panel"
-    }
-
-    static func presentationName(_ presentation: BrowserPresentation) -> String {
-        switch presentation {
-        case .inView: "in_view"
-        case .childWindow: "child_window"
-        case .inTree: "in_tree"
-        }
     }
 
     private static func rect(_ rect: CGRect) -> JSONValue {

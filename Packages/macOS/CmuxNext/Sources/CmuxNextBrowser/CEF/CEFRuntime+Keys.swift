@@ -54,7 +54,7 @@ extension CEFRuntime {
         guard event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
               let tab = tabsByBrowser[browser], let router = tab.keyRouter else { return false }
         // An in-tree page's key that nobody here takes goes on to Chromium, whose fork hands it to the main menu (fork
-        // API 36, cef#48 one window, ChromeBrowserWebContentsDelegate::HandleKeyboardEvent).
+        // API 39, cef#48 one window, ChromeBrowserWebContentsDelegate::HandleKeyboardEvent).
         return router.browserTab(tab, unhandledKeyEquivalent: event)
     }
 

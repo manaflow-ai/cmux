@@ -71,7 +71,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Fork API 35: `cmux_shim_draw_on_input_key_frames` (frames that mode drew for a key on this page,
     /// -1 without the call); nil in an older shim. Proves the mode is live, not inert (`CEFDrawOnInput`).
     let drawOnInputKeyFrames: (@convention(c) (Int32) -> Int32)?
-    /// Fork API 36, in-tree pages (``CEFInTreeCalls``): nil in an older shim.
+    /// Fork API 39, in-tree pages (``CEFInTreeCalls``): nil in an older shim.
     let browserSetInTreeHosting: (@convention(c) (Int32, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?)?
     let browserInTreeContentView: (@convention(c) (Int32) -> UnsafeMutableRawPointer?)?
     let browserInTreeWidgetDrawing: (@convention(c) (Int32) -> Int32)?
@@ -115,6 +115,9 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     /// Answers BEFORE_UNLOAD_DIALOG (token, 1 = Leave).
     let beforeUnloadReply: @convention(c) (Int32, Int32) -> Int32
     let devToolsCall: @convention(c) (Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?) -> Int32
+    /// `cmux_shim_page_call`: a page push as a process message to the renderer, no DevTools envelope (nil on a shim
+    /// without it).
+    let pageCall: (@convention(c) (Int32, UnsafePointer<CChar>?, UnsafeRawPointer?, Int) -> Int32)?
     /// Raw DevTools protocol (`CEFDevToolsRawMessage`): watch a browser's
     /// events, send a message with an id from 2^30 (1 sent, 0 gone, -1 refused).
     let devToolsWatchEvents: @convention(c) (Int32, Int32) -> Void
@@ -419,6 +422,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         setFocus = try r("cmux_shim_set_focus")
         setZoomLevel = try r("cmux_shim_set_zoom_level")
         setAudioMuted = r.optional("cmux_shim_set_audio_muted")
+        pageCall = r.optional("cmux_shim_page_call")
         setAccessibility = try r("cmux_shim_set_accessibility")
         printPage = try r("cmux_shim_print")
         pageCommand = r.optional("cmux_shim_page_command")

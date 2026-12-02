@@ -1,6 +1,6 @@
 # In-tree Chromium pages
 
-Status: behind a switch, off by default. Needs the cmux CEF fork's in-tree API (`cmux_cef_api_version() >= 36`,
+Status: behind a switch, off by default. Needs the cmux CEF fork's in-tree API (`cmux_cef_api_version() >= 39`,
 manaflow-ai/cef `cmux/in-tree-pages`, `include/cef_cmux.h` "In-tree pages").
 
 ## What it is
@@ -64,7 +64,7 @@ before the first window:
 4. else off.
 
 Release and RC builds read no file: only the environment variable can turn it on. At CEF ready the engine is checked
-(`CEFInTreeCalls.support`): without the three shim symbols or with a fork API below 36 the mode turns off
+(`CEFInTreeCalls.support`): without the three shim symbols or with a fork API below 39 the mode turns off
 (`unsupported_fork: ...` in `debug.cef in_tree`), pages stay child windows and overlays go back to the panel
 (`InTreePages.activeDidChange`).
 

@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 
 extension NSSavePanel {
     /// `beginSheetModal(for:completionHandler:)` that also ends, with cancel, when `window` closes under the sheet.
@@ -18,17 +19,15 @@ extension NSSavePanel {
                            completionHandler: @escaping @MainActor (NSApplication.ModalResponse) -> Void,
                            stuck: @escaping @MainActor () -> Void = {}) {
         let sheet = SheetWithWindow(completionHandler)
-        sheet.observer = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
-                                                                queue: nil) { [weak self, weak window] _ in
-            // `close()` posts it on the main thread, before the window and its sheet order out.
-            MainActor.assumeIsolated {
-                guard !sheet.answered else { return }
-                self?.cancel(nil)
-                if !sheet.answered, let self, let window { window.endSheet(self, returnCode: .cancel) }
-                guard !sheet.answered else { return }
-                sheet.answer(.cancel)
-                stuck()
-            }
+        // `close()` posts it on the main thread, before the window and its sheet order out: delivered in that call.
+        sheet.observer = MainActorObservation(NSWindow.willCloseNotification, object: window, atOnce: true,
+                                              read: { _ in }) { [weak self, weak window] _ in
+            guard !sheet.answered else { return }
+            self?.cancel(nil)
+            if !sheet.answered, let self, let window { window.endSheet(self, returnCode: .cancel) }
+            guard !sheet.answered else { return }
+            sheet.answer(.cancel)
+            stuck()
         }
         beginSheetModal(for: window) { response in sheet.answer(response) }
     }
@@ -38,13 +37,13 @@ extension NSSavePanel {
 @MainActor
 private final class SheetWithWindow {
     private var handler: (@MainActor (NSApplication.ModalResponse) -> Void)?
-    var observer: (any NSObjectProtocol)?
+    var observer: MainActorObservation?
     var answered: Bool { handler == nil }
 
     init(_ handler: @escaping @MainActor (NSApplication.ModalResponse) -> Void) { self.handler = handler }
 
     func answer(_ response: NSApplication.ModalResponse) {
-        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer?.cancel()
         observer = nil
         let handler = handler
         self.handler = nil

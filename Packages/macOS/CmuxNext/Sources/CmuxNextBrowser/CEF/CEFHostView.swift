@@ -51,7 +51,7 @@ final class CEFHostView: NSView {
     let fileDrag = CEFFileDragRelay()
     /// Layer hosting (fork API 26) of the page window over this view (`CEFLayerHosting`).
     let layerHosting = CEFLayerHosting()
-    /// In-tree hosting (fork API 36) of the page over this view: its own view in this view, no page window.
+    /// In-tree hosting (fork API 39) of the page over this view: its own view in this view, no page window.
     let inTree = CEFInTreeHosting()
     /// At most one geometry post a display frame while the page is detached for a drag (``postGeometryChange()``).
     private(set) lazy var postCoalescer = CEFGeometryPostCoalescer(view: self)
@@ -99,10 +99,8 @@ final class CEFHostView: NSView {
         window.makeFirstResponder(self)
     }
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBackground()
-    }
+    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateBackground() }
+    override func viewDidMoveToSuperview() { super.viewDidMoveToSuperview(); if superview != nil { updateBackground() } }
 
     override func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
@@ -294,7 +292,7 @@ final class CEFHostView: NSView {
     }
 
     override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
+        super.viewDidMoveToWindow(); updateBackground()
         // The fork's tracker re-places the page on this view's frame notices and its ancestors'. A resize drag
         // keeps the pane views' notices for its end (`FrameNoticeHold`): a move they did not post reaches the fork
         // here, once (the window's page update in the same frame then finds the fork's read current).

@@ -11,7 +11,7 @@ extension CrossWindowInputGuard {
         // `in_tree_guards`); a key crossing real cmux windows (several windows, a `window.open` popup) is judged as off.
         if InTreePages.shared.isActive, eventWindow?.isChromiumPageWindow == true || keyWindow?.isChromiumPageWindow == true {
             if keyGuard.dropsKey(eventWindow: eventWindow, keyWindow: keyWindow, heldRun: router.creationInputCoordinator.replaying?.run) {
-                InTreeRetiredGuards.shared.fired(.crossWindowInput)
+                InTreePages.shared.guards.fired(.crossWindowInput)
             }
             return false
         }

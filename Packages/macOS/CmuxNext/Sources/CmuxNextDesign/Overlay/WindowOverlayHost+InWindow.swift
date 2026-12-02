@@ -24,12 +24,12 @@ extension WindowOverlayHost {
     /// The window whose first responder the overlays' controls are: the window itself in-window, else the panel.
     var responderWindow: NSWindow? { usesWindowBackend ? window : panel }
 
-    /// Makes `responder` the first responder of the overlays' window: through the window's gate in-window (a modal
-    /// overlay's control), else the panel's own.
+    /// Makes `responder` the first responder of the overlays' window (``responderWindow``) through the focus route:
+    /// in-window the window's gate judges it (a modal overlay's control); the panel judges no move, so there the route
+    /// makes the plain AppKit call it always made.
     @discardableResult
     func makeOverlayFirstResponder(_ responder: NSResponder?) -> Bool {
-        guard usesWindowBackend else { return panel.makeFirstResponder(responder) }
-        return FocusRoute(.person, "an overlay takes the keyboard").moveKeyboard(in: window, to: responder)
+        FocusRoute(.person, "an overlay takes the keyboard").moveKeyboard(in: responderWindow, to: responder)
     }
 
     /// Puts the root on the window (`wanted`) or takes it off; the in-window form of attaching the panel.

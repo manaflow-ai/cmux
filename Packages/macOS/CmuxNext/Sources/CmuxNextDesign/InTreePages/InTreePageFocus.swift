@@ -39,9 +39,6 @@ public struct InTreePageCensus: Equatable, Sendable {
 /// `RenderWidgetHostViewCocoa`, which takes it from no one).
 @MainActor
 public final class InTreePageFocus {
-    /// The process's grants and counters.
-    public static let shared = InTreePageFocus()
-
     init() {}
 
     /// The containers cmux grants the keyboard to now (nested grants stack).

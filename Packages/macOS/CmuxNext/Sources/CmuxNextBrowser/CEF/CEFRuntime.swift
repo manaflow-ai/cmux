@@ -283,7 +283,7 @@ final class CEFRuntime {
         let gate = initializeAfter
         let resources = Bundle.main.resourceURL
         let task = Task.detached(priority: .userInitiated) { () -> CEFLaunchPrep in
-            _ = await CEFRuntime.waitForInitializeGate(gate)
+            _ = await CEFRuntime.waitOffMain(for: gate)
             return CEFLaunchPrep(preparing: storage, resources: resources)
         }
         launchPrepTask = task
@@ -326,7 +326,8 @@ final class CEFRuntime {
         let gate = initializeAfter
         return Task.detached(priority: priority) { [libraryLoader] in
             if let candidate { CEFFrameworkPrefetch.readBinary(candidate) }
-            if await CEFRuntime.waitForInitializeGate(gate) { await CEFStartSteps.shared.point("map_waited_first_frame") }
+            // Posted, not awaited: a main-thread turn here held the map behind the first frame's open (CEFRuntime+OffMainGate).
+            if let waited = await CEFRuntime.waitOffMain(for: gate) { CEFRuntime.markOffMain("map_waited_first_frame", at: waited) }
             return libraryLoader(candidate)
         }
     }
@@ -444,13 +445,6 @@ final class CEFRuntime {
         try finishStart(loaded, prep: read, environment: environment, trigger: trigger)
     }
 
-    /// Returns once `gate` is open (at once when it is nil or already open); true when it waited.
-    static func waitForInitializeGate(_ gate: FirstFrameGate?) async -> Bool {
-        guard let gate, !gate.isOpen else { return false }
-        await gate.opened()
-        return true
-    }
-
     /// Starts mapping the shim and the framework in the background without
     /// initializing CEF, so a later first tab skips the load. For a moment
     /// that predicts a Chromium tab (the "+" menu or palette entry opening).
@@ -510,7 +504,7 @@ final class CEFRuntime {
             let started = clock.now
             try CEFStartSteps.shared.initialize { () throws(BootError) in try initialize(library, prep: prep, environment: environment) }
             state = .ready
-            // In-tree pages need fork API 36; an older engine keeps child-window pages, and says so in debug.cef.
+            // In-tree pages need fork API 39; an older engine keeps child-window pages, and says so in debug.cef.
             InTreePages.shared.engineResolved(CEFInTreeCalls.support(shim: library.shim, apiVersion: library.shim.forkAPIVersion()))
             // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
             // (`CEFTab+JSDialogs`). Child-window pages keep Chromium's own dialog.

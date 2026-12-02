@@ -45,11 +45,11 @@ struct InTreePagePaneTests {
 
             // The window's own wiring (ShellWindow.refusesInTreePage): the focus model applying a move to this pane
             // lets the page take the keyboard; a move to another pane does not.
-            let refusesFocusedMove = InTreePageFocus.shared.refuses(
+            let refusesFocusedMove = InTreePages.shared.focus.refuses(
                 page, in: window, event: nil, focusModelApplies: true, focusedPane: { focused },
                 paneOf: { controller.inTreePagePane(of: $0) }, routeTarget: nil, isActive: true)
             #expect(!refusesFocusedMove, "the focus model's move to the page's own pane was refused")
-            let refusesOtherMove = InTreePageFocus.shared.refuses(
+            let refusesOtherMove = InTreePages.shared.focus.refuses(
                 page, in: window, event: nil, focusModelApplies: true, focusedPane: { "pane_another" },
                 paneOf: { controller.inTreePagePane(of: $0) }, routeTarget: nil, isActive: true)
             #expect(refusesOtherMove, "a move to another pane let the page in")

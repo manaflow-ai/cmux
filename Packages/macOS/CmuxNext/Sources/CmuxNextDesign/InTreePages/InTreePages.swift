@@ -11,7 +11,7 @@ public import CmuxNextDesignTokens
 /// - ``isRequested``: the switch, from `CMUX_IN_TREE_PAGES` (`1` or `0`, for benches), else the Debug Settings file's
 ///   `browser.inTreePages`, else on. A build without Debug Settings (Release, RC) reads no file, so only
 ///   `CMUX_IN_TREE_PAGES=0` turns it off there.
-/// - ``isActive``: requested, and the engine has the fork's in-tree API (API 36). With an older engine the mode falls
+/// - ``isActive``: requested, and the engine has the fork's in-tree API (API 39). With an older engine the mode falls
 ///   back to child-window pages (``engine`` says why) and every window-side part goes back to today's path too.
 ///
 /// What reads it: the overlay host (in-window overlays, no `OverlayHostPanel`), the divider handles (scroll goes to the
@@ -27,7 +27,7 @@ public final class InTreePages {
     public enum Engine: Equatable, Sendable {
         /// Chromium has not loaded yet: no page exists, so nothing differs.
         case unknown
-        /// The engine has the in-tree calls (fork API 36).
+        /// The engine has the in-tree calls (fork API 39).
         case supported
         /// The engine lacks them (the reason, for `debug.cef`): pages stay child windows.
         case unsupported(String)
@@ -46,7 +46,7 @@ public final class InTreePages {
     public static let tunable = Tunable<Bool>(
         descriptor: TunableDescriptor(
             key: key, section: section, label: "Pages in the window's view tree",
-            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 36; an older engine keeps child-window pages. The default is On (the CMUX_IN_TREE_PAGES environment variable decides first: 0 turns it off).",
+            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 39; an older engine keeps child-window pages. The default is On (the CMUX_IN_TREE_PAGES environment variable decides first: 0 turns it off).",
             kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable"),
         defaultValue: true)
 
@@ -63,9 +63,11 @@ public final class InTreePages {
     public private(set) var source = "default"
     /// The engine's support, once Chromium loaded.
     public private(set) var engine = Engine.unknown
-
-    /// Posted (object nil) when ``isActive`` changed: the engine turned out to lack the calls.
-    public static let activeDidChange = Notification.Name("cmux.inTreePages.activeDidChange")
+    /// Who may give an in-tree page the keyboard: the grants the browser opens around its own focus call and the
+    /// window's responder gate reads inside it (one per process, so both see the same grants), and its counters.
+    public let focus = InTreePageFocus()
+    /// How often each path that in-tree pages retire still acted while the mode was on (`debug.focus` `in_tree_guards`).
+    public let guards = InTreeRetiredGuards()
 
     /// Decides the switch for this launch. The first call wins; later calls change nothing.
     ///
@@ -87,11 +89,12 @@ public final class InTreePages {
         devTools ? fileOverride(file) : nil
     }
 
-    /// `browser.inTreePages` as the Debug Settings file `url` holds it at launch (nil without an override).
+    /// `browser.inTreePages` as the Debug Settings file `url` holds it at launch (nil without an override): the launch
+    /// read of the store that `url` activated (``TunableStore/settledOverride(_:)``, the read a launch-time setting
+    /// takes; it reads the file itself only while the store's own load of it is still pending).
     public nonisolated static func fileOverride(_ url: URL?) -> Bool? {
-        // concurrency-allow: one small Debug Settings file, read once at launch before the first window
-        guard let url, let data = try? Data(contentsOf: url) else { return nil }
-        return TunableFile.decode(data)[key] as? Bool
+        guard url != nil else { return nil }
+        return TunableStore.shared.settledOverride(key).flatMap(Bool.init(tunableValue:))
     }
 
     /// The decision ``latch(fileOverride:environment:)`` makes, without latching it (tests).
@@ -119,12 +122,13 @@ public final class InTreePages {
         return true
     }
 
-    /// The browser read the engine's support once Chromium loaded.
+    /// The browser read the engine's support once Chromium loaded. When that changes ``isActive`` (the engine turned out
+    /// to lack the calls), the overlay hosts are told directly: their overlays go back to their panels.
     public func engineResolved(_ resolved: Engine) {
         guard engine != resolved else { return }
         let was = isActive
         engine = resolved
-        if isActive != was { NotificationCenter.default.post(name: Self.activeDidChange, object: nil) }
+        if isActive != was { WindowOverlayHost.inTreePagesActiveDidChange() }
     }
 
     /// `debug.cef` / `debug.layers` `in_tree`: `off`, `on`, `pending` (on, the engine not loaded yet) or
@@ -136,6 +140,16 @@ public final class InTreePages {
         case .supported: return "on"
         case .unsupported(let reason): return "unsupported_fork: \(reason)"
         }
+    }
+
+    /// `debug.focus` `in_tree`: the mode, the page focus gate's moves, and the retired child-window guards, each of
+    /// which must stay 0 with the mode on (``InTreeRetiredGuards``). Plain Foundation values.
+    public var focusReport: [String: Any] {
+        let gate = focus
+        return [
+            "status": status, "gate_allowed": gate.allowed, "gate_refused": gate.refused,
+            "gate_last_refusal": gate.lastRefusal.map { $0 as Any } ?? NSNull(), "in_tree_guards": guards.counts,
+        ]
     }
 
     #if DEBUG
@@ -153,8 +167,6 @@ public final class InTreePages {
 /// Every count must stay 0: a nonzero one shows a page window or a cross-window path still exists in the mode.
 @MainActor
 public final class InTreeRetiredGuards {
-    public static let shared = InTreeRetiredGuards()
-
     init() {}
 
     /// `ChildPageFocus` gave, took or reclaimed a page window's keys.

@@ -12,7 +12,7 @@ checks with debug.layers that the fork really moved the page's pixels, `hosted.f
           page resize); API 27: no wait
   on      layer hosting on, `browserResize.syncDeadline` set to 8 ms (the default until cmux-ad m19, 2026-11-05; the
           default is 0 now), capped at half a display frame by CEFResizeSyncDeadline: 4 ms at 120 Hz
-  intree  in-tree pages (fork API 36, plans/cmux-next/in-tree-pages.md): the page's view is in the window, and a
+  intree  in-tree pages (fork API 39, plans/cmux-next/in-tree-pages.md): the page's view is in the window, and a
           resized page joins the window's resize fence for about one frame (`intree` row of cef-layer-verify.py)
   on0     layer hosting on, syncDeadline 0 (the default since cmux-ad m19): the page never holds the commit (it
           shows its last frame until Chromium draws the new size)

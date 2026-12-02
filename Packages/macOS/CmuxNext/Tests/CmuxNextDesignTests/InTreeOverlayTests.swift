@@ -24,7 +24,7 @@ import Testing
     /// Runs `body` with in-tree pages on (an engine with the calls), and turns the mode back off after it.
     private static func inTree<T>(_ on: Bool = true, _ body: () throws -> T) rethrows -> T {
         InTreePages.shared.setForTesting(requested: on, engine: on ? .supported : .unknown)
-        defer { InTreePages.shared.setForTesting(requested: false) }
+        defer { InTreePages.shared.setForTesting(requested: nil) }
         return try body()
     }
 
@@ -144,12 +144,12 @@ import Testing
             let id = center.present(Self.spec, in: .window(window)) { _ in }
             defer { center.dismiss(id) }
             let card = try #require(center.dialog(id)?.view)
-            let before = InTreeRetiredGuards.shared.takeEventFromBelow
+            let before = InTreePages.shared.guards.takeEventFromBelow
             let press = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: Self.middle(of: card), modifierFlags: [],
                                                         timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                         eventNumber: 0, clickCount: 1, pressure: 1))
             #expect(!WindowOverlayHost.takeEventFromBelow(press, in: window))
-            #expect(InTreeRetiredGuards.shared.takeEventFromBelow == before)
+            #expect(InTreePages.shared.guards.takeEventFromBelow == before)
         }
     }
 

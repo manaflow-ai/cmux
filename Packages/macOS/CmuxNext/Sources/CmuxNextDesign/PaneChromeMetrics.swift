@@ -122,12 +122,7 @@ public nonisolated struct PaneChromeMetrics: Equatable, Sendable, Encodable {
     }
 
     /// The live tokens.
-    @MainActor public static var current: PaneChromeMetrics {
-        Metrics.memo.paneChrome.value {
-            derivations += 1
-            return derived
-        }
-    }
+    @MainActor public static var current: PaneChromeMetrics { Metrics.memo.paneChrome.value { derived } }
 
     /// ``current`` worked out from its inputs, without the memo (`Metrics.memo`, `TokenMemo`).
     @MainActor static var derived: PaneChromeMetrics {

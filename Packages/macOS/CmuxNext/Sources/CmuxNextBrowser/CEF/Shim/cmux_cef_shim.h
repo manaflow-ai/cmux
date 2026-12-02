@@ -375,7 +375,7 @@ CMUX_SHIM_EXPORT int cmux_shim_browser_resize_fence(int browser_id, unsigned int
 // Detached hosting: a layer-hosted page window that never orders in, visible
 // to Chromium while the parent view shows; input only by forwarding.
 CMUX_SHIM_EXPORT int cmux_shim_browser_set_detached_hosting(int browser_id, int enabled);
-// Fork API 36: in-tree pages (plans/cmux-next/in-tree-pages.md). UI thread only; NULL, 0 or -1 when the fork
+// Fork API 39: in-tree pages (plans/cmux-next/in-tree-pages.md). UI thread only; NULL, 0 or -1 when the fork
 // lacks the call or off the UI thread.
 // Puts the page's WebContentsViewCocoa as the bottom subview of container_view (an NSView* in the parent view's
 // window, or in none yet), frame = bounds; the page window goes headless. Returns the page NSView (unretained),
@@ -559,6 +559,14 @@ CMUX_SHIM_EXPORT int cmux_shim_js_dialog_reply(int token, int accept, const char
 // (always below 2^30). Returns 0 when the browser is gone, params_json is not
 // a JSON object, or the browser used up its internal ids.
 CMUX_SHIM_EXPORT int cmux_shim_devtools_call(int browser_id, const char* method, const char* params_json);
+// Calls `declaration` (a JavaScript function text) in the main frame's main
+// world with one argument, the array of texts packed in `texts` (each a
+// 32-bit little-endian byte length, then its UTF-8 bytes), as a process
+// message to the page's renderer (CEFShim/src/page_call.h): Chromium parses
+// no DevTools envelope on this thread. Its answer is a DEVTOOLS_RESULT with
+// the returned id (from the internal id space above): success when the
+// function ran. Returns 0 when the browser or its main frame is gone.
+CMUX_SHIM_EXPORT int cmux_shim_page_call(int browser_id, const char* declaration, const void* texts, size_t texts_size);
 // enabled != 0: DevTools protocol events of browser_id go to the host as
 // CMUX_SHIM_DEVTOOLS_EVENT (raw JSON); 0 stops them. Events flow only for
 // domains the host turned on (with cmux_shim_devtools_send or
