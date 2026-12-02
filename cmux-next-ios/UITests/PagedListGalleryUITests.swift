@@ -30,7 +30,8 @@ final class PagedListGalleryUITests: XCTestCase {
                 missing.append(state)
             }
         }
-        func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any)[id] }
+        // The first match: a state's view is one element, and a query that found two would fail the shot, not miss it.
+        func any(_ app: XCUIApplication, _ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
 
         // The first page: loading, failed, empty.
         var lab = open("down:slow")
