@@ -134,7 +134,7 @@ struct ForkApi {
   int (*browser_set_draw_on_input)(int, int) = nullptr;
   // API version 35: frames that mode drew for a key, so a bench can prove it is live, not inert.
   int (*draw_on_input_key_frames)(int) = nullptr;
-  // API version 36: in-tree pages (shim_in_tree.mm).
+  // API version 39: in-tree pages (shim_in_tree.mm).
   void* (*browser_set_in_tree_hosting)(int, void*) = nullptr;
   void* (*browser_in_tree_content_view)(int) = nullptr;
   int (*browser_in_tree_widget_drawing)(int) = nullptr;
@@ -286,12 +286,25 @@ CefRefPtr<CefClient> DefaultClient();
 void RememberPopup(int opener, int popup_id, const std::string& url, int disposition, bool user_gesture,
                    const CefPopupFeatures& features);
 void AbortPopup(int opener, int popup_id);
+// A link a page opens through OpenURLFromTab (a Command-click or middle click
+// on a link: a new tab, no OnBeforePopup); the tab Chromium makes for it
+// has no opener and no URL yet at its AFTER_CREATED, so it takes this record
+// by URL when the fork inserts it into a window (TakeInsertedCreatedBy).
+void RememberLinkOpen(int opener, const std::string& url, int disposition, bool user_gesture);
 // Returns opener << 32 | user_gesture << 16 | disposition for AFTER_CREATED's
 // b, the window features ("x,y,width,height" or "") and the target URL. Takes
 // the opener's popup whose target URL is the new tab's visible URL, else its
 // oldest live popup.
 int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::string* url);
 void ForgetPopups(int opener);
+// A tab that took no popup at AFTER_CREATED (no URL yet): matched to its
+// popup or link open when Chromium inserts it into a window
+// (TakeInsertedCreatedBy).
+void NoteUnmatchedTab(int browser);
+// At the fork's tab insertion: AFTER_CREATED's packing for the popup or link
+// open the noted tab `browser_id` belongs to, by its opener and URL now, with
+// that popup's features and URL; 0 when it was not noted or none matches.
+int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url);
 // Chromium commands that would open a window of Chromium's own.
 bool IsWindowCommand(int command_id);
 // Binds the host's window request handler to the fork (API 8).
