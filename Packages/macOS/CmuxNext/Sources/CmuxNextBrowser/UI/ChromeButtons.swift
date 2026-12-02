@@ -17,11 +17,26 @@ final class ChromeIconButton: ClickableButton {
     /// Toolbar buttons use the omnibar geometry (`OmnibarStyle`); others the
     /// compact overlay size.
     private let isToolbar: Bool
-    /// False where the tooltip would only repeat the icon's name (Back, Forward,
-    /// Reload/Stop, More: Lawrence 2026-10-13). The accessibility label stays.
+    /// False where the tooltip would only repeat the icon's name (More, Downloads). The accessibility label stays.
     var showsToolTip: Bool {
-        didSet { if showsToolTip != oldValue { themedToolTip = showsToolTip ? iconLabel : nil } }
+        didSet { if showsToolTip != oldValue { applyToolTip() } }
     }
+    /// The tooltip's text when it is not the label: Chrome's "Click to go back, hold to see history" on Back,
+    /// Forward, Reload and Stop (IDS_TOOLTIP_*). Nil: the label.
+    var toolTipText: String? {
+        didSet { if toolTipText != oldValue { applyToolTip() } }
+    }
+    /// Hover is still tracked while the button is disabled (no fill shows): Reload reads it to hold Stop under the
+    /// pointer (`ReloadButtonMode`), and disables the button meanwhile, as Chrome does.
+    var tracksHoverWhileDisabled = false {
+        didSet { hover?.refresh() }
+    }
+    /// The pointer came onto (true) or left (false) the button.
+    var onHoverChange: ((Bool) -> Void)?
+    /// A middle-button click (press and release on the button): Back, Forward and Reload open in a new tab, as
+    /// Chrome's do (`SetTriggerableEventFlags(EF_MIDDLE_MOUSE_BUTTON)`). Nil: the button ignores the middle button.
+    var onMiddleClick: ((NSEvent) -> Void)?
+    private var middlePressed = false
     /// A menu for right-click and long-press (Back / Forward entries).
     var menuProvider: (() -> NSMenu?)?
     var onPointerEnter: (() -> Void)?  // the pointer came onto it (the Extensions button's bubble is made then)
@@ -52,7 +67,7 @@ final class ChromeIconButton: ClickableButton {
         iconLabel = label
         self.action = action
         self.target = target
-        themedToolTip = showsToolTip ? label : nil
+        applyToolTip()
         setAccessibilityLabel(label)
         wantsLayer = true
         NSLayoutConstraint.activate([
@@ -67,8 +82,12 @@ final class ChromeIconButton: ClickableButton {
             onDensityChange?()
         }
         density.start()
-        hover = PointerHover(self) { [weak self] in self?.updateFill(animated: true); if $0 { self?.onPointerEnter?() } }
-        hover?.isHoverable = { [weak self] in self?.isEnabled ?? false }
+        hover = PointerHover(self) { [weak self] in
+            self?.updateFill(animated: true)
+            if $0 { self?.onPointerEnter?() }
+            self?.onHoverChange?($0)
+        }
+        hover?.isHoverable = { [weak self] in self.map { $0.isEnabled || $0.tracksHoverWhileDisabled } ?? false }
     }
 
     @available(*, unavailable)
@@ -139,8 +158,12 @@ final class ChromeIconButton: ClickableButton {
         } else {
             image = icon
         }
-        themedToolTip = showsToolTip ? label : nil
+        applyToolTip()
         setAccessibilityLabel(label)
+    }
+
+    private func applyToolTip() {
+        themedToolTip = showsToolTip ? toolTipText ?? iconLabel : nil
     }
 
     override var isEnabled: Bool {
@@ -258,8 +281,8 @@ final class ChromeIconButton: ClickableButton {
         performClick(nil)
     }
 
-    /// A press held for 0.4 s shows the menu under the button instead of
-    /// clicking (long-press Back and Forward).
+    /// A press held for Chrome's 500 ms (`ToolbarButton`'s menu delay) shows the menu under the button instead of
+    /// clicking (long-press Back, Forward, and Reload while DevTools is open).
     override func mouseDown(with event: NSEvent) {
         showedHoldMenu = false
         pressTracker = nil
@@ -271,10 +294,29 @@ final class ChromeIconButton: ClickableButton {
             return
         }
         if menuProvider != nil, isEnabled {
-            holdTimer.schedule(after: .milliseconds(400)) { @MainActor [weak self] in self?.showHoldMenu() }
+            holdTimer.schedule(after: .milliseconds(500)) { @MainActor [weak self] in self?.showHoldMenu() }
         }
         super.mouseDown(with: event)
         holdTimer.cancel()
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard onMiddleClick != nil, event.buttonNumber == 2, isEnabled else { return super.otherMouseDown(with: event) }
+        middlePressed = true
+        isHighlighted = true
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        guard middlePressed else { return super.otherMouseDragged(with: event) }
+        isHighlighted = bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    /// The release on the button clicks; a release off it cancels, as a left click does.
+    override func otherMouseUp(with event: NSEvent) {
+        guard middlePressed, event.buttonNumber == 2 else { return super.otherMouseUp(with: event) }
+        middlePressed = false
+        isHighlighted = false
+        if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onMiddleClick?(event) }
     }
 
     /// The held press's drags go to the menu it opened (``pressTracker``).

@@ -115,7 +115,8 @@ public final class BrowserChromeView: NSView {
     var wakingAddress: BrowserTabState?
     /// The shown tab's loads (history, finished pages, the https fallback): its own, or the bound tab's (`BrowserPageLoads`).
     var loads = BrowserPageLoads()
-    private var showsStop = false
+    /// Reload's mode on screen and Chrome's rules for when it may change (`BrowserChromeView+NavigationButtons`).
+    let reloadMode = ReloadButtonMode()
     var isToolbarHidden = false
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
@@ -187,9 +188,9 @@ public final class BrowserChromeView: NSView {
         self.design = design
         addressBar = AddressBarView(suggestionEngine: suggestionEngine)
         // Chromium toolbar glyphs: plain arrows, not chevrons.
-        backButton = ChromeIconButton(icon: .browserToolbarBack, label: Strings.back, action: nil, target: nil, toolbar: true, toolTip: false)
-        forwardButton = ChromeIconButton(icon: .browserToolbarForward, label: Strings.forward, action: nil, target: nil, toolbar: true, toolTip: false)
-        reloadButton = ChromeIconButton(icon: .browserToolbarReload, label: Strings.reload, action: nil, target: nil, toolbar: true, toolTip: false)
+        backButton = ChromeIconButton(icon: .browserToolbarBack, label: Strings.back, action: nil, target: nil, toolbar: true)
+        forwardButton = ChromeIconButton(icon: .browserToolbarForward, label: Strings.forward, action: nil, target: nil, toolbar: true)
+        reloadButton = ChromeIconButton(icon: .browserToolbarReload, label: Strings.reload, action: nil, target: nil, toolbar: true)
         super.init(frame: .zero)
         wantsLayer = true
         backButton.setAccessibilityIdentifier(BrowserChromeView.backIdentifier)
@@ -354,11 +355,8 @@ public final class BrowserChromeView: NSView {
     }
 
     private func wireActions() {
-        backButton.action = #selector(goBack)
-        forwardButton.action = #selector(goForward)
+        installNavigationButtons()
         installBackForwardMenus()
-        reloadButton.target = self
-        reloadButton.action = #selector(reloadOrStop)
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
         addressBar.onEvent = { [weak self] event in self?.omnibarEvent(event) }
         addressBar.pageTitle = { [weak self] in self?.tab.state.title ?? self?.wakingAddress?.title }
@@ -376,10 +374,6 @@ public final class BrowserChromeView: NSView {
         case .didBeginEditing, .didEndEditing(.blur), .didEndEditing(.switchToTab): break
         }
     }
-
-    @objc private func goBack() { tab.goBack() }
-    @objc private func goForward() { tab.goForward() }
-    @objc private func reloadOrStop() { showsStop ? tab.stop() : tab.reload() }
 
     // MARK: Tab binding
 
@@ -438,10 +432,9 @@ public final class BrowserChromeView: NSView {
         forwardButton.isEnabled = state.canGoForward
 
         let loading = state.showsLoad
-        if loading != showsStop {
-            showsStop = loading
-            reloadButton.setIcon(loading ? .browserToolbarStop : .browserToolbarReload, label: loading ? Strings.stop : Strings.reload)
-        }
+        reloadMode.change(to: loading ? .stop : .reload)
+        // Chrome's Reload tooltip names its menu while DevTools is open; reading it here follows DevTools.
+        applyReloadMode()
         updateAddress(for: state)
         updateMachineBadge()
         // Off by default (`browser.showLoadingBar`): Stop is the loading cue; the line stays hidden.
