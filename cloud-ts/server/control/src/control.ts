@@ -14,12 +14,13 @@ import type {
   ToMachine,
 } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
+import { binFrame, binParse } from "../../../packages/protocol/src/ext/bin.ts";
 import { compact, type Store } from "./db.ts";
 import type { MachineBoot, MachineDriver } from "./drivers/types.ts";
 import type { Feature, FeatureCtx, LiveClient } from "./features/types.ts";
 
 export type Subscriber = LiveClient;
-type Link = { send(m: ToMachine): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number };
+type Link = { send(m: ToMachine): void; sendBin?(frame: Uint8Array): void; warm: Partial<Record<AgentKind, number>>; connectedAt: number };
 
 export type Machine = MachineInfo & { providerId: string; token: string };
 
@@ -68,10 +69,12 @@ export class Control {
   private extWaiters = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private idleTimer: Timer | null = null;
   readonly features: Feature[];
+  private binFeatures = new Map<string, Feature>(); // binNs -> feature
   readonly ctx: FeatureCtx;
 
   constructor(private readonly o: ControlOpts) {
     this.features = o.features ?? [];
+    for (const f of this.features) if (f.binNs) this.binFeatures.set(f.binNs, f);
     for (const m of o.store.machines()) if (m.state !== "deleted") this.machines.set(m.id, m as Machine);
     for (const t of o.store.threads(1000)) {
       this.threads.set(t.id, t);
@@ -87,6 +90,12 @@ export class Control {
         const l = self.links.get(id);
         if (!l) return false;
         l.send(m);
+        return true;
+      },
+      sendBinToMachine: (id, ns, payload) => {
+        const l = self.links.get(id);
+        if (!l?.sendBin) return false;
+        l.sendBin(binFrame(ns, payload));
         return true;
       },
       requestMachine: (id, ns, type, body, timeoutMs = 120_000) => self.requestMachine(id, ns, type, body, timeoutMs),
@@ -251,8 +260,20 @@ export class Control {
     return this.machines.get(machineId)?.token;
   }
 
-  onMachineOpen(_machineId: string, send: (m: ToMachine) => void): Link {
-    return { send, warm: {}, connectedAt: Date.now() };
+  onMachineOpen(_machineId: string, send: (m: ToMachine) => void, sendBin?: (frame: Uint8Array) => void): Link {
+    return { send, sendBin, warm: {}, connectedAt: Date.now() };
+  }
+
+  /** A binary frame from a machine: handed to the feature that owns its namespace. */
+  onMachineBin(machineId: string, raw: Uint8Array) {
+    const f = binParse(raw);
+    if (f) this.binFeatures.get(f.ns)?.onMachineBin?.(machineId, f.payload, this.ctx);
+  }
+
+  /** A binary frame from a live client. */
+  onClientBin(sub: Subscriber, raw: Uint8Array) {
+    const f = binParse(raw);
+    if (f) this.binFeatures.get(f.ns)?.onClientBin?.(sub, f.payload, this.ctx);
   }
 
   /** Warm harness counts the machine last reported. */
@@ -549,6 +570,7 @@ export class Control {
     this.globalSubs.delete(sub);
     for (const set of this.subs.values()) set.delete(sub);
     for (const [termId, o] of this.termOwners) if (o.sub === sub) this.termClose(termId);
+    for (const f of this.features) f.onClientClose?.(sub, this.ctx);
   }
 
   // ---------- terminals ----------

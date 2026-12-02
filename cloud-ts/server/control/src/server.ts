@@ -1,6 +1,7 @@
 import type { ServerWebSocket } from "bun";
 import type { FromControl, FromMachine, ToControl, ToMachine } from "@cloud-ts/protocol";
 import { parse } from "@cloud-ts/protocol";
+import { binFrame } from "../../../packages/protocol/src/ext/bin.ts";
 import type { Control, Subscriber } from "./control.ts";
 import { authenticate, buildRoutes, dispatch } from "./http.ts";
 import webIndex from "../../../apps/web/index.html";
@@ -72,11 +73,23 @@ export function serve(control: Control, o: ServerOpts) {
       perMessageDeflate: false, // latency over bytes: deltas are tiny
       open(ws: ServerWebSocket<WsData>) {
         const d = ws.data;
-        if (d.kind === "machine") d.link = control.onMachineOpen(d.machineId, (m: ToMachine) => ws.send(JSON.stringify(m)));
-        else d.sub = { send: (m: FromControl) => ws.send(JSON.stringify(m)), principal: d.principal };
+        if (d.kind === "machine")
+          d.link = control.onMachineOpen(
+            d.machineId,
+            (m: ToMachine) => ws.send(JSON.stringify(m)),
+            (frame) => void ws.sendBinary(frame),
+          );
+        else
+          d.sub = {
+            send: (m: FromControl) => ws.send(JSON.stringify(m)),
+            sendBin: (ns, payload) => void ws.sendBinary(binFrame(ns, payload)),
+            principal: d.principal,
+          };
       },
       message(ws: ServerWebSocket<WsData>, raw) {
         const d = ws.data;
+        // Binary frames carry extension byte streams (terminals, files, tunnels): no JSON on that path.
+        if (typeof raw !== "string") return d.kind === "machine" ? control.onMachineBin(d.machineId, raw) : control.onClientBin(d.sub!, raw);
         if (d.kind === "machine") return control.onMachineMessage(d.machineId, d.link!, parse<FromMachine>(raw));
         handleLive(control, d.sub!, parse<ToControl>(raw));
       },

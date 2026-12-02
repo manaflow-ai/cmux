@@ -6,6 +6,8 @@
       "name": "cloud-ts",
       "dependencies": {
         "@agentclientprotocol/claude-agent-acp": "0.114.0",
+        "@xterm/addon-fit": "^0.11.0",
+        "@xterm/xterm": "^6.0.0",
         "react": "19.2.3",
         "react-dom": "19.2.3",
       },
@@ -19,8 +21,14 @@
     "apps/machine": {
       "name": "@cloud-ts/machine",
     },
+    "apps/tunnel": {
+      "name": "@cloud-ts/tunnel",
+    },
     "apps/web": {
       "name": "@cloud-ts/web",
+    },
+    "packages/client": {
+      "name": "@cloud-ts/client",
     },
     "packages/protocol": {
       "name": "@cloud-ts/protocol",
@@ -56,11 +64,15 @@
 
     "@babel/runtime": ["@babel/runtime@7.29.16", "", {}, "sha512-LKBjGopxrQE0aFucNL69OyyyF143MOWUULEOftU3oCgyD35Sy84UUpVnt/sNvTb7ZmCyALSt7om+fojlW35zYQ=="],
 
+    "@cloud-ts/client": ["@cloud-ts/client@workspace:packages/client"],
+
     "@cloud-ts/control": ["@cloud-ts/control@workspace:server/control"],
 
     "@cloud-ts/machine": ["@cloud-ts/machine@workspace:apps/machine"],
 
     "@cloud-ts/protocol": ["@cloud-ts/protocol@workspace:packages/protocol"],
+
+    "@cloud-ts/tunnel": ["@cloud-ts/tunnel@workspace:apps/tunnel"],
 
     "@cloud-ts/web": ["@cloud-ts/web@workspace:apps/web"],
 
@@ -79,6 +91,10 @@
     "@types/react": ["@types/react@19.3.3", "", { "dependencies": { "csstype": "^3.2.2" } }, "sha512-K8uWpJc4teiuOPdiP1umjeA9rGMgVPiXuoL66fcS1QlwBT1WMqY8PORmub9FadopIs+RCW6siYEs7Lpq+vDlog=="],
 
     "@types/react-dom": ["@types/react-dom@19.3.0", "", { "peerDependencies": { "@types/react": "^19.3.0" } }, "sha512-ZI7bU42mZXXKHn/qNLEw2IrbiINU7X5+vfgdixBHkCNpYWXjKgfQ/P+uyGb5CjOLB9UcnTeg3rylQtV2hym44Q=="],
+
+    "@xterm/addon-fit": ["@xterm/addon-fit@0.11.0", "", {}, "sha512-jYcgT6xtVYhnhgxh3QgYDnnNMYTcf8ElbxxFzX0IZo+vabQqSPAjC3c1wJrKB5E19VwQei89QCiZZP86DCPF7g=="],
+
+    "@xterm/xterm": ["@xterm/xterm@6.0.0", "", {}, "sha512-TQwDdQGtwwDt+2cgKDLn0IRaSxYu1tSUjgKarSDkUM0ZNiSRXFpjxEsvc/Zgc5kq5omJ+V0a8/kIM2WD3sMOYg=="],
 
     "accepts": ["accepts@2.0.0", "", { "dependencies": { "mime-types": "^3.0.0", "negotiator": "^1.0.0" } }, "sha512-5cvg6CtKwfgdmVqY1WIiXKc3Q1bkRqGLi+2W/6ao+6Y7gu/RCwRuAhGEzh5B4KlszSuTLgZYuqFqo5bImjNKng=="],
 

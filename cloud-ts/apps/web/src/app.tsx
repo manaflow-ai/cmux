@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { AgentKind, FromControl, MachineInfo, StoredEvent, ThreadInfo, ToControl } from "@cloud-ts/protocol";
+import { Terminals } from "./terminal.tsx";
 
 // One socket for everything: thread list, machine list, the open thread's stream, terminals.
 // Opening a thread is a `sub` on the already-open socket: snapshot + live tail in one message.
@@ -154,7 +155,7 @@ export function App() {
             <EventView key={e.seq} e={e} onPermission={(rid, oid) => send({ op: "permission", threadId: thread!.id, requestId: rid, optionId: oid })} />
           ))}
         </div>
-        {term && <Terminal {...term} send={send} sinks={termSinks} onClose={() => setTerm(null)} />}
+        {term && <Terminals machineId={term.machineId} onClose={() => setTerm(null)} />}
         <div className="composer">
           {!thread && (
             <select value={agent} onChange={(e) => setAgent(e.target.value as AgentKind)}>
@@ -222,43 +223,8 @@ function EventView({ e, onPermission }: { e: StoredEvent; onPermission: (rid: st
   }
 }
 
-function Terminal(p: { machineId: string; termId: string; send: (m: ToControl) => void; sinks: Map<string, (d: string) => void>; onClose: () => void }) {
-  const [out, setOut] = useState("");
-  const [line, setLine] = useState("");
-  useEffect(() => {
-    p.sinks.set(p.termId, (d) => setOut((o) => (o + d).slice(-20000)));
-    p.send({ op: "term.open", machineId: p.machineId, termId: p.termId, cols: 120, rows: 30 });
-    return () => {
-      p.sinks.delete(p.termId);
-      p.send({ op: "term.close", termId: p.termId });
-    };
-  }, [p.termId]);
-  // A plain line terminal until a VT renderer is wired in (parity item: terminals).
-  return (
-    <div style={{ borderTop: "1px solid var(--line)" }}>
-      <pre className="term">{out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "")}</pre>
-      <input
-        style={{ width: "100%", font: "12px ui-monospace, monospace", boxSizing: "border-box" }}
-        value={line}
-        onChange={(e) => setLine(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            p.send({ op: "term.input", termId: p.termId, data: toB64(`${line}\n`) });
-            setLine("");
-          }
-          if (e.key === "Escape") p.onClose();
-        }}
-        placeholder="command, Enter to run, Esc to close"
-      />
-    </div>
-  );
-}
-
 // UTF-8 safe base64 for terminal bytes (btoa/atob only take Latin-1).
 const dec = new TextDecoder();
 function fromB64(b64: string): string {
   return dec.decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)), { stream: true });
-}
-function toB64(s: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
 }
