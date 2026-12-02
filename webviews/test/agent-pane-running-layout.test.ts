@@ -9,11 +9,6 @@ import { mkdir } from "node:fs/promises";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { sessionInfoPushAlways, papercutPane } from "./support/papercutChat";
-import {
-  SESSION_INFO,
-  SESSION_INFO_SHOWN,
-  SESSION_INFO_TOGGLE,
-} from "../src/agent-session/acpmux/session-info/sessionInfoSelectors";
 
 await requireBrowserLane("agent-pane-running-layout.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -21,7 +16,6 @@ await requireBrowserLane("agent-pane-running-layout.test.ts", async () => {
     width: number;
     running: number;
     composer: number;
-    plus: number;
     transition: string[];
     animations: number;
   };
@@ -71,10 +65,10 @@ await requireBrowserLane("agent-pane-running-layout.test.ts", async () => {
           ).cmuxAcpmuxBridge.applyHeaderState({ inspector: true, version: 2 });
         });
         await sessionInfoPushAlways(page, false);
-        const toggle = page.locator(SESSION_INFO_TOGGLE);
+        const toggle = page.locator("button.acpmux-session-info-toggle");
         await toggle.waitFor();
-        if ((await page.locator(SESSION_INFO).count()) === 0) await toggle.click();
-        await page.locator(SESSION_INFO_SHOWN).waitFor();
+        if ((await page.locator("aside.acpmux-session-info").count()) === 0) await toggle.click();
+        await page.locator('aside.acpmux-session-info[data-presence="shown"]').waitFor();
         await finite(page);
         // Two resizes: the first after the panel opens, then another, each landing in one frame.
         for (const width of [900, 1200]) {
@@ -92,8 +86,6 @@ await requireBrowserLane("agent-pane-running-layout.test.ts", async () => {
                 width: shell.clientWidth,
                 running: running.getBoundingClientRect().left,
                 composer: composer.getBoundingClientRect().left,
-                // Rows start on the composer's + glyph (#50920).
-                plus: composer.querySelector(".acpmux-picker-button svg")!.getBoundingClientRect().left,
                 transition: moved.map((node) => getComputedStyle(node).transitionDuration),
                 animations: moved
                   .flatMap((node) => node.getAnimations())
@@ -138,7 +130,7 @@ await requireBrowserLane("agent-pane-running-layout.test.ts", async () => {
           expect(result.painted.every((sample) => sample.animations === 0)).toBe(true);
           expect(Math.abs(first.running - last.running)).toBeLessThanOrEqual(1);
           expect(Math.abs(first.composer - last.composer)).toBeLessThanOrEqual(1);
-          expect(result.painted.every((sample) => Math.abs(sample.running - sample.plus) <= 1)).toBe(true);
+          expect(result.painted.every((sample) => Math.abs(sample.running - sample.composer) <= 1)).toBe(true);
         }
       } finally {
         const video = page.video();

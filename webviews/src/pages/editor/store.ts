@@ -59,10 +59,6 @@ export interface EditorState {
   look: EditorLookState;
   /** Why the file did not open, as the host says it (its machine is offline); null: the generic message. */
   failure: string | null;
-  /** The failed read may clear by reading again (a lost link, a machine offline: a retryable refusal); the
-   *  page reads again on its own and says nothing until it lasts. False: the file cannot open (not found,
-   *  too large, not allowed), said at once. */
-  transient: boolean;
   /** The file's machine stopped answering (the host's reason); the page keeps what it last read. */
   unavailable: string | null;
 }
@@ -148,7 +144,6 @@ export class EditorStore {
     revision: 0,
     look: EMPTY_LOOK,
     failure: null,
-    transient: false,
     unavailable: null,
   };
   private readonly listeners = new Set<() => void>();
@@ -205,19 +200,11 @@ export class EditorStore {
     for (const listener of this.listeners) listener();
   }
 
-  /** The host reports the owner link: back up while the page is disconnected, it reads again (a
-   * launch or a daemon restart drops the link for a few seconds; the page never said so). */
-  linkChanged(connected: boolean): void {
-    if (connected && this.state.phase === "disconnected") void this.start();
-  }
-
   /** Loads the config and starts watching the file. */
   async start(): Promise<void> {
     const client = this.client;
     if (!client) return this.set({ phase: "disconnected" });
-    // Reading again after a failure keeps the failed state until the answer, so the page's automatic
-    // asks never flash the loading frame.
-    if (this.state.phase !== "failed" && this.state.phase !== "disconnected") this.set({ phase: "loading" });
+    this.set({ phase: "loading" });
     let value: unknown;
     try {
       value = await client.call<unknown>(EDITOR_CONFIG_OP, {});
@@ -226,7 +213,6 @@ export class EditorStore {
       return this.set({
         phase: isPageError(error) && error.code === "cmux.protocol.closed" ? "disconnected" : "failed",
         failure: isPageError(error) && error.code === EDITOR_UNAVAILABLE ? error.message : null,
-        transient: isPageError(error) && (error.retryable || error.code.startsWith("cmux.protocol.")),
       });
     }
     if (editorConfigNeedsPick(value)) {
@@ -237,7 +223,7 @@ export class EditorStore {
     }
     if (!isEditorConfig(value)) {
       console.error("cmux editor config is malformed");
-      return this.set({ phase: "failed", failure: null, transient: false });
+      return this.set({ phase: "failed" });
     }
     await this.loadConfig(client, value);
   }
@@ -394,9 +380,7 @@ export class EditorStore {
     if (this.state.readOnly || this.state.phase !== "ready") return;
     this.reporter.edited();
     const dirty = this.isDirty();
-    // Each key lands here; setting the same status again would wake every subscriber for nothing.
-    const status = dirty ? "edited" : "saved";
-    if (this.state.status !== "saving" && this.state.status !== status) this.set({ status });
+    if (this.state.status !== "saving") this.set({ status: dirty ? "edited" : "saved" });
     this.cancelAutosave?.();
     this.cancelAutosave = null;
     if (!dirty || this.state.conflict) return;

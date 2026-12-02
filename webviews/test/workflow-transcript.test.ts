@@ -1,18 +1,13 @@
 // l10n-allow-file: synthetic transcript test fixture.
 import { expect, test } from "bun:test";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { WorkflowTranscript, workflowPaneId, workflowPaneRequest } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/workflowTranscript"),
-);
-const { openSubagentPane, revealedSubagent } = await importWithDom(
-  () => import("../src/agent-session/acpmux/subagents/subagentPanes"),
-);
-const { SubagentFold } = await importWithDom(() => import("../src/agent-session/acpmux/subagents/subagentFold"));
-const { createWorkflowAdapter } = await importWithDom(
-  () => import("../src/agent-session/acpmux/summary/foldWorkflows"),
-);
+import {
+  WorkflowTranscript,
+  workflowPaneId,
+  workflowPaneRequest,
+} from "../src/agent-session/acpmux/summary/workflowTranscript";
+import { openSubagentPane, revealedSubagent } from "../src/agent-session/acpmux/subagents/subagentPanes";
+import { SubagentFold } from "../src/agent-session/acpmux/subagents/subagentFold";
+import { createWorkflowAdapter } from "../src/agent-session/acpmux/summary/foldWorkflows";
 
 const request = { sessionId: "chat", runId: "wf_demo", agentId: "review" };
 const text = (text: string) => ({
@@ -194,6 +189,7 @@ test("the hook refreshes only the selected agent, survives StrictMode, and drops
       "chat",
       true,
       { id: "ui-key", name: "Review", state: "running", lastProgressAt: progress },
+      "Parent",
       read,
       "connected",
     );
@@ -207,10 +203,11 @@ test("the hook refreshes only the selected agent, survives StrictMode, and drops
     expect(calls).toBe(1);
     expect(dom.window.document.body.textContent).toContain("Only recent transcript history is available.");
     expect(dom.window.document.body.textContent).not.toContain("{count}");
-    // No loading words while the first page is read (#62227; Leo, 2026-11-27: "unnecesssary message"):
-    // the only notice is the short history's.
-    expect(notices.some((notice) => notice.text?.includes("Loading"))).toBe(false);
-    expect(notices.find((notice) => notice.text?.includes("Only recent"))).toBeDefined();
+    const loadingNotice = notices.find((notice) => notice.text?.includes("Loading"));
+    const limitedNotice = notices.find((notice) => notice.text?.includes("Only recent"));
+    expect(loadingNotice).toBeDefined();
+    expect(limitedNotice).toBeDefined();
+    expect(limitedNotice!.version).not.toBe(loadingNotice!.version);
     await act(async () => show());
     expect(calls).toBe(1);
     progress = 2;
@@ -225,7 +222,6 @@ test("the hook refreshes only the selected agent, survives StrictMode, and drops
     expect(dom.window.document.body.textContent).not.toContain("wrong chat");
   } finally {
     await act(async () => root.unmount());
-    await settleReact();
     for (const [key, value] of saved) {
       if (value === undefined) delete scope[key];
       else scope[key] = value;
@@ -271,7 +267,7 @@ test("usage-only workflow progress refreshes once and coalesces events during a 
   let calls = 0;
   const read = async () => (++calls === 3 ? pending.promise : page(0, 1, 1, [text(`read ${calls}`)]));
   function Probe() {
-    useWorkflowTranscript(workflowPaneId(request), request.sessionId, true, agent, read, "connected");
+    useWorkflowTranscript(workflowPaneId(request), request.sessionId, true, agent, "Parent", read, "connected");
     return null;
   }
   const show = () => {
@@ -303,7 +299,6 @@ test("usage-only workflow progress refreshes once and coalesces events during a 
     expect(calls).toBe(4);
   } finally {
     await act(async () => root.unmount());
-    await settleReact();
     for (const [key, value] of saved) {
       if (value === undefined) delete scope[key];
       else scope[key] = value;

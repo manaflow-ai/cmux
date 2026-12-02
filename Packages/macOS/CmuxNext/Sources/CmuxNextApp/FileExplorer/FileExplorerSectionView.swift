@@ -25,8 +25,8 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     /// Shown while the root is a protected folder the person has not asked to see (``FileExplorerModel/held``).
     private let showContents = NSButton(title: FileExplorerStrings.showProtectedContents, target: nil, action: nil)
     let table = FileExplorerTableView()
-    private let scroll = OverlayScrollView()
-    let rows = TableRows<FileExplorerRow, URL>(id: \.url)
+    private let scroll = NSScrollView()
+    private var rows: [FileExplorerRow] = []
     private var observation: Task<Void, Never>?
     private var following: Task<Void, Never>?
 
@@ -149,11 +149,12 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
         ])
     }
 
-    func render() {
+    private func render() {
         header.stringValue = model.failure ?? model.root.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? FileExplorerStrings.noFolder
-        rows.show(model.rows, in: table)
+        rows = model.rows
         showContents.isHidden = !model.held
-        if let selection = model.selection, let index = rows.all.firstIndex(where: { $0.url == selection }) {
+        table.reloadData()
+        if let selection = model.selection, let index = rows.firstIndex(where: { $0.url == selection }) {
             table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         }
     }
@@ -206,7 +207,7 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     func beginRename(_ item: URL) {
         let item = item.standardizedFileURL
         render()
-        guard let index = rows.all.firstIndex(where: { $0.url == item }) else { return }
+        guard let index = rows.firstIndex(where: { $0.url == item }) else { return }
         table.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
         table.scrollRowToVisible(index)
         guard let cell = table.view(atColumn: 0, row: index, makeIfNecessary: true) as? FileExplorerCell else { return }
@@ -232,7 +233,10 @@ final class FileExplorerSectionView: NSView, RightSidebarRefreshing, NSTableView
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        rows.cell(row, in: tableView, id: "fileExplorer.row", as: FileExplorerCell.self)
+        let id = NSUserInterfaceItemIdentifier("fileExplorer.row")
+        let cell = tableView.makeView(withIdentifier: id, owner: nil) as? FileExplorerCell ?? FileExplorerCell(identifier: id)
+        cell.show(rows[row])
+        return cell
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {

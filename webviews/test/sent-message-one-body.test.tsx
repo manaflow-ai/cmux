@@ -8,7 +8,6 @@
 // composer placed in its text (`inlineParts`), so it is a render-side fix.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -268,11 +267,9 @@ test("Find reads a legacy prompt's typed text when its parts are only for its fi
   expect(findMatches([row], "quarterly report")).toEqual([{ rowIndex: 0, rowId: "legacy-files", occurrence: 0 }]);
   const bubble = render(row);
   expect(bubble.textContent).toContain(typed);
-  // The inline view (the default) draws the file once, at the bubble's end after the typed text,
-  // never in a band above it (#61287; Leo, 2026-11-27: "did we fix that inline + top isn't the thing
-  // that gets displayed when you select inline?").
-  expect(bubble.querySelectorAll(".acpmux-file-chip")).toHaveLength(1);
-  expect(bubble.querySelector(".cv-user__files--in-bubble .acpmux-file-chip")).not.toBeNull();
+  // The file draws in the band above the bubble, not in it.
+  expect(bubble.querySelector(".acpmux-file-chip")).toBeNull();
+  expect(host.querySelector(".cv-user__files .acpmux-file-chip")).not.toBeNull();
 });
 
 // A placed prompt's image the composer left in the strip draws in the band, so the bubble joins the
@@ -470,7 +467,10 @@ test("a 1,200-character dictation paste draws inline in the sent message, no chi
   expect(drawn[0]!.textContent).toBe(`${typed}${dictation}`);
 });
 
-afterAll(async () => {
+afterAll(() => {
   act(() => root.unmount());
-  await teardownDom(saved, { scope });
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });

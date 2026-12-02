@@ -47,17 +47,8 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
     await vite?.close();
   });
 
-  async function open(
-    colorScheme: "light" | "dark",
-    attributes: Record<string, string>,
-    contrast: "more" | "no-preference" = "no-preference",
-  ): Promise<Page> {
-    const page = await browser!.newPage({
-      viewport: { width: 420, height: 400 },
-      deviceScaleFactor: 2,
-      colorScheme,
-      contrast,
-    });
+  async function open(colorScheme: "light" | "dark", attributes: Record<string, string>): Promise<Page> {
+    const page = await browser!.newPage({ viewport: { width: 420, height: 400 }, deviceScaleFactor: 2, colorScheme });
     const { port } = vite!.httpServer!.address() as { port: number };
     await page.goto(`http://127.0.0.1:${port}${HARNESS}`);
     await page.waitForFunction(() => document.documentElement.dataset.harnessReady === "1");
@@ -69,17 +60,6 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
         document.documentElement.style.colorScheme = colorScheme;
       },
       { attributes, colorScheme },
-    );
-    // The card's box-shadow eases between looks (HOVER GLASS RING, #51652), so pinning the case's
-    // scheme above starts a fade from the root's dark look; read the look a case rests in, not a
-    // mid-fade oklab() list. Transitions only: a spinner never finishes.
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter((animation) => animation instanceof CSSTransition)
-          .map((animation) => animation.finished.catch(() => undefined)),
-      ),
     );
     return page;
   }
@@ -113,8 +93,8 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
 
   for (const colorScheme of ["light", "dark"] as const)
     for (const window of windows)
-      test(`${colorScheme}, ${window.name}, Increase Contrast: the hat's top is lit and the card under it is not`, async () => {
-        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme }, "more");
+      test(`${colorScheme}, ${window.name}: the hat's top is lit and the card under it is not`, async () => {
+        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme });
         const hat = await style(page, "hat");
         const hatted = await style(page, "hatted");
         const bare = await style(page, "bare");
@@ -132,132 +112,15 @@ await requireBrowserLane("composer-hat-material.test.ts", async () => {
         await page.close();
       });
 
-  // The borderless chat composer (#60450, Lucas 2026-11-26: "remove the border from the agent chat, and
-  // make it have a shadow instead"): outside Increase Contrast the card draws no ring and no light rim,
-  // only its depth, with a hat over it or not. A joined hat gives up only its outline there, so its top
-  // keeps the stack's material light, the same light a standalone stack card draws.
-  for (const colorScheme of ["light", "dark"] as const)
-    for (const window of windows)
-      test(`${colorScheme}, ${window.name}: the borderless card draws no light, and the hat keeps the stack's (#60450)`, async () => {
-        const page = await open(colorScheme, { ...window.attributes, "data-theme": colorScheme });
-        const hat = await style(page, "hat");
-        const goal = await style(page, "goal");
-        for (const id of ["bare", "hatted"]) {
-          const card = await style(page, id);
-          for (const geometry of [SPECULAR_BAND, RETURN_BAND, SHEEN])
-            expect(layerAlpha(card.shadow, geometry), `${id} ${geometry}`).toBe(-1);
-          expect(card.shadow, `${id} keeps its depth`).not.toBe("none");
-        }
-        expect(layerAlpha(hat.shadow, SPECULAR_BAND), "hat specular band").toBeGreaterThan(0.2);
-        expect(layerAlpha(hat.shadow, SHEEN), "hat sheen").toBeGreaterThan(0.03);
-        expect(layerAlpha(hat.shadow, SPECULAR_BAND)).toBeCloseTo(layerAlpha(goal.shadow, SPECULAR_BAND), 3);
-        expect(layerAlpha(hat.shadow, SHEEN)).toBeCloseTo(layerAlpha(goal.shadow, SHEEN), 3);
-        await page.close();
-      });
-
   for (const colorScheme of ["light", "dark"] as const)
     test(`${colorScheme}, art under Plain glass: the hat's frost is the card's vivid one`, async () => {
       const page = await open(colorScheme, { "data-cmux-see-through": "", "data-glass": "plain" });
       const hat = await style(page, "hat");
       const hatted = await style(page, "hatted");
-      expect(hat.backdrop).toContain("saturate(1.6)");
+      expect(hat.backdrop).toContain("saturate(1.8)");
       expect(hat.backdrop).toBe(hatted.backdrop);
       await page.close();
     });
-
-  const materialModes: { name: string; attributes: Record<string, string> }[] = [
-    { name: "opaque", attributes: {} },
-    { name: "wallpaper", attributes: { "data-cmux-see-through": "", "data-glass": "plain" } },
-    { name: "Lens", attributes: { "data-cmux-see-through": "", "data-glass": "lens" } },
-    { name: "Spectrum", attributes: { "data-cmux-see-through": "", "data-glass": "spectrum" } },
-    { name: "reduced", attributes: { "data-cmux-see-through": "", "data-reduce-transparency": "" } },
-    {
-      name: "reduced Lens",
-      attributes: { "data-cmux-see-through": "", "data-glass": "lens", "data-reduce-transparency": "" },
-    },
-  ];
-  for (const colorScheme of ["light", "dark"] as const)
-    for (const mode of materialModes)
-      test(`${colorScheme}, ${mode.name}: stacked cards share the composer's material`, async () => {
-        const page = await open(colorScheme, mode.attributes);
-        const materials = await page.evaluate(() =>
-          ["bare", "hat", "goal", "question", "pinned"].map((id) => {
-            const style = getComputedStyle(document.getElementById(id)!);
-            return { fill: style.backgroundColor, image: style.backgroundImage, frost: style.backdropFilter };
-          }),
-        );
-        expect(materials[0]!.fill !== "rgba(0, 0, 0, 0)" || materials[0]!.image !== "none").toBe(true);
-        for (const material of materials.slice(1)) expect(material).toEqual(materials[0]!);
-        await page.close();
-      });
-
-  for (const colorScheme of ["light", "dark"] as const)
-    test(`${colorScheme}, Increase Contrast: standalone stack cards share the composer's edge light`, async () => {
-      const page = await open(
-        colorScheme,
-        {
-          "data-cmux-see-through": "",
-          "data-glass": "plain",
-          "data-theme": colorScheme,
-        },
-        "more",
-      );
-      const bare = await style(page, "bare");
-      for (const id of ["goal", "question", "pinned"]) {
-        const card = await style(page, id);
-        for (const geometry of [SPECULAR_BAND, RETURN_BAND, SHEEN]) {
-          expect(layerAlpha(card.shadow, geometry), `${id} ${geometry}`).toBeCloseTo(
-            layerAlpha(bare.shadow, geometry),
-            3,
-          );
-        }
-      }
-      await page.close();
-    });
-
-  test("settled question wrappers release the opacity effects that isolate their glass", async () => {
-    const page = await open("dark", { "data-cmux-see-through": "", "data-glass": "plain" });
-    await page.waitForFunction(() =>
-      [...document.querySelectorAll(".acpmux-dock *")].every((node) =>
-        node.getAnimations().every((animation) => animation.playState !== "running"),
-      ),
-    );
-    const retained = await page.evaluate(() => {
-      const roots: string[] = [];
-      for (const id of ["pinned", "question"]) {
-        for (let node = document.getElementById(id)!.parentElement; node; node = node.parentElement) {
-          for (const animation of node.getAnimations()) {
-            const effect = animation.effect;
-            if (
-              effect instanceof KeyframeEffect &&
-              effect.getComputedTiming().progress !== null &&
-              effect.getKeyframes().some((frame) => frame.opacity !== undefined)
-            ) {
-              roots.push(`${id}: ${node.className}`);
-            }
-          }
-        }
-      }
-      return roots;
-    });
-    expect(retained).toEqual([]);
-    await page.close();
-  });
-
-  test("system Reduce Transparency clears frost on every stacked card over Lens", async () => {
-    const page = await open("dark", { "data-cmux-see-through": "", "data-glass": "lens" });
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-transparency", value: "reduce" }],
-    });
-    const frosts = await page.evaluate(() =>
-      ["bare", "hat", "goal", "question", "pinned"].map(
-        (id) => getComputedStyle(document.getElementById(id)!).backdropFilter,
-      ),
-    );
-    expect(frosts.every((frost) => frost === "none")).toBe(true);
-    await page.close();
-  });
 
   const kept: { name: string; attributes: Record<string, string> }[] = [
     { name: "Reduce Transparency", attributes: { "data-cmux-see-through": "", "data-reduce-transparency": "" } },

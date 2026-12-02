@@ -94,7 +94,7 @@ Lawrence: "make sure we support MDM the way most enterprises do it, like if they
 
 | Path | Reader | Content |
 | --- | --- | --- |
-| Status file `~/Library/Application Support/cmux-next/managed-status.json` (per user, 0644) | osquery (`parse_json` table or Fleet's `file` + JSON), Jamf extension attributes, Kandji/Addigy custom scripts | schema version, app version and channel, policy domain, keys seen (forced / recommended, names only, never values of `EnrollmentToken`), keys applied and their source, conflicts (MDM forced vs team enforced, E2), managing team id and policy version, enrolled yes/no, last applied time |
+| Status file `~/Library/Application Support/cmux/managed-status.json` (per user, 0644) | osquery (`parse_json` table or Fleet's `file` + JSON), Jamf extension attributes, Kandji/Addigy custom scripts | schema version, app version and channel, policy domain, keys seen (forced / recommended, names only, never values of `EnrollmentToken`), keys applied and their source, conflicts (MDM forced vs team enforced, E2), managing team id and policy version, enrolled yes/no, last applied time |
 | `cmux mdm status --json` (CLI verb, catalog op `mdm.status`) | admin scripts, MDM script runners | the same document; reads the status file, works with the app closed |
 | Backend admin API `team.device.compliance` (read, admins) fed by `team.device.report_status` from each install | the cmux dashboard, the customer's own dashboard through an API token, SIEM | per device: install, user, app version, policy version applied, MDM keys present (names), conflicts, last report time; compliant = applied version equals the team's current version and no conflicts |
 | Audit export | SIEM | `audit_events` (phase 2b) |
@@ -220,8 +220,6 @@ Source: spec-coverage.md P17 and the enterprise review. Each parsed policy key g
 | P17-4 | Server-side keys: team-enforced sign-in methods and minimum version, `agents.allowedClasses` at grant mint | `authenticate()` and grant mint in UserDO/TeamDO | backend lead, through main |
 | P17-5 | Publish the MDM schema with each release | The release and nightly workflows upload `docs/mdm/*` as release assets. A check fails when `docs/mdm` is stale; the golden test from 2a-4 already guards that. | catalog lane (workflow), release owner reviews |
 | P17-6 | F3 `integration.policy.set` forwards to `team.policy.update` | ConnectionDO op | automations lead / backend lead |
-| P17-7 | RFD 0211 org lockdown: `cloud.providers`, `cloud.regions`, `agents.harnesses`, `agents.models`, `cloud.egress`, `cloud.sandboxes` | Stored and validated in TeamPolicy (`team.policy.update`, owners and admins). `TeamDO.cloudPolicy` hands them to the platform, which refuses a chat create outside the lists. `cloud.egress` is one more tighten-only level in the platform egress resolver, after the deployment org and before the team's `cloud.egress.set` and the chat. | rfd0211-org-policy lane (store), platform (enforce at create) |
-| P17-8 | RFD 0211 device keys: `projection.folders`, `projection.readOnly`, `projection.syncBack`, `sandbox.local`, plus the harness and model lists | Delivered to enrolled installs by `devicePolicyFor`. The app refuses a projection outside `projection.folders` and starts local agents only in the sandbox when `sandbox.local` is `required`. | rfd0211-org-policy lane (store); client owners (enforce) |
 
 Order: P17-1, P17-2, P17-3 (Swift client), P17-5, then the backend slices through the backend lead. A review subagent (security) checks each slice before it lands.
 

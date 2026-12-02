@@ -4,7 +4,6 @@
 // the same <img> with the same src: no second read, no placeholder in between.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -122,8 +121,12 @@ try {
     expect(reads).toEqual(["rerender-1"]);
   });
 } finally {
-  afterAll(async () => {
+  afterAll(() => {
     act(() => root.unmount());
-    await teardownDom(saved, { window: dom.window, scope });
+    dom.window.close();
+    for (const [key, had, value] of saved) {
+      if (had) scope[key] = value;
+      else delete scope[key];
+    }
   });
 }

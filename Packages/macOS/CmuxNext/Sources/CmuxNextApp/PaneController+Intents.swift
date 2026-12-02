@@ -8,8 +8,6 @@ import CmuxNextDaemonService
 import CmuxNextDesign
 import CmuxNextTabs
 import CmuxNextFocus
-import CmuxNextLayout
-import os
 
 // Tab strip intents -> daemon commands. Local-only state (selection,
 // session browser tabs) changes in place; everything else is one command
@@ -62,21 +60,20 @@ extension PaneController {
     /// the focus coordinator, which selects and focuses (`applySelection`).
     /// An action run without view-change permission selects nothing.
     func select(_ id: StripTabID, source: FocusEvent.Source = .intent) {
-        drawIfOnScreen("select")
         // The record can list the tab a main-actor hop before this strip (the focus topology) does: else the select is dropped.
         if stripIsStale { syncStripFromStore() }
-        // `pane_intents_select`: only a switch this action may show is timed (a refused one never ends its interval); a user's switch may end
-        // link-tab opener relations (Chrome's rule); a person's (a click, a shortcut, the palette: not a script) feeds the close rule.
-        let plan = PaneIntentRules.select(source: source.rawValue, alreadySelected: stripModel.selectedID == id, hasWorkspace: workspace != nil,
-                                          viewChangeAllowed: ActionRunScope.viewChangeAllowed(), personsAction: ActionRunScope.isPersonsAction())
-        if plan.timesSwitch { DebugTabSwitch.began(self) }
-        if plan.endsOpeners { services.cache.pageRequests.openers.userActivated(from: selectedTab?.surface, to: tab(id)?.surface) }
-        if plan.personSelects { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey) }
-        switch plan.route {
-        case .focus: workspace?.focus.send(.selectTab(pane: paneKey, tab: id.rawValue, source: source))
-        case .apply: applySelection(id)
-        case .drop: return
+        // Only a switch this action may show is timed (a refused one never ends its interval).
+        if stripModel.selectedID != id, workspace != nil || ActionRunScope.viewChangeAllowed() { DebugTabSwitch.began(self) }
+        // A user's tab switch may end link-tab opener relations (Chrome's rule).
+        if source.isUserIntent, stripModel.selectedID != id {
+            services.cache.pageRequests.openers.userActivated(from: selectedTab?.surface, to: tab(id)?.surface)
+            if source != .cli, ActionRunScope.isPersonsAction() { state?.selection.closeRule.personSelects(id.rawValue, in: paneKey) } // a click, a shortcut, the palette: not a script
         }
+        guard let workspace else {
+            guard ActionRunScope.viewChangeAllowed() else { return }
+            return applySelection(id)
+        }
+        workspace.focus.send(.selectTab(pane: paneKey, tab: id.rawValue, source: source))
     }
 
     /// Selects `id` and shows it; called by the focus applier, never moves focus.
@@ -120,7 +117,6 @@ extension PaneController {
                         fromSelectedTab: Bool = false, daemonResolvesCwd: Bool = false,
                         placementOwner: Bool = false,
                         then: (@MainActor (SurfaceID) -> Void)? = nil) {
-        drawIfOnScreen("new terminal tab")
         // Placement owns selection in Home: selecting its provisional or real tab here releases
         // the outbound hold and flashes Home's strip before the move callback runs.
         // A caller callback may only notify or close a source page; only a callback that owns
@@ -151,17 +147,17 @@ extension PaneController {
         // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation
         // that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
+        let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent)
         // The PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid).
         let size = newTerminalSize
         let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
         if text == nil, page == nil, command.isOptimistic(on: daemon) {
-            return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
+            return newTerminalTabNow(command, agent: agent, intent: intent, keys: keys, window: window,
                                      selectHere: selectHere, homePlacement: homePlacement, then: then)
         }
-        let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, machine: daemon.machineID, newTerminal: true)
-        services.registry.track(Task { [services, daemon] in
-            var made: SurfaceID? // nil: refused, and the keys typed for the tab go with it
-            defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
+        services.registry.track(Task { [services] in
+            var landed = false
+            defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
             do {
                 var start = cwd
                 if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
@@ -174,7 +170,7 @@ extension PaneController {
                     selectWhenReported(surface: created.surface)
                     self.workspace?.expectFocus(on: created.surface, generation: intent)
                 }
-                made = created.surface
+                landed = true
                 then?(created.surface)
                 return nil
             } catch {
@@ -189,9 +185,9 @@ extension PaneController {
     /// waits for nothing (Ctrl-`, ctrl-backtick-instant): the stand-in tab is in the store, selected
     /// and shown in this turn, so it draws in the key's frame; `new-tab` runs behind it, and the
     /// daemon's tab takes its place (``NewTerminalTabCommand``). The keys typed meanwhile wait for
-    /// the daemon's terminal and go only into it: the stand-in's tab is their lane (`NewTerminalKeys`).
+    /// the daemon's terminal, as before.
     private func newTerminalTabNow(_ command: NewTerminalTabCommand, agent: AgentPaneView?, intent: UInt64?, // perf-hot: 10ms new-tab (the terminal stand-in shows in the key's turn)
-                                   window: NSWindow?, selectHere: Bool,
+                                   keys: CreationInputBuffer.Ticket?, window: NSWindow?, selectHere: Bool,
                                    homePlacement: Bool, then: (@MainActor (SurfaceID) -> Void)?) {
         // task-owner: the selected agent's cwd, read while the stand-in shows (#16620)
         let agentCwd = agent.map { agent in
@@ -201,14 +197,13 @@ extension PaneController {
             }
         }
         let pending = BenchSpans.measure("newTerminal.intend") { command.intendNow(on: daemon, cwd: agentCwd) }
-        let keys = services.keyRouter.creationInputCoordinator.begin(in: window, generation: intent, tab: pending.tab, machine: daemon.machineID, newTerminal: true, standInSends: daemon.queuesCreatingInput)
         if selectHere { selectWhenReported(surface: pending.surface) }
         // After the workspace's create before it (a Ctrl-` on a split still in flight names that split's pane once the
         // daemon made it), as Cmd-D, New Column and New Row go (`WorkspaceContentController.pendingCreate`).
         let previous = self.workspace?.pendingCreate
-        let work: ActionWork = Task { [services, daemon] in
-            var made: SurfaceID?
-            defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
+        let work: ActionWork = Task { [services] in
+            var landed = false
+            defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: landed, in: window) }
             await previous?.value
             do {
                 let created = try await pending.send(); BenchSpans.mark("daemon.newTab.returned")
@@ -217,12 +212,14 @@ extension PaneController {
                     if (successor ?? self).stripModel.selectedID?.rawValue == pending.tab { selectWhenReported(surface: created.surface) }
                     self.workspace?.expectFocus(on: created.surface, generation: intent)
                 }
-                made = created.surface
+                landed = true
                 then?(created.surface)
                 return nil
+            } catch is NewTerminalTabCancelled {
+                if homePlacement { HomeDockOpens.cancel(self.pane, services: services) }
+                return nil // the person closed the stand-in first
             } catch {
                 if homePlacement { HomeDockOpens.cancel(self.pane, services: services) }
-                if error is NewTerminalTabCancelled { return nil } // the person closed the stand-in first
                 daemon.logger.error("new-tab failed: \(String(describing: error), privacy: .public)")
                 return .create("new-tab", error)
             }
@@ -239,10 +236,9 @@ extension PaneController {
                        adopting child: (any BrowserTab)? = nil, background: Bool = false, profile: String? = nil,
                        notice: String? = nil, opener: SurfaceID? = nil, placementOwner: Bool = false,
                        split: BrowserTabSplitRequest? = nil, then: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
-        drawIfOnScreen("new browser tab")
-        return PaneBrowserTabOpener(controller: self).open(url: url, engine: requested, inherited: inherited, adopting: child, background: background,
-                                                           profile: profile, notice: notice, opener: opener, placementOwner: placementOwner,
-                                                           split: split, then: then)
+        PaneBrowserTabOpener(controller: self).open(url: url, engine: requested, inherited: inherited, adopting: child, background: background,
+                                                    profile: profile, notice: notice, opener: opener, placementOwner: placementOwner,
+                                                    split: split, then: then)
     }
 
     /// Several tabs (close others, to the left, to the right) close in one
@@ -275,6 +271,7 @@ extension PaneController {
     /// and then calls its `finish`.
     func prepareClose(_ ids: [StripTabID]) -> PreparedTabClose? {
         guard !ids.isEmpty else { return nil }
+        for id in ids { services.closedTabs?.undoToasts.hiddenPages.lift(id.rawValue) } // a tab hidden while its page decided: this close's intent takes it out now
         var commands: [DaemonService.CloseRun] = []
         var surfaces: [SurfaceID] = []
         var keys: [String] = []
@@ -290,7 +287,7 @@ extension PaneController {
                 continue
             }
             if BenchSpans.measure("closeLocalTab", { services.closeLocalTab(id.rawValue) }) { continue }
-            if daemon.cancelCreation(tab: id.rawValue) { services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window); continue }
+            if daemon.cancelCreation(tab: id.rawValue) { services.keyRouter.creationInputCoordinator.drop(tab: id.rawValue, in: view.window); services.keyRouter.newTabInputCoordinator.drop(tab: id.rawValue, in: view.window); continue }
             guard let tab = tab(id) else { continue }
             surfaces.append(tab.surface)
             keys.append(tab.id)
@@ -309,22 +306,27 @@ extension PaneController {
         // (close-animation DESIGN.md); the strip has nothing left to animate.
         let paneClose = stripModel.tabs.isEmpty ? showPaneClose() : nil
         return PreparedTabClose(surfaces: surfaces, commands: commands) { [self, services] failed, unknown in
-            // `pane_intents_close_settle`: a refused close shows what the daemon kept; one that missed its deadline under load usually still lands,
-            // so the tabs stay out until a snapshot ordered after the closes; else read-your-writes at the daemon's event sequence.
-            let sequence = transaction != nil && !failed && !unknown ? await daemon.connection?.eventSequence() : nil
-            let plan = PaneIntentRules.closeSettle(hasTransaction: transaction != nil, failed: failed, unknown: unknown, hasSequence: sequence != nil)
             if let transaction {
-                switch plan.settle {
-                case .none: break
-                case .reject: store.rejectIntent(transaction)
-                case .nextSnapshotAndRefresh: store.noteSettledAtNextSnapshot(transaction); await store.refresh()
-                case .atSequence: if let sequence { store.noteSettled(transaction, at: sequence) }
-                case .nextSnapshot: store.noteSettledAtNextSnapshot(transaction)
+                if failed {
+                    // The daemon kept some: the records show what it has.
+                    store.rejectIntent(transaction)
+                } else if unknown {
+                    // A close that missed its deadline under daemon load usually still
+                    // lands: the tabs stay out until a snapshot ordered after the closes
+                    // says which ones remain, instead of flashing them back.
+                    store.noteSettledAtNextSnapshot(transaction)
+                    await store.refresh()
+                } else if let sequence = await daemon.connection?.eventSequence() {
+                    // Read-your-writes: the tabs stay out until the store applied the
+                    // `tab-closed` events the daemon sent before its reply.
+                    store.noteSettled(transaction, at: sequence)
+                } else {
+                    store.noteSettledAtNextSnapshot(transaction)
                 }
             }
             finishPaneClose(paneClose, failed: failed)
             for key in keys { services.cache.release(key) }
-            if plan.resync { resyncStrip() }
+            if failed || unknown { resyncStrip() }
         }
     }
 
@@ -346,10 +348,9 @@ extension PaneController {
     func setPinned(_ id: StripTabID, pinned: Bool) {
         guard let tab = tab(id) else { return }
         let surface = tab.surface
-        // `tab.pin`/`tab.unpin` on a daemon with state resources, else `tab-metadata` (`pane_intents_pin`).
-        let route = PaneIntentRules.pin(servesStateResources: daemon.store.servesStateResources, hasResource: tab.resourceID != nil, tabMetadata: daemon.supports(DaemonCapability.tabMetadata.rawValue))
-        let resource = route == .state ? tab.resourceID : nil
-        guard route != .refuse else {
+        // `tab.pin`/`tab.unpin` on a daemon with state resources.
+        let resource = daemon.store.servesStateResources ? tab.resourceID : nil
+        guard resource != nil || daemon.supports(DaemonCapability.tabMetadata.rawValue) else {
             services.registry.refuse(daemon.missingCapabilityMessage(DaemonCapability.tabMetadata.rawValue))
             return
         }
@@ -422,11 +423,9 @@ extension PaneController {
             // Building the menu selects nothing and moves no focus (#24913: the selection's focus
             // move made a Chromium page window key inside the right-click). The rows act on the
             // right-clicked tab, or on the selection it is one of (`AppActionContext.actionTabs`).
-            let menu = Self.tabMenu(id.rawValue, tab: tab(id), keepsTab: TabPromotion.staysPut(tab: id.rawValue, in: workspace?.workspace),
-                                    sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
-                                    registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID)
-            if selection.count <= 1 { prependOwnRows(to: menu, tab: id.rawValue, model: tab(id)) }
-            return menu.themeRows(in: view.themeScope.fullStrength)
+            return Self.tabMenu(id.rawValue, tab: tab(id), keepsTab: TabPromotion.staysPut(tab: id.rawValue, in: workspace?.workspace),
+                                sameKind: NewTabKind.of(id.rawValue, tab: tab(id), services: services),
+                                registry: registry, selectionPins: selection.count > 1 ? stripModel.pinsAll(selection) : nil, machineID: daemon.machineID).themeRows(in: view.themeScope.fullStrength)
         case .group(let group), .savedGroup(let group):
             let saved = daemon.store.savedTabGroups.contains { $0.openGroup?.rawValue == group.rawValue }
             return registry.makeContextMenu(for: .tabGroup, target: ActionTargetRef(kind: .tabGroup, id: group.rawValue),
@@ -441,55 +440,5 @@ extension PaneController {
             return registry.makePaneCreationMenu(target: ActionTargetRef(kind: .pane, id: paneKey), machineID: daemon.machineID)
                 .themeRows(in: view.themeScope.fullStrength)
         }
-    }
-
-    /// The right-clicked tab's own first rows: Switch to Chat or Switch to Terminal on half of a terminal and chat pair
-    /// (the pane toolbar's toggle is gone, user 2026-11-13), and on the selected tab the shown content's own rows (the
-    /// docked Home's Chief Actions).
-    private func prependOwnRows(to menu: NSMenu, tab id: String, model: TabModel?) {
-        let toggle = model.map { terminalChatSwitchRows(tab: id, model: $0) } ?? []
-        let content = stripModel.selectedID?.rawValue == id ? view.toolbar?.contentRows() ?? [] : []
-        Self.prepend(toggle + content, to: menu)
-    }
-
-    /// Switch to Chat or Switch to Terminal for tab `id` (`model`) on half of a terminal and chat pair, else none:
-    /// the tab's right-click leads with it (the pane's ⋮ that also did went with
-    /// https://github.com/manaflow-ai/cmux/issues/53356). One walk of the machines' agents per menu, as the key's own.
-    func terminalChatSwitchRows(tab id: String, model: TabModel) -> [NSMenuItem] {
-        guard TerminalChatHandler.offersToggle(on: model, services: services) else { return [] }
-        return Self.terminalChatRows(tab: id, registry: services.registry, machineID: daemon.machineID)
-    }
-
-    /// Toggle Terminal and Chat's row for tab `id`, running the action on that tab as its key does on the focused one;
-    /// titled by the way it goes (the action's target title: Switch to Chat, Switch to Terminal).
-    static func terminalChatRows(tab id: String, registry: ActionRegistry, machineID: String?) -> [NSMenuItem] {
-        let menu = registry.makeContextMenu(for: .tab, target: ActionTargetRef(kind: .tab, id: id), entries: [.action(terminalChatToggle)],
-                                            machineID: machineID)
-        let rows = menu.items
-        menu.removeAllItems()
-        return rows
-    }
-
-    /// Puts `rows` first in `menu`, a separator after them.
-    static func prepend(_ rows: [NSMenuItem], to menu: NSMenu) {
-        guard !rows.isEmpty else { return }
-        if !menu.items.isEmpty { menu.insertItem(.separator(), at: 0) }
-        for (index, row) in rows.enumerated() { menu.insertItem(row, at: index) }
-    }
-
-    /// Toggle Terminal and Chat (`palette.toggleTerminalChat`): the tab right-click's row runs it, as its key does.
-    static let terminalChatToggle: ActionID = "palette.toggleTerminalChat"
-}
-
-/// Leo, 2026-11-03: "cmd t it makes it... then removes it after a second". A workspace that draws nothing maps no
-/// strip, so the store's tab replacing Cmd-T's stand-in left the strip. The person acting on a pane whose workspace
-/// view shows means it is on screen: it draws again, and the drift is logged (`workspace.draws`).
-extension PaneController {
-    func drawIfOnScreen(_ reason: StaticString) {
-        guard isSuspended, let workspace, workspace.contentView.window != nil,
-              !workspace.contentView.isHiddenOrHasHiddenAncestor else { return }
-        Logger(subsystem: "com.cmuxterm.app.next", category: "workspace.draws").error(
-            "suspended pane on screen: \(workspace.workspace.id, privacy: .public) reason=\(reason, privacy: .public)")
-        if workspace.drawsNothing { workspace.followAttention() } else { resume() }
     }
 }

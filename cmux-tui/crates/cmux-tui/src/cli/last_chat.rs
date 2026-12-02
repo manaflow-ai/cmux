@@ -5,7 +5,7 @@
 //! character session id copied from the start's answer: the thing you just made is the default.
 //!
 //! The record is a small file in the state folder (`$XDG_STATE_HOME/cmux/last-chat.json`, else
-//! `~/.local/state/cmux/`; `cmux-next` instead of `cmux` on macOS), one entry per cmux terminal (`CMUX_TUI_TERMINAL_ID`,
+//! `~/.local/state/cmux/`), one entry per cmux terminal (`CMUX_TUI_TERMINAL_ID`,
 //! `CMUX_SURFACE_ID`) and the newest overall: this terminal's, else the newest. A chat on a Cloud
 //! VM keeps its VM, so its follow-up goes there without the app's lookup. Writing it never fails
 //! a command: a folder that cannot be written means only that the next command needs the id.
@@ -41,9 +41,7 @@ fn path() -> Option<PathBuf> {
                 .filter(|home| !home.is_empty())
                 .map(|home| PathBuf::from(home).join(".local/state"))
         })?;
-    // An old install's file moves to NEXT's folder first (macOS).
-    cmux_config::location::migrate_legacy_state_once();
-    Some(state.join(cmux_config::NEXT_DIR).join("last-chat.json"))
+    Some(state.join("cmux/last-chat.json"))
 }
 
 /// This terminal's key: its cmux terminal id, else `-` (any shell outside cmux).
@@ -60,22 +58,10 @@ fn now_ms() -> u64 {
         .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// Set (non-empty) on the cmux daemon's own children (a sandboxed Run's `cloud start-chat`): their
-/// chat is the daemon's, never the one a person's next command goes to (#39022 review, F3).
-const OFF: &str = "CMUX_LAST_CHAT_OFF";
-
-/// Whether a command run with `off` as [`OFF`]'s value records its chat.
-fn records(off: Option<&std::ffi::OsStr>) -> bool {
-    off.is_none_or(std::ffi::OsStr::is_empty)
-}
-
 /// Records `session` (on Cloud VM `vm`, if any) as this terminal's last chat.
 pub(super) fn remember(session: &str, vm: Option<&str>) {
     // Unit tests drive the starts with fake runners: they never write a person's state.
     if session.is_empty() || (cfg!(test) && std::env::var_os("CMUX_LAST_CHAT_FILE").is_none()) {
-        return;
-    }
-    if !records(std::env::var_os(OFF).as_deref()) {
         return;
     }
     let Some(path) = path() else { return };
@@ -144,5 +130,35 @@ pub(super) fn none_yet() -> Value {
 }
 
 #[cfg(test)]
-#[path = "last_chat_tests.rs"]
-mod tests;
+mod tests {
+    use serde_json::{Map, Value, json};
+
+    use super::{Last, pick, pruned};
+
+    fn book(entries: &[(&str, &str, Option<&str>, u64)]) -> Map<String, Value> {
+        entries
+            .iter()
+            .map(|(terminal, session, vm, at)| {
+                ((*terminal).to_owned(), json!({"session": session, "vm": vm, "at": at}))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn this_terminals_chat_else_the_newest() {
+        let book = book(&[("term_1", "s-1", None, 10), ("term_2", "s-2", Some("vm_a"), 20)]);
+        assert_eq!(pick(&book, "term_1"), Some(Last { session: "s-1".into(), vm: None }));
+        assert_eq!(
+            pick(&book, "term_9"),
+            Some(Last { session: "s-2".into(), vm: Some("vm_a".into()) })
+        );
+        assert_eq!(pick(&Map::new(), "term_1"), None);
+    }
+
+    #[test]
+    fn only_the_newest_entries_stay() {
+        let book = book(&[("a", "1", None, 1), ("b", "2", None, 3), ("c", "3", None, 2)]);
+        let kept = pruned(book, 2);
+        assert_eq!(kept.keys().cloned().collect::<Vec<_>>(), ["b", "c"]);
+    }
+}

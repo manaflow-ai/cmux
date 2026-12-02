@@ -9,11 +9,9 @@
 // "THE COMBINATIONS". The Cloud checks (PR proof, hourly journey, probes) start chats from the
 // command line in one small repository, so none of them crosses this page.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { settleReact } from "./support/domTeardown";
 import { JSDOM } from "jsdom";
-import { act, useState } from "react";
+import { act } from "react";
 import type { Root } from "react-dom/client";
-import type { RunMode } from "../src/agent-session/acpmux/sandboxRun";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -87,8 +85,7 @@ afterEach(async () => {
   setCloudTeamForTest(undefined);
 });
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   dom.window.close();
   for (const key of added) delete scope[key];
   for (const [key, had, value] of saved) {
@@ -100,10 +97,8 @@ afterAll(async () => {
 const HOME = "/Users/me";
 /// Where the page starts before any pick: a scratch folder, so every folder below is a real pick.
 const SCRATCH = `${HOME}/scratch`;
-const CLOUD_REPO = "acme/cmux";
-const REPOSITORY = `${HOME}/Projects/cmux`;
 const FOLDERS = {
-  repository: { cwd: REPOSITORY, label: "cmux", repo: { name: "cmux", root: REPOSITORY, github: CLOUD_REPO } },
+  repository: { cwd: `${HOME}/Projects/cmux`, label: "cmux" },
   // The folder holding the person's projects, not one repository (Leo's ~/Projects).
   projects: { cwd: `${HOME}/Projects`, label: "Projects" },
   none: undefined,
@@ -193,13 +188,10 @@ async function renderPage(cell: Cell, calls: Call[]) {
     });
     return true;
   };
-  const queryClient = new QueryClient();
-  function Page() {
-    const [mode, setMode] = useState<RunMode>(
-      cell.where === "cloud" && cell.folder === "none" ? "cloud" : "persistent",
-    );
-    return (
-      <QueryClientProvider client={queryClient}>
+  root ??= createRoot(host);
+  await act(async () =>
+    root!.render(
+      <QueryClientProvider client={new QueryClient()}>
         <NewTabScreen
           snapshot={noChat()}
           home={HOME}
@@ -208,7 +200,7 @@ async function renderPage(cell: Cell, calls: Call[]) {
           lastAgent={cell.harness}
           projects={[...projects]}
           knownProjects={[SCRATCH, ...projects.map((project) => project.cwd)]}
-          template="default"
+          pageWidgets={new Set(["projects"])}
           chips={NewTabComposerChips}
           onAsk={actions.onAsk}
           onOpen={() => {}}
@@ -218,56 +210,37 @@ async function renderPage(cell: Cell, calls: Call[]) {
           onOpenSession={() => {}}
           onShowAll={() => {}}
           environments
-          runMode={{ mode, onMode: setMode }}
+          runMode={{
+            mode: cell.where === "cloud" ? "cloud" : "persistent",
+            onMode: () => {},
+          }}
           onCloud={onCloud}
         />
-      </QueryClientProvider>
-    );
-  }
-  root ??= createRoot(host);
-  await act(async () => root!.render(<Page />));
+      </QueryClientProvider>,
+    ),
+  );
   await settle();
 }
 
-/// The folder chooser picks the cell's folder or starts without one.
+/// The folder chooser on the page: picks the cell's folder, or No folder.
 async function pickFolder(folder: FolderPick) {
-  const button = host.querySelector<HTMLButtonElement>('.nt-location [aria-label="Folder"]');
+  const button = host.querySelector<HTMLButtonElement>(".nt-env .acpmux-project-button");
   expect(button, "no folder chooser on the page").toBeTruthy();
   await act(async () => button!.click());
   await settle();
   const wanted = FOLDERS[folder];
-  const rows = () => [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')];
-  let row = wanted
-    ? rows().find(
+  const rows = [...dom.window.document.querySelectorAll<HTMLElement>('[role="option"]')];
+  const row = wanted
+    ? rows.find(
         (candidate) =>
           candidate.textContent?.trim().startsWith(wanted.label) && !candidate.textContent?.includes("No folder"),
       )
-    : rows().find((candidate) => candidate.textContent?.trim() === "No folder");
-  if (!wanted && !row) {
-    expect(button!.textContent).toContain("No folder");
-    const add = rows().find((candidate) => candidate.textContent?.trim() === "Add project…");
-    expect(add).toBeTruthy();
-    await act(async () => add!.click());
-    await settle();
-    row =
-      dom.window.document.querySelector<HTMLElement>('.acpmux-add-project-palette [data-source="empty"]') ?? undefined;
-  }
+    : rows.find((candidate) => candidate.textContent?.includes("No folder"));
   expect(
     row,
-    `no "${wanted?.label ?? "No folder or Empty project"}" row in the folder chooser: ${rows()
-      .map((r) => r.textContent)
-      .join(" | ")}`,
+    `no "${wanted?.label ?? "No folder"}" row in the folder chooser: ${rows.map((r) => r.textContent).join(" | ")}`,
   ).toBeTruthy();
   await act(async () => row!.click());
-  await settle();
-}
-
-async function pickCloudMode() {
-  const button = host.querySelector<HTMLButtonElement>('.acpmux-location-picker[data-kind="computer"] button');
-  await act(async () => button!.click());
-  await settle();
-  const choice = dom.window.document.querySelector<HTMLElement>('.acpmux-env-popover [data-mode="cloud"]');
-  await act(async () => (choice!.closest<HTMLElement>('[role="option"]') ?? choice!).click());
   await settle();
 }
 
@@ -328,7 +301,6 @@ for (const cell of CELLS) {
     const calls: Call[] = [];
     await renderPage(cell, calls);
     await pickFolder(cell.folder);
-    if (cell.where === "cloud" && cell.folder !== "none") await pickCloudMode();
     if (cell.mode === "widest") await pickWidestMode(cell.harness);
     const prompt = `combination ${cellName(cell)}`;
     await send(prompt);
@@ -339,21 +311,18 @@ for (const cell of CELLS) {
       expect(calls.filter((call) => call.method === "chat.new" || call.method === "chat.send")).toEqual([]);
       const starts = calls.filter((call) => call.method === "cloud.startChat");
       expect(starts.length).toBe(1);
-      // A folder of this Mac picked here starts the Cloud chat in that folder (projected or copied onto the machine),
-      // a checkout of a GitHub repository too: never a clone that needs GitHub access on the machine (cmux#55104).
-      // No folder starts in the machine's home.
+      // The agent picked, and the folder picked: copied to the machine, or its home with nothing copied.
       expect(starts[0]!.params).toMatchObject({
         task: prompt,
         harness: cell.harness,
       });
       if (folder) expect(starts[0]!.params.cwd).toBe(folder);
-      else {
-        expect(starts[0]!.params).toMatchObject({ home: true });
-        expect(starts[0]!.params.cwd).toBeUndefined();
-      }
-      // The Where control says Cloud and nothing else, never the team (https://github.com/manaflow-ai/cmux/issues/45695).
+      else expect(starts[0]!.params).toMatchObject({ home: true });
+      expect(starts[0]!.params.cwd).not.toBe(SCRATCH);
+      // The account the chat runs in is the app's active one: the Where control names it before Send.
       const where = host.querySelector<HTMLElement>('.acpmux-location-picker[data-kind="computer"] button');
-      expect(where?.textContent?.trim()).toBe("Cloud");
+      const named = `${where?.getAttribute("aria-label") ?? ""} ${where?.textContent ?? ""}`;
+      expect(named).toContain(TEAMS[cell.team].name);
       return;
     }
 

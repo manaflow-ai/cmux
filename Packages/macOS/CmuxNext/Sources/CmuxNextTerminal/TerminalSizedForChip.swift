@@ -9,7 +9,7 @@ import CmuxNextDesign
 /// ``TerminalStatusBanner``; only the button takes clicks.
 final class TerminalSizedForChip: NSView {
     private let label = ThemedLabel(labelWithString: "")
-    private let button: TerminalSizedForChipButton
+    private let button: NSButton
     private let stack = NSStackView()
     /// Called with ``TerminalSizedFor/takeOverSetsLatest`` of the shown notice.
     var onTakeOver: (@MainActor (Bool) -> Void)?
@@ -17,15 +17,18 @@ final class TerminalSizedForChip: NSView {
 
     init() {
         let title = ModuleResourceBundle.terminal.text("terminal.sizedFor.takeOver", defaultValue: "Take over")
-        button = TerminalSizedForChipButton(title: title)
+        button = NSButton(title: title, target: nil, action: nil)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerCurve = .continuous
+        layer?.cornerRadius = Metrics.surfaceCornerRadius
         layer?.borderWidth = Metrics.lineWidth(1)
         label.font = .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
         label.ink = .secondary
         label.lineBreakMode = .byTruncatingTail
         label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        button.bezelStyle = .rounded
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis)
         button.setAccessibilityLabel(title)
         button.target = self
         button.action = #selector(takeOver)
@@ -33,9 +36,7 @@ final class TerminalSizedForChip: NSView {
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 8
-        // Take over sits the same gap from the chip's top, bottom and trailing edges.
-        let gap = Self.buttonGap
-        stack.edgeInsets = NSEdgeInsets(top: gap, left: 10, bottom: gap, right: gap)
+        stack.edgeInsets = NSEdgeInsets(top: 3, left: 12, bottom: 3, right: 4)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -43,7 +44,7 @@ final class TerminalSizedForChip: NSView {
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.topAnchor.constraint(equalTo: topAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            heightAnchor.constraint(equalToConstant: TerminalSizedForChipButton.height + gap * 2),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
         ])
         isHidden = true
         setAccessibilityElement(true)
@@ -74,39 +75,9 @@ final class TerminalSizedForChip: NSView {
         performWithTheme {
             layer?.backgroundColor = Palette.elevatedBackground.cgColor
             layer?.borderColor = Palette.separator.cgColor
-            button.applyColors(fill: Palette.selectionFill, title: Palette.textPrimary,
-                               font: .systemFont(ofSize: TypeScale.caption, weight: TypeScale.emphasis))
+            button.contentTintColor = Palette.textSecondary
+            button.bezelColor = Palette.selectionFill
         }
-    }
-
-    override func layout() {
-        super.layout()
-        let radii = Self.cornerRadii(paneCornerRadius: Self.paneCornerRadius, chipInset: Metrics.panelInset,
-                                     chipHeight: bounds.height, buttonGap: Self.buttonGap)
-        if layer?.cornerRadius != radii.chip { layer?.cornerRadius = radii.chip }
-        if button.cornerRadius != radii.button { button.cornerRadius = radii.button }
-    }
-
-    // MARK: Concentric corners
-
-    /// The gap between Take over and the chip's top, bottom and trailing edges.
-    static let buttonGap: CGFloat = 3
-
-    /// The corner of the pane the chip sits in, by the window-concentric rule (a1050): a floating
-    /// pane's card, else the main pane's corner, concentric with the window across its gutter.
-    static var paneCornerRadius: CGFloat {
-        Metrics.floatingPanes ? Metrics.floatingPaneCornerRadius
-            : Metrics.mainPaneCornerRadius(windowCornerRadius: Metrics.standardWindowCornerRadius)
-    }
-
-    /// The chip's and Take over's radii, each nested in the corner around it: the chip
-    /// `chipInset` inside a pane corner of `paneCornerRadius` (at most half its height), Take over
-    /// `buttonGap` inside the chip. A 10 pt main pane with a 6 pt inset and a 3 pt gap: 4 and 1.
-    static func cornerRadii(paneCornerRadius: CGFloat, chipInset: CGFloat, chipHeight: CGFloat,
-                            buttonGap: CGFloat) -> (chip: CGFloat, button: CGFloat) {
-        // Each nested radius is the one around it less the gap between them (ConcentricCorners' rule).
-        let chip = max(0, min(paneCornerRadius - chipInset, chipHeight / 2))
-        return (chip, max(0, chip - buttonGap))
     }
 
     private static func isDark(_ appearance: NSAppearance?) -> Bool? {

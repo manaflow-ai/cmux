@@ -5,18 +5,13 @@
 // Cloud section and opens the host's create flow. It defaults to this computer. The machines come
 // from acpmux (`_acpmux/status` peers, by URL scheme, and the hosts its chats ran on); with
 // previews off the row keeps its plain Computer menu.
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, jest } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-import { labelExposure } from "./support/labelExposure";
-import { factsCardText } from "./support/factsCard";
-
-const { translate: t } = await importWithDom(() => import("../src/agent-session/acpmux/i18n"));
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+import { translate as t } from "../src/agent-session/acpmux/i18n";
+import { noChat } from "../src/gallery/fixtures/acpmux";
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -110,7 +105,11 @@ afterEach(() => {
 
 afterAll(async () => {
   (await import("../src/agent-session/acpmux/cloudMachines")).setCloudMachinesForTestAccount(undefined);
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 // What `_acpmux/status` reports (cmux-tui/crates/acpmux/src/peer.rs Peer::summary): an `ssh://`
@@ -183,7 +182,7 @@ async function mount(environments: boolean, extra: Record<string, unknown> = {})
 const doc = () => dom.window.document;
 const computerButton = () =>
   [...host.querySelectorAll<HTMLButtonElement>(".acpmux-location-button")].find((button) =>
-    [t("composer.computer"), t("composer.computer")].some((name) =>
+    [t("composer.environment"), t("composer.computer")].some((name) =>
       (button.getAttribute("aria-label") ?? "").startsWith(name + ":"),
     ),
   );
@@ -406,7 +405,7 @@ test("previews off: an existing remote computer keeps the current connection foo
 
 test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulting to this computer", async () => {
   await mount(true);
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.thisMac")}`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.thisMac")}`);
   await openMachines();
   await openUnavailable();
   const shown = machineRows();
@@ -416,8 +415,8 @@ test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulti
     "build-cloud",
     "cloud-1",
   ]);
-  // This Mac's row says "This Mac"; this Mac's own name shows on the row's hover card.
-  expect(await factsCardText(shown[0]!.querySelector(".acpmux-env-row")!)).toBe("cosmic-gray");
+  // This Mac's own name is its row's tooltip.
+  expect(shown[0]!.querySelector(".acpmux-env-row")!.getAttribute("title")).toBe("cosmic-gray");
   // The machine that is not connected takes no shortcut.
   expect(shown.map((row) => row.querySelector(".acpmux-env-key")?.textContent)).toEqual([
     "⌥⌘1",
@@ -446,7 +445,7 @@ test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's nam
   for (const [host, localMachineName, tooltip] of [
     ["current", "cosmic-gray", "cosmic-gray"],
     // A host that predates `localMachineName` sends the chat's machine as `machineName`.
-    ["older", undefined, ""],
+    ["older", undefined, null],
   ] as const) {
     act(() => root?.unmount());
     await mount(true, {
@@ -460,7 +459,7 @@ test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's nam
       local.map((row) => row.querySelector(".acpmux-menu-label")?.textContent),
       host,
     ).toEqual([t("composer.thisMac")]);
-    expect(await factsCardText(local[0]!.querySelector(".acpmux-env-row")!), host).toBe(tooltip);
+    expect(local[0]!.querySelector(".acpmux-env-row")!.getAttribute("title"), host).toBe(tooltip);
     // The Cloud machine is one of the other machines, after This Mac and Cloud, and the chat's pick.
     const sandpiper = machineRows().find((row) => rowText(row).startsWith("kind-aqua-sandpiper"))!;
     expect(sandpiper.querySelector(".acpmux-env-row")!.getAttribute("data-kind"), host).toBe("cloud");
@@ -483,10 +482,7 @@ test("This Mac's name is the host's own name, never the machine a seeded chat ru
   expect(thisMacName(undefined, undefined)).toBeUndefined();
 });
 
-// cmux#47677 (#47734): picking Cloud only names where a new chat runs, so with no new chat to point there
-// (no `runMode`) the list has no Cloud row and nothing in it opens New Cloud Machine (that stays on the
-// right-click menu).
-test("with no new chat, the list has no Cloud row and opens no New Cloud Machine flow", async () => {
+test("Cloud opens the host's New Cloud Machine flow", async () => {
   const calls = await mount(true, {
     sessions: [{ sessionId: "a", cwd: "/home/dev/model", host: "gpu-box", peer: "gpu-box", updatedAt: 0 }],
     peers: ["gpu-box"],
@@ -494,10 +490,11 @@ test("with no new chat, the list has no Cloud row and opens no New Cloud Machine
   });
   await openPicker();
   expect(machineRows().some((row) => row.querySelector('.acpmux-env-row[data-kind="cloud"]'))).toBe(false);
-  expect(labels()).not.toContain(t("composer.cloud"));
-  expect(labels()).not.toContain(t("composer.newCloudMachine"));
-  for (const row of newRows()) await act(async () => row.click());
-  expect(calls.filter((call) => call[0] === "connect" && call[1] === "cloud")).toEqual([]);
+  const cloud = newRows()[0]!;
+  expect(cloud.querySelector(".acpmux-menu-label")?.textContent).toBe(t("composer.cloud"));
+  await act(async () => cloud.click());
+  expect(calls).toEqual([["connect", "cloud"]]);
+  expect(doc().querySelector(".acpmux-env-popover")).toBeNull();
 });
 
 /// Six SSH machines besides the ones `mount` lists: a list long enough for its search field.
@@ -524,7 +521,7 @@ test("⌥⌘2 in the composer picks the second environment and its folder there"
   // Option changes `key` on a Mac; the physical digit is `code`.
   await press(prompt, { key: "™", code: "Digit2", altKey: true, metaKey: true });
   expect(calls).toEqual([["project", "/home/dev/model", "gpu-box"]]);
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: gpu-box`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: gpu-box`);
 });
 
 test("⌥⌘ digits do nothing while focus is outside the composer", async () => {
@@ -619,25 +616,19 @@ test("a move the app would refuse is greyed with its reason and a pick runs noth
   expect(row.querySelector(".acpmux-menu-description")?.textContent).toBe(reason);
   const drawn = row.querySelector(".acpmux-env-row") ?? row;
   expect(drawn.getAttribute("aria-disabled")).toBe("true");
-  // The reason shows under the row, so the row has no tooltip.
-  expect(drawn.getAttribute("title")).toBeNull();
+  expect(drawn.getAttribute("title")).toBe(reason);
   await act(async () => row.click());
   expect(calls).toEqual([]);
   expect(doc().querySelector(".acpmux-env-popover")).not.toBeNull();
 });
 
-test("a started Cloud chat: the picker opens on its machine card, then Bring Back Local under Continue on", async () => {
+test("a started Cloud chat: the picker shows its machine and Bring Back Local", async () => {
   const { calls } = await mountStarted("cloud");
   await openPicker();
-  // The machine card names the machine (MachineCard.tsx); its own row is no longer listed.
-  expect(doc().querySelector(".acpmux-env-popover .acpmux-machine-card-name")?.textContent).toBe("build-cloud");
-  expect(machineRows()).toEqual([]);
+  expect(machineRows().map(rowText)).toEqual([expect.stringContaining("build-cloud")]);
   expect(newRows().map((row) => row.querySelector(".acpmux-menu-label")?.textContent)).toEqual([
     t("composer.bringBackLocal"),
   ]);
-  expect(newRows()[0]!.querySelector(".acpmux-env-row")?.getAttribute("data-card-section")).toBe(
-    t("machineCard.continueOn"),
-  );
   await act(async () => newRows()[0]!.click());
   expect(calls).toEqual([["offload", "bringBack"]]);
 });
@@ -662,10 +653,9 @@ test("Move to…: a chat on this Mac with two Cloud machines lists them, and a p
   await act(async () => newRows()[0]!.click());
   // It opens the targets in place; nothing moved yet.
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-moves")).not.toBeNull();
-  // The list opens with where the chat runs now, then its targets (#52646).
-  expect(newRows().map(rowText)).toEqual([t("composer.thisMac"), "dev-box", "gpu-box"]);
+  expect(newRows().map(rowText)).toEqual(["dev-box", "gpu-box"]);
   expect(moved).toEqual([]);
-  await act(async () => newRows()[2]!.click());
+  await act(async () => newRows()[1]!.click());
   expect(moved).toEqual(["vm-gpu"]);
   expect(offloaded).toEqual([]);
   expect(doc().querySelector(".acpmux-env-popover")).toBeNull();
@@ -683,7 +673,7 @@ test("Move to…: a Cloud chat lists This Mac and the other machines", async () 
     onMoveTo: (id: string) => moved.push(id),
   });
   await openPicker();
-  // Under the machine card, the targets are the list itself (Continue on), with no Move to… step.
+  await act(async () => newRows()[0]!.click());
   expect(newRows().map(rowText)).toEqual([t("composer.thisMac"), "gpu-box"]);
   await act(async () => newRows()[0]!.click());
   expect(moved).toEqual(["local"]);
@@ -714,8 +704,8 @@ test("Move to…: a chat that started on a Cloud machine gets the row with no ot
     onMoveTo: (id: string) => moved.push(id),
   });
   await openPicker();
-  // Under the machine card, the targets are the list itself (Continue on).
-  expect(newRows().map(rowText)).toEqual(["gpu-box", expect.stringContaining("old-box")]);
+  expect(newRows().map(rowText)).toEqual([t("composer.moveToMenu")]);
+  await act(async () => newRows()[0]!.click());
   const refused = newRows()[1]!;
   expect(refused.querySelector(".acpmux-menu-description")?.textContent).toBe("Update this machine first");
   await act(async () => refused.click());
@@ -724,24 +714,19 @@ test("Move to…: a chat that started on a Cloud machine gets the row with no ot
   expect(moved).toEqual(["vm-gpu"]);
 });
 
-test("a started Cloud chat's machine card shows its machine's load", async () => {
+test("a started Cloud chat's picker keeps its machine's load warning", async () => {
   const { setComposerSettings, DEFAULT_COMPOSER } = await import("../src/agent-session/acpmux/composerSettings");
   setComposerSettings(DEFAULT_COMPOSER);
   await mount(true, {
     ...startedOn("cloud"),
     onOffload: () => {},
     peerResources: { "build-cloud": { ramFreeGB: 8, coresBusy: 14, cores: 10, busy: true, lowMemory: false } },
-    // acpmux's link to the machine is up: the card reads it as awake.
-    peers: ["build-cloud"],
-    peerKinds: { "build-cloud": "cloud" },
-    peerConnected: { "build-cloud": true },
   });
   await openPicker();
-  // The card says the load where the machine row's warning was (MachineCard.tsx).
-  const values = [...doc().querySelectorAll(".acpmux-machine-card .acpmux-plan-usage-value")].map(
-    (value) => value.textContent,
+  expect(machineRows()).toHaveLength(1);
+  expect(machineRows()[0]!.querySelector('.acpmux-env-state[data-warning="true"]')?.textContent).toBe(
+    t("composer.machineHighLoad", { busy: 14, cores: 10 }),
   );
-  expect(values[0]).toBe(t("machineCard.loadValue", { load: "14", cores: "10" }));
 });
 
 test("Return on a search never moves a chat by itself", async () => {
@@ -836,18 +821,15 @@ const worktreeButton = () =>
   [...host.querySelectorAll<HTMLButtonElement>(".acpmux-location-button")].find(
     (button) => button.textContent?.trim() === t("worktree.new"),
   );
-// New worktree from the current project's worktree list.
+// New Worktree from the folder menu.
 const newWorktreeFromMenu = async () => {
   const folder = host.querySelector<HTMLButtonElement>(
     `.acpmux-composer-context button[aria-label="${t("composer.folder")}"]`,
   );
   expect(folder, "no folder control").toBeTruthy();
   await act(async () => folder!.click());
-  const expand = doc().querySelector<HTMLElement>("[data-current] .acpmux-location-worktrees");
-  expect(expand, "no worktree list for the selected project").toBeTruthy();
-  await act(async () => expand!.click());
-  const action = [...doc().querySelectorAll<HTMLElement>("[data-worktree]")].find(
-    (item) => item.textContent?.trim() === t("project.newWorktree"),
+  const action = [...doc().querySelectorAll<HTMLElement>(".acpmux-location-action")].find(
+    (item) => item.textContent?.trim() === t("worktree.new"),
   );
   expect(action, "no New Worktree in the folder menu").toBeTruthy();
   await act(async () => action!.click());
@@ -917,21 +899,12 @@ test("New Tab, previews on: New Worktree starts the chat in the worktree the hos
   expect(folderName()).toContain("fox");
 });
 
-test("New Tab, previews on: a refused worktree says so above the card, and the folder stays", async () => {
+test("New Tab, previews on: the host's refusal shows above the card, and the folder stays", async () => {
   await mountNewTab(async () => {
     throw new Error("not a git repository");
   });
   await newWorktreeFromMenu();
-  // Said plainly; the host's own words (git's) go to the log (Leo, 2026-11-12: "we want good error
-  // states. We don't want busted errors.").
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(t("worktree.failedPlain"));
-  expect(host.textContent).not.toContain("not a git repository");
-  // Retry asks for the same folder's worktree again.
-  expect(
-    [...host.querySelectorAll<HTMLButtonElement>(".acpmux-folder-choice-button")].some(
-      (button) => button.textContent === t("project.retry"),
-    ),
-  ).toBe(true);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("not a git repository");
   expect(folderName()).toBe("app");
 });
 
@@ -959,39 +932,9 @@ test("New Tab, previews on: a worktree reply after a machine pick doesn't take t
   await act(async () => devbox.click());
   await act(async () => replies[0]!("/Users/you/wt/app-red-owl"));
   expect(computerButton()?.getAttribute("aria-label")).toBe(
-    `${t("composer.computer")}: ${t("composer.otherDevices")} · devbox`,
+    `${t("composer.environment")}: ${t("composer.anotherMachine")} · devbox`,
   );
   expect(folderName()).not.toContain("owl");
-});
-
-test("Cloud picked: the chip and the menu's Cloud row say only Cloud for every team (https://github.com/manaflow-ai/cmux/issues/45695)", async () => {
-  const cloud = await import("../src/agent-session/acpmux/cloudMachines");
-  for (const stripLayout of ["combined", "where-machine"] as const)
-    for (const team of [
-      { name: "Austin Wang's Team", personal: false },
-      { name: "Personal", personal: true },
-    ]) {
-      // The app's reply names the active team; nothing in the composer draws it.
-      cloud.setCloudTeamForTest(team);
-      await mount(true, {
-        stripLayout,
-        cloudSignedIn: true,
-        runMode: { mode: "cloud", onMode: () => undefined },
-      });
-      const chip = computerButton()!;
-      expect(chip.querySelector(".acpmux-team-tag")).toBeNull();
-      expect(chip.querySelector(".acpmux-location-label")?.textContent).toBe(t("composer.cloud"));
-      expect(chip.getAttribute("aria-label")).not.toContain(team.name);
-      await openPicker();
-      const row = doc().querySelector('.acpmux-env-popover [data-mode="cloud"]');
-      expect(row).not.toBeNull();
-      expect(row!.querySelector(".acpmux-team-tag")).toBeNull();
-      expect(row!.querySelector(".acpmux-menu-label")?.textContent).toBe(t("composer.cloud"));
-      expect(row!.textContent).not.toContain(team.name);
-      act(() => root?.unmount());
-      root = undefined;
-    }
-  cloud.setCloudTeamForTest(undefined);
 });
 
 test("without Labs, or once the chat started, there is no Sandboxed", async () => {
@@ -1131,7 +1074,8 @@ test("previews on: every machine the daemon lists, grouped; the ones not connect
       row.querySelector(".acpmux-env-state")?.textContent,
     ]),
   ).toEqual([
-    // agent-vm-6, still in its handshake, draws as ready: no greying, no Connecting word (#55968).
+    // Still connecting: greyed in its place, among its section's machines.
+    ["agent-vm-6", t("rail.connectorPending")],
     ["gpu-box", t("composer.envNotConnected")],
     ["agent-vm-3", t("header.reconnecting")],
     ["agent-vm-4", t("header.reconnecting")],
@@ -1142,14 +1086,14 @@ test("previews on: every machine the daemon lists, grouped; the ones not connect
   expect(shown.slice(1, 4).map(label).join(" ")).toBe("build-mini-2 desk-mac home-linux");
   expect(shown.slice(-4).map(label).join(" ")).toBe("gpu-box agent-vm-3 agent-vm-4 agent-vm-5");
   expect(greyed.every((row) => row.querySelector('[aria-disabled="true"]'))).toBe(true);
-  await act(async () => greyed[0]!.click());
+  await act(async () => greyed[1]!.click());
   expect(computers).toEqual([]);
   expect(doc().querySelector(".acpmux-env-popover")).not.toBeNull();
   // A connected one is: the new chat moves there.
   const target = shown.find((row) => label(row) === "ci-vm-10")!;
   await act(async () => target.click());
   expect(computers).toEqual(["ci-vm-10"]);
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ci-vm-10`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ci-vm-10`);
 });
 
 test("previews on: 20+ machines stay searchable by name and section", async () => {
@@ -1417,7 +1361,7 @@ test("Labs: with Sandboxed picked the control names it, no machine is checked, a
   const calls: unknown[][] = [];
   const runMode = { mode: "sandboxed", onMode: (mode: string) => calls.push(["mode", mode]) };
   const picks = await mount(true, { runMode });
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.sandboxed")}`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.sandboxed")}`);
   await openPicker();
   expect(doc().querySelector('.acpmux-env-popover [data-mode="sandboxed"][data-current]')).toBeTruthy();
   expect(machineRows().some((row) => row.querySelector("[data-current]"))).toBe(false);
@@ -1446,17 +1390,12 @@ test("Labs: with Sandboxed picked the control names it, no machine is checked, a
 // Codex desktop's strip: "imo claude has kinda shit ass ways to deal with remote stuff. chatgpt's is
 // better." / "yeah chatgpt codex has nicer ways to deal with stuff" / "and you can also just start
 // with nothing". A new chat's strip is three single-purpose chips: Project | Where (This Mac, Cloud,
-// Other devices; one line each, no headers) | Machine, only while the pick is another machine. The
-// setup actions live on the Where control's right-click menu. Austin, 2026-11-12: Where's third row
-// is Other devices, with the count of the person's machines a chat can start on and a chevron; it
-// opens those machines in the Where menu itself (it was Remote, which opened the machine chip).
+// Remote; one line each, no headers) | Machine, only while the pick is another machine. The
+// setup actions live on the Where control's right-click menu.
 const labels = () => rows().map((row) => row.querySelector(".acpmux-menu-label")?.textContent ?? "");
 const alone = { sessions: [], peers: [], peerKinds: {}, peerConnected: {} };
 
-// The shipped strip heads a new chat, which always has Run as (`runMode`): its Cloud row is where the chat
-// runs (cmux#47677: with no new chat there is no Cloud row at all).
-const shipped = { stripLayout: "where-machine", runMode: { mode: "persistent", onMode: () => undefined } };
-const noNewChat = { stripLayout: "where-machine" };
+const shipped = { stripLayout: "where-machine" };
 const chipButton = (name: string) =>
   [...host.querySelectorAll<HTMLButtonElement>(".acpmux-location-button")].find((button) =>
     (button.getAttribute("aria-label") ?? "").startsWith(name + ":"),
@@ -1469,26 +1408,15 @@ const popoverRows = (kind: string) => [
 ];
 const popoverLabels = (kind: string) =>
   popoverRows(kind).map((row) => row.querySelector(".acpmux-menu-label")?.textContent ?? "");
-const whereLabels = [t("composer.thisMac"), t("composer.cloud"), t("composer.otherDevices")];
-/// Where > Other devices: the person's own machines, in the Where menu.
-async function openDevices() {
+const whereLabels = [t("composer.thisMac"), t("composer.cloud"), t("composer.anotherMachine")];
+async function pickAnother() {
   await openPicker();
-  const devices = popoverRows("where").find((row) => row.querySelector('[data-action="otherDevices"]'));
-  expect(devices, "no Other devices row").toBeTruthy();
-  await act(async () => devices!.click());
-  expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices"), "Other devices did not open").not.toBeNull();
-}
-/// Picks one of them, as the machine chip's pick.
-async function pickDevice(name: string) {
-  await openDevices();
-  const row = popoverRows("where").find(
-    (candidate) => candidate.querySelector(".acpmux-menu-label")?.textContent === name,
-  );
-  expect(row, `no ${name} row`).toBeTruthy();
-  await act(async () => row!.click());
+  const another = popoverRows("where").find((row) => row.querySelector('[data-action="another"]'));
+  expect(another, "no Remote row").toBeTruthy();
+  await act(async () => another!.click());
 }
 
-test("Leo's menu: Where is This Mac, Cloud and Other devices, however many machines there are", async () => {
+test("Leo's menu: Where is This Mac, Cloud and Remote, however many machines there are", async () => {
   await mount(true, { ...shipped, ...alone });
   await openPicker();
   expect(labels()).toEqual(whereLabels);
@@ -1496,7 +1424,7 @@ test("Leo's menu: Where is This Mac, Cloud and Other devices, however many machi
   await mount(true, shipped);
   await openPicker();
   expect(labels()).toEqual(whereLabels);
-  // No hairline and no machine name on any row; This Mac keeps ⌥⌘1, Cloud and Other devices are no machine.
+  // No hairline and no machine name on any row; This Mac keeps ⌥⌘1, Cloud and Another are no machine.
   expect(rows().filter((row) => row.querySelector("[data-divider]"))).toHaveLength(0);
   expect(rows().map((row) => row.querySelector(".acpmux-env-key")?.textContent)).toEqual(["⌥⌘1", undefined, undefined]);
   const text = doc().querySelector(".acpmux-env-popover")!.textContent ?? "";
@@ -1518,60 +1446,35 @@ test("Leo's menu: Cloud picks a new machine for the new chat, never one of the l
   expect(modes).toEqual([["mode", "cloud"]]);
   expect(calls).toEqual([]);
   act(() => root?.unmount());
-  // Without Run as there is no new chat to point at Cloud: no Cloud row, and nothing makes a machine
-  // (cmux#47677; New Cloud Machine… stays on the right-click menu).
-  const connects = await mount(true, noNewChat);
+  // Without Run as: Cloud opens the host's New Cloud Machine flow, which makes a new machine.
+  const connects = await mount(true, shipped);
   await openPicker();
-  expect(rows().some((row) => row.querySelector('.acpmux-env-row[data-mode="cloud"]'))).toBe(false);
-  expect(connects).toEqual([]);
+  await act(async () => newRows()[0]!.click());
+  expect(connects).toEqual([["connect", "cloud"]]);
 });
 
-test("three pickers: Other devices counts and opens the person's machines and Cloud machines in place; a pick is Where's", async () => {
+test("Leo's menu: Remote picks the first ready machine and opens the machine chip on it", async () => {
   const calls = await mount(true, shipped);
   expect(machineButton()).toBeUndefined();
-  await openPicker();
-  const devices = popoverRows("where").find((row) => row.querySelector('[data-action="otherDevices"]'))!;
-  // gpu-box and the ready Cloud machine can take a chat: the machine list lives in Where (the user,
-  // 2026-11-24: "folder, (local, cloud or autocloud or machine), environment").
-  expect(devices.querySelector(".acpmux-env-count")?.textContent).toBe("2");
-  expect(devices.querySelector(".acpmux-env-more-chevron")).not.toBeNull();
-  await act(async () => devices.click());
-  // Opening picks nothing: the list is the person's own machines, Cloud ones included, ready first,
-  // Add Machine… last; no This Mac, no Cloud row, no section.
-  expect(calls).toEqual([]);
-  expect(machineButton()).toBeUndefined();
-  expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices .acpmux-env-heading")?.textContent).toBe(
-    t("composer.otherDevices"),
-  );
-  // Own machines inline; Cloud machines (build-cloud) sit behind the one Agent machines row that opens to the side (#56975).
-  expect(popoverLabels("where")).toEqual(["gpu-box", t("composer.agentMachines"), t("composer.addMachine")]);
-  expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
-  await act(async () =>
-    popoverRows("where")
-      .find((row) => row.textContent?.startsWith("gpu-box"))!
-      .click(),
-  );
+  await pickAnother();
   expect(calls).toEqual([["project", "/home/dev/model", "gpu-box"]]);
-  // No third machine chip: Where's own face names the machine.
-  expect(machineButton()).toBeUndefined();
-  expect(computerButton()?.querySelector(".acpmux-location-label")?.textContent).toBe("gpu-box");
-  // Its accessible name says Other devices, and the menu checks it.
-  expect(computerButton()?.getAttribute("aria-label")).toBe(
-    `${t("composer.computer")}: ${t("composer.otherDevices")} · gpu-box`,
+  expect(machineButton()?.getAttribute("aria-label")).toBe(`${t("composer.machine")}: gpu-box`);
+  // The machine chip opened on the person's own machines, ready first, Add Machine… last; no This
+  // Mac, no Cloud row and no Cloud machine (those are Cloud's chip), no section.
+  expect(popoverLabels("machines")).toEqual(["gpu-box", t("composer.addMachine")]);
+  expect(popoverRows("machines").map((row) => row.querySelector(".acpmux-env-row")?.getAttribute("data-kind"))).toEqual(
+    ["ssh", "local"],
   );
+  expect(popoverRows("machines")[0]!.querySelector(".acpmux-env-row")!.hasAttribute("data-current")).toBe(true);
+  expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-rows-machines [data-section]")).toHaveLength(0);
+  // The Where chip says Remote, and checks it.
+  expect(computerButton()?.getAttribute("aria-label")).toBe(
+    `${t("composer.environment")}: ${t("composer.anotherMachine")} · gpu-box`,
+  );
+  await press(doc().querySelector(".acpmux-env-popover.acpmux-env-rows-machines input")!, { key: "Escape" });
   await openPicker();
   const checked = popoverRows("where").map((row) => row.querySelector(".acpmux-env-row")!.hasAttribute("data-current"));
   expect(checked).toEqual([false, false, true]);
-});
-
-test("Leo's menu: Escape in Other devices closes the menu, as Move to… does", async () => {
-  await mount(true, shipped);
-  await openDevices();
-  await press(doc().querySelector(".acpmux-env-popover.acpmux-env-devices input")!, { key: "Escape" });
-  expect(doc().querySelector(".acpmux-env-popover:not([data-closed])")).toBeNull();
-  // Opened again, it is the Where list.
-  await openPicker();
-  expect(popoverLabels("where")).toEqual(whereLabels);
 });
 
 test("Leo's menu: no section headers, no second lines, and no setup rows", async () => {
@@ -1676,7 +1579,7 @@ test("Leo's menu: the moved actions keep their homes in the app (palette, File m
   expect(descriptor(CONNECT_ACTIONS.cloudPage).surfaces).toContain("palette");
 });
 
-test("three pickers: Where's face is where it runs, or the machine picked, with its icon and live dot", async () => {
+test("Leo's menu: Where shows where it runs, the machine chip which machine, each with its icon", async () => {
   await mount(true, shipped);
   const face = () => computerButton()!;
   expect(face().querySelector(".acpmux-env-icon")!.getAttribute("data-kind")).toBe("local");
@@ -1687,14 +1590,13 @@ test("three pickers: Where's face is where it runs, or the machine picked, with 
       .find((row) => rowText(row).startsWith("build-cloud"))!
       .click(),
   );
-  // A Cloud machine runs in Cloud: Where names the machine itself (no chip beside it), and its
-  // accessible name says Cloud too.
-  expect(machineButton()).toBeUndefined();
-  expect(face().querySelector(".acpmux-location-label")!.textContent).toBe("build-cloud");
-  expect(face().getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.cloud")} · build-cloud`);
-  expect(face().querySelector(".acpmux-env-icon")!.getAttribute("data-kind")).toBe("server");
+  // A Cloud machine runs in Cloud: Where says Cloud, and the chip beside it names the machine.
+  expect(face().querySelector(".acpmux-location-label")!.textContent).toBe(t("composer.cloud"));
+  expect(face().getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.cloud")} · build-cloud`);
+  expect(machineButton()!.querySelector(".acpmux-env-icon")!.getAttribute("data-kind")).toBe("server");
+  expect(machineButton()!.querySelector(".acpmux-location-label")!.textContent).toBe("build-cloud");
   // Its live dot: a chat can start there.
-  expect(face().querySelector(".acpmux-env-live")!.getAttribute("data-connected")).toBe("true");
+  expect(machineButton()!.querySelector(".acpmux-env-live")!.getAttribute("data-connected")).toBe("true");
 });
 
 // The three chips' behaviour (stripLayout `where-machine`, the shipped one).
@@ -1703,34 +1605,29 @@ test("three chips: nothing is required to start, and the machine chip shows only
   const strip = host.querySelector(".acpmux-location-leading")!;
   // Project, then Where; no machine chip on This Mac.
   expect(
-    [...strip.querySelectorAll(".acpmux-location-button")]
-      .filter((button) => !button.closest("[inert]"))
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual([t("composer.folder"), `${t("composer.computer")}: ${t("composer.thisMac")}`]);
+    [...strip.querySelectorAll(".acpmux-location-button")].map((button) => button.getAttribute("aria-label")),
+  ).toEqual([t("composer.folder"), `${t("composer.environment")}: ${t("composer.thisMac")}`]);
   expect(machineButton()).toBeUndefined();
   // Empty, the folder chip reads No folder as a settled choice, never a dimmed prompt, and a chat
   // starts with it on This Mac (Leo: "and you can also just start with nothing"; 2026-11-09: "this
   // no folder selected should be, like, good as well").
   expect(strip.querySelector(".acpmux-location-label")?.textContent).toBe(t("project.noFolder"));
   expect(strip.querySelector("[data-dim]")).toBeNull();
-  // With no other machine, Other devices is just Add Machine….
-  await openDevices();
-  expect(popoverLabels("where")).toEqual([t("composer.addMachine")]);
-  await act(async () => popoverRows("where")[0]!.click());
+  // With no other machine, Remote is Add Machine….
+  await pickAnother();
   expect(calls).toEqual([["connect", "addMachine"]]);
   expect(machineButton()).toBeUndefined();
 });
 
-test("three pickers: This Mac again puts Where's face back to This Mac", async () => {
+test("three chips: This Mac again drops the machine chip", async () => {
   const calls = await mount(true, shipped);
-  await pickDevice("gpu-box");
-  const label = () => computerButton()?.querySelector(".acpmux-location-label")?.textContent;
-  expect(label()).toBe("gpu-box");
+  await pickAnother();
+  expect(machineButton()).toBeTruthy();
+  await press(doc().querySelector(".acpmux-env-popover.acpmux-env-rows-machines input")!, { key: "Escape" });
   await openPicker();
   await act(async () => popoverRows("where")[0]!.click());
   expect(calls.at(-1)?.[0]).toBe("project");
   expect(machineButton()).toBeUndefined();
-  expect(label()).toBe(t("composer.thisMac"));
 });
 
 // Leo, 2026-11-04: "after you pick Cloud, like, you shouldn't be seeing the new machine situation.
@@ -1751,17 +1648,11 @@ test("three chips: Cloud picked shows no machine chip and no New machine anywher
   expect(calls).toEqual([]);
   act(() => root?.unmount());
   await mount(true, { ...shipped, runMode: { mode: "cloud", onMode: (mode: string) => modes.push(mode) } });
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.cloud")}`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.cloud")}`);
   const strip = host.querySelector(".acpmux-location-leading")!;
   expect(
-    [...strip.querySelectorAll(".acpmux-location-button")]
-      .filter((button) => !button.closest("[inert]"))
-      .map((button) => button.getAttribute("aria-label")),
-  ).toEqual([
-    t("composer.folder"),
-    `${t("composer.computer")}: ${t("composer.cloud")}`,
-    // No Environment chip: a Cloud chat's image is Settings > Cloud's Default image (cmux#51731).
-  ]);
+    [...strip.querySelectorAll(".acpmux-location-button")].map((button) => button.getAttribute("aria-label")),
+  ).toEqual([t("composer.folder"), `${t("composer.environment")}: ${t("composer.cloud")}`]);
   expect(machineButton()).toBeUndefined();
   expect(host.textContent ?? "").not.toContain(t("composer.newMachine"));
   // Where, opened again: Cloud checked, one line, and still no New machine or setup row.
@@ -1773,89 +1664,37 @@ test("three chips: Cloud picked shows no machine chip and no New machine anywher
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-rows-cloud")).toBeNull();
 });
 
-test("three pickers: ⌥⌘2 picks the second machine once, and Where names it", async () => {
+test("three chips: ⌥⌘2 picks the second machine once, and the machine chip names it", async () => {
   const calls = await mount(true, shipped);
   const prompt = host.querySelector("textarea")!;
   prompt.focus();
   await press(prompt, { key: "™", code: "Digit2", altKey: true, metaKey: true });
   expect(calls).toEqual([["project", "/home/dev/model", "gpu-box"]]);
-  expect(machineButton()).toBeUndefined();
-  expect(computerButton()?.querySelector(".acpmux-location-label")?.textContent).toBe("gpu-box");
-  // The same key again changes nothing.
+  expect(machineButton()?.getAttribute("aria-label")).toBe(`${t("composer.machine")}: gpu-box`);
+  // The machine chip owns no digits of its own: the same key again changes nothing.
   await press(prompt, { key: "™", code: "Digit2", altKey: true, metaKey: true });
   expect(calls).toHaveLength(1);
 });
 
-// The user's screenshot, 2026-11-24: Where said Cloud while a third chip had macbook-pro-189 picked, and
-// "1+1" ended in "Claude Code couldn't start" (no_peer, cwd_missing): Send went to that machine with this
-// Mac's folder. Where alone says where a chat starts, and Send goes there.
-test("three pickers: Where agrees with Send, a machine picked leaves Cloud and Cloud picked leaves the machine", async () => {
-  const modes: string[] = [];
-  const onMode = (mode: string) => modes.push(mode);
-  const calls = await mount(true, {
-    ...shipped,
-    runMode: { mode: "cloud", onMode },
-    onComputer: (computer: string) => calls.push(["computer", computer]),
-  });
-  // Two pickers, folder and Where: the image is Settings > Cloud's Default image (cmux#51731), never a
-  // composer chip.
-  const pickers = () =>
-    [...host.querySelectorAll(".acpmux-location-leading .acpmux-location-button")]
-      .filter((button) => !button.closest("[inert]"))
-      .map((button) => button.getAttribute("aria-label"));
-  expect(pickers()).toEqual([t("composer.folder"), `${t("composer.computer")}: ${t("composer.cloud")}`]);
-  expect(host.querySelector(".acpmux-cloud-env, .acpmux-cloud-env-slot")).toBeNull();
-  // Another machine picked from Where while Cloud is the pick: the chat runs there, so Cloud goes.
-  await pickDevice("gpu-box");
-  expect(calls).toEqual([["project", "/home/dev/model", "gpu-box"]]);
-  expect(new Set(modes)).toEqual(new Set(["persistent"]));
-  await updateProps({ runMode: { mode: "persistent", onMode } });
-  modes.length = 0;
-  expect(computerButton()?.querySelector(".acpmux-location-label")?.textContent).toBe("gpu-box");
-  expect(pickers()).toHaveLength(2);
-  // Cloud picked again: the route comes back to this Mac first, so Send is Cloud's start, not gpu-box's.
-  await openPicker();
-  await act(async () =>
-    rows()
-      .find((row) => row.querySelector('.acpmux-env-row[data-mode="cloud"]'))!
-      .click(),
-  );
-  expect(calls.at(-1)).toEqual(["computer", "local"]);
-  expect(modes).toEqual(["cloud"]);
-  await updateProps({ runMode: { mode: "cloud", onMode } });
-  expect(computerButton()?.querySelector(".acpmux-location-label")?.textContent).toBe(t("composer.cloud"));
-  expect(machineButton()).toBeUndefined();
-  // ⌥⌘2 (a machine picked with no menu open) while Cloud is the pick leaves Cloud too.
-  modes.length = 0;
-  const prompt = host.querySelector("textarea")!;
-  prompt.focus();
-  await press(prompt, { key: "™", code: "Digit2", altKey: true, metaKey: true });
-  expect(modes).toContain("persistent");
-  expect(modes).not.toContain("cloud");
-});
-
-test("three pickers: Add Machine… ends Where's machine list, after a pick too, and runs its host action", async () => {
+test("three chips: Add Machine… ends the machine chip's list and runs its host action", async () => {
   const calls = await mount(true, shipped);
-  await pickDevice("gpu-box");
-  // Where, opened again, changes the pick: its machine list still ends in Add Machine….
-  await openDevices();
-  const add = popoverRows("where").at(-1)!;
+  await pickAnother();
+  const add = popoverRows("machines").at(-1)!;
   expect(add.querySelector(".acpmux-menu-label")?.textContent).toBe(t("composer.addMachine"));
   await act(async () => add.click());
   expect(calls.at(-1)).toEqual(["connect", "addMachine"]);
 });
 
-test("strip arms: no machine chip in either where-machine arm, and ChatGPT's cloud toggle", async () => {
-  // The user, 2026-11-24: three pickers, the machine inside Where. `where-machine-always` no longer
-  // adds a fourth chip on This Mac.
+test("strip arms: the machine chip always shown, and ChatGPT's cloud toggle", async () => {
   await mount(true, { stripLayout: "where-machine-always" });
-  expect(machineButton()).toBeUndefined();
+  expect(machineButton()?.getAttribute("aria-label")).toBe(`${t("composer.machine")}: cosmic-gray`);
+  expect(machineButton()!.querySelector(".acpmux-env-live")!.getAttribute("data-connected")).toBe("true");
   act(() => root?.unmount());
   await mount(true, { stripLayout: "where-machine-always", runMode: { mode: "cloud", onMode: () => undefined } });
   expect(machineButton()).toBeUndefined();
   act(() => root?.unmount());
   await mount(true, { stripLayout: "cloud-toggle", runMode: { mode: "persistent", onMode: () => undefined } });
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: cosmic-gray`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: cosmic-gray`);
   const toggle = chipButton(t("composer.whereRun"))!;
   expect(toggle.getAttribute("aria-label")).toBe(`${t("composer.whereRun")}: ${t("composer.thisMac")}`);
   await act(async () => {
@@ -1870,7 +1709,7 @@ test("strip arms: no machine chip in either where-machine arm, and ChatGPT's clo
   // like, you shouldn't be seeing the new machine situation").
   act(() => root?.unmount());
   await mount(true, { stripLayout: "cloud-toggle", runMode: { mode: "cloud", onMode: () => undefined } });
-  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.cloud")}`);
+  expect(computerButton()?.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.cloud")}`);
   expect(host.querySelector(".acpmux-location-leading")?.textContent ?? "").not.toContain(t("composer.newMachine"));
 });
 
@@ -1943,7 +1782,7 @@ test("a saved SSH environment's row and control name its machine, not only its f
   for (const row of saved) expect(row.querySelectorAll(".acpmux-menu-text > *")).toHaveLength(1);
   act(() => root?.unmount());
   await mount(true, { saved: { ...sshSaved.saved, current: "s1" } });
-  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.computer")}: Projects · gpu-box`);
+  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.environment")}: Projects · gpu-box`);
 });
 
 test("a folder pick that is a saved folder-only environment still picks the folder, then the environment", async () => {
@@ -1983,17 +1822,17 @@ test("a saved folder-only environment picked after another machine shows This Ma
       .find((row) => rowText(row).startsWith("gpu-box"))!
       .click(),
   );
-  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.computer")}: gpu-box`);
+  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.environment")}: gpu-box`);
   // Create environment saved (or the list picked) the folder-only one: it starts on This Mac.
   await updateProps({ saved: { ...folderOnly, current: "f1" } });
-  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.thisMac")}`);
+  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.thisMac")}`);
   const folder = host.querySelector<HTMLButtonElement>(
     `.acpmux-composer-context button[aria-label="${t("composer.folder")}"]`,
   );
   expect(folder?.textContent).toContain("cmux");
 });
 
-test("three pickers: Where's machine list holds machines only, never a saved environment, and a folder-only pick is This Mac", async () => {
+test("three chips: the machine chip lists machines only, never a saved environment, and a folder-only pick is This Mac", async () => {
   const savedBoth = {
     environments: [
       { id: "f1", name: "cmux", kind: "local", folder: "/Users/you/src/cmux", updatedAt: 1 },
@@ -2005,15 +1844,13 @@ test("three pickers: Where's machine list holds machines only, never a saved env
     onEdit: () => undefined,
   };
   await mount(true, { ...shipped, saved: savedBoth });
-  await pickDevice("gpu-box");
-  expect(machineButton()).toBeUndefined();
-  await openDevices();
-  expect(popoverLabels("where")).toContain("gpu-box");
-  const text = doc().querySelector(".acpmux-env-popover.acpmux-env-devices")!.textContent ?? "";
+  await pickAnother();
+  expect(popoverLabels("machines")).toEqual(["gpu-box", t("composer.addMachine")]);
+  const text = doc().querySelector(".acpmux-env-popover.acpmux-env-rows-machines")!.textContent ?? "";
   for (const name of ["cmux", "Projects", t("composer.envSaved")]) expect(text, name).not.toContain(name);
-  // The folder-only one picked (Create environment, or the folder menu): This Mac.
+  // The folder-only one picked (Create environment, or the folder menu): This Mac, two chips.
   await updateProps({ saved: { ...savedBoth, current: "f1" } });
-  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.computer")}: ${t("composer.thisMac")}`);
+  expect(computerButton()!.getAttribute("aria-label")).toBe(`${t("composer.environment")}: ${t("composer.thisMac")}`);
   expect(machineButton()).toBeUndefined();
 });
 
@@ -2029,8 +1866,6 @@ test("the machine list groups machines acpmux has not reached for a while under 
     sessions: [],
     peers,
     peerKinds: Object.fromEntries(peers.map((peer) => [peer, "ssh"])),
-    // The person's own machines: acpmux's `own` beats the numbered names, which would put the lanes behind Agent machines (#56975).
-    peerGroups: Object.fromEntries(peers.map((peer) => [peer, "own"])),
     peerConnected: {
       "gpu-box": true,
       "lane-1": false,
@@ -2057,27 +1892,23 @@ test("the machine list groups machines acpmux has not reached for a while under 
       "lane-5": { link: "connecting", since: now - 3 * UNAVAILABLE_AFTER_MS },
     },
   });
-  // Where > Other devices opens the person's machines.
+  // Remote picks the first ready machine and opens the machine chip.
   const where = [...host.querySelectorAll<HTMLButtonElement>(".acpmux-location-button")].find((button) =>
-    (button.getAttribute("aria-label") ?? "").includes(t("composer.computer")),
+    (button.getAttribute("aria-label") ?? "").includes(t("composer.environment")),
   );
   expect(where).toBeTruthy();
   await act(async () => {
     where!.dispatchEvent(new dom.window.MouseEvent("pointerdown", { bubbles: true }));
     where!.click();
   });
-  const devices = rows().find((row) => row.querySelector('[data-action="otherDevices"]'));
-  expect(devices, "no Other devices row").toBeTruthy();
-  await act(async () => devices!.click());
+  const remote = rows().find((row) => row.querySelector('[data-action="another"]'));
+  expect(remote, "no Remote row").toBeTruthy();
+  await act(async () => remote!.click());
   const labels = () => rows().map(rowText);
-  // Each says how it connects (SSH) under its name; the one a chat can start on keeps its ⌥⌘ key
-  // (Where owns the strip's digits).
-  const ssh = t("composer.envSSH");
   expect(labels()).toEqual([
-    `gpu-box${ssh}${t("composer.envConnected")}⌥⌘2`,
-    // Just dropped or on its way up: drawn as ready, no Reconnecting or Connecting word (#55968).
-    `lane-4${ssh}${t("composer.envConnected")}`,
-    `lane-5${ssh}${t("composer.envConnected")}`,
+    `gpu-box${t("composer.envConnected")}`,
+    `lane-4${t("header.reconnecting")}`,
+    `lane-5${t("rail.connectorPending")}`,
     t("composer.envUnavailableGroup", { n: 3 }),
     t("composer.addMachine"),
   ]);
@@ -2087,9 +1918,9 @@ test("the machine list groups machines acpmux has not reached for a while under 
   expect(doc().querySelector(".acpmux-env-popover")).not.toBeNull();
   expect(labels().slice(3)).toEqual([
     t("composer.envUnavailableGroup", { n: 3 }),
-    `lane-1${ssh}${t("header.reconnecting")}`,
-    `lane-2${ssh}${t("header.reconnecting")}`,
-    `lane-3${ssh}${t("composer.envNotConnected")}`,
+    `lane-1${t("header.reconnecting")}`,
+    `lane-2${t("header.reconnecting")}`,
+    `lane-3${t("composer.envNotConnected")}`,
     t("composer.addMachine"),
   ]);
   expect(unavailableRow()?.getAttribute("aria-expanded")).toBe("true");
@@ -2179,47 +2010,5 @@ test("a machine that crosses the unavailable time while the list is closed is gr
     expect(doc().querySelector(".acpmux-env-popover [data-row-motion]")).toBeNull();
   } finally {
     Date.now = realNow;
-  }
-});
-
-// The machine chip's live dot while the picked machine's link dips and comes back on its own (Leo,
-// 2026-11-14: "i also want all our connectivity stuff to shut up and load faster"): a link that comes
-// up in 0.8 s or heals in 6 s never draws "Not connected"; one down for 15 s says so once it has lasted
-// the shared bound (ui/lasting.ts CONNECTION_QUIET_MS), and a refused sign-in says so at once.
-test("three pickers: the picked machine's dot on Where stays quiet through a link that comes back inside the bound", async () => {
-  const { CONNECTION_QUIET_MS } = await import("../src/ui/lasting");
-  await mount(true, shipped);
-  const prompt = host.querySelector("textarea")!;
-  prompt.focus();
-  await press(prompt, { key: "™", code: "Digit2", altKey: true, metaKey: true });
-  expect(computerButton()?.querySelector(".acpmux-location-label")?.textContent).toBe("gpu-box");
-  const dot = () => computerButton()?.querySelector(".acpmux-env-live");
-  const notConnected = () => dot()?.getAttribute("data-connected") === "false";
-  const link = (state: string) => () =>
-    updateProps({ peerConnected: { "gpu-box": state === "connected" }, peerStates: { "gpu-box": state } });
-  jest.useFakeTimers();
-  try {
-    const timeline = (down: string, healsAt: number) => [
-      { at: 0, apply: link(down) },
-      { at: healsAt, apply: link("connected") },
-    ];
-    // Measured in full before any assertion, so a regression prints every number the PR table quotes.
-    const shown = [
-      await labelExposure("machine-chip.connect-800ms", timeline("connecting", 800), 2_000, notConnected),
-      await labelExposure("machine-chip.reconnect-6s", timeline("reconnecting", 6_000), 8_000, notConnected),
-      await labelExposure("machine-chip.lasting-15s", timeline("reconnecting", 15_000), 17_000, notConnected),
-    ];
-    expect(shown).toEqual([0, 0, 15_000 - CONNECTION_QUIET_MS]);
-    expect(dot()?.getAttribute("data-connected")).toBe("true");
-    // A refused sign-in needs the person: it is said at once. The daemon sends it as the whole link
-    // word with the older state word folded to "offline" (peer_state.rs MachineLink::folded).
-    await updateProps({
-      peerConnected: { "gpu-box": false },
-      peerStates: { "gpu-box": "offline" },
-      peerLinks: { "gpu-box": { link: "authFailed", since: Date.now() } },
-    });
-    expect(notConnected()).toBe(true);
-  } finally {
-    jest.useRealTimers();
   }
 });

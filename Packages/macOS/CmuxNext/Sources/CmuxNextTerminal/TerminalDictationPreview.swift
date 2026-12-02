@@ -5,14 +5,13 @@ import CmuxNextDesign
 /// deliberately click-through so the terminal remains the input target.
 public final class TerminalDictationPreview: NSView {
     private let label = ThemedLabel(labelWithString: "")
-    private let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.surfaceCornerRadius, interactive: false, tone: .neutralGlass(.transient))
+    private let glass = Glass.makeSurface(.toast, cornerRadius: Metrics.surfaceCornerRadius, interactive: false)
 
     public init() {
         super.init(frame: .zero)
         glass.translatesAutoresizingMaskIntoConstraints = false
         label.font = .systemFont(ofSize: TypeScale.detail, weight: TypeScale.emphasis)
-        // Fitted to the toast glass it draws on, in the theme's tint.
-        label.themeColor = { Palette.toastText(.secondary) }
+        label.ink = .secondary
         label.lineBreakMode = .byTruncatingTail
         label.maximumNumberOfLines = 1
         label.translatesAutoresizingMaskIntoConstraints = false

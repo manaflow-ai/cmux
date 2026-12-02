@@ -1,58 +1,21 @@
 // The Keyboard Shortcuts page (plans/cmux-next/keybindings.md 8). State lives in
 // `KeybindingsStore`; this file only renders it and turns plain keys and clicks into store
 // intents. Cmd/Ctrl chords never reach page handlers; recording goes through the app's dispatcher.
-// The table is windowed: every action is a row of the grid, but only the rows near the viewport are
-// mounted (about one viewport each side), plus the selected, focused, editing and recording rows;
-// spacer rows stand for the rest. Rows are memoized on their binding and state, so a selection draws
-// two rows, not the table. Tab still walks every row's controls: past the mounted rows it mounts the
-// next row with controls and focuses it.
-import {
-  memo,
-  useCallback,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type FocusEvent,
-  type KeyboardEvent,
-  type ReactNode,
-} from "react";
-import { flushSync } from "react-dom";
-import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { focusRoute } from "../../ui/focusRoute";
+import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { Popover, type UiAnchor, type UiVirtualAnchor } from "../../ui/Popover";
 import type { Strings } from "../shared/i18n";
-import { ConnectionChip } from "../../ui/ConnectionChip";
-import { useConnectionQuiet } from "../../ui/lasting";
-import { keycapLegend } from "../../ui/keycapLegend";
-import { KeyHint } from "../../ui/KeyHint";
 import {
   canEditWhen,
   displayStrokes,
+  identity,
   isReadOnly,
   keyMatches,
   moveSelection,
-  rowIndex,
-  rowList,
   sourceLabel,
   strokeCaps,
 } from "./model";
 import type { KeybindingsStore, Recording } from "./store";
 import type { Binding } from "./types";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
-
-/** A row's height before the first of its kind is measured (styles.css: two lines and padding). */
-const ROW_ESTIMATE = 41;
-/** The table's top before its header is measured: `.keys-scroll`'s top padding and the header row. */
-const SCROLL_PAD = 4;
-const HEAD_ESTIMATE = 26;
-/** About one viewport of rows above and below the visible ones. */
-const OVERSCAN = 16;
-
-/** The kinds of row whose heights can differ: a narrow pane gives an empty `when` a thinner line. */
-type SizeKind = "when" | "plain";
-const rowSize = (binding: Binding): SizeKind => (binding.when ? "when" : "plain");
 
 const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
 const editOnMount = (node: HTMLInputElement | null) => {
@@ -60,6 +23,7 @@ const editOnMount = (node: HTMLInputElement | null) => {
   node.focus();
   node.select();
 };
+const revealOnSelect = (node: HTMLTableRowElement | null) => node?.scrollIntoView?.({ block: "nearest" });
 
 /** A plain key: no Cmd, Ctrl or Option (those belong to the app's key dispatcher). */
 function plain(event: KeyboardEvent): boolean {
@@ -109,7 +73,9 @@ function Keycaps({ display }: { display: string }) {
     <span className="keys-caps">
       {displayStrokes(display).map((stroke, index) => (
         // oxlint-disable-next-line react/no-array-index-key
-        <KeyHint key={index} keys={stroke} />
+        <kbd key={index} className="keys-cap">
+          {stroke}
+        </kbd>
       ))}
     </span>
   );
@@ -119,148 +85,20 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
   const snap = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const { t } = strings;
   const disconnected = snap.connection === "disconnected";
-  // A lost link keeps the list on screen and says so only once it lasts (ui/lasting.ts): a daemon
-  // restart drops it for a few seconds, and the person has nothing to do (Leo, 2026-11-14).
-  const downLasting = useConnectionQuiet(disconnected);
   const searchRecording = snap.recording?.target === "search";
-  const list = useMemo(() => rowList(snap.rows), [snap.rows]);
-  const selectedIndex = rowIndex(list, snap.selection);
-  const selected = selectedIndex < 0 ? undefined : snap.rows[selectedIndex];
-  const rowRecording = snap.recording?.target === "row" ? snap.recording : undefined;
-  // The row that holds focus (a click on its keys or `when` focuses a control in it) stays mounted.
-  const [focusedRow, setFocusedRow] = useState<string | undefined>(undefined);
-  // The row Tab or Shift-Tab is moving focus to, mounted for that move (then it is `focusedRow`).
-  const [tabRow, setTabRow] = useState<string | undefined>(undefined);
-  // Kept mounted however far the list scrolls: Up/Down move from the selection, keys go to the
-  // focused row, the `when` editor and the recorder's anchor live in theirs.
-  const kept = [
-    selectedIndex,
-    rowIndex(list, focusedRow),
-    rowIndex(list, tabRow),
-    rowIndex(list, snap.editing),
-    rowIndex(list, rowRecording?.row),
-  ];
-  const scroller = useRef<HTMLDivElement | null>(null);
-  // Where the rows start in the scroller: its padding and the header row (none when a narrow pane
-  // hides it), read again when the header resizes.
-  const [scrollMargin, setScrollMargin] = useState(SCROLL_PAD + HEAD_ESTIMATE);
-  const tbody = useRef<HTMLTableSectionElement | null>(null);
-  const body = useCallback((node: HTMLTableSectionElement | null) => {
-    tbody.current = node;
-    if (!node) return;
-    const read = () => setScrollMargin(SCROLL_PAD + node.offsetTop);
-    read();
-    const head = node.previousElementSibling;
-    if (typeof ResizeObserver === "undefined" || !head) return;
-    const observer = new ResizeObserver(read);
-    observer.observe(head);
-    return () => {
-      observer.disconnect();
-      tbody.current = null;
-    };
-  }, []);
-  // One function per list: TanStack measures every row again when it changes.
-  const rowKey = useCallback((index: number) => list.ids[index]!, [list]);
-  // The first mounted row of each kind sizes every one not yet mounted, so the rows a scroll brings
-  // in measure as estimated: TanStack places all N rows again whenever a measure differs.
-  const sizes = useRef(new Map<SizeKind, number>());
-  // react-doctor-disable-next-line react-hooks-js/incompatible-library -- TanStack Virtual returns functions the React Compiler cannot memoize safely, so the keybindings page stays uncompiled on purpose; it windows table rows between spacer <tr> rows under a measured header and keeps the selected, focused, editing and recording rows mounted, so ui/VirtualList does not fit.
-  const virtualizer = useVirtualizer({
-    count: list.ids.length,
-    getScrollElement: () => scroller.current,
-    estimateSize: (index) => sizes.current.get(rowSize(list.rows[index]!)) ?? ROW_ESTIMATE,
-    getItemKey: rowKey,
-    overscan: OVERSCAN,
-    scrollMargin,
-    rangeExtractor: (range: Range) => {
-      const indexes = defaultRangeExtractor(range);
-      for (const index of kept)
-        if (index >= 0 && !indexes.includes(index)) {
-          indexes.push(index);
-          indexes.sort((a, b) => a - b);
-        }
-      return indexes;
-    },
-  });
-  // A row's place (`data-index`, which TanStack measures it by, and `aria-rowindex`) is written on
-  // its element here, not drawn by the row: removing a row moves every later row up one place, and
-  // that redraws none of them. `places` is the current list's, read by the rows' ref as they mount.
-  const places = useRef(list.index);
-  places.current = list.index;
-  const measure = useCallback(
-    (node: HTMLElement | null) => {
-      if (node) place(node, places.current);
-      const kind = node?.dataset.size as SizeKind | undefined;
-      if (node && kind && node.offsetHeight > 0) sizes.current.set(kind, node.offsetHeight);
-      virtualizer.measureElement(node);
-    },
-    [virtualizer],
-  );
-  // The rows already mounted take their new places when the list changes (only the mounted rows).
-  useLayoutEffect(() => {
-    for (const node of tbody.current?.querySelectorAll<HTMLElement>(":scope > .keys-row") ?? [])
-      place(node, list.index);
-  }, [list]);
-  // A new selection scrolls its row into view (each row did this as it mounted selected when every
-  // row was mounted); the selected row is always mounted, at its place among the spacers.
-  const revealed = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    if (snap.selection === revealed.current) return;
-    revealed.current = snap.selection;
-    if (selectedIndex < 0) return;
-    scroller.current
-      ?.querySelector<HTMLElement>(`.keys-row[data-index="${selectedIndex}"]`)
-      ?.scrollIntoView?.({ block: "nearest" });
-  });
-  const rowFocus = (event: FocusEvent) => {
-    setFocusedRow((event.target as Element).closest<HTMLElement>(".keys-row")?.dataset.row);
-    setTabRow(undefined);
-  };
-  const rowBlur = (event: FocusEvent<HTMLElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocusedRow(undefined);
-  };
+  const selected = snap.rows.find((row) => identity(row) === snap.selection);
   // The recording row's keys, read each time the recorder is placed.
   const [recordingKeys] = useState<UiVirtualAnchor>(() => ({
     getBoundingClientRect: () =>
       (document.querySelector(".keys-row.recording .keys-key-button") ?? document.body).getBoundingClientRect(),
   }));
 
-  // Tab walks every row's controls, not only the mounted rows': from a row's last control (or from
-  // the grid itself) it mounts the next row that has controls, scrolls it in and focuses its first;
-  // Shift-Tab from a row's first control does the same for the row before. Within a row, and past
-  // the first and last rows with controls, Tab is the browser's.
-  const tabKeys = (event: KeyboardEvent<HTMLElement>): boolean => {
-    const table = event.currentTarget;
-    const target = event.target as HTMLElement;
-    const back = event.shiftKey;
-    let from = -1;
-    if (target === table) {
-      if (back) return false;
-    } else {
-      const own = target.closest<HTMLElement>(".keys-row");
-      if (!own || tabbables(own).at(back ? 0 : -1) !== target) return false;
-      from = Number(own.dataset.index);
-    }
-    const to = nextWithControls(list.rows, snap.resettable, from, back ? -1 : 1);
-    if (to < 0) return false;
-    flushSync(() => setTabRow(list.ids[to]));
-    const next = table.querySelector<HTMLElement>(`.keys-row[data-index="${to}"]`);
-    const control = next ? tabbables(next).at(back ? -1 : 0) : undefined;
-    if (!next || !control) return false;
-    next.scrollIntoView?.({ block: "nearest" });
-    return focusRoute(control, "person", "Tab to the next binding's control");
-  };
-
-  const tableKeys = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === "Tab" && plain(event)) {
-      if (tabKeys(event)) event.preventDefault();
-      return;
-    }
+  const tableKeys = (event: KeyboardEvent) => {
     if (!plain(event) || composing(event) || snap.editing) return;
     // Return on a focused button belongs to that button.
     const onControl = (event.target as Element).closest?.("button, input") != null;
-    if (event.key === "ArrowDown") store.select(moveSelection(list, snap.selection, 1));
-    else if (event.key === "ArrowUp") store.select(moveSelection(list, snap.selection, -1));
+    if (event.key === "ArrowDown") store.select(moveSelection(snap.rows, snap.selection, 1));
+    else if (event.key === "ArrowUp") store.select(moveSelection(snap.rows, snap.selection, -1));
     else if (event.key === "Enter" && !onControl && selected && !isReadOnly(selected))
       void store.changeKeybinding(selected);
     else return;
@@ -273,7 +111,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
       store.resetQuery();
       event.preventDefault();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      store.select(moveSelection(list, snap.selection, event.key === "ArrowDown" ? 1 : -1));
+      store.select(moveSelection(snap.rows, snap.selection, event.key === "ArrowDown" ? 1 : -1));
       event.preventDefault();
     } else if (event.key === "Enter" && selected && !isReadOnly(selected)) {
       void store.changeKeybinding(selected);
@@ -294,7 +132,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
               placeholder={t(searchRecording ? "keybindings.page.recordingPlaceholder" : "keybindings.page.search")}
               aria-label={t(searchRecording ? "keybindings.page.recordingKeys" : "keybindings.page.search")}
               value={snap.text}
-              // Search and Conflicts Only filter the list on screen: live while the link comes back (Leo, 2026-11-24 11:57Z).
+              disabled={disconnected}
               // While it records the app takes every key, and the field takes no text of its own; it
               // stays editable so its clear button (the native one) clears the recorded keys.
               onBeforeInput={searchRecording ? (event) => event.preventDefault() : undefined}
@@ -305,13 +143,9 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
             />
             {searchRecording && (
               // The mode, inside the field; how to leave it on hover.
-              <WithFacts facts={[{ value: t("keybindings.page.recordingExit") }]}>
-                {(facts) => (
-                  <span {...facts} className="keys-search-badge" aria-hidden="true">
-                    {t("keybindings.page.recordingKeys")}
-                  </span>
-                )}
-              </WithFacts>
+              <span className="keys-search-badge" title={t("keybindings.page.recordingExit")} aria-hidden="true">
+                {t("keybindings.page.recordingKeys")}
+              </span>
             )}
           </div>
           <button
@@ -331,6 +165,7 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
             type="button"
             className={`keys-toggle keys-conflicts-only${snap.conflictsOnly ? " on" : ""}`}
             aria-pressed={snap.conflictsOnly}
+            disabled={disconnected}
             onClick={() => store.setConflictsOnly(!snap.conflictsOnly)}
           >
             {t("keybindings.page.conflictsOnly")}
@@ -383,16 +218,16 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
           store={store}
         />
       )}
-      {/* The list stays while the link is down; a corner mark says so once it lasts (ui/ConnectionChip.tsx). */}
-      {downLasting ? <ConnectionChip text={t("keybindings.page.disconnected")} /> : null}
-      {snap.rows.length === 0 ? (
+      {disconnected ? (
+        <div className="keys-empty">{t("keybindings.page.disconnected")}</div>
+      ) : snap.rows.length === 0 ? (
         <div className="keys-empty">
-          {snap.loading || disconnected
+          {snap.loading
             ? ""
             : t(snap.text || snap.conflictsOnly ? "keybindings.page.emptySearch" : "keybindings.page.empty")}
         </div>
       ) : (
-        <div className="keys-scroll" ref={scroller}>
+        <div className="keys-scroll">
           <table
             id="keys-table"
             className="keys-table"
@@ -400,15 +235,11 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
             // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-to-interactive-role
             role="grid"
             aria-label={t("keybindings.page.title")}
-            // Every row counts, mounted or not: the header and one per action.
-            aria-rowcount={list.ids.length + 1}
             tabIndex={0}
             onKeyDown={tableKeys}
-            onFocus={rowFocus}
-            onBlur={rowBlur}
           >
             <thead>
-              <tr aria-rowindex={1}>
+              <tr>
                 <th scope="col" className="keys-col-command">
                   {t("keybindings.page.column.command")}
                 </th>
@@ -426,30 +257,24 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
                 </th>
               </tr>
             </thead>
-            <tbody ref={body}>
-              {windowRows(
-                virtualizer.getVirtualItems(),
-                scrollMargin,
-                virtualizer.getTotalSize() + scrollMargin,
-                (index) => {
-                  const binding = list.rows[index]!;
-                  const row = list.ids[index]!;
-                  return (
-                    <BindingRow
-                      key={row}
-                      row={row}
-                      measure={measure}
-                      binding={binding}
-                      strings={strings}
-                      selected={index === selectedIndex}
-                      editing={row === snap.editing}
-                      recording={rowRecording?.row === row ? rowRecording : undefined}
-                      resettable={snap.resettable.has(binding.command)}
-                      store={store}
-                    />
-                  );
-                },
-              )}
+            <tbody>
+              {snap.rows.map((binding) => {
+                const row = identity(binding);
+                return (
+                  <BindingRow
+                    key={row}
+                    binding={binding}
+                    strings={strings}
+                    selected={row === snap.selection}
+                    editing={row === snap.editing}
+                    recording={
+                      snap.recording?.target === "row" && snap.recording.row === row ? snap.recording : undefined
+                    }
+                    resettable={snap.resettable.has(binding.command)}
+                    store={store}
+                  />
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -459,65 +284,6 @@ export function KeybindingsPage({ store, strings }: { store: KeybindingsStore; s
 }
 
 type RowRecording = Extract<Recording, { target: "row" }>;
-
-/** The mounted rows in order, a spacer row (no cells, hidden from screen readers) for each run of
- *  rows between them that is not mounted, and one for the rest of the table after the last. */
-function windowRows(
-  items: readonly { index: number; start: number; end: number }[],
-  top: number,
-  bottom: number,
-  row: (index: number) => ReactNode,
-): ReactNode[] {
-  const out: ReactNode[] = [];
-  let edge = top;
-  for (const item of items) {
-    if (item.start > edge) out.push(<Spacer key={`gap:${item.index}`} height={item.start - edge} />);
-    out.push(row(item.index));
-    edge = item.end;
-  }
-  if (bottom > edge) out.push(<Spacer key="gap:end" height={bottom - edge} />);
-  return out;
-}
-
-/** A row's controls in Tab order (BindingRow: its keys, conflicts, `when`, Remove and Reset). */
-function tabbables(row: HTMLElement): HTMLElement[] {
-  return [...row.querySelectorAll<HTMLElement>("button, input")].filter(
-    (control) => !control.matches(":disabled") && control.tabIndex >= 0,
-  );
-}
-
-/** Whether BindingRow gives `binding` a control Tab stops on: its keys (with Remove and an
- *  editable `when`), a conflict count or Reset. */
-function hasControls(binding: Binding, resettable: ReadonlySet<string>): boolean {
-  return !isReadOnly(binding) || (binding.conflicts.length > 0 && !binding.removed) || resettable.has(binding.command);
-}
-
-/** The nearest row after (`step` 1) or before (-1) `from` with a control, or -1. Read-only rows
- *  have none, so this passes over a run of them, not the table. */
-function nextWithControls(
-  rows: readonly Binding[],
-  resettable: ReadonlySet<string>,
-  from: number,
-  step: 1 | -1,
-): number {
-  for (let index = from + step; index >= 0 && index < rows.length; index += step)
-    if (hasControls(rows[index]!, resettable)) return index;
-  return -1;
-}
-
-/** Writes a row element's place: `data-index` (its index among the shown rows, which TanStack
- *  measures it by) and `aria-rowindex` (among every row, the header first: the screen reader's
- *  "row 3 of 1001"). */
-function place(node: HTMLElement, places: ReadonlyMap<string, number>): void {
-  const index = places.get(node.dataset.row ?? "");
-  if (index === undefined || node.dataset.index === String(index)) return;
-  node.dataset.index = String(index);
-  node.setAttribute("aria-rowindex", String(index + 2));
-}
-
-const Spacer = memo(function Spacer({ height }: { height: number }) {
-  return <tr className="keys-gap" aria-hidden="true" style={{ height }} />;
-});
 
 /** A press in the recorder keeps focus where it was (the search field): its controls unmount
  *  with it, and focus on one would end on nothing. */
@@ -553,7 +319,9 @@ function withKeys(text: string, keys: readonly string[]) {
       part
     ) : (
       // oxlint-disable-next-line react/no-array-index-key
-      <KeyHint key={index} keys={part.cap} />
+      <kbd key={index} className="keys-recorder-hint-cap">
+        {part.cap}
+      </kbd>
     ),
   );
 }
@@ -680,9 +448,8 @@ function Recorder({
             // oxlint-disable-next-line react/no-array-index-key
             <span key={index} className={`keys-recorder-stroke${group.held ? " held" : ""}`}>
               {group.caps.map((cap) => (
-                // key-hint-allow: the recorder's large caps are the keys being pressed live (each pops in as it goes down), an input display, not a shortcut hint.
                 <kbd key={cap} className="keys-recorder-cap">
-                  {keycapLegend(cap)}
+                  {cap}
                 </kbd>
               ))}
             </span>
@@ -712,7 +479,9 @@ function Recorder({
         </output>
       )}
       <div className="keys-recorder-actions">
-        <span className="keys-recorder-command">{binding.title}</span>
+        <span className="keys-recorder-command" title={binding.title}>
+          {binding.title}
+        </span>
         {prompt ? (
           // The app's recorder answers Escape (Close) and Return (Overwrite); a new shortcut
           // drops the question.
@@ -724,7 +493,7 @@ function Recorder({
               onMouseDown={keepFocus}
               onClick={() => void store.resolveConflict("close")}
             >
-              {withKeys(t("keybindings.page.recorder.closeOnly"), [keycapLegend("Esc")])}
+              {withKeys(t("keybindings.page.recorder.closeOnly"), ["Esc"])}
             </button>
             <button
               type="button"
@@ -733,7 +502,7 @@ function Recorder({
               onMouseDown={keepFocus}
               onClick={() => void store.resolveConflict("overwrite")}
             >
-              {withKeys(t("keybindings.page.recorder.overwrite"), [keycapLegend("↩")])}
+              {withKeys(t("keybindings.page.recorder.overwrite"), ["↩"])}
             </button>
           </span>
         ) : (
@@ -744,7 +513,7 @@ function Recorder({
             onMouseDown={keepFocus}
             onClick={() => store.closeRecording()}
           >
-            {withKeys(t("keybindings.page.recorder.close"), [keycapLegend("Esc"), keycapLegend("↩")])}
+            {withKeys(t("keybindings.page.recorder.close"), ["Esc", "↩"])}
           </button>
         )}
       </div>
@@ -753,9 +522,6 @@ function Recorder({
 }
 
 interface RowProps {
-  /** Its identity (`model.identity`), which the page tracks focus by. */
-  row: string;
-  measure: (element: HTMLElement | null) => void;
   binding: Binding;
   strings: Strings;
   selected: boolean;
@@ -766,17 +532,7 @@ interface RowProps {
   store: KeybindingsStore;
 }
 
-const BindingRow = memo(function BindingRow({
-  row,
-  measure,
-  binding,
-  strings,
-  selected,
-  editing,
-  recording: rowRecording,
-  resettable,
-  store,
-}: RowProps) {
+function BindingRow({ binding, strings, selected, editing, recording: rowRecording, resettable, store }: RowProps) {
   const { t } = strings;
   const recording = rowRecording !== undefined;
   // The row shows the table's keys only (what the app holds): the recorder's own keys (still
@@ -787,11 +543,8 @@ const BindingRow = memo(function BindingRow({
     <tr
       className={classes.filter(Boolean).join(" ")}
       aria-selected={selected}
-      // `data-index` and `aria-rowindex` are written by the page (`place`), not drawn here.
-      ref={measure}
-      data-size={rowSize(binding)}
-      data-row={row}
-      onClick={() => store.select(row)}
+      ref={selected ? revealOnSelect : undefined}
+      onClick={() => store.select(identity(binding))}
     >
       <td className="keys-col-command">
         <span className="keys-command-title">{binding.title}</span>
@@ -808,6 +561,7 @@ const BindingRow = memo(function BindingRow({
             aria-label={
               binding.display ? `${t("keybindings.page.change")}: ${binding.display}` : t("keybindings.page.change")
             }
+            title={t("keybindings.page.change")}
             aria-pressed={recording}
             onClick={(event) => {
               event.stopPropagation();
@@ -917,4 +671,4 @@ const BindingRow = memo(function BindingRow({
       </td>
     </tr>
   );
-});
+}

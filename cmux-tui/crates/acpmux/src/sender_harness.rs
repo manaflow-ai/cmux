@@ -248,13 +248,19 @@ pub fn from_mcp_client(client_info: &Value) -> Option<Value> {
     Some(claim)
 }
 
-/// Moved to `tools_mcp.rs`, the MCP server that reads it; kept here by its old path.
-pub use crate::tools_mcp::note_mcp_client;
+static MCP_CLIENT: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+
+/// Keep the `clientInfo` of this MCP server's `initialize`: one client per server process.
+pub fn note_mcp_client(params: &Value) {
+    if let Some(info) = params.get("clientInfo").filter(|i| i.is_object()) {
+        let _ = MCP_CLIENT.set(info.clone());
+    }
+}
 
 /// The claim an MCP tool's send makes: the environment's, else the MCP client's.
 pub fn of_this_mcp_server() -> Option<Value> {
-    let env = crate::tool_env::var;
-    of_mcp(&env, || chain(lookup, std::process::id()), crate::tools_mcp::mcp_client())
+    let env = |key: &str| std::env::var(key).ok();
+    of_mcp(&env, || chain(lookup, std::process::id()), MCP_CLIENT.get())
 }
 
 /// [`of_this_mcp_server`] over `env`, with `walk` read only when needed.
@@ -409,8 +415,10 @@ pub async fn stamp_checked(prompt: &mut Value, peer_pid: Option<u32>, carried: b
         mux.remove(CHECKED_KEY);
     }
     let (Some(pid), true) = (peer_pid, mux.contains_key(META_KEY)) else { return };
-    let found =
-        crate::stamp_pool::run(move || checked(&chain(lookup, pid), pid, signer)).await.flatten();
+    let found = tokio::task::spawn_blocking(move || checked(&chain(lookup, pid), pid, signer))
+        .await
+        .ok()
+        .flatten();
     if let (Some(found), Some(mux)) =
         (found, prompt.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
     {
@@ -501,11 +509,6 @@ fn ancestors_in(lookup: impl Fn(u32) -> Option<Proc>, pid: u32) -> Vec<u32> {
 /// The parent of `pid`, read for that pid alone (`sender_program.rs` walks the same chain).
 pub(crate) fn parent(pid: u32) -> Option<u32> {
     lookup(pid).map(|p| p.ppid)
-}
-
-/// The executable of `pid`, read for that pid alone (`hub/register.rs` names who asked).
-pub(crate) fn exe(pid: u32) -> Option<String> {
-    lookup(pid).map(|p| p.exe)
 }
 
 /// Where an app bundle keeps its own code: its main executable, its frameworks and helper apps
@@ -690,16 +693,15 @@ impl BundleFiles {
 
 impl FileStamp {
     fn of(path: &std::path::Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
         let meta = std::fs::metadata(path).ok()?;
-        #[cfg(unix)]
-        let (dev, ino, changed) = {
-            use std::os::unix::fs::MetadataExt;
-            (meta.dev(), meta.ino(), (meta.ctime(), meta.ctime_nsec()))
-        };
-        // App bundles and codesign are macOS only; elsewhere the length and mtime are the stamp.
-        #[cfg(not(unix))]
-        let (dev, ino, changed) = (0, 0, (0, 0));
-        Some(Self { dev, ino, len: meta.len(), modified: meta.modified().ok(), changed })
+        Some(Self {
+            dev: meta.dev(),
+            ino: meta.ino(),
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        })
     }
 }
 
@@ -710,6 +712,6 @@ fn parse_signer(codesign: &str) -> Option<String> {
         .map(|a| a.trim().chars().take(MAX_FIELD_CHARS).collect())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sender_harness_tests.rs"]
 mod tests;

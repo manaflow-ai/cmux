@@ -12,7 +12,6 @@ publish moves the Cloud and feat channels; a lane branch's commit-addressed uplo
 """
 from __future__ import annotations
 
-import re
 import sys
 import unittest
 from pathlib import Path
@@ -21,8 +20,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-sys.path.insert(0, str(ROOT / "tests"))
-import workflow_jobs  # noqa: E402
 
 SECRETS_ONLY = {
     "ci-attribution-agent",
@@ -48,40 +45,15 @@ def mints_oidc(workflow: dict, job: dict) -> bool:
 
 
 def records_deployment(workflow: dict, job: object) -> str | None:
-    """The secrets-only environment a job enters while still recording a deployment, plain or as a mapping. GitHub
-    matches environment names without case, so `CI-Bot` is ci-bot."""
-    # workflow_jobs.environment_spec's one shape: None, or {"name": ..., "deployment": ...} as written.
-    environment = workflow_jobs.resolve(job).environment if isinstance(job, dict) else None
-    name = environment.get("name") if environment is not None else None
-    if not isinstance(name, str) or name.casefold() not in SECRETS_ONLY | BASE_ONLY:
+    """The secrets-only environment a job enters while still recording a deployment, plain or as a mapping."""
+    environment = job.get("environment") if isinstance(job, dict) else None
+    name = environment.get("name") if isinstance(environment, dict) else environment
+    if not isinstance(name, str) or name not in SECRETS_ONLY | BASE_ONLY:
         return None
-    want = False if name.casefold() in SECRETS_ONLY else BASE_ONLY_DEPLOYMENT
-    deployment = environment.get("deployment")
-    if deployment == want or (want is not False and narrows_base_only(deployment)):
+    want = False if name in SECRETS_ONLY else BASE_ONLY_DEPLOYMENT
+    if isinstance(environment, dict) and environment.get("deployment") == want:
         return None
     return name
-
-
-BASE_ONLY_CLAUSE = BASE_ONLY_DEPLOYMENT[len("${{ "):-len(" }}")]
-
-
-def narrows_base_only(deployment: object) -> bool:
-    """`${{ A && <the base-branch clause> }}`: a deployment that records on a base branch only, and only when A
-    holds too (a web bundle published for a PR from a base-ref dispatch logs none), is still base-only."""
-    if not isinstance(deployment, str) or not (deployment.startswith("${{ ") and deployment.endswith(" }}")):
-        return False
-    inner = deployment[len("${{ "):-len(" }}")]
-    if "||" in inner:
-        return False
-    return BASE_ONLY_CLAUSE in [part.strip() for part in inner.split("&&")]
-
-
-def environment_names(name: object) -> list[str]:
-    """The environments a name can resolve to: itself, or each quoted result of a `${{ c && 'a' || 'b' }}` choice
-    (a literal right after `&&` or `||`; one compared with `==` is an operand, not a result)."""
-    if isinstance(name, str) and name.startswith("${{"):
-        return re.findall(r"(?:&&|\|\|)\s*'([^']+)'", name)
-    return [name] if isinstance(name, str) else []
 
 
 def offenders() -> list[str]:
@@ -91,7 +63,7 @@ def offenders() -> list[str]:
         for name, job in (workflow.get("jobs") or {}).items():
             environment = records_deployment(workflow, job)
             if environment:
-                want = "false" if environment.casefold() in SECRETS_ONLY else BASE_ONLY_DEPLOYMENT
+                want = "false" if environment in SECRETS_ONLY else BASE_ONLY_DEPLOYMENT
                 found.append(f"{path.name} {name}: environment {environment!r} needs "
                              f"`environment: {{name: ..., deployment: {want}}}`")
     return found
@@ -105,12 +77,9 @@ class SecretsOnlyEnvironmentsLogNoDeployment(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             workflow = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             for name, job in (workflow.get("jobs") or {}).items():
-                environment = workflow_jobs.resolve(job).environment if isinstance(job, dict) else None
-                if environment is not None and environment.get("deployment") is False:
-                    names = environment_names(environment.get("name"))
-                    self.assertTrue(names, f"{path.name} {name}")
-                    for each in names:
-                        self.assertIn(each, SECRETS_ONLY, f"{path.name} {name}")
+                environment = job.get("environment") if isinstance(job, dict) else None
+                if isinstance(environment, dict) and environment.get("deployment") is False:
+                    self.assertIn(environment.get("name"), SECRETS_ONLY, f"{path.name} {name}")
 
     def test_each_form_that_still_records_a_deployment_is_caught(self) -> None:
         self.assertEqual(records_deployment({}, {"environment": "ci-bot"}), "ci-bot")
@@ -121,12 +90,6 @@ class SecretsOnlyEnvironmentsLogNoDeployment(unittest.TestCase):
         self.assertEqual(records_deployment({}, {"environment": "artifacts"}), "artifacts")
         self.assertEqual(records_deployment({}, {"environment": {"name": "artifacts", "deployment": False}}), "artifacts")
         self.assertIsNone(records_deployment({}, {"environment": {"name": "artifacts", "deployment": BASE_ONLY_DEPLOYMENT}}))
-        narrowed = "${{ !inputs.pr && " + BASE_ONLY_CLAUSE + " }}"
-        self.assertIsNone(records_deployment({}, {"environment": {"name": "artifacts", "deployment": narrowed}}))
-        widened = "${{ inputs.pr || " + BASE_ONLY_CLAUSE + " }}"
-        self.assertEqual(records_deployment({}, {"environment": {"name": "artifacts", "deployment": widened}}), "artifacts")
-        self.assertEqual(records_deployment({}, {"environment": {"name": "artifacts", "deployment": True}}), "artifacts")
-        self.assertEqual(environment_names("${{ inputs.f == 'x' && 'ci-bot' || 'release' }}"), ["ci-bot", "release"])
 
 
 if __name__ == "__main__":

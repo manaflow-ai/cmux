@@ -6,10 +6,8 @@ public import Observation
 /// recorded URL and nothing loads until the user reloads (or navigates),
 /// which asks the host (`onStart`) to replace it with a real page. Used for
 /// a page that was loading when cmux quit unexpectedly twice in a row (so it
-/// cannot take the app down on every launch), for a Chromium tab while
-/// Chromium cannot start, and for a restored Chromium tab while its page is
-/// made. It shows the page background, as Chrome does while it loads a tab
-/// restored after a relaunch, never a picture of the run before (cmux#57419).
+/// cannot take the app down on every launch) and for a Chromium tab while
+/// Chromium cannot start.
 @Observable
 public final class DeferredBrowserTab: BrowserTab {
     public let id: BrowserTabID
@@ -23,20 +21,10 @@ public final class DeferredBrowserTab: BrowserTab {
     @ObservationIgnored public weak var keyRouter: (any BrowserKeyRouting)?
     /// Called once, with the URL to open, when the user asks for the page.
     @ObservationIgnored public var onStart: ((URL?) -> Void)?
-    @ObservationIgnored public let contentView = NSView()
-    /// It stands in for a restored tab's page while the page is made (`handOver(to:)`): not a page to drive yet.
-    public let restoresPage: Bool
-    /// The engine's zoom per site, so the chrome's `SiteZoomFollower` gives this stand-in its page's level at once:
-    /// the toolbar's zoom button is in the relaunch's first frame instead of appearing when the page takes over.
-    @ObservationIgnored public let siteZoomLevels: SiteZoomLevels?
-    /// The address the user asked for before the page took over (`.some(nil)`: a reload); nil when none.
-    @ObservationIgnored public private(set) var startRequest: URL??
+    @ObservationIgnored public let contentView: NSView = NSView()
     @ObservationIgnored private var started = false
 
-    public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID = .default, url: URL?, title: String?,
-                restoresPage: Bool = false, siteZoom: SiteZoomLevels? = nil) {
-        self.restoresPage = restoresPage
-        self.siteZoomLevels = siteZoom
+    public init(id: BrowserTabID, engine: BrowserEngineKind, profile: BrowserProfileID = .default, url: URL?, title: String?) {
         self.id = id
         self.engineKind = engine
         self.profileID = profile
@@ -46,18 +34,7 @@ public final class DeferredBrowserTab: BrowserTab {
     private func start(_ url: URL?) {
         guard !started else { return }
         started = true
-        startRequest = .some(url)
         onStart?(url)
-    }
-
-    /// The restored tab's page is here: a load or reload the user asked for meanwhile runs on it. Call after the page
-    /// replaced this one.
-    public func handOver(to page: any BrowserTab) {
-        switch startRequest {
-        case .some(.some(let url)): page.load(url)
-        case .some(.none): page.reload()
-        case nil: break
-        }
     }
 
     public func load(_ url: URL) { start(url) }
@@ -73,11 +50,7 @@ public final class DeferredBrowserTab: BrowserTab {
     }
     public func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult { .none }
     public func clearFind() {}
-    /// Kept, not applied: no page draws yet; the page that takes over follows the same site level.
-    public func setZoom(_ zoom: Double) {
-        let level = BrowserZoom.clamp(zoom)
-        if state.zoom != level { state.zoom = level }
-    }
+    public func setZoom(_ zoom: Double) {}
     public func exitContentFullscreen() {}
     public func showDevTools() {}
     public func close() { started = true }

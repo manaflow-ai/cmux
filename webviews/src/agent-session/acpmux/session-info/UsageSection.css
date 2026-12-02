@@ -3,7 +3,7 @@
    fills only its own button, never the row around it. */
 .acpmux-session-info-usage {
   min-width: 0;
-  padding-bottom: var(--ds-space-fixed-1);
+  padding-bottom: 4px;
 }
 .acpmux-session-info-usage__value {
   color: var(--agent-text);
@@ -18,9 +18,9 @@
 .acpmux-session-info-usage__head {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   height: 28px;
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
 }
 .acpmux-session-info-usage__title {
   color: var(--agent-muted);
@@ -28,7 +28,7 @@
 }
 .acpmux-session-info-usage__sort {
   display: flex;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   min-width: 0;
   margin: 0 0 0 auto;
   padding: 0;
@@ -36,7 +36,7 @@
 }
 .acpmux-session-info-usage__sort-option {
   height: 20px;
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -49,7 +49,7 @@
   color: var(--agent-text);
 }
 .acpmux-session-info-usage__sort-option[aria-pressed="true"] {
-  background: var(--ds-color-selection);
+  background: color-mix(in srgb, var(--agent-text) 8%, transparent);
   color: var(--agent-text);
 }
 .acpmux-session-info-usage__sort-option:focus-visible {
@@ -59,7 +59,7 @@
 .acpmux-session-info-usage__action {
   flex: none;
   height: 20px;
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
   border: 0;
   border-radius: 5px;
   background: transparent;
@@ -69,16 +69,11 @@
   letter-spacing: var(--text-detail--letter-spacing);
 }
 .acpmux-session-info-usage__action:hover:not(:disabled) {
-  background: var(--ds-surface-hover);
+  background: color-mix(in srgb, var(--agent-text) 7%, transparent);
   color: var(--agent-text);
 }
 .acpmux-session-info-usage__action:disabled {
   opacity: 0.5;
-}
-/* Why the action is off, beside it in the quieter ink (a disabled button gets no hover). */
-.acpmux-session-info-usage__soon {
-  min-width: 0;
-  color: var(--agent-muted);
 }
 .acpmux-session-info-usage__action:focus-visible {
   outline: 1.5px solid var(--agent-text);

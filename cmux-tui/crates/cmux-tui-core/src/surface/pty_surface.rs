@@ -131,7 +131,7 @@ impl PtySurface {
 
     pub(super) fn broadcast_attach_output(&self, bytes: &[u8]) -> bool {
         cmux_flow_trace::hop_on_traced("daemon.output.attach", self.flow_terminal_id());
-        self.snapshot_position.add_output(bytes);
+        self.snapshot_position.add_output(bytes.len());
         let mut taps = self.taps.lock().unwrap();
         if taps.is_empty() {
             return false;
@@ -168,70 +168,8 @@ impl PtySurface {
     }
 
     /// Send `frame` to replay viewers only; snapshot viewers are untouched.
-    pub(super) fn broadcast_attach_frame_to_replay_taps(
-        &self,
-        frame: AttachFrame,
-        windows: &TapWindowReplays,
-    ) {
-        self.taps
-            .lock()
-            .unwrap()
-            .retain(|tap| tap.is_snapshot() || tap.try_send(windows.frame_for(tap, &frame)));
-    }
-
-    /// A replacement replay (`ResizedWithColors`) for each history window the
-    /// byte viewers hold (`history_window`), built from `term` under its
-    /// lock: a viewer that attached with `replay_history_rows` gets its own
-    /// window of the reflowed terminal, not `frame`'s whole history. One
-    /// replay per distinct window; none when no viewer holds one.
-    pub(super) fn tap_window_replays_locked(
-        &self,
-        term: &mut Terminal,
-        frame: &AttachFrame,
-    ) -> TapWindowReplays {
-        let AttachFrame::ResizedWithColors { cols, rows, colors, .. } = frame else {
-            return TapWindowReplays::default();
-        };
-        let mut windows = Vec::<HistoryWindow>::new();
-        for tap in self.taps.lock().recover_poison().iter() {
-            if let Some(window) = tap.history
-                && !windows.contains(&window)
-                && !tap.is_snapshot()
-            {
-                windows.push(window);
-            }
-        }
-        let replays = windows
-            .into_iter()
-            .map(|window| {
-                // A replay that cannot be built leaves this viewer `frame`'s.
-                let replay = window_replay_locked(term, Some(window)).ok().map(
-                    |(replay, history_rows_omitted, _)| AttachFrame::ResizedWithColors {
-                        cols: *cols,
-                        rows: *rows,
-                        replay: replay.bytes.into(),
-                        kitty_image_aliases: replay.kitty_image_aliases,
-                        kitty_state: replay.kitty_state,
-                        colors: colors.clone(),
-                        pending_sequence: replay.pending_sequence.into(),
-                        history_rows_omitted,
-                    },
-                );
-                (window, replay)
-            })
-            .collect();
-        TapWindowReplays(replays)
-    }
-
-    /// Send a replacement replay to every byte viewer, each its own history
-    /// window (`tap_window_replays_locked`), under the terminal lock.
-    pub(super) fn broadcast_resized_locked(&self, term: &mut Terminal, frame: AttachFrame) {
-        let windows = self.tap_window_replays_locked(term, &frame);
-        self.snapshot_position.observe_frame(&frame);
-        self.taps
-            .lock()
-            .recover_poison()
-            .retain(|tap| tap.try_send(windows.frame_for(tap, &frame)));
+    pub(super) fn broadcast_attach_frame_to_replay_taps(&self, frame: AttachFrame) {
+        self.taps.lock().unwrap().retain(|tap| tap.is_snapshot() || tap.try_send(frame.clone()));
     }
 
     /// Disconnect replay viewers (they reattach from fresh state); snapshot
@@ -297,7 +235,7 @@ impl PtySurface {
         if !replay.pending_sequence.is_empty() {
             self.cancel_taps_without_pending_support();
         }
-        let frame = AttachFrame::ResizedWithColors {
+        self.broadcast_attach_frame(AttachFrame::ResizedWithColors {
             cols: term.cols(),
             rows: term.rows(),
             replay: replay.bytes.into(),
@@ -305,9 +243,7 @@ impl PtySurface {
             kitty_state: replay.kitty_state,
             colors,
             pending_sequence: replay.pending_sequence.into(),
-            history_rows_omitted: None,
-        };
-        self.broadcast_resized_locked(term, frame);
+        });
     }
 
     /// Emit at most one latest effective palette snapshot per frame cadence.
@@ -356,15 +292,6 @@ impl PtySurface {
     pub(super) fn request_frame_from_reader(&self, generation: u64) {
         self.frame_requests.request(generation, false);
         self.mark_output_dirty();
-        // `SurfaceOutput` is published once until a renderer takes the
-        // output; the held screen detector's watch and the wake echo mark
-        // need every output.
-        if let Some(mux) = self.mux.upgrade() {
-            mux.note_terminal_output_for_echo(self.event_surface_id);
-            if crate::mux::journal_plugin_demand_tapped() {
-                mux.note_journal_plugin_demand_output(self.event_surface_id);
-            }
-        }
     }
 
     /// Apply one replacement to the terminal stream and publish its revision.
@@ -449,7 +376,7 @@ impl PtySurface {
     /// terminal lock is held.
     pub(super) fn build_producer_frame(
         &self,
-        mut term: MirrorGuard<'_>,
+        mut term: RankedGuard<'_, Box<Terminal>>,
         generation: u64,
     ) -> ghostty_vt::Result<bool> {
         let built = self.build_frame_locked(&mut term, generation, true);
@@ -609,12 +536,12 @@ impl PtySurface {
     /// `Mux::state` (mux events take it). Render taps already got the move,
     /// ordered before the frame. Returns whether the geometry changed.
     pub(super) fn publish_geometry_commit(&self, commit: GeometryCommit) -> bool {
-        if commit.scroll.is_some()
+        if let Some((offset, at_bottom)) = commit.scroll
             && let Some(mux) = self.mux.upgrade()
         {
-            // The move was recorded under the terminal lock. Publish the
-            // newest recorded position, including any intervening scroll.
-            self.frame_requests.flush_scroll(&mux, self.event_surface_id);
+            // Not output's move: it replaces a position output deferred to
+            // the next frame, so that older one is never published after it.
+            self.frame_requests.publish_scroll_now(&mux, self.event_surface_id, offset, at_bottom);
         }
         commit.changed
     }
@@ -787,13 +714,13 @@ impl PtySurface {
         });
         let generation = self.render_generation.fetch_add(1, Ordering::AcqRel) + 1;
         let _ = self.build_frame_locked(&mut term, generation, true);
-        // A direct PTY's reader schedules the frame producer to flush the
-        // recorded position: this caller may hold `Mux::state`.
+        // A direct PTY's reader publishes the bus event, in order with the
+        // output events it publishes: this caller may hold `Mux::state`.
         #[cfg(unix)]
         if let Some(output) = local_output.as_mut()
-            && scroll.take().is_some()
+            && let Some(position) = scroll.take()
         {
-            output.queue_scroll_changed(generation);
+            output.queue_scroll_changed(generation, position);
         }
         if let Some(replay) = replay {
             let defaults = self.mux.upgrade().map(|mux| mux.default_colors()).unwrap_or_default();
@@ -815,18 +742,16 @@ impl PtySurface {
                 kitty_state: replay.kitty_state,
                 colors,
                 pending_sequence: replay.pending_sequence.into(),
-                history_rows_omitted: None,
             };
-            let windows = self.tap_window_replays_locked(&mut term, &frame);
             if grid_changed {
-                self.publish_resize_locked(&term, Some(frame), &windows);
+                self.publish_resize_locked(&term, Some(frame));
             } else {
                 // A cell-pixel-only change reflows nothing: snapshot viewers
                 // keep their grid and generation.
-                self.broadcast_attach_frame_to_replay_taps(frame, &windows);
+                self.broadcast_attach_frame_to_replay_taps(frame);
             }
         } else if grid_changed {
-            self.publish_resize_locked(&term, None, &TapWindowReplays::default());
+            self.publish_resize_locked(&term, None);
         }
         // Geometry changes are terminal-stream transitions too. Publish the
         // revision before releasing the parser lock so screen snapshots have
@@ -865,19 +790,4 @@ fn send_to_each(taps: &mut Vec<AttachTap>, frame: AttachFrame) {
         index = index.saturating_add(1);
         send.is_some_and(|send| tap.try_send(send))
     });
-}
-
-/// The replacement replays of a resize or resync for the byte viewers that
-/// hold a history window ([`PtySurface::tap_window_replays_locked`]).
-#[derive(Default)]
-pub(super) struct TapWindowReplays(Vec<(HistoryWindow, Option<AttachFrame>)>);
-
-impl TapWindowReplays {
-    /// What `tap` gets in place of `frame`: its window's replay, else `frame`.
-    pub(super) fn frame_for(&self, tap: &AttachTap, frame: &AttachFrame) -> AttachFrame {
-        tap.history
-            .and_then(|window| self.0.iter().find(|(held, _)| *held == window))
-            .and_then(|(_, replay)| replay.clone())
-            .unwrap_or_else(|| frame.clone())
-    }
 }

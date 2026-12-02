@@ -49,10 +49,7 @@ import {
 } from "./ledgerModel";
 import { isOlderDaemon } from "../queue/queueModel";
 import { UNKNOWN } from "../usageStats";
-import type { LedgerCache } from "./ledgerCache";
 import "./ledger.css";
-import { intl } from "../../../ui/intl";
-import { WithFacts } from "../chips/FactsHoverCard";
 
 /// How rows read (gallery `agent-pane.costs`): `bars` a label over a share bar with the cost at the
 /// end (shipped), `table` a column per measure, `stacked` the bar beneath a two-line label.
@@ -65,6 +62,22 @@ type LedgerState =
   | { phase: "failed"; reply?: LedgerReply };
 
 const ROW_HEIGHT: Record<LedgerLook, number> = { bars: 52, table: 36, stacked: 60 };
+
+/// Tokens in: uncached input plus cache writes, never cache reads.
+type LedgerView = { range: LedgerRange; group: LedgerGroup; reply?: LedgerReply };
+
+/// What Costs last showed, kept by History (newtab/HistoryScreen.tsx) while another tab shows.
+export type LedgerCache = { view(): LedgerView | undefined; keep(view: LedgerView): void };
+
+export function createLedgerCache(): LedgerCache {
+  let view: LedgerView | undefined;
+  return {
+    view: () => view,
+    keep: (next) => {
+      view = next;
+    },
+  };
+}
 
 /// What the note line says after a Save.
 type SaveWord = "saved" | "copied" | "failed";
@@ -285,7 +298,7 @@ export function LedgerScreen({
         {fromCache !== undefined && fromCache > 0 && (
           <span>
             {t("ledger.cacheShare", {
-              share: intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(fromCache),
+              share: new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(fromCache),
             })}
           </span>
         )}
@@ -314,8 +327,8 @@ export function LedgerScreen({
             {/* Whole numbers: a compact 5K of 6K would hide how many are missing. */}
             {saved?.shortfall && saveNotice !== "failed"
               ? ` · ${t("ledger.export.partial", {
-                  shown: intl.NumberFormat(locale).format(saved.shortfall.shown),
-                  total: intl.NumberFormat(locale).format(saved.shortfall.total),
+                  shown: new Intl.NumberFormat(locale).format(saved.shortfall.shown),
+                  total: new Intl.NumberFormat(locale).format(saved.shortfall.total),
                 })}`
               : null}
           </output>
@@ -400,7 +413,7 @@ function fromCacheText(totals: LedgerTotals, locale: string): string {
   const share = cacheShare(totals);
   return share === undefined
     ? UNKNOWN
-    : intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(share);
+    : new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 }).format(share);
 }
 
 const SOURCE_KEY: Record<
@@ -451,23 +464,16 @@ const Line = memo(function Line({
     look === "table" ? (
       <>
         {/* The tooltip keeps the cache counts where a narrow page drops their columns. */}
-        <WithFacts
-          facts={[
-            {
-              value: `${label}\n${t("ledger.row.cache", {
-                read: formatCount(totals.cacheReadTokens, locale),
-                write: formatCount(totals.cacheWriteTokens, locale),
-              })} · ${fromCache}`,
-            },
-          ]}
+        <span
+          className="cst-label"
+          title={`${label}\n${t("ledger.row.cache", {
+            read: formatCount(totals.cacheReadTokens, locale),
+            write: formatCount(totals.cacheWriteTokens, locale),
+          })} · ${fromCache}`}
         >
-          {(facts) => (
-            <span {...facts} className="cst-label">
-              {label}
-            </span>
-          )}
-        </WithFacts>
-        <span className="cst-num">
+          {label}
+        </span>
+        <span className="cst-num" title={source}>
           {cost}
           <SourceMark source={line.source} />
         </span>
@@ -493,7 +499,7 @@ const Line = memo(function Line({
           <span className="cst-label">{label}</span>
           <span className="cst-detail">{line.detail ? `${line.detail} · ${meta}` : meta}</span>
         </span>
-        <span className="cst-cost">
+        <span className="cst-cost" title={source}>
           {cost}
           <SourceMark source={line.source} />
         </span>

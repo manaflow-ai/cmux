@@ -12,12 +12,9 @@ import Testing
         let ws = first.workspaces[0]
         first.noteOpened(tabID: "t-docs", in: ws.id)
 
-        // A new store over the same defaults is a relaunch: the tab on screen is
-        // remembered (the relaunch restore asks for it), but a plain open no longer
-        // starts there (`OpeningTabTests`).
+        // A new store over the same defaults is a relaunch.
         let relaunched = AppStore.mock(tabMemory: TabMemory(defaults: defaults))
-        #expect(relaunched.lastTabByWorkspace[ws.id] == "t-docs")
-        #expect(relaunched.openingTab(for: relaunched.workspaces[0])?.id == "t-claude")
+        #expect(relaunched.openingTab(for: relaunched.workspaces[0])?.id == "t-docs")
     }
 
     @Test func forgottenTabFallsBackToFirst() {

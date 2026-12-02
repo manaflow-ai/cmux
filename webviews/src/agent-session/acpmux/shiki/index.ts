@@ -10,7 +10,9 @@ import { createJavaScriptRegexEngine } from "@shikijs/engine-javascript";
 export * from "@shikijs/core";
 export { createJavaScriptRegexEngine };
 
-export { createOnigurumaEngine } from "./engine/oniguruma";
+export function createOnigurumaEngine(): never {
+  throw new Error("The agent pane highlights with the JavaScript regex engine only");
+}
 
 import { HIGHLIGHTED_LANGUAGES } from "../shikiLanguages";
 

@@ -8,7 +8,6 @@ import { JSDOM } from "jsdom";
 import { act, useState } from "react";
 import type { Root } from "react-dom/client";
 import { until } from "./support/until";
-import { teardownDom } from "./support/domTeardown";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -76,8 +75,12 @@ afterEach(() => {
   dom.window.localStorage.clear();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 type Sent = { method: "model" | "harness" | "effort"; value: string };
@@ -249,10 +252,7 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
   const card = dom.window.document.querySelector<HTMLElement>(".acpmux-cols-card");
   expect(card, "the account card").not.toBeNull();
   const labels = [
-    // The card is its own popover beside the menu (cmux#66084), so its rows sit outside .acpmux-cols.
-    ...dom.window.document.querySelectorAll<HTMLElement>(
-      ".acpmux-cols .acpmux-cols-row, .acpmux-cols button, .acpmux-cols-card .acpmux-cols-row, .acpmux-cols-card button",
-    ),
+    ...dom.window.document.querySelectorAll<HTMLElement>(".acpmux-cols .acpmux-cols-row, .acpmux-cols button"),
   ].map((item) => item.textContent);
   expect(labels).toContain("Log In");
   expect(labels).toContain(`Sign in to ${codex.name}…`);
@@ -284,9 +284,10 @@ test("a search lists a signed-out harness's models after the ready ones, and a p
     setValue.call(input, "gpt");
     input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
-  // A signed-out row says so in its description (its tooltip is the name alone); only Codex is signed out here.
-  const codexRows = modelRows().filter((row) => row.getAttribute("aria-description") === "Signed out");
+  // A searched row's title is its name, its harness, then its provider ("GPT 5.3 Codex" is a model).
+  const codexRows = modelRows().filter((row) => row.title.split(" · ")[1] === "Codex");
   expect(codexRows.length).toBeGreaterThan(0);
+  expect(codexRows.every((row) => row.title.includes("Signed out"))).toBe(true);
   const headings = [...dom.window.document.querySelectorAll(".acpmux-cols .acpmux-cols-group")].map(
     (heading) => heading.textContent,
   );
@@ -316,13 +317,10 @@ test("the running chat's own harness keeps its models", async () => {
   await act(async () => {
     openQuickPicker();
   });
-  // A started chat opens the shared picker, rail and all (cmux#55750); its own harness's tab still
-  // lists its models, never Log In in their place.
-  const codex = tabFor("Codex");
-  expect(codex, "the running harness's rail tab").toBeDefined();
-  expect(codex!.getAttribute("aria-selected")).toBe("true");
+  // A started chat's harness is fixed: its menu has no rail, only that harness's models.
+  expect(dom.window.document.querySelector(".acpmux-quick-rail")).toBeNull();
   expect(modelRows().length).toBeGreaterThan(0);
-  expect(columnRows().map((row) => row.textContent)).not.toContain("Log In");
+  expect(dom.window.document.querySelector(".acpmux-quick-menu")?.textContent).not.toContain("Log In");
 });
 
 test("Starred lists no model of a signed-out harness", async () => {

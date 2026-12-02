@@ -25,10 +25,6 @@ is reachable."). FAKE_CLAUDE_IGNORE_SWITCH=1 models a Claude Code that renamed o
 switch: messaging stays on whatever `CLAUDE_CODE_HARBOR_KITE` says. A logged call has its tool
 result as `output`.
 
-FAKE_AUTO_RESULTS=1 also writes each call's stream-json lines as Claude Code does: the assistant's
-`tool_use` before the hooks fire, and the user's `tool_result` after (a `Read` returns the file's
-text, a `Bash` its stdout; a denied call is an error result with the reason).
-
 A prompt "peer-hold: <JSON>" writes Claude Code's `system/peer_message_hold` line with the JSON's
 fields (`state`, `message_uuid`, `from`, `from_name`, `cause`, `outcome`, `lane`) and ends the turn.
 """
@@ -59,49 +55,6 @@ if MESSAGING and REGISTRY:
     atexit.register(lambda: os.path.exists(ENTRY) and os.remove(ENTRY))
 
 
-# A copy of _state() and _exited() from tests/process_gone.py, the canonical helper: this stand-in runs
-# from a scratch copy (cpu_class.rs) where that file cannot be loaded by path. Signal 0 alone is wrong here,
-# since a dead peer that is not reaped yet (a zombie) still answers it.
-# tests/test_lint_process_gone_checks.py fails when the two copies differ; change both together.
-def _state(pid):
-    """PID's one-letter process state ("Z" for a zombie), or "" when no process has it, or None when unknown.
-
-    Linux reads /proc; macOS has no /proc, so `ps -o stat= -p PID` answers there (and on Linux without /proc)."""
-    try:
-        with open("/proc/%d/stat" % pid) as f:
-            stat = f.read()
-        return stat[stat.rindex(")") + 2:][:1]
-    except FileNotFoundError:
-        if os.path.isdir("/proc/self"):
-            return ""  # /proc works and has no entry: the pid is gone
-    except (OSError, ValueError):
-        pass
-    try:
-        out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out.stdout.strip()[:1]  # ps prints nothing (and exits 1) for a pid it does not know
-
-
-def _exited(pid):
-    """True when PID is gone or a zombie, False when it runs, None when it cannot be told."""
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    except PermissionError:
-        pass  # another user's process: its state still answers below
-    state = _state(pid)
-    if state is None:
-        return None
-    return state in ("", "Z", "X")
-
-
-def died(pid):
-    """True when PID has exited (gone, or a zombie) now: tests/process_gone.py's died(), without the wait."""
-    return _exited(pid) is True
-
-
 def peers():
     """The other live sessions of the peer registry, by name."""
     names = []
@@ -109,8 +62,9 @@ def peers():
         try:
             with open(os.path.join(REGISTRY, entry)) as f:
                 record = json.load(f)
-            if record["pid"] == os.getpid() or died(record["pid"]):
+            if record["pid"] == os.getpid():
                 continue
+            os.kill(record["pid"], 0)
         except (OSError, ValueError, KeyError):
             continue
         names.append(record["name"])
@@ -230,19 +184,9 @@ def native_message(tool, tool_input):
     return json.dumps({"success": False, "message": "No agent named '%s' is reachable." % to})
 
 
-RESULTS = os.environ.get("FAKE_AUTO_RESULTS") == "1"
-
-
 def run(tool, tool_input, cwd):
     if tool in ("ListAgents", "SendMessage"):
         return native_message(tool, tool_input)
-    if RESULTS and tool == "Read":
-        with open(tool_input["file_path"]) as f:
-            return "".join("%6d\t%s" % (n, l) for n, l in enumerate(f, 1))
-    if RESULTS and tool == "Bash":
-        return subprocess.run(["sh", "-c", tool_input.get("command", "")], cwd=cwd,
-                              stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              check=False).stdout
     if tool == "Bash":
         subprocess.run(["sh", "-c", tool_input.get("command", "")], cwd=cwd, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
@@ -262,19 +206,9 @@ def turn(text):
                 runs, reason = False, "No such tool available: ListAgents"
                 del GATE_MS[:]
             else:
-                if RESULTS:
-                    send({"type": "assistant", "session_id": SESSION, "parent_tool_use_id": None,
-                          "message": {"id": "msg_auto_%d" % i, "role": "assistant", "content": [
-                              {"type": "tool_use", "id": "toolu_auto_%d" % i, "name": tool,
-                               "input": tool_input}]}})
                 runs, reason = judge(tool, tool_input, "toolu_auto_%d" % i, cwd)
             if runs:
                 output = run(tool, tool_input, cwd)
-            if RESULTS and not (tool == "ListAgents" and not MESSAGING):
-                send({"type": "user", "session_id": SESSION, "parent_tool_use_id": None,
-                      "message": {"role": "user", "content": [
-                          {"type": "tool_result", "tool_use_id": "toolu_auto_%d" % i,
-                           "content": output if runs else reason, "is_error": not runs}]}})
             record = {"tool": tool, "input": tool_input, "ran": runs, "reason": reason,
                       "output": output, "hookMs": list(GATE_MS)}
             lines.append(json.dumps(record))

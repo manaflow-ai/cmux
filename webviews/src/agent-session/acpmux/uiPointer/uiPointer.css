@@ -51,14 +51,14 @@
   flex-direction: column;
   gap: 0;
   width: max-content;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
 }
 
 .cmux-ui-pointer-label__head,
 .cmux-ui-pointer-label__styles {
   display: flex;
   align-items: baseline;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   min-width: 0;
   white-space: nowrap;
 }
@@ -121,12 +121,12 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: var(--ds-space-fixed-1) var(--ds-space-fixed-3);
+  gap: 4px 12px;
   width: max-content;
   /* One line wherever it fits; it wraps its keys under the text only in a narrow pane. */
   max-width: calc(100vw - 8px);
   margin-inline: auto;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
 }
 
 .cmux-ui-pointer-hint[data-edge="top"] {
@@ -139,15 +139,24 @@
 
 .cmux-ui-pointer-hint__keys {
   display: flex;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   color: var(--agent-muted);
 }
 
 .cmux-ui-pointer-hint__key {
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   white-space: nowrap;
+}
+
+.cmux-ui-pointer-kbd {
+  padding: 0 4px;
+  border: var(--tooltip-rim-width, 1px) solid color-mix(in srgb, var(--agent-text) 20%, transparent);
+  border-radius: 4px;
+  color: var(--agent-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-caption);
 }
 
 /* The label moves with the outline: one short glide between elements, from where it is now. The
@@ -174,10 +183,4 @@
     backdrop-filter: none;
     background: var(--surface-popup, var(--agent-page-bg));
   }
-}
-/* Liquid Glass off (appearance.liquidGlass): the same solid label. */
-:where(:root[data-glass="off"]) :is(.cmux-ui-pointer-label, .cmux-ui-pointer-hint) {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  background: var(--surface-popup, var(--agent-page-bg));
 }

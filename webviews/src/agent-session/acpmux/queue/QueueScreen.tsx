@@ -7,27 +7,17 @@
 // question opens its chat, whose card asks the whole of it. An answer goes the way Needs you sends
 // it; its row leaves in the frame the person decides and closes up over the house settle, and a
 // refusal brings it back with the reason under it.
-import React, {
-  createContext,
-  memo,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { age } from "../homeListsModel";
-import { useT } from "../i18n";
-import { KeyHint } from "../../../ui/KeyHint";
-import { AgentMark } from "../tabMarks";
+import { useT, type Translate } from "../i18n";
+import { Keycap } from "../Keycap";
+import { AgentMark } from "../NewTabPage";
 import type { NeedsYouAnswer } from "../needsYou/model";
+import { formatCost } from "../ledger/ledgerModel";
 import { SHORTCUT_ACTIONS, useShortcut } from "../shortcuts";
-import { queueAnswers, queueCommand, queueReasons, type QueueItem } from "./queueModel";
+import { queueAnswers, queueCommand, queueReasons, type QueueItem, type QueueReason } from "./queueModel";
 import { useQueue, type QueueCache } from "./useQueue";
 import { paneComments, useComments, type Comments } from "./comments";
-import { reasonText } from "./queueReasonText";
 import "./queue.css";
 
 /// How a row reads (gallery `agent-pane.review-queue`): `inbox` two lines with the answers on the
@@ -66,10 +56,6 @@ type Props = QueueActions & {
 type Notice = { tone: "ok" | "error"; text: string };
 
 const NO_ITEMS: QueueItem[] = [];
-
-/// The time the rows' ages count to (the read's, or the gallery's): a context, so a new read's time
-/// draws the age labels alone, not every row.
-const QueueNow = createContext<number | undefined>(undefined);
 const rowId = (id: string) => `wq-row-${id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
 
 export function QueueScreen({
@@ -99,13 +85,6 @@ export function QueueScreen({
   const lastIndex = useRef(0);
   const list = useRef<HTMLDivElement>(null);
 
-  // The actions History hands in are new on each of the pane's renders: the rows get stable ones
-  // that call the latest, so a pane render draws no row.
-  const actions = useRef({ answer, verdict, open });
-  useLayoutEffect(() => {
-    actions.current = { answer, verdict, open };
-  });
-  const openItem = useCallback((item: QueueItem) => actions.current.open(item), []);
   const reply = "reply" in state ? state.reply : undefined;
   const all = useMemo(() => reply?.items ?? NO_ITEMS, [reply]);
   const items = useMemo(() => all.filter((item) => !answered.has(item.id)), [all, answered]);
@@ -161,10 +140,10 @@ export function QueueScreen({
   const give = useCallback(
     (item: QueueItem, choice: NeedsYouAnswer | undefined) => {
       if (!choice) return false;
-      settle(item, () => actions.current.answer(item, choice), t("waiting.answerFailed"));
+      settle(item, () => answer(item, choice), t("waiting.answerFailed"));
       return true;
     },
-    [settle, t],
+    [answer, settle, t],
   );
 
   const sendVerdict = useCallback(
@@ -177,7 +156,7 @@ export function QueueScreen({
       settle(
         item,
         async () => {
-          const reply = await actions.current.verdict(item, kind, text);
+          const reply = await verdict(item, kind, text);
           // The chat did not get the words: say where they went (historyPages.ts `verdict`).
           const copied = (reply as { commentCopied?: unknown } | null)?.commentCopied;
           if (copied === true) setNotice({ tone: "ok", text: t("waiting.commentCopied") });
@@ -191,7 +170,7 @@ export function QueueScreen({
       );
       list.current?.focus({ preventScroll: true });
     },
-    [settle, t, comments],
+    [settle, verdict, t, comments],
   );
 
   const runExport = useCallback(() => {
@@ -221,7 +200,7 @@ export function QueueScreen({
         return true;
       }
       if (!current) return false;
-      openItem(current);
+      open(current);
       return true;
     })();
     if (handled) event.preventDefault();
@@ -245,7 +224,7 @@ export function QueueScreen({
         queueAnswers(current).find((each) => each.tone === kind),
       )
     )
-      openItem(current);
+      open(current);
   };
   useEffect(() => {
     const events = [
@@ -259,10 +238,6 @@ export function QueueScreen({
   }, []);
   const allowKey = useShortcut(SHORTCUT_ACTIONS.permissionAllowOnce);
   const denyKey = useShortcut(SHORTCUT_ACTIONS.permissionDeny);
-  const cancelComment = useCallback(() => {
-    setComment(undefined);
-    list.current?.focus({ preventScroll: true });
-  }, [setComment]);
 
   const status =
     state.phase === "older"
@@ -303,33 +278,35 @@ export function QueueScreen({
         aria-keyshortcuts="j k Enter x"
         onKeyDown={onKeyDown}
       >
-        <QueueNow.Provider value={now ?? reply?.now}>
-          <ul className="wq-rows" aria-label={t("waiting.title")}>
-            {/* An answered row stays until acpmux drops it, collapsed: it leaves over the settle and the
+        <ul className="wq-rows" aria-label={t("waiting.title")}>
+          {/* An answered row stays until acpmux drops it, collapsed: it leaves over the settle and the
             rows below close up with it, never in a jump. */}
-            {all.map((item) => (
-              <Row
-                key={item.id}
-                item={item}
-                leaving={answered.has(item.id)}
-                enters={!firstRead.current?.has(item.id)}
-                look={look}
-                selected={item === current}
-                failure={failures.get(item.id)}
-                comment={comment?.id === item.id ? comment.text : undefined}
-                onSelect={setSelected}
-                onOpen={openItem}
-                onAnswer={give}
-                allowKey={allowKey}
-                denyKey={denyKey}
-                onVerdict={sendVerdict}
-                onComment={setComment}
-                onOpenComment={comments.open}
-                onCancel={cancelComment}
-              />
-            ))}
-          </ul>
-        </QueueNow.Provider>
+          {all.map((item) => (
+            <Row
+              key={item.id}
+              item={item}
+              leaving={answered.has(item.id)}
+              enters={!firstRead.current?.has(item.id)}
+              look={look}
+              now={now ?? reply?.now}
+              selected={item === current}
+              failure={failures.get(item.id)}
+              comment={comment?.id === item.id ? comment.text : undefined}
+              onSelect={setSelected}
+              onOpen={open}
+              onAnswer={give}
+              allowKey={allowKey}
+              denyKey={denyKey}
+              onVerdict={sendVerdict}
+              onComment={setComment}
+              onOpenComment={comments.open}
+              onCancel={() => {
+                setComment(undefined);
+                list.current?.focus({ preventScroll: true });
+              }}
+            />
+          ))}
+        </ul>
         {/* One status line, always the same height, so the list never moves when a read lands. */}
         <div className="wq-status" aria-live="polite">
           {status}
@@ -349,28 +326,28 @@ export function QueueScreen({
       <div className="wq-foot">
         <div className="wq-keys">
           <span>
-            <KeyHint keys="j" aria-hidden="true" />
-            <KeyHint keys="k" aria-hidden="true" />
+            <Keycap>j</Keycap>
+            <Keycap>k</Keycap>
             {t("waiting.key.move")}
           </span>
           <span>
-            <KeyHint keys="↩" aria-hidden="true" />
+            <Keycap>↩</Keycap>
             {t("waiting.key.open")}
           </span>
           {allowKey && (
             <span>
-              <KeyHint keys={allowKey} aria-hidden="true" />
+              <Keycap>{allowKey}</Keycap>
               {t("waiting.key.allow")}
             </span>
           )}
           {denyKey && (
             <span>
-              <KeyHint keys={denyKey} aria-hidden="true" />
+              <Keycap>{denyKey}</Keycap>
               {t("waiting.key.deny")}
             </span>
           )}
           <span>
-            <KeyHint keys="x" aria-hidden="true" />
+            <Keycap>x</Keycap>
             {t("waiting.key.export")}
           </span>
         </div>
@@ -405,11 +382,27 @@ function withoutId(set: ReadonlySet<string>, id: string): ReadonlySet<string> {
   return next;
 }
 
+export function reasonText(reason: QueueReason, t: Translate): string {
+  switch (reason.kind) {
+    case "blocksTurn":
+      return t("waiting.reason.blocksTurn");
+    case "queuedPrompts":
+      return t("waiting.reason.queuedPrompts", { n: reason.n });
+    case "subsessions":
+      return t("waiting.reason.subsessions", { n: reason.n });
+    case "costUsd":
+      return t("waiting.reason.costUsd", { cost: formatCost(reason.usd, document.documentElement.lang || undefined) });
+    case "age":
+      return t("waiting.reason.age");
+  }
+}
+
 type RowProps = {
   item: QueueItem;
   leaving: boolean;
   enters: boolean;
   look: QueueLook;
+  now?: number;
   selected: boolean;
   failure?: string;
   comment?: string;
@@ -433,6 +426,7 @@ const Row = memo(function Row({
   leaving,
   enters,
   look,
+  now,
   selected,
   failure,
   comment,
@@ -449,6 +443,7 @@ const Row = memo(function Row({
   const t = useT();
   const answers = queueAnswers(item);
   const reasons = queueReasons(item);
+  const when = age(item.at, now, t);
   const where = item.host ?? t("waiting.thisMac");
   const showsAnswers = look === "cards" || selected;
   const acceptKey = selected ? allowKey : undefined;
@@ -480,7 +475,7 @@ const Row = memo(function Row({
             <span className="wq-kind">{t(`waiting.kind.${item.kind}`)}</span>
             <span className="wq-ask">{item.ask || item.title}</span>
             <span className="wq-fill" />
-            <QueueAge at={item.at} />
+            {when && <span className="wq-meta wq-age">{when}</span>}
           </div>
           {look !== "compact" && (
             <div className="wq-line wq-sub">
@@ -514,7 +509,7 @@ const Row = memo(function Row({
                     aria-keyshortcuts={acceptKey}
                     onClick={() => onVerdict(item, "accept")}
                   >
-                    {acceptKey && <KeyHint keys={acceptKey} aria-hidden="true" />}
+                    {acceptKey && <Keycap>{acceptKey}</Keycap>}
                     {t("waiting.pr.accept")}
                   </button>
                   <button
@@ -524,7 +519,7 @@ const Row = memo(function Row({
                     aria-keyshortcuts={changesKey}
                     onClick={() => onOpenComment(item.id)}
                   >
-                    {changesKey && <KeyHint keys={changesKey} aria-hidden="true" />}
+                    {changesKey && <Keycap>{changesKey}</Keycap>}
                     {t("waiting.pr.changes")}
                   </button>
                 </>
@@ -541,7 +536,7 @@ const Row = memo(function Row({
                       aria-keyshortcuts={key}
                       onClick={() => onAnswer(item, each)}
                     >
-                      {key && <KeyHint keys={key} aria-hidden="true" />}
+                      {key && <Keycap>{key}</Keycap>}
                       {each.label}
                     </button>
                   );
@@ -621,11 +616,4 @@ function CommentBox({
       </div>
     </div>
   );
-}
-
-/// A row's age ("5m"), to the read's time: it draws again when a read brings a new time, its row does not.
-function QueueAge({ at }: { at: number }) {
-  const t = useT();
-  const when = age(at, useContext(QueueNow), t);
-  return when ? <span className="wq-meta wq-age">{when}</span> : null;
 }

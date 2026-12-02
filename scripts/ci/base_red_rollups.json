@@ -45,10 +45,6 @@
   "run": {
     "ci-status": {
       "job": "ci-status",
-      "reports": [
-        "Check platform workflow routing",
-        "Check routed CI jobs"
-      ],
       "under": {
         "browser": {
           "exact": [],
@@ -98,6 +94,12 @@
           ],
           "prefixes": []
         },
+        "portable-placement": {
+          "exact": [
+            "portable light placement"
+          ],
+          "prefixes": []
+        },
         "remote-daemon": {
           "exact": [],
           "prefixes": [
@@ -119,66 +121,25 @@
       },
       "workflow": "ci.yml"
     },
-    "ios-e2e-status": {
-      "job": "ios-e2e-status",
-      "reports": [
-        "Aggregate"
-      ],
-      "under": {
-        "backend": {
-          "exact": [
-            "backend"
-          ],
-          "prefixes": []
-        },
-        "full-carry": {
-          "exact": [
-            "full-ci base merge carry"
-          ],
-          "prefixes": []
-        },
-        "mac-ios-e2e": {
-          "exact": [
-            "mac-ios-e2e"
-          ],
-          "prefixes": []
-        },
-        "route": {
-          "exact": [
-            "route"
-          ],
-          "prefixes": []
-        }
-      },
-      "workflow": "ios-e2e.yml"
-    },
     "web / Web status": {
       "job": "web-status",
-      "reports": [
-        "Check routed web jobs"
-      ],
       "under": {
-        "agent-pane-real-acpmux": {
-          "exact": [
-            "web / Agent pane on real acpmux"
-          ],
-          "prefixes": []
-        },
         "diff-sidecar-check": {
           "exact": [
             "web / diff-sidecar-check"
           ],
           "prefixes": []
         },
-        "react-apps-base-bundles": {
-          "exact": [],
-          "prefixes": [
-            "web / react-apps-base-bundles / "
-          ]
-        },
         "react-apps-base-check": {
           "exact": [
-            "web / react-apps-base-check"
+            "web / react-apps-base-check (1)",
+            "web / react-apps-base-check (2)",
+            "web / react-apps-base-check (3)",
+            "web / react-apps-base-check (4)",
+            "web / react-apps-base-check (5)",
+            "web / react-apps-base-check (6)",
+            "web / react-apps-base-check (7)",
+            "web / react-apps-base-check (8)"
           ],
           "prefixes": []
         },
@@ -189,15 +150,28 @@
           "prefixes": []
         },
         "react-apps-check-shard": {
-          "exact": [],
-          "prefixes": [
-            "web / react-apps-check ("
-          ]
+          "exact": [
+            "web / react-apps-check (1)",
+            "web / react-apps-check (2)",
+            "web / react-apps-check (3)",
+            "web / react-apps-check (4)",
+            "web / react-apps-check (5)",
+            "web / react-apps-check (6)",
+            "web / react-apps-check (7)",
+            "web / react-apps-check (8)"
+          ],
+          "prefixes": []
         },
-        "react-apps-head-bundles": {
+        "react-doctor": {
+          "exact": [
+            "web / react-doctor"
+          ],
+          "prefixes": []
+        },
+        "runners": {
           "exact": [],
           "prefixes": [
-            "web / react-apps-head-bundles / "
+            "web / runners / "
           ]
         },
         "web-db-migrations": {
@@ -225,20 +199,17 @@
           "prefixes": []
         },
         "web-tests": {
-          "exact": [],
-          "prefixes": [
-            "web / Web tests ("
-          ]
+          "exact": [
+            "web / Web tests (1/4)",
+            "web / Web tests (2/4)",
+            "web / Web tests (3/4)",
+            "web / Web tests (4/4)"
+          ],
+          "prefixes": []
         },
         "web-typecheck": {
           "exact": [
             "web / web-typecheck"
-          ],
-          "prefixes": []
-        },
-        "webviews-typecheck": {
-          "exact": [
-            "web / webviews-typecheck"
           ],
           "prefixes": []
         }

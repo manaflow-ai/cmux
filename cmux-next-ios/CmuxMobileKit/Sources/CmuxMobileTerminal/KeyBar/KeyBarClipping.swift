@@ -28,6 +28,19 @@ public struct KeyBarClipping: Sendable {
     }
 }
 
+/// The key row's leading fade (classic cmux iOS's edge fade): keys dissolve
+/// over `width` points as they reach the pinned keys. At rest nothing fades;
+/// the edge's alpha falls to 0 as the row scrolls its first `width` points.
+public struct KeyRowFade: Sendable {
+    public static let width: CGFloat = 24
+
+    public init() {}
+
+    public func leadingEdgeAlpha(scrolled: CGFloat) -> Double {
+        Double(1 - min(1, max(0, scrolled / Self.width)))
+    }
+}
+
 /// What the bottom dock shows (classic cmux iOS's dock): the key row is
 /// always there, keyboard up or down; the composer is open by default and can
 /// be closed with the compose key; Hide Toolbar takes both away (and the
@@ -105,10 +118,9 @@ public struct ComposerDockState: Equatable, Sendable {
 
 /// The dock's metrics (classic cmux iOS): a 28 pt key row of keys that hug
 /// their labels (glyph keys exactly 32 pt) 4 pt apart, 8 pt above the
-/// composer. The composer's controls are 40 pt circles beside a field whose one
-/// line is 40 pt tall, with a 28 pt send circle inside it; 12 pt side insets.
-/// The stack rests 8 pt above the keyboard or the safe area.
-/// Plain numbers here, so the macOS test leg runs them.
+/// composer; the composer's controls are 40 pt circles beside a field whose
+/// one line is 40 pt tall, with a 28 pt send circle inside it; 12 pt side
+/// insets. The stack rests 8 pt above the keyboard or the safe area.
 public struct TerminalDockMetrics: Sendable {
     public static let keyRowHeight: CGFloat = 28
     public static let keySpacing: CGFloat = 4
@@ -119,16 +131,10 @@ public struct TerminalDockMetrics: Sendable {
     public static let control: CGFloat = 40
     public static let sendDiameter: CGFloat = 28
     public static let fieldCornerRadius: CGFloat = 20
-    /// The field container's padding around the send circle, and beside the text.
+    /// The field container's padding around the text (and the send circle).
     public static let fieldPadding: CGFloat = 6
-    /// The text's distance from the text view's top and bottom inside the field
-    /// at rest (3 pt below the field's 6 pt padding).
+    /// The text view's own vertical inset inside that padding.
     public static let textInset: CGFloat = 3
-    /// The text view's own top and bottom inset. The text view runs the
-    /// field's whole height, so a draft that scrolls is cut at the field's
-    /// edge, not 6 pt inside it (user report 2026-11-13: a strip of empty
-    /// glass above the cut line); one line still sits where it did.
-    public static let textVerticalInset: CGFloat = textInset + fieldPadding
 
     public init() {}
 
@@ -168,18 +174,14 @@ public struct TerminalFontZoom: Sendable {
     }
 }
 
-/// Where the joystick's thumb is drawn while dragged: like classic cmux iOS's
-/// arrow nub (`TerminalArrowNubView`) the dot moves within the circle, but a
-/// little farther: its center may reach the circle's edge (user note
-/// 2026-11-11; classic stops at `nubSize / 2 - 8`). The length is clamped, so
-/// every direction reaches the same distance. The direction and repeat rate
-/// still read the finger's whole vector.
+/// Where the joystick's thumb is drawn while dragged (user note 2026-10-14):
+/// it follows the finger past the circle, so the finger does not cover it, up
+/// to 48 pt from the center; the direction is still read from the whole vector.
 public struct JoystickGeometry: Sendable {
     /// The circle's diameter in the key row (classic cmux iOS's arrow nub).
     public static let circle: CGFloat = TerminalDockMetrics.keyRowHeight
-    /// How far the thumb's center may travel from the circle's center: to its
-    /// edge.
-    public static let travel: CGFloat = circle / 2
+    /// How far the thumb may travel from the center.
+    public static let travel: CGFloat = 48
 
     public init() {}
 
@@ -202,9 +204,8 @@ public struct JoystickRepeat: Sendable {
     public static let initialDelay: Duration = .milliseconds(400)
     public static let slowestRate = 10.0
     public static let fastestRate = 18.0
-    /// The finger's distance from the center where the fastest rate is
-    /// reached (the thumb itself stops at `JoystickGeometry.travel`).
-    public static let fastestAt: CGFloat = 48
+    /// Where the fastest rate is reached (the thumb's travel cap).
+    public static let fastestAt: CGFloat = JoystickGeometry.travel
 
     public init() {}
 

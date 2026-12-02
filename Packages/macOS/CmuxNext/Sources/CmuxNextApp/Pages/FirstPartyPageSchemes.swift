@@ -25,13 +25,16 @@ enum FirstPartyPageSchemes {
         case outsideBundle(String)
     }
 
+    /// The agent pane's bundled page folder (`agent-pane`).
+    @MainActor static var agentPaneRoot: URL? { AgentPaneView.bundledPage?.deletingLastPathComponent() }
+
     /// The bundled root of each first-party page that ships one.
     ///
     /// - Parameter registered: The root another module registered for a page id (the viewer pages'
     ///   shared `webviews-app` folder in the app's resources, `PageID.bundledRoot(for:)`).
     @MainActor static func bundledRoots(registered: (String) -> URL? = PageID.bundledRoot(for:)) -> [String: URL] {
         var roots: [String: URL] = [:]
-        roots[PageDescriptor.agent.id] = AgentPaneView.bundledPage?.deletingLastPathComponent()
+        roots[PageDescriptor.agent.id] = agentPaneRoot
         for page in descriptors where page != .agent { roots[page.id] = page.pagesBundleRoot ?? registered(page.id) }
         return roots.filter { id, _ in descriptors.contains { $0.id == id } }
     }
@@ -63,18 +66,24 @@ enum FirstPartyPageSchemes {
         .chiefUsage,
         .cloud,
         .cloudProgress,
+        .coderouter,
         .debugSettings,
         .diff,
         .editor,
         .feed,
         .files,
-        .github, .glassParity,
+        .github,
         .groupEditor,
         .history,
         .homeChannels,
+        .homeChatColors,
+        .homeMessages,
         .iconPicker,
+        .importHistory,
         .keybindings,
+        .machines,
         .markdown,
+        .mobilePairing,
         .onboarding,
         .passwords,
         .serverCards,
@@ -83,7 +92,6 @@ enum FirstPartyPageSchemes {
         .stats,
         .taskManager,
         .tasks,
-        .terminalHistory,
     ]
 
     /// The accepted entries of `roots`, each with its page's own CSP.
@@ -91,7 +99,7 @@ enum FirstPartyPageSchemes {
         var out: [String: CEFPageSchemes.Entry] = [:]
         for (id, root) in accepted(roots: roots, bundleResources: bundleResources) {
             guard let page = descriptors.first(where: { $0.id == id }) else { continue }
-            out[id] = CEFPageSchemes.Entry(root: root, csp: page.csp.header, dynamicPrefixes: page.dynamicPrefixes.union(["__shared"]).sorted(),
+            out[id] = CEFPageSchemes.Entry(root: root, csp: page.csp.header, dynamicPrefixes: page.dynamicPrefixes.sorted(),
                                            entry: page.entry)
         }
         return out
@@ -101,11 +109,11 @@ enum FirstPartyPageSchemes {
     @MainActor static func install(bundle: Bundle = .main) {
         guard let resources = bundle.resourceURL else { return }
         CEFPageSchemes.firstParty = entries(roots: bundledRoots(), bundleResources: resources)
-        // A browser tab without a page host uses this for shared chunks and the live web loop.
-        CEFPageSchemes.liveFallback = { url, range, live in
+        // A browser tab at a first-party address, while the live web loop runs (no page host answers it).
+        CEFPageSchemes.liveFallback = { url, range in
             guard let id = url.host?.lowercased(), let entry = CEFPageSchemes.firstParty[id],
                   let page = descriptors.first(where: { $0.id == id }) else { return .notFound }
-            let answer = await PageWebView.liveChromiumResource(url, range: range, page: page, root: entry.root, bundledOnly: !live)
+            let answer = await PageWebView.liveChromiumResource(url, range: range, page: page, root: entry.root)
             return CEFPageResponse(status: answer.status, mimeType: answer.mimeType, body: answer.body,
                                    rangeHeaders: answer.rangeHeaders, csp: answer.csp)
         }

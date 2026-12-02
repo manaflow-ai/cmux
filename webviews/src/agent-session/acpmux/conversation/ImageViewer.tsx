@@ -9,7 +9,6 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { Dialog } from "../../../ui/Dialog";
-import { watchPress } from "../../../ui/pressRelease";
 
 import { belowTabRowStyle, useTabRow } from "../header/tabRow";
 import { useT } from "../i18n";
@@ -19,7 +18,6 @@ import { copyImage } from "./clipboard";
 import { Check, ChevronLeft, ChevronRight, Close, Copy, Folder, Globe } from "./icons";
 import { MIN_SCALE, type View, FIT, activeElementToRestore, zoomAbout, dataUrl } from "./imageViewerModel";
 import { keyedIconProps } from "../../../ui/DialogButton";
-import { useScrimClose } from "../../../ui/scrimClose";
 /// What a double click or the + key zooms to from the fitted image.
 const STEP = 2;
 
@@ -67,13 +65,10 @@ export function ImageViewer({
   }, []);
   const close = useRef<HTMLButtonElement>(null);
   const drag = useRef<{ id: number; x: number; y: number } | undefined>(undefined);
-  // Stops following the pan's press (watchPress); the viewer gone mid-pan leaves no listener behind.
-  const stopPress = useRef<() => void>(undefined);
-  useEffect(() => () => stopPress.current?.(), []);
-  // A click beside the fitted image closes the viewer (ui/scrimClose.ts, shared by every media
-  // viewer). Its `pressed` also keeps the second click of the double click that opened the viewer
-  // from zooming the image that just opened (#27955).
-  const scrim = useScrimClose(onClose, view.scale === MIN_SCALE);
+  // Whether the stage has seen a fresh press (a click run's first, `detail` 1) since the viewer
+  // opened. A double click on a chat thumbnail opens the viewer on its first click; its second
+  // lands here as a double click and must not zoom (or close) the image that just opened (#27955).
+  const pressedHere = useRef(false);
   const count = images.length;
   const restoreFocus = useRef<HTMLElement | null>(activeElementToRestore());
 
@@ -153,9 +148,7 @@ export function ImageViewer({
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key;
-    // Space closes, as Quick Look does; on a bar button it presses that button instead.
-    if (key === " " && !(event.target as Element).closest?.("button")) onClose();
-    else if (key === "ArrowLeft") step(-1);
+    if (key === "ArrowLeft") step(-1);
     else if (key === "ArrowRight") step(1);
     else if (key === "+" || key === "=") setView((current) => zoomAbout(current, current.scale * STEP, { x: 0, y: 0 }));
     else if (key === "-") setView((current) => zoomAbout(current, current.scale / STEP, { x: 0, y: 0 }));
@@ -169,10 +162,6 @@ export function ImageViewer({
     if (view.scale === MIN_SCALE || event.button !== 0) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    // The pan ends on its release, also one the page never hears (over another window, or after the
-    // window lost focus mid-pan).
-    stopPress.current?.();
-    stopPress.current = watchPress(event.currentTarget.ownerDocument, { pointerId: event.pointerId, end: endDrag });
   };
   const onPointerMove = (event: ReactPointerEvent) => {
     const from = drag.current;
@@ -184,10 +173,7 @@ export function ImageViewer({
       y: current.y + event.clientY - from.y,
     }));
   };
-  const endDrag = () => {
-    stopPress.current = undefined;
-    drag.current = undefined;
-  };
+  const endDrag = () => (drag.current = undefined);
 
   if (!image) return null;
   const copyLabel =
@@ -205,11 +191,7 @@ export function ImageViewer({
   // A browser tab never opens an SVG copy (the host refuses: it could run script).
   const opensInTab = !/^data:image\/svg\+xml/i.test(image.src);
   // The shared dialog (ui/Dialog) traps focus, makes the pane behind inert, closes on Escape and
-  // gives focus back to the image that opened it. A lightbox, as Quick Look is (Leo, 2026-11-27: "ok the
-  // screenshots thing needs to not opaque out everything else. just have what normal standards are for
-  // this. some lowered opaity?"): the popup itself draws no glass (a `.ui-glass` dialog is the App's
-  // full-pane sheet veil), the backdrop dims the chat, the image sits at its own size, and only the
-  // small bar of name and actions is glass.
+  // gives focus back to the image that opened it.
   return (
     <Dialog
       open
@@ -217,15 +199,15 @@ export function ImageViewer({
         if (!open) onClose();
       }}
       label={image.alt || t("image.viewer")}
-      className="acpmux-image-viewer acpmux-image-lightbox"
-      backdropClassName="acpmux-image-viewer-backdrop acpmux-image-lightbox-backdrop"
+      className="acpmux-image-viewer"
+      backdropClassName="acpmux-image-viewer-backdrop"
       style={below}
       initialFocus={close}
       // ui-allow: the viewer's own image keys (the arrows step, + - 0 zoom), as an image canvas has.
       onKeyDown={onKeyDown}
     >
       <div className="acpmux-image-viewer-body">
-        <div className="acpmux-image-viewer-bar ui-glass" data-glass-level="popover">
+        <div className="acpmux-image-viewer-bar">
           <span className="acpmux-image-viewer-title">{image.alt}</span>
           {count > 1 && (
             <span className="acpmux-image-viewer-count">{t("image.position", { index: index + 1, count })}</span>
@@ -284,14 +266,22 @@ export function ImageViewer({
           ref={stageRef}
           className={`acpmux-image-viewer-stage${view.scale > MIN_SCALE ? " is-zoomed" : ""}`}
           onPointerDown={onPointerDown}
-          onMouseDown={scrim.props.onMouseDown}
+          onMouseDown={(event) => {
+            if (event.detail <= 1) pressedHere.current = true;
+          }}
           onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
           onDoubleClick={(event) => {
-            if (!scrim.pressed.current) return;
+            if (!pressedHere.current) return;
             const point = fromCenter(event.clientX, event.clientY);
             setView((current) => (current.scale > MIN_SCALE ? FIT : zoomAbout(current, STEP, point)));
           }}
-          onClick={scrim.props.onClick}
+          onClick={(event) => {
+            // A click beside the fitted image closes the viewer, as on the scrim of a sheet; not the
+            // second click of the double click that opened it.
+            if (event.target === event.currentTarget && view.scale === MIN_SCALE && pressedHere.current) onClose();
+          }}
         >
           <img
             className="acpmux-image-viewer-image"

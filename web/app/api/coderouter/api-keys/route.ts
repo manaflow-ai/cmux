@@ -13,7 +13,7 @@ import { resolveCodeRouterRequestContext } from "../../../../services/coderouter
 import { apiKeyAdministrationRefusal, canManageCoderouterApiKeys } from "../../../../services/coderouter/permissions";
 import { captureCoderouterEvent } from "../../../../services/coderouter/analytics";
 import { reportCoderouterFailure } from "../../../../services/coderouter/observability";
-import { readBoundedJsonRecord } from "../../../../services/modelPool/boundedJson";
+import { readBoundedJsonRecord } from "../../../../services/subrouter/boundedJson";
 
 const MAX_BODY_BYTES = 8 * 1024;
 const labelSchema = z.object({ label: z.string().trim().min(1).max(80) }).strict();

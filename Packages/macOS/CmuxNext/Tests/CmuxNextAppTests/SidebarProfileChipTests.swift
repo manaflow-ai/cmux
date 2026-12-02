@@ -77,11 +77,9 @@ import Testing
         #expect(badge.superview == nil)
     }
 
-    /// The experiments mark (`cmux customize use pr:N`) shows nothing and changes nothing while no PR's pages
-    /// are on (Leo, 2026-11-14: "it's obviously not going to show anything and not affect anything when
-    /// there's nothing to toggle on and off"); shown, it floats above the row at the avatar's leading edge,
-    /// and the row never moves.
-    @Test func theExperimentsMarkShowsNothingWhenOffAndMovesNothingWhenOn() async throws {
+    /// A long app health line with the update button showing still leaves the bottom spaces strip its
+    /// active dot and a full "+" (Codex at fd18923: the line squeezed the strip to 2 pt).
+    @Test func aLongHealthLineLeavesTheSpacesStripRoom() async throws {
         let h = await make(width: 240)
         defer { h.window.close() }
         h.sidebar.spacesPosition = .bottom
@@ -89,29 +87,18 @@ import Testing
                                     SidebarProfile(id: ProfileKey("home"), name: "Home", color: .green)]
         h.sidebar.model.activeProfileID = ProfileKey("work")
         h.sidebar.showUpdateAvailable("Update Available")
+        let line = NSTextField(labelWithString: String(repeating: "Session service: Not responding ", count: 4))
+        h.sidebar.healthIndicator = line
         h.settle()
         let bar = h.sidebar.profileBar
-        let row = { [h.frame(of: bar), h.frame(of: h.sidebar.updateAvailableButton), h.frame(of: h.sidebar.searchButton)] + bar.slotRects() }
-        let atRest = row()
-        let avatar = try #require(h.sidebar.footerBand.bandFirstRow?.frame)
-        // The mark as the footer sees it: hidden while no PR's pages are on (CustomizeExperimentsTests covers
-        // the real view's hiding), a chip-sized view once one is.
-        let mark = NSTextField(labelWithString: "Experiment on · #43543   Off")
-        mark.isHidden = true
-        h.sidebar.experimentsMark = mark
-        h.settle()
-        #expect(row() == atRest, "nothing on: the row is as it was")
-        mark.isHidden = false
-        h.settle()
-        #expect(!mark.isHidden)
-        #expect(row() == atRest, "the row holds still with the mark")
-        let alone = h.frame(of: mark)
-        #expect(alone.width > 0 && abs(alone.minX - avatar.minX) < 0.5, "at the avatar's leading edge: \(alone)")
-        #expect(alone.maxY <= avatar.minY, "above the row: \(alone) over \(avatar)")
-        mark.isHidden = true
-        h.settle()
-        #expect(row() == atRest, "turned off: the row is as it was")
-        h.sidebar.experimentsMark = nil
+        #expect(!bar.isHidden && line.frame.width > 0, "both show")
+        #expect(bar.frame.width >= 2 * Metrics.roomDotSlot, "the strip keeps two slots: \(bar.frame)")
+        let plus = try #require(bar.slotRects().last)
+        #expect(bar.plusIsDrawn && plus.width >= Metrics.roomDotSlot - 0.5, "a full \"+\": \(plus)")
+        #expect(bar.dotIsDrawn(at: 0), "the active space shows")
+        #expect(h.frame(of: line).maxX <= h.frame(of: bar).minX + 0.5, "the line ends before the strip")
+        #expect(h.frame(of: bar).maxX <= h.frame(of: h.sidebar.updateAvailableButton).minX + 0.5, "the strip ends before the update button")
+        h.sidebar.healthIndicator = nil
     }
 
     /// Signed in, the avatar alone shows at rest; hovering it says the email (Leo 2026-10-21).

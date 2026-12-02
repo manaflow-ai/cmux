@@ -94,17 +94,13 @@ async fn a_pinned_hosted_harness_never_execs_in_a_swapped_folder() {
         cwd: at.clone(),
         translator: None,
         codex_bridge: false,
-        codex_prompt_suggestions: false,
         socket: agent_host::socket_path(&hosts, "pinned"),
         hosts_dir: hosts,
         buffer_cap: agent_host::DEFAULT_BUFFER_CAP,
+        router_owner_fifo: None,
         cwd_pin: Some(pin),
         orphan_exit: None,
         prompt_suggestions_managed: None,
-        holder: None,
-        copilot_scratch: None,
-        local_chatgpt_expiry: None,
-        local_kimi_expiry: None,
     };
     let launcher = HostLauncher { exe: daemon_env::bin().into(), prefix: Vec::new() };
     let started = link::spawn(&launcher, &spec).await;

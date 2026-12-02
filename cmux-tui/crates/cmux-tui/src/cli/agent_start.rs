@@ -233,9 +233,7 @@ pub(in crate::cli) fn parse_options(words: &[&str], command: &str) -> Result<Opt
                 };
                 match name {
                     "--cmd" if value.trim().is_empty() => {
-                        return Err(UsageError(
-                            "--cmd needs a launcher, like 'claude --model opus'".into(),
-                        ));
+                        return Err(UsageError("--cmd needs a launcher, like 'sr2 claude'".into()));
                     }
                     "--cmd" => options.cmd = Some(value),
                     "--harness" => options.harness = Some(harness_name(&value)),
@@ -682,7 +680,7 @@ pub(in crate::cli) fn resume_launch(
                 .default_launcher
                 .clone()
                 .filter(|launcher| launch::harness_of(launcher).as_deref() == Some(harness))
-                .unwrap_or_else(|| launch::default_program(harness).to_owned());
+                .unwrap_or_else(|| harness.to_owned());
             Launch { shell: env.shell.clone(), launcher, args: options.args.clone() }
         }
     };

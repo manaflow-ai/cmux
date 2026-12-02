@@ -10,11 +10,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::fork_runs::fork_children;
 use super::http::{base_url, vm_error};
 use super::owner::{
-    clone_token, github_app_state, github_repo_list, handoff_turn, harness_login_copy,
-    is_full_name, is_handoff_id, is_installation_token,
+    fork_children, github_app_state, handoff_turn, harness_login_copy, is_handoff_id,
 };
 use super::*;
 
@@ -215,8 +213,6 @@ fn the_action_and_trace_id_follow_the_message() {
             message: Some("It failed.".into()),
             action: Some("Run `cmux vm ls`.".into()),
             trace_id: Some("t-1".into()),
-            retryable: None,
-            retry_after_s: None,
         }
     );
     // A blank action is none; the ui block's message and trace id win or fill in.
@@ -238,6 +234,23 @@ fn a_worker_refusal_names_its_nested_code_and_the_header_code_wins() {
     );
     assert!(matches!(vm_error(409, body, Some("vm_not_running")),
         Failure::Http { code: Some(c), .. } if c == "vm_not_running"));
+}
+
+// MARK: classic routes
+
+#[test]
+fn classic_calls_send_the_stack_session_and_the_team() {
+    let (origin, seen) = fake(|_| ok(r#"{"id":"run-1","status":"cancelled"}"#));
+    let answer =
+        go(&request(&origin, Auth::Stack, "runs.cancel", json!({ "id": "run-1" }))).unwrap();
+    assert_eq!(answer, json!({ "id": "run-1", "status": "cancelled" }));
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].target(), "POST /api/runs/run-1/cancel");
+    assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer access"));
+    assert_eq!(seen[0].header("x-stack-refresh-token").as_deref(), Some("refresh"));
+    assert_eq!(seen[0].header("x-cmux-team-id").as_deref(), Some("team-1"));
+    assert_eq!(seen[0].header("x-cmux-client").as_deref(), Some("cmux-mac"));
+    assert_eq!(seen[0].header("x-cmux-app-version").as_deref(), Some("cmux-next"));
 }
 
 // MARK: the team's network (cmux-platform)
@@ -444,62 +457,182 @@ fn an_unsafe_platform_scp_endpoint_or_refusal_is_not_answered() {
     );
 }
 
+// MARK: Runs (CloudAPIClientRunTests)
+
 #[test]
-fn a_desktop_setup_is_the_platforms_desktop_route_never_classic() {
-    let (origin, seen) = fake(|_| ok(r#"{"ok":true}"#));
-    let args = json!({ "id": VM });
-    let answer =
-        go(&request(&origin, Auth::Worker, "machine.setup_desktop", args.clone())).unwrap();
-    assert_eq!(answer, json!({ "ok": true }));
-    {
-        let seen = seen.lock().unwrap();
-        assert_eq!(seen.len(), 1);
-        assert_eq!(seen[0].target(), format!("POST /v1/cloud/machines/{VM}/desktop"));
-        assert!(seen[0].body.is_empty(), "the route takes no body");
-        assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer access"));
-        assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team-1"));
-        assert_eq!(seen[0].header("x-stack-refresh-token"), None);
-    }
-    // A classic session and an id that is not a Worker machine's send nothing.
-    assert!(matches!(
-        go(&request(&origin, Auth::Stack, "machine.setup_desktop", args)),
-        Err(Failure::Transport(_))
-    ));
-    let bad_id = json!({ "id": "vm_x/../../api/vm" });
-    assert!(matches!(
-        go(&request(&origin, Auth::Worker, "machine.setup_desktop", bad_id)),
-        Err(Failure::Transport(_))
-    ));
-    assert_eq!(seen.lock().unwrap().len(), 1);
+fn a_create_sends_the_key_and_a_wait_is_capped_at_the_server_bound() {
+    let (origin, seen) = fake(|s| {
+        if s.line.contains("/wait") {
+            ok(
+                r#"{"run":{"id":"run-1","status":"succeeded"},"receipt":{"schema":"cmux.run.receipt/v1"}}"#,
+            )
+        } else {
+            Some((202, r#"{"id":"run-1","status":"queued"}"#.into()))
+        }
+    });
+    let created = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.create",
+        json!({ "task": "hi", "agent": "claude", "idempotencyKey": "key-1" }),
+    ))
+    .unwrap();
+    assert_eq!(created["id"], "run-1");
+    let waited = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.wait",
+        json!({ "id": "run-1", "timeoutMs": 60000 }),
+    ))
+    .unwrap();
+    assert_eq!(waited["receipt"]["schema"], "cmux.run.receipt/v1");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen[0].target(), "POST /api/runs");
+    assert_eq!(seen[0].header("idempotency-key").as_deref(), Some("key-1"));
+    assert_eq!(
+        seen[0].json(),
+        json!({ "environment": "sandboxed", "task": "hi", "agent": "claude" })
+    );
+    assert_eq!(seen[1].target(), "GET /api/runs/run-1/wait?timeoutMs=10000");
+}
+
+/// A Run API that answers `running` `finish_after` times, then the receipt; drops `drop` creates.
+fn sandbox_api(
+    finish_after: usize,
+    drop: usize,
+    malformed: bool,
+) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    let waits = Arc::new(Mutex::new(0_usize));
+    let drops = Arc::new(Mutex::new(drop));
+    fake(move |s| {
+        if s.target() == "POST /api/runs" {
+            let mut drops = drops.lock().unwrap();
+            if *drops > 0 {
+                *drops -= 1;
+                return None;
+            }
+            return ok(r#"{"id":"run-9","status":"queued"}"#);
+        }
+        let mut waits = waits.lock().unwrap();
+        *waits += 1;
+        if malformed {
+            ok(r#"{"error":"internal"}"#)
+        } else if *waits > finish_after {
+            ok(
+                r#"{"run":{"id":"run-9","status":"succeeded"},"receipt":{"status":"succeeded","reply":"done"}}"#,
+            )
+        } else {
+            ok(r#"{"run":{"id":"run-9","status":"running"},"receipt":null}"#)
+        }
+    })
+}
+
+fn creates(seen: &Arc<Mutex<Vec<Seen>>>) -> Vec<Option<String>> {
+    seen.lock()
+        .unwrap()
+        .iter()
+        .filter(|s| s.target() == "POST /api/runs")
+        .map(|s| s.header("idempotency-key"))
+        .collect()
+}
+
+fn waits(seen: &Arc<Mutex<Vec<Seen>>>) -> usize {
+    seen.lock().unwrap().iter().filter(|s| s.line.contains("/wait")).count()
 }
 
 #[test]
-fn a_desktop_setup_refusal_reads_as_a_machine_routes() {
-    let args = json!({ "id": VM });
-    // A plan refusal is the typed one the app shows its Upgrade dialog for.
-    let (origin, _) = fake(|_| {
-        Some((402, r#"{"error":"vm_active_limit_exceeded","message":"Cloud VMs require a cmux Pro subscription.","limit":0,"upgradeRequired":true,"upgradeUrl":"https://cmux.com/pricing"}"#.into()))
+fn run_sandbox_waits_until_the_receipt_then_answers_the_snapshot() {
+    let (origin, seen) = sandbox_api(2, 0, false);
+    let snapshot = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.sandbox",
+        json!({ "task": "hi", "timeoutMs": 60000, "idempotencyKey": "k" }),
+    ))
+    .unwrap();
+    assert_eq!(snapshot["receipt"]["reply"], "done");
+    assert_eq!(waits(&seen), 3);
+}
+
+#[test]
+fn a_create_whose_answer_was_lost_is_sent_once_more_under_the_same_key() {
+    let (origin, seen) = sandbox_api(0, 1, false);
+    let snapshot = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.sandbox",
+        json!({ "task": "hi", "timeoutMs": 60000, "idempotencyKey": "send-1" }),
+    ))
+    .unwrap();
+    assert_eq!(snapshot["receipt"]["reply"], "done");
+    assert_eq!(creates(&seen), vec![Some("send-1".into()), Some("send-1".into())]);
+    // One process, one credential: the retry goes with the first create's.
+    let tokens: Vec<_> = seen.lock().unwrap().iter().map(|s| s.header("authorization")).collect();
+    assert!(tokens.iter().all(|t| t.as_deref() == Some("Bearer access")));
+}
+
+#[test]
+fn a_retry_that_fails_after_an_uncertain_create_stays_uncertain() {
+    let (origin, seen) = sandbox_api(0, 2, false);
+    let failure = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.start",
+        json!({ "task": "hi", "timeoutMs": 60000, "idempotencyKey": "send-2" }),
+    ))
+    .unwrap_err();
+    assert_eq!(failure, Failure::TimedOut("/api/runs".into()));
+    assert_eq!(creates(&seen), vec![Some("send-2".into()), Some("send-2".into())]);
+}
+
+#[test]
+fn a_refused_create_is_not_sent_again() {
+    let (origin, seen) = fake(|_| Some((403, r#"{"error":"run_sandbox_unavailable"}"#.into())));
+    let failure = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.start",
+        json!({ "task": "hi", "idempotencyKey": "k" }),
+    ))
+    .unwrap_err();
+    assert_eq!(failure, Failure::http(403, Some("run_sandbox_unavailable".into()), None));
+    assert_eq!(creates(&seen).len(), 1);
+}
+
+#[test]
+fn a_wait_answer_that_is_no_snapshot_ends_at_once() {
+    let (origin, seen) = sandbox_api(usize::MAX, 0, true);
+    let failure = go(&request(
+        &origin,
+        Auth::Stack,
+        "runs.sandbox",
+        json!({ "task": "hi", "timeoutMs": 60000, "idempotencyKey": "k" }),
+    ))
+    .unwrap_err();
+    assert_eq!(failure, Failure::TimedOut("/api/runs/run-9".into()));
+    assert_eq!(waits(&seen), 1);
+}
+
+#[test]
+fn run_sandbox_stops_at_the_deadline() {
+    let (origin, seen) = sandbox_api(usize::MAX, 0, false);
+    let failure = go(&request(&origin, Auth::Stack, "runs.sandbox",
+        json!({ "task": "hi", "timeoutMs": 300, "teardownMs": 0, "callsMarginMs": 60000, "idempotencyKey": "k" }))).unwrap_err();
+    assert_eq!(failure, Failure::TimedOut("/api/runs/run-9".into()));
+    assert!(waits(&seen) >= 1);
+}
+
+#[test]
+fn a_server_that_never_answers_still_ends_at_the_bound() {
+    let (origin, _seen) = fake(|_| {
+        std::thread::sleep(Duration::from_secs(3));
+        None
     });
-    let failure =
-        go(&request(&origin, Auth::Worker, "machine.setup_desktop", args.clone())).unwrap_err();
-    assert!(matches!(failure, Failure::PlanRequired { .. }), "{failure:?}");
-    let (origin, _) = fake(|_| {
-        Some((
-            409,
-            r#"{"ok":false,"error":{"code":"machine.not_running","message":"Start it first."}}"#
-                .into(),
-        ))
-    });
-    assert_eq!(
-        go(&request(&origin, Auth::Worker, "machine.setup_desktop", args.clone())),
-        Err(Failure::http(409, Some("machine.not_running".into()), Some("Start it first.".into())))
-    );
-    // A 2xx that is not the route's `{ok}` is no answer.
-    let (origin, _) = fake(|_| ok("[]"));
-    assert!(matches!(
-        go(&request(&origin, Auth::Worker, "machine.setup_desktop", args)),
-        Err(Failure::Decoding(_))
-    ));
+    let started = std::time::Instant::now();
+    let failure = go(&request(&origin, Auth::Stack, "runs.sandbox",
+        json!({ "task": "hi", "timeoutMs": 50, "teardownMs": 0, "callsMarginMs": 50, "idempotencyKey": "k" }))).unwrap_err();
+    assert_eq!(failure, Failure::TimedOut("/api/runs".into()));
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
 
 // MARK: owner routes
@@ -843,439 +976,6 @@ fn only_a_team_id_reaches_the_github_status_url_and_no_team_header_is_sent() {
     assert_eq!(seen[0].header("x-cmux-team"), None);
 }
 
-#[test]
-fn the_github_status_answers_its_route_status_and_body_only_when_asked_raw() {
-    let body =
-        r#"{"configured":true,"app_slug":"cmux","connection":{"status":"active","repos":null}}"#;
-    let (origin, _) = fake(move |_| ok(body));
-    let args = json!({ "team": "team_01HZX9", "raw": true });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_app", args)).unwrap();
-    assert_eq!(
-        answer,
-        json!({ "state": "ready", "status": 200, "body": serde_json::from_str::<Value>(body).unwrap() })
-    );
-    let (origin, _) = fake(|_| Some((502, "<html>".into())));
-    let args = json!({ "team": "team_01HZX9", "raw": true });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_app", args)).unwrap();
-    assert_eq!(answer, json!({ "state": "unknown", "status": 502, "body": null }));
-    // No answer at all is only `unknown`: the app reads no status.
-    let args = json!({ "team": "team_01HZX9", "raw": true });
-    let answer = go(&request("http://127.0.0.1:9", Auth::Owner, "owner.github_app", args)).unwrap();
-    assert_eq!(answer, json!({ "state": "unknown" }));
-}
-
-#[test]
-fn the_github_repository_list_sends_only_the_team_and_filter_and_reads_each_row() {
-    let body = r#"{"repos":[{"full_name":"acme/web","private":true,"default_branch":"main"},{"full_name":"acme/api","private":false,"default_branch":null}],"truncated":true,"cursor":"eyJj"}"#;
-    let (origin, seen) = fake(move |_| ok(body));
-    let args = json!({ "team": "team_01HZX9", "query": "  web & co ", "cursor": "eyJj" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_repos", args)).unwrap();
-    assert_eq!(
-        answer,
-        json!({ "repos": [
-            { "full_name": "acme/web", "private": true, "default_branch": "main", "size_kb": null },
-            { "full_name": "acme/api", "private": false, "default_branch": null, "size_kb": null },
-        ], "truncated": true, "cursor": "eyJj" })
-    );
-    // Refused before any request: no team id, a filter that is not text, a cursor that is no cursor.
-    for args in [
-        json!({ "team": "team_a&b=c" }),
-        json!({ "team": "team_01HZX9", "query": "a\nb" }),
-        json!({ "team": "team_01HZX9", "query": "x".repeat(257) }),
-        json!({ "team": "team_01HZX9", "cursor": "a/b" }),
-    ] {
-        let failure = go(&request(&origin, Auth::Owner, "owner.github_repos", args.clone()));
-        assert!(matches!(failure, Err(Failure::Transport(_))), "{args}");
-    }
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(
-        seen[0].target(),
-        "GET /v1/integrations/github/repos?team=team_01HZX9&query=web+%26+co&cursor=eyJj"
-    );
-    assert_eq!(seen[0].header("x-cmux-team"), None);
-}
-
-#[test]
-fn a_team_with_no_github_connection_lists_as_github_not_connected() {
-    let (origin, _) = fake(|_| {
-        Some((
-            404,
-            r#"{"error":{"code":"integration.not_found","message":"no GitHub connection"}}"#.into(),
-        ))
-    });
-    let failure =
-        go(&request(&origin, Auth::Owner, "owner.github_repos", json!({ "team": "team_a" })));
-    assert_eq!(
-        failure,
-        Err(Failure::http(
-            404,
-            Some("github.not_connected".into()),
-            Some("no GitHub connection".into())
-        ))
-    );
-    let (origin, _) = fake(|_| {
-        Some((409, r#"{"error":{"code":"needs_reauth","message":"link GitHub again"}}"#.into()))
-    });
-    let failure =
-        go(&request(&origin, Auth::Owner, "owner.github_repos", json!({ "team": "team_a" })));
-    assert_eq!(
-        failure,
-        Err(Failure::http(409, Some("needs_reauth".into()), Some("link GitHub again".into())))
-    );
-}
-
-#[test]
-fn a_repository_list_drops_each_row_that_is_not_one_and_needs_its_repos() {
-    for bad in [json!({}), json!({ "repos": {} }), json!({ "error": { "code": "x" } })] {
-        assert_eq!(github_repo_list(&bad), None, "{bad}");
-    }
-    let body = json!({ "repos": [
-        { "full_name": "web", "private": true },
-        { "full_name": "a/b/c", "private": true },
-        { "full_name": "-a/b" },
-        { "full_name": "a/.git" },
-        7,
-        { "full_name": "a/b" },
-        { "full_name": "a/c", "private": false, "default_branch": 1, "size_kb": 12 },
-        { "full_name": "a/d", "default_branch": "", "size_kb": -1 },
-        { "full_name": "a/e", "default_branch": "x".repeat(256), "size_kb": 2_147_483_647_i64 },
-    ], "cursor": 7 });
-    assert_eq!(
-        github_repo_list(&body),
-        Some(json!({ "repos": [
-            { "full_name": "a/b", "private": true, "default_branch": null, "size_kb": null },
-            { "full_name": "a/c", "private": false, "default_branch": null, "size_kb": 12 },
-            { "full_name": "a/d", "private": true, "default_branch": null, "size_kb": null },
-            { "full_name": "a/e", "private": true, "default_branch": null, "size_kb": null },
-        ], "truncated": false, "cursor": null }))
-    );
-    // An answer without `truncated` reads it from the cursor.
-    assert_eq!(
-        github_repo_list(&json!({ "repos": [], "cursor": "c" })),
-        Some(json!({ "repos": [], "truncated": true, "cursor": "c" }))
-    );
-}
-
-#[test]
-fn a_full_name_is_githubs_owner_and_name() {
-    for good in [
-        "a/b",
-        "acme-co/web.app_2",
-        "a1/.github",
-        &format!("{}/{}", "o".repeat(39), "n".repeat(100)),
-    ] {
-        assert!(is_full_name(good), "{good}");
-    }
-    for bad in [
-        "",
-        "a",
-        "a/",
-        "/b",
-        "a/b/c",
-        "-a/b",
-        "a-/b",
-        "a_b/c",
-        "a/.",
-        "a/..",
-        "a/.git",
-        "a/b c",
-        &format!("{}/b", "o".repeat(40)),
-        &format!("a/{}", "n".repeat(101)),
-    ] {
-        assert!(!is_full_name(bad), "{bad}");
-    }
-}
-
-#[test]
-fn connect_github_asks_integration_connect_in_the_named_team_and_answers_the_install_page() {
-    let (origin, seen) = fake(|_| {
-        ok(
-            r#"{"ok":true,"value":{"connection":{"id":"conn_1","provider":"github"},"authorize_url":"https://github.com/apps/cmux/installations/new?state=s"}}"#,
-        )
-    });
-    let args = json!({ "team": "team_01HZX9", "idempotencyKey": "key-1" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_connect", args)).unwrap();
-    assert_eq!(
-        answer,
-        json!({ "authorize_url": "https://github.com/apps/cmux/installations/new?state=s", "connection": "conn_1" })
-    );
-    let refused =
-        go(&request(&origin, Auth::Owner, "owner.github_connect", json!({ "team": "x" })));
-    assert!(matches!(refused, Err(Failure::Transport(_))));
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target(), "POST /v1/ops");
-    assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team_01HZX9"));
-    assert_eq!(
-        seen[0].json(),
-        json!({ "op": "integration.connect", "params": { "provider": "github" }, "origin": "user", "idempotency_key": "key-1" })
-    );
-
-    let (origin, _) = fake(|_| {
-        Some((200, r#"{"ok":false,"error":{"code":"integration.not_configured","message":"github is not configured on this deployment"}}"#.into()))
-    });
-    let refused =
-        go(&request(&origin, Auth::Owner, "owner.github_connect", json!({ "team": "team_a" })));
-    assert_eq!(
-        refused,
-        Err(Failure::http(
-            200,
-            Some("integration.not_configured".into()),
-            Some("github is not configured on this deployment".into())
-        ))
-    );
-}
-
-// MARK: the feed's ops and reads (FeedService, FeedInstallPrincipal)
-
-#[test]
-fn a_feed_op_posts_its_body_as_sent_and_answers_the_status_and_reply() {
-    let (origin, seen) = fake(|_| ok(r#"{"ok":true,"value":{"id":"g_1"}}"#));
-    let body = json!({ "op": "run.rerunFailed", "params": { "run": "r-1", "n": 2, "on": true } });
-    let args = json!({ "route": "ops", "body": body, "client_version": "0.9.1 (123)" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.op", args)).unwrap();
-    assert_eq!(answer, json!({ "status": 200, "reply": { "ok": true, "value": { "id": "g_1" } } }));
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen[0].target(), "POST /v1/ops");
-    assert_eq!(seen[0].json(), body);
-    assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer access"));
-    assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team-1"));
-    assert_eq!(seen[0].header("x-cmux-client-version").as_deref(), Some("0.9.1 (123)"));
-}
-
-#[test]
-fn a_feed_op_takes_its_body_as_json_text_and_never_both() {
-    let (origin, seen) = fake(|_| ok(r#"{"value":[]}"#));
-    let text = r#"{"op":"feed.ack","params":{"ids":["a"],"at":1.5,"n":3}}"#;
-    let args = json!({ "route": "ops", "body_json": text });
-    let answer = go(&request(&origin, Auth::Owner, "owner.op", args)).unwrap();
-    assert_eq!(answer, json!({ "status": 200, "reply": { "value": [] } }));
-    assert_eq!(seen.lock().unwrap()[0].json(), serde_json::from_str::<Value>(text).unwrap());
-    for args in [
-        json!({ "route": "ops", "body_json": text, "body": { "op": "feed.ack" } }),
-        json!({ "route": "ops", "body_json": "[1]" }),
-        json!({ "route": "ops", "body_json": "{not json" }),
-    ] {
-        let refused = go(&request(&origin, Auth::Owner, "owner.op", args));
-        assert!(matches!(refused, Err(Failure::Transport(_))), "{refused:?}");
-    }
-    assert_eq!(seen.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn a_feed_read_answers_a_refusal_and_a_spent_token_as_the_status_and_reply() {
-    let (origin, seen) = fake(|_| {
-        Some((401, r#"{"error":{"code":"unauthorized","message":"token expired"}}"#.into()))
-    });
-    let args = json!({ "route": "read", "body": { "op": "user.presence_key.list", "params": {} } });
-    let answer = go(&request(&origin, Auth::Owner, "owner.op", args)).unwrap();
-    assert_eq!(
-        answer,
-        json!({ "status": 401, "reply": { "error": { "code": "unauthorized", "message": "token expired" } } })
-    );
-    assert_eq!(seen.lock().unwrap()[0].target(), "POST /v1/read");
-    assert_eq!(seen.lock().unwrap()[0].header("x-cmux-client-version"), None);
-
-    let (origin, _) = fake(|_| Some((502, "bad gateway".into())));
-    let args = json!({ "route": "read", "body": { "op": "feed.list" } });
-    let answer = go(&request(&origin, Auth::Owner, "owner.op", args)).unwrap();
-    assert_eq!(answer, json!({ "status": 502, "reply": null }));
-}
-
-#[test]
-fn a_feed_op_refuses_another_route_a_bad_name_or_version_before_any_request() {
-    let (origin, seen) = fake(|_| ok("{}"));
-    for args in [
-        json!({ "route": "cloud/machines", "body": { "op": "feed.list" } }),
-        json!({ "route": "ops" }),
-        json!({ "route": "ops", "body": ["feed.list"] }),
-        json!({ "route": "ops", "body": { "params": {} } }),
-        json!({ "route": "ops", "body": { "op": "feed list/../x" } }),
-        json!({ "route": "ops", "body": { "op": "feed.list" }, "client_version": "1\r\nx-evil: 1" }),
-    ] {
-        let refused = go(&request(&origin, Auth::Owner, "owner.op", args));
-        assert!(matches!(refused, Err(Failure::Transport(_))), "{refused:?}");
-    }
-    assert!(seen.lock().unwrap().is_empty());
-}
-
-#[test]
-fn connect_github_sends_the_apps_return_link_and_key_in_the_requests_team() {
-    let (origin, seen) = fake(|_| {
-        ok(
-            r#"{"ok":true,"value":{"connection":{"id":"conn_1"},"authorize_url":"https://github.com/apps/cmux/installations/new?state=s"}}"#,
-        )
-    });
-    let args = json!({ "idempotencyKey": "6F9619FF-8B86-D011-B42D-00C04FC964FF:plain", "returnTo": "cmux-dev+x://integration/complete" });
-    go(&request(&origin, Auth::Owner, "owner.github_connect", args)).unwrap();
-    for args in [
-        json!({ "returnTo": "https://evil.example/integration/complete" }),
-        json!({ "returnTo": "1cmux://integration/complete" }),
-        json!({ "returnTo": "cmux://integration/complete?x=1" }),
-        json!({ "idempotencyKey": "a b" }),
-    ] {
-        let refused = go(&request(&origin, Auth::Owner, "owner.github_connect", args.clone()));
-        assert!(matches!(refused, Err(Failure::Transport(_))), "{args}");
-    }
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team-1"));
-    assert_eq!(
-        seen[0].json(),
-        json!({ "op": "integration.connect", "params": { "provider": "github", "return_to": "cmux-dev+x://integration/complete" }, "origin": "user", "idempotency_key": "6F9619FF-8B86-D011-B42D-00C04FC964FF:plain" })
-    );
-}
-
-#[test]
-fn connect_github_for_a_repository_sends_it_and_answers_connected_when_a_connection_covers_it() {
-    let (origin, seen) = fake(|_| {
-        ok(
-            r#"{"ok":true,"value":{"connection":{"id":"conn_1","status":"active"},"connected":true}}"#,
-        )
-    });
-    let args = json!({ "idempotencyKey": "key-1", "repo": "manaflow-ai/cmux" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_connect", args)).unwrap();
-    assert_eq!(answer, json!({ "connected": true, "connection": "conn_1" }));
-    for repo in ["manaflow-ai", "a/b/c", "../x"] {
-        let args = json!({ "idempotencyKey": "key-1", "repo": repo });
-        let refused = go(&request(&origin, Auth::Owner, "owner.github_connect", args));
-        assert!(matches!(refused, Err(Failure::Transport(_))), "{repo}");
-    }
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(
-        seen[0].json(),
-        json!({ "op": "integration.connect", "params": { "provider": "github", "repo": "manaflow-ai/cmux" }, "origin": "user", "idempotency_key": "key-1" })
-    );
-
-    let (origin, _) = fake(|_| ok(r#"{"ok":true,"value":{"connected":true}}"#));
-    let args = json!({ "idempotencyKey": "key-1", "repo": "manaflow-ai/cmux" });
-    let refused = go(&request(&origin, Auth::Owner, "owner.github_connect", args));
-    assert!(matches!(refused, Err(Failure::Decoding(_))), "connected names no connection");
-}
-
-#[test]
-fn completing_github_posts_integration_complete_and_answers_the_routes_status_and_body() {
-    let (origin, seen) = fake(|_| {
-        Some((403, r#"{"ok":false,"error":{"code":"forbidden","message":"not yours"}}"#.into()))
-    });
-    let params = json!({ "state": "a.b.c", "code": "g1", "installation_id": "42" });
-    let args = json!({ "params": params, "idempotencyKey": "complete:a.b.c" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_complete", args)).unwrap();
-    assert_eq!(
-        answer,
-        json!({ "status": 403, "body": { "ok": false, "error": { "code": "forbidden", "message": "not yours" } } })
-    );
-    for args in [
-        json!({ "params": { "code": "g1" }, "idempotencyKey": "k" }),
-        json!({ "params": { "state": 1 }, "idempotencyKey": "k" }),
-        json!({ "params": { "state": "a.b.c" }, "idempotencyKey": "k k" }),
-        json!({ "params": { "state": "a.b.c" } }),
-    ] {
-        let refused = go(&request(&origin, Auth::Owner, "owner.github_complete", args.clone()));
-        assert!(matches!(refused, Err(Failure::Transport(_))), "{args}");
-    }
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target(), "POST /v1/ops");
-    assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team-1"));
-    assert_eq!(
-        seen[0].json(),
-        json!({ "op": "integration.complete", "params": params, "origin": "user", "idempotency_key": "complete:a.b.c" })
-    );
-    let (origin, _) = fake(|_| Some((200, "not json".into())));
-    let args = json!({ "params": { "state": "a.b.c" }, "idempotencyKey": "k" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_complete", args)).unwrap();
-    assert_eq!(answer, json!({ "status": 200, "body": null }));
-}
-
-#[test]
-fn the_github_connection_list_says_whether_a_github_one_is_pending() {
-    let body = r#"{"ok":true,"value":{"connections":[{"provider":"slack","status":"pending"},{"provider":"github","status":"active"}]}}"#;
-    let (origin, seen) = fake(move |_| ok(body));
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_list", json!({}))).unwrap();
-    assert_eq!(answer, json!({ "pending": false }));
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen[0].target(), "POST /v1/read");
-    assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team-1"));
-    assert_eq!(seen[0].json(), json!({ "op": "integration.list", "params": {} }));
-    let (origin, _) =
-        fake(|_| ok(r#"{"value":{"connections":[7,{"provider":"github","status":"pending"}]}}"#));
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_list", json!({}))).unwrap();
-    assert_eq!(answer, json!({ "pending": true }));
-    for (status, body) in [(200, r#"{"ok":false}"#), (200, r#"{"value":{}}"#), (500, "")] {
-        let (origin, _) = fake(move |_| Some((status, body.into())));
-        assert!(
-            go(&request(&origin, Auth::Owner, "owner.github_list", json!({}))).is_err(),
-            "{body}"
-        );
-    }
-}
-
-#[test]
-fn a_clone_token_is_asked_with_the_install_token_and_no_team_header_and_answers_only_the_token() {
-    let (origin, seen) = fake(|_| {
-        ok(
-            r#"{"token":"ghs_abc_123","repo":"Acme/Web","permissions":{"contents":"read","metadata":"read"},"expires_at":"x"}"#,
-        )
-    });
-    let args = json!({ "team": "team_01HZX9", "repo": "acme/web" });
-    let answer = go(&request(&origin, Auth::Owner, "owner.github_clone_token", args)).unwrap();
-    assert_eq!(answer, json!({ "token": "ghs_abc_123" }));
-    for args in [
-        json!({ "team": "team_01HZX9", "repo": "a/b/c" }),
-        json!({ "team": "x", "repo": "acme/web" }),
-        json!({ "repo": "acme/web" }),
-    ] {
-        let refused = go(&request(&origin, Auth::Owner, "owner.github_clone_token", args.clone()));
-        assert!(matches!(refused, Err(Failure::Transport(_))), "{args}");
-    }
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target(), "POST /v1/integrations/github/token");
-    assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer access"));
-    assert_eq!(seen[0].header("x-cmux-team"), None);
-    assert_eq!(
-        seen[0].json(),
-        json!({ "team": "team_01HZX9", "repo": "acme/web", "label": "cmux-local-clone", "permissions": { "contents": "read", "metadata": "read" } })
-    );
-    // A 2xx that is not a read token for that repository names no part of its body.
-    let (origin, _) = fake(|_| ok(r#"{"token":"ghs_abc","repo":"acme/other"}"#));
-    let args = json!({ "team": "team_01HZX9", "repo": "acme/web" });
-    match go(&request(&origin, Auth::Owner, "owner.github_clone_token", args)) {
-        Err(Failure::Decoding(message)) => assert!(!message.contains("ghs_"), "{message}"),
-        other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn a_clone_token_is_an_installation_token_for_that_repository_reading_only() {
-    let read = json!({ "contents": "read", "metadata": "read" });
-    let answer = |token: &str, repo: &str, permissions: Value| json!({ "token": token, "repo": repo, "permissions": permissions });
-    assert_eq!(
-        clone_token(Some(&answer("ghs_a", "acme/web", read.clone())), "ACME/web"),
-        Some("ghs_a")
-    );
-    assert_eq!(
-        clone_token(Some(&json!({ "token": "ghs_a", "repo": "acme/web" })), "acme/web"),
-        Some("ghs_a")
-    );
-    for bad in [
-        answer("ghp_a", "acme/web", read.clone()),
-        answer("ghs_a b", "acme/web", read.clone()),
-        answer("ghs_a", "acme/api", read),
-        answer("ghs_a", "acme/web", json!({ "contents": "write" })),
-        answer("ghs_a", "acme/web", json!({ "issues": "read" })),
-        json!({ "token": "ghs_a" }),
-    ] {
-        assert_eq!(clone_token(Some(&bad), "acme/web"), None, "{bad}");
-    }
-    assert_eq!(clone_token(None, "acme/web"), None);
-    assert!(is_installation_token(&format!("ghs_{}", "a".repeat(251))));
-    assert!(!is_installation_token(&format!("ghs_{}", "a".repeat(2045))));
-}
-
 // MARK: transport
 
 #[test]
@@ -1297,16 +997,26 @@ fn a_base_url_is_https_or_loopback_http_with_no_user_query_or_fragment() {
 
 #[test]
 fn a_base_path_is_kept() {
-    let (origin, seen) = fake(|_| ok(r#"{"handoffs":[],"nextCursor":null}"#));
-    go(&request(&format!("{origin}/prefix/"), Auth::Owner, "owner.handoffs", json!({}))).unwrap();
-    assert_eq!(seen.lock().unwrap()[0].target(), "GET /prefix/v1/handoffs?limit=100");
+    let (origin, seen) = fake(|_| ok("{}"));
+    go(&request(
+        &format!("{origin}/prefix/"),
+        Auth::Stack,
+        "runs.cancel",
+        json!({ "id": "run-1" }),
+    ))
+    .unwrap();
+    assert_eq!(seen.lock().unwrap()[0].target(), "POST /prefix/api/runs/run-1/cancel");
 }
 
 #[test]
 fn a_local_backend_that_is_not_running_is_no_backend() {
     let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let mut call =
-        request(&format!("http://127.0.0.1:{port}"), Auth::Owner, "owner.handoffs", json!({}));
+    let mut call = request(
+        &format!("http://127.0.0.1:{port}"),
+        Auth::Stack,
+        "runs.cancel",
+        json!({ "id": "run-1" }),
+    );
     call.local_only = true;
     assert_eq!(go(&call), Err(Failure::NoBackend));
     call.local_only = false;
@@ -1315,7 +1025,7 @@ fn a_local_backend_that_is_not_running_is_no_backend() {
 
 #[test]
 fn a_refusal_never_carries_a_credential_back() {
-    let mut call = request("https://x.invalid", Auth::Owner, "owner.handoffs", json!({}));
+    let mut call = request("https://x.invalid", Auth::Stack, "runs.cancel", json!({ "id": "r" }));
     call.credential = "secret-access".into();
     call.refresh = Some("secret-refresh".into());
     let line = scrub(
@@ -1330,11 +1040,8 @@ fn the_answer_line_is_the_apps_error_cases() {
     let line: Value = serde_json::from_str(&answer_line(&Ok(json!([1])))).unwrap();
     assert_eq!(line, json!({ "ok": true, "body": [1] }));
     let line: Value =
-        serde_json::from_str(&answer_line(&Err(Failure::TimedOut("cloud.runs".into())))).unwrap();
-    assert_eq!(
-        line,
-        json!({ "ok": false, "error": { "kind": "timed_out", "path": "cloud.runs" } })
-    );
+        serde_json::from_str(&answer_line(&Err(Failure::TimedOut("/api/runs".into())))).unwrap();
+    assert_eq!(line, json!({ "ok": false, "error": { "kind": "timed_out", "path": "/api/runs" } }));
     let line: Value =
         serde_json::from_str(&answer_line(&Err(Failure::http(409, Some("c".into()), None))))
             .unwrap();
@@ -1505,8 +1212,8 @@ fn a_sandboxed_runs_longest_wait_is_its_whole_bound() {
     let sandbox =
         request("https://cmux.com", Auth::Stack, "runs.sandbox", json!({ "timeoutMs": 1_000_000 }));
     assert_eq!(longest(&sandbox), Duration::from_millis(1_000_000 + 180_000 + 60_000));
-    let handoffs = request("https://cmux.com", Auth::Owner, "owner.handoffs", json!({}));
-    assert_eq!(longest(&handoffs), Duration::from_secs(960));
+    let cancel = request("https://cmux.com", Auth::Stack, "runs.cancel", json!({ "id": "r" }));
+    assert_eq!(longest(&cancel), Duration::from_secs(960));
 }
 
 #[test]
@@ -1549,7 +1256,8 @@ fn a_keyed_start_refusal_that_echoes_the_key_carries_no_service_text() {
 fn an_answer_over_the_limit_is_refused_while_it_is_read() {
     let big = format!(r#"{{"networks":"{}"}}"#, "x".repeat(MAX_ANSWER_BYTES));
     let (origin, _seen) = fake(move |_| ok(&big));
-    let failure = go(&request(&origin, Auth::Owner, "owner.handoffs", json!({}))).unwrap_err();
+    let failure =
+        go(&request(&origin, Auth::Stack, "runs.cancel", json!({ "id": "r" }))).unwrap_err();
     assert!(
         matches!(&failure, Failure::Transport(message) if message.contains("larger than")),
         "{failure:?}"
@@ -1558,7 +1266,7 @@ fn an_answer_over_the_limit_is_refused_while_it_is_read() {
 
 #[test]
 fn a_success_is_never_scrubbed_whatever_its_field_order() {
-    let call = request("https://cmux.com", Auth::Owner, "owner.handoffs", json!({}));
+    let call = request("https://cmux.com", Auth::Stack, "runs.cancel", json!({ "id": "r" }));
     let line = answer_line(&Ok(json!({ "note": "access" })));
     assert_eq!(scrub(line.clone(), &call), line);
     let refusal = answer_line(&Err(Failure::Transport("echo access".into())));
@@ -1657,6 +1365,19 @@ fn owner_handoffs_stops_at_the_answer_limit() {
     assert_eq!(seen.lock().unwrap().len(), 3, "refused at the page that passed the limit");
 }
 
+#[test]
+fn a_run_start_that_is_not_one_is_refused_as_it_is_and_sends_nothing() {
+    let (origin, seen) = fake(|_| ok(r#"{"id":"run_1"}"#));
+    for args in [json!({ "idempotencyKey": "k" }), json!({ "task": "hi" })] {
+        let failure = go(&request(&origin, Auth::Stack, "runs.start", args)).unwrap_err();
+        assert!(
+            matches!(&failure, Failure::Transport(message) if message.starts_with("the call needs")),
+            "{failure:?}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+}
+
 // MARK: review follow-ups (#37526)
 
 #[test]
@@ -1699,129 +1420,6 @@ fn a_preview_refusal_is_read_within_the_calls_one_deadline() {
         assert_eq!(failure, Failure::http(500, None, None));
     });
 }
-
-// MARK: chat access and Share with Me (cmux-platform /v1/machines/{id}/chat-grants)
-
-const ACCESS_NONE: &str = r#"{"machineId":"vm_team","creator":"user_owner","chatStart":"none","canShare":false,"grants":[]}"#;
-const ACCESS_GRANTED: &str = r#"{"machineId":"vm_team","creator":"user_owner","chatStart":"granted","canShare":false,"grants":[]}"#;
-const ACCESS_ADMIN: &str = r#"{"machineId":"vm_team","creator":"user_owner","chatStart":"granted","canShare":true,"grants":["user_me"]}"#;
-const NOT_CREATOR: &str = r#"{"_tag":"MachineForbidden","code":"machine.creator_or_admin","message":"not allowed to share_chat this"}"#;
-
-fn share(origin: &str, args: Value) -> Request {
-    let mut call = request(origin, Auth::Worker, "machine.share_chat", args);
-    call.team = Some("team_1".into());
-    call
-}
-
-#[test]
-fn a_share_puts_the_grant_on_the_platform_with_the_persons_session_and_team() {
-    let (origin, seen) = fake(|_| ok(ACCESS_ADMIN));
-    let answer = go(&share(&origin, json!({ "machine": "vm_team", "user": "user_me" }))).unwrap();
-    assert_eq!(answer["chatStart"], "granted");
-    assert_eq!(answer["grants"], json!(["user_me"]));
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen.len(), 1);
-    assert_eq!(seen[0].target(), "PUT /v1/machines/vm_team/chat-grants/user_me");
-    assert_eq!(seen[0].header("authorization").as_deref(), Some("Bearer access"));
-    assert_eq!(seen[0].header("x-cmux-team").as_deref(), Some("team_1"));
-}
-
-#[test]
-fn a_revoke_deletes_the_grant() {
-    let (origin, seen) = fake(|_| ok(ACCESS_NONE));
-    let call = share(&origin, json!({ "machine": "vm_team", "user": "user_mate", "revoke": true }));
-    assert_eq!(go(&call).unwrap()["chatStart"], "none");
-    assert_eq!(
-        seen.lock().unwrap()[0].target(),
-        "DELETE /v1/machines/vm_team/chat-grants/user_mate"
-    );
-}
-
-#[test]
-fn the_chat_access_is_the_callers() {
-    let (origin, seen) = fake(|_| ok(ACCESS_GRANTED));
-    let call =
-        request(&origin, Auth::Worker, "machine.chat_access", json!({ "machine": "vm_team" }));
-    assert_eq!(go(&call).unwrap()["chatStart"], "granted");
-    assert_eq!(seen.lock().unwrap()[0].target(), "GET /v1/machines/vm_team/chat-access");
-}
-
-#[test]
-fn share_with_me_by_a_member_is_refused_with_its_code_and_asks_the_owner() {
-    let (origin, seen) = fake(|s| {
-        if s.line.starts_with("PUT") { Some((403, NOT_CREATOR.into())) } else { ok(ACCESS_NONE) }
-    });
-    let failure =
-        go(&share(&origin, json!({ "machine": "vm_team", "user": "user_me", "me": true })))
-            .unwrap_err();
-    assert_eq!(
-        failure,
-        Failure::http(
-            403,
-            Some("machine.creator_or_admin".into()),
-            Some("not allowed to share_chat this".into())
-        )
-    );
-    let seen = seen.lock().unwrap();
-    assert_eq!(seen[1].target(), "GET /v1/machines/vm_team/chat-access");
-}
-
-#[test]
-fn share_with_me_after_the_owner_shared_answers_the_access() {
-    let (origin, _seen) = fake(|s| {
-        if s.line.starts_with("PUT") { Some((403, NOT_CREATOR.into())) } else { ok(ACCESS_GRANTED) }
-    });
-    let answer =
-        go(&share(&origin, json!({ "machine": "vm_team", "user": "user_me", "me": true })))
-            .unwrap();
-    assert_eq!(answer["chatStart"], "granted");
-}
-
-#[test]
-fn a_teammates_share_refusal_never_reads_the_callers_access() {
-    let (origin, seen) = fake(|s| {
-        if s.line.starts_with("PUT") { Some((403, NOT_CREATOR.into())) } else { ok(ACCESS_GRANTED) }
-    });
-    let failure =
-        go(&share(&origin, json!({ "machine": "vm_team", "user": "user_mate" }))).unwrap_err();
-    assert!(matches!(failure, Failure::Http { status: 403, .. }));
-    assert_eq!(seen.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn a_private_machine_refusal_keeps_its_code() {
-    let (origin, seen) = fake(|_| {
-        Some((403, r#"{"_tag":"MachineForbidden","code":"machine.private","message":"no"}"#.into()))
-    });
-    let failure =
-        go(&share(&origin, json!({ "machine": "vm_team", "user": "user_me", "me": true })))
-            .unwrap_err();
-    assert!(
-        matches!(failure, Failure::Http { status: 403, code: Some(c), .. } if c == "machine.private")
-    );
-    assert_eq!(seen.lock().unwrap().len(), 1);
-}
-
-#[test]
-fn a_chat_grant_call_is_refused_before_any_request_on_stack_or_a_bad_id() {
-    let (origin, seen) = fake(|_| ok(ACCESS_ADMIN));
-    let mut call = share(&origin, json!({ "machine": "vm_team", "user": "user_me" }));
-    call.auth = Auth::Stack;
-    assert!(matches!(go(&call), Err(Failure::Http { status: 501, .. })));
-    for args in [
-        json!({ "machine": "../v1/teams", "user": "user_me" }),
-        json!({ "machine": "vm_team", "user": "user_me/../x" }),
-        json!({ "machine": "vm_team", "user": "" }),
-        json!({ "machine": "vm_team", "user": "user_me", "me": true, "revoke": true }),
-    ] {
-        assert!(matches!(go(&share(&origin, args)), Err(Failure::Transport(_))));
-    }
-    assert!(seen.lock().unwrap().is_empty());
-}
-
-// MARK: Auto mode's store, as the owner (auto_sessions.rs)
-
-mod auto_sessions;
 
 // MARK: turn checkpoints ("back to before this turn")
 
@@ -2241,57 +1839,4 @@ mod turn_checkpoints {
             None
         )));
     }
-
-    /// Every code of cmux-platform's refusal table (cmux-platform#1192) as a turn's step
-    /// handles it: the body's `retryable` decides (a busy machine's 409 and an outage's 503 are
-    /// sent again, a cap's 403 and a final 503 are not), and a rate limit's 429 is retried too.
-    #[test]
-    fn every_platform_refusal_is_retried_as_its_body_says() {
-        use cmux_cloud_machine::refusals::{Handling, PLATFORM};
-        for row in PLATFORM {
-            let body = json!({
-                "_tag": "MachineRefusal", "code": row.code, "message": "m",
-                "retryable": row.retryable,
-            });
-            assert_eq!(
-                retryable(&refusal(row.status, Some(&body))),
-                row.handling() != Handling::Final,
-                "{} {}",
-                row.status,
-                row.code
-            );
-        }
-        // An outage on a workspace machine route: #1192's MachineUnavailable says retry.
-        let outage = json!({
-            "_tag": "MachineUnavailable", "code": "machine.placement_unavailable",
-            "message": "Placement could not finish. Retry with the same client key.",
-            "retryable": true, "cause": "cloud.provider.unavailable: down",
-        });
-        assert!(retryable(&refusal(503, Some(&outage))));
-        // A rate limit waits its own window, not the pace's pause.
-        let limited = refusal(
-            429,
-            Some(&json!({
-                "_tag": "MachineRateLimited", "code": "cloud.rate_limited", "message": "m",
-                "retryable": true, "retryAfterSeconds": 3,
-            })),
-        );
-        assert_eq!(turns::wait(&limited, fast()), Duration::from_secs(3));
-        assert_eq!(turns::wait(&Failure::http(503, None, None), fast()), fast().pause);
-        // A 429 whose window is only in its Retry-After header waits that window, not the default.
-        let header_only = turns::refusal_with(
-            429,
-            Some(
-                &json!({ "_tag": "MachineRateLimited", "code": "cloud.rate_limited", "retryable": true }),
-            ),
-            Some("120"),
-        );
-        assert_eq!(turns::wait(&header_only, fast()), Duration::from_secs(120));
-    }
 }
-
-mod fork_runs;
-mod machine_fork;
-
-mod slack;
-mod vm_agent_key;

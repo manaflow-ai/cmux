@@ -7,22 +7,30 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, type RefObject } from "react";
 import type { Root } from "react-dom/client";
+import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerEditCommand, ComposerHandle } from "../src/agent-session/acpmux/Composer";
-import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import {
+  inlineToken,
+  inlineTokenIds,
+  promptBlocks,
+  withoutInlineTokens,
+  type ComposerAttachment,
+} from "../src/agent-session/acpmux/attachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import { backspacedAttachment } from "../src/agent-session/acpmux/composer/attachmentIntakeModel";
-import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { inlineToken, inlineTokenIds, promptBlocks, withoutInlineTokens } = await importWithDom(
-  () => import("../src/agent-session/acpmux/attachments"),
-);
-const { PASTE_CHIP_CHARS, PASTE_CHIP_WORDS, isLargePaste, pastedTextAttachment, resentAttachments, shownPrompt } =
-  await importWithDom(() => import("../src/agent-session/acpmux/pastedText"));
-const { keptChips } = await importWithDom(() => import("../src/agent-session/acpmux/composer/keptAttachments"));
-const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
+import {
+  PASTE_CHIP_CHARS,
+  PASTE_CHIP_WORDS,
+  isLargePaste,
+  pastedTextAttachment,
+  resentAttachments,
+  shownPrompt,
+} from "../src/agent-session/acpmux/pastedText";
+import { keptChips } from "../src/agent-session/acpmux/composer/keptAttachments";
+import {
+  DEFAULT_COMPOSER,
+  setComposerSettings,
+  type AttachmentView,
+} from "../src/agent-session/acpmux/composerSettings";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -84,11 +92,15 @@ afterEach(() => {
   // Every test opens chat "chat-a": its saved draft (composerDraft.ts, the page's localStorage
   // remount cache) would come back in the next test's prompt.
   dom.window.localStorage.clear();
-  setComposerSettings({ attachmentView: "inline" });
+  setComposerSettings({ attachmentView: DEFAULT_COMPOSER.attachmentView });
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function Chips() {
@@ -736,36 +748,29 @@ const backspace = (repeat = false) =>
     );
   });
 
-// Austin 2026-10-21 asked Backspace at the prompt's start to take back the last chip. Lucas,
-// 2026-11-25: in the strip view (the default) a chip goes only by its ×, so Backspace there edits the
-// text and takes no chip, pressed or held; the take-back stays the inline view's (backspacedAttachment).
-test("strip view: Backspace at the prompt's start takes no chip; in the text it edits the text", async () => {
+// Austin 2026-10-21: a pasted image could only go by its ×. Backspace at the prompt's start now
+// takes back the last chip, as Claude's composer does; Backspace inside the text still edits it.
+// That is the strip view's: there the chips are in the strip, and the text keeps their places hidden.
+test("Backspace at the prompt's start removes the last chip, one per press; anywhere else it takes none", async () => {
   const composer = await openComposer();
   await showAttachments("strip");
   await paste("", [new File(["a"], "a.txt", { type: "text/plain" })]);
   await paste("", [new File(["b"], "b.txt", { type: "text/plain" })]);
   expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt", "b.txt"]);
   await typeDraft("hi");
+  // The caret is after "hi": the key is the editor's, and no chip goes.
+  await backspace();
+  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt", "b.txt"]);
   await act(async () => markdownField().setCaret(0));
   await backspace();
+  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt"]);
+  // Holding Backspace down to clear the prompt stops at its start: a repeat takes no chip.
   await backspace(true);
-  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt", "b.txt"]);
+  expect(chips(composer).map((chip) => chip.name)).toEqual(["a.txt"]);
+  await backspace();
+  expect(chips(composer)).toEqual([]);
+  expect(placed()).toEqual([]);
   expect(words()).toBe("hi");
-});
-
-// The take-back stays the inline view's (its callers skip it in the strip view): Backspace at the
-// prompt's start takes back the last chip outside the text, one per press; a held key's repeat, a
-// modifier or a caret past the start takes none.
-test("backspacedAttachment takes back the last chip on a plain Backspace at the start only", () => {
-  const one = pastedTextAttachment(LOG);
-  const two = pastedTextAttachment(DICTATION);
-  const key = { key: "Backspace", repeat: false, shiftKey: false, altKey: false, metaKey: false, ctrlKey: false };
-  expect(backspacedAttachment(key, true, [one, two])).toBe(two);
-  expect(backspacedAttachment(key, false, [one, two])).toBeUndefined();
-  expect(backspacedAttachment({ ...key, repeat: true }, true, [one, two])).toBeUndefined();
-  expect(backspacedAttachment({ ...key, altKey: true }, true, [one, two])).toBeUndefined();
-  expect(backspacedAttachment({ ...key, key: "Delete" }, true, [one, two])).toBeUndefined();
-  expect(backspacedAttachment(key, true, [])).toBeUndefined();
 });
 
 test.each(["inline", "strip"] as const)(

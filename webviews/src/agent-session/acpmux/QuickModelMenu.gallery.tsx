@@ -23,9 +23,6 @@ type Props = {
   widthLook?: QuickMenu["widthLook"];
   /** Leo's rail: Claude Code with claude-sr2 and a work login, Codex with its app server and an SR route. */
   routes?: boolean;
-  noFamilies?: boolean;
-  /** Gemini CLI and Antigravity, the Google tab's two routes. */
-  google?: boolean;
 };
 
 const models = (family: string, names: string[]) =>
@@ -37,11 +34,6 @@ const models = (family: string, names: string[]) =>
     // variants leave inlineEffort false and retain their standalone Effort row.
     efforts: ["low", "medium", "high"],
   }));
-
-const plainModels = models(
-  "plain",
-  Array.from({ length: 28 }, (_, index) => `Plain model ${index + 1}`),
-).map(({ family: _family, ...model }) => model);
 
 const families: QuickFamily[] = [
   {
@@ -101,24 +93,6 @@ const routeFamilies: QuickFamily[] = [
   families[2]!,
 ];
 
-/// Gemini CLI (`gemini`) and Antigravity (`agy`): two routes of one Google tab.
-const googleFamilies: QuickFamily[] = [
-  {
-    id: "gemini",
-    name: "Antigravity",
-    mark: "gemini",
-    models: models("gemini", ["Gemini 4 Neon", "Gemini 4 Argon"]),
-    more: [],
-  },
-  {
-    id: "antigravity",
-    name: "Antigravity",
-    mark: "antigravity",
-    models: models("antigravity", ["Gemini 4 Carbon"]),
-    more: [],
-  },
-];
-
 const extras: Pick<QuickMenu, "effort" | "fast"> = {
   effort: {
     levels: ["low", "medium", "high", "xhigh", "max"].map((id) => ({
@@ -162,8 +136,6 @@ export default componentEntry<Props>({
           routeLayout,
           widthLook,
           routes,
-          noFamilies,
-          google,
         }: Props) {
           const [isOpen, setOpen] = useState(false);
           const trigger = useRef<HTMLButtonElement | null>(null);
@@ -186,9 +158,7 @@ export default componentEntry<Props>({
               ]
             : routes
               ? routeFamilies
-              : google
-                ? [...families, ...googleFamilies]
-                : families;
+              : families;
           const list = tab ? [...available].sort((a, b) => (a.id === tab ? -1 : b.id === tab ? 1 : 0)) : available;
           return (
             <OnNewTab.Provider value={!chat}>
@@ -206,7 +176,7 @@ export default componentEntry<Props>({
                   trigger={trigger}
                   chip={{ "data-menu": "model", label: "Model", title: "Model" }}
                   menu={{
-                    models: noFamilies ? plainModels : [],
+                    models: [],
                     current: "claude/Opus 5.5",
                     onModel: () => undefined,
                     ...extras,
@@ -243,29 +213,23 @@ export default componentEntry<Props>({
                       },
                     },
                     fast: { checked: isFast, onChange: setFast },
-                    ...(noFamilies
-                      ? {}
-                      : {
-                          families: {
-                            list,
-                            current: tab ?? "claude",
-                            onPick: (model) =>
-                              setSelection(
-                                JSON.stringify({ family: model.family, model: model.id, effort: model.effort }),
-                              ),
-                            onLaunch: (harness) => setSelection(harness),
-                            onAddHarness: () => undefined,
-                            stars: {
-                              has: (model) => stars.has(model.id),
-                              toggle: (model) =>
-                                setStars((current) => {
-                                  const next = new Set(current);
-                                  if (!next.delete(model.id)) next.add(model.id);
-                                  return next;
-                                }),
-                            },
-                          },
-                        }),
+                    families: {
+                      list,
+                      current: tab ?? "claude",
+                      onPick: (model) =>
+                        setSelection(JSON.stringify({ family: model.family, model: model.id, effort: model.effort })),
+                      onLaunch: (harness) => setSelection(harness),
+                      onAddHarness: () => undefined,
+                      stars: {
+                        has: (model) => stars.has(model.id),
+                        toggle: (model) =>
+                          setStars((current) => {
+                            const next = new Set(current);
+                            if (!next.delete(model.id)) next.add(model.id);
+                            return next;
+                          }),
+                      },
+                    },
                   }}
                   onMore={() => undefined}
                 >
@@ -310,10 +274,8 @@ export default componentEntry<Props>({
         await ctx.click({ selector: ".acpmux-quick-disclosure" });
       },
     },
-    "plain-overflow": { height: 320, props: { noFamilies: true }, play: open },
     "newtab-midpoint": { props: { anchorMiddle: true }, play: open },
     "chat-flipped": { props: { chat: true, anchorTop: true }, play: open },
-    "google-routes": { props: { google: true, tab: "gemini" }, play: open },
     "claude-many-harnesses": { props: { many: true }, play: open },
     "claude-many-harnesses-inline-effort": { props: { many: true, inlineEffort: true }, play: open },
     // As a chat's composer opens it: each row's effort dropdown on (ModelPicker passes inlineEffort).

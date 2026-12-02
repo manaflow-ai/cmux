@@ -1,19 +1,10 @@
 /// Dropped files go to session storage and are linked from the prompt (composer/intakeFiles.ts).
-/// Images go as a metadata-free ACP image block preview plus their original session path.
-/// Older persisted drafts' document/text chips stay readable.
+/// Images get a metadata-free preview as an ACP image block plus their original session path.
+/// Existing document/text chips remain readable for persisted drafts from older versions.
 import { base64 } from "./composer/imageWork";
-import type { localDraftShape, LocalDraftShape } from "./composer/draftMediaShape";
 import type { DictationRecording } from "./dictationText";
-import {
-  decoded,
-  keepThumb,
-  localImagePreview,
-  prepareImageOffThread,
-  thumbnailOffThread,
-  type previewForFile,
-} from "./composer/imagePool";
+import { decoded, keepThumb, prepareImageOffThread, thumbnailOffThread } from "./composer/imagePool";
 import { liftInlineImages } from "./inlineImages";
-import { pastedPlainText } from "./pasteText";
 import { PASTE_FILE_CHARS, pastedTextBlocks } from "./pastedText";
 
 import type { StringKey } from "./i18n";
@@ -22,56 +13,52 @@ import { videoFrameBlocks } from "./composer/videoPrompt";
 import type { VideoTranscript } from "./composer/videoTranscript";
 
 export type ComposerAttachment = {
-  [localDraftShape]?: LocalDraftShape;
-  [localImagePreview]?: ReturnType<typeof previewForFile>;
   id: string;
-  /** `pasted`: a large paste kept as a chip (pastedText.ts); its `text` goes as its own text block. */
+  /** `pasted`: a large paste kept as a chip (pastedText.ts), its `text` sent as a text block of its own. */
   kind: "image" | "text" | "document" | "link" | "audio" | "pasted";
-  /** Placed in the draft by the composer: its INLINE_ATTACHMENT_MARK is in the text. */
+  /** Placed in the draft by the composer: its INLINE_ATTACHMENT_MARK is in the text, in order. */
   inline?: boolean;
   name: string;
   mimeType: string;
   size: number;
-  /** Base64 bytes (image, PDF, audio) without the data: prefix. */
+  /** Base64 image, PDF or audio bytes, without the data: prefix. */
   data?: string;
   /** A text file's contents, or a pasted chip's text. */
   text?: string;
-  /** PDF page count, when its catalog can be counted cheaply. */
+  /** The PDF page count when its catalog can be counted cheaply. */
   pageCount?: number;
-  /** A shell mode command's chip (shell/shellRuns.ts): text is the run's output, filled when the prompt goes. */
+  /** A shell mode command's chip (shell/shellRuns.ts): its text is the run's output, filled when the prompt goes. */
   shellRun?: string;
-  /** A link's local file or folder (Attach files or folders): the agent reads it there. */
+  /** A link's file or folder on this computer (Attach files or folders): the agent reads it there. */
   path?: string;
-  /** A file the host saved for the agent because the composer could not attach it; its chip says it goes as a path. */
+  /** A file the composer could not attach that the chat's host saved for the agent: its chip says it goes as a path. */
   saved?: boolean;
-  /** The original image on the session's machine; inline bytes are a metadata-free preview. */
+  /** The original image on the session's machine; the inline bytes are a metadata-free preview. */
   originalPath?: string;
   originalName?: string;
-  /** A video link's poster, length and key frames from the host (composer/videoAttachments.ts). */
+  /** A video link's poster, length and key frames, as the host read them (composer/videoAttachments.ts). */
   video?: VideoInfo;
   /**
-   * A video link's tile aspect (width/height), read from its file header (composer/videoShape.ts).
-   * Loading tile, chip and sent tile all use it, so the poster never resizes the box. Unset: the video's.
+   * A video link's tile shape (width over height), read from its file's header when it was pasted,
+   * dropped or picked (composer/videoShape.ts): the loading tile, the chip and the sent message's tile
+   * all draw it, so the poster arriving fills the box and never resizes it. Unset, its video's.
    */
   videoShape?: number;
-  /** The video's speech as the host heard it (composer/videoTranscript.ts); the prompt's hidden context. */
+  /** The speech in that video, as the host heard it (composer/videoTranscript.ts); the prompt's hidden context. */
   transcript?: VideoTranscript;
-  /** The source app per the host (composer/attachmentSources.ts); none when unknown. */
+  /** The app it came from, as the host said (composer/attachmentSources.ts); none when unknown. */
   source?: AttachmentSource;
-  /**
-   * A browser pick's element crop (designSelection.ts), base64 without the data: prefix;
-   * goes as an image block right after the chip's text.
-   */
-  shot?: { mimeType: string; data: string };
 };
 
-/// The app an attachment came from (AttachmentSource.swift): name ("Google Chrome"), bundle id for its icon, and a download's site host.
+/// The app an attachment came from (AttachmentSource.swift): its name ("Google Chrome",
+/// "Screenshot", "cmux"), the bundle id its icon is read by, and for a download the site's host.
 export type AttachmentSource = { name: string; bundleId?: string; site?: string };
 
 const BUNDLE_ID = /^[A-Za-z0-9_-][A-Za-z0-9._-]*\.[A-Za-z0-9._-]+$/;
 const SITE = /^[a-z0-9.-]+$/;
 
-/// A host- or acpmux-sent source, fields validated; undefined otherwise.
+/// A source the host sent (or acpmux kept), its fields checked as the host makes them; undefined
+/// for anything else.
 export function attachmentSource(value: unknown): AttachmentSource | undefined {
   if (!value || typeof value !== "object") return undefined;
   const { name, bundleId, site } = value as Record<string, unknown>;
@@ -88,7 +75,7 @@ export function attachmentSource(value: unknown): AttachmentSource | undefined {
   };
 }
 
-/// Page-made files that already know their source (a cmux capture): their chips show it.
+/// Files the page made that already know their source (a capture cmux took): their chips wear it.
 const fileSources = new WeakMap<File, AttachmentSource>();
 
 /// `file`, known to come from `source`.
@@ -97,7 +84,7 @@ export function withSource(file: File, source: AttachmentSource | undefined): Fi
   return file;
 }
 
-/// The source given to a page-made file (`withSource`).
+/// The source a file the page made was given (`withSource`).
 export function sourceOfFile(file: File): AttachmentSource | undefined {
   return fileSources.get(file);
 }
@@ -106,7 +93,7 @@ export type AttachmentError = {
   name: string;
   reason: "tooLarge" | "unsupported" | "imagesUnsupported";
 };
-/// A refusal carrying its file, so a caller can send it another way (a chat's upload).
+/// A refusal with the file it refuses, so a caller can send that file another way (a chat's upload).
 export type RefusedFile = AttachmentError & { file: File; unreadable?: boolean };
 
 export type PromptBlock =
@@ -116,14 +103,16 @@ export type PromptBlock =
   | { type: "resource_link"; uri: string; name: string }
   | { type: "audio"; mimeType: string; data: string };
 
-/** Replacement character the editor stores for one inline attachment. */
+/** The replacement character stored in the editor for one inline attachment. */
 export const INLINE_ATTACHMENT_MARK = "\uFFFC";
 
-/// The draft names each inline attachment by id between two marks: the editor's inline node
-/// (composer/inlineNode.ts) writes it, reopened or relaunched drafts restore it, and the prompt uses it
-/// (`placeInline`). The id is percent-encoded to letters, digits, `.`, `-`, `%`, so any id (UUID, copy `~`
-/// suffix, `link:/path with spaces`) round-trips and markdown sees no syntax (`~`, `_`). Older drafts
-/// wrote a bare UUID or `uuid~suffix`; those still read. A lone U+FFFC is the person's text.
+/// The composer's draft names each attachment placed in its text by id, between two marks: the
+/// editor's inline node (composer/inlineNode.ts) is written so, a draft read back (a chat reopened,
+/// a relaunch) gets the same node back, and the prompt goes so (`placeInline`). The id is
+/// percent-encoded to letters, digits, `.`, `-` and `%`, so any chip's id (a UUID, a copy's `~`
+/// suffix, a link's `link:/path with spaces`) reads back whole and markdown finds no syntax in it
+/// (a `~` or `_` would be GFM strikethrough or emphasis). Older drafts wrote a UUID or a copy's
+/// `uuid~suffix` as it is; those still read. A lone U+FFFC is the person's text.
 export const INLINE_TOKEN = /\uFFFC([\w.~%-]+)\uFFFC/g;
 const TOKEN_AT = /\uFFFC([\w.~%-]+)\uFFFC/y;
 
@@ -133,7 +122,7 @@ const encodeInlineId = (id: string) =>
     (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
   );
 
-/// A token's chip id; an id that does not decode (stray `%`) is taken as written.
+/// A token's id as the chip has it; an id that does not decode (a stray `%`) is taken as written.
 export function decodeInlineId(raw: string): string {
   if (!raw.includes("%")) return raw;
   try {
@@ -147,17 +136,18 @@ export function inlineToken(id: string): string {
   return `${INLINE_ATTACHMENT_MARK}${encodeInlineId(id)}${INLINE_ATTACHMENT_MARK}`;
 }
 
-/// The person's own U+FFFC is written between two word joiners (MarkdownField.tsx) when their text
-/// holds a token shape (U+FFFC, id, U+FFFC), so it never reads as an attachment place. Only the
-/// editor's nodes write a bare token (review of #26667).
+/// The person's own U+FFFC as the composer's draft writes it (MarkdownField.tsx): between two word
+/// joiners, in a run of their text that holds a token's shape (U+FFFC, an id, U+FFFC), so text they
+/// typed or pasted so never reads as an attachment's place. Only the editor's own nodes write a bare
+/// token (review of #26667). Their other text is written as it is.
 const WORD_JOINER = "\u2060";
 const ESCAPED_MARK = `${WORD_JOINER}${INLINE_ATTACHMENT_MARK}${WORD_JOINER}`;
 const TOKEN_SHAPED = /\uFFFC[\w.~%-]+\uFFFC/;
 
-/// `text`, the person's own text, as the draft writes it (`ESCAPED_MARK`).
+/// `text`, a run of the person's own text, as the draft writes it (`ESCAPED_MARK`).
 export function escapeTextMarks(text: string): string {
   if (!text.includes(INLINE_ATTACHMENT_MARK)) return text;
-  // Their word joiner beside a U+FFFC is escaped too, so reading back is exact.
+  // Their word joiner beside a U+FFFC is escaped too, so reading the run back is exact.
   const shaped =
     TOKEN_SHAPED.test(text) ||
     text.includes(`${WORD_JOINER}${INLINE_ATTACHMENT_MARK}`) ||
@@ -165,40 +155,54 @@ export function escapeTextMarks(text: string): string {
   return shaped ? text.replaceAll(INLINE_ATTACHMENT_MARK, ESCAPED_MARK) : text;
 }
 
-/// The person's text from the draft (`escapeTextMarks`).
+/// The person's text as they wrote it, from the draft (`escapeTextMarks`).
 export const unescapeTextMarks = (text: string) =>
   text.includes(ESCAPED_MARK) ? text.replaceAll(ESCAPED_MARK, INLINE_ATTACHMENT_MARK) : text;
 
-/// Id of a copy pasted beside attachment `id` (composer/inlineNode.ts): the whole id (even a path's `~`), then `~copy-` and eight hex digits.
+/// The id of a copy pasted beside the attachment `id` names (composer/inlineNode.ts): that whole id,
+/// whatever it holds (a path's own `~`), then `~copy-` and eight hex digits of its own.
 export const inlineCopyId = (id: string) => `${id}~copy-${crypto.randomUUID().slice(0, 8)}`;
 
 /// An older composer gave a UUID's copy `uuid~` and eight hex digits.
 const LEGACY_COPY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(~[0-9a-f]{8})$/;
 
-/// The id a copy was made from (the prior copy for a copy of a copy); undefined if `id` is no copy.
+/// The id of the attachment a copy was made from, the copy before it for a copy of a copy; undefined
+/// for an id no copy was given.
 export function inlineCopyParent(id: string): string | undefined {
   const copy = /~copy-[0-9a-f]{8}$/.exec(id)?.[0] ?? LEGACY_COPY.exec(id)?.[1];
   return copy === undefined ? undefined : id.slice(0, id.length - copy.length);
 }
 
-/// Whether `id` is a known attachment id.
+/// Whether `id` is one of the attachments a text's tokens are read against.
 export type InlineKnownIds = (id: string) => boolean;
 
-/// `dropped`: ids of attachments removed before sending (a recording the model cannot hear); their tokens go as nothing.
+/// How a prompt's tokens are read beyond its attachments: `dropped`, the ids of attachments taken
+/// out of it before it goes (a recording the model cannot hear), whose tokens go as nothing.
 export type InlineReadOptions = { dropped?: InlineKnownIds };
 
-/// Ids placed in `text`, in order, each once (first place). Read against `known` so a person's U+FFFC before a word and a place stays text, as `placeInline` reads it. With no ids every token-shaped run counts, and `mark a mark b mark` is ambiguous.
+/// The ids of the attachments placed in `text`, in its order, each once (its first place). Read
+/// against `known` (the attachments' ids), a U+FFFC the person wrote before a word and a place stays
+/// their text, as `placeInline` reads it. With no ids every token-shaped run is taken for a place:
+/// mark `a` mark `b` mark could then be either token, and only the ids tell.
 export function inlineTokenIds(text: string, known: InlineKnownIds = () => true): string[] {
   if (!text.includes(INLINE_ATTACHMENT_MARK)) return [];
   return inlineRuns(text, known).flatMap((run) => (run.type === "token" ? [run.id] : []));
 }
 
-/// A token-shaped run (`inlineTokenSpans`): `known` means an attachment's id; `place` its first token; otherwise its attachment is gone or it is a repeat of one id.
+/// A token-shaped run of a text (`inlineTokenSpans`): `known`, of an attachment's id; `place`, that
+/// attachment's place (its first token); otherwise a token whose attachment is not there (gone, or
+/// a second of one id).
 export type InlineTokenSpan = { from: number; to: number; id: string; place: boolean; known: boolean };
 
 const NONE_PLACED: ReadonlySet<string> = new Set();
 
-/// Tokens in `text`, in order, read against `opens` (is a token of `id` a place, given ids placed before). Other U+FFFC is the person's text, including a mark opening a token-shaped run whose closing mark opens a known token, so their U+FFFC before a place never takes its opening mark. Tokens are told from text by ids alone, never by what was placed before. With no ids `mark a mark b mark` is ambiguous.
+/// The tokens in `text`, in order, read against `opens`: whether a token of `id` is an attachment's
+/// place, given the ids placed before it. Every other U+FFFC is the person's text. A mark that opens
+/// a token-shaped run whose closing mark opens a known id's token is the person's too, so their
+/// U+FFFC before a place (`x `, U+FFFC, `before`, then the token) never takes the place's opening
+/// mark, nor the opening mark of a second token of a placed id: a token is told from text by the
+/// ids alone (`opens` with nothing placed), never by what was placed before it. Read against no
+/// ids, mark `a` mark `b` mark could be either token: only the ids tell.
 export function inlineTokenSpans(
   text: string,
   opens: (id: string, placed: ReadonlySet<string>) => boolean,
@@ -231,10 +235,15 @@ export function inlineTokenSpans(
 
 type InlineRun = { type: "text"; text: string } | { type: "token"; id: string };
 
-/// `text` read against `known` (`inlineTokenSpans`): each known id's first token is its place; other U+FFFC is the person's text. A text placing an attachment by id is the composer's, so its other tokens are stale and go as nothing. A text placing none keeps token-shaped runs as the person's words unless `dropped` names the id.
+/// `text` read against `known` (`inlineTokenSpans`): the first token of each known id is its place,
+/// and every U+FFFC that is no token's is the person's text. A text that places an attachment by id
+/// is the composer's, so its other tokens are stale (a second of one id, one whose attachment is
+/// gone) and go as nothing. In a text that places none, a token-shaped run is the person's text
+/// unless `dropped` names its id: the text alone cannot tell a stale token from words the person
+/// wrote between two U+FFFC, and their words are never taken for one.
 function inlineRuns(text: string, known: InlineKnownIds, dropped?: InlineKnownIds): InlineRun[] {
   if (!text.includes(INLINE_ATTACHMENT_MARK)) return text ? [{ type: "text", text }] : [];
-  // Removed ids still resolve shared delimiters but never become placements.
+  // Removed IDs still resolve shared delimiters; they never become attachment placements.
   const spans = inlineTokenSpans(text, (id, placed) => (known(id) || dropped?.(id) === true) && !placed.has(id));
   const composers = spans.some((span) => known(span.id));
   const runs: InlineRun[] = [];
@@ -266,19 +275,24 @@ const wordsOf = (runs: readonly InlineRun[]) => runs.map((run) => (run.type === 
 const placesById = (input: string, chips: readonly ComposerAttachment[]) =>
   input.includes(INLINE_ATTACHMENT_MARK) && placesSome(inlineRuns(input, idsOf(chips)));
 
-/// Whether an older composer wrote `input`: one bare mark per `inline` attachment, in order.
+/// Whether `input` was written by an older composer: one bare mark per `inline` attachment, in order.
 const legacyMarks = (input: string, chips: readonly ComposerAttachment[]) => {
   const inline = chips.filter((attachment) => attachment.inline).length;
   if (!inline || !input.includes(INLINE_ATTACHMENT_MARK)) return false;
   return input.split(INLINE_ATTACHMENT_MARK).length - 1 === inline;
 };
 
-/** Whether `input` places some of `chips`: by id (`inlineToken`) or, older style, one bare mark per `inline` attachment. Otherwise U+FFFC is the person's text, kept as written. */
+/** Whether `input` places some of `chips` in its text: by id (`inlineToken`), or, as an older
+ * composer wrote it, one bare mark per `inline` attachment in order. Otherwise every U+FFFC is the
+ * person's own text (a pasted object character), kept as written. */
 export function hasInlineMarks(input: string, chips: readonly ComposerAttachment[]): boolean {
   return placesById(input, chips) || legacyMarks(input, chips);
 }
 
-/// The draft as it goes: placed attachments keep their id token (the person's U+FFFC stays text), first in text order and `inline`, then the strip's. Stale or repeated tokens, and ones `options.dropped` names, go as nothing (`inlineRuns`).
+/// The draft as it goes: each placed attachment keeps its token (`inlineToken`, by id, so the
+/// person's own U+FFFC beside it stays text), those attachments first in the text's order and
+/// `inline`, then the strip's in their order. A token whose attachment is gone, or a second of one
+/// id, goes as nothing (`inlineRuns`), as does one of an attachment `options.dropped` names.
 export function placeInline(
   text: string,
   attachments: readonly ComposerAttachment[],
@@ -301,7 +315,9 @@ export function placeInline(
   return { text: out, attachments: [...placed.map((attachment) => ({ ...attachment, inline: true })), ...strip] };
 }
 
-/// `attachments` with the placed ones (`ids`, text order, first place) reordered into the slots they held, so the strip matches the prompt. Same array if already so.
+/// `attachments` with the ones placed in the text (`ids`, in its order, each by its first place, as
+/// the prompt goes) in the text's order, each in the slot one of them held: the strip shows them as
+/// the prompt reads. The same array when it already does.
 export function orderedByMarks<T extends { id: string }>(attachments: readonly T[], ids: readonly string[]): T[] {
   const rank = new Map<string, number>();
   for (const id of ids) if (!rank.has(id)) rank.set(id, rank.size);
@@ -316,7 +332,12 @@ export function orderedByMarks<T extends { id: string }>(attachments: readonly T
   return next;
 }
 
-/// A prompt returning to the composer (Edit, failed send, queued prompt) in its sent shape (`placeInline`), its attachments losing `inline`. A by-id prompt returns as is, so binding twice changes nothing. An older prompt with one bare mark per `inline` attachment gets each token. Unmatched marks stay the person's text.
+/// A prompt coming back to the composer (Edit, a failed send, a queued prompt taken back to edit)
+/// in the shape it went (`placeInline`), its attachments losing `inline` (the composer's own say
+/// nothing; `placeInline` sets it when the prompt goes). A prompt that places them by id comes back
+/// as it is, so binding twice changes nothing. One an older composer sent, with a bare mark per
+/// `inline` attachment in order, gets each mark's attachment's token. Marks that match neither are
+/// the person's text and stay as they are.
 export function bindMarks(
   text: string,
   attachments: readonly ComposerAttachment[],
@@ -328,29 +349,37 @@ export function bindMarks(
   return { text: text.replaceAll(INLINE_ATTACHMENT_MARK, () => inlineToken(placed[next++]!.id)), attachments: own };
 }
 
-/// `text` without attachment places, for hosts keeping text but not attachments (a new chat's `chat.unsentDraft`). Read against `known` like `placeInline`: the person's U+FFFC stays, and text placing none is theirs. With no ids every token-shaped run goes.
+/// `text` without its attachments' places: for a host that keeps a draft's text and not its
+/// attachments (a new chat's `chat.unsentDraft`), where no mark could find its attachment again.
+/// Read against `known` (the attachments' ids) as `placeInline` reads it: the person's U+FFFC stays,
+/// and a text that places none of them is theirs as written. With no ids every token-shaped run goes.
 export function withoutInlineTokens(text: string, known: InlineKnownIds = () => true): string {
   return text.includes(INLINE_ATTACHMENT_MARK) ? wordsOf(inlineRuns(text, known)) : text;
 }
 
-/// `strip`: an attachment left in the strip, going after the text.
+/// `strip`: an attachment the person left in the strip, which goes after the text, not in it.
 export type OrderedDraftPart =
   | { type: "text"; text: string }
   | { type: "attachment"; attachment: ComposerAttachment; strip?: true };
 
-/** Anthropic's per-image limit; a larger preview is scaled down (composer/imageWork.ts). */
+/** Anthropic's per-image limit; a preview past it is scaled down further (composer/imageWork.ts). */
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export { IMAGE_BUDGET_BYTES, MAX_IMAGE_SIDE, base64 } from "./composer/imageWork";
-/** Max PDF bytes to go as a document block: its base64 (13.4 MiB) stays under acpmux's 31 MiB message bound (#23247), below the app's 32 MiB frame, leaving room for the prompt; same cap as ssh peer files (`_acpmux/file_put`). Larger PDFs go as a link (intakeFiles.ts). */
+/** The bytes a PDF may have to go as a document block: its base64 (13.4 MiB) stays under acpmux's
+ * 31 MiB bound on one message (#23247), below the app's 32 MiB frame, with room for the rest
+ * of the prompt; the same cap as a file sent to an ssh peer (`_acpmux/file_put`). A larger PDF goes
+ * as a link to its copy (intakeFiles.ts). */
 export const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 /** A text file this large is already a lot of prompt. */
 export const MAX_TEXT_BYTES = 256 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
-/// Pictures models reject as-is (HEIC, TIFF, BMP, AVIF) but the engine can decode go as PNG or JPEG; undecodable ones go as files.
+/// Pictures the models do not take as they are (an iPhone's HEIC, TIFF, BMP, AVIF) but the engine
+/// can decode: they go as PNG or JPEG. One it cannot decode goes as a file instead.
 const CONVERTIBLE_TYPES = new Set(["image/heic", "image/heif", "image/tiff", "image/bmp", "image/avif"]);
 const CONVERTIBLE_NAME = /\.(heic|heif|tiff?|bmp|avif)$/i;
 
-/// Whether `file` is attached as an image (as is or converted), by type or name alone: its chip before bytes are read.
+/// Whether `file` is a picture the composer attaches as an image (as it is, or converted), by its
+/// type or name alone: what its chip looks like before its bytes are read.
 export function isImageFile(file: Pick<File, "name" | "type">): boolean {
   return (
     IMAGE_TYPES.has(file.type) || CONVERTIBLE_TYPES.has(file.type) || (!file.type && CONVERTIBLE_NAME.test(file.name))
@@ -361,7 +390,7 @@ function isPdf(file: File): boolean {
   return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 }
 
-/// Reads a batch of files for the composer; per-file size and type rules apply.
+/// Reads every file in a batch for the composer; per-file size and type rules still apply.
 export async function readAttachments(
   files: File[],
   allowImages: boolean,
@@ -369,7 +398,7 @@ export async function readAttachments(
   const attachments: ComposerAttachment[] = [];
   const errors: RefusedFile[] = [];
   for (const file of files) {
-    // A dropped folder is a File with unreadable bytes.
+    // A dropped folder arrives as a File whose bytes cannot be read.
     const result = await readAttachment(file, allowImages).catch((): RefusedFile => ({
       name: file.name,
       reason: "unsupported",
@@ -403,7 +432,7 @@ export async function readAttachment(
   }
   if (IMAGE_TYPES.has(file.type)) {
     if (!allowImages) return { name, reason: "imagesUnsupported" };
-    // An undecodable picture goes as a file.
+    // A picture the engine cannot decode is not a picture after all: it goes as a file.
     return (await imageChip(file, id, name)) ?? { name, reason: "unsupported" };
   }
   if (CONVERTIBLE_TYPES.has(file.type) || (!file.type && CONVERTIBLE_NAME.test(name))) {
@@ -416,13 +445,15 @@ export async function readAttachment(
   return { id, kind: "text", name, mimeType: file.type || "text/plain", size: file.size, text };
 }
 
-/// An image's chip: metadata-free preview made off the main thread (composer/imagePool.ts), thumbnail kept. Undefined if undecodable.
+/// An image's chip: its metadata-free preview, made off the main thread (composer/imagePool.ts),
+/// with its thumbnail kept for the chip. Undefined when the engine cannot decode it.
 async function imageChip(file: File, id: string, name: string): Promise<ComposerAttachment | undefined> {
   const prepared = await prepareImageOffThread(file);
   if (!prepared) return undefined;
   if (prepared.thumb) {
     keepThumb(id, prepared.thumb);
-    // Decoded before the chip draws, so it replaces the loading tile with its picture from the first frame (Leo, 2026-11-11: "this 3 stage attachment thing is still there").
+    // Decoded before its chip draws, so the chip that takes a loading tile's place shows its
+    // picture from its first frame (Leo, 2026-11-11: "this 3 stage attachment thing is still there").
     await decoded(prepared.thumb.url);
   }
   return {
@@ -435,7 +466,7 @@ async function imageChip(file: File, id: string, name: string): Promise<Composer
   };
 }
 
-/// UTF-8 text without NUL bytes, else undefined (binary).
+/// UTF-8 text without NUL bytes, else undefined (a binary file).
 export function decodeText(bytes: Uint8Array): string | undefined {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -445,10 +476,12 @@ export function decodeText(bytes: Uint8Array): string | undefined {
   }
 }
 
-/// Thumbnail of a staged image (composer/imageWork.ts) made off the main thread; undefined if undecodable, then the chip draws the image.
+/// A thumbnail of a staged image (composer/imageWork.ts), made off the main thread. Undefined when
+/// the engine cannot decode the image; the chip then draws the image itself.
 export const thumbnail = thumbnailOffThread;
 
-/// Prompt text with each text file appended as a fenced block under its name; tokens read as `orderedDraftParts` does.
+/// The prompt's text with each text file appended as a fenced block under its name.
+/// Its tokens read as `orderedDraftParts` reads them.
 export function promptText(text: string, attachments: ComposerAttachment[], options: InlineReadOptions = {}): string {
   const runs = inlineRuns(text, idsOf(attachments), options.dropped);
   const visibleText = unescapeTextMarks(
@@ -465,25 +498,10 @@ export function promptText(text: string, attachments: ComposerAttachment[], opti
     .filter((attachment) => attachment.kind === "link" && attachment.mimeType)
     .map(
       (attachment) =>
-        // l10n-allow: agent text, not UI.
+        // l10n-allow: text for the agent, sent in the prompt, not UI.
         `Attached file: ${attachment.name} (${attachment.mimeType}, ${attachment.size} bytes). Read the linked file with your tools.`,
     );
   return [visibleText, ...files, ...notes].filter(Boolean).join("\n\n");
-}
-
-/// The line `promptText` adds for a linked file: the agent's words, not the person's.
-const ATTACHED_FILE_NOTE = /^Attached file: .+ \([^\s(),]+, \d+ bytes\)\. Read the linked file with your tools\.$/;
-
-/// `text` minus the notes `promptText` added; bubble, Copy and editor show what the person typed.
-export function withoutAttachedFileNotes(text: string): string {
-  if (!text.includes("Attached file: ")) return text;
-  const lines = text.split("\n");
-  const kept = lines.filter((line) => !ATTACHED_FILE_NOTE.test(line));
-  if (kept.length === lines.length) return text;
-  return kept
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/^\n+|\n+$/g, "");
 }
 
 /// ACP prompt blocks: the text (with text files) first, then each pasted text (pastedText.ts), then
@@ -533,19 +551,13 @@ export function orderedDraftParts(
   }
   const tail = input.slice(start);
   if (tail) parts.push({ type: "text", text: tail });
-  // Strip attachments (not placed) follow the text, in order.
+  // The attachments not placed in the text (the strip's) go after it, in their order.
   for (const attachment of chips) if (!attachment.inline) parts.push({ type: "attachment", attachment, strip: true });
   return parts;
 }
 
-/// A browser pick's crop as the image block after its text (designSelection.ts); none otherwise.
-function shotBlocks(attachment: ComposerAttachment): PromptBlock[] {
-  const shot = attachment.kind === "text" ? attachment.shot : undefined;
-  return shot ? [{ type: "image", mimeType: shot.mimeType, data: shot.data, name: `${attachment.name}.png` }] : [];
-}
-
 export function attachmentBlocks(attachment: ComposerAttachment): PromptBlock[] {
-  const blocks: PromptBlock[] = shotBlocks(attachment);
+  const blocks: PromptBlock[] = [];
   if (attachment.kind === "image" && attachment.data)
     blocks.push({ type: "image", mimeType: attachment.mimeType, data: attachment.data, name: attachment.name });
   else if (attachment.kind === "document" && attachment.data)
@@ -567,7 +579,7 @@ export function attachmentBlocks(attachment: ComposerAttachment): PromptBlock[] 
   return blocks;
 }
 
-/** ACP content in editor order. Unmarked legacy drafts keep their old shape. */
+/** ACP content in the same order as the editor. Unmarked legacy drafts keep their old shape. */
 export function promptBlocks(
   input: string,
   chips: ComposerAttachment[],
@@ -592,7 +604,6 @@ export function promptBlocks(
     if (part.attachment.kind === "text") {
       const body = promptText("", [part.attachment]);
       if (body) blocks.push({ type: "text", text: body });
-      blocks.push(...shotBlocks(part.attachment));
     } else if (part.attachment.kind === "pasted" && part.attachment.text) {
       blocks.push({ type: "text", text: part.attachment.text, _meta: { cmux: { pasted: true } } });
     } else blocks.push(...attachmentBlocks(part.attachment));
@@ -600,18 +611,18 @@ export function promptBlocks(
   return blocks;
 }
 
-/// A local file or folder a link chip names (``linkAttachment``).
+/// A file or folder on this computer that a link chip names (``linkAttachment``).
 export type LinkItem = { path: string; folder: boolean };
-/// The host's paths per dropped file, by index; none for a file it named no path for.
-export type KnownPaths = readonly (LinkItem | undefined)[] & { dropId?: string };
 
-/// How files came from the person's gesture, for the host's record (`chat.attach.dropped`): `drop`, `paste`, `choose` (file input, + > Attach files; linked in place like a drop on this Mac), or `external` (another app sent them: Send to cmux Chat service, image opened with cmux; composer/externalAttach.ts).
-export type DroppedKind = "drop" | "paste" | "choose" | "external";
-/// The gesture whose source the host is asked for (`chat.attach.source`).
+/// How files came in from the person's own gesture, for the host's record of where they are
+/// (`chat.attach.dropped`): a drop on the page, a paste, or the person's pick in the composer's
+/// file input (+ > Attach files), which a chat on this Mac links in place as it does a drop.
+export type DroppedKind = "drop" | "paste" | "choose";
+/// The gesture whose source the host is asked for (`chat.attach.source`): the same gestures.
 export type SourceKind = DroppedKind;
 
-/// The host's `{items: [{path, folder}]}` answer (`chat.attach.choose`, `chat.attach.dropped`), in
-/// order: absolute paths only, a folder only when the host says so.
+/// The files and folders of the host's `{items: [{path, folder}]}` answer (`chat.attach.choose`,
+/// `chat.attach.dropped`), in order: absolute paths only, a folder only when the host says so.
 export function linkItems(value: unknown): LinkItem[] {
   const items = (value as { items?: unknown } | null | undefined)?.items;
   if (!Array.isArray(items)) return [];
@@ -621,8 +632,9 @@ export function linkItems(value: unknown): LinkItem[] {
   });
 }
 
-/// A link chip for a file or folder on this computer (chosen in the host's panel, `chat.attach.choose`,
-/// or dropped or pasted): named by its last component, a folder's with a trailing slash.
+/// A link chip for a file or folder on this computer (the host's panel chose it,
+/// `chat.attach.choose`, or the person dropped or pasted it): named by its last component, a
+/// folder's with a trailing slash.
 export function linkAttachment(path: string, folder: boolean): ComposerAttachment {
   const trimmed = path.replace(/\/+$/, "") || "/";
   const name = trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;
@@ -636,8 +648,8 @@ export function linkAttachment(path: string, folder: boolean): ComposerAttachmen
   };
 }
 
-/// A link chip for a file the composer could not attach, saved by the chat's host at `path`
-/// (`chat.upload`): named as the person's file was, sent as a resource_link.
+/// A link chip for a file the composer could not attach that the chat's host saved at `path` (`chat.upload`):
+/// named as the person's file was, it goes as a resource_link to where the agent can read it.
 export function savedAttachment(path: string, name: string): ComposerAttachment {
   const link = linkAttachment(path, false);
   return { ...link, name: name || link.name, saved: true };
@@ -649,9 +661,11 @@ function fileUri(path: string): string {
 }
 
 /// Whether a session takes voice input through its picked model: the harness advertises ACP
-/// `promptCapabilities.audio` and, when its model options name input modalities
-/// (`_meta.inputModalities`, cmux-codex-acp), the picked model lists `audio`. A harness naming no
-/// modalities is taken at its word. A Codex model that cannot hear would only report the recording unreadable.
+/// `promptCapabilities.audio`, and, when its model options name their input modalities
+/// (`_meta.inputModalities`, cmux-codex-acp), the picked model lists `audio`; a model without a
+/// list there takes none, as the harness itself rules. A harness that names no modalities at all
+/// is taken at its word. A Codex model that does not hear audio would only be told the recording
+/// could not be read.
 export function takesAudio(promptCapabilities: unknown, configOptions: unknown): boolean {
   if ((promptCapabilities as { audio?: unknown } | undefined)?.audio !== true) return false;
   const model = Array.isArray(configOptions)
@@ -667,12 +681,14 @@ export function takesAudio(promptCapabilities: unknown, configOptions: unknown):
   return Array.isArray(modalities) && modalities.includes("audio");
 }
 
-/// The largest recording a prompt carries. The host already caps audio at two minutes (3.84 MB of
-/// 16 kHz PCM); this backs that up, since a bigger clip is one huge JSON line the model's API refuses.
+/// The largest recording a prompt carries: the host stops keeping audio at two minutes (3.84 MB
+/// of 16 kHz PCM), so this only backs that cap up. A bigger clip would go out as one huge JSON
+/// line that the model's API refuses; the transcript goes alone instead.
 export const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 
-/// A dictation recording as a chip, for a harness with `promptCapabilities.audio`: it goes beside
-/// the transcript. Undefined past `MAX_AUDIO_BYTES`.
+/// A dictation session's recording as a chip, for a harness that takes voice input
+/// (`promptCapabilities.audio`): it goes with the prompt beside the transcript. Undefined past
+/// `MAX_AUDIO_BYTES`.
 export function audioAttachment(
   audio: { mimeType: string; data: string },
   name: string,
@@ -690,9 +706,10 @@ export function audioAttachment(
   };
 }
 
-/// A finished recording for the composer. One that fits a prompt goes as an audio block; a longer
-/// one goes as the saved WAV on this Mac (`local`). Undefined for a chat on another computer, which
-/// cannot open that file (see `remoteRecordingAttachment`).
+/// A finished session's recording for the composer. One that fits a prompt goes as an audio
+/// block; a longer one, the WAV the host wrote on this Mac, goes as a saved original the chat's
+/// agent opens (`local`). Undefined for a chat on another computer, which cannot open that file:
+/// the host sends it there (`remoteRecordingAttachment`).
 export function recordingAttachment(
   audio: DictationRecording,
   name: string,
@@ -703,11 +720,13 @@ export function recordingAttachment(
   return audio.data ? audioAttachment({ mimeType: audio.mimeType, data: audio.data }, name) : undefined;
 }
 
-/// A long recording for a chat on another computer (ssh peer, Cloud chat): the host sends its WAV
-/// from its own disk to that machine (`dictation.recording.upload`, only for a recording the host gave
-/// this page), and the chip links the copy. The page never reads the bytes. Undefined when the host
-/// could not send it: the composer's pending chip (Composer.tsx `attachLater`) then fails with Retry,
-/// and a prompt sent meanwhile waits until Retry succeeds or × removes it.
+/// A long recording for a chat on another computer (an ssh peer's, a Cloud chat's): the host sends
+/// the WAV it wrote, from its own disk, to that chat's machine (`dictation.recording.upload`, which
+/// takes only a recording the host itself gave this page), and the chip links the copy there, so
+/// the chat's agent opens it. The page never reads the bytes. Undefined when the host could not send
+/// it (an older host, an upload that failed or a stager that refused it): the composer's pending
+/// chip for it (Composer.tsx `attachLater`) then fails with Retry, and a prompt sent meanwhile keeps
+/// waiting for it until Retry makes it or its × takes the recording out.
 export async function remoteRecordingAttachment(
   audio: DictationRecording,
   name: string,
@@ -724,8 +743,9 @@ export async function remoteRecordingAttachment(
 }
 
 /// The notice for a recording that goes no further than its transcript: the host left it out
-/// (`DictationUpdate.audioOmitted`), `audioAttachment` refused it past `MAX_AUDIO_BYTES`, its file
-/// stays on this Mac for a chat running elsewhere, or the host could not save it (`writeFailed`).
+/// (`DictationUpdate.audioOmitted`), `audioAttachment` refused it past `MAX_AUDIO_BYTES` (an old
+/// host's inline clip), its file stays on this Mac for a chat that runs elsewhere, or the host could
+/// not save it (`writeFailed`: a full disk, a folder it cannot write).
 export function recordingLeftOutNotice(
   reason: "tooLong" | "tooLarge" | "narrowband" | "elsewhere" | "writeFailed",
 ): StringKey {
@@ -734,7 +754,7 @@ export function recordingLeftOutNotice(
   return reason === "narrowband" ? "dictation.recordingNarrowband" : "dictation.recordingTooLong";
 }
 
-/** Counts PDF page objects without parsing or rendering. */
+/** Counts PDF page objects without parsing or rendering the document. */
 function pdfPageCount(bytes: Uint8Array): number | undefined {
   try {
     const source = new TextDecoder("latin1").decode(bytes);
@@ -762,67 +782,22 @@ export function filesFrom(transfer: DataTransfer | null): File[] {
   return transfer ? [...transfer.files] : [];
 }
 
-/// How long a gesture's chips wait for its twins' bytes (filesOnce): one frame.
-const TWIN_READ_MS = 16;
-
-/// A paste's or drop's files with each set of bytes once. A screenshot tool copying both the file and
-/// its picture gave WebKit one image twice: two chips, uploads and images (Leo, 2026-11-06: "Why am I
-/// seeing that, like the app is trying to attach doubled up screenshots?"). Only same-type, same-size
-/// images are compared and read; other files with equal bytes (empty `__init__.py` and `py.typed`) are
-/// meant, and a drop's paths match its files by count. Other gestures answer in their own task, and a
-/// read past a frame keeps every file.
-export function filesOnce(files: File[], wait = TWIN_READ_MS): File[] | Promise<File[]> {
-  const groups = new Map<string, number[]>();
-  files.forEach((file, index) => {
-    if (!file.type.startsWith("image/")) return;
-    const key = `${file.type}\n${file.size}`;
-    groups.set(key, [...(groups.get(key) ?? []), index]);
-  });
-  const twins = [...groups.values()].filter((group) => group.length > 1);
-  if (!twins.length) return files;
-  const read = (index: number) => files[index]!.arrayBuffer().then((buffer) => new Uint8Array(buffer));
-  const once = Promise.all(twins.map((group) => Promise.all(group.map(read)))).then(
-    (bytes) => {
-      const dropped = new Set<number>();
-      twins.forEach((group, at) =>
-        group.forEach((index, member) => {
-          if (bytes[at]!.slice(0, member).some((earlier) => sameBytes(earlier, bytes[at]![member]!)))
-            dropped.add(index);
-        }),
-      );
-      return files.filter((_, index) => !dropped.has(index));
-    },
-    // An unreadable file is the reader's to refuse: none is dropped here.
-    () => files,
-  );
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<File[]>((resolve) => (timer = setTimeout(() => resolve(files), wait)));
-  return Promise.race([once, late]).finally(() => clearTimeout(timer));
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  for (let index = 0; index < a.length; index++) if (a[index] !== b[index]) return false;
-  return true;
-}
-
-/// Whether a paste of files carries no text but their own names: a file manager also puts each name
-/// (or path, or file: URL list) on the clipboard as text, which must not become a prompt. Matches the
-/// Home channel's composer (home-channels/Composer.tsx). Text withheld for the files but kept in the
-/// HTML (text copied with an image, issue 59851) is the person's own.
+/// Whether a paste of files carries no text but their own names: files copied in a file manager
+/// also put each one's name (or path, or a file: URL list) on the clipboard as text, which the
+/// field must not take as a prompt. As the Home channel's composer decides (home-channels/Composer.tsx).
 export function pasteIsOnlyFileNames(transfer: DataTransfer): boolean {
   if (transfer.files.length === 0) return false;
   const text = transfer.getData("text/plain");
-  if (!text) return !pastedPlainText(transfer).trim();
   const names = [...transfer.files].map((file) => file.name);
-  return [...transfer.types].includes("text/uri-list") || names.some((name) => text.includes(name));
+  return !text || [...transfer.types].includes("text/uri-list") || names.some((name) => text.includes(name));
 }
 
-/// Smaller is a spacer or icon, not a copied image.
+/// Smaller than this is a page's spacer or icon, not an image someone copied.
 const MIN_HTML_IMAGE_BYTES = 256;
 
-/// The `data:` images of pasted HTML (copied from a page or transcript, no file on the clipboard) as
-/// files to attach, never markup. Only types an agent takes, nothing spacer-sized.
+/// The `data:` images of pasted HTML (an image copied from a page or a transcript with no file on
+/// the clipboard), as files the composer attaches: never markup in the prompt. Only the types an
+/// agent takes, and nothing as small as a spacer GIF.
 export function htmlImageFiles(html: string): File[] {
   if (!html || !/<img[\s>]/i.test(html)) return [];
   const files: File[] = [];
@@ -837,11 +812,11 @@ export function htmlImageFiles(html: string): File[] {
   return files;
 }
 
-/// The markdown `data:` images of pasted text (a prompt copied from a sent bubble) as files to
-/// attach; `text` is what the field gets instead.
+/// The markdown `data:` images of pasted text (a prompt copied from a bubble that went out with
+/// them), as files the composer attaches; `text` is what the field gets in their place.
 export function textImageFiles(plain: string): { text: string; files: File[] } {
-  // Text past a prompt's size goes as a file whole (pastedChips.ts): scanning 100 MB for images held
-  // the paste's task 24 ms (about 70 ms on CI).
+  // Text past what a prompt carries goes as a file whole (pastedChips.ts): no image is lifted out
+  // of it, and scanning 100 MB for one held the paste's task 24 ms (about 70 ms on the CI runner).
   if (plain.length > PASTE_FILE_CHARS) return { text: plain, files: [] };
   const lifted = liftInlineImages(plain);
   if (!lifted.attachments.length) return { text: plain, files: [] };
@@ -850,8 +825,8 @@ export function textImageFiles(plain: string): { text: string; files: File[] } {
   return { text: lifted.text, files };
 }
 
-/// The images a paste carries other than as files (HTML `<img>`s, else the plain text's), plus the
-/// plain text without its markdown images when it had any.
+/// The images a paste carries other than as files (an HTML `<img>`'s, else the plain text's), and
+/// the plain text without its markdown images when it had any.
 export function pastedImageFiles(transfer: DataTransfer | null): { text?: string; files: File[] } {
   const plain = transfer?.getData("text/plain") ?? "";
   const fromText = textImageFiles(plain);
@@ -860,8 +835,8 @@ export function pastedImageFiles(transfer: DataTransfer | null): { text?: string
   return { text, files: html.length ? html : fromText.files };
 }
 
-/// A file of base64 `data` of an image type an agent takes; none for another type, non-base64 data,
-/// or fewer than `minimum` bytes.
+/// A file of base64 `data` of an image type an agent takes; none for another type, data that is not
+/// base64, or an image smaller than `minimum` bytes (a spacer).
 function imageFile(mimeType: string, data: string, minimum = MIN_HTML_IMAGE_BYTES): File | undefined {
   if (!IMAGE_TYPES.has(mimeType)) return undefined;
   try {
@@ -877,16 +852,14 @@ function imageFile(mimeType: string, data: string, minimum = MIN_HTML_IMAGE_BYTE
   }
 }
 
+/// Whether a drag carries files, so the page takes the drop instead of navigating to it.
 export function dragHasFiles(transfer: DataTransfer | null): boolean {
   return Boolean(transfer && [...transfer.types].includes("Files"));
 }
 
-/// How often installFileDropLifecycle checks that a drag still sends dragovers.
-export const STALE_DRAG_CHECK_MS = 1000;
-
-/** Installs the document-level file-drop contract for the composer. `onActiveChange` gets the drag
- *  event that changed it (none on reset), so the drop overlay (composer/dropOverlayState.ts) can read
- *  the drag and refuse it (`dropEffect`). */
+/** Installs the document-level file-drop contract used by the composer. `onActiveChange` gets the
+ *  drag event that changed it (none on a reset), so the drop overlay (composer/dropOverlayState.ts)
+ *  can read what the drag holds and where the pointer is, and refuse it (`dropEffect`). */
 export function installFileDropLifecycle(
   onDrop: (files: File[]) => void,
   onActiveChange: (active: boolean, event?: DragEvent) => void,
@@ -894,49 +867,25 @@ export function installFileDropLifecycle(
   view: Window = window,
 ): () => void {
   let depth = 0;
-  // A drag over the page sends a dragover every few hundred ms, even with the pointer still. One
-  // whose dragleave or drop never comes (the page busy as the drag left the window, a leave count
-  // WebKit got wrong) would hold the composer's ring up until the next drag (Leo, 2026-11-29: "due
-  // to lag this composer light bar thing with attachments or whatever got super fucked it's just
-  // staying now"). So a drag that goes quiet for two checks in a row ends: two, so a check that
-  // runs right after a long task, ahead of the dragovers queued behind it, never ends a live drag.
-  let watch: number | undefined;
-  let quiet = 0;
-  const stopWatch = () => {
-    if (watch !== undefined) view.clearInterval(watch);
-    watch = undefined;
-  };
   const reset = () => {
     depth = 0;
-    stopWatch();
     onActiveChange(false);
-  };
-  const beat = () => {
-    quiet = 0;
-    watch ??= view.setInterval(() => {
-      quiet += 1;
-      if (quiet >= 2) reset();
-    }, STALE_DRAG_CHECK_MS);
   };
   const enter = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
     depth += 1;
-    beat();
     onActiveChange(true, event);
   };
   const over = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     event.preventDefault();
-    beat();
     onActiveChange(true, event);
   };
   const leave = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
     depth = Math.max(0, depth - 1);
-    if (depth > 0) return;
-    stopWatch();
-    onActiveChange(false, event);
+    if (depth === 0) onActiveChange(false, event);
   };
   const drop = (event: DragEvent) => {
     if (!dragHasFiles(event.dataTransfer)) return;
@@ -952,7 +901,6 @@ export function installFileDropLifecycle(
   target.addEventListener("dragend", reset);
   view.addEventListener("blur", reset);
   return () => {
-    stopWatch();
     target.removeEventListener("dragenter", enter);
     target.removeEventListener("dragover", over);
     target.removeEventListener("dragleave", leave);

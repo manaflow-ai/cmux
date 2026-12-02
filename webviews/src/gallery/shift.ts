@@ -1,65 +1,98 @@
 // Box shift: layout shift measured from element boxes, frame by frame (Leo, 2026-11-01: "how about
 // like the apparatuses for improving ui verification? let's examine what we can do better for our
-// workflows"). Browser layout-shift entries (CLS) miss:
-//   - moves scrolling made: Chromium subtracts a scroller's delta, so a bottom-pinned transcript
-//     scrolling rows up when a bottom tool call expands reports no shift;
-//   - WebKit, which has no layout-shift entries.
-// So the stage samples boxes of the rows a person reads (`TRACK_SELECTOR`, plus the entry's anchors)
-// every frame in viewport coordinates, and scores CLS-style: per frame, moved boxes' share of the
-// viewport times the largest move's share of its longer side.
+// workflows"). The browser's own layout-shift entries (CLS) miss two things the stage must catch:
+//   - a move that scrolling made: Chromium subtracts a scroller's scroll delta, so a bottom-pinned
+//     transcript that scrolls its rows up when a tool call at the bottom expands reports no shift;
+//   - motion outside Chromium: WebKit has no layout-shift entries at all.
+// So the stage also samples the boxes of the rows a person reads (`TRACK_SELECTOR`, plus the entry's
+// anchors) on every frame, in viewport coordinates, and scores their moves the way CLS does: per
+// frame, the moved boxes' share of the viewport times the largest move's share of its longer side.
 //
-// Not counted, so a correct page scores 0:
-//   - a box not yet still for `REST_FRAMES` frames (entrance, mounting). After rest, any move counts.
-//     A box a keyframe animation moves (own or ancestor's, `animating`) has not rested: on a loaded
-//     runner an entrance can hold its first frame before playing (#40937). A step starts on a
-//     settled page, so first-frame boxes have rested (`restedAtStart`);
-//   - the step's target, its ancestors and descendants, and everything inside a row opening at the
-//     very bottom (`BOTTOM_FOLD`): it rises as one;
-//   - a box after the target in document order moving straight down: the expansion pushes it;
-//   - a box before the target moving straight up while the target's row opens at the very bottom
-//     (`BOTTOM_FOLD`, `data-bottom-stack-fold`, set by the transcript for that fold): by design (Leo,
-//     2026-11-02: "YOU
+// What does not count, so a correct page scores 0:
+//   - a box that has not yet held still for `REST_FRAMES` frames: an entrance animation, a row
+//     still mounting. Once it rested, any later move counts (the composer gap that jumps on load).
+//     A step starts on a settled page, so its first frame's boxes have rested (`restedAtStart`);
+//   - the step's target, its ancestors and descendants (the tool row that expands), and while that
+//     row opens at the very bottom (`BOTTOM_FOLD`), everything inside it: it rises as one;
+//   - a box after the target in document order that moves straight down: the expansion pushes it;
+//   - a box before the target that moves straight up while the target's transcript row opens at the
+//     very bottom (`BOTTOM_FOLD`, `data-bottom-stack-fold`, set by the transcript for the length of
+//     that fold): there the opening pushes the text above up by design (Leo, 2026-11-02: "YOU
 //     EXPAND UP WHILE YOUR SCCROLL IS AT THE VERY BOTTOM AKA YOU ... PUSH THE TEXT UP VISUALLY
-//     INSTEAD OF EXPANDING DOWN LIKE USUAL / JUST THAT CASE", #32644). Elsewhere rising is a shift;
-//   - a box's first move after a resize (`firstMoveFree`): a second is the bounce a sidebar toggle
-//     must not have;
-//   - moves under half a CSS px, and boxes outside the viewport.
-// Pure scoring is here (unit tested); `startBoxTracker` samples the live page and also judges the
-// frames for the follow (followJudge.ts): any move other than the one translation rows share.
-import { judgeFollowFrames, type FollowJudgement } from "./followJudge";
+//     INSTEAD OF EXPANDING DOWN LIKE USUAL / JUST THAT CASE", #32644). Anywhere else a row rising is still a shift;
+//   - a box's first move after a resize (`firstMoveFree`): the new width lays it out once; a second
+//     move is the bounce a sidebar toggle must not have;
+//   - moves under half a CSS px (layout rounding), and boxes outside the viewport.
+// The pure scoring is here (unit tested); `startBoxTracker` samples the live page.
 
-import {
-  MEDIA_SELECTOR,
-  bottomFoldOf,
-  sampleBoxes,
-  targetList,
-  type Box,
-  type BoxFrame,
-  type StepTargets,
-} from "../layout/boxSample";
-import { openDeclarations } from "../layout/motionContract";
-import { judgeMotion, type JudgeFrame, type MotionVerdict } from "../layout/motionJudge";
+export type Box = { x: number; y: number; width: number; height: number };
 
-export {
-  BOTTOM_FOLD,
-  PIN_LIVE,
-  TRACK_SELECTOR,
-  TURN_END_FOLDING,
-  bottomFoldOf,
-  insetCrop,
-  sampleBoxes,
-  shownBox,
-} from "../layout/boxSample";
-export type { Box, BoxFrame, BoxSample, StepTargets } from "../layout/boxSample";
+/**
+ * One tracked box in one frame. `after` is true when it follows the step's target in document order;
+ * `before` when it precedes a target whose row is opening at the bottom of its transcript (`BOTTOM_FOLD`).
+ */
+export type BoxSample = { box: Box; label: string; targeted?: boolean; after?: boolean; before?: boolean };
+export type BoxFrame = Map<number, BoxSample>;
 
 export type BoxMove = { label: string; frame: number; dx: number; dy: number };
-export type BoxShift = { score: number; moves: BoxMove[]; follow?: FollowJudgement; motion?: MotionVerdict };
+export type BoxShift = { score: number; moves: BoxMove[] };
+
+/** The transcript row that is opening or closing at the very bottom, so the text above it rises or
+ *  falls (App.tsx `beginBottomStackFold`, `data-bottom-stack-fold`, set for every bottom stack), and
+ *  the running tray placed after the latest message (`.acpmux-transcript-after-latest`, the
+ *  subagent tray's after-latest placement): it is always the transcript's end, so opening it while
+ *  the view follows the end pushes the text above up by what opened, by design (SubagentTray.gallery
+ *  `expand-after-latest`); away from the end it opens below the view and nothing above it moves. */
+export const BOTTOM_FOLD = "[data-bottom-stack-fold], .acpmux-transcript-after-latest";
+
+/** The running tray over the composer (`.acpmux-running-tray` in the dock). What it opens moves no
+ *  row, save over the running turn's live line: while that line is the transcript's last row, the
+ *  tray lies over at most half the line's rest gap and the rows rise with it for the rest, so the
+ *  line stays in sight (VirtualTranscript `trayBase`; Leo, 2026-11-04: "why does it not display
+ *  Thinking or anything here???"). Only then is it a fold at the bottom; with any other last row a
+ *  row that rises is still a shift. */
+const RUNNING_TRAY = ".acpmux-running-tray";
+const LIVE_LINE_ROW = "acpmux-row--below";
+
+/** The fold at the very bottom that `target` opens or closes, if it is one (`BOTTOM_FOLD`, or the
+ *  running tray over the live line). */
+export function bottomFoldOf(target: Element): Element | null {
+  const fold = target.closest(BOTTOM_FOLD);
+  if (fold) return fold;
+  const tray = target.closest(RUNNING_TRAY);
+  if (!tray) return null;
+  const rows = target.ownerDocument.querySelectorAll(".acpmux-row");
+  return rows[rows.length - 1]?.classList.contains(LIVE_LINE_ROW) ? tray : null;
+}
 
 /** Frames a box must hold still before its moves count. */
 export const REST_FRAMES = 2;
 /** Moves under this many CSS px are layout rounding. */
 export const MOVE_SLACK = 0.5;
+/** Moves listed in a report; the score still counts every one. */
 const MAX_MOVES = 24;
+
+/**
+ * The rows a person reads: transcript rows, the composer and its bar, menus and their items, list,
+ * tree and grid rows, and anything an entry marks `data-gallery-track`. Kept to a bounded set so a
+ * per-frame sample stays cheap.
+ */
+export const TRACK_SELECTOR = [
+  "[data-row-id]",
+  "[data-gallery-track]",
+  ".acpmux-composer-box",
+  ".acpmux-composer-bar",
+  "[role='menu']",
+  "[role='listbox']",
+  "[role='menuitem']",
+  "[role='menuitemradio']",
+  "[role='menuitemcheckbox']",
+  "[role='option']",
+  "[role='row']",
+  "[role='treeitem']",
+  "[role='tab']",
+].join(",");
+
 const area = (box: Box) => Math.max(0, box.width) * Math.max(0, box.height);
 
 function clip(box: Box, viewport: { width: number; height: number }): Box {
@@ -84,12 +117,14 @@ function union(a: Box, b: Box): Box {
   };
 }
 
+/** The CLS-style score of a run of frames (see the header for what is exempt). */
 export function scoreBoxFrames(
   frames: BoxFrame[],
   viewport: { width: number; height: number },
   options: { firstMoveFree?: boolean; restedAtStart?: boolean } = {},
 ): BoxShift {
   const still = new Map<number, number>();
+  // A step starts on a page that has been still: its boxes have rested already.
   if (options.restedAtStart) for (const id of frames[0]?.keys() ?? []) still.set(id, REST_FRAMES);
   const freeUsed = new Set<number>();
   const moves: BoxMove[] = [];
@@ -111,10 +146,6 @@ export function scoreBoxFrames(
       const dy = now.box.y - was.box.y;
       const moved = Math.abs(dx) > MOVE_SLACK || Math.abs(dy) > MOVE_SLACK;
       const rested = (still.get(id) ?? 0) >= REST_FRAMES;
-      if (now.animating || was.animating) {
-        still.set(id, 0);
-        continue;
-      }
       if (!moved) {
         still.set(id, (still.get(id) ?? 0) + 1);
         continue;
@@ -142,72 +173,7 @@ export function scoreBoxFrames(
   return { score: Math.round(score * 1e5) / 1e5, moves };
 }
 
-/** How far transcript rows drifted over a run where nothing new may move them. */
-export type HeldDrift = {
-  worst: number;
-  /** The row that drifted furthest, and in which frame. */
-  label?: string;
-  frame?: number;
-  driftFrames: number;
-};
-
-/**
- * The held-bottom detector (Leo, 2026-11-18, chat at the bottom while clocks ticked and the
- * transcript bounced 30–70 px every second or so: "did we fix this scroll bounce at the bottom
- * yet?"). In a run where nothing new arrives (ticking status line, running clock, resent snapshot),
- * every transcript row must stay where first seen, every frame. Nothing is exempt as a follow: a
- * shared translation that leaves and returns over a few hundred ms is a bounce, which the follow
- * judge's `REVERSE_FRAMES` window is too short to see. Keyframe-animated rows are skipped; a row
- * that leaves view and returns is judged against its first place.
- */
-export function heldRowDrift(frames: readonly BoxFrame[]): HeldDrift {
-  const first = new Map<number, number>();
-  let worst = 0;
-  let label: string | undefined;
-  let frame: number | undefined;
-  let driftFrames = 0;
-  frames.forEach((current, index) => {
-    let drifted = false;
-    for (const [id, sample] of current) {
-      if (!sample.row || sample.animating) continue;
-      const y = sample.box.y;
-      const at = first.get(id);
-      if (at === undefined) {
-        first.set(id, y);
-        continue;
-      }
-      const off = Math.abs(y - at);
-      if (off <= MOVE_SLACK) continue;
-      drifted = true;
-      if (off > worst) {
-        worst = off;
-        label = sample.label;
-        frame = index;
-      }
-    }
-    if (drifted) driftFrames++;
-  });
-  return { worst: Math.round(worst * 10) / 10, driftFrames, ...(label ? { label, frame } : {}) };
-}
-
-/** Samples boxes after every painted frame until `stop`, which judges them with `heldRowDrift`. */
-export function startHeldTracker(doc: Document): { stop(): HeldDrift } {
-  const frames: BoxFrame[] = [];
-  const view = doc.defaultView!;
-  const sample = () => {
-    if (frames.length < MAX_FRAMES) frames.push(sampleBoxes(doc, null));
-  };
-  sample();
-  const stopSampling = afterEachPaint(windowPaintClock(view), sample);
-  return {
-    stop() {
-      stopSampling();
-      sample();
-      return heldRowDrift(frames);
-    },
-  };
-}
-
+/** A source of a browser layout-shift entry (`LayoutShift.sources`): the node and its rects. */
 export type LayoutShiftSource = {
   node?: Node | null;
   previousRect?: Pick<DOMRectReadOnly, "x" | "y" | "width" | "height">;
@@ -215,18 +181,27 @@ export type LayoutShiftSource = {
 };
 
 /**
- * Whether a browser layout-shift entry is the step's own expansion, per the box rules above: every
- * source is the target, holds it or is inside it (or inside the row opening at the very bottom,
- * `BOTTOM_FOLD`), follows it moving straight down, or, in a bottom fold, precedes it moving straight
- * up. The browser doesn't know which row was clicked, so its CLS would score the push every fold
- * makes by design, and only the slice inside the settle window, so curves front-loading their motion
- * read as bigger shifts. With several targets, any one exempts a source.
+ * Whether a browser layout-shift entry is the step's own expansion, under the box rules above: every
+ * source it names is the target, holds it or is inside it (or inside the row opening at the very
+ * bottom, `BOTTOM_FOLD`), follows it and moved straight down, or, while that row opens at the very
+ * bottom, precedes it and moved straight up. The browser has no idea which row the reader clicked, so
+ * without this its CLS scores the push every fold makes by design: the rows under an opening tool
+ * call sliding down with it. It scored only the slice of that push inside the step's settle window
+ * (a few frames), so a fold whose curve moves more of its height in its first frames read as a
+ * bigger shift, though every row went to the same place. With several targets (a step's own and
+ * what the play clicked right before it), a source is exempt by any one of them.
  */
 export function isExpansionShift(sources: readonly LayoutShiftSource[], target: StepTargets): boolean {
   const targets = targetList(target);
   if (!targets.length || !sources.length) return false;
   return sources.every((source) => targets.some((each) => expandedBy(source, each)));
 }
+
+/** A step's target, or the elements it and the play clicked (`clicked` in playRunner.ts). */
+export type StepTargets = Element | readonly Element[] | null | undefined;
+
+const targetList = (target: StepTargets): readonly Element[] =>
+  !target ? [] : "nodeType" in target ? [target as Element] : (target as readonly Element[]);
 
 function expandedBy({ node, previousRect: was, currentRect: now }: LayoutShiftSource, target: Element): boolean {
   const folding = bottomFoldOf(target);
@@ -239,9 +214,10 @@ function expandedBy({ node, previousRect: was, currentRect: now }: LayoutShiftSo
   // A box with no previous area (a clipped shimmer band in the line under the fold) only came
   // into view: no move of its own to judge, so it goes with the rows it sits in.
   if (was.width <= 0 || was.height <= 0) return following;
-  // No current area means it left the view and the clipped rect says nothing of where it went. A row
-  // after the target pushed past the transcript's bottom (live line under a digest opening whole) is
-  // the expansion's push: judge by its box now, which must be straight below where it was.
+  // One with no current area left the view: the browser clips its new rect to nothing, so the rect
+  // says nothing of where it went. A row after the target that an opening pushed past the
+  // transcript's bottom (the running turn's live line under a digest that opens whole) is the
+  // expansion's push; judge it by where its box is now, which must be straight below where it was.
   if (now.width <= 0 || now.height <= 0) {
     if (!following) return false;
     const live = element.getBoundingClientRect();
@@ -256,224 +232,78 @@ function expandedBy({ node, previousRect: was, currentRect: now }: LayoutShiftSo
 
 // ---- Sampling the live page ----
 
-/** Most frames a tracker keeps (about 33 s at 60 Hz); a longer run scores its first frames. */
+const ids = new WeakMap<Element, number>();
+let nextId = 1;
+const idOf = (element: Element) => {
+  let id = ids.get(element);
+  if (id === undefined) ids.set(element, (id = nextId++));
+  return id;
+};
+
+function labelOf(element: Element): string {
+  const row = element.getAttribute("data-row-id");
+  const role = element.getAttribute("role");
+  const className = typeof element.className === "string" ? element.className.split(" ")[0] : "";
+  return `${element.tagName.toLowerCase()}${className ? `.${className}` : ""}${row ? `[row ${row}]` : role ? `[${role}]` : ""}`;
+}
+
+/** The tracked boxes now, with each one's relation to `target` (the step's targets: any of them). */
+export function sampleBoxes(doc: Document, target: StepTargets, extra: Element[] = []): BoxFrame {
+  const frame: BoxFrame = new Map();
+  const view = doc.defaultView;
+  const width = view?.innerWidth ?? 0;
+  const height = view?.innerHeight ?? 0;
+  // The row opening at the very bottom moves as one: what it holds (a batch's message rows) rises
+  // with its toggle and the text above, so it is the target's as much as the toggle's line is.
+  const targets = targetList(target).map((each) => ({ each, folding: bottomFoldOf(each) }));
+  for (const element of new Set([...doc.querySelectorAll(TRACK_SELECTOR), ...extra])) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= height || rect.left >= width) continue;
+    const targeted = targets.some(
+      ({ each, folding }) =>
+        element === each || element.contains(each) || each.contains(element) || !!folding?.contains(element),
+    );
+    let after = false;
+    let before = false;
+    if (!targeted)
+      for (const { each, folding } of targets) {
+        const position = each.compareDocumentPosition(element);
+        after ||= (position & 4) !== 0; // 4: DOCUMENT_POSITION_FOLLOWING (no global Node in tests)
+        before ||= !!folding && (position & 2) !== 0; // 2: DOCUMENT_POSITION_PRECEDING
+      }
+    frame.set(idOf(element), {
+      box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      label: labelOf(element),
+      targeted,
+      after,
+      before,
+    });
+  }
+  return frame;
+}
+
+/** Most frames one tracker keeps (about 33 s at 60 Hz); a longer run scores its first frames. */
 const MAX_FRAMES = 2000;
 
-export interface PaintClock {
-  requestAnimationFrame(callback: (time: number) => void): number;
-  cancelAnimationFrame(handle: number): void;
-  /** Posts `then` as a task: it runs after the current frame renders. */
-  afterThisFrame(then: () => void): void;
-  onInput?(listener: () => void): () => void;
-  /** Watches the page between a frame's render and its read: `changed` on DOM changes, `rendered`
-   *  once per `arm` (called in a frame callback), after the page's observers placed the frame. */
-  watchChanges?(changed: () => void, rendered: () => void): { arm(): void; stop(): void };
-}
-
-/** Reads dropped in a row because the page changed; the next reads regardless, so a page changing
- *  after every paint is still sampled. */
-export const MAX_CHANGED_DROPS = 8;
-
-const INPUT_EVENTS = [
-  "keydown",
-  "beforeinput",
-  "input",
-  "pointerdown",
-  "pointerup",
-  "mousedown",
-  "mouseup",
-  "click",
-  "wheel",
-];
-
-export function windowPaintClock(view: Window): PaintClock {
-  return {
-    requestAnimationFrame: (callback) => view.requestAnimationFrame(callback),
-    cancelAnimationFrame: (handle) => view.cancelAnimationFrame(handle),
-    afterThisFrame(then) {
-      const channel = new (view as Window & typeof globalThis).MessageChannel();
-      channel.port1.onmessage = () => {
-        channel.port1.close();
-        then();
-      };
-      channel.port2.postMessage(null);
-    },
-    onInput(listener) {
-      for (const kind of INPUT_EVENTS) view.addEventListener(kind, listener, { capture: true, passive: true });
-      return () => {
-        for (const kind of INPUT_EVENTS) view.removeEventListener(kind, listener, { capture: true });
-      };
-    },
-    watchChanges(changed, rendered) {
-      const doc = view.document;
-      const page = view as Window & typeof globalThis;
-      if (typeof page.MutationObserver !== "function" || typeof page.ResizeObserver !== "function")
-        return { arm() {}, stop() {} };
-      const mutations = new page.MutationObserver(changed);
-      mutations.observe(doc, { subtree: true, childList: true, attributes: true, characterData: true });
-      // Observed afresh per frame callback, the root reports in that frame's observer step, after the
-      // page's earlier observers (transcript placing rows): their changes are what the frame paints.
-      // A change delivered later came after the render.
-      const probe = doc.documentElement;
-      const renders = new page.ResizeObserver(() => {
-        mutations.takeRecords();
-        rendered();
-      });
-      return {
-        arm() {
-          renders.unobserve(probe);
-          renders.observe(probe);
-        },
-        stop() {
-          mutations.disconnect();
-          renders.disconnect();
-        },
-      };
-    },
-  };
-}
-
-/**
- * Calls `read` once after each painted frame until the returned stop. A frame callback runs before
- * style, layout, ResizeObserver and paint, so a read there can see a layout no frame paints (the
- * transcript's lift before its dock observer, #46151): the read waits for a task posted from it. An
- * input event first runs the read on the painted state. Another task (a streamed reply's render) can
- * also run first, leaving a layout painted only after the next frame's observers place rows; reading
- * it saw a taller reply and a line jumping (agent-chat-stream-no-shift `text`, 22.8 px on a loaded
- * runner). Such reads are dropped, as are ones the next frame overtook (`watchChanges`; at most
- * MAX_CHANGED_DROPS in a row).
- */
-export function afterEachPaint(clock: PaintClock, read: () => void): () => void {
-  let stopped = false;
-  let handle = 0;
-  // The frame whose read hasn't run; a read runs at most once, only while pending.
-  let pending = 0;
-  let frames = 0;
-  // Page changed after the last render (`watchChanges`), and reads dropped for it in a row.
-  let changed = false;
-  let drops = 0;
-  const watch = clock.watchChanges?.(
-    () => {
-      changed = true;
-    },
-    () => {
-      changed = false;
-    },
-  );
-  const runFor = (frameNumber: number) => {
-    if (stopped || frameNumber === 0 || pending !== frameNumber) return;
-    pending = 0;
-    if (changed && drops < MAX_CHANGED_DROPS) {
-      drops += 1;
-      return;
-    }
-    drops = 0;
-    read();
-  };
-  const offInput = clock.onInput?.(() => runFor(pending)) ?? (() => {});
-  const frame = () => {
-    if (stopped) return;
-    watch?.arm();
-    // A read whose task missed the next frame would see unpainted layout: drop it (the next read sees
-    // both frames' moves).
-    const frameNumber = ++frames;
-    pending = frameNumber;
-    clock.afterThisFrame(() => runFor(frameNumber));
-    handle = clock.requestAnimationFrame(frame);
-  };
-  handle = clock.requestAnimationFrame(frame);
-  return () => {
-    stopped = true;
-    pending = 0;
-    clock.cancelAnimationFrame(handle);
-    offInput();
-    watch?.stop();
-  };
-}
-
-/**
- * Samples after every painted frame until `stop`, which scores what it saw. Also judges the frames
- * for the follow (followJudge.ts) and the layout-motion contract (`motion`, layout/motionJudge.ts):
- * moves no declaration covers, whether declared by the step (`declared`) or by the page while it
- * runs (`declareMove`). Chat media is sampled for that judgement only, so the box score keeps its rows.
- */
+/** Samples every frame until `stop`, which scores what it saw. */
 export function startBoxTracker(
   doc: Document,
-  options: {
-    target?: StepTargets;
-    extra?: () => Element[];
-    firstMoveFree?: boolean;
-    restedAtStart?: boolean;
-    declared?: () => JudgeFrame["declared"];
-  } = {},
+  options: { target?: StepTargets; extra?: () => Element[]; firstMoveFree?: boolean; restedAtStart?: boolean } = {},
 ): { stop(): BoxShift } {
   const frames: BoxFrame[] = [];
-  const judged: JudgeFrame[] = [];
   const view = doc.defaultView!;
-  const targetsNow = () => [
-    ...targetList(options.target ?? null),
-    // A move the page declares on targets (an expand it runs) relates boxes to those targets too.
-    ...openDeclarations().flatMap((declaration) => declaration.targets ?? []),
-  ];
-  const score = () => {
-    frames.push(sampleBoxes(doc, targetsNow(), options.extra?.() ?? []));
+  let handle = 0;
+  const sample = () => {
+    if (frames.length < MAX_FRAMES) frames.push(sampleBoxes(doc, options.target ?? null, options.extra?.() ?? []));
+    handle = view.requestAnimationFrame(sample);
   };
-  const judge = () => {
-    const open = openDeclarations();
-    const media = [...doc.querySelectorAll(MEDIA_SELECTOR)];
-    const samples = sampleBoxes(doc, targetsNow(), [...(options.extra?.() ?? []), ...media]);
-    const declared = [
-      ...(options.declared?.() ?? []),
-      ...open.map(({ key, event, scope, once, strict, by }) => ({ key: -key, event, scope, once, strict, by })),
-    ];
-    judged.push({ samples, declared });
-    // A play setting `cmuxMotionTrace` on its window logs each judged frame (undeclared-run.sh TRACE=1).
-    if ((view as unknown as { cmuxMotionTrace?: boolean }).cmuxMotionTrace) {
-      const all = [...samples].filter(([, sample]) => sample.surface === "transcript-row");
-      const rows = all.length > 8 ? [...all.slice(0, 4), ...all.slice(-4)] : all;
-      const flags = (sample: (typeof rows)[number][1]) =>
-        `${sample.targeted ? "T" : ""}${sample.folding ? "F" : ""}${sample.animating ? "A" : ""}`;
-      console.log(
-        `motion-trace judge f${judged.length - 1} t${view.performance.now().toFixed(0)} [${declared
-          .map((each) => `${each.event}/${each.scope}${each.strict ? "!" : ""}`)
-          .join(
-            ",",
-          )}] ${rows.map(([id, sample]) => `${id}:${sample.box.y.toFixed(1)}/${sample.box.height.toFixed(1)}${flags(sample)}`).join(" ")}`,
-      );
-    }
-  };
-  // The viewport the last frame drew at. A resize between that frame and its read shows rewrapped
-  // rows before the page's ResizeObserver placed them, a state no frame paints: skip that read, take
-  // the next frame's.
-  let drewAt = "";
-  const viewportNow = () => `${view.innerWidth}x${view.innerHeight}`;
-  const clock = windowPaintClock(view);
-  const stopSampling = afterEachPaint(
-    {
-      ...clock,
-      requestAnimationFrame: (callback) =>
-        clock.requestAnimationFrame((time) => {
-          drewAt = viewportNow();
-          callback(time);
-        }),
-    },
-    () => {
-      if (frames.length < MAX_FRAMES) score();
-      if (judged.length < MAX_FRAMES && viewportNow() === drewAt) judge();
-    },
-  );
-  // The page as it is when the step starts, at rest.
-  score();
-  judge();
+  sample();
   return {
     stop() {
-      stopSampling();
-      score();
-      judge();
-      const shift = scoreBoxFrames(frames, { width: view.innerWidth, height: view.innerHeight }, options);
-      // A step starts on a still page: first-frame boxes have rested.
-      if (options.restedAtStart && judged.length) judged.unshift(...Array.from({ length: 2 }, () => judged[0]!));
-      return { ...shift, follow: judgeFollowFrames(frames, options), motion: judgeMotion(judged) };
+      view.cancelAnimationFrame(handle);
+      frames.push(sampleBoxes(doc, options.target ?? null, options.extra?.() ?? []));
+      return scoreBoxFrames(frames, { width: view.innerWidth, height: view.innerHeight }, options);
     },
   };
 }

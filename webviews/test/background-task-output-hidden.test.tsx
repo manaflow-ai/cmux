@@ -5,8 +5,6 @@ import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", { url: "http://localhost/" });
 const scope = globalThis as Record<string, unknown>;
@@ -21,17 +19,15 @@ beforeAll(() => {
   Object.defineProperty(dom.window.document, "visibilityState", { configurable: true, get: () => visibility });
 });
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   for (const [key, had, value] of saved)
     if (had) scope[key] = value;
     else delete scope[key];
   dom.window.close();
 });
 
-const { BackgroundTaskOutputContext, useLiveBackgroundTaskOutput } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/backgroundTaskOutput"),
-);
+const { BackgroundTaskOutputContext, useLiveBackgroundTaskOutput } =
+  await import("../src/agent-session/acpmux/conversation/backgroundTaskOutput");
 
 // The cadence is the behavior, so the clock is fake: advance it, then let the reads' replies land.
 async function advance(ms: number): Promise<void> {

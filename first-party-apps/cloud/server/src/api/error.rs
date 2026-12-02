@@ -16,10 +16,6 @@ pub mod codes {
     pub const PLAN_REQUIRED: &str = "cmux.cloud.plan_required";
     /// `cloud.quota.exceeded`: `details` carries `{limit, used}`.
     pub const QUOTA_EXCEEDED: &str = "cmux.cloud.quota_exceeded";
-    /// `cloud.quota.vm_limit` (cmux-platform#1192): the team holds its provider's VM limit, paused
-    /// machines included; `details` carries `{limit, team_vms, orphans, oldest_vm_age_s}`. Final
-    /// until a machine is deleted.
-    pub const VM_LIMIT: &str = "cmux.cloud.vm_limit";
     /// `cloud.size.locked`: the size needs another plan.
     pub const SIZE_LOCKED: &str = "cmux.cloud.size_locked";
     /// `cloud.spend_cap.reached`: the team reached its spending cap; `details`
@@ -34,10 +30,6 @@ pub mod codes {
     pub const NOT_BOUND: &str = "cmux.cloud.not_bound";
     /// `cloud.machine.paused`.
     pub const MACHINE_PAUSED: &str = "cmux.cloud.machine_paused";
-    /// `cloud.allotment.off`: team allotments are off in this deployment.
-    pub const ALLOTMENT_OFF: &str = "cmux.cloud.allotment_off";
-    /// `cloud.billing.off`: payments are not open for this deployment.
-    pub const BILLING_OFF: &str = "cmux.cloud.billing_off";
     /// `cloud.migration.unavailable`.
     pub const MIGRATION_UNAVAILABLE: &str = "cmux.cloud.migration_unavailable";
     /// `cloud.machine.not_classic`.
@@ -53,11 +45,6 @@ pub mod codes {
     pub const MACHINE_BUSY: &str = "cmux.cloud.machine_busy";
     /// `cloud.size.grow_only`: a resize only grows.
     pub const SIZE_GROW_ONLY: &str = "cmux.cloud.size_grow_only";
-    /// `cloud.surge.unavailable`: the team's Cloud provider takes no surge
-    /// (not enabled for the team, or the provider has no burst path).
-    pub const SURGE_UNAVAILABLE: &str = "cmux.cloud.surge_unavailable";
-    /// `cloud.surge.capacity`: the provider has no room for the burst now.
-    pub const SURGE_CAPACITY: &str = "cmux.cloud.surge_capacity";
     /// `cloud.link.install_refused`: this install kind may not mint link
     /// tokens (only the cli, Mac and iOS installs may).
     pub const LINK_INSTALL_REFUSED: &str = "cmux.cloud.link_install_refused";
@@ -125,16 +112,13 @@ const WIRE_CODES: &[(&str, &str)] = &[
     ("owner.unreachable", codes::UPSTREAM),
     ("cloud.plan.required", codes::PLAN_REQUIRED),
     ("cloud.quota.exceeded", codes::QUOTA_EXCEEDED),
-    ("cloud.quota.vm_limit", codes::VM_LIMIT),
     ("cloud.size.locked", codes::SIZE_LOCKED),
     ("cloud.spend_cap.reached", codes::SPEND_CAP_REACHED),
     ("cloud.member_budget.reached", codes::MEMBER_BUDGET_REACHED),
     ("cloud.provider.unavailable", codes::PROVIDER_UNAVAILABLE),
     ("cloud.machine.not_bound", codes::NOT_BOUND),
     ("cloud.machine.paused", codes::MACHINE_PAUSED),
-    ("cloud.allotment.off", codes::ALLOTMENT_OFF),
     ("cloud.migration.unavailable", codes::MIGRATION_UNAVAILABLE),
-    ("cloud.billing.off", codes::BILLING_OFF),
     ("cloud.machine.not_classic", codes::NOT_CLASSIC),
     ("cloud.upgrade.failed", codes::UPGRADE_FAILED),
     ("cloud.rate_limited", codes::RATE_LIMITED),
@@ -143,8 +127,6 @@ const WIRE_CODES: &[(&str, &str)] = &[
     ("cloud.machine.not_paused", codes::NOT_PAUSED),
     ("cloud.machine.busy", codes::MACHINE_BUSY),
     ("cloud.size.grow_only", codes::SIZE_GROW_ONLY),
-    ("cloud.surge.unavailable", codes::SURGE_UNAVAILABLE),
-    ("cloud.surge.capacity", codes::SURGE_CAPACITY),
     ("cloud.link.install_refused", codes::LINK_INSTALL_REFUSED),
     ("approval.pending", codes::APPROVAL_PENDING),
     ("approval.denied", codes::APPROVAL_DENIED),
@@ -164,22 +146,11 @@ pub struct CloudError {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub details: Option<Value>,
     pub retryable: bool,
-    /// The step of a longer op that failed (`start`: a resume's provider
-    /// call, crate::ops::start_retry), so a caller can say where it stopped.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub step: Option<&'static str>,
 }
 
 impl CloudError {
     pub fn new(code: &'static str, message: impl Into<String>) -> Self {
-        Self {
-            code,
-            message: message.into(),
-            upstream_code: None,
-            details: None,
-            retryable: false,
-            step: None,
-        }
+        Self { code, message: message.into(), upstream_code: None, details: None, retryable: false }
     }
 
     pub fn invalid(message: impl Into<String>) -> Self {
@@ -228,7 +199,6 @@ impl CloudError {
             upstream_code: Some(error.code.clone()),
             details: error.details.clone(),
             retryable,
-            step: None,
         }
     }
 }
@@ -285,60 +255,5 @@ mod tests {
             );
             assert_eq!(budget.code, codes::MEMBER_BUDGET_REACHED, "{op}");
         }
-    }
-
-    /// The team's VM limit (cmux-platform#1192) keeps its own code, final, with the held VMs.
-    #[test]
-    fn the_vm_limit_keeps_its_code_and_details() {
-        let details = json!({ "limit": 20, "team_vms": 20, "orphans": 3, "oldest_vm_age_s": 60 });
-        let error = CloudError::from_wire(&WireError {
-            code: "cloud.quota.vm_limit".into(),
-            message: "this team has its limit of 20 machines (paused ones count)".into(),
-            details: Some(details.clone()),
-            retryable: false,
-        });
-        assert_eq!(error.code, codes::VM_LIMIT);
-        assert_eq!(error.upstream_code.as_deref(), Some("cloud.quota.vm_limit"));
-        assert_eq!(error.details.as_ref(), Some(&details));
-        assert!(!error.retryable);
-        // On the /v1/ops path each op that makes or starts a VM declares it, so it is never a
-        // protocol error there.
-        for op in [
-            "cloud.machine.create",
-            "cloud.machine.start",
-            "cloud.snapshot.restore",
-            "cloud.environment.build",
-            "cloud.environment.boot",
-        ] {
-            let error = CloudError::from_wire_for(
-                op,
-                &WireError {
-                    code: "cloud.quota.vm_limit".into(),
-                    message: "this team has its limit of 20 machines (paused ones count)".into(),
-                    details: Some(details.clone()),
-                    retryable: false,
-                },
-            );
-            assert_eq!(error.code, codes::VM_LIMIT, "{op}");
-            assert_eq!(error.details.as_ref(), Some(&details), "{op}");
-        }
-    }
-
-    /// 2026-11-25: `cmux vm new` failed with "cloud.machine.create answered
-    /// cloud.machine.not_found, which it does not declare". A create whose machine is gone
-    /// before it answers is a typed not-found now, never a protocol error.
-    #[test]
-    fn a_create_whose_machine_is_gone_is_a_typed_not_found() {
-        let error = CloudError::from_wire_for(
-            "cloud.machine.create",
-            &WireError {
-                code: "cloud.machine.not_found".into(),
-                message: "machine vm_57a7e6bc0337b978d609 not found".into(),
-                details: None,
-                retryable: false,
-            },
-        );
-        assert_eq!(error.code, codes::NOT_FOUND);
-        assert!(!error.message.contains("does not declare"), "{}", error.message);
     }
 }

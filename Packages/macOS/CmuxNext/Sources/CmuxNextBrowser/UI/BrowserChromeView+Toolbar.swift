@@ -1,26 +1,19 @@
 import AppKit
 import CmuxNextDesign
 
-// The toolbar row hides while the page is in pane fullscreen, while the
-// person hid it (Toggle Omnibar), or for a tab that is a plain pane (`BrowserTab.hidesToolbar`).
+// The toolbar row hides while the page is in pane fullscreen, or while the
+// person hid it (Toggle Omnibar).
 extension BrowserChromeView {
     /// Toggle Omnibar (`palette.browserToggleOmnibar`): hides the address bar
     /// row of this tab, or shows it again. Pane fullscreen still hides it.
     public func toggleOmnibar() {
         isOmnibarHidden.toggle()
-        setToolbarHidden(wantsToolbarHidden)
+        setToolbarHidden(isOmnibarHidden || tab.state.isContentFullscreen)
     }
-
-    /// Whether the toolbar row should be hidden now.
-    var wantsToolbarHidden: Bool { isOmnibarHidden || tab.state.isContentFullscreen || tab.hidesToolbar }
 
     func setToolbarHidden(_ hidden: Bool) {
         guard hidden != isToolbarHidden else { return }
         isToolbarHidden = hidden
-        // The pane's tab row divider follows the row (`ToolbarEdgeHosting.showsToolbarRow`): its pane lays out again.
-        var pane = superview
-        while let view = pane, !(view is PaneContentChrome) { pane = view.superview }
-        pane?.needsLayout = true
         let height = hidden ? 0 : currentToolbarHeight
         if !hidden { toolbar.isHidden = false; separator.isHidden = false }
         accessoryBar.isHidden = hidden

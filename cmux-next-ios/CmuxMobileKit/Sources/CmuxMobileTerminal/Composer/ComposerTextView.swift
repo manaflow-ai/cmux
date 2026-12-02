@@ -6,8 +6,7 @@ import UIKit
 /// The composer's text field: a UITextView, so the screen controls what a
 /// SwiftUI TextField does not expose: the dark keyboard (iOS 27 no longer
 /// derives it from the field's trait), terminal-safe text traits, and growth
-/// upward from 1 to 14 lines before it scrolls inside (classic cmux iOS; the
-/// height rule is `ComposerFieldHeight`, shared with the agent chat composer).
+/// from 1 to 14 lines before it scrolls (classic cmux iOS).
 ///
 /// Return starts a new line from either keyboard and only the send button
 /// sends (classic cmux iOS, `ComposerReturnStyle.message`); the key row's ⏎
@@ -32,9 +31,6 @@ struct ComposerTextView: UIViewRepresentable {
     /// Command-V): it becomes an attachment. Nil: the composer takes none.
     var onPasteAttachments: (() -> Void)?
 
-    /// Classic cmux iOS's 14 lines (#41900 cut it to six; the iOS owner
-    /// kept the classic design, 2026-11-13, and asked to undo #55892's six,
-    /// 2026-11-28).
     static let maxLines = 14
     /// Read so a live text size change updates the view (Codex QA F10): the
     /// insets follow the new line height and SwiftUI measures it again.
@@ -49,12 +45,12 @@ struct ComposerTextView: UIViewRepresentable {
         view.backgroundColor = .clear
         view.textColor = .label
         view.tintColor = .label
-        // The view runs the field's full height (`textVerticalInset`): one
-        // line is 40 pt, as tall as the paperclip and voice circles beside
-        // it (classic), and a scrolled draft is cut at the field's edge.
-        let inset = TerminalDockMetrics.textVerticalInset
+        // With the field container's 6 pt padding, one line is 40 pt: as tall
+        // as the paperclip and mic circles beside it (classic).
+        let inset = TerminalDockMetrics.textInset
         view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
         view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = false
         view.keyboardAppearance = .dark
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
@@ -79,10 +75,6 @@ struct ComposerTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ComposerUITextView, context: Context) {
-        ComposerKeyStamp.viewUpdate(view) { update(view, context: context) }
-    }
-
-    private func update(_ view: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
         if context.coordinator.lastTypeSize != dynamicTypeSize {
             context.coordinator.lastTypeSize = dynamicTypeSize
@@ -91,7 +83,7 @@ struct ComposerTextView: UIViewRepresentable {
             view.invalidateIntrinsicContentSize()
             view.setNeedsLayout()
         }
-        if view.differs(from: text) { view.takeDraft(text) }
+        if view.text != text { view.text = text }
         view.placeholder = placeholder
         view.onPasteAttachments = onPasteAttachments == nil ? nil : { [weak coordinator = context.coordinator] in
             coordinator?.parent.onPasteAttachments?()
@@ -105,10 +97,15 @@ struct ComposerTextView: UIViewRepresentable {
         }
     }
 
-    /// Grows a line at a time up to `maxLines`, then scrolls inside
-    /// (`ComposerFieldHeight`); measuring changes nothing on the view.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerUITextView, context: Context) -> CGSize? {
-        uiView.fittingSize(proposedWidth: proposal.width)
+        let width = proposal.width ?? 240
+        let font = uiView.font ?? .preferredFont(forTextStyle: .body)
+        let insets = uiView.textContainerInset.top + uiView.textContainerInset.bottom
+        let maxHeight = ceil(font.lineHeight * CGFloat(uiView.returnPolicy.maxLines) + insets)
+        let fitting = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let scrolls = fitting > maxHeight
+        if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
+        return CGSize(width: width, height: min(fitting, maxHeight))
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
@@ -130,12 +127,9 @@ struct ComposerTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            // A native copy, so a long draft compares as a buffer downstream (`draftText()`).
-            parent.text = (textView as? ComposerReturnTextView)?.draftText() ?? textView.text
+            parent.text = textView.text
             (textView as? ComposerUITextView)?.updatePlaceholder()
-            // The height is settled once per edit, and SwiftUI asked again only when it changed.
-            (textView as? ComposerReturnTextView)?.settleAfterEdit()
-            (textView as? ComposerUITextView)?.followCaret()
+            textView.invalidateIntrinsicContentSize()
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) { parent.onFocusChange(true) }

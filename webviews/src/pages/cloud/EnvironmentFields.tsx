@@ -1,6 +1,5 @@
 import { useId, useRef, useState } from "react";
 import type { Strings } from "../shared/i18n";
-import { Switch } from "../../ui/Switch";
 import { L } from "./strings";
 import {
   DEFAULT_SECRET_HEADER,
@@ -49,11 +48,11 @@ export function EnvironmentNetwork({
         <>
           <p className="env-note">{t(L.envNetworkPending)}</p>
           <label className="env-checkbox">
-            <Switch
-              size="sm"
+            <input
               aria-label={t(L.envPackages)}
+              type="checkbox"
               checked={network.package_managers}
-              onCheckedChange={(on) => store.edit({ network: { ...network, package_managers: on } })}
+              onChange={(event) => store.edit({ network: { ...network, package_managers: event.target.checked } })}
             />
             {t(L.envPackages)}
           </label>
@@ -264,13 +263,10 @@ export function EnvironmentScript({
   state,
   store,
   strings,
-  deriveStillTrying = false,
 }: {
   state: EnvironmentState;
   store: EnvironmentStore;
   strings: Strings;
-  /** The suggested script's read has failed for a while (the sheet reads it again on its own). */
-  deriveStillTrying?: boolean;
 }) {
   const { t } = strings;
   const script = state.draft?.script ?? state.derivedScript ?? "";
@@ -337,10 +333,14 @@ export function EnvironmentScript({
         </div>
         <div className="env-editor-foot">{t(L.envFileLimit)}</div>
       </div>
-      {/* A failed suggestion is read again on its own (EnvironmentSheet): quiet until that lasts. */}
-      {state.deriving && !state.deriveFailed && <output className="env-note">{t(L.loading)}</output>}
-      {state.deriveFailed && deriveStillTrying && (
-        <p className="env-note env-derive-still-trying">{t(L.envDeriveStillTrying)}</p>
+      {state.deriving && <output className="env-note">{t(L.loading)}</output>}
+      {state.deriveFailed && (
+        <p role="alert" className="env-note">
+          {t(L.envDeriveFailed)}{" "}
+          <button type="button" className="env-link" onClick={() => void store.derive()}>
+            {t(L.retry)}
+          </button>
+        </p>
       )}
       {state.derivedScript !== undefined && state.draft?.script !== null && (
         <button type="button" className="env-link" onClick={() => store.edit({ script: null })}>

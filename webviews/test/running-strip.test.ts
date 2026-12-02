@@ -6,9 +6,9 @@
 // - At rest nothing inside the tray has a fill of its own. (The pill in the screenshot was the
 //   line's hover: summary.css's opaque --acpmux-menu-hover at a 7px radius, inside the tray's 2px
 //   padding.)
-// - Hovering a line that opens something fills the whole line out to the tray's own edges (one
-//   inset, never a pill inside the strip), with the arrow cursor; the line's button draws no second
-//   fill. Hovering its stop button fills that button alone, never the line.
+// - Hovering a line that opens something fills the whole line, its stop button included, out to
+//   the tray's own edges (one inset, never a pill inside the strip), with the arrow cursor; the
+//   line's button draws no second fill.
 // - A line with nothing to open has no hover at all.
 //
 // Real Chromium from Playwright; CI fails the file when it cannot launch (requireBrowserLane).
@@ -18,7 +18,6 @@ import { chromium, type Browser, type Page } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { openRunningTray } from "./support/openRunningTray";
-import { RUNNING_TRAY_LINE } from "../src/agent-session/acpmux/subagents/subagentSelectors";
 
 await requireBrowserLane("running-strip.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -63,7 +62,7 @@ await requireBrowserLane("running-strip.test.ts", async () => {
     await page.waitForSelector(".acpmux-running-tray");
     await openRunningTray(page);
     await page.mouse.move(0, 0);
-    await page.waitForSelector(RUNNING_TRAY_LINE);
+    await page.waitForSelector(".acpmux-running-tray .acpmux-agent-line");
     // The header's hover wash fades out (summary.css's background transition): wait for the pointer
     // to have left it and finish that fade, so the line is read at rest.
     await page.waitForFunction(() => !document.querySelector(".acpmux-running-tray__head:hover"));
@@ -95,7 +94,7 @@ await requireBrowserLane("running-strip.test.ts", async () => {
     }
   });
 
-  test("hover fills the whole line to the tray's edges, its stop button alone on its own hover", async () => {
+  test("hover fills the whole line to the tray's edges, its stop button inside, with the arrow", async () => {
     const page = await open(true);
     try {
       await page.hover(".acpmux-agent-line__button");
@@ -123,17 +122,9 @@ await requireBrowserLane("running-strip.test.ts", async () => {
       expect(geometry.right).toBeCloseTo(0, 1);
       expect(geometry.stopInside).toBe(true);
       expect(geometry.cursor).toBe("default");
-      // On the stop button only the button fills, as the header's panel button does: never the line
-      // around it (a highlight covers only its control). The line's wash may fade out first.
+      // On the stop button the line keeps its one fill; the button only brightens.
       await page.hover(".acpmux-session-info-stop");
-      await page.waitForFunction(() => {
-        const line = document.querySelector<HTMLElement>(".acpmux-agent-line")!;
-        const color = getComputedStyle(line).backgroundColor;
-        return color === "rgba(0, 0, 0, 0)" || color === "transparent";
-      });
-      const lit = await filled(page);
-      expect(lit).toHaveLength(1);
-      expect(lit[0]).toContain("acpmux-session-info-stop");
+      expect(await filled(page)).toEqual(["acpmux-agent-line"]);
     } finally {
       await page.close();
     }
@@ -208,11 +199,11 @@ await requireBrowserLane("running-strip.test.ts", async () => {
       await page.waitForSelector(".acpmux-running-tray");
       await openRunningTray(page);
       await page.click(".acpmux-running-tray .acpmux-agent-line__button");
-      await page.waitForSelector(".acpmux-running-tray__terminal");
+      await page.waitForSelector(".acpmux-running-tray__tail button");
       await page.waitForSelector(".acpmux-running-tray__tail a");
       const fit = await page.evaluate(() => {
         const tail = document.querySelector<HTMLElement>(".acpmux-running-tray__tail")!.getBoundingClientRect();
-        return [...document.querySelectorAll<HTMLElement>(".acpmux-running-tray__tail-foot :is(a, button)")].map(
+        return [...document.querySelectorAll<HTMLElement>(".acpmux-running-tray__tail :is(a, button)")].map(
           (control) => {
             const box = control.getBoundingClientRect();
             return { left: box.left - tail.left, right: tail.right - box.right };
@@ -229,7 +220,7 @@ await requireBrowserLane("running-strip.test.ts", async () => {
     }
   });
 
-  test("an open command's time and Open in terminal share one line, Open in terminal shown on hover", async () => {
+  test("an open command's time, state and Open in terminal share one line on the command's left edge", async () => {
     // Leo, 2026-11-07, on the open command's last line ("33s", "No output yet", "Open in terminal" each at
     // their own height): "also for the hat wow this is wildly misaligned at the bottom".
     const page = await browser!.newPage({ viewport: { width: 760, height: 400 } });
@@ -241,7 +232,7 @@ await requireBrowserLane("running-strip.test.ts", async () => {
       await page.waitForSelector(".acpmux-running-tray");
       await openRunningTray(page);
       await page.click(".acpmux-running-tray .acpmux-agent-line__button");
-      await page.waitForSelector(".acpmux-running-tray__terminal");
+      await page.waitForSelector(".acpmux-running-tray__tail button");
       await page.mouse.move(0, 0);
       const line = await page.evaluate(() => {
         const tail = document.querySelector<HTMLElement>(".acpmux-running-tray__tail")!;
@@ -253,9 +244,14 @@ await requireBrowserLane("running-strip.test.ts", async () => {
           const bottom = Math.max(...rects.map((rect) => rect.bottom));
           return { left: rects[0]!.left, middle: (top + bottom) / 2 };
         };
-        const command = tail.querySelector(".cv-shell")!;
+        const leaf = (text: string) =>
+          [...tail.querySelectorAll<HTMLElement>("*")].find(
+            (element) => element.childElementCount === 0 && element.textContent?.trim() === text,
+          ) ?? [...tail.querySelectorAll<HTMLElement>("*")].find((element) => element.textContent?.trim() === text)!;
+        const command = tail.querySelector(".acpmux-bg-card__command")!;
         const time = tail.querySelector(".acpmux-running-tray__meta")!;
-        const button = tail.querySelector(".acpmux-running-tray__terminal")!;
+        const state = leaf("No output yet");
+        const button = tail.querySelector("button")!;
         const label = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE)!;
         const labelRange = document.createRange();
         labelRange.selectNodeContents(label);
@@ -263,13 +259,18 @@ await requireBrowserLane("running-strip.test.ts", async () => {
         const icon = button.querySelector("svg")!.getBoundingClientRect();
         const size = (element: Element) => getComputedStyle(element).fontSize;
         return {
-          commandLeft: command.getBoundingClientRect().left,
+          commandLeft: textBox(command).left,
           timeLeft: textBox(time).left,
-          middles: [textBox(time).middle, labelRect.top + labelRect.height / 2, icon.top + icon.height / 2],
-          sizes: [size(time), size(button)],
+          middles: [
+            textBox(time).middle,
+            textBox(state).middle,
+            labelRect.top + labelRect.height / 2,
+            icon.top + icon.height / 2,
+          ],
+          sizes: [size(time), size(state), size(button)],
         };
       });
-      expect(line.timeLeft).toBeGreaterThanOrEqual(line.commandLeft - 0.5);
+      expect(Math.abs(line.timeLeft - line.commandLeft)).toBeLessThan(1);
       const [first, ...rest] = line.middles;
       for (const middle of rest) expect(Math.abs(middle - first!)).toBeLessThan(1);
       expect(new Set(line.sizes).size).toBe(1);
@@ -306,30 +307,27 @@ await requireBrowserLane("running-strip.test.ts", async () => {
   test("a finished line's check sits in the Stop square's slot, after its time, never a Done on the left", async () => {
     const page = await rows();
     try {
-      const marks = await page.evaluate(
-        ({ RUNNING_TRAY_LINE }) => {
-          const lines = [...document.querySelectorAll<HTMLElement>(RUNNING_TRAY_LINE)];
-          const done = lines.find((line) => line.dataset.status === "done")!;
-          const running = lines.find(
-            (line) => line.dataset.status === "running" && line.querySelector(".cv-subagent__stop"),
-          )!;
-          const check = done.querySelector<HTMLElement>("[data-done-check]");
-          const stop = running.querySelector<HTMLElement>(".cv-subagent__stop")!.getBoundingClientRect();
-          const time = done.querySelector<HTMLElement>(".acpmux-agent-line__time")!.getBoundingClientRect();
-          const box = check?.getBoundingClientRect();
-          const visibleWords = [...done.querySelectorAll<HTMLElement>(".acpmux-agent-line__meta *")]
-            .filter((node) => node.childElementCount === 0 && !node.closest(".acpmux-agent-line__sr"))
-            .map((node) => node.textContent?.trim())
-            .filter(Boolean);
-          return {
-            icon: Boolean(check?.querySelector('svg[data-icon="status.check"]')),
-            centreDelta: box ? Math.abs(box.left + box.width / 2 - (stop.left + stop.width / 2)) : Number.NaN,
-            afterTime: box ? box.left >= time.right : false,
-            visibleWords,
-          };
-        },
-        { RUNNING_TRAY_LINE },
-      );
+      const marks = await page.evaluate(() => {
+        const lines = [...document.querySelectorAll<HTMLElement>(".acpmux-running-tray .acpmux-agent-line")];
+        const done = lines.find((line) => line.dataset.status === "done")!;
+        const running = lines.find(
+          (line) => line.dataset.status === "running" && line.querySelector(".cv-subagent__stop"),
+        )!;
+        const check = done.querySelector<HTMLElement>("[data-done-check]");
+        const stop = running.querySelector<HTMLElement>(".cv-subagent__stop")!.getBoundingClientRect();
+        const time = done.querySelector<HTMLElement>(".acpmux-agent-line__time")!.getBoundingClientRect();
+        const box = check?.getBoundingClientRect();
+        const visibleWords = [...done.querySelectorAll<HTMLElement>(".acpmux-agent-line__meta *")]
+          .filter((node) => node.childElementCount === 0 && !node.closest(".acpmux-agent-line__sr"))
+          .map((node) => node.textContent?.trim())
+          .filter(Boolean);
+        return {
+          icon: Boolean(check?.querySelector('svg[data-icon="status.check"]')),
+          centreDelta: box ? Math.abs(box.left + box.width / 2 - (stop.left + stop.width / 2)) : Number.NaN,
+          afterTime: box ? box.left >= time.right : false,
+          visibleWords,
+        };
+      });
       expect(marks.icon).toBe(true);
       expect(marks.centreDelta).toBeLessThan(1);
       expect(marks.afterTime).toBe(true);
@@ -342,35 +340,32 @@ await requireBrowserLane("running-strip.test.ts", async () => {
   test("a line's title runs up to its time, cut only where it truly overflows", async () => {
     const page = await rows();
     try {
-      const fit = await page.evaluate(
-        ({ RUNNING_TRAY_LINE }) => {
-          const line = (name: string) =>
-            [...document.querySelectorAll<HTMLElement>(RUNNING_TRAY_LINE)].find(
-              (each) => each.querySelector(".acpmux-summary-agent__name")?.textContent === name,
-            )!;
-          const measure = (each: HTMLElement) => {
-            const text = each.querySelector<HTMLElement>(".acpmux-summary-text")!;
-            const time = each.querySelector<HTMLElement>(".acpmux-agent-line__time")!;
-            return {
-              gap: time.getBoundingClientRect().left - text.getBoundingClientRect().right,
-              cut: text.scrollWidth > text.clientWidth,
-            };
-          };
-          const command = [...document.querySelectorAll<HTMLElement>(RUNNING_TRAY_LINE)].find((each) =>
-            each.querySelector(".acpmux-agent-line__latest-inline.is-code, .acpmux-agent-line__latest.is-code"),
+      const fit = await page.evaluate(() => {
+        const line = (name: string) =>
+          [...document.querySelectorAll<HTMLElement>(".acpmux-running-tray .acpmux-agent-line")].find(
+            (each) => each.querySelector(".acpmux-summary-agent__name")?.textContent === name,
           )!;
+        const measure = (each: HTMLElement) => {
+          const text = each.querySelector<HTMLElement>(".acpmux-summary-text")!;
+          const time = each.querySelector<HTMLElement>(".acpmux-agent-line__time")!;
           return {
-            long: measure(
-              line(
-                "Audit every background task row in the composer hat for clipped titles and misaligned trailing columns",
-              ),
-            ),
-            command: measure(command),
-            latest: command.querySelector(".is-code")!.textContent,
+            gap: time.getBoundingClientRect().left - text.getBoundingClientRect().right,
+            cut: text.scrollWidth > text.clientWidth,
           };
-        },
-        { RUNNING_TRAY_LINE },
-      );
+        };
+        const command = [...document.querySelectorAll<HTMLElement>(".acpmux-running-tray .acpmux-agent-line")].find(
+          (each) => each.querySelector(".acpmux-agent-line__latest-inline.is-code, .acpmux-agent-line__latest.is-code"),
+        )!;
+        return {
+          long: measure(
+            line(
+              "Audit every background task row in the composer hat for clipped titles and misaligned trailing columns",
+            ),
+          ),
+          command: measure(command),
+          latest: command.querySelector(".is-code")!.textContent,
+        };
+      });
       // The title's box ends one column gap before the time, not a status column away.
       expect(fit.long.cut).toBe(true);
       expect(fit.long.gap).toBeLessThan(12);
@@ -388,18 +383,29 @@ await requireBrowserLane("running-strip.test.ts", async () => {
     "Audit every background task row in the composer hat for clipped titles and misaligned trailing columns",
     "Run the tray tests",
   ]) {
-    // #42247 (Codex parity) made a subagent's tray line open its chat on a click, with no detail
-    // under it (TrayLineDetail.tsx: "subagent rows open their chat directly"). A command's line and
-    // a subagent's command still expand in place (the tests below).
-    test(`a click on a subagent's line opens its chat and expands nothing (${name.slice(0, 16)})`, async () => {
+    test(`a click on a line expands it in place, never navigating (${name.slice(0, 16)})`, async () => {
       const page = await rows();
       try {
         const opened = () => page.evaluate(() => [...(window as unknown as { __opened: string[] }).__opened]);
         await lineOf(page, name).click();
         await settle(page);
+        expect(await opened()).toEqual([]);
+        expect(await lineOf(page, name).getAttribute("aria-expanded")).toBe("true");
+        const detail = page.locator(".acpmux-running-tray [data-line-detail]");
+        await detail.waitFor();
+        await page.waitForFunction(() => {
+          const node = document.querySelector<HTMLElement>(".acpmux-running-tray [data-line-detail]");
+          return !!node && node.getBoundingClientRect().height > 10 && node.style.overflow === "";
+        });
+        expect(await detail.textContent()).toContain(name);
+        // The way to the subagent is an explicit button in the detail.
+        await page.click(".acpmux-running-tray [data-line-detail] button");
         expect(await opened()).toEqual([`agent:${name === "Run the tray tests" ? "done" : "long"}`]);
-        expect(await lineOf(page, name).getAttribute("aria-expanded")).toBeNull();
-        expect(await page.locator(".acpmux-running-tray [data-line-detail]").count()).toBe(0);
+        // A second click folds it, on the same fold.
+        await lineOf(page, name).click();
+        await settle(page);
+        await page.waitForFunction(() => !document.querySelector(".acpmux-running-tray [data-line-detail]"));
+        expect(await lineOf(page, name).getAttribute("aria-expanded")).toBe("false");
       } finally {
         await page.close();
       }
@@ -414,12 +420,8 @@ await requireBrowserLane("running-strip.test.ts", async () => {
       await page.click(command);
       await settle(page);
       expect(await opened()).toEqual([]);
-      await page.waitForSelector(
-        ".acpmux-running-tray [data-line-detail] .acpmux-running-tray__tail .acpmux-running-tray__terminal",
-      );
-      await page.click(
-        ".acpmux-running-tray [data-line-detail] .acpmux-running-tray__tail .acpmux-running-tray__terminal",
-      );
+      await page.waitForSelector(".acpmux-running-tray [data-line-detail] .acpmux-running-tray__tail button");
+      await page.click(".acpmux-running-tray [data-line-detail] .acpmux-running-tray__tail button");
       expect(await opened()).toEqual(["command:w/1"]);
     } finally {
       await page.close();

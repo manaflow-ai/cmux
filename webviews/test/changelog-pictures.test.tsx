@@ -4,11 +4,8 @@
 import { afterAll, beforeAll, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
+import { releaseView } from "../src/pages/changelog/model";
 import type { ReleaseNotes } from "../src/pages/changelog/types";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { releaseView } = await importWithDom(() => import("../src/pages/changelog/model"));
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -48,8 +45,11 @@ beforeAll(() => {
   });
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { scope });
+afterAll(() => {
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const picture = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";

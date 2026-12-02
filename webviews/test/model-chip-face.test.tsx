@@ -5,7 +5,6 @@
 // and on every path a chip is drawn on: a live session, a chat restored from the list before its
 // session attaches, a held pick of another harness's model, and a switch to another harness.
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
-import { settleReact } from "./support/domTeardown";
 
 setDefaultTimeout(900_000);
 import { JSDOM } from "jsdom";
@@ -78,8 +77,7 @@ afterEach(() => {
   dom.window.localStorage.clear();
 }, 900_000);
 
-afterAll(async () => {
-  await settleReact();
+afterAll(() => {
   dom.window.close();
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
@@ -104,7 +102,7 @@ const OC_GPT: Row = { id: "opencode/gpt-6-astra", name: "GPT-6 Astra", provider:
 const HARNESSES: { id: string; name: string; mark: string; models: Row[] }[] = [
   { id: "claude", name: "Claude Code", mark: "claude", models: [OPUS, SONNET, OPUS_ALIAS, GPT] },
   { id: "codex", name: "Codex", mark: "openai", models: [GPT, OPUS, SONNET] },
-  { id: "gemini", name: "Antigravity", mark: "antigravity", models: [GEMINI] },
+  { id: "gemini", name: "Gemini CLI", mark: "gemini", models: [GEMINI] },
   { id: "opencode", name: "OpenCode", mark: "opencode", models: [DEEPSEEK, OC_CLAUDE, OC_GPT] },
   { id: "claude-sr2", name: "Claude (router)", mark: "claude", models: [OPUS, GPT] },
 ];

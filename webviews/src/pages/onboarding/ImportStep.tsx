@@ -18,8 +18,6 @@ import { Lock, Spinner } from "../../agent-session/acpmux/conversation/icons";
 import { OPS, type ImportCounts, type ImportRow, type ImportState } from "./ops";
 import { HostIcon, useOnboarding } from "./parts";
 import { countsLine, importRowDetail, importStatus, keychainLine, kindLabel } from "./text";
-import { intl } from "../../ui/intl";
-import { WithFacts } from "../../agent-session/acpmux/chips/FactsHoverCard";
 
 /** Row slots kept mounted, so detection fills them in place. */
 export const IMPORT_ROW_SLOTS = 4;
@@ -89,7 +87,6 @@ function ProfileRow({ row, importer }: { row: Extract<ImportRow, { kind: "profil
         <span className="onb-import-sub">{subtitle}</span>
       </span>
       <span className="onb-import-trailing">
-        {/* tooltip-allow: a failed import's reason shows nowhere else. */}
         <span className="onb-import-detail" title={tooltip ?? undefined}>
           {text}
         </span>
@@ -222,19 +219,20 @@ function ImportList({ importer }: { importer: ImportState }) {
         <KindChoices importer={importer} />
         {/* Keep in Sync stays shown and dimmed without History, so the kinds card never holds an
             empty line. */}
-        <WithFacts facts={[{ value: strings.t("onboarding.import.keepInSync.help") }]}>
-          {(facts) => (
-            <label {...facts} className="onb-check onb-sync" data-off={history ? undefined : ""} inert={!history}>
-              <Check
-                aria-label={strings.t("onboarding.import.keepInSync")}
-                checked={importer.keepsHistoryInSync}
-                disabled={!importer.editable || !history}
-                onChange={() => store.call(OPS.toggleKeepInSync)}
-              />
-              {strings.t("onboarding.import.keepInSync")}
-            </label>
-          )}
-        </WithFacts>
+        <label
+          className="onb-check onb-sync"
+          data-off={history ? undefined : ""}
+          inert={!history}
+          title={strings.t("onboarding.import.keepInSync.help")}
+        >
+          <Check
+            aria-label={strings.t("onboarding.import.keepInSync")}
+            checked={importer.keepsHistoryInSync}
+            disabled={!importer.editable || !history}
+            onChange={() => store.call(OPS.toggleKeepInSync)}
+          />
+          {strings.t("onboarding.import.keepInSync")}
+        </label>
       </div>
     </div>
   );
@@ -361,23 +359,15 @@ function browsersOf(importer: ImportState, keep: (row: Extract<ImportRow, { kind
 
 function listOf(names: string[], language: string): string {
   try {
-    return intl.ListFormat(language, { type: "conjunction" }).format(names);
+    return new Intl.ListFormat(language, { type: "conjunction" }).format(names);
   } catch {
-    return intl.ListFormat("en", { type: "conjunction" }).format(names);
+    return new Intl.ListFormat("en", { type: "conjunction" }).format(names);
   }
 }
 
 function sum(counts: ImportCounts[]): ImportCounts {
-  const total: Required<ImportCounts> = {
-    bookmarks: 0,
-    history: 0,
-    openTabs: 0,
-    extensions: 0,
-    cookies: 0,
-    passwords: 0,
-    searchEngines: 0,
-  };
-  for (const c of counts) for (const key of Object.keys(total) as (keyof ImportCounts)[]) total[key] += c[key] ?? 0;
+  const total: ImportCounts = { bookmarks: 0, history: 0, openTabs: 0, cookies: 0, passwords: 0, searchEngines: 0 };
+  for (const c of counts) for (const key of Object.keys(total) as (keyof ImportCounts)[]) total[key] += c[key];
   return total;
 }
 
@@ -516,7 +506,7 @@ export function ImportStep({ importer, progress }: { importer: ImportState; prog
         )}
       </ViewSwap>
       {mode === "list" && status !== "" && (
-        <output className="onb-status" aria-live="polite">
+        <output className="onb-status" aria-live="polite" title={status || undefined}>
           {status}
         </output>
       )}

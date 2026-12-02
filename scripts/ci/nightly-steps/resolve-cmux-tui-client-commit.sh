@@ -11,11 +11,6 @@
 # older published revision and failed cargo build --locked. The step
 # scripts the workflow calls from that checkout must be the tip's (#30912).
 set -euo pipefail
-# Every track builds the app at the commit whose cmux-tui tree it bundles (resolve-newest-published:
-# source_commit= is the build commit, key= its tree). nightly-next once built the tip's app with an older
-# tree of the same daemon-capabilities.json (older-tree-for-tip.sh); NIGHTLY 4633054079301 (app e0381fe)
-# then shipped cmux-tui f02f04ed, from before `cmux carrier supervise-hub` (https://github.com/manaflow-ai/cmux/pull/66520), and no Cloud machine
-# connected. No older tree: prepare-require-cmux-tui-client.sh fails a bundle whose tree is not the app's.
 # Prints commit=, key=, source_commit=, tip_key=, behind= and
 # behind_hours= lines and writes them to the step summary.
 resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)"

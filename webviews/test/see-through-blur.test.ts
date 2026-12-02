@@ -16,7 +16,7 @@ import { chromium, webkit, type Browser, type Page } from "playwright";
 import { PNG } from "pngjs";
 import { backdropBlurRadius, drawsBackdropOver, holeIn, holeMask } from "../src/ui/glass/seeThroughBlur";
 import { REFRACTIONS } from "../src/ui/glass/rimRefraction";
-import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
+import { requireBrowserLane } from "./support/requireBrowserLane";
 
 await requireBrowserLane("see-through-blur.test.ts", async () => {
   setDefaultTimeout(120_000);
@@ -88,7 +88,7 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
     `import { attachSeeThroughBlur } from ${JSON.stringify(path.join(source, "ui/glass/seeThroughBlur.ts"))};
      Object.assign(window, { attachSeeThroughBlur });`,
   );
-  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0]!.text();
   fs.rmSync(path.dirname(entry), { recursive: true, force: true });
@@ -325,7 +325,7 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
         page.evaluate(() =>
           getComputedStyle(document.getElementById("popover")!).getPropertyValue("--glass-underlay").trim(),
         );
-      expect(await underlay()).toBe("40%");
+      expect(await underlay()).toBe("70%");
       await attach(page);
       expect(await underlay()).toBe("0%");
       await page.close();
@@ -420,28 +420,25 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
         (document.querySelector(".dock") as HTMLElement).style.height = "60px";
       });
       await settle(page);
-      expect(await underlay()).toBe("40%");
+      expect(await underlay()).toBe("70%");
       await page.close();
     });
   });
 
-  // WebKit runs where it launches; where it cannot and the lane is not required, it skips (probeEngineOrSkip).
-  if (await probeEngineOrSkip("see-through-blur webkit", "webkit", webkit)) {
-    describe("see-through blur in webkit", () => {
-      let browser: Browser;
-      beforeAll(async () => {
-        browser = await webkit.launch({ headless: true });
-      });
-      afterAll(async () => browser?.close());
-
-      test("WebKit's backdrop already draws in place: nothing is attached", async () => {
-        const page = await open(browser);
-        await attach(page);
-        expect(
-          await page.evaluate(() => document.querySelectorAll("[data-glass-under], [data-glass-over]").length),
-        ).toBe(0);
-        await page.close();
-      });
+  describe("see-through blur in webkit", () => {
+    let browser: Browser;
+    beforeAll(async () => {
+      browser = await webkit.launch({ headless: true });
     });
-  }
+    afterAll(async () => browser?.close());
+
+    test("WebKit's backdrop already draws in place: nothing is attached", async () => {
+      const page = await open(browser);
+      await attach(page);
+      expect(await page.evaluate(() => document.querySelectorAll("[data-glass-under], [data-glass-over]").length)).toBe(
+        0,
+      );
+      await page.close();
+    });
+  });
 });

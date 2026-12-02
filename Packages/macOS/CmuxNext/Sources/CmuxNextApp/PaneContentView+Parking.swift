@@ -14,16 +14,16 @@ import CmuxNextTerminal
 @MainActor
 protocol PaneParkableContent: NSView {}
 
-extension BrowserChromeView: PaneParkableContent, PaneCommitMotionPicture {} // a page's picture: its pane rides a move, its host holds it
+extension BrowserChromeView: PaneParkableContent {}
 extension TerminalHostView: PaneParkableContent {}
 /// An agent page (a chat or New Tab page) too: putting a WKWebView back into a window waits
 /// synchronously for its web process (170-215 ms on Cmd-W back to a New Tab page, #20516).
-extension AgentPaneView: PaneParkableContent, PaneTabRowSharing, PaneCommitMotionPicture {} // a page's picture too
+extension AgentPaneView: PaneParkableContent, PaneTabRowSharing {}
 /// An internal page (Markdown, a file viewer, Settings) is a WKWebView too: taking it out of the window
 /// and back on every switch re-attached its web process the same way (tab-switch-fast). Its view
 /// lives as long as its tab (`InternalPageTabStore.close` removes it), so parking costs no memory. Its
-/// page's tools share the tab row (the docked Home's Chief tools, `HomeDockSwitchView+TabRow`). Each internal page is a page's picture too, Home with them: its pane rides a move, and its host holds it.
-extension InternalPageView: PaneParkableContent, PaneTabRowForwarding, PaneCommitMotionPicture { var tabRowSharer: PaneTabRowSharing? { content as? PaneTabRowSharing } }
+/// page's tools share the tab row (the docked Home's Chief tools, `HomeDockSwitchView+TabRow`).
+extension InternalPageView: PaneParkableContent, PaneTabRowForwarding { var tabRowSharer: PaneTabRowSharing? { content as? PaneTabRowSharing } }
 /// Its page's rows in the pane's more menu (the docked Home's Chief Actions, `ChiefPaneTools`).
 extension InternalPageView: PaneMoreMenuContributing {
     func paneMoreMenuItems() -> [NSMenuItem] { (content as? PaneMoreMenuContributing)?.paneMoreMenuItems() ?? [] }
@@ -45,25 +45,28 @@ extension PaneContentView {
     /// Puts `view` on screen as the pane's content: unhides it when it is parked here, else adds it (also from another
     /// pane, a moved tab). `leaving`, retired right after, does not count as content above it.
     func install(_ view: NSView, replacing leaving: NSView? = nil) {
-        if AgentPageDrawnParking.install(content: view, in: contentHost, at: parkedFrame(of: view) ?? contentHost.contentBounds(for: view), fills: parkedFrame(of: view) == nil, cover: self) { needsLayout = true; return refreshNativeToolOwner() } // waited drawn: shows its last frame as it is
-        guard view.superview === contentHost else {
+        // In a key hold a row-sharing chat keeps its parked frame top-held (its row above the area); otherwise (bottom-held, or
+        // from another pane) it joins the held rect rowless, unsized until the landing sizes it once (S1B, Codex #34247).
+        let local = view.superview === contentHost, held = contentHost.isHolding, topHeld = local && contentHost.hold?.bottom == false
+        if held, !topHeld, let row = view as? PaneTabRowSharing { row.setTabRow(height: 0, trailingInset: 0) }
+        guard local else {
             view.frame = contentHost.contentBounds(for: view)
-            view.autoresizingMask = [.width, .height]
+            view.autoresizingMask = held && parkedFrame(of: view) != nil ? [] : [.width, .height]
             contentHost.addSubview(view)
             refreshNativeToolOwner()
-            if view is PaneParkableContent { view.isHidden = false } // parked in the pane it came from
+            // Parked in the pane it came from.
+            if view is PaneParkableContent { view.isHidden = false }
             return
         }
         parked.removeAll { $0.view == nil || $0.view === view }
-        if let frame = parkedFrame(of: view), frame != contentHost.bounds || contentHost.keepsOutOfTabRowInHold(view), view.frame == frame || contentHost.isHolding {
+        if let frame = parkedFrame(of: view), held ? topHeld : view.frame == frame && frame != contentHost.bounds {
             // A chat parked at the size it shows at (`layoutParked`) keeps it: the pane's next layout moves the host under the
-            // tab row and puts the chat at its origin, same size (sized to the host first, its page jumped as it showed). The Home shown inside a key hold (`keepsOutOfTabRowInHold`) goes this way also when its parked frame IS the host's (the tab before was a chat in the tab row): with the fill mask it was held at the whole pane's size with its row while the host went under the strip.
-            if view.frame != frame { view.frame = frame } // parked through a key hold (`layoutParked` waits for its end): one size, the one it shows at
+            // tab row and puts the chat at its origin, same size (sized to the host first, its page jumped as it showed).
             view.autoresizingMask = []
             needsLayout = true
         } else {
             if view.frame != contentHost.contentBounds(for: view) { view.frame = contentHost.contentBounds(for: view) }
-            view.autoresizingMask = [.width, .height]
+            view.autoresizingMask = held && parkedFrame(of: view) != nil ? [] : [.width, .height]
         }
         // Above what still shows (a backdrop or a held page); hidden parked
         // views stay where they are, so a switch moves no view.
@@ -91,7 +94,7 @@ extension PaneContentView {
         // shown now), as when a view leaves the window.
         view.handKeyboardToWindow()
         (view as? PaneContentChrome)?.onPaneHeaderHeightChange = nil
-        if !AgentPageDrawnParking.park(content: view) { view.isHidden = true } // a Chromium chat or internal page waits drawn
+        view.isHidden = true
         // A hidden agent or internal page stays sized with the pane, so showing it again needs no redraw at a new
         // size (`AgentPageRedraw.awaits`). Terminals and browsers do no work while hidden: `install`
         // sets their frame. A page that shares the tab row is sized by `layoutParked` instead.

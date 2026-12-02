@@ -7,16 +7,16 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act, createRef, type ComponentProps } from "react";
 import type { Root } from "react-dom/client";
+import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { Composer as ComposerView, ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
 import type { KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
 import type { MarkdownFieldElement } from "../src/agent-session/acpmux/MarkdownField";
-import type { AttachmentView } from "../src/agent-session/acpmux/composerSettings";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
-const { setComposerSettings } = await importWithDom(() => import("../src/agent-session/acpmux/composerSettings"));
+import {
+  DEFAULT_COMPOSER,
+  setComposerSettings,
+  type AttachmentView,
+} from "../src/agent-session/acpmux/composerSettings";
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -71,14 +71,18 @@ afterEach(() => {
   act(() => root?.unmount());
   root = undefined;
   host.replaceChildren();
-  showAttachments("inline");
+  showAttachments(DEFAULT_COMPOSER.attachmentView);
   // Each test's chat starts with no kept draft: an attachment brought is the person's edit, so the
   // prompt holding it is kept for the chat (Composer.tsx `place`).
   dom.window.localStorage.clear();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 function Chips() {
@@ -142,9 +146,6 @@ function imageEngine() {
 
 /// A screenshot whose bytes come only when `release()` is called: a large image the composer is
 /// still reading and scaling.
-/// A screenshot whose read waits for `release`; each its own size, as two screenshots are (one of a
-/// type and size is read for its twin first: attachments.ts filesOnce).
-let slowScreenshots = 0;
 function slowScreenshot() {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => (release = resolve));
@@ -154,15 +155,12 @@ function slowScreenshot() {
       return super.arrayBuffer();
     }
   }
-  return {
-    file: new Slow([PNG, new Uint8Array(++slowScreenshots)], "image.png", { type: "image/png" }),
-    release,
-  };
+  return { file: new Slow([PNG], "image.png", { type: "image/png" }), release };
 }
 
-/// Yields to React until `ready()` holds; fails after `within` ms (2 s) with what it waited for.
-async function until(ready: () => boolean, what: string, within = 2_000) {
-  const deadline = performance.now() + within;
+/// Yields to React until `ready()` holds; fails after 2 s with what it waited for.
+async function until(ready: () => boolean, what: string) {
+  const deadline = performance.now() + 2_000;
   while (!ready()) {
     if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await act(async () => {
@@ -210,7 +208,7 @@ async function openComposer(
 const field = () => host.querySelector<HTMLElement>('[role="combobox"]')!;
 /// Settings' attachment view: the default draws a paste's chip in the prompt where it went (at the
 /// caret); the strip view draws it in the strip (inlineAttachments.tsx).
-let view: AttachmentView = "inline";
+let view: AttachmentView = DEFAULT_COMPOSER.attachmentView;
 const showAttachments = (next: AttachmentView) => {
   view = next;
   act(() => setComposerSettings({ attachmentView: next }));
@@ -575,9 +573,8 @@ test("a loading tile's indicator waits 400 ms, by its own timer", async () => {
 // THEN to where they shuld be yet too?" A chip the host makes for the chat (a long dictation recording
 // it sends to the chat's machine, Composer.tsx `attachLater`) loads in the text at the caret, as a
 // paste's does, and the chip it becomes takes that same place: the strip above the text never draws
-// it, not while it loads, not when it fails, and not when it is made again on its own (no Retry since
-// 2026-11-22, composer/uploadRetry.ts).
-test("a recording the host makes for the chat loads at the caret and stays there through a failure made again on its own", async () => {
+// it, not while it loads, not when it fails, and not when Retry makes it again.
+test("a recording the host makes for the chat loads at the caret and stays there through a failure and Retry", async () => {
   const composer = await openComposer();
   showAttachments("inline");
   await act(async () => composer.current!.restore("hello world", []));
@@ -610,17 +607,12 @@ test("a recording the host makes for the chat loads at the caret and stays there
     expect(node()!.previousSibling?.textContent).toBe("hello ");
     expect(node()!.nextSibling?.textContent).toBe("world");
     const id = node()!.getAttribute("data-inline-attachment");
-    // It fails: the tile keeps loading where it is, with no Retry, and the host is asked to make it
-    // again on its own after the first backoff (0.5-1 s, autoRetry.ts).
+    // It fails: the tile says so where it is, with Retry.
     await act(async () => makes[0]!(undefined));
-    let failedShown = false;
-    await until(() => {
-      if (node()?.querySelector(".acpmux-attachment-failed, .acpmux-attachment-retry")) failedShown = true;
-      return makes.length === 2;
-    }, "the second make");
-    expect(failedShown).toBe(false);
+    await until(() => node()?.querySelector(".acpmux-md-inline-retry") != null, "Retry on the tile");
+    act(() => node()!.querySelector<HTMLElement>(".acpmux-md-inline-retry")!.click());
+    await until(() => makes.length === 2, "the second make");
     expect(node()!.getAttribute("data-inline-attachment")).toBe(id);
-    expect(node()!.querySelector('[aria-busy="true"]')).not.toBeNull();
     // Made: the chip is the tile's, at the tile's place.
     await act(async () => makes[1]!(recording));
     await until(() => (composer.current!.wakeState().attachments ?? []).length === 1, "the made chip");
@@ -633,68 +625,4 @@ test("a recording the host makes for the chat loads at the caret and stays there
   }
   expect(inStrip).toHaveLength(0);
   expect(composer.current!.wakeState().attachments![0]!.path).toBe("/remote/Recording.wav");
-});
-
-// CMUX-682: `@computer-use` while Computer Use is not ready is held before anything binds the send's key
-// press or click. A send that waits for a screenshot binds that gesture to its prompt; the hold comes
-// first, so the gesture is still free to open the setup page, and nothing goes once the image is read.
-test("a held @computer-use send binds no gesture and never goes, even with a screenshot still being read", async () => {
-  const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
-  let binds = 0;
-  const held: string[] = [];
-  const composer = await openComposer(sent, "chat-a", {
-    onBindSendGesture: () => {
-      binds += 1;
-      return undefined;
-    },
-    holdsSend: (text) => {
-      held.push(text);
-      return text.includes("@computer-use");
-    },
-  });
-  const shot = slowScreenshot();
-  await paste([shot.file]);
-  act(() => composer.current!.restore("open Notes with @computer-use", [], true));
-  act(() => {
-    expect(composer.current!.send()).toBe(false);
-  });
-  expect(binds).toBe(0);
-  expect(held.at(-1)).toContain("@computer-use");
-  shot.release();
-  await until(() => (composer.current!.wakeState().attachments ?? []).length === 1, "the read chip");
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(sent).toHaveLength(0);
-  expect(composer.current!.draftText()).toContain("@computer-use");
-});
-
-// CMUX-682: a send that waited for its screenshot asks the Computer Use hold again when it resumes, as a
-// late check: by then the person may have pressed other keys, so it may only hold and say why, never
-// open setup with one of them.
-test("a send resumed after its screenshot asks the hold again as a late check", async () => {
-  const sent: { text: string; attachments: ComposerAttachment[] }[] = [];
-  const asked: [string, boolean][] = [];
-  let ready = true;
-  const composer = await openComposer(sent, "chat-a", {
-    holdsSend: (text, late) => {
-      asked.push([text, late === true]);
-      return !ready && text.includes("@computer-use");
-    },
-  });
-  const shot = slowScreenshot();
-  await paste([shot.file]);
-  act(() => composer.current!.restore("open Notes with @computer-use", [], true));
-  act(() => {
-    host.querySelector<HTMLButtonElement>(".acpmux-send")!.click();
-  });
-  // Computer Use stops while the screenshot is still being read.
-  ready = false;
-  shot.release();
-  await until(() => asked.length >= 2, "the resumed send's check");
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-  expect(asked.map(([, late]) => late)).toEqual([false, true]);
-  expect(sent).toHaveLength(0);
 });

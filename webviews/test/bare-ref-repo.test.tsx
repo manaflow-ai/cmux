@@ -6,25 +6,15 @@
 // says which of the chat's repositories has it.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { act } from "react";
-import { importWithDom } from "./support/importWithDom";
-
-const { UiProvider } = await importWithDom(() => import("../src/ui/UiProvider"));
-const { VirtualTranscript } = await importWithDom(() => import("../src/agent-session/acpmux/App"));
-const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
-const { resetLinkStore } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkStore"));
-const { resetPullRequestStore } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/pullRequestStore"),
-);
-const { resetReferenceExistence } = await importWithDom(
-  () => import("../src/agent-session/acpmux/chips/referenceExistence"),
-);
-const { newReferenceScopeCache, referenceScopes } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/bareReferences"),
-);
-const { setMessageOpened } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/incomingOpened"),
-);
-const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
+import { UiProvider } from "../src/ui/UiProvider";
+import { VirtualTranscript } from "../src/agent-session/acpmux/App";
+import { setChipHost } from "../src/agent-session/acpmux/chips/host";
+import { resetLinkStore } from "../src/agent-session/acpmux/chips/linkStore";
+import { resetPullRequestStore } from "../src/agent-session/acpmux/chips/pullRequestStore";
+import { resetReferenceExistence } from "../src/agent-session/acpmux/chips/referenceExistence";
+import { newReferenceScopeCache, referenceScopes } from "../src/agent-session/acpmux/conversation/bareReferences";
+import { setMessageOpened } from "../src/agent-session/acpmux/conversation/incomingOpened";
+import { useDom } from "./support/unknownWrite";
 
 const dom = useDom();
 beforeAll(() => {
@@ -255,8 +245,10 @@ test("with no folder repository, a bare #N links only when the transcript names 
 test("rule d: with no evidence and one candidate, the folder's repository, asking nothing", async () => {
   const view = await render([user("What landed?"), assistant("#634 landed.")], []);
   expect(view.chips()).toEqual([["#634", pr(FOLDER, 634)]]);
-  // Nothing to resolve, and the drawn chip asks nothing for itself (no state colour, 2026-11-11).
-  expect(view.calls.filter((call) => call.method === "pr.inspect").map((call) => call.params)).toEqual([]);
+  // Nothing to resolve; the drawn chip's own cache-only ask, for its mark's state colour, is all.
+  expect(view.calls.filter((call) => call.method === "pr.inspect").map((call) => call.params)).toEqual([
+    { url: pr(FOLDER, 634), cached: true },
+  ]);
 });
 
 test("an agent's message: its own address names the repository of its bare #N", async () => {
@@ -293,45 +285,6 @@ test("a streaming reply reads only its own row again; an older row that changed 
   const done = shell("gh pr list", `${pr("x/y", 9)}`);
   const again = referenceScopes([prompt, done, assistant("#9")], cache);
   expect(again(prompt.id).evidence.mentions.get(9)).toEqual([{ at: 1, repo: "x/y" }]);
-});
-
-// Leo 2026-11-18: "It's just text. It's literally just text." A reply that streams under a running
-// command changes the transcript's last TWO rows on every chunk (the command's output, then the
-// reply). The kept reading ended above the last row only, so every chunk read the whole chat again
-// and handed every row a new scope: 3 ms of each chunk at 6,000 rows, while the person types.
-test("a reply streaming under a running command reads only those two rows, however long the chat", async () => {
-  const cache = newReferenceScopeCache();
-  const history: Row[] = [];
-  for (let turn = 0; turn < 500; turn++)
-    history.push(user(`turn ${turn}: ${CMUX}#${turn + 1}`), assistant(`#${turn + 1}`));
-  const prompt = user("go on");
-  const chunk = (n: number) => [...history, prompt, shell("make test", `line ${n}`), assistant(`chunk ${n}`)];
-  // The first chunk that changes the row above the last reads everything once more, and from then
-  // on the kept reading ends above both rows.
-  referenceScopes(chunk(0), cache);
-  referenceScopes(chunk(1), cache);
-  const { generation, prefix, reads, evidence } = cache;
-  const first = referenceScopes(chunk(2), cache)(prompt.id);
-  for (let n = 3; n < 40; n++) referenceScopes(chunk(n), cache);
-  const scopeOf = referenceScopes(chunk(40), cache);
-  expect(cache.generation).toBe(generation);
-  expect(cache.prefix).toBe(prefix);
-  expect(cache.reads).toBe(reads);
-  // Nothing new is named, so the evidence and each row's scope are the same objects (no row re-renders).
-  expect(cache.evidence).toBe(evidence);
-  expect(scopeOf(prompt.id)).toBe(first);
-  // What the two rows name is still read: the same answer as a fresh reading of the same rows.
-  const named = [...history, prompt, shell("gh pr view", pr("x/y", 9)), assistant("#9 and #3")];
-  const kept = referenceScopes(named, cache)(prompt.id);
-  const fresh = referenceScopes(named, newReferenceScopeCache())(prompt.id);
-  expect(cache.generation).toBe(generation);
-  expect(kept.turn).toEqual(fresh.turn);
-  expect(kept.evidence).toEqual(fresh.evidence);
-  expect(kept.turn.get(9)).toBe("x/y");
-  // A row far above the end changed: everything is read again, as before.
-  const edited = [user("other"), ...named.slice(1)];
-  referenceScopes(edited, cache);
-  expect(cache.generation).toBe(generation + 1);
 });
 
 // Leo 2026-10-29: "these auto render to the pr instead of just #1 #2...". The agent quoted his

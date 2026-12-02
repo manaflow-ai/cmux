@@ -2,8 +2,7 @@
   "title": "App Store: Discover lists the four examples",
   "settings": {
     "labs": {
-      "previewFeatures": true,
-      "appStore": true
+      "previewFeatures": true
     }
   },
   "launch_args": [],

@@ -226,47 +226,31 @@ fn paced(
     after: Duration,
     alive: bool,
 ) -> (Arc<AcpmuxLink>, Arc<std::sync::atomic::AtomicUsize>, cmux_unix_socket::TestDir) {
-    paced_after_probes(slow, after, 0, alive)
-}
-
-/// [`paced`], whose `slow` answer also waits until it was asked `probes_first` status questions:
-/// the answer comes after the call asked whether acpmux still answers, however slow the machine.
-fn paced_after_probes(
-    slow: &'static str,
-    after: Duration,
-    probes_first: usize,
-    alive: bool,
-) -> (Arc<AcpmuxLink>, Arc<std::sync::atomic::AtomicUsize>, cmux_unix_socket::TestDir) {
     let dir = cmux_unix_socket::short_test_dir("aspace");
     let socket = dir.path().join("acpmux.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let probes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let counted = probes.clone();
-    let asked = Arc::new((Mutex::new(0_usize), std::sync::Condvar::new()));
     std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         let writer = Arc::new(Mutex::new(stream.try_clone().unwrap()));
         for line in BufReader::new(stream).lines() {
             let Ok(line) = line else { return };
             let request: Value = serde_json::from_str(&line).unwrap();
-            let (writer, counted, asked) = (writer.clone(), counted.clone(), asked.clone());
+            let (writer, counted) = (writer.clone(), counted.clone());
             std::thread::spawn(move || {
-                let (wait, probes_first) = match request["method"].as_str() {
+                let wait = match request["method"].as_str() {
                     Some(LIVENESS_PROBE) => {
                         counted.fetch_add(1, Ordering::SeqCst);
-                        *asked.0.lock().unwrap() += 1;
-                        asked.1.notify_all();
                         if !alive {
                             return;
                         }
-                        (Duration::ZERO, 0)
+                        Duration::ZERO
                     }
-                    Some(method) if method == slow => (after, probes_first),
+                    Some(method) if method == slow => after,
                     _ => return,
                 };
                 std::thread::sleep(wait);
-                let count = asked.0.lock().unwrap();
-                drop(asked.1.wait_while(count, |count| *count < probes_first).unwrap());
                 let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": {"ok": true}});
                 let _ = writeln!(writer.lock().unwrap(), "{reply}");
             });
@@ -291,21 +275,16 @@ const MS: Patience = Patience {
 
 /// A harness that answers `session/new` after 90 s at full scale (90 ms here) while acpmux answers
 /// its status beside it: the start waits and gets its session. The old fixed 60 s bound (60 ms
-/// here) failed the same start. The status question keeps the start's own 30 s bound and the
-/// answer waits for two of them: a loaded machine (the full parallel --lib run) answers a status
-/// later than a compressed 200 ms, which is a silent acpmux only at test scale.
+/// here) failed the same start.
 #[test]
 fn a_slow_start_whose_acpmux_still_answers_waits_for_it() {
-    let (link, probes, _dir) =
-        paced_after_probes("session/new", Duration::from_millis(90), 2, true);
+    let (link, probes, _dir) = paced("session/new", Duration::from_millis(90), true);
     let started = Instant::now();
-    let reply = alive_call(&link, Patience { probe: Duration::from_secs(30), ..MS }).unwrap();
+    let reply = alive_call(&link, MS).unwrap();
     assert_eq!(reply, json!({"ok": true}));
     assert!(started.elapsed() >= Duration::from_millis(90));
     assert!(probes.load(Ordering::SeqCst) >= 2, "acpmux was asked whether it still answers");
-    // A fixed bound fails a start slower than it. Its answer never comes: a 90 ms answer reached a
-    // waiter that a loaded machine woke after it came, and the fixed call returned it.
-    let (link, _probes, _dir) = paced("session/new", Duration::from_secs(3600), true);
+    let (link, _probes, _dir) = paced("session/new", Duration::from_millis(90), true);
     let fixed = link.call("session/new", json!({}), Duration::from_millis(60));
     assert_eq!(fixed, Err(LinkError::Timeout));
 }
@@ -345,69 +324,4 @@ fn a_link_closed_under_the_call_fails_it_as_closed() {
     });
     let err = alive_call(&link, MS).unwrap_err();
     assert_eq!(err, LinkError::Closed);
-}
-
-/// More calls than the old cap of 16 wait for a reply on one link at once, and each gets its
-/// own answer: acpmux reads every request before it answers any.
-#[test]
-fn more_calls_than_the_old_cap_wait_on_one_link_and_each_is_answered() {
-    const CALLS: usize = 24;
-    let dir = cmux_unix_socket::short_test_dir("asmany");
-    let socket = dir.path().join("acpmux.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut writer = stream.try_clone().unwrap();
-        let mut lines = BufReader::new(stream).lines();
-        let mut ids = Vec::new();
-        while ids.len() < CALLS {
-            let Some(Ok(line)) = lines.next() else { return };
-            let request: Value = serde_json::from_str(&line).unwrap();
-            ids.push(request["id"].clone());
-        }
-        for id in ids {
-            let reply = json!({"jsonrpc": "2.0", "id": id, "result": {"id": id}});
-            if writeln!(writer, "{reply}").is_err() {
-                return;
-            }
-        }
-    });
-    let link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
-    let callers: Vec<_> = (0..CALLS)
-        .map(|_| {
-            let link = link.clone();
-            std::thread::spawn(move || link.call("session/list", json!({}), WAIT))
-        })
-        .collect();
-    let answered = callers.into_iter().map(|caller| caller.join().unwrap().unwrap()).count();
-    assert_eq!(answered, CALLS);
-    link.close();
-}
-
-/// `begin` puts a request on the wire before its answer is read, so a second call overlaps it: this
-/// acpmux answers nothing until it read both, then the later one first (a Cloud start's Auto move
-/// and its family read pay one round trip, not two).
-#[test]
-fn a_begun_request_overlaps_the_next_call() {
-    let dir = cmux_unix_socket::short_test_dir("aslink");
-    let socket = dir.path().join("acpmux.sock");
-    let listener = UnixListener::bind(&socket).unwrap();
-    std::thread::spawn(move || {
-        let (stream, _) = listener.accept().unwrap();
-        let mut writer = stream.try_clone().unwrap();
-        let mut lines = BufReader::new(stream).lines();
-        let mut read =
-            || -> Value { serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap() };
-        let (first, second) = (read(), read());
-        for request in [second, first] {
-            let reply = json!({"jsonrpc": "2.0", "id": request["id"], "result": {"method": request["method"]}});
-            writeln!(writer, "{reply}").unwrap();
-        }
-    });
-    let link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
-    let pending = link.begin("session/set_mode", json!({"modeId": "auto"})).unwrap();
-    let read = link.call("_acpmux/web_modes", json!({}), WAIT).unwrap();
-    assert_eq!(read["method"], "_acpmux/web_modes");
-    assert_eq!(pending.wait(WAIT).unwrap()["method"], "session/set_mode");
-    assert!(link.pending.lock().unwrap().is_empty(), "both slots forgotten");
 }

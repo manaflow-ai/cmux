@@ -1,7 +1,6 @@
 public import CmuxNextWakeups
 public import CmuxNextHibernation
 import CmuxNextBridge
-import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextResources
 import CmuxNextSettings
@@ -25,10 +24,7 @@ extension AppServices {
         }
         hibernation.workspaceTabs = { [weak self] workspace, window in self?.windows.controller(for: window)?.shownTabsIfSelected(workspace) ?? [] }
         hibernation.agentPages = AgentPageHibernation(services: self)
-        // On by default (#61534); CMUX_NEXT_CHAT_RENDERER_RECYCLE=0 turns it off so the bench can compare.
-        if CEFChatRendererRecycle.isEnabledHere { hibernation.agentPages?.startRendererRecycle(services: self) }
-        // The focused chat's own renderer only while a chat streams (memory-per-chat).
-        cache.cef.followChatStreaming { AgentTurnStateStore.shared.hasWorkingSession }
+        hibernation.agentPages?.pages.followDiscard { [weak settings] in settings?.snapshot.workspaceHibernation.hiddenChatDiscardSetting ?? .off }
         hibernation.follow(settings)
         hibernation.start()
     }
@@ -53,8 +49,8 @@ extension AppServices {
     /// A window opened or closed (`WindowManager.controllers`): none left means background mode (cx-ghagp), and a
     /// close can hide a space, so workspace hibernation re-plans (#30854).
     func windowsDidChange() {
-        background.windowsDidChange(); workspaceHibernation.windowsDidChange()
-        chiefSidePanel.windowsDidChange(dockFrames) // a new window gets Chief in Side Panel
+        background.windowsDidChange()
+        workspaceHibernation.windowsDidChange()
     }
 
     /// Unmounts workspace `id` in every window, then frees its tabs' surfaces and pages.

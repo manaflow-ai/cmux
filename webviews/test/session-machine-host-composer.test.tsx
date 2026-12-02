@@ -9,10 +9,7 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { proseMirrorGlobals } = await importWithDom(() => import("../src/agent-session/acpmux/promptFieldTesting"));
+import { proseMirrorGlobals } from "../src/agent-session/acpmux/promptFieldTesting";
 
 const THIS_MAC = "cosmic-gray";
 const scope = globalThis as Record<string, unknown>;
@@ -90,8 +87,12 @@ afterEach(() => {
   host.replaceChildren();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 /// The composer's location row for a started chat: what its machine chip says.

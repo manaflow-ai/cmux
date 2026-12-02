@@ -4,7 +4,6 @@
 // flaky save from one that can never work (remote GUI proof, 2026-11-10). The failed card now says
 // why the save failed, beside the question it keeps asking.
 import { afterAll, expect, test } from "bun:test";
-import { settleReact } from "./support/domTeardown";
 import { JSDOM, VirtualConsole } from "jsdom";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
@@ -35,9 +34,8 @@ type TrustSource = import("../src/agent-session/acpmux/folderTrust").TrustSource
 
 const host = dom.window.document.getElementById("root")!;
 const root = createRoot(host);
-afterAll(async () => {
+afterAll(() => {
   act(() => root.unmount());
-  await settleReact();
   dom.window.close();
   for (const [key, had, value] of saved) {
     if (had) scope[key] = value;
@@ -46,12 +44,7 @@ afterAll(async () => {
 });
 
 const folder = "/tmp/acpmux-peer-scratch-501-01a1/session-01a1c74c14be71d3964c4924a96cd844";
-/// acpmux's refusal as direct.ts rejects it (server/remote_guard.rs `outside_roots`): its CLI
-/// message, and `data.reason`, which the pane words (Leo, 2026-11-12: "we want good error states.
-/// We don't want busted errors.").
-const raw =
-  "cwd is refused: a remote WebSocket connection may use only a known project or a configured webRoots folder";
-const refusal = "This folder is outside the folders this machine serves.";
+const refusal = "cwd is outside the folders this machine serves (webRoots)";
 
 /// A host that reads the folder as unanswered and refuses every save with `error`.
 function refusingHost(error: unknown): TrustSource {
@@ -76,16 +69,13 @@ function Chat(props: { trust: TrustSource }) {
 }
 
 test("a refused Trust says why it failed and keeps the question", async () => {
-  await act(async () =>
-    root.render(<Chat trust={refusingHost(Object.assign(new Error(raw), { reason: "remote.cwd_outside_roots" }))} />),
-  );
+  await act(async () => root.render(<Chat trust={refusingHost(new Error(refusal))} />));
   expect(latest!.ask?.state).toBe("ask");
   await act(async () => latest!.trust());
   expect(latest!.ask).toMatchObject({ state: "failed", cwd: folder, reason: refusal });
   const card = host.querySelector(".acpmux-trust-ask")!;
   expect(card.textContent).toContain("Couldn't save that. Try again.");
   expect(host.querySelector(".acpmux-trust-ask [role=alert]")?.textContent).toBe(refusal);
-  expect(card.textContent).not.toContain("WebSocket");
   // Trust stays offered: a later save may work.
   const buttons = [...card.querySelectorAll("button")].map((button) => button.textContent);
   expect(buttons).toContain("Trust folder");
@@ -97,23 +87,4 @@ test("a save that failed with no message shows only the generic line", async () 
   expect(latest!.ask?.state).toBe("failed");
   expect(latest!.ask && "reason" in latest!.ask ? latest!.ask.reason : undefined).toBeUndefined();
   expect(host.querySelector(".acpmux-trust-ask [role=alert]")).toBeNull();
-});
-
-// Leo 2026-11-29 (screenshot of the card): "Couldn't save that. Try again. ... The folder
-// /home/cmux/.acpmux no longer exists. Pick another folder." with Trust folder / Not now, "this
-// weird thing happened". A folder that is gone can never be trusted: the card says only that,
-// with no Trust or Not now to press again.
-test("a save refused because the folder is gone says so and offers no Trust", async () => {
-  const gone = "/home/cmux/.acpmux";
-  const missing = Object.assign(new Error(`The folder ${gone} no longer exists. Pick another folder.`), {
-    code: "transport.path_invalid",
-    details: { reason: "path.missing", path: gone },
-  });
-  await act(async () => root.render(<Chat trust={refusingHost(missing)} key="gone" />));
-  await act(async () => latest!.trust());
-  expect(latest!.ask).toMatchObject({ state: "failed", gone: true });
-  const card = host.querySelector(".acpmux-trust-ask")!;
-  expect(card.textContent).toContain(`${gone} no longer exists`);
-  expect(card.textContent).not.toContain("Couldn't save that");
-  expect(card.querySelectorAll("button").length).toBe(0);
 });

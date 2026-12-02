@@ -32,19 +32,10 @@
          location = "group:CmuxAuthRuntime">
       </FileRef>
       <FileRef
-         location = "group:CmuxChiefList">
-      </FileRef>
-      <FileRef
          location = "group:CmuxChiefVoiceCore">
       </FileRef>
       <FileRef
-         location = "group:CmuxConnectivityTelemetry">
-      </FileRef>
-      <FileRef
          location = "group:CmuxDeviceHub">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxEgress">
       </FileRef>
       <FileRef
          location = "group:CmuxFeedPushCore">
@@ -62,7 +53,10 @@
          location = "group:CmuxInstallAuthCore">
       </FileRef>
       <FileRef
-         location = "group:CmuxLiveCode">
+         location = "group:CmuxIrohTransport">
+      </FileRef>
+      <FileRef
+         location = "group:CmuxIrxTransport">
       </FileRef>
       <FileRef
          location = "group:CmuxMessagesLab">
@@ -71,19 +65,10 @@
          location = "group:CMUXMobileCore">
       </FileRef>
       <FileRef
-         location = "group:CmuxMobileFFI">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxPagePushBound">
-      </FileRef>
-      <FileRef
          location = "group:CmuxScreenKit">
       </FileRef>
       <FileRef
          location = "group:CmuxSentryTelemetry">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxSpinner">
       </FileRef>
       <FileRef
          location = "group:CmuxTerminalSizing">
@@ -98,16 +83,10 @@
          location = "group:CmuxTheme">
       </FileRef>
       <FileRef
-         location = "group:CmuxVisibleRows">
-      </FileRef>
-      <FileRef
          location = "group:CmuxVNC">
       </FileRef>
       <FileRef
          location = "group:CmuxVNCWebRTC">
-      </FileRef>
-      <FileRef
-         location = "group:GlassHost">
       </FileRef>
    </Group>
    <Group
@@ -118,9 +97,6 @@
       </FileRef>
       <FileRef
          location = "group:CmuxConversation">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxMobileBilling">
       </FileRef>
       <FileRef
          location = "group:CmuxMobilePairedMac">
@@ -141,9 +117,6 @@
          location = "group:CmuxMobileTunnel">
       </FileRef>
       <FileRef
-         location = "group:CmuxPushRegistration">
-      </FileRef>
-      <FileRef
          location = "group:CmuxTabsKit">
       </FileRef>
    </Group>
@@ -151,13 +124,13 @@
       location = "container:Packages/macOS"
       name = "Packages (macOS)">
       <FileRef
+         location = "group:CmuxComputerUseHelper">
+      </FileRef>
+      <FileRef
          location = "group:CmuxNext">
       </FileRef>
       <FileRef
          location = "group:CmuxPhonePush">
-      </FileRef>
-      <FileRef
-         location = "group:CmuxRemote">
       </FileRef>
       <FileRef
          location = "group:CmuxUpdater">

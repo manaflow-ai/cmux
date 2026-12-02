@@ -5,7 +5,6 @@
 // (cmux-tui/crates/acpmux/src/claude_stdio/workflows.rs); the real fold and transcript draw them.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -62,9 +61,13 @@ const { SubagentPaneContext, SubagentStopContext } =
   await import("../src/agent-session/acpmux/subagents/subagentGroupModel");
 const { withSubagentRows } = await import("../src/agent-session/acpmux/subagents/subagentRows");
 
-afterAll(async () => {
+afterAll(() => {
   setPaneLanguage("en");
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const START = Date.UTC(2026, 9, 14, 9, 0, 0);
@@ -138,8 +141,7 @@ test("a running workflow and a background agent show what they do and what they 
     // No kind subtitle beside the name (design/chat-transcript.md "Subagent row anatomy") and no tokens
     // or tool uses (Leo, 2026-10-31: "we can remove the symbols and the tokens").
     ["probe", "Count: n2 · 1/3 agents"],
-    // A bare shell step says nothing: running is the row's mark (Leo, 2026-11-23).
-    ["Watch the build", ""],
+    ["Watch the build", "Running a command"],
   ]);
 });
 

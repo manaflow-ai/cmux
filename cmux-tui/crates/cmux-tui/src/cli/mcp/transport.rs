@@ -165,9 +165,8 @@ pub(super) fn resource(
     ) {
         return opened.map_err(|failure| app_open_failure(failure, key.as_deref()));
     }
-    // A create from an agent session names it (`created_by_stamp.rs`); against an older
-    // daemon, only the `created_by` it takes, as `cmux workspace create` sends.
-    wire::stamp_created_by(&mut request);
+    // `agents workspace create` from a cmux terminal against an older
+    // daemon: sent without `created_by`, as `cmux workspace create` is.
     wire::drop_unsupported_created_by(&mut reader, &socket, &mut request);
     super::super::launch_credential::attach(&mut reader, &socket, &mut request);
     let encoded = resolve::encode_request_bytes(&request)
@@ -443,18 +442,14 @@ pub(super) fn browser_host_socket() -> std::path::PathBuf {
     base.join("browser-host.sock")
 }
 
-/// `params` with the server's own terminal (`CMUX_TUI_TERMINAL_ID`) and
-/// workspace (`CMUX_WORKSPACE_ID`) on the operations that can open a
-/// session, so the app draws the session's lease in that agent's presence
-/// colour and opens its tabs in the agent's own workspace, never the focused
-/// one. The agent cannot name either.
+/// `params` with the server's own terminal (`CMUX_TUI_TERMINAL_ID`) on the
+/// operations that can open a session, so the app draws the session's lease
+/// in that agent's presence colour. Display only; the agent cannot name it.
 fn with_caller_terminal(method: &str, mut params: Value) -> Value {
     let opens = matches!(method, "browser.repl.open" | "browser.repl.eval" | "browser.repl.reset");
-    let Some(fields) = params.as_object_mut().filter(|_| opens) else { return params };
-    for (key, name) in [("terminal", "CMUX_TUI_TERMINAL_ID"), ("workspace", "CMUX_WORKSPACE_ID")] {
-        if let Some(value) = std::env::var(name).ok().filter(|id| !id.is_empty()) {
-            fields.insert(key.into(), Value::String(value));
-        }
+    let terminal = std::env::var("CMUX_TUI_TERMINAL_ID").ok().filter(|id| !id.is_empty());
+    if let (true, Some(terminal), Some(fields)) = (opens, terminal, params.as_object_mut()) {
+        fields.insert("terminal".into(), Value::String(terminal));
     }
     params
 }
@@ -551,8 +546,35 @@ fn unique_prefix(field: &str, prefix: &str, records: &Value) -> Result<String, V
 }
 
 #[cfg(test)]
-#[path = "transport_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_id_prefix_resolves_only_when_unique() {
+        let records = json!([
+            {"id": "ws_1a2b0000000000000000000000000000"},
+            {"id": "ws_1a2c0000000000000000000000000000"},
+            {"id": "ws_9f000000000000000000000000000000"},
+        ]);
+        assert_eq!(
+            unique_prefix("workspace", "ws_9", &records).ok().as_deref(),
+            Some("ws_9f000000000000000000000000000000")
+        );
+        let ambiguous = unique_prefix("workspace", "ws_1a", &records).unwrap_err();
+        assert_eq!(ambiguous["code"], "selector.ambiguous");
+        assert_eq!(ambiguous["details"]["candidates"].as_array().map(Vec::len), Some(2));
+        let missing = unique_prefix("workspace", "ws_77", &records).unwrap_err();
+        assert_eq!(missing["code"], "selector.not_found");
+    }
+
+    #[test]
+    fn a_partial_id_has_fewer_than_32_hex_digits() {
+        assert!(is_partial_id("ws_1a", "ws"));
+        assert!(!is_partial_id("ws_0123456789abcdef0123456789abcdef", "ws"));
+        assert!(!is_partial_id("ws_", "ws"));
+        assert!(!is_partial_id("ws_XY", "ws"));
+    }
+}
 
 #[cfg(all(test, unix))]
 #[path = "transport_capabilities_tests.rs"]

@@ -51,15 +51,12 @@ public final class AppHealth: Sendable {
 
     /// What the host does to a part (the contract's `action`).
     public enum Repair: String, Sendable {
-        case probePage, reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
+        case reloadPage, restartRenderer, reconnect, restartConnection, restartPageHost, holdReplace, none
     }
 
-    /// The contract's events (`event {id, event}`). `navigationStarted`: the host started loading a page's
-    /// document (a reload, crash recovery, a repair), so the page loads and is not hung until `loaded` (a
-    /// model older than ABI 3 ignores it). `busy`: a visible page drew a long frame, so its thread runs (an older
-    /// model ignores it).
+    /// The contract's events (`event {id, event}`).
     public enum Event: String, Sendable {
-        case busy, crashed, loaded, navigationStarted, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
+        case crashed, loaded, unresponsive, responsive, connected, disconnected, loadFailed, listenerMissing
         case started, ready, exited, restoreProgress, restoreStarted, restoreFinished
     }
 
@@ -72,19 +69,13 @@ public final class AppHealth: Sendable {
         /// The model's token for this action, sent back with its result so a late result never
         /// lands on a newer attempt (nil from a model that sends none).
         public var token: UInt64?
-        /// The part's label and why it is repaired ("Not answering for 12 s."), for the log (nil from a model
-        /// older than ABI 3).
-        public var label: String?
-        public var cause: String?
 
-        public init(id: String, kind: Kind, action: Repair, attempt: Int, token: UInt64? = nil, label: String? = nil, cause: String? = nil) {
+        public init(id: String, kind: Kind, action: Repair, attempt: Int, token: UInt64? = nil) {
             self.id = id
             self.kind = kind
             self.action = action
             self.attempt = attempt
             self.token = token
-            self.label = label
-            self.cause = cause
         }
     }
 
@@ -113,6 +104,7 @@ public final class AppHealth: Sendable {
     public static let sessionDaemonID = "sessionDaemon"
     public static let acpmuxID = "acpmux"
     public static let pageHostID = "pageHost"
+    public static let rosterID = "roster"
 
     private struct Box {
         let model = Model()
@@ -131,8 +123,6 @@ public final class AppHealth: Sendable {
         var restoreProgressAt: UInt64?
     }
 
-    // Lock carve-out: owners feed signals synchronously from any thread (scheme handlers, the daemon
-    // reader, the main actor), one short swap around one model call, never a wait or an await.
     private let box = Mutex(Box())
     /// The version last delivered to the subscribers. Delivery runs under this lock, outside the
     /// model's, so two ops racing to publish never land an older snapshot after a newer one.
@@ -156,11 +146,6 @@ public final class AppHealth: Sendable {
     /// Whether the Rust model is linked (a pinned app FFI without `CCmuxHealthFFI` leaves this type inert).
     public var isModelLinked: Bool { box.withLock { $0.model.isLinked } }
 
-    /// Whether a page's `rest` beat (``beat(_:rest:)``) stops the timing of its silence: a model of
-    /// ABI 2 or later, or none linked (nothing is timed). An older pinned model would take a rest
-    /// beat for a plain one and reload the resting page, so its pages keep beating.
-    public var takesRestBeats: Bool { box.withLock { $0.model.takesRestBeats } }
-
     /// Whether the one timer is armed (tests: no deadline, no timer).
     public var isTimerArmed: Bool { timer.isScheduled }
 
@@ -175,10 +160,9 @@ public final class AppHealth: Sendable {
         run("unregister", ["id": .string(id)], timed: false)
     }
 
-    /// The part answered (a page's heartbeat, an answered liveness ask). `rest`: a page's last beat
-    /// before it rests; its silence is not timed until it beats again, is shown or loads.
-    public func beat(_ id: String, rest: Bool = false) {
-        run("beat", rest ? ["id": .string(id), "rest": .bool(true)] : ["id": .string(id)])
+    /// The part answered (a page's heartbeat, an answered liveness ask).
+    public func beat(_ id: String) {
+        run("beat", ["id": .string(id)])
     }
 
     /// Input counters (monotonic): sent to the part, and handled by it.
@@ -326,13 +310,9 @@ public final class AppHealth: Sendable {
 
     static let quietSnapshot: JSONValue = ["worst": "healthy", "parts": [], "receipts": [], "pending": [], "pendingMore": 0]
 
-    /// The worst part (worst state, the longest in it first), else the newest pending action. A part that is
-    /// only slow is left out: it still answers, and if it stops the model makes it stuck and repairs it, so
-    /// a line for it named nothing the person could do (Leo, 2026-11-11: "slow indicator on the bottom left
-    /// is uselsss"; a busy Mac late on a page's heartbeat showed "Agent pane: Slow" for seconds at a time).
-    /// The popover still lists it.
+    /// The worst part (worst state, the longest in it first), else the newest pending action.
     public static func headline(of snapshot: JSONValue) -> Headline? {
-        let parts = (snapshot["parts"]?.arrayValue ?? []).filter { State(rawValue: $0["state"]?.stringValue ?? "") ?? .healthy > .slow }
+        let parts = (snapshot["parts"]?.arrayValue ?? []).filter { State(rawValue: $0["state"]?.stringValue ?? "") ?? .healthy > .healthy }
         let pending = snapshot["pending"]?.arrayValue ?? []
         let pendingCount = pending.count + (snapshot["pendingMore"]?.intValue ?? 0)
         let worst = parts.max { a, b in
@@ -373,10 +353,7 @@ public final class AppHealth: Sendable {
             if reply["actions"]?.arrayValue?.contains(where: { $0["action"]?.stringValue == Repair.holdReplace.rawValue }) == true {
                 box.holdReplaceAt = now
             }
-            if reply["nextTickMs"] != nil {
-                arm(&box, next: reply["nextTickMs"]?.doubleValue.flatMap { $0 > 0 ? UInt64(exactly: $0.rounded(.up)) : 0 },
-                    part: reply["nextTickId"]?.stringValue, now: now)
-            }
+            if reply["nextTickMs"] != nil { arm(&box, next: reply["nextTickMs"]?.doubleValue.flatMap { $0 > 0 ? UInt64(exactly: $0.rounded(.up)) : 0 }, now: now) }
             // Compared by value: the first op's quiet snapshot equals the initial one and publishes nothing.
             guard let data = box.model.call("snapshot", Data()), let snapshot = try? JSONValue.parse(data),
                   snapshot != box.snapshot else { return (reply, nil) }
@@ -399,8 +376,7 @@ public final class AppHealth: Sendable {
 
     /// The one timer: armed to `next` (model ms), replaced only when the deadline moved; cancelled
     /// when the model has none.
-    /// `part`: the part the deadline is for (the model's `nextTickId`), which the wakeup ledger names.
-    private func arm(_ box: inout Box, next: UInt64?, part: String? = nil, now: UInt64) {
+    private func arm(_ box: inout Box, next: UInt64?, now: UInt64) {
         guard box.armedAt != next || (next != nil && !timer.isScheduled) else { return }
         box.armedAt = next
         guard let next else {
@@ -409,16 +385,7 @@ public final class AppHealth: Sendable {
         }
         let delay = Duration.milliseconds(Int64(clamping: next > now ? next - now : 0))
         // wakeup-allow: one one-shot deadline at the model's next expiry; cancelled when it has none.
-        timer.schedule(after: delay, reason: part.map { "deadline " + Self.ledgerName($0) } ?? "deadline") { [weak self] in
-            self?.tick()
-        }
-    }
-
-    /// A part id for the ledger: its kind and a short name (`page:4F2A…` keeps 8 characters after the kind).
-    static func ledgerName(_ id: String) -> String {
-        let parts = id.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
-        guard parts.count == 2, let kind = parts.first, let name = parts.last else { return String(id.prefix(24)) }
-        return kind + ":" + name.prefix(8)
+        timer.schedule(after: delay) { [weak self] in self?.tick() }
     }
 
     private func tick() {
@@ -431,8 +398,7 @@ public final class AppHealth: Sendable {
             guard let id = value["id"]?.stringValue, let kind = Kind(rawValue: value["kind"]?.stringValue ?? ""),
                   let action = Repair(rawValue: value["action"]?.stringValue ?? "") else { return nil }
             let token = value["token"]?.doubleValue.flatMap { UInt64(exactly: $0) }
-            return Action(id: id, kind: kind, action: action, attempt: value["attempt"]?.intValue ?? 1, token: token,
-                          label: value["label"]?.stringValue, cause: value["cause"]?.stringValue)
+            return Action(id: id, kind: kind, action: action, attempt: value["attempt"]?.intValue ?? 1, token: token)
         }
     }
 
@@ -444,9 +410,7 @@ public final class AppHealth: Sendable {
                 report(action, ok: false)
                 continue
             }
-            // Which part (its id and label) and why: "health: reloadPage for page page:12 (Agent chat), attempt 1:
-            // Not answering for 10 s." A bare "for page" named no chat and no cause (cosmic-gray, 2026-11-22 06:41Z).
-            logger.notice("health: \(action.action.rawValue, privacy: .public) for \(action.kind.rawValue, privacy: .public) \(action.id, privacy: .public) (\(action.label ?? "?", privacy: .public)), attempt \(action.attempt): \(action.cause ?? "no cause given", privacy: .public)")
+            logger.notice("health: \(action.action.rawValue, privacy: .public) for \(action.kind.rawValue, privacy: .public), attempt \(action.attempt)")
             // task-owner: one repair per model action; ends when the owner's handler returns (each is bounded).
             Task(priority: .utility) { [weak self] in
                 let ok = await handler(action)
@@ -477,9 +441,6 @@ private final class Model {
 
     var isLinked: Bool { handle != nil }
 
-    /// ABI 2 added the page's rest beat (cmux-health-core `Health::rest`).
-    var takesRestBeats: Bool { handle == nil || cmux_health_abi_version() >= 2 }
-
     /// One op's reply (JSON), nil when the model refused it.
     func call(_ op: String, _ request: Data) -> Data? {
         guard let handle else { return nil }
@@ -496,7 +457,6 @@ private final class Model {
     }
     #else
     var isLinked: Bool { false }
-    var takesRestBeats: Bool { true }
 
     func call(_ op: String, _ request: Data) -> Data? { nil }
     #endif

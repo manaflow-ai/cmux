@@ -33,6 +33,7 @@ import "../../src/agent-session/acpmux/composerLocation.css";
 import "../../src/agent-session/acpmux/composerAttachments.css";
 import "../../src/agent-session/acpmux/markdownField.css";
 import "../../src/agent-session/acpmux/modelPicker.css";
+import "../../src/agent-session/acpmux/keys.css";
 import "../../src/agent-session/acpmux/newtab/screen.css";
 import "../../src/agent-session/acpmux/newtab/history.css";
 import "../../src/agent-session/acpmux/threadMinimap/threadMinimap.css";
@@ -59,36 +60,18 @@ let openAt: ScrollAnchor | undefined;
 let sessionId = "session-1";
 let dock: HTMLElement | null = null;
 let working = false;
-// A chat whose read has not landed (`__showLoadingRows`): App passes `loading` until it does.
-let loading = false;
 const shadowMounts: Array<{ root: ReturnType<typeof createRoot>; host: HTMLElement }> = [];
 let mediaMount: { root: ReturnType<typeof createRoot>; host: HTMLElement } | undefined;
 // acpmux's process registry as the pane reads it for an opened background task note
 // (backgroundTaskOutput.ts): `__backgroundOutputs(outputs, delayMs)` sets what each task printed and
 // how long each reply takes, as a busy daemon answers. A task it does not know is not listed.
-// `failLists` fails that many list reads first, as a daemon too busy to answer does (the read errors).
-const registry = {
-  outputs: {} as Record<string, string>,
-  delayMs: 0,
-  failLists: 0,
-  lists: 0,
-  tails: 0,
-  answered: 0,
-  failed: 0,
-};
+const registry = { outputs: {} as Record<string, string>, delayMs: 0, lists: 0, tails: 0, answered: 0 };
 // fixed-wait: the registry's reply latency is what the test sets; a note must not draw before it answers.
 const later = <T,>(value: T) => new Promise<T>((done) => setTimeout(() => done(value), registry.delayMs));
 const readers = new Map<string, BackgroundTaskOutputReader>();
 const source: BackgroundTaskOutputReader["source"] = {
   listProcesses: () => {
     registry.lists += 1;
-    if (registry.failed < registry.failLists) {
-      registry.failed += 1;
-      // fixed-wait: a failure after the set latency (above).
-      return later(undefined).then(() => {
-        throw new Error("the daemon did not answer");
-      });
-    }
     // fixed-wait: a reply after the set latency (above).
     return later({
       processes: Object.keys(registry.outputs).map((toolCallId) => ({
@@ -119,10 +102,10 @@ const readerFor = (id: string) => {
 };
 (
   window as unknown as {
-    __backgroundOutputs(outputs: Record<string, string>, delayMs: number, failLists?: number): typeof registry;
+    __backgroundOutputs(outputs: Record<string, string>, delayMs: number): typeof registry;
   }
-).__backgroundOutputs = (outputs, delayMs, failLists = 0) => {
-  Object.assign(registry, { outputs, delayMs, failLists });
+).__backgroundOutputs = (outputs, delayMs) => {
+  Object.assign(registry, { outputs, delayMs });
   return registry;
 };
 (window as unknown as { __backgroundReads(): typeof registry }).__backgroundReads = () => ({ ...registry });
@@ -140,7 +123,6 @@ const draw = () =>
         sends={sends}
         dock={dock}
         working={working}
-        loading={loading}
         openAt={openAt}
         canLoadOlder={openAt !== undefined}
         onLoadOlder={() => new Promise<void>(() => {})}
@@ -154,17 +136,6 @@ const draw = () =>
   rawRows = false;
   live = false;
   shown = rows;
-  draw();
-};
-// Rows as an open shows them before and after its read lands (`loading`), as App does.
-(window as unknown as { __showLoadingRows: (rows: AcpmuxRow[], loading: boolean) => void }).__showLoadingRows = (
-  rows,
-  next,
-) => {
-  rawRows = false;
-  live = false;
-  shown = rows;
-  loading = next;
   draw();
 };
 

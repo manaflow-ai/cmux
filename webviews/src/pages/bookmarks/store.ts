@@ -4,7 +4,6 @@
 // `cmux.bookmarks.apply` from the person's click or key, then a re-list. React reads it through
 // `useSyncExternalStore`.
 import { isPageError, type PageClient } from "../shared/pageClient";
-import { userMessage } from "../shared/userMessage";
 import { LINK_CLOSED, subscribePageStreams } from "../shared/pageStreams";
 import {
   buildTree,
@@ -102,20 +101,6 @@ export interface BookmarksStoreOptions {
 }
 
 const EMPTY_TREE = buildTree([]);
-
-/** The listing with each node whose fields all match the tree's kept as the tree's object: a list
- * row takes its node as a prop, so a re-read after one change elsewhere re-renders that row only. */
-function keepUnchanged(listing: readonly Bookmark[], previous: ReadonlyMap<string, Bookmark>): Bookmark[] {
-  return listing.map((node) => {
-    const kept = previous.get(node.id);
-    return kept && sameFields(kept, node) ? kept : node;
-  });
-}
-
-function sameFields(a: Bookmark, b: Bookmark): boolean {
-  const keys = Object.keys(a) as (keyof Bookmark)[];
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
-}
 
 export class BookmarksStore {
   private snapshot: BookmarksSnapshot;
@@ -314,7 +299,7 @@ export class BookmarksStore {
   }
 
   private take(listing: ListResult): void {
-    const tree = buildTree(keepUnchanged(listing.bookmarks, this.snapshot.tree.nodes));
+    const tree = buildTree(listing.bookmarks);
     const { folder, selection, focus } = this.snapshot;
     // A shown folder that went away (deleted elsewhere) falls back to the bar.
     const shown = isRoot(folder) || tree.nodes.has(folder) ? folder : "bar";
@@ -354,14 +339,7 @@ export class BookmarksStore {
     try {
       const reply = await this.client.call<SearchResult>(BookmarkOps.search, { browser_profile_id: profile, text });
       if (generation !== this.searchGeneration || profile !== this.snapshot.profile) return;
-      // Each result that did not change keeps the object it had (as the last results or the tree
-      // hold it): a relist runs the search again, and a list row takes its node as a prop.
-      const last = new Map((this.snapshot.results ?? []).map((row) => [row.id, row]));
-      const nodes = this.snapshot.tree.nodes;
-      const results = reply.bookmarks.map((row) => {
-        const kept = last.get(row.id) ?? nodes.get(row.id);
-        return kept && sameFields(kept, row) ? kept : row;
-      });
+      const results = reply.bookmarks;
       const shown = new Set(results.map((row) => row.id));
       this.set({ results, selection: this.snapshot.selection.filter((id) => shown.has(id)) });
     } catch (error) {
@@ -409,32 +387,15 @@ export class BookmarksStore {
     }
   }
 
-  /** Show in Folder and the `reveal` page command: clear the search, open the folders it sits in
-   * (as Finder does), show the node's folder, select it and scroll to it. */
+  /** Show in Folder and the `reveal` page command: clear the search, show the node's folder,
+   * select it and scroll to it. */
   reveal(id: string): void {
-    const { tree, collapsed } = this.snapshot;
-    const node = tree.nodes.get(id);
+    const node = this.snapshot.tree.nodes.get(id);
     // Asked before the tree arrived (the page opened to reveal it): shown with the first listing.
     this.pendingReveal = node ? undefined : id;
     if (!node) return;
-    // A folder inside a collapsed one is not a line of the left tree: open its folder and every
-    // folder above, in the update that selects it, so the tree lists it and scrolls to it.
-    let opened: Set<string> | undefined;
-    for (let folder: string | undefined = node.parent; folder !== undefined; folder = tree.nodes.get(folder)?.parent) {
-      if (!collapsed.has(folder)) continue;
-      opened ??= new Set(collapsed);
-      opened.delete(folder);
-    }
     this.searchGeneration += 1;
-    this.set({
-      text: "",
-      results: null,
-      folder: node.parent,
-      selection: [id],
-      focus: id,
-      anchor: id,
-      ...(opened ? { collapsed: opened } : {}),
-    });
+    this.set({ text: "", results: null, folder: node.parent, selection: [id], focus: id, anchor: id });
   }
 
   dismissNotice(): void {
@@ -717,8 +678,7 @@ export class BookmarksStore {
 export const MAX_APPLY_OPS = 256;
 
 function noticeOf(error: unknown): Notice {
-  // The daemon's refusal text stays in the error; the person reads the plain sentence.
-  const message = userMessage(error);
+  const message = error instanceof Error ? error.message : String(error);
   const extra = isPageError(error) ? refusalExtra(error.details) : undefined;
   return { kind: "failed", message, ...(extra?.code ? { code: extra.code } : {}) };
 }

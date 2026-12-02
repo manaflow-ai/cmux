@@ -19,13 +19,7 @@ before and after from one load, so this builds that load in a fresh home:
                each in its own workspace, shown once; `streaming` of them get a reply that keeps
                streaming through the measured window; `tabs` Chromium tabs of local sites, each
                shown once; Home and the New Tab page in a workspace of their own; then the first
-               idle local chat is shown (`show` "newtab": the New Tab page's workspace instead).
-  seeded_open  with `seeded` ids (seeded_idle_ids): each of those stored idle chats opened in its own
-               workspace and shown once, as Leo's ~200 open chat tabs whose agents are not running
-               (bench_power.py `many-chats`); the first `pin` of them pinned, so their pages stay live.
-  split        `split` of the streaming chats side by side in split panes of one workspace, left shown
-               (`many-chats-heavy`); every stream may also retitle its chat with a large title (`title`
-               bytes, `title_rate` a second), so every chat list watcher gets large changed rows.
+               idle local chat is shown.
 
 A remote chat opens the way `acpmux new --host H --group G` opens one (cli/run/launch.rs
 show_in_group): its mirrored id, without a host; this Mac's acpmux forwards it to the peer.
@@ -50,7 +44,6 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_memory as bm  # noqa: E402  (App, FakeChats, FAKE_AGENT_ID, process_table)
-from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 
 PEER = "bench-remote"
 
@@ -66,33 +59,21 @@ def private_write(path: str, data: bytes):
         handle.write(data)
 
 
-# acpmux journals a chat's metadata and writes `session.json` only at a running daemon's checkpoint, one
-# every 30 s (store/journal_store.rs CHECKPOINT_EVERY). Its shutdown writes none (cmux#65644 left the metadata
-# images to the next daemon's replay), so a seeder reads a chat while its daemon runs, `PeerDaemon.read_chat`,
-# never after `stop()`: a chat made in the last 30 s before a stop has no session.json at all (2026-11-30: every
-# split-scale nightly step measured 0 of 312 cells on that).
+# acpmux journals a chat's metadata and writes `session.json` only at a checkpoint: one every 30 s
+# (store/journal_store.rs CHECKPOINT_EVERY) and one at its shutdown (#37118). A read from a running
+# daemon waits for the next one; a seeder that is done with its daemon reads after `stop()` instead.
 CHECKPOINT_WAIT = 75.0
 
 
-def read_chat(home: str, session: str, wait: float = CHECKPOINT_WAIT, fresh_after: float | None = None) -> dict:
-    """A chat as its daemon stored it: session.json and its event log segments. With `fresh_after` (a
-    time.time()), it waits for a session.json written at or after it, the checkpoint after the chat's last change;
-    one that exists but is older is taken when the wait ends (a checkpoint taken during that change already wrote it)."""
+def read_chat(home: str, session: str, wait: float = CHECKPOINT_WAIT) -> dict:
+    """A chat as its daemon stored it: session.json and its event log segments."""
     folder = os.path.join(home, "sessions", session)
     path = os.path.join(folder, "session.json")
-
-    def ready() -> bool:
-        try:
-            return fresh_after is None or os.stat(path).st_mtime >= fresh_after
-        except FileNotFoundError:
-            return False
-
     deadline = time.monotonic() + wait
-    while not ready() and time.monotonic() < deadline:
+    while not os.path.exists(path) and time.monotonic() < deadline:
         time.sleep(0.5)
     if not os.path.exists(path):
-        raise RuntimeError(f"chat {session} has no session.json in {folder} after {wait:.0f} s (no acpmux checkpoint;"
-                           f" a stopped daemon writes none: read it before the stop)")
+        raise RuntimeError(f"chat {session} has no session.json in {folder} after {wait:.0f} s (no acpmux checkpoint)")
     with open(path, "rb") as handle:
         meta = handle.read()
     events = {}
@@ -102,18 +83,6 @@ def read_chat(home: str, session: str, wait: float = CHECKPOINT_WAIT, fresh_afte
     if not events:
         raise RuntimeError(f"chat {session} has no event log in {folder}")
     return {"id": session, "meta": meta, "events": events}
-
-
-def seeded_id(index: int) -> str:
-    """The session id seed_store gives its `index`th chat."""
-    return str(uuid.UUID(int=(0x01A1DC00 << 96) | (0x7000 << 64) | (0x8 << 60) | index))
-
-
-def seeded_idle_ids(count: int, closed_share: float, want: int) -> list[str]:
-    """The ids of up to `want` of seed_store's idle (answered, not closed) chats, newest first: the chats
-    `seeded_open` opens as tabs (a person's many open chats whose agents are not running)."""
-    closed_count = int(round(count * closed_share))
-    return [seeded_id(i) for i in range(count - 1, closed_count - 1, -1)][:max(want, 0)]
 
 
 def seed_store(home: str, count: int, closed_share: float, answered: dict, closed: dict) -> dict:
@@ -126,7 +95,7 @@ def seed_store(home: str, count: int, closed_share: float, answered: dict, close
     now = int(time.time() * 1000)
     for i in range(count):
         template = closed if i < closed_count else answered
-        session = seeded_id(i)
+        session = str(uuid.UUID(int=(0x01A1DC00 << 96) | (0x7000 << 64) | (0x8 << 60) | i))
         swap = lambda data: data.replace(template["id"].encode(), session.encode())  # noqa: E731
         meta = json.loads(swap(template["meta"]))
         at = now - (count - i) * 60_000  # one a minute, oldest first
@@ -193,7 +162,6 @@ class PeerDaemon:
         self.agent = os.path.abspath(agent)
         self.process: subprocess.Popen | None = None
         self.entry: dict = {}
-        self.changed_at = 0.0
 
     def start(self):
         """Starts the daemon and registers the test agent; `entry` is its `_acpmux/peer_add` params."""
@@ -233,17 +201,7 @@ class PeerDaemon:
         self.entry = {"name": PEER, "url": f"ws://{listen}", "token": token, "peerToken": peer_token, "wait": True}
 
     def acpmux(self, *words: str, timeout: float = 120) -> subprocess.CompletedProcess:
-        try:
-            return subprocess.run([self.binary, *words], capture_output=True, text=True, timeout=timeout, env=self.env)
-        finally:
-            self.changed_at = time.time()  # a call may have changed a chat; read_chat waits for a checkpoint after it
-
-    def read_chat(self, session: str, wait: float = CHECKPOINT_WAIT) -> dict:
-        """A chat as this running daemon stored it, from a checkpoint after the last call (see read_chat)."""
-        if self.process is None or self.process.poll() is not None:
-            raise RuntimeError(f"read chat {session}: the peer acpmux is not running, and a stopped one writes no"
-                               f" session.json (cmux#65644): read before stop()")
-        return read_chat(self.home, session, wait, fresh_after=self.changed_at)
+        return subprocess.run([self.binary, *words], capture_output=True, text=True, timeout=timeout, env=self.env)
 
     def new_chat(self, text: str) -> str | None:
         """A chat on the test agent whose first turn has ended; its session id."""
@@ -265,7 +223,7 @@ class PeerDaemon:
         killed = self.acpmux("kill", closed)
         if killed.returncode != 0:
             raise SystemExit(f"idle-cost: acpmux kill: {(killed.stdout + killed.stderr).strip()[:2000]}")
-        return self.read_chat(answered), self.read_chat(closed)
+        return read_chat(self.home, answered), read_chat(self.home, closed)
 
     def pids(self) -> set[int]:
         """The daemon and every process under it: the remote machine's, never the app's."""
@@ -287,23 +245,15 @@ class PeerDaemon:
         agents running for a next daemon (hub/shutdown.rs), and they run outside the app bundle,
         where bench_memory.end_bundle never looks: `daemon shutdown --end-agents` ends them, then
         sweeps any host still running. Whatever it left under the daemon is killed last."""
-        if self.process:
-            running = self.process.poll() is None
-            left = self.pids() if running else set()
-            if running:
-                try:
-                    done = self.acpmux("daemon", "shutdown", "--end-agents", timeout=60)
-                    if done.returncode != 0:
-                        safe_print(f"   peer acpmux shutdown: {(done.stdout + done.stderr).strip()[:2000]}", file=sys.stderr)
-                    self.process.wait(timeout=15)
-                except subprocess.TimeoutExpired:
-                    pass
-            # Its whole group (it leads one, start_new_session), whatever the daemon's state: an exited daemon can
-            # leave a child running in it (cmux#41767 review F1).
+        if self.process and self.process.poll() is None:
+            left = self.pids()
             try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
+                done = self.acpmux("daemon", "shutdown", "--end-agents", timeout=60)
+                if done.returncode != 0:
+                    print(f"   peer acpmux shutdown: {(done.stdout + done.stderr).strip()[:2000]}", file=sys.stderr)
+                self.process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
             for pid in left - {self.process.pid}:
                 try:
                     os.kill(pid, signal.SIGKILL)  # this run's own peer processes only
@@ -323,21 +273,9 @@ def new_session(cli: str, env: dict, text: str) -> str | None:
         return None
 
 
-def stream_prompt(seconds: float, rate: float, chunk: int = 0, title: int = 0, title_rate: float = 0) -> str:
-    """idle_cost_agent.py's `stream:` prompt."""
-    text = f"stream: {int(seconds)} {rate}"
-    if chunk or title:
-        text += f" {chunk}"
-    if title:
-        text += f" {title} {title_rate or 1}"
-    return text
-
-
-def stream(argv: list[str], env: dict, session: str, seconds: float, rate: float, chunk: int = 0,
-           title: int = 0, title_rate: float = 0) -> bool:
-    """Starts a reply that streams for `seconds` (idle_cost_agent.py's `stream:`; `chunk` bytes a chunk, 0: one
-    word; `title` bytes at most a retitle, `title_rate` retitles a second), without waiting for it."""
-    sent = subprocess.run(argv + ["send", "--no-wait", session, stream_prompt(seconds, rate, chunk, title, title_rate)],
+def stream(argv: list[str], env: dict, session: str, seconds: float, rate: float) -> bool:
+    """Starts a reply that streams for `seconds` (idle_cost_agent.py's `stream:`), without waiting for it."""
+    sent = subprocess.run(argv + ["send", "--no-wait", session, f"stream: {int(seconds)} {rate}"],
                           capture_output=True, text=True, timeout=60, env=env)
     if sent.returncode != 0:
         print(f"   send {session}: {(sent.stdout + sent.stderr).strip()[:2000]}", file=sys.stderr)
@@ -351,28 +289,9 @@ def open_workspace(app: bm.App, session: str) -> str | None:
     if not created:
         print(f"   agent.openSessionWorkspace {session}: {response.get('error') or response}", file=sys.stderr)
         return None
-    # The action makes the workspace without showing it; the show loads the chat. The app's chat-open trace
-    # (armed before the show) says when the pane first showed the chat's content.
-    armed = app.call("debug.chat_open_trace", {"action": "arm"}, timeout=30)
     app.action("goToWorkspace", workspace=created[0])
-    if isinstance(armed, dict) and not armed.get("error"):
-        trace = app.call("debug.chat_open_trace", {"action": "wait", "timeout_ms": 15000, "settle_ms": 300}, timeout=40) or {}
-        if trace.get("error") or trace.get("first_content_ms") is None:
-            print(f"   {created[0]}: the shown chat's first content was not seen ({trace.get('error') or trace.get('note')})",
-                  file=sys.stderr)
-    else:
-        print(f"   debug.chat_open_trace arm: {armed}", file=sys.stderr)
+    time.sleep(1)  # test script: let the shown chat render
     return created[0]
-
-
-def pin_chat(app: bm.App, workspace: str) -> bool:
-    """Pins `workspace`'s chat tab: a pinned chat keeps its hidden page (HiddenChatPages), so it stays live."""
-    tab = bm.CHAT_TABS.get(workspace) or bm.chat_tab_of(app, workspace)
-    pinned = app.run("palette.toggleTabPin", target=tab) if tab else {"error": "no chat tab"}
-    if pinned.get("error"):
-        print(f"   pin {workspace}: {pinned['error']}", file=sys.stderr)
-        return False
-    return True
 
 
 def remote_rows(app_socket: str, want: set[str], seconds: float = 90) -> list[tuple[str, str]]:
@@ -402,12 +321,9 @@ def open_load(app: bm.App, bundle: str, agent: str, peer: PeerDaemon, page_url, 
     """Opens the load in the launched app (see the module); returns what it reached."""
     reached = {"remote_chats": 0, "local_chats": 0, "streaming": 0, "browser_tabs": 0, "home": False,
                "new_tab_page": False, "peer": False}
-    if counts.get("seeded"):
-        reached["seeded_chats"] = 0
     chats = bm.FakeChats(app, bundle, agent)  # the test agent on the app's daemon, and its socket
     app_socket = chats.env["ACPMUX_SOCKET"]
-    split = min(counts.get("split") or 0, counts["streaming"])
-    streaming_left = counts["streaming"] - split  # `split` of the streams are the split workspace's chats
+    streaming_left = counts["streaming"]
     try:
         made = [s for s in (peer.new_chat(f"remote chat {i}") for i in range(counts["remote"])) if s]
         rpc(app_socket, "_acpmux/peer_add", peer.entry, timeout=120)
@@ -418,8 +334,7 @@ def open_load(app: bm.App, bundle: str, agent: str, peer: PeerDaemon, page_url, 
                 opened.append((own, mirrored))
         reached["remote_chats"] = len(opened)
         # One opened remote chat streams on its own machine (the app mirrors it); the rest stream here.
-        if streaming_left and opened and stream([peer.binary], peer.env, opened[0][0], stream_s, counts["rate"], counts.get("chunk") or 0,
-                                                     counts.get("title") or 0, counts.get("title_rate") or 0):
+        if streaming_left and opened and stream([peer.binary], peer.env, opened[0][0], stream_s, counts["rate"]):
             reached["streaming"] += 1
             streaming_left -= 1
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -432,23 +347,11 @@ def open_load(app: bm.App, bundle: str, agent: str, peer: PeerDaemon, page_url, 
         if not workspace:
             continue
         reached["local_chats"] += 1
-        if streaming_left and stream([app.cli_path, "acp"], chats.env, session, stream_s, counts["rate"], counts.get("chunk") or 0,
-                                                     counts.get("title") or 0, counts.get("title_rate") or 0):
+        if streaming_left and stream([app.cli_path, "acp"], chats.env, session, stream_s, counts["rate"]):
             reached["streaming"] += 1
             streaming_left -= 1
         elif first_idle is None:
             first_idle = workspace
-    # Stored idle chats (no agent process), each in its own workspace and shown once.
-    if counts.get("pin"):
-        reached["pinned_chats"] = 0
-    for index, session in enumerate(counts.get("seeded") or []):
-        workspace = open_workspace(app, session)
-        if workspace:
-            reached["seeded_chats"] += 1
-        if workspace and index < (counts.get("pin") or 0) and pin_chat(app, workspace):
-            reached["pinned_chats"] += 1
-        if (index + 1) % 25 == 0:
-            safe_print(f"   seeded chats: {reached['seeded_chats']}/{index + 1} opened", flush=True)
     # Browser tabs in a workspace of their own, each shown once (a Chromium page loads when first shown).
     app.run("workspace.newAtBottom")
     app.run("workspace.selectLast")
@@ -469,29 +372,6 @@ def open_load(app: bm.App, bundle: str, agent: str, peer: PeerDaemon, page_url, 
     for key, action in (("home", "home.tab"), ("new_tab_page", "newTab.page")):
         response = app.run(action)
         reached[key] = not (response.get("error") or response.get("code"))
-    if split:
-        # `split` streaming chats side by side in split panes of one workspace, the window's shown view.
-        app.run("workspace.newAtBottom")
-        app.run("workspace.selectLast")
-        reached["split_chats"] = 0
-        for i in range(split):
-            if i:
-                app.run("splitRight")
-            session = new_session(app.cli_path, chats.env, f"split chat {i}")
-            if not session:
-                continue
-            opened = app.action("agent.openSessionTab", session=session, focus=True)
-            if opened.get("error"):
-                print(f"   agent.openSessionTab {session}: {opened['error']}", file=sys.stderr)
-                continue
-            reached["split_chats"] += 1
-            if stream([app.cli_path, "acp"], chats.env, session, stream_s, counts["rate"], counts.get("chunk") or 0,
-                      counts.get("title") or 0, counts.get("title_rate") or 0):
-                reached["streaming"] += 1
-        reached["shown"] = "split"
-    elif counts.get("show") == "newtab":
-        reached["shown"] = "newtab"  # the window stays on the New Tab page (its workspace is the last one)
-    elif first_idle:
+    if first_idle:
         app.action("goToWorkspace", workspace=first_idle)
-        reached["shown"] = "chat"
     return reached

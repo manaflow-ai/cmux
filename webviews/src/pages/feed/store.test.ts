@@ -1,7 +1,7 @@
 // FeedStore against the mock `cmux.feed` provider: it reads on open and on every change event (a
 // newer read supersedes an older reply, nothing polls), sends answers and triage as intents, shows
 // a refusal as a toast, and keeps a report's unsent reply id for the resend.
-import { describe, expect, jest, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { pageError, type PageClient } from "../shared/pageClient";
 import { formatString } from "../shared/i18n";
 import generated from "./generated/strings.json";
@@ -11,10 +11,6 @@ import { routeItem, withoutRouteItem } from "./model";
 import { FeedStore, rejectOf } from "./store";
 import { canChange } from "./context";
 import { ACTION_RUN, FeedOps, type FeedIntentParams, type FeedView, type FeedViewParams, type ViewItem } from "./types";
-import { userMessage } from "../shared/userMessage";
-
-/** What a failure without its own sentence says (the owner's text stays in the error). */
-const GENERIC = userMessage(undefined);
 
 const en = (generated as Record<string, Record<string, string>>).en!;
 const strings = {
@@ -305,8 +301,7 @@ describe("intents", () => {
     const { provider, store } = setup({ githubError: "gh is not signed in" });
     await store.start();
     expect(await store.githubAction("fi_github_review", "comment", "LGTM")).toBe(false);
-    // The GitHub CLI's own words stay in the error; the page says it plainly.
-    expect(store.getSnapshot().github).toEqual({ pending: false, error: GENERIC });
+    expect(store.getSnapshot().github).toEqual({ pending: false, error: "gh is not signed in" });
     expect(provider.calls.find((call) => call.op === ACTION_RUN)?.params).toEqual({
       action: "feed.githubAction",
       args: { item: "fi_github_review", action: "comment", comment: "LGTM" },
@@ -449,39 +444,6 @@ describe("reports basket", () => {
     await store.start();
     expect(store.getSnapshot()).toMatchObject({ reportsLoaded: true, reports: [], link: "connected" });
   });
-
-  test("a view read the owner refuses while the link is up is asked again on its own", async () => {
-    const mock = new MockFeedProvider(sampleFeed(NOW), { now: () => NOW });
-    let refusals = 2;
-    const client: PageClient = {
-      call: <R>(op: string, params: unknown) =>
-        op === FeedOps.viewRead && refusals-- > 0
-          ? Promise.reject(pageError("cmux.operation.failed", "still starting"))
-          : mock.call<R>(op, params),
-      subscribe: (stream, onEvent) => mock.subscribe(stream, onEvent),
-      handle: () => () => undefined,
-    };
-    const store = new FeedStore(client, "#/list", { clock: () => NOW, tzOffsetMin: () => 0 });
-    jest.useFakeTimers();
-    try {
-      await store.start();
-      expect(store.getSnapshot().view).toBeUndefined();
-      for (let ms = 0; ms < 10_000 && !store.getSnapshot().view; ms += 100) {
-        jest.advanceTimersByTime(100);
-        for (let i = 0; i < 5; i++) await Promise.resolve();
-      }
-      expect(store.getSnapshot()).toMatchObject({ loading: false, link: "connected" });
-      expect(store.getSnapshot().view).toBeDefined();
-      const asked = mock.calls.filter((call) => call.op === FeedOps.viewRead).length;
-      jest.advanceTimersByTime(60_000);
-      await Promise.resolve();
-      // Answered: the asks stop.
-      expect(mock.calls.filter((call) => call.op === FeedOps.viewRead)).toHaveLength(asked);
-    } finally {
-      store.stop();
-      jest.useRealTimers();
-    }
-  });
 });
 
 describe("refusals", () => {
@@ -490,12 +452,12 @@ describe("refusals", () => {
     expect(rejectOf(feedRefusal("feed.closed", "closed", item))).toEqual({ kind: "closed", item });
     expect(rejectOf(feedRefusal("feed.moving", "moving"))).toEqual({ kind: "moving" });
     expect(rejectOf(feedRefusal("feed.disconnected", "offline"))).toEqual({ kind: "disconnected" });
-    expect(rejectOf(feedRefusal("feed.rejected", "no"))).toEqual({ kind: "refused", message: GENERIC });
+    expect(rejectOf(feedRefusal("feed.rejected", "no"))).toEqual({ kind: "refused", message: "no" });
     expect(rejectOf(pageError("cmux.validation.invalid", "bad answer"))).toEqual({
       kind: "refused",
-      message: GENERIC,
+      message: "bad answer",
     });
-    expect(rejectOf(pageError("cmux.operation.failed", "gone"))).toEqual({ kind: "refused", message: GENERIC });
+    expect(rejectOf(pageError("cmux.operation.failed", "gone"))).toEqual({ kind: "refused", message: "gone" });
   });
 });
 

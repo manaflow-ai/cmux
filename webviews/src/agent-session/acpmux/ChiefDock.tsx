@@ -3,11 +3,17 @@ import { Icon } from "./icons/Icon";
 import { type StringKey, useT } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyboardScope } from "../../ui/KeyboardScope";
-import { IllustratedEmpty } from "../../ui/EmptyState/IllustratedEmpty";
 import { SenderIdentityLabel } from "./SenderIdentityLabel";
 import { resolveSenderIdentity } from "./senderIdentity";
-import { sessionTitle, sessionMark, type AcpmuxSessionEntry, type SessionMark } from "./sessionList";
-import { ChiefRanking } from "./sessionReaders";
+import {
+  activityTime,
+  listed,
+  sessionTitle,
+  sessionMark,
+  type AcpmuxSessionEntry,
+  type SessionMark,
+  withoutChildren,
+} from "./sessionList";
 
 export type ChiefMascot =
   | "fox"
@@ -64,6 +70,21 @@ export type ChiefDockProps = {
 const MAX_CARDS = 4;
 type ChiefStatus = "streaming" | "attention" | "error" | "complete" | "unread" | "idle";
 
+const urgency = (session: AcpmuxSessionEntry, selected: boolean): number => {
+  switch (sessionMark(session, selected)) {
+    case "input":
+      return 5;
+    case "error":
+      return 4;
+    case "running":
+      return 3;
+    case "unread":
+      return 2;
+    default:
+      return 1;
+  }
+};
+
 const status = (session: AcpmuxSessionEntry, selected: boolean): ChiefStatus => {
   const mark = sessionMark(session, selected);
   if (session.indicator === "done") return "complete";
@@ -106,13 +127,18 @@ export function ChiefDock({
   const [attached, setAttached] = useState(true);
   const [expanded, setExpanded] = useState(defaultExpanded);
   const mascotButton = useRef<HTMLButtonElement>(null);
-  // Kept as the list changes (sessionReaders.ts): a chat's change moves that chat, not a sort of every chat.
-  // Every chat that waits counts in `attention`, also one past the four cards drawn.
-  const [ranking] = useState(() => new ChiefRanking());
-  const { cards, attention } = useMemo(
-    () => ranking.read(sessions, currentId, MAX_CARDS),
-    [currentId, ranking, sessions],
+  const ranked = useMemo(
+    () =>
+      withoutChildren(sessions.filter(listed)).sort(
+        (left, right) =>
+          urgency(right, right.sessionId === currentId) - urgency(left, left.sessionId === currentId) ||
+          (activityTime(right) ?? 0) - (activityTime(left) ?? 0),
+      ),
+    [currentId, sessions],
   );
+  const cards = ranked.slice(0, MAX_CARDS);
+  // Every chat that waits counts, also one past the four cards drawn.
+  const attention = ranked.filter((session) => urgency(session, session.sessionId === currentId) >= 4).length;
   const cardsRef = useRef<HTMLDivElement>(null);
   // Folding makes the cards inert: focus on one of them (a card's close, Escape) moves to the
   // mascot instead of dropping to the page.
@@ -146,15 +172,7 @@ export function ChiefDock({
         {/* Folded, the deck is a picture of the chats: inert, so none of its buttons is a Tab stop. */}
         <div ref={cardsRef} className="acpmux-chief-dock-cards" aria-hidden={!expanded} inert={!expanded}>
           <div className="acpmux-chief-dock-stack">
-            {cards.length === 0 && (
-              // A compact line and New Chat, no art: the dock already draws the Chief right below.
-              <IllustratedEmpty
-                className="acpmux-chief-dock-empty"
-                layout="beside"
-                line={t("sidebar.noSessions")}
-                action={{ label: t("sidebar.newChat"), onClick: onNewChat }}
-              />
-            )}
+            {cards.length === 0 && <p className="acpmux-chief-dock-empty">{t("sidebar.noSessions")}</p>}
             {cards.map((session, index) => {
               const selected = session.sessionId === currentId;
               const title = sessionTitle(session);
@@ -182,8 +200,7 @@ export function ChiefDock({
                   targets="own"
                 >
                   <article
-                    className="acpmux-chief-card ui-glass"
-                    data-glass-level="popover"
+                    className="acpmux-chief-card"
                     data-selected={selected}
                     data-status={cardStatus}
                     data-steering={steering ? "true" : undefined}
@@ -262,7 +279,7 @@ export function ChiefDock({
               </span>
             )}
           </button>
-          <div className="acpmux-chief-dock-rail ui-glass" data-glass-level="popover">
+          <div className="acpmux-chief-dock-rail">
             <button
               type="button"
               className="acpmux-chief-dock-tool"

@@ -260,10 +260,6 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
     const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
     await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${SESSION}`);
     await page.getByText("Opening paragraph 19.").waitFor();
-    // Do not begin motion sampling while the fallback font can still be replaced: a late font
-    // reflow changes every row's height and looks like a follow jump even though no stream event ran.
-    await page.evaluate(() => document.fonts.ready);
-    await painted(page, 2);
     await rest(page);
     return page;
   }
@@ -337,16 +333,9 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
         );
         const message = row?.querySelector<HTMLElement>(".cv-md");
         const composer = document.querySelector<HTMLElement>(".acpmux-dock");
-        const view = scroller.getBoundingClientRect();
-        const rowBox = row?.getBoundingClientRect();
         w.__frames.push({
           t: Math.round(frame),
-          // Virtualized rows keep their estimated geometry while they are outside the viewport. Do
-          // not treat that offscreen bookkeeping as a painted movement; only compare the marker while
-          // it is actually visible in the transcript. A visible downward move remains a real failure.
-          // The marker is always the row's top: switching to another edge (the message's foot) once
-          // the top scrolls above the view reads as a jump down of the row's height above it.
-          marker: rowBox && rowBox.bottom > view.top && rowBox.top < view.bottom ? rowBox.top : undefined,
+          marker: row?.getBoundingClientRect().top,
           messageBottom: message?.getBoundingClientRect().bottom,
           composerTop: composer?.getBoundingClientRect().top,
           settled: Boolean(document.querySelector(".acpmux-row--last-footer")),
@@ -467,11 +456,8 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       const endpoint = `ws://127.0.0.1:${daemon!.port}/`;
       await page.goto(`http://127.0.0.1:${port}/#endpoint=${encodeURIComponent(endpoint)}&token=t&session=${RICH}`);
       await page.getByText("Rich ending marker.").waitFor();
-      await page.evaluate(() => document.fonts.ready);
-      await painted(page, 2);
-      // Observe a fixed number of painted frames. A wall-clock window changes its sample count with
-      // runner load and can stop between the layout and the paint that settles it.
-      await painted(page, 180);
+      // fixed-wait: the test watches 3 s of painted frames after open for any jump; the window is the test
+      await page.waitForTimeout(3_000);
       const frames = await page.evaluate(
         () => (window as unknown as { __opened: { t: number; line: number; fromEnd: number }[] }).__opened,
       );
@@ -506,13 +492,7 @@ await requireBrowserLane("agent-pane-stream-jitter.test.ts", async () => {
       await ended(page, marker);
       await rest(page);
       const frames = await stop(page);
-      // While the turn runs. At its end the tool call between the reply's two paragraphs folds into
-      // "Worked for" and the paragraph over it comes down by the tool's line, in the turn end's one
-      // motion (turnEndFold.ts; Codex parity #42247 keeps the commentary outside the fold): the
-      // settle test below holds that motion to one way and one rest.
-      const end = frames.findIndex((frame) => frame.settled);
-      const running = end < 0 ? frames : frames.slice(0, end);
-      expect({ drops: drops(running), atEnd: (await fromEnd(page)) <= 4 }).toEqual({ drops: [], atEnd: true });
+      expect({ drops: drops(frames), atEnd: (await fromEnd(page)) <= 4 }).toEqual({ drops: [], atEnd: true });
       await page.close();
     },
   );

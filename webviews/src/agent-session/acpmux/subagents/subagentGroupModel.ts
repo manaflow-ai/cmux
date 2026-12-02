@@ -1,7 +1,6 @@
 import { createContext, useContext } from "react";
 import { usePageNow } from "../../../ui/pageClock";
 import type { AcpmuxRow } from "../model";
-import { formatDuration } from "../conversation/turns";
 import { awaitsOwnWork, type Subagent } from "./subagentFold";
 
 /// The chat's harness (claude, codex, ...): its subagents run on it, so their avatars carry its mark.
@@ -36,10 +35,7 @@ export const STATE_LABEL = {
   completed: "subagents.state.completed",
   failed: "subagents.state.failed",
   cancelled: "subagents.state.cancelled",
-  // One acpmux lost (its harness went away, its outcome unknown) ended: it reads Stopped, never
-  // "Disconnected", a link state the person can do nothing about (Leo, 2026-11-14, asked
-  // connectivity to stay quiet). Its row offers Resume or Restart where acpmux can.
-  disconnected: "subagents.state.stopped",
+  disconnected: "subagents.state.disconnected",
 } as const;
 
 /// Milliseconds a subagent has run: until it ended, or until `now`.
@@ -47,37 +43,16 @@ export const STATE_LABEL = {
 export const elapsed = (agent: Subagent, now: number) =>
   Math.max(0, (awaitsOwnWork(agent) ? now : (agent.endedAt ?? now)) - agent.startedAt);
 
-/// A subagent's time as its lines and cards say it, in ms: its own run, from real start and end
-/// times. None when that time is unknown: its start no record said (`startUnknown`: history a
-/// resumed harness replayed, or one first met through a record with no time; cmux#65887, many rows
-/// reading "0s"), or an ended one whose start and end are one moment (an end acpmux recovered for a
-/// run whose start the chat never read; Leo, 2026-11-22, on "Disconnected · 0s" after a restart).
-/// A running one with a known start counts up from 0s.
-export function knownElapsed(agent: Subagent, now: number): number | undefined {
-  if (agent.startUnknown) return undefined;
-  const ms = elapsed(agent, now);
-  return ms < 1000 && !ticking(agent) ? undefined : ms;
-}
-
-/// `knownElapsed` as its lines and cards write it.
-export function subagentTime(agent: Subagent, now: number): string | undefined {
-  const ms = knownElapsed(agent, now);
-  return ms === undefined ? undefined : formatDuration(ms);
-}
-
 /// Whether a subagent's clock still runs: running, or waiting on background work of its own.
 export const ticking = (agent: Subagent) => running(agent) || awaitsOwnWork(agent);
 
-/// The group's time: from its first start to its last end, or to `now` while one runs. Only
-/// subagents whose start is known count (`knownElapsed`); none known, no time.
-export function groupElapsed(all: readonly Subagent[], now: number): number | undefined {
-  const agents = all.filter((agent) => !agent.startUnknown);
-  if (agents.length === 0) return undefined;
+/// The group's time: from its first start to its last end, or to `now` while one runs.
+export function groupElapsed(agents: readonly Subagent[], now: number): number {
+  if (agents.length === 0) return 0;
   const start = Math.min(...agents.map((agent) => agent.startedAt));
   // One waiting on background work of its own still counts: its time keeps going (`elapsed`).
   const end = agents.some(ticking) ? now : Math.max(...agents.map((agent) => agent.endedAt ?? agent.startedAt));
-  const ms = Math.max(0, end - start);
-  return ms < 1000 && !agents.some(ticking) ? undefined : ms;
+  return Math.max(0, end - start);
 }
 
 /// The session's clock against this computer's (the snapshot's `clockOffsetMs`: this computer's

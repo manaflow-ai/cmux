@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { authBlocksSend, authChipText, canSessionLogin, useRouteAuthSwitch, readSessionAuth } = await importWithDom(
-  () => import("../src/agent-session/acpmux/sessionAuth"),
-);
+import {
+  authBlocksSend,
+  authChipText,
+  canSessionLogin,
+  useRouteAuthSwitch,
+  readSessionAuth,
+} from "../src/agent-session/acpmux/sessionAuth";
 
 test("pre-send recovery distinguishes first login from an expired or failed login", () => {
   for (const [state, source, label] of [
@@ -150,7 +151,6 @@ test("route coordinator holds through RPC and auth, ignoring stale account compl
   await act(async () => controls!.settleRoute("B", false));
   expect(controls!.routeChanging).toBeUndefined();
   await act(async () => root.unmount());
-  await settleReact();
   if (oldWindow === undefined) delete scope.window;
   else scope.window = oldWindow;
   if (oldDocument === undefined) delete scope.document;

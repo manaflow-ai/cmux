@@ -10,7 +10,6 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
 const scope = globalThis as Record<string, unknown>;
 const keys = [
   "window",
@@ -79,8 +78,12 @@ afterEach(async () => {
   resetStartModesForTests();
 });
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 type Snapshot = import("../src/agent-session/acpmux/model").AcpmuxSnapshot;

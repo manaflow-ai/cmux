@@ -17,11 +17,11 @@ import { SCALE_JSON, SRC } from "./motion-scale";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 const AGENT_CHAT = path.join(ROOT, "agent-chat");
-/** The keyframes allowed to turn: the pages' `cmux-spin`, and agent-chat's copy (no desktop.css there). */
-const SPIN_KEYFRAMES = new Set(["cmux-spin", "spinnerTurn"]);
+/** The keyframes allowed to turn: the pages' `cmux-spin`, and agent-chat's stepped pinwheel. */
+const SPIN_KEYFRAMES = new Set(["cmux-spin", "pinwheelSpin"]);
 const HOMES: Record<string, string> = {
   "cmux-spin": "webviews/src/pages/shared/desktop.css",
-  spinnerTurn: "agent-chat/public/app.css",
+  pinwheelSpin: "agent-chat/public/app.css",
 };
 const GENERATED_PERIOD = /--cmux-spinner-period: (\d+)ms;/;
 const TOKEN = new RegExp(`^var\\(--cmux-spinner-period(?:,\\s*${SPINNER_PERIOD_MS}ms)?\\)$`);
@@ -65,23 +65,11 @@ function enclosingKeyframes(text: string, offset: number): string | undefined {
   return found;
 }
 
-/** A transform that turns a full turn and back in one declaration (`rotate(360deg) translateX(r)
- *  rotate(-360deg)`) carries the element round a circle and never turns it: an orbit, not a spinner
- *  (the agent dot signature's drift, #47075). */
-function orbits(text: string, offset: number): boolean {
-  const start = Math.max(text.lastIndexOf(";", offset), text.lastIndexOf("{", offset)) + 1;
-  const ends = [text.indexOf(";", offset), text.indexOf("}", offset)].filter((at) => at >= 0);
-  const declaration = text.slice(start, ends.length ? Math.min(...ends) : text.length);
-  const turns = [...declaration.matchAll(/rotate\(\s*(-?)(360deg|1turn|2turn)\s*\)/g)];
-  return turns.length === 2 && turns[0]![2] === turns[1]![2] && turns[0]![1] !== turns[1]![1];
-}
-
 export function scanSpinnerText(file: string, raw: string): SpinnerViolation[] {
   const text = blankComments(raw);
   const out: SpinnerViolation[] = [];
   const add = (offset: number, message: string) => out.push({ file, line: lineAt(text, offset), text: message });
   for (const match of text.matchAll(FULL_TURN)) {
-    if (orbits(text, match.index!)) continue;
     const name = enclosingKeyframes(text, match.index!);
     if (name === undefined || !SPIN_KEYFRAMES.has(name) || HOMES[name] !== file)
       add(match.index!, `${match[0]}: a spinner turns with cmux-spin (pages/shared/desktop.css), not its own turn`);
@@ -158,8 +146,9 @@ describe("spinner period", () => {
       ),
     ).toEqual([2]);
     expect(finds("a.css", ".a { animation: cmux-spin 900ms linear infinite; }")).toEqual([1]);
-    const offPeriod = ".a { animation: cmux-spin var(--cmux-spinner-period, 900ms) linear infinite; }"; // motion-allow: an off-period fallback the scan must catch
-    expect(finds("a.css", offPeriod)).toEqual([1]);
+    expect(finds("a.css", ".a { animation: cmux-spin var(--cmux-spinner-period, 900ms) linear infinite; }")).toEqual([
+      1,
+    ]);
     expect(finds("a.css", ".a { animation: cmux-spin var(--cmux-motion-large) linear infinite; }")).toEqual([1]);
     expect(finds("a.css", ".a { animation-name: cmux-spin; animation-duration: 1s; }")).toEqual([1]);
     expect(finds("a.css", ":root { --cmux-spinner-period: 1200ms; }")).toEqual([1]);
@@ -176,10 +165,5 @@ describe("spinner period", () => {
     ).toEqual([]);
     expect(finds("a.css", "/* @keyframes old { to { transform: rotate(360deg); } } */")).toEqual([]);
     expect(finds("a.css", ".a { transform: rotate(90deg); animation: breathe 2.4s ease infinite; }")).toEqual([]);
-    // An orbit turns there and back in one transform: the dot circles and never spins.
-    expect(
-      finds("a.css", "@keyframes drift {\n  to { transform: rotate(360deg) translateX(2px) rotate(-360deg); }\n}"),
-    ).toEqual([]);
-    expect(finds("a.css", "@keyframes drift {\n  to { transform: rotate(360deg) translateX(2px); }\n}")).toEqual([2]);
   });
 });

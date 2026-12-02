@@ -4,13 +4,9 @@ import {
   isSubpixelLayoutShift,
   judgePopups,
   judgeStep,
-  frameIsOfStep,
-  LONG_FRAME_PARTS,
-  longFramePart,
   overall,
   rectDelta,
   resolveTarget,
-  type LongFrameEntry,
   type Play,
   type PlayAction,
   type PlayChecks,
@@ -24,8 +20,6 @@ import {
 } from "../play";
 import { createMotionController } from "../motionEvidence";
 import { isExpansionShift, startBoxTracker } from "../shift";
-import { declareMove, openDeclarations, type MotionEvent } from "../../layout/motionContract";
-import type { JudgeDeclaration } from "../../layout/motionJudge";
 import { earnFocusRing } from "../../ui/focusModality";
 
 /** What the matrix runner installs for trusted input (Playwright's mouse and keyboard). */
@@ -124,17 +118,6 @@ let clicked: Element[] = [];
 const noteClick = (event: Event) => {
   const element = event.composedPath()[0];
   if (element instanceof Element) clicked.push(element);
-};
-
-/** Whether the play dropped or pasted something itself (a plain `dispatchEvent`, no ctx act) since
- *  the last step started. A drop or a paste is the person's act, as the app's own audit reads it
- *  (layout/motionAudit.ts): what it adds (an attachment's chip, a paste card) grows the composer,
- *  and that growth lands in the next measured step, often the `waitFor` for the chip. That step
- *  declares the composer's growth as a key or typing does; it declared nothing, so every drop and
- *  paste state counted the composer and the rows it lifts as undeclared moves. */
-let handedIn = false;
-const noteHandIn = () => {
-  handedIn = true;
 };
 
 /** Two frames, then every running animation and transition finished: the step has settled. */
@@ -345,12 +328,7 @@ function measurePopups(): PopupMeasure[] {
     return rect.width > 0 && rect.height > 0 && getComputedStyle(element).visibility !== "hidden";
   });
   const outermost = found.filter((element) => !found.some((other) => other !== element && other.contains(element)));
-  // A tooltip draws no hit target (pointer-events: none), so elementFromPoint sees what is under it;
-  // each takes hits for the sampling only, to tell a covered tooltip from one on top. Every popup is
-  // switched before any is read and restored after, so the sampling forces one layout, not one each.
-  const hitTestable = outermost.map((popup) => (popup as HTMLElement).style.pointerEvents);
-  for (const popup of outermost) (popup as HTMLElement).style.pointerEvents = "auto";
-  const measures = outermost.map((popup) => {
+  return outermost.map((popup) => {
     const rect = popup.getBoundingClientRect();
     const inset = 3;
     const points: [string, number, number][] = [
@@ -394,46 +372,6 @@ function measurePopups(): PopupMeasure[] {
       clippedBy,
     };
   });
-  outermost.forEach((popup, index) => ((popup as HTMLElement).style.pointerEvents = hitTestable[index]!));
-  return measures;
-}
-
-/**
- * The moves a step's own act declares (schemas/layout-motion/contract.json): a press, key or click
- * opens what it targets (an expand of its targets) and may open a menu; a key or typing may grow the
- * composer; a resize lays every box out once; a scroll moves everything in the scroller. A wait
- * declares nothing: what lands while the play waits must not move what is on screen, unless the play
- * declared it (`ctx.declare`).
- */
-let declarationKey = 0;
-function stepDeclarations(action: PlayAction): JudgeDeclaration[] {
-  const by = `play ${action}`;
-  const next = () => -1_000_000 - ++declarationKey;
-  switch (action) {
-    case "click":
-    case "context-menu":
-    case "press-drag":
-    case "hover":
-    case "focus":
-    case "select":
-      return [
-        { key: next(), event: "expand", scope: "targets", by },
-        { key: next(), event: "menu", scope: "all", by },
-      ];
-    case "key":
-    case "type":
-      return [
-        { key: next(), event: "expand", scope: "targets", by },
-        { key: next(), event: "menu", scope: "all", by },
-        { key: next(), event: "composer-growth", scope: "all", by },
-      ];
-    case "resize":
-      return [{ key: next(), event: "resize", scope: "all", once: true, by }];
-    case "scroll":
-      return [{ key: next(), event: "user-scroll", scope: "all", by }];
-    case "wait":
-      return [];
-  }
 }
 
 /** Measures one step: anchors before and after, layout shifts and frame times during it. */
@@ -450,36 +388,23 @@ async function measured(
   const before = resolve().map(({ label, element }) => ({ label, element, rect: rectOf(element) }));
   const targets = targeted ? [targeted, ...clicked] : clicked;
   clicked = targets;
-  // A scroll moves every row on purpose; its box shift is not scored, but its moves are still judged
-  // against the layout-motion contract, as a declared user scroll.
-  const declared = stepDeclarations(action);
-  const handedInDeclared: JudgeDeclaration[] = [
-    ...declared,
-    { key: -1_000_000 - ++declarationKey, event: "composer-growth", scope: "all", by: "play drop or paste" },
-  ];
-  const boxes = startBoxTracker(document, {
-    target: targets,
-    extra: () => resolve().flatMap(({ element }) => (element ? [element] : [])),
-    firstMoveFree: action === "resize",
-    restedAtStart: true,
-    declared: () => (handedIn ? handedInDeclared : declared),
-  });
+  // A scroll moves every row on purpose; its box shift is not measured.
+  const boxes =
+    action === "scroll"
+      ? undefined
+      : startBoxTracker(document, {
+          target: targets,
+          extra: () => resolve().flatMap(({ element }) => (element ? [element] : [])),
+          firstMoveFree: action === "resize",
+          restedAtStart: true,
+        });
   const shifts: Shift[] = [];
   const longFrames: number[] = [];
-  const longFrameParts: string[] = [];
-  const stepStart = performance.now();
   const loafSupported = PerformanceObserver.supportedEntryTypes?.includes("long-animation-frame") ?? false;
-  // Each observer of the step, with how it reads a list of reports: the step's end reads the reports
-  // the engine has queued and not delivered yet (`takeRecords()`) by the same rule as the delivered ones.
-  const hearing: { observer: PerformanceObserver; read: (entries: PerformanceEntryList) => void }[] = [];
-  const hear = (type: string, read: (entries: PerformanceEntryList) => void) => {
-    const observer = new PerformanceObserver((list) => read(list.getEntries()));
-    observer.observe({ type, buffered: false });
-    hearing.push({ observer, read });
-  };
+  const observers: PerformanceObserver[] = [];
   if (PerformanceObserver.supportedEntryTypes?.includes("layout-shift")) {
-    hear("layout-shift", (entries) => {
-      for (const entry of entries as (PerformanceEntry & {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries() as (PerformanceEntry & {
         value: number;
         hadRecentInput: boolean;
         sources?: {
@@ -496,10 +421,7 @@ async function measured(
         if (isSubpixelLayoutShift(sources)) continue;
         // What the step opened pushing the rows under it is the step's transition, not a shift
         // (shift.ts `isExpansionShift`, the rules the box shift below keeps too).
-        // A move the page declares on targets (an expand it runs itself, like the model picker's
-        // account card) is related to those targets too, as the box shift and the motion judge do.
-        const declaredTargets = openDeclarations().flatMap((declaration) => declaration.targets ?? []);
-        if (isExpansionShift(sources, [...targets, ...declaredTargets])) continue;
+        if (isExpansionShift(sources, targets)) continue;
         shifts.push({
           value: entry.value,
           sources: sources.map((source) => {
@@ -516,17 +438,16 @@ async function measured(
         });
       }
     });
+    observer.observe({ type: "layout-shift", buffered: false });
+    observers.push(observer);
   }
   let rafRunning = !loafSupported;
   if (loafSupported) {
-    hear("long-animation-frame", (entries) => {
-      for (const entry of entries) {
-        if (entry.duration <= 16.7 || !frameIsOfStep(entry, stepStart)) continue;
-        longFrames.push(entry.duration);
-        if (longFrameParts.length < LONG_FRAME_PARTS)
-          longFrameParts.push(longFramePart(entry as LongFrameEntry, stepStart));
-      }
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) if (entry.duration > 16.7) longFrames.push(entry.duration);
     });
+    observer.observe({ type: "long-animation-frame", buffered: false });
+    observers.push(observer);
   } else {
     void (async () => {
       let last = await nextFrame();
@@ -545,16 +466,15 @@ async function measured(
   await settle();
   performance.mark(endMark);
   clicked = [];
-  handedIn = false;
   const timing = performance.measure(mark, startMark, endMark);
   const settleMs = Math.round(timing.duration * 10) / 10;
   performance.clearMarks(startMark);
   performance.clearMarks(endMark);
   performance.clearMeasures(mark);
   rafRunning = false;
-  const boxShift = boxes.stop();
-  for (const { observer, read } of hearing) {
-    read(observer.takeRecords());
+  const boxShift = boxes?.stop();
+  for (const observer of observers) {
+    observer.takeRecords();
     observer.disconnect();
   }
   const anchorMoves = before
@@ -579,10 +499,8 @@ async function measured(
     anchorMoves,
     layoutShift,
     shifts,
-    ...(action !== "scroll" ? { boxShift: boxShift.score, boxMoves: boxShift.moves, boxFollow: boxShift.follow } : {}),
-    ...(boxShift.motion ? { undeclared: boxShift.motion.undeclared, undeclaredMoves: boxShift.motion.moves } : {}),
+    ...(boxShift ? { boxShift: boxShift.score, boxMoves: boxShift.moves } : {}),
     longFrames,
-    ...(longFrameParts.length ? { longFrameParts } : {}),
     frameSource: loafSupported ? ("long-animation-frame" as const) : ("raf" as const),
     popupProblems: judgePopups(measurePopups(), { width: window.innerWidth, height: window.innerHeight }),
   };
@@ -596,10 +514,7 @@ export async function runPlay(
   // A play starts with the pointer up, whatever the last one left.
   pointerHeld = false;
   clicked = [];
-  handedIn = false;
   document.addEventListener("click", noteClick, true);
-  document.addEventListener("drop", noteHandIn, true);
-  document.addEventListener("paste", noteHandIn, true);
   const anchors = (options.anchors ?? []).map((target) => ({ label: describeTarget(target), target }));
   const checks = options.checks ?? {};
   const steps: StepReport[] = [];
@@ -638,21 +553,10 @@ export async function runPlay(
       }),
     );
   };
-  const declarations: (() => void)[] = [];
   const ctx: PlayContext = {
     document,
     motion,
     find,
-    declare: (event: MotionEvent, options = {}) => {
-      const end = declareMove({
-        event,
-        scope: options.targets ? "targets" : "all",
-        targets: options.targets?.map(find),
-        by: "play",
-      });
-      declarations.push(end);
-      return end;
-    },
     click: (target) => input("click", target),
     contextMenu: (target) => input("contextmenu", target),
     hover: (target) => input("hover", target),
@@ -780,11 +684,7 @@ export async function runPlay(
       error: error instanceof Error ? error.message : String(error),
     };
   } finally {
-    for (const end of declarations) end();
     document.removeEventListener("click", noteClick, true);
-    document.removeEventListener("drop", noteHandIn, true);
-    document.removeEventListener("paste", noteHandIn, true);
     clicked = [];
-    handedIn = false;
   }
 }

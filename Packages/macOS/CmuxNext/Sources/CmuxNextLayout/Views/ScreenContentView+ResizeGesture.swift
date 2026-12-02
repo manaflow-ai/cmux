@@ -71,14 +71,11 @@ extension ScreenContentView {
     /// (`LayoutRootView.sync`), without telling them anything.
     func takeResizeGestureListeners() -> [PaneResizeGestureListener] {
         paneFrameNotices.release()
-        // A window's live resize under way: its contents hear the end where they land, as a drag's do.
-        let windowListeners = windowResizeListeners ?? []
-        windowResizeListeners = nil
-        guard resizeGesture != .idle else { return windowListeners }
+        guard resizeGesture != .idle else { return [] }
         let listeners = resizeGestureListeners
         resizeGesture = .idle
         resizeGestureListeners = []
-        return listeners + windowListeners
+        return listeners
     }
 
     /// Listeners whose panes came here from a screen that went away: they hear the end when this
@@ -95,15 +92,15 @@ extension ScreenContentView {
         context.requestFrames()
     }
 
-    /// Gives the pane views their frame notices back once no resize drag or key resize moves them (``FrameNoticeHold``).
+    /// Gives the pane views their frame notices back once no resize drag and no zoom moves them (``FrameNoticeHold``).
     func releasePaneFrameNoticesIfSettled() {
-        guard resizeGesture == .idle, !holdsContentForKeyResize, windowResizeListeners == nil, paneFrameNotices.isHolding else { return }
+        guard resizeGesture == .idle, zoomMotion.pane == nil, paneFrameNotices.isHolding else { return }
         paneFrameNotices.release()
     }
 
     /// Tells the contents that heard the start that the drag is over, now.
     func finishResizeGesture() {
-        // Each pane view the drag moved posts its one frame notice now.
+        // Each pane view the drag moved posts its one frame notice now (a zoom still on its spring keeps them).
         defer { releasePaneFrameNoticesIfSettled() }
         guard resizeGesture != .idle else { return }
         resizeGesture = .idle

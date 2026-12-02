@@ -7,7 +7,6 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { until } from "./support/until";
-import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -49,8 +48,12 @@ const { loadDiffViewerLabels, createDiffViewerLabelResolver } = await import("..
 await loadDiffViewerLabels("en");
 const { useRenderDiff } = await import("../src/diff-viewer/useRenderDiff");
 
-afterAll(async () => {
-  await teardownDom(saved, { window: dom.window, scope });
+afterAll(() => {
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 
 const label = createDiffViewerLabelResolver(undefined, { language: "en" });

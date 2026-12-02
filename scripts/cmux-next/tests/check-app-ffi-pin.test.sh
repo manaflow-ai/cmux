@@ -19,7 +19,7 @@ script="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/check-app-ffi-pin.sh"
 # The script reads the pin only through scripts/ci/app_ffi_pin.py, so the scratch tree carries it too.
 pin_reader="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../ci" && pwd)/app_ffi_pin.py"
 tmp="$(mktemp -d)"
-git_fixture_trap_exit 'rm -rf "$tmp"'
+trap 'rm -rf "$tmp"' EXIT
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
@@ -46,15 +46,13 @@ git -C "$repo" init -q
 git -C "$repo" add -A
 git -C "$repo" commit -qm sources
 pinned="$(git -C "$repo" rev-parse HEAD)"
-python3 - "$pin_reader" "$repo/Packages/macOS/CmuxNext" "$pinned" <<'PY'
-import importlib.util, sys
-spec = importlib.util.spec_from_file_location("app_ffi_pin", sys.argv[1])
-pin = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pin)
-package, sha = sys.argv[2], sys.argv[3]
-open(f"{package}/Package.swift", "w").write("import Foundation\nimport PackageDescription\n\n" + pin.loader("0" * 64))
-open(f"{package}/app-ffi-pin.json", "w").write(pin.render(sha, "0" * 64))
-PY
+cat > "$repo/Packages/macOS/CmuxNext/Package.swift" <<EOF
+let appFFI: Target = .binaryTarget(
+    name: "CCmuxAppFFI",
+    url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-$pinned/CCmuxAppFFI.xcframework.zip",
+    checksum: "$(printf '0%.0s' {1..64})"
+)
+EOF
 git -C "$repo" add -A
 git -C "$repo" commit -qm pin
 
@@ -116,7 +114,7 @@ rm -f "$repo/json.py"
 # CMUX_APP_FFI_PIN_REMOTE.
 fleet="$tmp/fleet"
 git init -q "$fleet"
-git -C "$fleet" fetch --no-recurse-submodules -q --depth=1 "file://$repo" "$(git -C "$repo" rev-parse HEAD)"
+git -C "$fleet" fetch -q --depth=1 "file://$repo" "$(git -C "$repo" rev-parse HEAD)"
 git -C "$fleet" checkout -q --detach FETCH_HEAD
 git -C "$fleet" cat-file -e "$pinned^{commit}" 2>/dev/null && fail "the fleet checkout already has the pinned sha"
 out="$(cd "$fleet" && CMUX_APP_FFI_PIN_REMOTE="file://$repo" bash scripts/cmux-next/check-app-ffi-pin.sh 2>&1)" \
@@ -137,35 +135,13 @@ fi
   || fail "the stale report does not give the step A / step B rule: $out"
 [[ "$out" == *"docs/ci/app-ffi-release.md"* ]] || fail "the stale report does not point to the doc: $out"
 
-# A pin file off its one format, or a manifest with a pin of its own, fails
-# closed, naming the reader's reason.
+# A pin outside the canonical block fails closed, naming the reader's reason.
 git -C "$repo" checkout -q HEAD~1
-pin_json="$repo/Packages/macOS/CmuxNext/app-ffi-pin.json"
-sed -i.bak 's/", "checksum"/",  "checksum"/' "$pin_json"
+sed -i.bak 's/^let appFFI: Target = //' "$repo/Packages/macOS/CmuxNext/Package.swift"
 if out="$(cd "$repo" && bash scripts/cmux-next/check-app-ffi-pin.sh 2>&1)"; then
-  fail "a pin file off its format passed: $out"
+  fail "a non-canonical pin passed: $out"
 fi
-[[ "$out" == *"no canonical cmux-app-ffi pin"* ]] || fail "the pin file report does not say so: $out"
-mv "$pin_json.bak" "$pin_json"
-manifest="$repo/Packages/macOS/CmuxNext/Package.swift"
-# A pin file whose checksum Package.swift's checksum line does not repeat: a
-# re-pin that left the manifest text (SwiftPM's manifest cache key) alone.
-cp "$manifest" "$manifest.bak"
-sed -i.tmp "s/^\/\/ app-ffi-pin-checksum: 0\{64\}$/\/\/ app-ffi-pin-checksum: $(printf '1%.0s' {1..64})/" "$manifest"
-rm -f "$manifest.tmp"
-grep -q "^// app-ffi-pin-checksum: 1\{64\}$" "$manifest" || fail "the test did not move the checksum line"
-if out="$(cd "$repo" && bash scripts/cmux-next/check-app-ffi-pin.sh 2>&1)"; then
-  fail "a checksum line off the pin file's checksum passed: $out"
-fi
-[[ "$out" == *"is not Packages/macOS/CmuxNext/app-ffi-pin.json's checksum"* ]] \
-  || fail "the checksum line report does not say so: $out"
-mv "$manifest.bak" "$manifest"
-echo '// url: "https://github.com/manaflow-ai/cmux/releases/download/cmux-app-ffi-x"' \
-  >> "$repo/Packages/macOS/CmuxNext/Package.swift"
-if out="$(cd "$repo" && bash scripts/cmux-next/check-app-ffi-pin.sh 2>&1)"; then
-  fail "a manifest with a pin of its own passed: $out"
-fi
-[[ "$out" == *"does not read the pin through its one loader block"* ]] || fail "the manifest report does not say so: $out"
+[[ "$out" == *"no canonical cmux-app-ffi pin"* ]] || fail "the non-canonical report does not say so: $out"
 
 # A json.py beside the pin reader does not change the verdict. Without -I it
 # is imported first: this one prints a pin naming HEAD, so the stale sources
@@ -182,13 +158,13 @@ fi
 [[ "$out" == *"cmux-remote-browser"* ]] || fail "a scripts/ci/json.py changed the stale report: $out"
 rm -f "$repo/scripts/ci/json.py"
 
-# The --base read (the base's app-ffi-pin.json through the pin reader) is isolated
+# The --base read (the base's Package.swift through the pin reader) is isolated
 # too. The base pins the current sources ($rb) and the change moves the pin
 # back to the stale $pinned: its own red. A json.py that reads every pin as
 # $pinned would make it base drift, which passes.
-pin_to() { # pin_to SHA MESSAGE: the pin file's release only (the checksum, so the loader's line, stays)
-  sed -i.bak -E "s/cmux-app-ffi-[0-9a-f]{40}/cmux-app-ffi-$1/" "$repo/Packages/macOS/CmuxNext/app-ffi-pin.json"
-  rm -f "$repo/Packages/macOS/CmuxNext/app-ffi-pin.json.bak"
+pin_to() { # pin_to SHA MESSAGE
+  sed -i.bak -E "s/cmux-app-ffi-[0-9a-f]{40}/cmux-app-ffi-$1/" "$repo/Packages/macOS/CmuxNext/Package.swift"
+  rm -f "$repo/Packages/macOS/CmuxNext/Package.swift.bak"
   git -C "$repo" commit -qam "$2"
 }
 pin_to "$rb" base
@@ -205,7 +181,7 @@ fi
 rm -f "$repo/scripts/ci/json.py"
 
 # --tree DIR: a copy of the check outside the repository judges the tree at DIR
-# (its pin file and Package.swift, its FFI inputs, its history) and reads the pin only with
+# (its Package.swift, its FFI inputs, its history) and reads the pin only with
 # its own reader, never the tree's. cmux-next.yml runs the base's copy so on a
 # pull request's tree.
 code="$tmp/code"
@@ -232,8 +208,9 @@ fi
 git -C "$repo" checkout -q -f "$rb"
 
 # The JSON pin (cmux#37645): app-ffi-pin.json beside a Package.swift that holds
-# only its loader block, read through app_ffi_pin.py's read and check_manifest,
-# at HEAD and at --base, also when the rest of Package.swift changes.
+# only its loader block, read through app_ffi_pin.py's read_pin_file and
+# check_loader. The base's copy of the check judges a pull request that moves
+# the pin to that form, so the check reads both forms, at HEAD and at --base.
 json_pin() { # json_pin MESSAGE: rewrite the tree's pin into the JSON form for $pinned, and commit
   python3 -I - "$pin_reader" "$pinned" "$zeros" "$repo/Packages/macOS/CmuxNext" <<'PY'
 import importlib.util
@@ -243,7 +220,7 @@ spec = importlib.util.spec_from_file_location("app_ffi_pin", sys.argv[1])
 pin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pin)
 folder = Path(sys.argv[4])
-(folder / "app-ffi-pin.json").write_text(pin.render(sys.argv[2], sys.argv[3]))
+(folder / "app-ffi-pin.json").write_text(pin.render_pin_file(sys.argv[2], sys.argv[3]))
 (folder / "Package.swift").write_text("import Foundation\n\n" + pin.loader(sys.argv[3]) + "\nlet package = 0\n")
 PY
   git -C "$repo" add -A
@@ -306,26 +283,5 @@ if out="$(cd "$shallow" && CMUX_APP_FFI_PIN_NOW="$((behind_at + 4000))" bash scr
   fail "a shallow checkout passed an overdue pin: $out"
 fi
 [[ "$out" == *"error: the pin has been behind for 66 min"* ]] || fail "a shallow checkout lost the first commit: $out"
-# A treeless clone (app-ffi-repin.yml, filter: tree:0) reads each commit's tree lazily while it dates the pin, and
-# one lazy fetch that stalls failed the whole read: the pin was judged stale and the base pin refused (re-pin run
-# 45714815881, 2026-11-25: "could not fetch ... from promisor remote"). The read is retried before it is given up.
-flaky="$tmp/flaky-bin"
-mkdir -p "$flaky"
-real_git="$(command -v git)"
-cat >"$flaky/git" <<EOF
-#!/usr/bin/env bash
-if [[ "\$1" == log && " \$* " == *" --reverse "* && ! -e "$flaky/failed" ]]; then
-  : >"$flaky/failed"
-  echo "fatal: could not fetch 5d58acab2bbe84b0b25fd83d3eb80838d35f5c32 from promisor remote" >&2
-  exit 128
-fi
-exec "$real_git" "\$@"
-EOF
-chmod +x "$flaky/git"
-out="$(cd "$repo" && PATH="$flaky:$PATH" CMUX_APP_FFI_PIN_NOW="$((behind_at + 600))" CMUX_APP_FFI_PIN_RETRY_SLEEP=0 \
-  bash scripts/cmux-next/check-app-ffi-pin.sh --stale-grace 3600 2>&1)" \
-  || fail "one failed lazy fetch while dating the pin judged it stale: $out"
-[[ -e "$flaky/failed" ]] || fail "the flaky git shim never ran"
-[[ "$out" == *"note: the pin is behind: the app FFI sources changed 10 min ago"* ]] || fail "the retried read dated the pin wrong: $out"
 
 echo "check-app-ffi-pin.test.sh: ok"

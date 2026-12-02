@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use super::{META_SCHEMA, RETIRED_AGENT_SESSION_IDS, SessionMeta};
 use crate::goal::{GoalState, GoalStatus};
 use serde_json::json;

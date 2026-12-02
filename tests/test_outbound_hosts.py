@@ -12,23 +12,17 @@ people"). Each host is a table row `| `host` | kind | what for |`, with kind one
   not-a-host   a string that only looks like a host name: a file name, a bundle id, a symbol name
 
 The scan reads NEXT's source (SCAN, minus test, mock and fixture files and Rust #[cfg(test)] modules, the same
-rules as tests/test_classic_cloud_routes.py) with comments blanked, and finds three forms:
+rules as tests/test_classic_cloud_routes.py) with comments blanked, and finds two forms:
 
   url    a URL's host: "https://api.example.dev/x", `wss://${x}` has none, "https://KEY@host/1" gives host
   bare   a string literal that is a lowercase host name and nothing else ("presence.cmux.dev", "ssh.github.com"),
-         ending in one of BARE_TLDS and not starting with one (a bundle id: "com.cmuxterm.app")
-  built  either form with a placeholder (`\\(x)`, `${x}`, `{x}`) in the host and two fixed labels after it:
-         "https://${site}.atlassian.net" gives `*.atlassian.net`; a host that is all placeholders is not seen
+         ending in one of BARE_TLDS and not starting with one (a bundle id: "com.cmuxterm.app"); a host the code
+         builds from parts is not seen (docs/privacy.md says so)
 
 Reserved names (RFC 2606 and 6761: .example, .test, .invalid, .localhost, example.com), local names (.local, .lan,
 .internal, .home.arpa) and IP addresses are never listed. The test fails when code names a host with no row (add
 the row, saying what the app sends there), when a row's host is no longer in the code (remove it, so the list stays
 exact), on a row with an unknown kind or no reason, and on a host listed twice.
-
-On a pull request (CMUX_GUARDS_BASE_SHA set) the scan reads only the files the change touched, at the base and at
-the head (tests/guard_delta.py): a host they name with no row fails, and a host they stopped naming, or a row the
-change added or removed, is looked up across the tree with a git grep for its fixed text. A change to RULES scans
-everything, as a run with no base does.
 
 Run it: python3 tests/test_outbound_hosts.py. List the hosts and where they are: python3 tests/test_outbound_hosts.py --print
 """
@@ -42,16 +36,13 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import guard_delta  # noqa: E402
 from test_classic_cloud_routes import clean, in_scope  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "privacy.md"
 KINDS = ("connects", "opens", "identifier", "example", "not-a-host")
 SCAN = {
-    # The customize templates are app code too: an installed widget runs in NEXT's app host and fetches through it.
-    "include": ["Packages/macOS/CmuxNext/", "Packages/Shared/", "cmux-tui/", "webviews/src/", "cmux-next-ios/",
-                "skills/cmux-customization/templates/"],
+    "include": ["Packages/macOS/CmuxNext/", "Packages/Shared/", "cmux-tui/", "webviews/src/", "cmux-next-ios/"],
     # Servers and developer tools, not the app: relays and the iPhone push backend run on our side.
     "exclude": ["cmux-tui/relays/", "cmux-next-ios/backend/", "/tools/", "/src/bin/", "/benches/",
                 "/typed_corpus.rs", "/hot_bench.rs", "/smoke.ts", "Fixture.swift", "/Mock", "/prototype/"],
@@ -67,20 +58,8 @@ BARE_TLDS = ("com", "net", "org", "dev", "io", "ai", "app", "sh", "so", "gg", "c
              "jp", "fr", "ca", "cn", "ru", "br", "gov", "xyz", "ly", "fm", "eu", "nl", "se", "ch", "au", "nz", "kr",
              "tw", "hk", "sg")
 BARE = re.compile(rf"""(?<![\w\\])(["'`])((?:{LABEL}\.)+(?:{"|".join(BARE_TLDS)}))(?:\1|[/:])""")
-# A host built from parts: a Swift `\(x)`, JS `${x}` or Rust format `{x}` placeholder in a host whose last two
-# labels are fixed text ("https://${site}.atlassian.net", "https://preview-{n}.debussy.workers.dev"). Each
-# placeholder reads as `*`, and the doc lists the pattern (`*.atlassian.net`). A host whose only fixed part is its
-# TLD (`www.\(typed).com`) names no one: it is what a person typed.
-PLACEHOLDER = re.compile(r"\\\((?:[^()\n]|\((?:[^()\n]|\([^()\n]*\))*\))*\)|\$\{[^{}\n]*\}|\{[\w:?.]*\}")
-HOLE = "\x01"
-PART = rf"(?:[a-z0-9-]|{HOLE})"
-BUILT = rf"(?=[a-z0-9.-]*{HOLE})(?:{PART}+\.)+{LABEL}\.{LABEL}"
-URL_BUILT = re.compile(rf"(?<![\w.+-])(?:https?|wss?)://(?:[^\s/@\"'`<>()\\]+@)?({BUILT})(?![\w.{HOLE}-])", re.I)
-BARE_BUILT = re.compile(rf"""(["'`])((?=[a-z0-9.-]*{HOLE})(?:{PART}+\.)+{LABEL}\.(?:{"|".join(BARE_TLDS)}))(?:\1|[/:])""")
 RESERVED = re.compile(r"(^|\.)(example|test|invalid|localhost|local|lan|internal|home\.arpa)$"
                       r"|(^|\.)example\.(com|net|org)$|^\d+(\.\d+){3}$")
-# A change to one of these scans everything: the scanner's own rules (guard_delta.py adds itself).
-RULES = ["tests/test_outbound_hosts.py", "tests/test_classic_cloud_routes.py"]
 ROW = re.compile(r"^\|\s*`([^`]+)`\s*\|\s*([\w-]+)\s*\|\s*(.*?)\s*\|\s*$")
 PREFILTER = ("://", *(f".{tld}" for tld in BARE_TLDS))
 
@@ -90,21 +69,16 @@ def hosts_in(text: str, rel: str) -> dict[str, list[int]]:
     code = clean(text, Path(rel).suffix)
     out: dict[str, list[int]] = {}
 
-    def add(host: str, at: int, text: str = code) -> None:
+    def add(host: str, at: int) -> None:
         host = host.lower().rstrip(".")
         if not RESERVED.search(host):
-            out.setdefault(host, []).append(text.count("\n", 0, at) + 1)
+            out.setdefault(host, []).append(code.count("\n", 0, at) + 1)
 
-    built = PLACEHOLDER.sub(HOLE, code)  # a placeholder is on one line, so each match keeps its line
-    for m in URL.finditer(built):  # with placeholders out, "https://\\(token)@api.cmux.dev" gives its host
-        add(m.group(1), m.start(), built)
+    for m in URL.finditer(code):
+        add(m.group(1), m.start())
     for m in BARE.finditer(code):
         if m.group(2).split(".", 1)[0] not in BARE_TLDS:  # a reverse-DNS bundle id or log subsystem: com.cmuxterm.app
             add(m.group(2), m.start())
-    for pattern in (URL_BUILT, BARE_BUILT):
-        for m in pattern.finditer(built):
-            if HOLE in m.group(pattern.groups):
-                add(re.sub(f"{HOLE}+", "*", m.group(pattern.groups)), m.start(), built)
     return out
 
 
@@ -134,52 +108,6 @@ def scan(root: Path = ROOT) -> dict[str, dict[str, list[int]]]:
     return found
 
 
-def found_in(texts: dict[str, str]) -> dict[str, dict[str, list[int]]]:
-    """``scan`` of the given {file: text}, the files outside SCAN left out."""
-    found: dict[str, dict[str, list[int]]] = {}
-    for rel, text in sorted(texts.items()):
-        if in_scope(rel, SCAN):
-            for host, lines in hosts_in(text, rel).items():
-                found.setdefault(host, {})[rel] = lines
-    return found
-
-
-def named_anywhere(hosts: set[str], root: Path = ROOT) -> dict[str, dict[str, list[int]]]:
-    """``scan`` for just `hosts`. A found host is text in its file (any case): a URL or bare host as written, a
-    built one (`*.atlassian.net`) as the part after its last placeholder. So a git grep for that text finds every
-    file that can name it, and the scan of those files says which do."""
-    if not hosts:
-        return {}
-    argv = ["git", "-C", str(root), "grep", "-I", "-l", "-z", "-i", "-F"]
-    for host in sorted(hosts):
-        argv += ["-e", host.rsplit("*", 1)[-1]]
-    p = subprocess.run([*argv, "--", *SCAN["include"]], capture_output=True)
-    if p.returncode not in (0, 1):
-        raise RuntimeError(p.stderr.decode(errors="replace"))
-    rels = [rel for rel in p.stdout.decode().split("\0") if rel and in_scope(rel, SCAN)]
-    return {h: where for h, where in found_in(guard_delta.text_at_head(rels, root)).items() if h in hosts}
-
-
-def change_problems(base: str, paths: list[str], doc: str, root: Path = ROOT) -> list[str] | None:
-    """``problems`` for what the change since `base` added, reading only the files it touched (None: no base doc).
-
-    A host a changed file names now is found. Any other host is named or not as on the base, except a host the
-    changed files named there and no longer do, and a row the doc added or removed: those are looked up
-    (``named_anywhere``). A problem the base already had in a file the change left alone is not reported."""
-    rel_doc = DOC.relative_to(ROOT).as_posix()
-    base_doc = guard_delta.blobs_at(base, [rel_doc], root).get(rel_doc)
-    if base_doc is None:
-        return None
-    rows, _ = listed(doc)
-    base_rows, _ = listed(base_doc)
-    scoped = [p for p in paths if in_scope(p, SCAN)]
-    head = found_in(guard_delta.text_at_head(scoped, root))
-    was = found_in(guard_delta.blobs_at(base, scoped, root))
-    unsure = (set(was) | (set(rows) ^ set(base_rows))) - set(head)
-    found = {**named_anywhere(unsure, root), **head}
-    return problems(found, doc, stale_of=unsure)
-
-
 def listed(doc: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
     """({host: (kind, reason)}, problems) from the doc's table rows."""
     rows: dict[str, tuple[str, str]] = {}
@@ -199,31 +127,16 @@ def listed(doc: str) -> tuple[dict[str, tuple[str, str]], list[str]]:
     return rows, bad
 
 
-def problems(found: dict[str, dict[str, list[int]]], doc: str, stale_of: set[str] | None = None) -> list[str]:
-    """Every host in `found` needs a row, and a row whose host is not in `found` is stale. `stale_of`: `found` is
-    not every host the code names but every one of these it names, so only rows for these can be stale."""
+def problems(found: dict[str, dict[str, list[int]]], doc: str) -> list[str]:
     rows, out = listed(doc)
     for host, where in sorted(found.items()):
         if host not in rows:
             rel, lines = sorted(where.items())[0]
             more = f" (and {len(where) - 1} more files)" if len(where) > 1 else ""
             out.append(f"{host}: not in docs/privacy.md, named at {rel}:{lines[0]}{more}")
-    stale = set(rows) - set(found)
-    for host in sorted(stale if stale_of is None else stale & stale_of):
+    for host in sorted(set(rows) - set(found)):
         out.append(f"{host}: listed in docs/privacy.md but no longer in NEXT's code; remove its row")
     return out
-
-
-def check(root: Path = ROOT) -> list[str]:
-    """The guard: the changed files only on a pull request, else the whole scan."""
-    base = guard_delta.base_commit(root)
-    paths = guard_delta.changed(RULES, root, base) if base else None
-    if paths is not None:
-        bad = change_problems(base, paths, DOC.read_text(), root)
-        if bad is not None:
-            guard_delta.note("outbound hosts", base, paths)
-            return bad
-    return problems(scan(root), DOC.read_text())
 
 
 HOW = ("every host NEXT's code names has a row in docs/privacy.md: `| `host` | kind | what the app sends there |`, "
@@ -232,7 +145,7 @@ HOW = ("every host NEXT's code names has a row in docs/privacy.md: `| `host` | k
 
 class OutboundHosts(unittest.TestCase):
     def test_every_host_is_listed(self):
-        bad = check()
+        bad = problems(scan(), DOC.read_text())
         self.assertEqual(bad, [], f"outbound host guard ({HOW}):\n  " + "\n  ".join(bad))
 
     def test_scanned_paths_exist(self):
@@ -259,23 +172,6 @@ class Matcher(unittest.TestCase):
                          {"twitch.tv", "bbc.co.uk"})
         self.assertEqual(self.hosts('let u = "http://cmux-lawrences-mac-mini.tail137216.ts.net:31415"'),
                          {"cmux-lawrences-mac-mini.tail137216.ts.net"})
-
-    def test_hosts_built_from_parts_are_found(self):
-        self.assertEqual(self.hosts("site = `https://${site}.atlassian.net`;", "webviews/src/a.ts"), {"*.atlassian.net"})
-        self.assertEqual(self.hosts('format!("https://cmux-api-preview-{number}.debussy.workers.dev")',
-                                    "cmux-tui/x/src/a.rs"), {"cmux-api-preview-*.debussy.workers.dev"})
-        self.assertEqual(self.hosts('let h = "\\(team.slug(for: "x")).presence.cmux.dev"'), {"*.presence.cmux.dev"})
-        self.assertEqual(self.hosts('let u = "https://\\(token)@api.cmux.dev/v1"'), {"api.cmux.dev"})
-        # A JS regex literal with `//` in it is not a comment: the host after it on the line is still read.
-        self.assertEqual(self.hosts("if (!/^https:\\/\\//.test(s)) s = `https://${s}.atlassian.net`;",
-                                    "webviews/src/a.ts"), {"*.atlassian.net"})
-        for source in ('let u = "https://\\(host)/v1"',            # all parts: a host someone configured
-                       'resolver.url(for: "www.\\(typed).com")',   # only a TLD fixed: what a person typed
-                       'let f = "\\(name).app"',
-                       'format!("{run_id}.sh")',
-                       'let s = "\\(name).session.json"'):
-            with self.subTest(source=source):
-                self.assertEqual(self.hosts(source), set())
 
     def test_comments_reserved_names_and_non_hosts_are_skipped(self):
         for source in ('// see https://cmux.com/docs\nlet x = 1',

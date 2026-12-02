@@ -18,13 +18,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { chromium } from "./browsers";
-import type { Browser, CDPSession, Page } from "playwright";
+import { chromium, type Browser, type CDPSession, type Page } from "playwright";
 import type { EventRecord } from "../src/agent-session/acpmux/direct";
 import { loadTurn, sourceFile } from "../src/agent-session/acpmux/loadFixture";
 import { perfRow, TARGET_MS } from "./perfRow";
 import { toRecord, type Step } from "./replayLogs";
-import { sharedPaneDir } from "./support/sharedBuilds";
 
 const argv = process.argv.slice(2);
 const flag = (name: string) => {
@@ -428,18 +426,14 @@ if (import.meta.main) {
       },
     });
     releases.push(() => daemon.stop(true));
-    // Under bench/web-ui-suite.ts, the suite's one pane build of the run (bench/support/sharedBuilds.ts).
-    const variant = Boolean(PROFILE);
-    const shared = sharedPaneDir({ variant });
-    const out = shared ?? fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "tool-call-burst-bench-"));
-    if (!shared) releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
+    const out = fs.mkdtempSync(path.join(process.env.TMPDIR ?? os.tmpdir(), "tool-call-burst-bench-"));
+    releases.push(() => fs.rmSync(out, { recursive: true, force: true }));
     const { build } = await import("vite");
-    if (!shared)
-      await build({
-        configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
-        build: { outDir: out, emptyOutDir: true, ...(variant ? { minify: false } : {}) },
-        logLevel: "error",
-      });
+    await build({
+      configFile: path.join(webviews, "vite.config.acpmux-pane.mjs"),
+      build: { outDir: out, emptyOutDir: true, ...(PROFILE ? { minify: false } : {}) },
+      logLevel: "error",
+    });
     const statics = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -451,10 +445,13 @@ if (import.meta.main) {
     });
     releases.push(() => statics.stop(true));
     const browser = await chromium.launch({
+      ...(process.env.CMUX_CHROME_HEADLESS_SHELL
+        ? { executablePath: process.env.CMUX_CHROME_HEADLESS_SHELL }
+        : { channel: "chrome" }),
       headless: true,
     });
     releases.push(() => browser.close());
-    const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&scheme=cmux&session=${sessionId}`;
+    const url = `http://127.0.0.1:${statics.port}/#endpoint=${encodeURIComponent(`ws://127.0.0.1:${daemon.port}/`)}&token=t&session=${sessionId}`;
     for (const pace of PACES) {
       const rounds: Round[] = [];
       for (let index = 0; index < ROUNDS; index += 1) rounds.push(await round(browser, url, pace.gap));

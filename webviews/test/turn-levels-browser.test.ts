@@ -1,6 +1,6 @@
 // l10n-allow-file: browser fixtures and measurement diagnostics.
 // The turn's two levels in Chromium (TurnLevels.gallery.ts): the opened outer "Worked for" line
-// names the elapsed time, each run between the agent's asides has its own line and count, and an inner
+// counts every call, each run between the agent's asides has its own line and count, and an inner
 // line the reader opens stays open while the outer stays open. Writes each arm's capture to
 // $FAST_CHECKS_OUT for the PR (Leo, 2026-11-07: "do you think we should distinguish the absolute top
 // level one versus the inner ones that are interrupted by your little asides in between?").
@@ -10,7 +10,6 @@ import path from "node:path";
 import { chromium, type Browser } from "playwright";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
-import { pinLiveTurnRuns } from "./support/liveTurnRuns";
 
 await requireBrowserLane("turn-levels-browser.test.ts", async () => {
   setDefaultTimeout(180_000);
@@ -41,15 +40,11 @@ await requireBrowserLane("turn-levels-browser.test.ts", async () => {
 
   for (const variant of ["outer-line", "indented", "guide", "live"])
     for (const colorScheme of ["light", "dark"])
-      test(`${variant} (${colorScheme}): the outer line times the turn, each run between asides counts its own`, async () => {
+      test(`${variant} (${colorScheme}): the outer line counts the turn, each run between asides its own`, async () => {
         const page = await browser.newPage({ viewport: { width: 760, height: 900 }, deviceScaleFactor: 2 });
         const errors: string[] = [];
         page.on("pageerror", (error) => errors.push(error.message));
         try {
-          const live = variant === "live";
-          // The live case clicks a finished run while its turn runs: the `runs` arm of live-turn-work, since the
-          // shipped `open` keeps every finished call on its own line until the turn ends (#48766).
-          if (live) await pinLiveTurnRuns(page);
           const port = (gallery.httpServer!.address() as { port: number }).port;
           await page.goto(
             `http://127.0.0.1:${port}` + galleryFrame(entry, { variant, colorScheme, frame: "component" }),
@@ -63,34 +58,37 @@ await requireBrowserLane("turn-levels-browser.test.ts", async () => {
           console.log(`TURN_LEVELS ${JSON.stringify({ variant, colorScheme, runs })}`);
           const outers = (await page.locator(".cv-worked").allTextContents()).join(" | ");
           console.log(`TURN_LEVELS_OUTER ${variant} ${outers}`);
+          // The running turn folds nothing until it ends (cmux#38339): no outer line, no run line;
+          // each call is in sight in its open group (the read between the first run's commands its
+          // own row), and each aside is its own paragraph, not yet a note in a run.
+          const live = variant === "live";
           if (live) {
-            expect(runs).toEqual(["Ran 4 commands and read a file", "Ran 3 commands"]);
-            expect(await page.locator(".cv-tool.is-run").count()).toBe(2);
-            expect(await page.locator('.cv-tool.is-run[aria-expanded="true"]').count()).toBe(0);
-            expect(await page.locator("output.cv-thinking").count()).toBe(1);
+            expect(runs).toEqual(["Ran 2 commands", "Ran 2 commands", "Ran 3 commands"]);
+            // The live line is the turn's only line (it draws as one too): no "Worked for" over the work.
             expect(outers).not.toContain("Worked for");
+            expect(await page.locator(".cv-tool-note").count()).toBe(0);
+            expect(await page.getByText("Approval recorded.", { exact: false }).count()).toBeGreaterThanOrEqual(1);
+            const states = await page
+              .locator(".cv-tool.is-run")
+              .evaluateAll((lines) => lines.map((line) => line.getAttribute("aria-expanded")));
+            expect(states).toEqual(["true", "true", "true"]);
           } else {
             // 4 commands and a read, then 3 commands after the first aside; the lone call after the
             // second aside is a row of its own.
             expect(runs).toEqual(["Ran 4 commands and read a file", "Ran 3 commands"]);
             const outer = (await page.locator(".cv-worked").textContent())?.trim() ?? "";
-            // worked-line's default arm, `outcome`, says what the turn did after its time.
-            expect(outer).toBe("Worked for 2m 17s · Ran 8 commands");
-            // Every commentary paragraph ends a run and draws as its own paragraph, never a note
-            // folded into a run (turns.ts, Codex parity #42247).
-            expect(await page.locator(".cv-tool-note").count()).toBe(0);
-            expect(await page.locator(".cv-md", { hasText: "Another short aside" }).count()).toBe(1);
+            expect(outer).toMatch(/^Worked for 2m 17s · 9 tool calls/);
+            expect(await page.locator(".cv-tool-note").count()).toBeGreaterThanOrEqual(1);
           }
           // Toggle the later line: it keeps the reader's state (the outer stays open around it). An
-          // ended and running turn's run lines both keep a reader's choice.
-          {
-            const later = page.locator(".cv-tool.is-run").nth(1);
-            await later.click();
-            expect(await later.getAttribute("aria-expanded")).toBe("true");
-            // Two painted frames: a regrouping or store write after the click would have drawn by then.
-            await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-            expect(await later.getAttribute("aria-expanded")).toBe("true");
-          }
+          // ended turn's run line opens; a running turn's open group closes.
+          const later = page.locator(".cv-tool.is-run").nth(1);
+          const toggled = live ? "false" : "true";
+          await later.click();
+          expect(await later.getAttribute("aria-expanded")).toBe(toggled);
+          // Two painted frames: a regrouping or store write after the click would have drawn by then.
+          await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+          expect(await later.getAttribute("aria-expanded")).toBe(toggled);
           if (output) await page.screenshot({ path: path.join(output, `turn-levels-${variant}-${colorScheme}.png`) });
           expect(errors).toEqual([]);
         } finally {

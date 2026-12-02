@@ -5,33 +5,20 @@ import { afterAll, afterEach, beforeAll, expect, mock, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { teardownDom } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { WatchedWorker } = await importWithDom(
-  () => import("../src/agent-session/acpmux/conversation/highlightWatchdog"),
-);
+import { WatchedWorker } from "../src/agent-session/acpmux/conversation/highlightWatchdog";
 
 let creates = 0;
 let renders = 0;
 let cleanups = 0;
 let poolWorks = true;
 const pool = { isWorkingPool: () => poolWorks };
-// mock.module replaces a module for every later file in the process, and mock.restore() does not undo
-// it: afterAll mocks both back to their real exports (else the next file's edit diff gets this fake pool
-// and @pierre/diffs throws "workerManager?.subscribeToThemeChanges is not a function").
-const HIGHLIGHT_POOL = "../src/agent-session/acpmux/conversation/highlightPool";
-const realHighlightPool = { ...(await import(HIGHLIGHT_POOL)) };
-const realDiffs = { ...(await import("@pierre/diffs")) };
-await mock.module(HIGHLIGHT_POOL, () => ({
+await mock.module("../src/agent-session/acpmux/conversation/highlightPool", () => ({
   paneHighlightPool: () => pool,
   onHighlightTimeout: () => () => {},
 }));
 await mock.module("@pierre/diffs", () => ({
   DIFFS_TAG_NAME: "diffs-container",
-  // The real one: a theme the app registers while this mock is in place (diffTheme.ts registers once per
-  // process) must reach Pierre's real registry, or a later file's diff finds no cmux-agent-dark loader.
-  registerCustomTheme: realDiffs.registerCustomTheme,
+  registerCustomTheme: () => {},
   File: class {
     options: Record<string, unknown>;
     constructor(options: Record<string, unknown>) {
@@ -95,11 +82,13 @@ afterEach(async () => {
   creates = renders = cleanups = 0;
   poolWorks = true;
 });
-afterAll(async () => {
+afterAll(() => {
   mock.restore();
-  await mock.module(HIGHLIGHT_POOL, () => realHighlightPool);
-  await mock.module("@pierre/diffs", () => realDiffs);
-  await teardownDom(saved, { window: dom.window, scope });
+  dom.window.close();
+  for (const [key, had, value] of saved) {
+    if (had) scope[key] = value;
+    else delete scope[key];
+  }
 });
 async function draw(node: React.ReactNode) {
   const { createRoot } = await import("react-dom/client");

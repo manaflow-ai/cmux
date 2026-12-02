@@ -19,10 +19,7 @@
 //! transcript before its first turn) makes the next scan read the folder again. Codex's writer-lock folder is read the same
 //! way: only when it changed (a thread opened or closed), and of it only the held locks; a thread
 //! with no rollout yet is tried again at each scan until it is listed. While the setting is off it
-//! sets no timer: it waits for the settings watch (`settings_watch.rs`) to see the settings file
-//! change (written in place, created later, replaced by rename) and then rereads the setting. It
-//! used to reread it every 15 s, which woke an idle daemon 4 times a minute. It ends when the
-//! daemon shuts down.
+//! only rereads the setting. It ends when the daemon shuts down.
 
 use super::Hub;
 use crate::claude_peers::Peer;
@@ -33,44 +30,26 @@ use std::time::{Duration, SystemTime};
 
 /// How often the registry folder's modification time is checked while the bridge is on.
 const SCAN: Duration = Duration::from_secs(2);
+/// How often the setting is reread while the bridge is off.
+const OFF: Duration = Duration::from_secs(15);
 
 impl Hub {
     /// Lists live desktop sessions as watched chats until the daemon shuts down.
     pub async fn desktop_bridge_loop(hub: Weak<Hub>) {
         let mut seen: Option<SystemTime> = None;
         let mut codex_seen: Option<SystemTime> = None;
-        let Some(mut settings) = hub.upgrade().map(|h| h.settings_changes.subscribe()) else {
-            return;
-        };
-        let mut was_on = false;
         loop {
             let Some(h) = hub.upgrade() else { return };
             if h.shutting_down() {
                 return;
             }
-            // Marked seen before the read: a change after it ends the wait below at once.
-            settings.borrow_and_update();
             let on =
                 tokio::task::spawn_blocking(crate::claude_peers::enabled).await.unwrap_or(false);
-            if on != was_on {
-                was_on = on;
-                tracing::info!("desktop bridge: {}", if on { "on" } else { "off" });
-            }
-            if !on {
+            if !on || !h.startup_settled() {
                 seen = None;
                 codex_seen = None;
                 drop(h);
-                // No timer while off: the next settings file change, or the hub's end.
-                if settings.changed().await.is_err() {
-                    return;
-                }
-                continue;
-            }
-            if !h.startup_settled() {
-                seen = None;
-                codex_seen = None;
-                drop(h);
-                tokio::time::sleep(SCAN).await;
+                tokio::time::sleep(if on { SCAN } else { OFF }).await;
                 continue;
             }
             let config = h.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).claude.clone();
@@ -184,16 +163,12 @@ impl Hub {
                 &stores,
                 listing.harness,
                 listing.agent_session_id,
-            );
-            let taken = |n: &str| sessions.values().any(|s| s.read_meta(|m| m.name == n));
+            )
+            .is_some();
+            let taken = |n: &str| sessions.values().any(|s| s.meta().name == n);
             (shown, unique_name(listing.base, listing.suffix, taken))
         };
-        // The listed process runs the conversation: its chat reads disconnected once it exits
-        // (`app_exit.rs`), a new process (a restarted app) included.
-        let pid =
-            listing.tags.get("origin.pid").and_then(Value::as_str).and_then(|p| p.parse().ok());
-        if let Some(shown) = shown {
-            self.follow_app(&shown, pid);
+        if shown {
             return Ok(None);
         }
         let req = super::NewRequest {
@@ -216,7 +191,6 @@ impl Hub {
         };
         let session = self.new_session(req).await.map_err(|e| e.message)?;
         self.set_tags(&session, listing.tags.as_object(), &[], None);
-        self.follow_app(&session, pid);
         Ok(Some(session))
     }
 }
@@ -279,18 +253,14 @@ impl Hub {
         let mut registered: Vec<String> = Vec::new();
         let (claude, codex): (Vec<(String, String)>, Vec<(String, String)>) = {
             let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            // Read each chat's three fields in place: copying every meta made a prompt cost
-            // grow with the number of chats, under the lock every `resolve` waits on.
             let chats = sessions.values().filter_map(|s| {
-                let (family, native) = s.read_meta(|meta| {
-                    let family = &meta.watching.as_ref()?.family;
-                    meta.tags.get("bridge").filter(|t| &t.value == family)?;
-                    Some((family.clone(), meta.agent_session_id.clone()))
-                })?;
+                let meta = s.meta();
+                let family = meta.watching.as_ref()?.family.clone();
+                meta.tags.get("bridge").filter(|t| t.value == family)?;
                 if super::register::is_registered(s) {
                     registered.push(s.id.clone());
                 }
-                Some((family, (s.id.clone(), native?)))
+                Some((family, (s.id.clone(), meta.agent_session_id?)))
             });
             let (claude, codex): (Vec<_>, Vec<_>) = chats
                 .filter(|(family, _)| family == "claude" || family == "codex")
@@ -302,7 +272,7 @@ impl Hub {
             return;
         }
         let homes = self.harness_homes.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let found = crate::stamp_pool::run(move || {
+        let found = tokio::task::spawn_blocking(move || {
             // A registered chat (`register.rs`) is bound whatever the setting says; with the
             // setting off, only registered chats are.
             let on = crate::claude_peers::enabled();
@@ -351,6 +321,7 @@ impl Hub {
             crate::codex_desktop::find(&homes.codex, &thread, &listed).map(|_| id.clone())
         })
         .await
+        .ok()
         .flatten();
         if let (Some(id), Some(mux)) =
             (found, prompt.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut))
@@ -450,6 +421,111 @@ pub(super) fn codex_tags_of(thread: &Thread) -> Value {
     tags
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "desktop_bridge_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn peer(name: Option<&str>) -> Peer {
+        Peer {
+            pid: 42,
+            session_id: "sid".into(),
+            cwd: Some(PathBuf::from("/Users/leo/fun/cmux")),
+            entrypoint: Some("claude-desktop".into()),
+            kind: Some("interactive".into()),
+            name: name.map(str::to_owned),
+            version: Some("2.1.310".into()),
+            socket: None,
+        }
+    }
+
+    #[test]
+    fn a_chat_is_named_by_the_session_else_its_folder() {
+        assert_eq!(name_of(&peer(Some("fix the sidebar"))), "fix the sidebar");
+        assert_eq!(name_of(&peer(None)), "desktop cmux");
+        assert_eq!(name_of(&peer(Some("  "))), "desktop cmux");
+    }
+
+    #[test]
+    fn a_name_another_chat_has_gets_the_pid() {
+        assert_eq!(unique_name("desktop cmux", "42", |_| false), "desktop cmux");
+        assert_eq!(unique_name("desktop cmux", "42", |n| n == "desktop cmux"), "desktop cmux (42)");
+        let both = |n: &str| n == "desktop cmux" || n == "desktop cmux (42)";
+        assert_eq!(unique_name("desktop cmux", "42", both), "desktop cmux (42) 2");
+    }
+
+    fn thread(name: Option<&str>) -> Thread {
+        Thread {
+            id: "01a1bf30-e092-7232-aca1-16444234c40f".into(),
+            originator: "codex_desktop".into(),
+            cwd: Some(PathBuf::from("/Users/leo/fun/cmux")),
+            name: name.map(str::to_owned),
+            title: Some("fix the sidebar".into()),
+            version: Some("0.164.0".into()),
+        }
+    }
+
+    #[test]
+    fn a_codex_chat_is_named_by_the_thread_else_its_folder_and_tagged_from_its_row() {
+        assert_eq!(codex_name_of(&thread(Some("sidebar"))), "sidebar");
+        assert_eq!(codex_name_of(&thread(None)), "codex cmux");
+        assert_eq!(
+            codex_tags_of(&thread(None)),
+            json!({"bridge": "codex", "origin": "codex_desktop", "origin.version": "0.164.0"})
+        );
+    }
+
+    #[test]
+    fn a_send_is_bound_only_to_the_chat_whose_live_app_is_its_ancestor() {
+        let chats = vec![("chat-1".to_owned(), "sid".to_owned())];
+        let live = vec![peer(None)];
+        let listed = vec!["claude-desktop".to_owned()];
+        let none = |_: &str, _: &Peer| false;
+        // acpmux (50) under bash (45) under the desktop session's claude (42).
+        assert_eq!(
+            bound_chat(&[50, 45, 42, 1], &chats, &live, &listed, &[], none).as_deref(),
+            Some("chat-1")
+        );
+        // Another process tree: nothing.
+        assert_eq!(bound_chat(&[50, 45, 7], &chats, &live, &listed, &[], none), None);
+        // An entrypoint the setting does not list: nothing.
+        assert_eq!(bound_chat(&[50, 42], &chats, &live, &["cli".to_owned()], &[], none), None);
+        // A live app with no chat the bridge made: nothing.
+        let other = vec![("chat-2".to_owned(), "other".to_owned())];
+        assert_eq!(bound_chat(&[50, 42], &other, &live, &listed, &[], none), None);
+        // A chat its session registered is bound whatever its entrypoint, by the process its
+        // registration recorded.
+        let recorded = |id: &str, p: &Peer| id == "chat-1" && p.pid == 42;
+        let registered = ["chat-1".to_owned()];
+        assert_eq!(
+            bound_chat(&[50, 42], &chats, &live, &["cli".to_owned()], &registered, recorded)
+                .as_deref(),
+            Some("chat-1")
+        );
+        // Repro: another process writes an entry naming the registered chat's session id; with
+        // the setting off it is not the recorded process, so its sends are not that chat's.
+        let forged = |_: &str, p: &Peer| p.pid == 99;
+        assert_eq!(
+            bound_chat(&[50, 42], &chats, &live, &["cli".to_owned()], &registered, forged),
+            None
+        );
+        // Repro: the forged entry names the default listed entrypoint (claude-desktop, the one
+        // `listed` holds here); a registered chat still binds only its recorded process.
+        assert_eq!(bound_chat(&[50, 42], &chats, &live, &listed, &registered, forged), None);
+    }
+
+    #[test]
+    fn a_bridged_sender_is_read_from_the_daemon_stamp() {
+        let params = json!({"_meta": {"acpmux": {BRIDGED_KEY: "chat-1"}}});
+        assert_eq!(bridged_sender(&params), Some("chat-1"));
+        assert_eq!(bridged_sender(&json!({})), None);
+    }
+
+    #[test]
+    fn provenance_tags_come_from_the_registry_entry() {
+        assert_eq!(
+            tags_of(&peer(None)),
+            json!({"bridge": "claude", "origin": "claude-desktop", "origin.pid": "42", "origin.version": "2.1.310"})
+        );
+    }
+}

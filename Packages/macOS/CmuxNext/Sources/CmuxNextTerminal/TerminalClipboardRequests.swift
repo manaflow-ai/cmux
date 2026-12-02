@@ -64,35 +64,9 @@ final class TerminalClipboardRequests {
             Self.complete(surface, text: "", available: ["text/plain"], state: state, confirmed: false)
             return GHOSTTY_CLIPBOARD_READ_STARTED
         }
-        if imagePaste, wantsText {
-            let contents = TerminalPasteboardContents(pasteboard: pasteboard)
-            if let text = TerminalPasteboard.pasteText(from: contents), !text.isEmpty {
-                Self.complete(surface, text: text, available: listAvailable ? ["text/plain"] : [], state: state, confirmed: false)
-                return GHOSTTY_CLIPBOARD_READ_STARTED
-            }
-            guard TerminalPasteboard.hasImageData(contents) else {
-                if !listAvailable { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
-                Self.complete(surface, text: nil, available: [], state: state, confirmed: false)
-                return GHOSTTY_CLIPBOARD_READ_STARTED
-            }
-            // The image is encoded (a TIFF becomes a PNG; hang-watch 3cbda935f7) and goes to disk off the main
-            // thread (a stalled disk would stall main); the read completes after, as a confirmation dialog's does.
-            let directory = TerminalPasteboard.imageDirectory
-            Task { [weak self] in
-                let file = await Task.detached(priority: .userInitiated) {
-                    TerminalPasteboard.imageData(from: contents).flatMap {
-                        TerminalPastedImageFile.write($0.data, fileExtension: $0.fileExtension, directory: directory)
-                    }
-                }.value
-                let text = file.map { TerminalPasteboard.shellEscaped($0.path) }
-                guard let self, let surface = self.view?.surface else { return }
-                Self.complete(surface, text: text, available: listAvailable && text != nil ? ["text/plain"] : [],
-                              state: state, confirmed: false)
-            }
-            return GHOSTTY_CLIPBOARD_READ_STARTED
-        }
-        let text: String? = if imagePaste,
-                  TerminalPasteboard.pasteText(from: pasteboard) == nil,
+        let text: String? = if imagePaste, wantsText {
+            TerminalPasteboard.pasteTextSavingImage(from: pasteboard)
+        } else if imagePaste, TerminalPasteboard.pasteText(from: pasteboard) == nil,
                   TerminalPasteboard.hasImage(pasteboard) {
             ""
         } else {
@@ -138,8 +112,6 @@ final class TerminalClipboardRequests {
     /// it asks for confirmation only when the user set `ask` (and drops the
     /// write for `deny`), so an unconfirmed write is committed silently.
     func write(items: [TerminalClipboardItem], location: TerminalPasteboardLocation, requiresConfirmation: Bool) {
-        // Nothing to copy: no write, and no dialog asking to copy nothing.
-        guard !TerminalPasteboard.isBlank(items) else { return }
         switch Self.writeDecision(userInitiated: userClipboardWriteInProgress,
                                   requiresConfirmation: requiresConfirmation) {
         case .write:
@@ -231,22 +203,22 @@ final class TerminalClipboardRequests {
         let message: String
         switch kind {
         case .paste:
-            title = String(localized: "terminal.clipboard.paste.title", defaultValue: "Paste into the terminal?", bundle: .localizedModule)
-            message = String(localized: "terminal.clipboard.paste.message", defaultValue: "The text contains line breaks and may run commands immediately.", bundle: .localizedModule)
+            title = String(localized: "terminal.clipboard.paste.title", defaultValue: "Paste into the terminal?", bundle: .module)
+            message = String(localized: "terminal.clipboard.paste.message", defaultValue: "The text contains line breaks and may run commands immediately.", bundle: .module)
         case .osc52Read:
-            title = String(localized: "terminal.clipboard.read.title", defaultValue: "Allow a program to read the clipboard?", bundle: .localizedModule)
-            message = String(localized: "terminal.clipboard.read.message", defaultValue: "A program running in this terminal asked for the clipboard contents.", bundle: .localizedModule)
+            title = String(localized: "terminal.clipboard.read.title", defaultValue: "Allow a program to read the clipboard?", bundle: .module)
+            message = String(localized: "terminal.clipboard.read.message", defaultValue: "A program running in this terminal asked for the clipboard contents.", bundle: .module)
         case .osc52Write:
-            title = String(localized: "terminal.clipboard.write.title", defaultValue: "Allow a program to change the clipboard?", bundle: .localizedModule)
-            message = String(localized: "terminal.clipboard.write.message", defaultValue: "A program running in this terminal wants to copy text to the clipboard.", bundle: .localizedModule)
+            title = String(localized: "terminal.clipboard.write.title", defaultValue: "Allow a program to change the clipboard?", bundle: .module)
+            message = String(localized: "terminal.clipboard.write.message", defaultValue: "A program running in this terminal wants to copy text to the clipboard.", bundle: .module)
         }
         let limit = 2_000
         let preview = text.count > limit ? String(text.prefix(limit)) + "…" : text
-        return CmuxDialogSpec(usesTransientMaterial: true,
+        return CmuxDialogSpec(
             title: title, lines: [message], fields: [.preview(preview)],
             buttons: [
-                CmuxDialogButton(id: "deny", title: String(localized: "terminal.clipboard.deny", defaultValue: "Deny", bundle: .localizedModule), role: .cancel),
-                CmuxDialogButton(id: "allow", title: String(localized: "terminal.clipboard.allow", defaultValue: "Allow", bundle: .localizedModule),
+                CmuxDialogButton(id: "deny", title: String(localized: "terminal.clipboard.deny", defaultValue: "Deny", bundle: .module), role: .cancel),
+                CmuxDialogButton(id: "allow", title: String(localized: "terminal.clipboard.allow", defaultValue: "Allow", bundle: .module),
                                  role: kind == .paste ? .default : .normal),
             ],
             identifier: "cmux.dialog.terminalClipboard")

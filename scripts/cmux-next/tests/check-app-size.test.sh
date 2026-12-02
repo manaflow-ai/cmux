@@ -5,7 +5,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib/git-fixture.sh"  # turns off git's ba
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 tmp="$(mktemp -d)"
-git_fixture_trap_exit 'rm -rf "$tmp"'
+trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/Packages/macOS/CmuxNext/Sources/CmuxNextApp" "$tmp/scripts/cmux-next"
 cp "$root_dir/scripts/cmux-next/check-app-size.sh" "$tmp/scripts/cmux-next/"

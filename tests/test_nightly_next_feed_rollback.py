@@ -12,17 +12,11 @@ import sys
 import tempfile
 import unittest
 
-import yaml
-
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/nightly_next_feed_rollback.py"
-# One module object per file (tests/test_script_module_loads.py): the name another test imports it by, reused when
-# that test loaded it first.
-rollback = sys.modules.get("nightly_next_feed_rollback")
-if rollback is None:
-    spec = importlib.util.spec_from_file_location("nightly_next_feed_rollback", SCRIPT)
-    rollback = importlib.util.module_from_spec(spec)
-    sys.modules["nightly_next_feed_rollback"] = rollback
-    spec.loader.exec_module(rollback)
+spec = importlib.util.spec_from_file_location("feed_rollback", SCRIPT)
+rollback = importlib.util.module_from_spec(spec)
+sys.modules["feed_rollback"] = rollback
+spec.loader.exec_module(rollback)
 
 GUARD = Path(__file__).resolve().parents[1] / "scripts/ci/nightly-next-guard.py"
 BASE = "https://github.com/manaflow-ai/cmux/releases/download/nightly-next/"
@@ -329,12 +323,7 @@ class WorkflowTests(unittest.TestCase):
         return self.text[start:start + 1 + nxt.start()] if nxt else self.text[start:]
 
     def test_no_pulled_json_failure_is_hidden(self):
-        # Only the host-mirror checkout steps may fail soft: their fallback is the github.com checkout.
-        doc = yaml.safe_load(self.text)
-        soft = [s.get("name") for j in doc["jobs"].values() for s in [j, *j.get("steps", [])]
-                if "continue-on-error" in s and s.get("id") != "mirror-action"
-                and s.get("uses") != "./.github/actions/mirror-checkout"]
-        self.assertEqual(soft, [], "a failed pulled.json write must leave the run red")
+        self.assertFalse("continue-on-error" in self.text, "a failed pulled.json write must leave the run red")
 
     def test_pulled_json_is_its_own_job_that_a_rerun_reaches(self):
         job = self.job("pulled-json")

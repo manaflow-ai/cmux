@@ -36,8 +36,7 @@ pub enum RowWrite {
         table: String,
         key: String,
     },
-    /// A write kind this build does not know: a mirror that keeps rows
-    /// resyncs from a snapshot; a relay (no rows) skips it and counts it.
+    /// A write kind this build does not know: the mirror resyncs from a snapshot.
     #[serde(other)]
     Unknown,
 }

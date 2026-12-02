@@ -5,9 +5,8 @@
 //! frame from its own client.
 //!
 //! Bounds: a line from acpmux is at most [`MAX_LINE_BYTES`] (a longer one
-//! ends the link), and every call has a deadline. Any number of calls may
-//! wait for a reply: each is one map entry and one one-slot channel, with its
-//! caller's thread blocked on it. Notifications go to one handler on the reader
+//! ends the link), at most [`MAX_IN_FLIGHT`] calls wait for a reply, and
+//! every call has a deadline. Notifications go to one handler on the reader
 //! thread, which may block (backpressure): acpmux then fills its own bounded
 //! per-connection queue and reports `_acpmux/lagged`.
 
@@ -17,29 +16,14 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 #[path = "agent_message_acpmux.rs"]
 mod agent_message_acpmux;
-#[path = "chat_marks.rs"]
-pub(crate) mod chat_marks;
 
-#[path = "agent_session_list_gate.rs"]
-pub(crate) mod list_gate;
-#[cfg(test)]
-#[path = "agent_session_list_gate_tests.rs"]
-mod list_gate_tests;
-#[cfg(all(test, unix))]
-#[path = "agent_session_list_scan_tests.rs"]
-mod list_scan_tests;
-#[path = "agent_session_list_source.rs"]
-pub(crate) mod list_source;
-#[cfg(test)]
-#[path = "agent_session_list_source_tests.rs"]
-mod list_source_tests;
 #[cfg(test)]
 #[path = "agent_session_link_tests.rs"]
 mod tests;
@@ -48,6 +32,8 @@ mod tests;
 /// records with big tool outputs stays under it (the daemon then trims the
 /// page to `MAX_PAGE_BYTES` for its client); a longer line ends the link.
 pub(super) const MAX_LINE_BYTES: usize = 32 << 20;
+/// Calls waiting for a reply on one link.
+pub(super) const MAX_IN_FLIGHT: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const THREAD_STACK_BYTES: usize = 256 * 1024;
 
@@ -76,6 +62,8 @@ pub(crate) enum LinkError {
     /// The socket is gone or never connected.
     Closed,
     Timeout,
+    /// Too many calls wait already.
+    Busy,
     /// acpmux answered with an error: its message (for the daemon log
     /// only) and its `data` (`Null` without one).
     Rpc(String, Value),
@@ -129,8 +117,6 @@ pub(crate) struct AcpmuxLink {
     /// A reply waited for past its call's timeout ([`AcpmuxLink::call_while_alive_or_late`]): `close`
     /// leaves the socket open for it, and the wait closes it when it ends.
     late: AtomicBool,
-    /// The capability ids this acpmux serves, read once (`list_gate`'s `capabilities`).
-    capabilities: OnceLock<Vec<String>>,
 }
 
 impl AcpmuxLink {
@@ -149,7 +135,6 @@ impl AcpmuxLink {
             next_id: AtomicU64::new(1),
             closed: Arc::new(AtomicBool::new(false)),
             late: AtomicBool::new(false),
-            capabilities: OnceLock::new(),
         });
         let pending = link.pending.clone();
         let closed = link.closed.clone();
@@ -260,9 +245,9 @@ impl AcpmuxLink {
                 return Err(LinkError::Timeout);
             }
             match self.call(LIVENESS_PROBE, json!({}), patience.probe.min(left)) {
-                // Answered or refused.
+                // Answered, refused, or a link with every slot taken by other live calls.
                 Ok(_)
-                | Err(LinkError::Rpc(..) | LinkError::MethodNotFound(_))
+                | Err(LinkError::Rpc(..) | LinkError::MethodNotFound(_) | LinkError::Busy)
                 | Err(LinkError::BadList(_)) => {}
                 Err(LinkError::Closed) => {
                     // The answer may have come just before the close.
@@ -288,6 +273,9 @@ impl AcpmuxLink {
         let (sender, receiver) = sync_channel(1);
         {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.len() >= MAX_IN_FLIGHT {
+                return Err(LinkError::Busy);
+            }
             pending.insert(id, sender);
         }
         let frame = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
@@ -380,39 +368,6 @@ impl AcpmuxLink {
             .map_err(|_| LinkError::Closed)
     }
 
-    /// Sends a request whose reply goes to `reply` (a closed link sends it `Closed`), and answers
-    /// its id; the caller [`AcpmuxLink::forget`]s it once it stops listening, and a reply after
-    /// that is dropped. Its caller bounds how many it holds
-    /// (a prompt's, while it waits for `prompt_accepted`, `agent_session_attach::submit_prompt`).
-    pub(super) fn send_replying_to(
-        &self,
-        method: &str,
-        params: Value,
-        reply: SyncSender<Result<Value, LinkError>>,
-    ) -> Result<u64, LinkError> {
-        if self.closed.load(Ordering::Acquire) {
-            return Err(LinkError::Closed);
-        }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        self.pending.lock().unwrap_or_else(|e| e.into_inner()).insert(id, reply);
-        if self
-            .write(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
-            .is_err()
-        {
-            self.forget(id);
-            return Err(LinkError::Closed);
-        }
-        Ok(id)
-    }
-
-    /// Sends a request now and hands back its answer to wait for later ([`InFlight::wait`]), so a
-    /// caller overlaps it with another call on this link instead of paying the two round trips in
-    /// turn (a Cloud start's Auto move and its family read, `agent_session_start`).
-    pub(super) fn begin(&self, method: &str, params: Value) -> Result<InFlight<'_>, LinkError> {
-        let (id, receiver) = self.send(method, params)?;
-        Ok(InFlight { link: self, id, receiver })
-    }
-
     /// Sends a notification (no reply).
     pub(super) fn notify(&self, method: &str, params: Value) -> Result<(), LinkError> {
         if self.closed.load(Ordering::Acquire) {
@@ -441,7 +396,7 @@ impl AcpmuxLink {
         stream.flush()
     }
 
-    pub(super) fn forget(&self, id: u64) {
+    fn forget(&self, id: u64) {
         self.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
 }
@@ -556,7 +511,7 @@ impl crate::mux::Mux {
     ) -> HashMap<String, Option<String>> {
         let mut keys: HashMap<String, Option<String>> =
             sessions.iter().map(|session| (session.clone(), None)).collect();
-        let Some(socket) = self.control_clients().agent_sessions.socket() else { return keys };
+        let Some(socket) = self.control_clients.agent_sessions.socket() else { return keys };
         if sessions.is_empty() {
             return keys;
         }
@@ -581,26 +536,5 @@ impl crate::mux::Mux {
         }
         link.close();
         keys
-    }
-}
-
-/// A request [`AcpmuxLink::begin`] sent, its answer not yet read. Dropped unread, its slot is
-/// forgotten, as a timed-out [`AcpmuxLink::call`]'s is.
-pub(super) struct InFlight<'a> {
-    link: &'a AcpmuxLink,
-    id: u64,
-    receiver: Receiver<Result<Value, LinkError>>,
-}
-
-impl InFlight<'_> {
-    /// Waits up to `timeout` more for the answer.
-    pub(super) fn wait(self, timeout: Duration) -> Result<Value, LinkError> {
-        self.receiver.recv_timeout(timeout).unwrap_or(Err(LinkError::Timeout))
-    }
-}
-
-impl Drop for InFlight<'_> {
-    fn drop(&mut self) {
-        self.link.forget(self.id);
     }
 }

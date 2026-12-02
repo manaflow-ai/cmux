@@ -5,12 +5,6 @@ import { cssTimeMs, FOLD_DROP_MS, foldMotion } from "../conversation/fold";
 /// The card's class while it enters, and its kept copy's while it leaves (subagents.css).
 export const TRAY_ENTER_ATTR = "data-tray-enter";
 export const TRAY_GHOST = "acpmux-running-tray--ghost";
-/// The card's laid-out height as it starts to enter: its entrance grows from 0 to it (subagents.css
-/// `acpmux-tray-settle-in`), so the rows over the stack follow it frame by frame.
-export const TRAY_ENTER_HEIGHT = "--acpmux-tray-enter-height";
-/// The card's laid-out height as it starts to leave: crownHat.css uses it to slide the crown down
-/// behind the composer without clamping its top corner radius below --acpmux-tray-radius.
-export const TRAY_LEAVE_HEIGHT = "--acpmux-tray-leave-height";
 
 /// Whether a change may move now: the page shows, the host lets it move, and Reduce Motion is off.
 export function motionAllowed(node: Element): boolean {
@@ -96,10 +90,6 @@ export function playTrayExit(card: HTMLElement): void {
   // transcript over the stack) moves once, continuously, as the hat goes, never a jump of its height
   // (Leo, 2026-11-08: "the hat auto removing/auto hiding stuff that's super done is maybe a bit
   // jarring?"). React removes the card right after this; the copy stays where it was.
-  // A crown caught mid-entrance holds its pocket (a negative bottom margin) inside its height: leave from
-  // the height it shows, so a tuck then never jumps by the pocket.
-  const pocket = Math.min(0, parseFloat(getComputedStyle(card).marginBottom) || 0);
-  ghost.style.setProperty(TRAY_LEAVE_HEIGHT, `${card.offsetHeight + pocket}px`);
   Object.assign(ghost.style, {
     height: `${card.offsetHeight}px`,
     minHeight: "0",
@@ -161,12 +151,10 @@ const FRAME_MS = 1000 / 60;
 /// quarter. So a stall early in the fold (a slow commit, a slow first paint) drew its next frame most
 /// of the way down, one jump: a headless WebKit drew one frame, then nothing for about 200 ms, then
 /// the hat gone. On its first frame, and after a gap of `FOLD_DROP_MS` or more while the fold is in
-/// its first half, the clock is held to one frame past what the page last painted, so the frame after
-/// the stall goes on from the height the person last saw and the whole fold plays. The hold never
-/// moves the clock back: a hold to one frame in, whatever was painted, drew a hat that was 95% folded
-/// (75 ms in) at its first frame's height again, and the fold played a second time. At most `RESTARTS`
-/// holds after the first frame, so a page that keeps stalling still ends; the frame loop stops then,
-/// past the first half, or once the copy is gone. `restarted` re-arms the fallback.
+/// its first half, the clock goes back to one frame in, so the frame after the stall is near the start
+/// and the whole fold plays. At most `RESTARTS` restarts after the first frame, so a page that keeps
+/// stalling still ends; the frame loop stops then, past the first half, or once the copy is gone.
+/// `restarted` re-arms the fallback.
 function startOnFirstFrames(
   ghost: HTMLElement,
   view: Window | null | undefined,
@@ -174,13 +162,12 @@ function startOnFirstFrames(
   restarted: () => void,
 ): void {
   if (!view?.requestAnimationFrame || typeof ghost.getAnimations !== "function") return;
-  /// Holds the copy's clock to `to` ms where it has run past that.
-  const hold = (to: number) => {
+  const restart = () => {
     let moved = false;
     for (const animation of ghost.getAnimations()) {
       const at = animation.currentTime;
-      if (typeof at !== "number" || at <= to) continue;
-      animation.currentTime = to;
+      if (typeof at !== "number" || at <= FRAME_MS) continue;
+      animation.currentTime = FRAME_MS;
       moved = true;
     }
     if (moved) restarted();
@@ -189,19 +176,16 @@ function startOnFirstFrames(
   const played = () =>
     Math.max(0, ...ghost.getAnimations().map((animation) => Number(animation.currentTime ?? 0) || 0));
   let last: number | undefined;
-  /// The clock of the last frame the page painted (0 before the first: the copy at its full height).
-  let painted = 0;
   let restarts = 0;
   const step = (now: number) => {
     if (!leaving.has(ghost)) return;
-    if (last === undefined) hold(painted + FRAME_MS);
+    if (last === undefined) restart();
     else if (now - last >= FOLD_DROP_MS) {
-      hold(painted + FRAME_MS);
+      restart();
       restarts += 1;
     }
     last = now;
-    painted = played();
-    if (restarts < RESTARTS && painted < ms / 2) view.requestAnimationFrame(step);
+    if (restarts < RESTARTS && played() < ms / 2) view.requestAnimationFrame(step);
   };
   view.requestAnimationFrame(step);
 }
@@ -262,7 +246,6 @@ export function useTrayMotion(
       // replays; its listeners go with it, or with the card.
       const settle = () => {
         node.removeAttribute(TRAY_ENTER_ATTR);
-        node.style.removeProperty(TRAY_ENTER_HEIGHT);
         node.removeEventListener("animationend", ended);
         node.removeEventListener("animationcancel", ended);
       };
@@ -270,8 +253,6 @@ export function useTrayMotion(
         if (event.target === node) settle();
       };
       if (entersRef.current && motionAllowed(node)) {
-        // Read before the mark, while the card stands at its whole height: one layout per entrance.
-        node.style.setProperty(TRAY_ENTER_HEIGHT, `${node.offsetHeight}px`);
         node.setAttribute(TRAY_ENTER_ATTR, "");
         node.addEventListener("animationend", ended);
         node.addEventListener("animationcancel", ended);

@@ -13,7 +13,7 @@ struct TerminalResumeCommandRequestTests {
 
     @Test func readSetAndClearAreAbsentStringAndNull() throws {
         let base: [String: JSONValue] = ["id": .number(1), "cmd": .string("terminal-resume-command"), "surface": .number(7)]
-        #expect(try Self.fields(.unchanged) == .object(base))
+        #expect(try Self.fields(.read) == .object(base))
         #expect(try Self.fields(.set("npm run dev")) == .object(base.merging(["command": .string("npm run dev")]) { $1 }))
         #expect(try Self.fields(.clear) == .object(base.merging(["command": .null]) { $1 }))
     }
