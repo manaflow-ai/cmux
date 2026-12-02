@@ -507,19 +507,7 @@ def resolve_copy_rule(sup: str, class_map: dict[str, list[ClassInfo]]) -> tuple[
 def own_designated_inits(own_body: str) -> list[tuple[str, ...]]:
     """Parameter labels of the non-convenience initializers declared in a class body. `init(coder:)` counts: any
     designated init, that one too, stops Swift inheriting the superclass's designated initializers."""
-    found: list[tuple[str, ...]] = []
-    for init_match in INIT_DECL.finditer(own_body):
-        if re.search(r"\bconvenience\b", init_match.group("mods") or ""):
-            continue
-        keyword = own_body.rfind("init", init_match.start(), init_match.end())
-        if own_body[:keyword].rstrip().endswith("."):
-            continue  # a `self.init(...)` / `super.init(...)` call, not a declaration
-        paren_open = init_match.end() - 1
-        paren_close = find_matching(own_body, paren_open, "(", ")")
-        if paren_close < 0:
-            continue
-        found.append(init_param_labels(own_body[paren_open + 1 : paren_close]))
-    return found
+    return [init_param_labels(param_text) for param_text, _start, _body in iter_designated_inits(own_body)]
 
 
 def hits_in_source(
