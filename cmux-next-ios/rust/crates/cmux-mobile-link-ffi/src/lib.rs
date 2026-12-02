@@ -22,6 +22,7 @@ mod auto_chats;
 mod browser;
 #[doc(hidden)]
 pub mod bundle;
+mod byte_meter;
 mod catch_up;
 mod chat_prompt_outbox;
 mod classic_leftovers;

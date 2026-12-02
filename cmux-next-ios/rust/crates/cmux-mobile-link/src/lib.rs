@@ -11,6 +11,7 @@
 //!   trait, selected by [`TransportKind`].
 //! - [`hybrid`]: the phone's WebRTC media session beside a WireGuard link.
 //! - [`keepalive`]: the phone's one keepalive clock (Align Keepalives).
+//! - [`byte_meter`]: bytes the link moves per stream, direction and path cost (the data counter).
 //! - [`link_stat`]: the phone's path report (`link_stat` on the signaling socket).
 //! - [`path_report`]: one log line per path change and per 10 s (path, srtt).
 //! - [`names`]: the link's capability names, declared once (PROTOCOL.md "Capabilities").
@@ -29,6 +30,7 @@
 pub mod api;
 pub mod build_space;
 pub mod bundle_link;
+pub mod byte_meter;
 pub mod chat_open;
 pub mod class_queue;
 pub mod classes;

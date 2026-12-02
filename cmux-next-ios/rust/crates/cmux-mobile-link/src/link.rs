@@ -1000,6 +1000,9 @@ pub(crate) struct Inner {
     /// Mirrors `suspect` for the reader's hot path.
     suspect_flag: AtomicBool,
     channels: Mutex<HashMap<u32, Route>>,
+    /// The stream each channel carries, for the byte meter
+    /// ([`crate::byte_meter`]); set when the channel opens.
+    meter_streams: Mutex<HashMap<u32, crate::byte_meter::Stream>>,
     next_channel: AtomicU32,
     next_nonce: AtomicU64,
     /// Waiters by nonce: each gets when the pong arrived and which attempt
@@ -1060,6 +1063,27 @@ pub(crate) struct Inner {
 }
 
 impl Inner {
+    /// Counts `frame` on the process's byte meter ([`crate::byte_meter`]).
+    fn meter(&self, frame: &Frame, direction: crate::byte_meter::Direction) {
+        let channel_stream = if frame.channel == 0 {
+            None
+        } else {
+            self.meter_streams.lock().unwrap_or_else(PoisonError::into_inner).get(&frame.channel).copied()
+        };
+        let stream = crate::byte_meter::stream_of(frame, channel_stream);
+        crate::byte_meter::global().record(stream, direction, crate::byte_meter::frame_bytes(frame));
+    }
+
+    /// Remembers which stream channel `id` carries (opened to `service`).
+    fn meter_open(&self, id: u32, service: &str) {
+        let mut streams = self.meter_streams.lock().unwrap_or_else(PoisonError::into_inner);
+        // Channel ids only grow; a link that opened thousands drops the oldest names.
+        if streams.len() >= 4096 {
+            streams.clear();
+        }
+        streams.insert(id, crate::byte_meter::Stream::of_service(service));
+    }
+
     fn lock_channels(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Route>> {
         self.channels.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1304,7 +1328,9 @@ impl Inner {
                 entry.replayed_frames += 1;
             }
         }
+        crate::byte_meter::global().record_replay(bytes);
         for frame in frames {
+            self.meter(&frame, crate::byte_meter::Direction::Out);
             sink.feed(frame).await.map_err(|error| LinkError::Closed(format!("replay failed: {error}")))?;
         }
         sink.flush().await.map_err(|error| LinkError::Closed(format!("replay failed: {error}")))?;
@@ -1717,6 +1743,7 @@ impl Link {
             suspect: watch::channel(false).0,
             suspect_flag: AtomicBool::new(false),
             channels: Mutex::new(HashMap::new()),
+            meter_streams: Mutex::new(HashMap::new()),
             next_channel: AtomicU32::new(role.first_channel()),
             next_nonce: AtomicU64::new(1),
             pings: Mutex::new(HashMap::new()),
@@ -2362,6 +2389,7 @@ impl Link {
         let route = Route::new(inbox, &closed, delivery);
         let screen = route.screen.clone();
         self.inner.lock_channels().insert(id, route);
+        self.inner.meter_open(id, service);
         let payload = serde_json::to_vec(&OpenRequest {
             service: service.to_owned(),
             args,
@@ -2789,6 +2817,7 @@ async fn write_loop<W>(
         let carrier = tag.as_ref().map(|(_, generation)| *generation);
         let mut take = |frame: Frame| match inner.seal(frame, carrier) {
             Sealed::Send(mut frame) => {
+                inner.meter(&frame, crate::byte_meter::Direction::Out);
                 marks.extend(frame.flushed.take());
                 queued.extend(frame.queued_at.take());
                 traffic |= expects_answer(frame.kind);
@@ -3349,6 +3378,7 @@ async fn read_loop<R>(
             None => break "peer closed the link".to_owned(),
         };
         inner.received();
+        inner.meter(&frame, crate::byte_meter::Direction::In);
         if !matches!(frame.kind, FrameType::Ping | FrameType::Pong) {
             inner.received_traffic();
         }
@@ -3512,6 +3542,7 @@ async fn handle_frame(
                 refuse(inner, stream, frame.channel, "bad_request", "open payload is not JSON");
                 return Ok(());
             };
+            inner.meter_open(frame.channel, &request.service);
             // The peer is about to be suspended: hold the link for it.
             // The answer is a control frame, so it goes out while parked.
             if request.service == PARK_SERVICE {

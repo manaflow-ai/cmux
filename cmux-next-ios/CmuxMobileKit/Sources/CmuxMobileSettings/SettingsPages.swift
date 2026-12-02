@@ -2,6 +2,9 @@
 import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileModel
+#if canImport(CmuxMobileLinkFFI)
+import CmuxMobileLinkFFI
+#endif
 import CmuxMobileOnboarding
 import CmuxSpinner
 import SwiftUI
@@ -652,6 +655,7 @@ struct TransportPage: View {
             } footer: {
                 Text("Auto sends no extra data while the network is clean, and repair data within a round trip of the first lost packet, so a dropped packet costs milliseconds instead of seconds. On cellular, Auto keeps the repair data within the data it protects; Always sends it on every network, at about 2 to 3 times the data. Applies at the next connection.")
             }
+            DataUseSection()
             Section {
                 Toggle(isOn: $settings.alignKeepalives) {
                     Text("Align keepalives")
@@ -810,6 +814,98 @@ struct TransportPage: View {
         }
     }
 
+}
+
+/// Settings → Transport → Data Use: what the Mac links moved since launch or the last Reset,
+/// on cellular and on Wi-Fi, and per channel, read from the link's byte meter (byte_meter.rs)
+/// while the page is open. Leo, 2026-11-30: "i saw that my cellular data had like 40gb of the
+/// cmux internal thing...".
+struct DataUseSection: View {
+    @State private var usage = DataUsage.empty
+
+    var body: some View {
+        Section {
+            DataUseRow(title: String(localized: "Cellular"), bytes: usage.cellular)
+                .accessibilityIdentifier("settings.dataUse.cellular")
+            DataUseRow(title: String(localized: "Wi-Fi"), bytes: usage.wifi)
+                .accessibilityIdentifier("settings.dataUse.wifi")
+            let channels = usage.rankedChannels
+            if !channels.isEmpty {
+                DisclosureGroup("By channel") {
+                    ForEach(channels, id: \.name) { channel in
+                        DataUseRow(title: channel.name.capitalized, bytes: channel.bytes)
+                    }
+                }
+                .accessibilityIdentifier("settings.dataUse.channels")
+            }
+            Button("Reset") {
+                DataUseMeter.reset()
+                usage = DataUseMeter.read()
+                theme.haptics.selection()
+            }
+            .disabled(usage.total.total == 0)
+            .accessibilityIdentifier("settings.dataUse.reset")
+        } header: {
+            Text("Data Use")
+        } footer: {
+            Text("Bytes this iPhone sent and received over its connections to your Macs since cmux opened or since Reset.")
+        }
+        // A local read every 2 s while visible: no network, no work once the page closes.
+        .task {
+            while !Task.isCancelled {
+                let next = DataUseMeter.read()
+                if next != usage { usage = next }
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+/// The link library's byte meter as ``DataUsage`` (empty where the library is not linked).
+enum DataUseMeter {
+    static func read() -> DataUsage {
+        #if canImport(CmuxMobileLinkFFI)
+        let snapshot = byteMeterSnapshot()
+        var usage = DataUsage()
+        for stream in snapshot.streams {
+            let cell = DataUsage.Bytes(sent: stream.cellOut, received: stream.cellIn)
+            let other = DataUsage.Bytes(sent: stream.otherOut, received: stream.otherIn)
+            usage.cellular = usage.cellular + cell
+            usage.wifi = usage.wifi + other
+            usage.channels[stream.name] = cell + other
+        }
+        return usage
+        #else
+        return .empty
+        #endif
+    }
+
+    static func reset() {
+        #if canImport(CmuxMobileLinkFFI)
+        byteMeterReset()
+        #endif
+    }
+}
+
+private struct DataUseRow: View {
+    let title: String
+    let bytes: DataUsage.Bytes
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: title).foregroundStyle(theme.colors.label)
+            Spacer(minLength: 8)
+            Text(verbatim: "\u{2193} \(Self.format(bytes.received))  \u{2191} \(Self.format(bytes.sent))")
+                .font(theme.type.meta.monospacedDigit())
+                .foregroundStyle(theme.colors.label2)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: "\(title), received \(Self.format(bytes.received)), sent \(Self.format(bytes.sent))"))
+    }
+
+    static func format(_ bytes: UInt64) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
+    }
 }
 
 /// Live connection information is available on demand without filling normal status lines.
