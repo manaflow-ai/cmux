@@ -512,8 +512,43 @@ class Agents:
                 raise Unmeasurable(f"send turn {i}: {(sent.stdout + sent.stderr).strip()[-600:]}")
         return session, round(time.monotonic() - started, 1)
 
+    def probe_new(self, text, limit=60):
+        """One `acpmux --json new -d` on the turns agent with `text`, bounded by `limit` s: (seconds, exit code or None
+        when it hung, its output, and on a hang what the CLI, daemon and agents were doing). Steps c6c7629d and
+        5f5314b0 (2026-11-30/12-01) hung 180 s on `new ... 'rows: N'` while `new ... 'turn: 0'` returned (diag
+        4f0fe012); this says where."""
+        started = time.monotonic()
+        argv = [self.cli, *self.new_argvs[0], "-d", "-m", TURNS_AGENT[0], text]
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
+        try:
+            out, _ = proc.communicate(timeout=limit)
+            return round(time.monotonic() - started, 1), proc.returncode, out.strip()[-400:], {}
+        except subprocess.TimeoutExpired:
+            seen = {}
+            def run(name, cmd, cap=4000):
+                try:
+                    done = subprocess.run(cmd, capture_output=True, text=True, timeout=40, env=self.env)
+                    seen[name] = (done.stdout + done.stderr)[-cap:]
+                except (OSError, subprocess.SubprocessError) as error:
+                    seen[name] = f"{type(error).__name__}: {error}"
+            run("ls", [self.cli, "--json", "ls"], 6000)
+            run("ps", ["/bin/ps", "-axo", "pid,ppid,etime,stat,%cpu,command"], 200000)
+            seen["ps"] = "\n".join(l[:300] for l in seen["ps"].splitlines()
+                                   if "acpmux" in l or "chat_open_agent" in l or "fake_agent" in l)
+            run("sample", ["/usr/bin/sample", str(proc.pid), "3"], 12000)
+            proc.kill()
+            out, _ = proc.communicate()
+            return round(time.monotonic() - started, 1), None, (out or "").strip()[-400:], seen
+
     def rows_chat(self, turns, rows):
         """A chat of `turns` "rows: N" turns: short tool calls and one-line replies, unlike long_chat's turns."""
+        # Diagnostic (12-01): the same new with each first prompt, once, before the real one.
+        for text in ("turn: 0", f"rows: {rows}", "rows: 2"):
+            took, code, out, seen = self.probe_new(text)
+            say(f"  probe new {text!r}: {took} s, exit {code}, out {out!r}")
+            for name, value in seen.items():
+                for line in value.splitlines()[:120]:
+                    say(f"    probe {name}: {line[:400]}")
         started = time.monotonic()
         session = self.new(TURNS_AGENT[0], f"rows: {rows}")
         for i in range(1, turns):
