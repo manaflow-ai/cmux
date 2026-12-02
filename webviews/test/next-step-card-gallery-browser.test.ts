@@ -100,15 +100,15 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
 
   // The transcript places the reply under a card by its first estimate (cardHeight.ts
   // nextStepCardHeight) until the card draws: the card must draw exactly that tall, in a pane that can
-  // send and in each that cannot (Lucas, 2026-11-24: the same card read only), with a recap, a cut
+  // send and in each that cannot (Lucas, 2026-11-24: the same card read only), a wrap-up, a cut
   // question and Show more, a wrapped answer, answered and superseded. The gallery frame writes both.
   const HOLDS = [
     "box-choices",
     "box-watching",
     "box-bridged",
     "box-watching-large",
-    "wrap-up-recap-large",
-    "wrap-up-recap-answered-large",
+    "wrap-up-large",
+    "wrap-up-answered-large",
     "box-long-large",
     "box-subagent",
     "box-disconnected",
@@ -119,10 +119,9 @@ await requireBrowserLane("next-step-card-gallery-browser.test.ts", async () => {
     "box-wrapping-watching",
     "box-long",
     "box-long-watching",
-    "wrap-up-recap",
-    "wrap-up-recap-watching",
-    "wrap-up-recap-answered",
-    "wrap-up-recap-only",
+    "wrap-up",
+    "wrap-up-watching",
+    "wrap-up-answered",
     "box-answered",
     "box-answered-typed",
     "box-superseded",
