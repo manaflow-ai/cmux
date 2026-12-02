@@ -178,8 +178,7 @@ public final class LiveCoordinator {
     @ObservationIgnored var chiefLink: ObjectIdentifier?
     /// A `startChief` is opening the channel (Try Again does not start a second one).
     @ObservationIgnored var chiefStarting = false
-    /// Looks at the account's Macs in every team (`/me/macs`) on `clock`.
-    @ObservationIgnored let discovery: MacDiscoveryPoll
+    @ObservationIgnored private var discoveryTask: Task<Void, Never>?
     /// Follows the phone's network (Wi-Fi, cellular, airplane mode).
     @ObservationIgnored private var networkTask: Task<Void, Never>?
     /// The account's Macs that were online at the last look (nil before the first).
@@ -221,6 +220,9 @@ public final class LiveCoordinator {
     /// the list says it could not load them (with Retry), instead of a
     /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// How often discovery looks while the active team has no online Mac, and otherwise.
+    static let waitingPoll: Duration = .seconds(4)
+    static let idlePoll: Duration = .seconds(30)
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
 
@@ -260,7 +262,6 @@ public final class LiveCoordinator {
         }
         self.clock = clock
         instants = ClockInstants(clock)
-        discovery = MacDiscoveryPoll(clock: clock)
         self.transport = transport
         self.relayOnly = relayOnly
         self.blockUDP = blockUDP
@@ -487,7 +488,6 @@ public final class LiveCoordinator {
             incidents.network(Self.networkKind(path))
             if store.isOffline { store.isOffline = false }
             presence?.kick()
-            discovery.wake()
             guard let teamID = registeredTeamID else { return }
             // Every link roams in place (one signaling socket carries them all);
             // one controller asks the dialer, the others only redial a failed link.
@@ -661,7 +661,7 @@ public final class LiveCoordinator {
         Self.showAccountTeams(teams, selectedID: selectedID, userID: userID, in: store)
         activeTeamChanged()
         for team in store.teams { loadPrefs(team.id) }
-        discovery.start { [weak self] in await self?.lookForMacs() }
+        if discoveryTask == nil { startDiscovery() }
     }
 
     /// Populate the sidebar without treating cached memberships as a new service answer.
@@ -851,7 +851,6 @@ public final class LiveCoordinator {
         let listener = PresenceListener(api: api, teamID: teamID, deviceID: identity.presence, clock: clock) { [weak self] update in
             self?.presenceUpdate(update, teamID: teamID)
         }
-        listener.backgrounded = isBackgrounded
         presence = listener
         listener.start()
     }
@@ -873,9 +872,6 @@ public final class LiveCoordinator {
         case .mac(let mac) where mac.removed == true:
             forgetMac(mac.deviceId)
         case .mac(let mac):
-            // A Mac came or went: discovery looks now (another team's Mac to follow, or the
-            // fast wait again) instead of at its backed-off cadence.
-            discovery.wake()
             var current = store.teams.first { $0.id == teamID }?.macs ?? []
             let known = current.first { $0.id == mac.deviceId }
             // A Worker that predates machine ids sends none: keep the one the list had. A
@@ -1122,10 +1118,20 @@ public final class LiveCoordinator {
 
     // MARK: Discovery across spaces
 
-    /// One discovery look; says whether the active team has an online Mac (the poll's cadence).
-    private func lookForMacs() async -> Bool {
-        await discoverOnce()
-        return store.activeTeam?.macs.contains(where: \.isOnline) ?? false
+    /// Mac discovery is running (tests read it).
+    var isDiscovering: Bool { discoveryTask != nil }
+
+    private func startDiscovery() {
+        discoveryTask?.cancel()
+        discoveryTask = Task { [weak self] in await self?.discover() }
+    }
+
+    private func discover() async {
+        while !Task.isCancelled {
+            await discoverOnce()
+            let waiting = !(store.activeTeam?.macs.contains(where: \.isOnline) ?? false)
+            do { try await clock.sleep(for: waiting ? Self.waitingPoll : Self.idlePoll) } catch { return }
+        }
     }
 
     /// One look at the account's Macs everywhere: shows each in its team and
@@ -1256,7 +1262,8 @@ public final class LiveCoordinator {
         incidents.stop()
         networkTask?.cancel()
         networkTask = nil
-        discovery.stop()
+        discoveryTask?.cancel()
+        discoveryTask = nil
         teamTask?.cancel()
         presence?.stop()
         presence = nil
@@ -1318,8 +1325,6 @@ public final class LiveCoordinator {
         foregroundedEarly = false
         incidents.appActive(false)
         for session in sessions.values { session.link.send(.background) }
-        discovery.pause()
-        presence?.backgrounded = true
         #if canImport(CmuxMobileLinkFFI)
         pairRequests.background()
         #endif
@@ -1382,9 +1387,8 @@ public final class LiveCoordinator {
         if let teamID = registeredTeamID {
             idleSession.link.prewarm(baseURL: api.baseURL, teamID: teamID, deviceID: identity.link)
         }
-        presence?.backgrounded = false
         presence?.kick()
-        discovery.resume()
+        if discoveryTask != nil { startDiscovery() }
         for session in sessions.values { session.link.send(.resume) }
         #if canImport(CmuxMobileLinkFFI)
         pairRequests.foreground()
