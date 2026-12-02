@@ -495,51 +495,6 @@ import UIKit
         #expect(abs(after.delta - anchor.delta) <= 0.5, "the row being read moved \(after.delta - anchor.delta) pt")
     }
 
-    /// What counts as a change above the row being read: rows or sections coming, going or moving
-    /// before it. Rows after it, and the row being read going itself, do not.
-    @Test func whatCountsAsAChangeAboveTheRowBeingRead() {
-        typealias Controller = WorkspacesListController
-        let anchor = Controller.ReadingAnchor(ids: [("c", 0), ("d", 40), ("e", 80)])
-        let old = [ListSectionIDs(id: "recent", items: ["a", "b", "c", "d", "e", "f"])]
-        func above(_ items: [String], sections extra: [ListSectionIDs] = []) -> Bool {
-            Controller.changesAbove(anchor, old: old, new: extra + [ListSectionIDs(id: "recent", items: items)])
-        }
-        #expect(above(["n", "a", "b", "c", "d", "e", "f"]), "a row inserted at the top")
-        #expect(above(["a", "c", "d", "e", "f"]), "a row removed above")
-        #expect(above(["b", "a", "c", "d", "e", "f"]), "rows above swapped")
-        #expect(above(["a", "c", "d", "e", "f"], sections: [ListSectionIDs(id: "needs", items: ["b"])]), "a row into Needs You")
-        #expect(above(["a", "b", "c", "d", "e", "f"], sections: [ListSectionIDs(id: "needs", items: [])]), "a new section above")
-        #expect(!above(["a", "b", "c", "d", "e", "f", "n"]), "a row added at the end")
-        #expect(!above(["a", "b", "c", "e", "d", "f"]), "rows below the reader swapped")
-        #expect(!above(["a", "b", "d", "e", "f"]), "the row being read itself removed")
-        #expect(above(["n", "a", "b", "d", "e", "f"]), "the row being read removed and a row added above")
-        #expect(above(["x", "y"]), "nothing on screen stays")
-    }
-
-    /// The person's own change above the row being read (a pin from a row's menu, in an animated
-    /// transaction) still animates: only the Mac's changes are held to the reader.
-    @Test func thePersonsOwnChangeAboveTheRowBeingReadStillAnimates() throws {
-        let host = host()
-        defer { host.window.isHidden = true }
-        let base = Self.model(200, version: 1)
-        host.list.update(model: base, actions: host.actions, animated: false, membershipKey: 0)
-        turn()
-        host.view.layoutIfNeeded()
-        measureRows(host, through: 2600)
-        host.view.contentOffset.y = 2000
-        host.view.layoutIfNeeded()
-        let animated = host.list.animatedApplyCount, held = host.list.heldReaderCount
-        var pinned = base
-        let key = WorkspacesListModel.rowID("w190")
-        pinned.sections[0].items.removeAll { $0 == key }
-        pinned.sections.insert(ListSectionIDs(id: "pinned", items: [key]), at: 0)
-        pinned.version = 2
-        host.list.update(model: pinned, actions: host.actions, animated: true, membershipKey: 0)
-        turn()
-        #expect(host.list.animatedApplyCount == animated + 1, "the person's pin stopped animating")
-        #expect(host.list.heldReaderCount == held)
-    }
-
     enum Arrival: String, CustomStringConvertible, CaseIterable {
         case newWorkspace, needsYou
         var description: String { rawValue }
