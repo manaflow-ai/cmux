@@ -27,6 +27,7 @@ import SwiftUI
 ///   unavailable on this account), then the variants it was picked from, B and C;
 /// - `cloudmachines`: Settings → Cloud → Cloud Machines with fixed machines, plan and snapshots.
 /// - `theme-mocha`, `theme-solarized`, `theme-wallpaper`: the chrome under a Mac's theme (`MacThemeGallery`).
+/// - `terminalchatplacement`: where Show Chat / Show Terminal sits on a Claude Code or Codex tab, A (the pill's trailing slot, shipped), B, C and D (`TerminalChatPlacementGallery`).
 /// - `stills`: what a tab card's picture draws for math, a running tool's spinner and a menu, A (the
 ///   app's), B and C, each through `ImageRenderer` (`StillPictureGallery`).
 /// - `favicons`: browser tab cards with no picture: today's globe, then the site monogram (A, Settings
@@ -88,6 +89,8 @@ public struct RecoveryGalleryRoot: View {
                 reconnect
             case "theme-mocha", "theme-solarized", "theme-wallpaper":
                 MacThemeGallery(variant: scene)
+            case "terminalchatplacement":
+                TerminalChatPlacementGallery()
             case "stills":
                 // `stills-mocha`, `stills-solarized`: the same under a Mac's dark or light theme.
                 StillPictureGallery()

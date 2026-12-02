@@ -387,7 +387,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onLeave: { if let id = activeID { source.leave(id) } },
                         onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
-                        titleAction: activeTab.flatMap { source.titleAction(for: $0) },
+                        titleActions: activeTab.map { source.titleActions(for: $0) } ?? [],
                         onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
                         onSwipeChanged: swipeChanged, onSwipeEnded: swipeEnded,

@@ -572,6 +572,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
                                isEnabled: action.isEnabled, isSelected: action.isSelected, action: action.perform)
     }
 
+    /// On half of a Claude Code or Codex pair, with the toggle setting on (default off), Show Chat /
+    /// Show Terminal (`terminalChatTitleAction`) sits beside Fit to Phone, which keeps the capsule's end.
+    public func titleActions(for kitTab: TabsKitTab) -> [TabsKitMenuItem] {
+        guard let workspace, let tab = workspaceTab(kitTab.id) else { return [] }
+        return [terminalChatTitleAction(tab, in: workspace), titleAction(for: kitTab)].compactMap { $0 }
+    }
+
     func kitTab(_ tab: WorkspaceTab, in workspace: Workspace) -> TabsKitTab {
         switch tab.kind {
         case .agent:
@@ -1952,6 +1959,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).reloadOrStop() }
     }
 
+
     public func navigate(_ id: TabsKitTab.ID, to text: String) {
         guard let tab = workspaceTab(id), tab.kind == .browser else { return }
         browser(tab).navigate(to: text)
@@ -2942,7 +2950,17 @@ struct WorkspaceTabPage: View {
     let tabID: String
     let context: TabsKitContentContext
 
+    /// Settings → Terminal → Terminal and Chat Toggle: the pill's Show Chat / Show Terminal
+    /// button comes and goes with it at once (the tab fields read the key unobserved).
+    @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
+    private var terminalChatToggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
+
     var body: some View {
+        content
+            .onChange(of: terminalChatToggleOn) { _, _ in source.refreshTabs(preparingCards: false) }
+    }
+
+    @ViewBuilder private var content: some View {
         // The tab's own entry, not the workspace: a Mac publish re-runs the
         // page only when this tab changed.
         if tabID == WorkspaceTabsSource.screenSharingTabID {
