@@ -2560,7 +2560,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // A row whose Reply update is in flight shows its field once the update ends (``rowToggleReply``):
             // that end puts back the offset the update began with, so a move made now went back and then came
             // again (Reduce Motion, the keyboard's frame before the update's end).
-            if let reply, reply != updating { self.revealReply(reply, "keyboard") }
+            if let reply { self.revealReply(reply, "keyboard") }
         }
     }
 
