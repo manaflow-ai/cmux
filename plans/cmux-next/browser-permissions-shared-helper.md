@@ -111,7 +111,11 @@ in it. So:
    `anchor apple generic and certificate leaf[subject.OU] = <its own team>` with a `com.cmuxterm.app*`
    identifier (the rule `cmux-rd-host/src/webrtc_child.rs` applies to its child); an ad hoc DEV helper accepts
    only its spawning cmux process, by pid and start time from the inherited channel's audit token matched
-   against its parent, and refuses any other process, including one the descriptor leaked to. In a cmux Remote build the same channel goes through cmux Remote's app socket,
+   against its parent. That token names the last process to use the app's end, not the pair's maker: the worker
+   reads it again before each line and ends when another process used that end last, but that catches a leaked
+   descriptor only while the app has not used its end since. What keeps other processes off the channel is that the
+   app's end is close-on-exec and never handed on, and a `start` still needs the consent key. In a cmux Remote build
+   the same channel goes through cmux Remote's app socket,
    which admits only the verified app by audit token plus the per-launch secret (docs/cmux-remote.md, IPC).
 3. **A consent token per capture.** Each start carries a token minted by cmux's own prompt answer for that page
    and origin (section 6). The worker refuses a start without a valid, unused, unexpired token of the same kind.

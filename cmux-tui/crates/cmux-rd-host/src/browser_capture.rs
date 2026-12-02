@@ -14,11 +14,13 @@
 //!   (`LOCAL_PEERTOKEN`): it must be the process that started this one (the parent), and when
 //!   this helper is signed by a team, that process's running code must satisfy `anchor apple
 //!   generic` with this helper's own Team ID and a `com.cmuxterm.app*` signing identifier (as
-//!   `webrtc_child.rs` checks its child). The kernel fixes a socket pair's peer when the pair is
-//!   made, so this says the app made the pair; that only the app writes on it holds because the
-//!   app's end is close-on-exec and the worker's ends reach no process but this one. An ad hoc
-//!   (DEV) helper has no team to compare: its grants are keyed to its own code hash, so they are
-//!   that dev build's alone, as with `__webrtc-host`.
+//!   `webrtc_child.rs` checks its child). `LOCAL_PEERTOKEN` names the last process to use the
+//!   app's end (XNU updates it on each send and receive there), so the worker reads it again
+//!   before each line and refuses one when another process (pid and pid version) used that end
+//!   last. That re-check is a second line: what keeps other processes off the channel is that the
+//!   app's end is close-on-exec and the app never hands it on, and the worker's ends reach no
+//!   process but this one. An ad hoc (DEV) helper has no team to compare: its grants are keyed to
+//!   its own code hash, so they are that dev build's alone, as with `__webrtc-host`.
 //! - Every capture carries the app's consent. The first line (`hello`) gives a 32-byte key;
 //!   each `start` carries `token = HMAC-SHA256(key, "cmux-capture-v1\n{kind}\n{source}\n{grant}\n
 //!   {browser}\n{origin}\n{not_after_ms}")`, minted by the app only when the person allowed that
@@ -95,13 +97,16 @@ pub fn run(args: &[String]) -> i32 {
     let out = Arc::new(Out);
     let lines = out.clone();
     let location = PageLocation::new(Arc::new(move |line: &Value| lines.line(line)));
-    if let Err(e) = peer::verify(libc::STDIN_FILENO) {
-        eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
-        out.error(None, "peer_refused", &e);
-        return EXIT_REFUSED;
-    }
+    let peer = match peer::verify(libc::STDIN_FILENO) {
+        Ok(peer) => peer,
+        Err(e) => {
+            eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
+            out.error("peer_refused", &e);
+            return EXIT_REFUSED;
+        }
+    };
     let mut worker =
-        Worker { out, consent: None, frames: None, streams: HashMap::new(), location };
+        Worker { out, peer, consent: None, frames: None, streams: HashMap::new(), location };
     let code = worker.serve();
     worker.stop_all();
     code
@@ -119,9 +124,10 @@ impl Out {
         let _ = stdout.write_all(text.as_bytes()).and_then(|()| stdout.flush());
     }
 
-    /// An error that answers no request (a line with no id, or none to read).
-    fn error(&self, id: Option<u64>, code: &str, message: &str) {
-        self.answer_error("", id, code, message);
+    /// An error that answers no request (a line with no id, or none to read): no id, so no request
+    /// waits on it (a request's error is ``Out::answer_error``, which names it).
+    fn error(&self, code: &str, message: &str) {
+        self.answer_error("", None, code, message);
     }
 
     /// An error answering the request `of` (the line's verb) with `id`: both go in when it had one.
@@ -293,6 +299,7 @@ impl Stream {
 
 struct Worker {
     out: Arc<Out>,
+    peer: peer::Peer,
     consent: Option<Consent>,
     frames: Option<Arc<FramePort>>,
     streams: HashMap<u64, Stream>,
@@ -313,7 +320,7 @@ impl Worker {
             match read {
                 Ok(0) => return 0,
                 Ok(n) if n > MAX_LINE => {
-                    self.out.error(None, "bad_request", "the line is too long");
+                    self.out.error("bad_request", "the line is too long");
                     return 2;
                 }
                 Ok(_) => {}
@@ -321,6 +328,12 @@ impl Worker {
                     eprintln!("cmux-screen-sharing {MODE}: the control channel failed: {e}");
                     return 1;
                 }
+            }
+            // The app's end was last used by the process the start-up check accepted (module doc).
+            if let Err(e) = self.peer.same(libc::STDIN_FILENO) {
+                eprintln!("cmux-screen-sharing {MODE}: refused: {e}");
+                self.out.error("peer_refused", &e);
+                return EXIT_REFUSED;
             }
             if let Some(code) = self.handle(line.trim_end()) {
                 return code;
@@ -333,14 +346,14 @@ impl Worker {
         let value: Value = match serde_json::from_str(line) {
             Ok(value) => value,
             Err(e) => {
-                self.out.error(None, "bad_request", &format!("not JSON: {e}"));
+                self.out.error("bad_request", &format!("not JSON: {e}"));
                 return None;
             }
         };
         let Some((verb, body)) =
             value.as_object().filter(|o| o.len() == 1).and_then(|o| o.iter().next())
         else {
-            self.out.error(None, "bad_request", "a line is one object with one key");
+            self.out.error("bad_request", "a line is one object with one key");
             return None;
         };
         let id = body.get("id").and_then(Value::as_u64);
@@ -384,7 +397,7 @@ impl Worker {
                     }
                     self.out.line(&json!({ "stopped": { "id": id } }));
                 }
-                None => self.out.error(None, "bad_request", "stop needs an id"),
+                None => self.out.error("bad_request", "stop needs an id"),
             },
             other => {
                 self.out.answer_error(other, id, "bad_request", &format!("unknown line {other}"))
@@ -395,32 +408,28 @@ impl Worker {
 
     fn hello(&mut self, body: &Value) -> Option<i32> {
         if self.consent.is_some() {
-            self.out.error(None, "bad_request", "hello comes once");
+            self.out.error("bad_request", "hello comes once");
             return Some(2);
         }
         let hello: Hello = match Hello::deserialize(body) {
             Ok(hello) => hello,
             Err(e) => {
-                self.out.error(None, "bad_request", &format!("hello: {e}"));
+                self.out.error("bad_request", &format!("hello: {e}"));
                 return Some(2);
             }
         };
         if hello.version != VERSION {
-            self.out.error(
-                None,
-                "bad_request",
-                &format!("version {} is not {VERSION}", hello.version),
-            );
+            self.out.error("bad_request", &format!("version {} is not {VERSION}", hello.version));
             return Some(2);
         }
         let Some(key) = hex32(&hello.key) else {
-            self.out.error(None, "bad_request", "the key is not 64 hex digits");
+            self.out.error("bad_request", "the key is not 64 hex digits");
             return Some(2);
         };
         match FramePort::connect(&hello.frames) {
             Ok(port) => self.frames = Some(Arc::new(port)),
             Err(e) => {
-                self.out.error(None, "frames_unavailable", &e);
+                self.out.error("frames_unavailable", &e);
                 return Some(1);
             }
         }
@@ -434,7 +443,7 @@ impl Worker {
             Ok(granted) => {
                 self.out.line(&json!({ "permissions": { "screen_recording": granted } }))
             }
-            Err(e) => self.out.error(None, "capture_failed", &e.to_string()),
+            Err(e) => self.out.error("capture_failed", &e.to_string()),
         }
     }
 
@@ -797,14 +806,20 @@ fn protocol_to_uptime_us(protocol_us: u64) -> i64 {
     i64::try_from(then).unwrap_or(0)
 }
 
-/// The control socket's peer, checked at start: the kernel fixes a socket pair's peer when the
-/// pair is made, so a later line has no other peer to check (module doc, SECURITY).
+/// The control socket's peer: the last process to use the app's end, checked at start and before
+/// every line (module doc, SECURITY).
 mod peer {
     use std::os::fd::RawFd;
 
     /// `SOL_LOCAL` and `LOCAL_PEERTOKEN` from `<sys/un.h>`.
     const SOL_LOCAL: libc::c_int = 0;
     const LOCAL_PEERTOKEN: libc::c_int = 0x006;
+
+    /// The accepted process: its pid and pid version (audit token words 5 and 7).
+    pub(super) struct Peer {
+        pid: u32,
+        version: u32,
+    }
 
     fn audit_token(fd: RawFd) -> Result<[u32; 8], String> {
         let mut token = [0u32; 8];
@@ -828,11 +843,15 @@ mod peer {
         Ok(token)
     }
 
+    fn identity(token: &[u32; 8]) -> (u32, u32) {
+        let [_, _, _, _, _, pid, _, version] = *token;
+        (pid, version)
+    }
+
     /// The peer is the parent and, for a team-signed helper, a cmux app of this helper's team.
-    pub(super) fn verify(fd: RawFd) -> Result<(), String> {
+    pub(super) fn verify(fd: RawFd) -> Result<Peer, String> {
         let token = audit_token(fd)?;
-        // The pid: audit token word 5.
-        let [_, _, _, _, _, pid, _, _] = token;
+        let (pid, version) = identity(&token);
         // SAFETY: no preconditions.
         let parent = unsafe { libc::getppid() };
         if parent <= 1 || u32::try_from(parent).ok() != Some(pid) {
@@ -840,6 +859,25 @@ mod peer {
                 "the channel's peer (pid {pid}) is not the process that started this one"
             ));
         }
-        crate::webrtc_child::check_audit_token_peer(&token)
+        crate::webrtc_child::check_audit_token_peer(&token)?;
+        Ok(Peer { pid, version })
+    }
+
+    impl Peer {
+        /// The app's end of the pair was last used by the accepted process: `LOCAL_PEERTOKEN` names
+        /// the last process to send or receive on it, not the writer of the line just read, so this
+        /// refuses a line another process wrote only while the app has not used its end since (a
+        /// second line behind close-on-exec; module doc, SECURITY).
+        pub(super) fn same(&self, fd: RawFd) -> Result<(), String> {
+            let (pid, version) = identity(&audit_token(fd)?);
+            if (pid, version) == (self.pid, self.version) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "pid {pid}, not the app (pid {}), used the app's end of the channel last",
+                    self.pid
+                ))
+            }
+        }
     }
 }
