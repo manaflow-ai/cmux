@@ -53,7 +53,8 @@ await requireBrowserLane("chat-text-density-browser.test.ts", async () => {
       const atDefault = await sizes({ interface: 1, densityText: 1, chat: 1 });
       expect(await sizes({ interface: 1, densityText: 0.9, chat: 1 })).toEqual(atDefault);
       expect(await sizes({ interface: 1.2, densityText: 1.2, chat: 1 })).toEqual(atDefault);
-      expect(atDefault).toEqual({ tool: "14px", detail: "12px", caption: "11px" });
+      // A tool row's words are one under the prose (--cv-row-font-size, 13/14 of 14 px; conversation.css, 8742373c5a5).
+      expect(atDefault).toEqual({ tool: "13px", detail: "12px", caption: "11px" });
     });
 
     test("Text Size still grows them", async () => {
