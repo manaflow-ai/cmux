@@ -175,7 +175,7 @@ Control socket:
 | Method | Does |
 | --- | --- |
 | `debug.desync` | counts, report paths and summaries; `check: true` runs the world check now; `report: true` captures a report when something is broken (`force: true` always); `full: true` returns the latest report; `clear: true` |
-| `debug.journal` | stats and the last `last` entries (default 200); `marker: "<text>"` appends a marker; `clear: true` |
+| `debug.journal` | stats and the last `last` entries (default 200); `marker: "<text>"` appends a marker; `clear: true`. An entry the encoder refuses comes back in its place as `{seq, window, encodeError}` (the encoder's error, which names the field), never as a null page |
 | `debug.replay` | replays the in-memory journal (`source: "report"`: the latest report's) against the reducers (section 5) |
 | `debug.mouse` (DEBUG) | synthesized mouse input (below) |
 
