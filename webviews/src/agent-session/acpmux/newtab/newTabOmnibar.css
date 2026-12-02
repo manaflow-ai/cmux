@@ -166,12 +166,12 @@
   height: var(--nt-omni-btn-s);
   padding: 0;
   border: 0;
-  border-radius: var(--nt-omni-btn-r);
+  border-radius: var(--nt-omni-btn-r); /* radius-allow: matches native BrowserChromeView toolbar button radius */
   background: transparent;
   color: var(--nt-omni-toolbar-icon);
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color var(--nt-omni-quick), color var(--nt-omni-quick), transform 110ms ease-out;
+  transition: background-color var(--nt-omni-quick), color var(--nt-omni-quick);
 }
 /* ChromeButtons.swift:149: disabled toolbar buttons keep Palette.textPrimary at alphaValue = 0.35 */
 .nt-omnibar-tbtn:disabled {
@@ -186,7 +186,7 @@
   }
 }
 .nt-omnibar-tbtn:not(:disabled):active {
-  transform: scale(0.96);
+  background: var(--nt-omni-hover);
 }
 .nt-omnibar-tbtn:focus-visible {
   outline: 1.5px solid color-mix(in srgb, var(--nt-omni-ink) 45%, transparent);
@@ -318,7 +318,7 @@
     calc(var(--nt-omni-card-top-outset) + var(--nt-omni-bar-h) + var(--nt-omni-row-gap))
     var(--nt-omni-row-inset)
     var(--nt-omni-row-inset);
-  border-radius: var(--nt-omni-card-r);
+  border-radius: var(--nt-omni-card-r); /* concentric-allow: matches native OmnibarStyle.cardRadius (14px = 6px inset + 8px row radius) */
   background: var(--nt-omni-card);
   box-shadow: var(--nt-omni-card-shadow);
   box-sizing: border-box;

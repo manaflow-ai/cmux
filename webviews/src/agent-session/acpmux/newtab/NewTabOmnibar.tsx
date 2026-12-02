@@ -1,6 +1,8 @@
 // Unified New Tab Omnibar (1:1 with native BrowserChromeView + 2px inset focus outline).
 // Components only in this module so Vite React Fast Refresh updates cleanly without invalidation.
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { focusRoute } from "../../../ui/focusRoute";
+import { onVisualViewport } from "../../../ui/visualViewportBox";
 import { iconLayers } from "../icons/iconLayers";
 import { MISSING_ICON, resolveIcon } from "../icons/iconPack";
 import { useIcons } from "../icons/iconsContextModel";
@@ -12,6 +14,8 @@ import {
   PROFILE_COLOR_FILLS,
   profileMonogram,
   resolveOmnibarPalette,
+  type NewTabToolbarMenuButton,
+  type NewTabToolbarMenuRect,
   type ResolvedOmnibarPalette,
   type SuggestionItem,
 } from "./newTabOmnibarModel";
@@ -56,9 +60,10 @@ type OmnibarProps = {
   onOpen(url: string, how?: { beside?: boolean }): void;
   onSearch(text: string, how?: { beside?: boolean }): void;
   onJump(target: "tab" | "workspace" | "closed", id: string): void;
+  onToolbarMenu?(button: NewTabToolbarMenuButton, rect: NewTabToolbarMenuRect): void;
 };
 
-export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProps) {
+export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump, onToolbarMenu }: OmnibarProps) {
   const [value, setValue] = useState("");
   const [focused, setFocused] = useState(false);
   const [open, setOpen] = useState(false);
@@ -120,7 +125,7 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProp
   useEffect(() => {
     const onFocusLocation = (event: Event) => {
       event.stopImmediatePropagation();
-      inputRef.current?.focus();
+      focusRoute(inputRef.current, "person", "Cmd-L focuses the New Tab omnibar");
       inputRef.current?.select();
       setSelected(0);
     };
@@ -177,7 +182,7 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProp
       if (open) {
         setOpen(false);
       } else {
-        inputRef.current?.blur();
+        inputRef.current?.blur(); // focus-route: Escape blurs the omnibar field on user key press
       }
       return;
     }
@@ -244,6 +249,17 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProp
         } as React.CSSProperties)
       : undefined;
 
+  const openToolbarMenu = (button: NewTabToolbarMenuButton, event: React.MouseEvent<HTMLButtonElement>) => {
+    const raw = event.currentTarget.getBoundingClientRect();
+    const box = onVisualViewport({ left: raw.left, top: raw.top, right: raw.right, bottom: raw.bottom }, window);
+    onToolbarMenu?.(button, {
+      x: box.left,
+      y: box.top,
+      width: Math.max(1, box.right - box.left),
+      height: Math.max(1, box.bottom - box.top),
+    });
+  };
+
   return (
     <header className="nt-omnibar-top" style={paletteStyle} aria-label="Omnibar">
       <span ref={probeRef} className="nt-omnibar-probe" aria-hidden="true" />
@@ -272,7 +288,7 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProp
             aria-label="Focus address bar"
             tabIndex={-1}
             onClick={() => {
-              inputRef.current?.focus();
+              focusRoute(inputRef.current, "person", "clicking the omnibar search icon focuses the field");
               setSelected(0);
               if (value.trim()) setOpen(true);
             }}
@@ -372,7 +388,14 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProp
       </div>
 
       <div className="nt-omnibar-trail-group">
-        <button type="button" className="nt-omnibar-tbtn" aria-label="Extensions">
+        <button
+          type="button"
+          className="nt-omnibar-tbtn"
+          aria-label="Extensions"
+          aria-haspopup="menu"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => openToolbarMenu("extensions", event)}
+        >
           <PixelFittedIcon name="browser.toolbar.extensions" size={extIconSize} boxSize={buttonBox} />
         </button>
         <button
@@ -380,12 +403,22 @@ export function NewTabOmnibar({ omnibar, onOpen, onSearch, onJump }: OmnibarProp
           className="nt-omnibar-tbtn"
           aria-label={`Profile: ${activeProfile.name}`}
           title={activeProfile.name}
+          aria-haspopup="menu"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => openToolbarMenu("profile", event)}
         >
           <span className="nt-omnibar-profile-disc" style={profileStyle} aria-hidden="true">
             {activeMonogram}
           </span>
         </button>
-        <button type="button" className="nt-omnibar-tbtn" aria-label="More">
+        <button
+          type="button"
+          className="nt-omnibar-tbtn"
+          aria-label="More"
+          aria-haspopup="menu"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={(event) => openToolbarMenu("more", event)}
+        >
           <PixelFittedIcon name="browser.toolbar.more" size={moreIconSize} boxSize={buttonBox} />
         </button>
       </div>

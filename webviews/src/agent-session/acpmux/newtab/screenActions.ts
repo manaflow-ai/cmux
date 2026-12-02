@@ -253,5 +253,6 @@ export function newTabScreenActions(deps: {
         ),
       ),
     onInputReady: (token) => ignore(callNative("newTab.inputReady", { token })),
+    onToolbarMenu: (button, rect) => ignore(callNative("newTab.toolbarMenu", { button, ...rect })),
   };
 }

@@ -185,6 +185,7 @@ import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
 import { useTabRow } from "../header/tabRow";
 import { NewTabOmnibar } from "./NewTabOmnibar";
+import type { NewTabToolbarMenuButton, NewTabToolbarMenuRect } from "./newTabOmnibarModel";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -310,6 +311,8 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// The one-time Cloud hint (cloudChatHintModel.ts) is due: shown over the strip while Cloud isn't
   /// the mode; its Use Cloud is this page's Cloud pick.
   cloudHint?: { onClose(): void };
+  /// Opens a native omnibar toolbar menu (Extensions, Browser Profile, More) anchored to the button rect.
+  onToolbarMenu?(button: NewTabToolbarMenuButton, rect: NewTabToolbarMenuRect): void;
 };
 
 /// The agent's model, effort and speed chip (App's composer chips) for the prompt's agent and project.
@@ -3344,7 +3347,13 @@ export function NewTabScreen(props: Props) {
           data-under-tabs={tabRowHeight > 0 ? "true" : undefined}
           style={tabRowHeight > 0 ? ({ "--nt-omni-tab-row-h": `${tabRowHeight}px` } as React.CSSProperties) : undefined}
         >
-          <NewTabOmnibar omnibar={omnibar} onOpen={props.onOpen} onSearch={props.onSearch} onJump={props.onJump} />
+          <NewTabOmnibar
+            omnibar={omnibar}
+            onOpen={props.onOpen}
+            onSearch={props.onSearch}
+            onJump={props.onJump}
+            onToolbarMenu={props.onToolbarMenu}
+          />
           {page}
         </div>
       </OnNewTab.Provider>

@@ -5,19 +5,22 @@ import type { IconLayer } from "../icons/types";
 import type { OmnibarContext } from "../omnibar";
 import { canonicalAddress, isAddress, shortHost } from "./screenModel";
 
+export type NewTabToolbarMenuButton = "extensions" | "profile" | "more";
+export type NewTabToolbarMenuRect = { x: number; y: number; width: number; height: number };
+
 /// Native GroupColor.rgb(.fill, dark) pairs from cmux-design-core/src/tokens/group/kinds.rs:78-119.
 /// Dark fill = swatch.mixed(#1C1C1E, 0.55); Light fill = swatch.mixed(#FFFFFF, 0.70).
 export const PROFILE_COLOR_FILLS: Readonly<Record<string, { light: string; dark: string }>> = {
-  grey: { light: "#dddddf", dark: "#58585d" },
-  gray: { light: "#dddddf", dark: "#58585d" },
-  blue: { light: "#c8dffb", dark: "#3b5b83" },
-  red: { light: "#f7d0d1", dark: "#814344" },
-  yellow: { light: "#f3e3b6", dark: "#7d6319" },
-  green: { light: "#c2e6ce", dark: "#1e673b" },
-  pink: { light: "#f2d1e5", dark: "#7d4066" },
-  purple: { light: "#e2d7f8", dark: "#5f4e82" },
-  cyan: { light: "#b7e4e6", dark: "#196368" },
-  orange: { light: "#f7d5c1", dark: "#824b2c" },
+  grey: { light: "#dddddf", dark: "#58585d" }, // colour-allow: GroupColor.grey fill token mirror
+  gray: { light: "#dddddf", dark: "#58585d" }, // colour-allow: GroupColor.grey fill token mirror
+  blue: { light: "#c8dffb", dark: "#3b5b83" }, // colour-allow: GroupColor.blue fill token mirror
+  red: { light: "#f7d0d1", dark: "#814344" }, // colour-allow: GroupColor.red fill token mirror
+  yellow: { light: "#f3e3b6", dark: "#7d6319" }, // colour-allow: GroupColor.yellow fill token mirror
+  green: { light: "#c2e6ce", dark: "#1e673b" }, // colour-allow: GroupColor.green fill token mirror
+  pink: { light: "#f2d1e5", dark: "#7d4066" }, // colour-allow: GroupColor.pink fill token mirror
+  purple: { light: "#e2d7f8", dark: "#5f4e82" }, // colour-allow: GroupColor.purple fill token mirror
+  cyan: { light: "#b7e4e6", dark: "#196368" }, // colour-allow: GroupColor.cyan fill token mirror
+  orange: { light: "#f7d5c1", dark: "#824b2c" }, // colour-allow: GroupColor.orange fill token mirror
 };
 
 // ============================================================================
@@ -32,12 +35,14 @@ let colorProbeCanvas: CanvasRenderingContext2D | null | undefined;
 
 function parseResolvedColor(raw: string): RGBA | null {
   const s = raw.trim();
-  if (!s || s === "transparent" || s === "rgba(0, 0, 0, 0)") return null;
+  if (!s || s === "transparent") return null;
   const m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/i.exec(s);
   if (m) {
     let a = 1;
     if (m[4]) a = m[4].endsWith("%") ? Number.parseFloat(m[4]) / 100 : Number.parseFloat(m[4]);
-    return [Number(m[1]), Number(m[2]), Number(m[3]), Math.max(0, Math.min(1, a))];
+    const alpha = Math.max(0, Math.min(1, a));
+    if (alpha === 0 && Number(m[1]) === 0 && Number(m[2]) === 0 && Number(m[3]) === 0) return null;
+    return [Number(m[1]), Number(m[2]), Number(m[3]), alpha];
   }
   const srgb = /^color\(\s*srgb\s+([-\d.eE+]+)\s+([-\d.eE+]+)\s+([-\d.eE+]+)(?:\s*\/\s*([-\d.eE+]+%?))?\s*\)$/i.exec(s);
   if (srgb) {
