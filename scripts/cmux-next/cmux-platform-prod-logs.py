@@ -1512,6 +1512,11 @@ def public_log(j):
     for k in PUBLIC_BOOLS:
         if isinstance(j.get(k), bool):
             out[k] = j[k]
+    if msg == "cloud.machine.woken_behind_ledger":
+        for k in ("quick_wakes", "held_ms"):
+            v = base.typed(INT, j.get(k))
+            if v is not None:
+                out[k] = v
     # The VM API's budget tag on a mesh ACL 429 (e.g. firewallRule.perMesh): camelCase, so not a TOKEN.
     if msg == "cloud mesh acl" and isinstance(j.get("budget"), str) and MESH_BUDGET_OK.match(j["budget"]):
         out["budget"] = j["budget"]
