@@ -205,7 +205,15 @@ function SelectionReplyChipView({ doc = document }: { doc?: Document }) {
     return createPortal(
       <form
         className="cv-annotation-form ui-glass"
-        style={where}
+        // Kept inside the window: a selection near the right edge opens the field leftward.
+        style={
+          placed
+            ? {
+                ...where,
+                left: Math.max(8, Math.min(placed.left, (doc.defaultView?.innerWidth ?? 0) - 328)),
+              }
+            : where
+        }
         onSubmit={(event) => {
           event.preventDefault();
           saveComment();
