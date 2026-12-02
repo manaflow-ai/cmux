@@ -92,7 +92,7 @@ extension AcpmuxHub {
                 guard let session = AcpmuxSession(value) else { continue }
                 listed.insert(session.id)
                 guard !toldSinceWatch.contains(session.id), !purgedSinceWatch.contains(session.id) else { continue }
-                sessions[session.id] = session
+                setSession(session.id, session)
             }
             if let repeated = next, !cursors.insert(repeated).inserted {
                 log.error("acpmux sent the session list cursor \(repeated, privacy: .public) again")

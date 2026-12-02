@@ -328,6 +328,25 @@ impl RemoteRows {
         closed.iter().take(past).map(|(_, key)| key.clone()).collect()
     }
 
+    /// Whether a closed row of peer `peer` at `updated` under `key`, not held here, would be past
+    /// its `kept` newest closed rows as soon as it went in: `kept` held closed rows are newer
+    /// (by `updatedAt`, then key, as the bound cuts). Reads at most `kept` of them.
+    pub(crate) fn closed_past_on_arrival(
+        &self,
+        peer: &str,
+        updated: u64,
+        key: &str,
+        kept: usize,
+    ) -> bool {
+        use std::ops::Bound;
+        let Some(closed) = self.closed_by_peer.get(peer) else { return false };
+        if closed.len() < kept {
+            return false;
+        }
+        let at = (updated, key.to_owned());
+        closed.range((Bound::Excluded(at), Bound::Unbounded)).take(kept).count() >= kept
+    }
+
     /// Whether peer `peer` lists any row.
     pub(crate) fn has_peer(&self, peer: &str) -> bool {
         self.by_peer.contains_key(peer)

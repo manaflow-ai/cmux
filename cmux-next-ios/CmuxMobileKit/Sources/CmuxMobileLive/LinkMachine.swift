@@ -61,6 +61,9 @@ public struct LinkMachine: Sendable {
         case mediaUpdated(generation: Int, VideoMediaState)
         case linkDropped(generation: Int, reason: String)
         case retryDue(generation: Int)
+        /// The dial of `generation` passed its foreground stall bound
+        /// (``Effect/dialDeadline(generation:after:)``) with no answer.
+        case dialStalled(generation: Int)
         /// The app came to the foreground (or the network came back).
         case foreground
         /// A surface of this Mac opened on screen (a terminal tab, a browser
@@ -121,6 +124,9 @@ public struct LinkMachine: Sendable {
         /// Close the current link (if any) and drop its channels.
         case close
         case scheduleRetry(generation: Int, after: Duration)
+        /// Send ``Event/dialStalled(generation:)`` after `after` unless the dial
+        /// of `generation` resolved (or a newer one replaced it) first.
+        case dialDeadline(generation: Int, after: Duration)
         /// Ping the live link; a failure comes back as `probeFailed`.
         case probe(generation: Int)
         /// Ping the live link with a short timeout (presence changed under it).
@@ -194,6 +200,19 @@ public struct LinkMachine: Sendable {
     /// The foreground cap and jitter `fastForegroundRetryKey` turns on.
     public static let fastForegroundCap = 5
     public static let fastJitter = 0.2
+    /// In the foreground, a dial with no answer after this is abandoned and
+    /// redialed (nil: it waits out its own 25 s timeout). A dial sent while the
+    /// network was down can hang to that timeout after the network is back
+    /// (`network_flaps`: 30% of them); a fresh one on the live network takes
+    /// about 0.4 s. Each stall doubles the bound for the next dial (4, 8, 16 s), and after
+    /// ``maxDialStalls`` the dial keeps its full timeout, so a slow path that
+    /// really needs longer still connects.
+    public var foregroundDialStall: Duration?
+    /// The stall bound `fastForegroundRetryKey` turns on.
+    public static let fastDialStall: Duration = .seconds(4)
+    public static let maxDialStalls = 3
+    /// Dials abandoned in a row by their stall bound.
+    public private(set) var dialStalls = 0
     /// A background shorter than this keeps the link: a quick probe, no redial.
     public static let shortSuspend: Duration = .seconds(30)
     /// Failed dials retried at once, before any failure shows.
@@ -425,6 +444,11 @@ public struct LinkMachine: Sendable {
         case .retryDue(let gen):
             guard gen == generation, case .waiting(_, let attempt, _, _) = phase else { return [] }
             return dial(attempt: attempt + 1, closing: false)
+        case .dialStalled(let gen):
+            // The dial hung (its offer or handshake went out on a path that was
+            // dead then): a new one, same attempt, nothing shown.
+            guard gen == generation, !isBackgrounded, case .connecting(_, let attempt) = phase else { return [] }
+            return dial(attempt: attempt, closing: false, stalled: true)
         case .open:
             switch phase {
             case .macOffline: return dial(attempt: 1, closing: false)
@@ -464,13 +488,17 @@ public struct LinkMachine: Sendable {
         return [.closeStandby]
     }
 
-    private mutating func dial(attempt: Int, closing: Bool) -> [Effect] {
+    private mutating func dial(attempt: Int, closing: Bool, stalled: Bool = false) -> [Effect] {
         guard let target else { return [] }
         let wasActive = isActive
         generation += 1
         media = .off
         phase = .connecting(transport, attempt: attempt)
-        let effects: [Effect] = [.dial(generation: generation, macID: target.macID, transport: transport)]
+        dialStalls = stalled ? dialStalls + 1 : 0
+        var effects: [Effect] = [.dial(generation: generation, macID: target.macID, transport: transport)]
+        if let stall = foregroundDialStall, !isBackgrounded, dialStalls < Self.maxDialStalls {
+            effects.append(.dialDeadline(generation: generation, after: stall * (1 << dialStalls)))
+        }
         // `.close` closes the standby link too.
         if closing && wasActive { standby = nil }
         return closing && wasActive ? [.close] + effects : effects
@@ -499,12 +527,13 @@ public struct LinkMachine: Sendable {
         return .milliseconds(Int64((Double(seconds) * 1000 * factor).rounded()))
     }
 
-    /// Turns on the foreground cap and jitter (`fastForegroundRetryKey`), seeding
+    /// Turns on the foreground cap, jitter and dial stall bound (`fastForegroundRetryKey`), seeding
     /// the jitter per device so phones on one network spread out.
     public mutating func useFastForegroundRetry(seed: UInt64) {
         foregroundRetryCap = Self.fastForegroundCap
         retryJitter = Self.fastJitter
         jitterSeed = seed
+        foregroundDialStall = Self.fastDialStall
     }
 }
 

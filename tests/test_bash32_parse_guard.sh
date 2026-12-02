@@ -94,6 +94,94 @@ CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
   || { cat "$work/skip.out"; fail "a bash32-parse: skip script was parsed"; }
 grep -q 'Skipped scripts/measure/study.sh' "$work/skip.out" || { cat "$work/skip.out"; fail "the skip is not named"; }
 
+# 2b. --every (the bash 3.2 guard's job and the step table's bash32-scripts step) fails on a bash 4 feature in any
+#     script a job runs, whatever its name: cmux#68321's mapfile in scripts/ci/ios_fast_verdict.sh parsed, passed the
+#     old name filter (*mac*), and failed on every fleet Mac (run 46529920060: "mapfile: command not found").
+rm -rf "$work/tree"
+mkdir -p "$work/tree/scripts/ci" "$work/tree/scripts/tools" "$work/tree/.github/workflows" "$work/tree/ci"
+printf '#!/usr/bin/env bash\necho ok\n' >"$work/tree/scripts/ci/good.sh"
+every() { # expected-status out-file [FILE ...]
+  local want="$1" out="$2" status
+  shift 2
+  set +e
+  CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+    "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" --every "$@" >"$out" 2>&1
+  status=$?
+  set -e
+  if [ "$want" = pass ] && [ "$status" -ne 0 ]; then cat "$out"; fail "--every refused $(basename "$out" .out)"; fi
+  if [ "$want" = fail ] && [ "$status" -eq 0 ]; then cat "$out"; fail "--every passed $(basename "$out" .out)"; fi
+  return 0
+}
+every pass "$work/clean.out"
+# The ios-fast line itself, and each other bash 4 feature, one script at a time.
+while IFS='|' read -r name line; do
+  printf '#!/usr/bin/env bash\nset -uo pipefail\nf=/dev/null\n%s\n' "$line" >"$work/tree/scripts/ci/feature.sh"
+  every fail "$work/feature-$name.out"
+  grep -q 'scripts/ci/feature.sh,line=4::' "$work/feature-$name.out" \
+    || { cat "$work/feature-$name.out"; fail "$name: the file and line are not named"; }
+done <<'CASES'
+mapfile|    mapfile -t failed_ids < "$failed_file"
+readarray|readarray -t lines < "$f"
+declare-A|declare -A seen=()
+local-n|f() { local -n ref=$1; }
+lower|x="${x,,}"
+upper|echo "${want^^}"
+pipe-amp|make |& tee log
+append-amp|make &>> log
+wait-n|wait -n || true
+neg-index|echo "${a[-1]}"
+named-fd|exec {lock}>"$f.lock"
+coproc|coproc cat
+test-v|[[ -v name ]] && echo set
+printf-T|printf '%(%H)T\n' -1
+transform|echo "${x@Q}"
+CASES
+# A heredoc's Python body is data, an expansion in an unquoted heredoc is not, a comment is prose, and a line marked
+# ok or a script marked skip is left alone.
+cat >"$work/tree/scripts/ci/feature.sh" <<'SH'
+#!/usr/bin/env bash
+# mapfile -t lines < "$f" and declare -A in a comment
+python3 - <<'PY'
+print("mapfile |& declare -A %(x)T")
+PY
+echo "$(( 1 << 3 ))"
+wait -n || true  # bash32-parse: ok (behind a Linux memory budget)
+SH
+every pass "$work/data.out"
+printf '#!/usr/bin/env bash\ncat <<EOF\n${x,,}\nEOF\n' >"$work/tree/scripts/ci/feature.sh"  # bash32-parse: ok (test data)
+every fail "$work/heredoc.out"
+printf '#!/usr/bin/env bash\n# bash32-parse: skip (Linux only)\ndeclare -A m=()\n' >"$work/tree/scripts/ci/feature.sh"
+every pass "$work/skip-every.out"
+grep -q 'Skipped scripts/ci/feature.sh' "$work/skip-every.out" || { cat "$work/skip-every.out"; fail "the skip is not named"; }
+rm "$work/tree/scripts/ci/feature.sh"
+# Outside scripts/ci: a script a FILE (a workflow, a composite action, a step table file) names, and one that script
+# runs in turn, are read too; one nothing names is not.
+mkdir -p "$work/tree/ci/steps.d"
+printf '#!/usr/bin/env bash\nbash scripts/tools/deep.sh\n' >"$work/tree/scripts/tools/named.sh"
+printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/tools/deep.sh"
+printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/tools/unnamed.sh"
+printf 'jobs:\n  a:\n    steps:\n      - run: ./scripts/tools/named.sh\n' >"$work/tree/.github/workflows/w.yml"
+every fail "$work/closure.out" .github/workflows/w.yml
+grep -q 'scripts/tools/deep.sh,line=2::' "$work/closure.out" || { cat "$work/closure.out"; fail "a script a named script runs is not read"; }
+if grep -q 'unnamed.sh' "$work/closure.out"; then cat "$work/closure.out"; fail "a script nothing names was read"; fi
+printf '[step.s]\nrun = """\nbash "$root/scripts/tools/named.sh"\n"""\n' >"$work/tree/ci/steps.d/s.toml"
+every fail "$work/table.out" ci/steps.d/s.toml
+grep -q 'scripts/tools/deep.sh' "$work/table.out" || { cat "$work/table.out"; fail "the step table's script is not read"; }
+rm "$work/tree/ci/steps.d/s.toml" "$work/tree/.github/workflows/w.yml"
+# The default mode (the nightly's and stable's signing steps) keeps its old reach: a scripts/ci file not named for
+# the Mac may still call mapfile there (the nightly checks an older build tree with this file's newer rules).
+printf '#!/usr/bin/env bash\nmapfile -t x < /dev/null\n' >"$work/tree/scripts/ci/plain.sh"
+CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+  "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" >"$work/default.out" 2>&1 \
+  || { cat "$work/default.out"; fail "the default mode refused a script --every alone refuses"; }
+mv "$work/tree/scripts/ci/plain.sh" "$work/tree/scripts/ci/mac-plain.sh"
+set +e
+CMUX_PARSE_ROOT="$work/tree" CMUX_PARSE_BASH="$PARSE_BASH" \
+  "$ROOT_DIR/scripts/ci/check-bash32-parse.sh" >"$work/default-mac.out" 2>&1
+status=$?
+set -e
+[ "$status" -ne 0 ] || { cat "$work/default-mac.out"; fail "the default mode passed mapfile in a Mac-named script"; }
+
 # 3. notarize-nightly-dmg.sh with the same broken code appended exits 2 under
 #    /bin/bash 3.2, before it touches anything, instead of the old exit 0.
 cp "$ROOT_DIR/scripts/ci/notarize-nightly-dmg.sh" "$work/notarize-broken.sh"

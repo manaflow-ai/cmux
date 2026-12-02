@@ -4,6 +4,7 @@
 # a measure script only at a landed commit. A stand-in repo: commit A's reload.sh and drivers print "A", commit B's
 # "B"; the checkout sits at B. A bad sha is refused with exit 2 before anything builds, and with no build= each
 # script builds its own checkout as before.
+# bash32-parse: skip (scripts/measure/tests/run-all.sh runs it on Linux; ${a^^})
 set -euo pipefail
 
 # shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
