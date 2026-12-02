@@ -1636,7 +1636,14 @@ fi
 # summary plus the App/CLI paths. On failure we dump the log.
 RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}.log"
 RELOAD_START_TIME="$(date +%s)"
-: > "$RELOAD_LOG"
+# On a shared Mac (build-worker accounts), another account's run of the same tag leaves this log owned by it, and
+# /tmp's sticky bit keeps this account from truncating or removing it ("Permission denied" ended split-spring on
+# cmux#70774 and agent-conn-chaos before). Fall back to a per-account name instead of failing the build.
+if ! : > "$RELOAD_LOG" 2>/dev/null; then
+  RELOAD_LOG="/tmp/cmux-reload-${TAG_SLUG}-u$(id -u).log"
+  : > "$RELOAD_LOG"
+  echo "reload: /tmp/cmux-reload-${TAG_SLUG}.log belongs to another account; logging to $RELOAD_LOG" >&2
+fi
 
 BUILD_PRODUCTS_DEBUG_DIR=""
 XCODEBUILD_SOURCE_APP_NAME="$APP_NAME"
