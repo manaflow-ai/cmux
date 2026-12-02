@@ -166,8 +166,11 @@ def run_policy(event, ref, message, dispatch_daemon_tests="", extra=None):
         subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", message], check=True)
         output = os.path.join(tmp, "github-output")
         open(output, "w").close()
+        # HEAD_MESSAGE is the push event's head_commit.message: the step reads the trailer from it, not git
+        # (its sparse checkout has no .git, #69325).
         env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "HOME": tmp, "GITHUB_OUTPUT": output,
-               "EVENT_NAME": event, "REF": ref, "DISPATCH_DAEMON_TESTS": dispatch_daemon_tests})
+               "EVENT_NAME": event, "REF": ref, "DISPATCH_DAEMON_TESTS": dispatch_daemon_tests,
+               "HEAD_MESSAGE": message})
         head = subprocess.run(["git", "-C", tmp, "rev-parse", "HEAD"], check=True, capture_output=True,
                               text=True).stdout.strip()
         for name, value in (extra or {}).items():
