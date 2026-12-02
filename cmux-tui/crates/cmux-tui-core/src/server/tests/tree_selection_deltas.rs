@@ -5,7 +5,6 @@
 //! any other delta connection still gets `tree-changed`.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceScheduler>);
 

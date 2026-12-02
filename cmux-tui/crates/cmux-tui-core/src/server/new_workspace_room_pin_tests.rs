@@ -3,7 +3,6 @@
 //! (https://github.com/manaflow-ai/cmux/issues/42754).
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let writer = MessageWriter::new(QueuedSink {

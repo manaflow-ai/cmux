@@ -20,7 +20,7 @@ name="pieces-$CHANNEL.json"
 stamp=${GITHUB_RUN_ID:-$$}
 
 words=(--channel "$CHANNEL" --out "$dir/payload.json")
-code=$(curl -sS -o "$dir/current.json" -w '%{http_code}' --retry 3 --max-time 60 --retry-max-time 120 "$base/$name?switch=$stamp" 2>/dev/null || true)
+code=$(curl -sS -o "$dir/current.json" -w '%{http_code}' --retry 3 --max-time 60 "$base/$name?switch=$stamp" 2>/dev/null || true)
 case "$code" in
   200)
     # A published file no pinned key covers is never continued: fail, and a person looks.
@@ -51,5 +51,5 @@ python3 "$ptr" verify --pointer "$dir/$name" --keys "$keys" --channel "$CHANNEL"
 python3 "$ROOT/scripts/ci/upload-r2-object.py" --endpoint-url "$R2_ENDPOINT" --bucket cmux-binaries \
   --cache-control "public, max-age=60, must-revalidate" --file "$dir/$name" \
   --key "cmux-next-web/ota/$name" --content-type application/json
-curl -fsS --retry 3 --max-time 60 --retry-max-time 120 -o "$dir/check.json" "$base/$name?check=$stamp"
+curl -fsS --retry 3 --max-time 60 -o "$dir/check.json" "$base/$name?check=$stamp"
 python3 "$ptr" verify --pointer "$dir/check.json" --keys "$keys" --channel "$CHANNEL" --purpose cmux-web-pieces --allow-expired >/dev/null

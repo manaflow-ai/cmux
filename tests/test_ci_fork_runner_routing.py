@@ -101,17 +101,17 @@ UNGATED_BLACKSMITH_ALLOWED = {
         "report text that prints the lane's effective label, not a runs-on value"
     ),
     ("cmux-next-fast-tier-seed.yml",
-     '[{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 50},'): (
+     '[{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},'): (
         "a seed pool row in the `due` job, which runs only when github.repository == 'manaflow-ai/cmux' "
         "(stricter than the owner check); the seed job reading it has the same gate"
     ),
     ("cmux-next-fast-tier-seed.yml",
-     '{"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 50},'): (
+     '{"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30},'): (
         "the second seed root's pool row in the same `due` job (github.repository == 'manaflow-ai/cmux'); "
         "the seed job reading it has the same gate"
     ),
     ("cmux-next-fast-tier-seed.yml",
-     '{"pool": "blacksmith-root3", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 50}]'): (
+     '{"pool": "blacksmith-root3", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 30}]'): (
         "the third seed root's pool row in the same `due` job (github.repository == 'manaflow-ai/cmux'); "
         "the seed job reading it has the same gate"
     ),

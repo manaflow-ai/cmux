@@ -20,7 +20,6 @@ import unittest
 from pathlib import Path
 
 import yaml
-import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTION = ROOT / ".github" / "actions" / "fleet-client" / "action.yml"
@@ -61,7 +60,7 @@ class FleetClientNoRouteTests(unittest.TestCase):
 
     def test_a_runner_with_no_route_is_named(self) -> None:
         out = self.run_step(f"http://127.0.0.1:{closed_port()}")
-        self.assertEqual(out.returncode, 7, out.stdout)  # the probe fails fast (#70889)
+        self.assertEqual(out.returncode, 1, out.stdout)
         self.assertIn("runner cmux-runner-pool-c1a-0182 has no route to the controller", out.stdout)
         self.assertIn("the-cmux-linux-pool-is-off-the-tailnet", out.stdout)
         self.assertNotIn("127.0.0.1", out.stdout)  # the controller's address stays out of a public log
@@ -74,32 +73,7 @@ class FleetClientNoRouteTests(unittest.TestCase):
         out = self.run_step(f"http://127.0.0.1:{server.server_address[1]}")
         self.assertEqual(out.returncode, 1, out.stdout)
         self.assertNotIn("no route", out.stdout)
-        # The probe's HTTP error goes on to the fetch, which names it: under Actions' `bash -e` a bare probe call
-        # ended the step at the probe instead.
-        self.assertIn("client fetch failed after 3 tries", out.stdout)
-
-    def test_a_tailnet_runner_rides_out_a_down_controller(self) -> None:
-        """Probe exit 8 (a tailnet runner, no answer): the fetch retries longer instead of the job failing in 11 s
-        (run 46589283933, 12-01 06:20Z). A stub fleet_client_fetch.py stands in, so the test needs no tailnet."""
-        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        action = tmp / ".github" / "actions" / "fleet-client"
-        action.mkdir(parents=True)
-        stub = tmp / "scripts" / "ci" / "fleet_client_fetch.py"
-        stub.parent.mkdir(parents=True)
-        log = tmp / "calls"
-        stub.write_text("import sys\nfrom pathlib import Path\n"
-                        f"open({str(log)!r}, 'a').write(' '.join(sys.argv[1:2] + sys.argv[4:]) + '\\n')\n"
-                        "if sys.argv[1] == 'probe':\n    sys.exit(8)\n"
-                        "Path(sys.argv[2], 'ci-client.py').write_text('')\n")
-        env = dict(os.environ, CONTROLLER="http://controller.invalid", RUNNER_TEMP=str(tmp), GITHUB_ENV=str(tmp / "env"),
-                   RUNNER_NAME="cmux8s-mac-mini-glaeda-19", GITHUB_ACTION_PATH=str(action), HOME=str(tmp))
-        out = subprocess.run(["bash", "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", fetch_step()], env=env,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
-        self.assertEqual(out.returncode, 0, out.stdout)
-        self.assertIn("controller did not answer the probe", out.stdout)
-        calls = log.read_text().splitlines()
-        self.assertEqual(calls[0].split()[0], "probe")
-        self.assertEqual(calls[1], "fetch --tries 6 --sleep 10")
+        self.assertIn("failed after 3 tries", out.stdout)
 
 
 if __name__ == "__main__":

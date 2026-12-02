@@ -43,12 +43,7 @@ afterAll(async () => {
 
 const folder = "/Users/you/src/atlas";
 /// Claude Code trusts the folder, Codex knows nothing of it, no one answered in cmux.
-const claudeOnly = {
-  cwd: folder,
-  level: "unknown",
-  decided: false,
-  harnesses: { claude: "trusted", codex: "unknown" },
-};
+const claudeOnly = { cwd: folder, level: "unknown", decided: false, harnesses: { claude: "trusted", codex: "unknown" } };
 
 function reads(reply: Record<string, unknown>) {
   const sets: [string, string][] = [];

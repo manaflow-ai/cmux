@@ -61,13 +61,6 @@ pub(crate) const RETRY_DELAYS_SECS: &[u64] = &[2, 5, 10, 30, 60, 120, 300, 600, 
 /// shouldn't time out just bc of load").
 pub(crate) const RETRY_FOR_MS: u64 = KEEP_SETTLED_MS;
 
-/// The longest wait between two attempts of a message once [`RETRY_DELAYS_SECS`] run out: the
-/// wait doubles up to this and stays there. A message queued during an outage of the hub or a
-/// link that no gate or peer wake covers is tried again at most this long after the outage
-/// ends, not up to twice the outage later (a fleet host held 32 notices 27 to 329 minutes on
-/// 2026-11-28/29 behind 1, 2 and 4 hour waits).
-pub(crate) const RETRY_TAIL_CAP_SECS: u64 = 30 * 60;
-
 /// How long a delivery a peer took stays open for that peer's journal to show it
 /// (`Delivery::open_on_peer`), from when it was handed over: 30 days, past any machine that is
 /// off for a while. Past it the delivery fails, with [`OPEN_LAPSED`] as its error, so its sender

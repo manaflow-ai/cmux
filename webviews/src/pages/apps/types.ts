@@ -213,6 +213,11 @@ export interface AppsChanged {
   app?: string;
 }
 
+/** A mutation that needs a person: the Mac host confirms natively and answers with the outcome. */
+export interface ConfirmedResult {
+  status: "done" | "cancelled";
+}
+
 /** The App Store's own app id: the store never lists itself (FIRST-PARTY-APPS). */
 export const APP_STORE_ID = "cmux/app-store";
 

@@ -156,10 +156,7 @@ function listedHold(entry: any, had: QueuedPrompt | undefined): Hold {
 export function queuedMessage(msg: any, context?: IncomingContext, preview = false): IncomingMessage | undefined {
   const text = String(msg?.text ?? "");
   const incoming = incomingPrompt(text, msg, context, preview);
-  // acpmux's own prompt (a surge digest, a turn cap: `tooling`) draws as acpmux's line once it runs,
-  // but queued it is no other agent's message: it stays acpmux's own row (`system`, withSystem),
-  // out of the person's steer rows and the received cards.
-  if (incoming?.kind === "message") return incoming.message.tooling ? undefined : incoming.message;
+  if (incoming?.kind === "message") return incoming.message;
   // The list's `fromAgent` is the name acpmux shows the agent, an unverified one with its suffix
   // (conversation/senderIdentity.ts): the line names it bare and marks it.
   const sender = bareSender(typeof msg?.fromAgent === "string" ? msg.fromAgent : "");
@@ -379,13 +376,7 @@ export function mergeQueue(
       // field is absent. Preserve that parsed agent message; only an explicit null says that the
       // prompt is the person's own. Without this, a queued agent_message was rendered as a plain
       // user prompt until it left the queue, so its received card (and reply actions) disappeared.
-      const readMessage = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
-      // acpmux's own prompt (a surge digest, a resume) is read from its provenance as a "from acpmux"
-      // message; it is a system row (`system`, below), not an agent's message card.
-      const message =
-        readMessage === listedMessage && !edited?.has(id) && systemKindOf({ _meta: { provenance: listedProvenance } })
-          ? undefined
-          : readMessage;
+      const message = listed === null ? (listedProvenance ? listedMessage : undefined) : (kept ?? listedMessage);
       // acpmux's inbox notice: the threads acpmux lists (`inboxNotice`, its provenance), else those its
       // `queued` record named while the text is the same. An edit makes it the person's (hub/queue.rs
       // drops the provenance), so it keeps none. A notice whose record the pane never read (a chat

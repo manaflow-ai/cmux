@@ -151,10 +151,7 @@ SWIFT = {
         r"\bNSSelectorFromString\(|\bSelector\(\"|\b(?:setValue|value)\((?:[^()]|\([^()]*\))*\bforKey(?:Path)?:"),
 }
 ASYNC_DEFAULT = re.compile(
-    r"\w+\s*:\s*(?:@\w+(?:\([^)]*\))?\s+)*\((?:[^()]|\([^()]*\))*\)\s*async\b"
-    # The async type's own tail (`throws -> (Int32, Data)`, `-> Result<A, B>`), never past a
-    # bare comma: the next parameter's sync default is not this one's.
-    r"(?:->|[^=,()<>]|\((?:[^()]|\([^()]*\))*\)|<[^<>]*>)*?=\s*\{")
+    r"\w+\s*:\s*(?:@\w+(?:\([^)]*\))?\s+)*\((?:[^()]|\([^()]*\))*\)\s*async\b[^=]*?=\s*\{")
 STORED_DECL = re.compile(r"\b(?:var|let)\s+\w+\s*:")
 # Counted by objc_selector_hits (needs the declaration, which may span two lines).
 SWIFT_KINDS = list(SWIFT) + ["async_closure_default_arg", "objc_selector", "objc_observer", "render_font", "index_subscript", "int_conversion"]

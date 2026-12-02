@@ -71,8 +71,6 @@ GATE_SCRIPTS = {
     "egress gate": "scripts/ci/egress_new_sites.py",
     "measure bash 3.2 arrays": "scripts/measure/tests/empty-array-bash32.test.py",
     "palette coverage": "scripts/ci/palette_coverage_gate.py",
-    "verify-local": "scripts/ci/fast_gate_verify_local.py",
-    "static capabilities": "tests/test_cmux_next_static_capability_runtime_only.py",
 }
 # Every gate starts in the first batch except webviews checks, which waits behind web lint; derived so a new gate
 # does not leave the parallel barrier one marker short.
@@ -374,7 +372,7 @@ class WorkflowShape(unittest.TestCase):
                                 step.get("name"))
             if step.get("id") == "route":
                 self.assertEqual(step["if"].replace(" ", ""),
-                                 "${{(github.event_name=='pull_request'||github.event_name=='workflow_dispatch')&&steps.resolve.outputs.gone!='true'}}")
+                                 "${{github.event_name=='pull_request'||github.event_name=='workflow_dispatch'}}")
                 self.assertTrue(step["continue-on-error"])
                 body = step["run"]
                 # The pull request branch: the router's SELF blobs are compared before any python3 runs.
@@ -507,17 +505,12 @@ class WorkflowShape(unittest.TestCase):
     def test_dispatch_graphql_fallback_still_refuses_a_fork_or_a_closed_pr(self):
         limited = "gh: API rate limit exceeded for installation (HTTP 403)"
         for fields, words in (("open|fork/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "comes from fork/cmux"),
-                                                            ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
+                              ("merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40, "is merged"),
+                              ("open|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|", "incomplete")):
             result, calls, waits, output = self.resolve_dispatch(error=limited, failures=1, graphql_fields=fields)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(words, result.stdout + result.stderr)
             self.assertEqual(output, "")
-        # A merged or closed PR into the base is not a failure: a notice and gone=true (#70494).
-        result, calls, waits, output = self.resolve_dispatch(
-            error=limited, failures=1,
-            graphql_fields="merged|manaflow-ai/cmux|feat-cmux-next|" + "a" * 40 + "|topic/x|" + "c" * 40)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("gone=true", output)
 
     def test_dispatch_empty_owner_is_not_reported_as_a_fork(self):
         result, calls, waits, output = self.resolve_dispatch(fields="open||feat-cmux-next|" + "a" * 40)
@@ -2117,17 +2110,7 @@ class PrTier(unittest.TestCase):
         self.assertIn("CI_FAST_GATES_PR_TIER", text)
         self.assertIn("full-ci", text)
         self.assertIn('--tier "$TIER"', text)
-        self.assertEqual(text.count('--tier "$TIER"'), 3)
-
-    def test_the_swift_compiles_read_the_land_tier_and_hand_off_on_a_push(self):
-        # #60244 / #66740 words: an unlabeled push defers the app compile to the landing dispatch and hands the
-        # test-target compile's status to the controller, instead of holding a runner up to 21-25 min per head
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertGreaterEqual(text.count("vars.CI_FAST_SWIFT_LAND_TIER"), 2)
-        self.assertIn('then tier=--tier; fi', text)
-        self.assertIn('then handoff=--handoff; fi', text)
-        self.assertIn("awaiting_land)", text)
-        self.assertIn("handed_off)", text)
+        self.assertEqual(text.count("--tier"), 3)
 
 
 class GateBudget(unittest.TestCase):
@@ -3027,11 +3010,6 @@ class MergedTreeCompile(unittest.TestCase):
                          {"swift": "false", "rust": "false", "locks": "true", "ts_workspaces": ""})
         self.assertEqual(route(["Packages/macOS/CmuxNext/Sources/A.swift"]),
                          {"swift": "true", "rust": "false", "locks": "false", "ts_workspaces": ""})
-        # The packages' ObjC/C/C++ targets compile in the same app build (cmux#68565: a CEFShim .mm break).
-        for path in ("Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm", "Packages/macOS/X/Sources/C/a.c",
-                     "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
-            self.assertEqual(route([path])["swift"], "true", path)
-        self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})

@@ -801,30 +801,6 @@ impl<H: Http> CloudClient<H> {
         })
     }
 
-    /// Preview operations always use the bound machine and environment's platform.
-    /// The socket caller cannot select a credential destination or another machine.
-    pub fn preview(&mut self, ask: &super::preview::PreviewAsk, now_wall_ms: u64) -> Value {
-        super::preview::answer(
-            ask,
-            &self.bound.machine.clone(),
-            &self.bound.team.clone(),
-            |method, path, body| {
-                let url = format!("{}{}", self.bound.env.platform_origin(), path);
-                let send = |client: &mut Self| -> Option<(u16, Value)> {
-                    let token = client.token(now_wall_ms).ok()?;
-                    client.http.send(method, &url, Some(body), Some(&token), &[]).ok()
-                };
-                let Some((mut status, mut body)) = send(self) else { return Answer::Transport };
-                if status == 401 {
-                    self.cached = None;
-                    let Some(again) = send(self) else { return Answer::Transport };
-                    (status, body) = again;
-                }
-                Answer::Http { status, body }
-            },
-        )
-    }
-
     /// The person's connected GitHub account (`GET /v1/me/github` as this
     /// machine), checked so the reply never holds a token.
     /// A relay Register ticket for this machine's carrier slot

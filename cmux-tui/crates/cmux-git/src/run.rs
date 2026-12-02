@@ -240,55 +240,36 @@ pub fn in_background() -> bool {
     BACKGROUND.with(Cell::get)
 }
 
-/// Makes `command` start at background priority when this thread holds a
-/// [`background`] guard. The child lowers itself between fork and exec, so
-/// git runs lowered from its first instruction and every process it starts
-/// (`pack-objects` under `bundle create`, `index-pack`) inherits it: a
-/// renice of git's pid after the spawn raced git's own forks and left a
-/// `pack-objects` at full priority beside the person at the machine. Nice
-/// 19 everywhere (inherited across fork on every unix) and, on macOS,
-/// `PRIO_DARWIN_BG` too (lowest CPU tier, throttled disk I/O).
-pub fn lower_command_if_background(command: &mut Command) {
+/// Lowers `pid` (a process this thread just started) to background priority
+/// when this thread holds a [`background`] guard. Best effort: a process
+/// that has already exited only makes it fail.
+pub fn lower_if_background(pid: u32) {
     if in_background() {
-        lower_command(command);
+        lower(pid);
     }
 }
 
-#[cfg(unix)]
-fn lower_command(command: &mut Command) {
-    use std::os::unix::process::CommandExt;
-    // SAFETY: setpriority(2) on the child itself (pid 0) between fork and
-    // exec: a plain syscall, no allocation, no shared state. Failing to
-    // lower is not a reason to stop the run.
+#[cfg(target_os = "macos")]
+fn lower(pid: u32) {
+    // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
+    const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+    const PRIO_DARWIN_BG: libc::c_int = 0x1000;
+    // SAFETY: setpriority(2) on a child this process started.
     unsafe {
-        command.pre_exec(|| {
-            lower_self();
-            Ok(())
-        });
+        libc::setpriority(PRIO_DARWIN_PROCESS, pid as libc::id_t, PRIO_DARWIN_BG);
+    }
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn lower(pid: u32) {
+    // SAFETY: setpriority(2) on a child this process started.
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS as _, pid as libc::id_t, 19);
     }
 }
 
 #[cfg(not(unix))]
-fn lower_command(_command: &mut Command) {}
-
-/// Lowers the calling process. Async-signal-safe: only setpriority(2).
-#[cfg(unix)]
-fn lower_self() {
-    // SAFETY: setpriority(2) on this process; failure only leaves it as is.
-    unsafe {
-        libc::setpriority(libc::PRIO_PROCESS as _, 0, 19);
-    }
-    #[cfg(target_os = "macos")]
-    {
-        // <sys/resource.h>: PRIO_DARWIN_PROCESS and PRIO_DARWIN_BG.
-        const PRIO_DARWIN_PROCESS: libc::c_int = 4;
-        const PRIO_DARWIN_BG: libc::c_int = 0x1000;
-        // SAFETY: as above, on this process.
-        unsafe {
-            libc::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
-        }
-    }
-}
+fn lower(_pid: u32) {}
 
 #[allow(clippy::too_many_arguments)]
 fn run(
@@ -358,8 +339,8 @@ fn run(
             }
         }
     }
-    lower_command_if_background(&mut command);
     let mut child = command.spawn().map_err(|error| GitFailure::Unavailable(error.to_string()))?;
+    lower_if_background(child.id());
     // Both are piped above; a missing one is a spawn failure, not a panic.
     let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
         stop(&mut child);

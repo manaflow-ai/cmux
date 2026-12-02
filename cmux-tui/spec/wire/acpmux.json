@@ -608,8 +608,6 @@
     "param:_acpmux/permission_respond#optionId",
     "param:_acpmux/permission_respond#permissionId",
     "param:_acpmux/permission_respond#sessionId",
-    "param:_acpmux/prewarm#claudeMachineLogin",
-    "param:_acpmux/prewarm#claudeTeamRoute",
     "param:_acpmux/prewarm#credentials",
     "param:_acpmux/prewarm#cwd",
     "param:_acpmux/prewarm#harness",
