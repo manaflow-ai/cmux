@@ -1303,82 +1303,11 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: python3 scripts/ci/same_head_compile_wait.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" --max-wait 900
 
-      # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
-      # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
-      # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key includes the whole tree
-      # and the Rust comparison against the first parent, which decides which targets and changed lines to check.
-      # A push to the base and a dispatch never reuse (.github/actions/tree-result).
-      - name: Key this compile by the merged tree
-        id: tree-key
-        timeout-minutes: 1
-        continue-on-error: true
-        run: python3 scripts/ci/compile_rust_inputs_key.py --whole-tree --base "$(git rev-parse HEAD^1)"
-
-      - name: Reuse a green compile of this merged tree
-        id: tree
-        timeout-minutes: 3
-        continue-on-error: true
-        uses: ./.github/actions/tree-result
-        with:
-          mode: restore
-          job: compile-rust
-          key: ${{ steps.tree-key.outputs.key }}
-
-      - name: Install Linux build dependencies
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
-
-      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        run: bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Install zig
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        timeout-minutes: 5
-        run: ./scripts/install-zig-ci.sh
-
       - name: Set up pinned Rust
-        if: ${{ steps.tree.outputs.hit != 'true' }}
         timeout-minutes: 5
         uses: ./.github/actions/setup-cmux-tui-rust
 
-      # The merged tree's key above changes with every base commit (about 50 an hour on 2026-11-30), so a base merge, or a
-      # land-tier label event whose merge commit took a newer base, compiled the same crates from the same files again:
-      # #70609's base-merge head 26 min, #70747's ready-to-land run a second 21 min on an unchanged head. This key is
-      # what the compile reads: the selected packages (the no-verdict selection, a superset of what the compile names),
-      # each one's crate inputs, the workspace files, every submodule's commit, this job's scripts and the Rust
-      # comparison against the first parent (scripts/ci/compile_rust_inputs_key.py). Equal inputs and comparisons
-      # can reuse the same verdict. Only a pull request reuses (.github/actions/tree-result): a
-      # push to the base compiles. CI_COMPILE_RUST_INPUTS_REUSE=0 turns it off. (tests/test_ci_compile_rust_inputs_key.py)
-      - name: Key this compile by what it reads
-        id: inputs-key
-        if: ${{ steps.tree.outputs.hit != 'true' && github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0' }}
-        timeout-minutes: 3
-        continue-on-error: true
-        run: |
-          set -uo pipefail
-          names="$RUNNER_TEMP/cmux-tui-compile-inputs-names"
-          rm -f "$names"
-          CMUX_CLIPPY_BASE_VERDICT="" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" \
-            --base "$(git rev-parse HEAD^1)" --size-out "$RUNNER_TEMP/cmux-tui-compile-inputs-size" --selected-out "$names" >/dev/null 2>&1 || true
-          [[ -s "$names" ]] || { echo "no selection: no inputs key, the job compiles"; exit 0; }
-          python3 scripts/ci/compile_rust_inputs_key.py --names "$names" --base "$(git rev-parse HEAD^1)"
-
-      - name: Reuse a green compile of the same inputs
-        id: inputs
-        if: ${{ steps.inputs-key.outputs.key != '' }}
-        timeout-minutes: 3
-        continue-on-error: true
-        uses: ./.github/actions/tree-result
-        with:
-          mode: restore
-          job: compile-rust-inputs
-          key: ${{ steps.inputs-key.outputs.key }}
-
       - name: Cap cargo jobs at this runner's memory
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
         timeout-minutes: 1
         shell: bash
         run: |
@@ -1391,7 +1320,7 @@ jobs:
 
       - name: Link the pool warm clippy target
         id: pool-link
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-')) }}
+        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') }}
         timeout-minutes: 4
         continue-on-error: true
         run: |
@@ -1407,7 +1336,7 @@ jobs:
 
       - name: Restore the cargo build cache
         id: rust-cache
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ steps.pool-link.outputs.linked != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -1423,7 +1352,7 @@ jobs:
       # failed: "failed to create directory `.../cmux-tui/target`: Not a directory (os error 20)" (job 141509345167).
       # The pool link above is not taken on this path, so any link here came from the cache.
       - name: Drop a cmux-tui/target link the cargo cache restored
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ steps.pool-link.outputs.linked != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1433,7 +1362,7 @@ jobs:
       # crate by its absolute source path: under ~/.cargo the seed's registry units would all recheck, so read it under
       # the seed's path (the seed writer's step, cmux-tui-clippy-seed.yml). Before the R2 key: the registry lands there.
       - name: Build under the clippy seed's CARGO_HOME
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1455,7 +1384,7 @@ jobs:
       # changed since.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true') }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' && steps.rust-cache.outputs.cache-hit != 'true' }}
         timeout-minutes: 1
         continue-on-error: true
         run: |
@@ -1480,7 +1409,7 @@ jobs:
       # its dependents. A miss leaves the compile on cmux-tui/target as before.
       - name: Seed the compile target from the base's clippy build
         id: clippy-seed
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true') }}
+        if: ${{ github.repository == 'manaflow-ai/cmux' && steps.pool-link.outputs.linked != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         run: |
@@ -1493,13 +1422,88 @@ jobs:
             echo "clippy base seed: miss; the compile builds in cmux-tui/target" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
+      # A green compile of the same merged tree is this job's verdict again: label events (full-ci, ready-to-land) and
+      # reruns start a fresh run on an unchanged head, and 1,539 of 8,350 compile minutes in 6 h (08-14Z 2026-11-30,
+      # timing feed, 73 of 457 jobs) were on a head this job had already passed. The key includes the whole tree
+      # and the Rust comparison against the first parent, which decides which targets and changed lines to check.
+      # Resolve the seed first because its workspace marker also changes the Cargo scope.
+      # A push to the base and a dispatch never reuse (.github/actions/tree-result).
+      - name: Key this compile by the merged tree
+        id: tree-key
+        if: ${{ github.event_name == 'pull_request' }}
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: python3 scripts/ci/compile_rust_inputs_key.py --whole-tree --base "$(git rev-parse HEAD^1)" --seed-dir "$CLIPPY_SEED_DIR"
+
+      - name: Reuse a green compile of this merged tree
+        id: tree
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: compile-rust
+          key: ${{ steps.tree-key.outputs.key }}
+
+      # The merged tree's key above changes with every base commit (about 50 an hour on 2026-11-30), so a base merge, or a
+      # land-tier label event whose merge commit took a newer base, compiled the same crates from the same files again:
+      # #70609's base-merge head 26 min, #70747's ready-to-land run a second 21 min on an unchanged head. This key is
+      # what the compile reads: the selected packages (the no-verdict selection, a superset of what the compile names),
+      # each one's crate inputs, the workspace files, every submodule's commit, this job's scripts and the Rust
+      # comparison against the first parent (scripts/ci/compile_rust_inputs_key.py). Equal inputs and comparisons
+      # can reuse the same verdict. Only a pull request reuses (.github/actions/tree-result): a
+      # push to the base compiles. CI_COMPILE_RUST_INPUTS_REUSE=0 turns it off. (tests/test_ci_compile_rust_inputs_key.py)
+      - name: Key this compile by what it reads
+        id: inputs-key
+        if: ${{ steps.tree.outputs.hit != 'true' && github.event_name == 'pull_request' && format('{0}', vars.CI_COMPILE_RUST_INPUTS_REUSE) != '0' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        env:
+          CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
+        run: |
+          set -uo pipefail
+          names="$RUNNER_TEMP/cmux-tui-compile-inputs-names"
+          rm -f "$names"
+          CMUX_CLIPPY_BASE_VERDICT="" python3 .github/scripts/cmux-tui-clippy-changed.py --repo "$GITHUB_WORKSPACE" \
+            --base "$(git rev-parse HEAD^1)" --size-out "$RUNNER_TEMP/cmux-tui-compile-inputs-size" --selected-out "$names" >/dev/null 2>&1 || true
+          [[ -s "$names" ]] || { echo "no selection: no inputs key, the job compiles"; exit 0; }
+          python3 scripts/ci/compile_rust_inputs_key.py --names "$names" --base "$(git rev-parse HEAD^1)" --seed-dir "$CLIPPY_SEED_DIR"
+
+      - name: Reuse a green compile of the same inputs
+        id: inputs
+        if: ${{ steps.inputs-key.outputs.key != '' }}
+        timeout-minutes: 3
+        continue-on-error: true
+        uses: ./.github/actions/tree-result
+        with:
+          mode: restore
+          job: compile-rust-inputs
+          key: ${{ steps.inputs-key.outputs.key }}
+
+      - name: Install Linux build dependencies
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+
+      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        run: bash scripts/ci/init-submodule.sh ghostty-next
+
+      - name: Install zig
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' }}
+        timeout-minutes: 5
+        run: ./scripts/install-zig-ci.sh
+
       # Only on a seed miss: on a hit the compile runs in the seed's target dir and never reads cmux-tui/target, yet
       # this restore still ran first, 114 s on job 141513312964 (2026-11-29, seed hit, then the 180 s seed restore).
       # Nor after the seed step hit its own bound (outcome failure; the seed script itself always exits 0): it reads the
       # same R2 bucket, and a host too slow for it spent this step's 4 min too before compiling cold anyway (job
       # 141812822503, 2026-11-30: seed 6 min, this restore 4 min, then the cold compile; 38 min red).
       - name: Restore the cargo build from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.r2-cargo-key.outputs.target-prefix != '' && steps.clippy-seed.outputs.dir == '' && steps.clippy-seed.outcome != 'failure' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1512,7 +1516,7 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.target-prefix }}
 
       - name: Restore the cargo registry from R2
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.r2-cargo-key.outputs.target-prefix != '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.r2-cargo-key.outputs.target-prefix != '' }}
         timeout-minutes: 4
         continue-on-error: true
         uses: ./.github/actions/cache-restore
@@ -1532,7 +1536,7 @@ jobs:
       # cmux-tui/target moves into it) and records after the compile, so the slot's next job rechecks only what changed.
       - name: Seed the pool warm clippy target from the restores
         id: pool-seed
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '') }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && steps.pool-link.outputs.disk != '' && steps.pool-link.outputs.linked != 'true' && steps.clippy-seed.outputs.dir == '' }}
         timeout-minutes: 4
         continue-on-error: true
         env:
@@ -1688,7 +1692,7 @@ jobs:
       # Red or green, as cmux-tui-spec.yml's clippy job: the tree is the slot's own and restore trusts a recorded mtime
       # only for a source whose content still matches.
       - name: Record the pool warm clippy target
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (!cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true')) }}
+        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && !cancelled() && (steps.pool-link.outputs.linked == 'true' || steps.pool-seed.outputs.linked == 'true') }}
         timeout-minutes: 5
         continue-on-error: true
         env:
@@ -1696,7 +1700,7 @@ jobs:
         run: bash scripts/ci/machine-channel-warm-target.sh record "$POOL_DISK" clippy-x86_64-unknown-linux-gnu
 
       - name: Release the pool warm clippy target
-        if: ${{ steps.tree.outputs.hit != 'true' && steps.inputs.outputs.hit != 'true' && (always() && steps.pool-link.outputs.disk != '') }}
+        if: ${{ always() && steps.pool-link.outputs.disk != '' }}
         timeout-minutes: 2
         continue-on-error: true
         env:
