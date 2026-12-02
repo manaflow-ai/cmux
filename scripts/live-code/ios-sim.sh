@@ -94,8 +94,11 @@ build() { # OUT [CONFIG]
   [[ -d "$ios/CmuxMobileApp.xcodeproj" ]] || die "no cmux-next-ios/CmuxMobileApp.xcodeproj: set XCODEGEN or run xcodegen in cmux-next-ios"
   [[ -f "$ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework/Info.plist" ]] \
     || die "no CmuxMobileLinkFFI.xcframework: build it (cmux-next-ios/rust/scripts/build-xcframework.sh) or restore it (scripts/ci/ios_ffi_cache.py)"
-  # 1. Build and link, nothing interposable yet. Its log holds the frontend commands patches compile with.
+  # 1. Build and link, nothing interposable yet. Its log holds the frontend commands patches compile with; an
+  # incremental build logs only what it recompiled, so the build before's commands for the rest are kept.
+  [[ -f "$out/xcodebuild.log" ]] && mv -f "$out/xcodebuild.log" "$out/xcodebuild.prev.log"
   xcodebuild_live "$out" "$config" "$out/xcodebuild.log"
+  python3 -I "$here/lib/keep_commands.py" "$out/xcodebuild.prev.log" "$out/xcodebuild.log"
   local app="$out/dd/Build/Products/$config-$(live_code_sdk)/CmuxMobileApp.app"
   local bin="$app/CmuxMobileApp"
   [[ -f "$bin" ]] || die "no app at $app"
