@@ -29,6 +29,10 @@ final class BrowserDownloadsPopup {
     private let popup = NativePopupHost(panel: NativePopupPanel(identifier: "cmux.browser.downloads"))
     private let model = BrowserDownloadsPopupModel()
     private var content: ThemedHostingView<BrowserDownloadsPopupView>?
+    /// Chrome's bubble (``ChromeDownloadsBubbleView``) while the pane draws Chrome's materials; else the glass list.
+    private var chrome: ChromeDownloadsBubbleView?
+    /// Downloads a full bubble listed: the partial bubble shows only the ones ended since (Chrome's partial view).
+    private var seen: Set<UUID> = []
     private weak var anchor: NSView?
     /// The toolbar the popup opened from, which draws its button pressed while it is open.
     private weak var buttons: BrowserToolbarButtonsView?
@@ -46,10 +50,11 @@ final class BrowserDownloadsPopup {
     var shownFrame: CGRect? { popup.isShown ? popup.cardFrame : nil }
 
     /// The Downloads button: opens the popup, or closes it when it is open there.
-    func toggle(_ list: BrowserDownloadList, registry: ActionRegistry, buttons: BrowserToolbarButtonsView, showFolder: @escaping () -> Void) {
+    func toggle(_ list: BrowserDownloadList, registry: ActionRegistry, buttons: BrowserToolbarButtonsView, showFolder: @escaping () -> Void,
+                fullHistory: @escaping () -> Void = {}) {
         guard let anchor = buttons.popupAnchor(for: .downloads) else { return }
         if popup.isShown, self.anchor === anchor { return close() }
-        show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: true)
+        show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, fullHistory: fullHistory, makeKey: true, partial: false)
     }
 
     /// A download finished in a tab whose toolbar is on screen: opens the
@@ -59,7 +64,8 @@ final class BrowserDownloadsPopup {
     /// hidden, the app or its window is not active), so the caller falls
     /// back to the notice over the tab.
     @discardableResult
-    func showFinished(_ list: BrowserDownloadList, registry: ActionRegistry, buttons: BrowserToolbarButtonsView, showFolder: @escaping () -> Void) -> Bool {
+    func showFinished(_ list: BrowserDownloadList, registry: ActionRegistry, buttons: BrowserToolbarButtonsView, showFolder: @escaping () -> Void,
+                      fullHistory: @escaping () -> Void = {}) -> Bool {
         // The Downloads button itself, or More when it is collapsed; never the bare toolbar.
         guard NSApp.isActive, let anchor = buttons.popupAnchor(for: .downloads), anchor !== buttons.superview,
               let window = anchor.window, window.isKeyWindow || window.isMainWindow,
@@ -69,7 +75,7 @@ final class BrowserDownloadsPopup {
         // Chrome opens its partial bubble only when every download is done (download_display_controller.cc:151-185).
         // While another one still runs the popup waits for the last finish; this one's finish shows as the notice
         // over the tab (false), so it is never lost when the other one then fails or is cancelled.
-        guard !list.items.contains(where: { $0.status == .inProgress }), show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, makeKey: false) else { return false }
+        guard !list.items.contains(where: { $0.status == .inProgress }), show(list, registry: registry, anchor: anchor, buttons: buttons, showFolder: showFolder, fullHistory: fullHistory, makeKey: false, partial: true) else { return false }
         model.entered = false
         autoClose.schedule(after: Self.autoCloseDelay) { @MainActor [weak self] in
             guard let self, !self.model.entered else { return }
@@ -85,7 +91,7 @@ final class BrowserDownloadsPopup {
 
     @discardableResult
     private func show(_ list: BrowserDownloadList, registry: ActionRegistry, anchor: NSView, buttons: BrowserToolbarButtonsView,
-                      showFolder: @escaping () -> Void, makeKey: Bool) -> Bool {
+                      showFolder: @escaping () -> Void, fullHistory: @escaping () -> Void, makeKey: Bool, partial: Bool) -> Bool {
         guard let window = anchor.window else { return false }
         cancelAutoClose()
         generation += 1
@@ -108,14 +114,23 @@ final class BrowserDownloadsPopup {
             self?.close()
             NSWorkspace.shared.revealInBackground([file])
         }
-        let content = content ?? makeContent()
         popup.panel.adoptThemeScope(of: anchor)
         // A press on the Downloads button toggles the popup: the button closes it, not the click monitor.
         popup.keepsOpen = { [weak anchor] event in
             guard let anchor, event.window === anchor.window else { return false }
             return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
         }
-        let size = content.fittingSize
+        let size: CGSize
+        if anchor.performWithTheme({ ChromeBubbleColors.drawsChrome }) {
+            let bubble = chrome ?? makeChrome()
+            bubble.actions = chromeActions(list: list, registry: registry, fullHistory: fullHistory)
+            showRows(list, partial: partial || (popup.isShown && bubble.partial))
+            size = bubble.preferredSize
+        } else {
+            let content = content ?? makeContent()
+            content.layoutSubtreeIfNeeded()
+            size = content.fittingSize
+        }
         let rect = window.convertToScreen(anchor.convert(CmuxPopoverAnchor.rect(in: anchor), to: nil))
         guard popup.show(size: CGSize(width: ceil(size.width), height: ceil(size.height)), anchor: rect, in: window,
                          preferred: .below, trailing: true, makeKey: makeKey) != nil else { return false }
@@ -131,8 +146,54 @@ final class BrowserDownloadsPopup {
         let card = Glass.makeMenuPanel(content: content)
         popup.panel.adoptPopupStyle(card: card)
         self.content = content
+        chrome = nil
         return content
     }
+
+    private func makeChrome() -> ChromeDownloadsBubbleView {
+        let bubble = ChromeDownloadsBubbleView(frame: .zero)
+        popup.panel.adoptPopupStyle(card: bubble).cornerRadius = ChromeBubbleMetrics.bubbleRadius
+        chrome = bubble
+        content = nil
+        return bubble
+    }
+
+    /// Chrome's rows: every download newest first, or (the partial bubble) the ones ended since a full bubble listed
+    /// them, else the newest.
+    private func showRows(_ list: BrowserDownloadList, partial: Bool) {
+        let all = Array(list.items.suffix(Self.shown).reversed())
+        let rows = partial ? Array(all.filter { !seen.contains($0.id) }.prefix(Self.shown)) : all
+        chrome?.show(rows.isEmpty ? Array(all.prefix(1)) : rows, partial: partial)
+        if !partial { seen.formUnion(all.map(\.id)) }
+    }
+
+    private func chromeActions(list: BrowserDownloadList, registry: ActionRegistry, fullHistory: @escaping () -> Void) -> ChromeDownloadsBubbleView.Actions {
+        var actions = ChromeDownloadsBubbleView.Actions()
+        let run = { [weak registry] (id: ActionID, download: BrowserDownload) in BrowserDownloadsMenu.run(id, on: download, list: list, in: registry) }
+        actions.open = { [weak self] download in self?.close(); run("browser.download.open", download) }
+        actions.reveal = { [weak self] download in self?.close(); run("browser.download.reveal", download) }
+        actions.togglePause = { run("browser.download.togglePause", $0) }
+        actions.cancel = { run("browser.download.cancel", $0) }
+        actions.retry = { run("browser.download.retry", $0) }
+        actions.close = { [weak self] in self?.close() }
+        actions.fullHistory = { [weak self] in self?.close(); fullHistory() }
+        actions.file = BrowserDownloadsMenu.draggableFile
+        actions.menu = { [weak registry] in BrowserDownloadsMenu.actions($0, list: list, registry: registry) }
+        actions.icon = { BrowserDownloadsMenu.icon(for: $0, size: 20) }
+        actions.endedStatus = BrowserDownloadsMenu.status
+        actions.pointerEntered = { [weak self] in self?.model.pointerEntered() }
+        actions.labels.showInFinder = BrowserHitStrings.downloadShowInFinder
+        actions.labels.open = BrowserHitStrings.downloadOpen
+        actions.labels.pause = BrowserHitStrings.downloadPause
+        actions.labels.resume = BrowserHitStrings.downloadResume
+        actions.labels.cancel = BrowserHitStrings.downloadCancel
+        actions.labels.retry = BrowserHitStrings.downloadRetry
+        actions.labels.empty = BrowserHitStrings.downloadsEmpty
+        return actions
+    }
+
+    /// Chrome's bubble on screen (`debug.downloads`): its look and rows.
+    var chromeBubble: ChromeDownloadsBubbleView? { popup.isShown ? chrome : nil }
 
     /// Bumped by every show and close: an observation of an earlier show stops.
     private var generation = 0
@@ -142,8 +203,8 @@ final class BrowserDownloadsPopup {
         guard popup.isShown, let list = model.list else { return }
         let current = generation
         let model = model
-        // The Clear row comes and goes with the finished rows, without a row count change.
-        _ = withObservationTracking { (list.items.count, model.canClear) } onChange: { [weak self] in
+        // The Clear row comes and goes with the finished rows, and Chrome's running row is taller, without a row count change.
+        _ = withObservationTracking { (list.items.count, model.canClear, list.items.filter { $0.status == .inProgress }.count) } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.generation == current else { return }
                 self.resize()
@@ -152,11 +213,17 @@ final class BrowserDownloadsPopup {
     }
 
     private func resize() {
-        guard popup.isShown, let content else { return }
+        guard popup.isShown, content != nil || chrome != nil else { return }
         // The button left the screen (another tab, the tab closed): the popup goes with it.
         guard let anchor, let window = anchor.window, !anchor.isHiddenOrHasHiddenAncestor else { return close() }
-        content.layoutSubtreeIfNeeded()
-        let size = content.fittingSize
+        let size: CGSize
+        if let chrome, let list = model.list {
+            showRows(list, partial: chrome.partial)
+            size = chrome.preferredSize
+        } else if let content {
+            content.layoutSubtreeIfNeeded()
+            size = content.fittingSize
+        } else { return }
         let rect = window.convertToScreen(anchor.convert(CmuxPopoverAnchor.rect(in: anchor), to: nil))
         popup.show(size: CGSize(width: ceil(size.width), height: ceil(size.height)), anchor: rect, in: window,
                    preferred: .below, trailing: true, makeKey: popup.panel.isKeyWindow)

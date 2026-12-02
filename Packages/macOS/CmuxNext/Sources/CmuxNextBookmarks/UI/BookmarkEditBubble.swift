@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextBrowser
 import CmuxNextDesign
 import Observation
 import SwiftUI
@@ -54,12 +55,17 @@ public final class BookmarkEditBubble: NSObject {
     private var filledTitle: String
     /// The open bubble, so a second press on the star closes it.
     public private(set) static var current: BookmarkEditBubble?
+    /// The page's icon for Chrome's image well (nil: the globe).
+    private let image: NSImage?
+    /// Chrome's bubble while the pane draws Chrome's materials (the standard look); nil: cmux's glass form.
+    private(set) var chromeView: BookmarkChromeBubbleView?
 
     public init(isNew: Bool, title: String, folder: String, folders: [BookmarkFolderChoice],
-                pageTitle: (() -> String?)? = nil,
+                image: NSImage? = nil, pageTitle: (() -> String?)? = nil,
                 onSave: @escaping (Result) -> Void, onRemove: @escaping () -> Void, onMore: @escaping () -> Void) {
         model = BookmarkEditModel(isNew: isNew, title: title, folder: folder, folders: folders)
         self.pageTitle = isNew ? pageTitle : nil
+        self.image = image
         filledTitle = title
         self.onSave = onSave
         self.onRemove = onRemove
@@ -84,20 +90,32 @@ public final class BookmarkEditBubble: NSObject {
             self?.close()
             self?.onMore()
         }
-        // The form's text draws the theme's inks fit to the menu glass, before the first draw (ThemedHostingView).
-        let content = ThemedHostingView(rootView: BookmarkEditView(model: model))
-        let card = Glass.makeMenuPanel(content: content)
-        popup.panel.adoptPopupStyle(card: card)
         popup.panel.adoptThemeScope(of: anchor)
         // A press on the star toggles the bubble: the star closes it, not the click monitor.
         popup.keepsOpen = { [weak anchor] event in
             guard let anchor, event.window === anchor.window else { return false }
             return anchor.bounds.contains(anchor.convert(event.locationInWindow, from: nil))
         }
-        let size = content.fittingSize
-        let rect = window.convertToScreen(anchor.convert(CmuxPopoverAnchor.rect(in: anchor), to: nil))
-        if popup.show(size: CGSize(width: ceil(size.width), height: ceil(size.height)), anchor: rect, in: window,
-                      preferred: anchor.toolbarPopupSide, trailing: true, makeKey: true) != nil {
+        let shown: Bool
+        if anchor.performWithTheme({ ChromeBubbleColors.drawsChrome }), let place = anchor.chromeLocationBubbleAnchor {
+            // Chrome's bubble, hung from the omnibox's bottom edge with its right edge 3 pt past the omnibox's.
+            let view = BookmarkChromeBubbleView(model: model, image: image)
+            popup.panel.adoptPopupStyle(card: view).cornerRadius = ChromeBubbleMetrics.bubbleRadius
+            chromeView = view
+            shown = popup.show(size: BookmarkChromeBubbleView.Chrome.size, anchor: place, in: window, preferred: .below,
+                               trailing: true, makeKey: true) != nil
+            if shown { view.focusName() }
+        } else {
+            // The form's text draws the theme's inks fit to the menu glass, before the first draw (ThemedHostingView).
+            let content = ThemedHostingView(rootView: BookmarkEditView(model: model))
+            let card = Glass.makeMenuPanel(content: content)
+            popup.panel.adoptPopupStyle(card: card)
+            let size = content.fittingSize
+            let rect = window.convertToScreen(anchor.convert(CmuxPopoverAnchor.rect(in: anchor), to: nil))
+            shown = popup.show(size: CGSize(width: ceil(size.width), height: ceil(size.height)), anchor: rect, in: window,
+                               preferred: anchor.toolbarPopupSide, trailing: true, makeKey: true) != nil
+        }
+        if shown {
             BookmarkEditBubble.current = self
             followPageTitle()
         }
@@ -113,6 +131,7 @@ public final class BookmarkEditBubble: NSObject {
         guard let title, !title.isEmpty, title != filledTitle, model.title == filledTitle else { return }
         filledTitle = title
         model.title = title
+        chromeView?.showTitle(title)
     }
 
     public func close() {
@@ -125,9 +144,17 @@ public final class BookmarkEditBubble: NSObject {
 
     /// The bubble's card on screen (`debug.window_list`, tests).
     public var shownFrame: CGRect? { popup.isShown ? popup.cardFrame : nil }
+    /// Chrome's bubble is the one showing (`debug.bookmarks`).
+    public var drawsChrome: Bool { chromeView != nil }
+    /// The name and folder as the bubble shows them, and whether the name field has the keyboard (`debug.bookmarks`).
+    public var shownName: String { chromeView?.nameBox.field.stringValue ?? model.title }
+    public var shownFolder: String { chromeView?.folderBox.selectedTitle ?? model.folders.first { $0.id == model.folder }?.title ?? "" }
+    public var nameFocused: Bool { chromeView?.nameBox.isEditing ?? false }
 
     private func save() {
         guard !finished else { return }
+        // Chrome's Name field writes the model on each key; a close takes what it shows.
+        if let field = chromeView?.nameBox.field { model.title = field.stringValue }
         finished = true
         onSave(Result(title: model.title, folder: model.folder))
     }

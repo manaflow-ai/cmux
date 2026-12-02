@@ -86,10 +86,17 @@ enum BrowserToolbarHandlers {
         let showFolder = { [weak services] in
             _ = services?.registry.perform("browser.downloads.showFolder", invocation: ActionInvocation(target: target, origin: .user))
         }
+        // Chrome's "Full Download History": chrome://downloads in a new tab beside this one.
+        let fullHistory = { [weak services] in
+            let invocation = ActionInvocation(target: target, arguments: ["url": .string("chrome://downloads/")], origin: .user)
+            _ = services?.registry.perform("openBrowser", invocation: invocation)
+        }
         let list = services.cache.pageRequests.downloads
         buttons.refresh()
-        if finished { return BrowserDownloadsPopup.shared.showFinished(list, registry: services.registry, buttons: buttons, showFolder: showFolder) }
-        BrowserDownloadsPopup.shared.toggle(list, registry: services.registry, buttons: buttons, showFolder: showFolder)
+        if finished {
+            return BrowserDownloadsPopup.shared.showFinished(list, registry: services.registry, buttons: buttons, showFolder: showFolder, fullHistory: fullHistory)
+        }
+        BrowserDownloadsPopup.shared.toggle(list, registry: services.registry, buttons: buttons, showFolder: showFolder, fullHistory: fullHistory)
         return true
     }
 

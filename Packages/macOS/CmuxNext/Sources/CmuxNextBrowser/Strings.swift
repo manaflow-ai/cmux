@@ -125,6 +125,18 @@ nonisolated enum Strings {
     static var zoomOut: String { String(localized: "browser.zoomBubble.zoomOut", defaultValue: "Zoom Out", bundle: .localizedModule) }
     static var zoomReset: String { String(localized: "browser.zoomBubble.reset", defaultValue: "Reset", bundle: .localizedModule) }
 
+    // Downloads bubble (Chrome's, under the Downloads button)
+    static var downloadsTitle: String {
+        String(localized: "browser.downloadsBubble.title", defaultValue: "Recent Download History", bundle: .localizedModule)
+    }
+    static var downloadsFullHistory: String {
+        String(localized: "browser.downloadsBubble.fullHistory", defaultValue: "Full Download History", bundle: .localizedModule)
+    }
+    static var downloadsDone: String { String(localized: "browser.downloadsBubble.done", defaultValue: "Done", bundle: .localizedModule) }
+    static func downloadsTimeLeft(_ duration: String) -> String {
+        String(localized: "browser.downloadsBubble.timeLeft", defaultValue: "\(duration) left", bundle: .localizedModule)
+    }
+
     // Prompts
     static func permissionCamera(_ origin: String) -> String {
         String(localized: "browser.permission.camera", defaultValue: "\(origin) wants to use your camera.", bundle: .localizedModule)
