@@ -1,20 +1,35 @@
 # cloud-bring-back-no-verdict: a CloudBringBack run in which no case ran
 
-This note covers the `swift-test` job step "Same-tree cmux-tui fetch for the CloudBringBack cases", which comes right after "Run CloudBringBack cases in fresh processes". `swift-test-fleet-step.sh` runs the same step on the fleet route.
+This note covers the `swift-test` job step "CloudBringBack cases gave no verdict", which comes right after "Run CloudBringBack cases in fresh processes". `swift-test-fleet-step.sh` runs the same step on the fleet route.
 
-## Why the step exists
+## When the step fires
 
-The cases need this tree's cmux-tui (`SameTreeDaemonBinary`). `swift-test-cloud-bring-back.sh` fetches the published tree for the commit's cmux-tui inputs, looking once and never waiting. When the tree is missing, the suite's trait skips every case. A run in which no case ran gives no verdict, and it is never a pass. The script then writes the reason to `CLOUD_BRING_BACK_NO_VERDICT` (`GITHUB_ENV`) and ends its own step green, and this step fails with:
+The cases need this tree's cmux-tui (`SameTreeDaemonBinary`). `swift-test-cloud-bring-back.sh` fetches the published tree for the commit's cmux-tui inputs, looking once and never waiting. It hands the cases no binary in two situations:
+
+- the tree is not published;
+- the fetch failed after placing the binary, so its companions are missing.
+
+Without a binary, the suite's trait skips every case. A run in which no case ran gives no verdict, and it is never a pass. The same holds for a run whose cases did not fit before the job's deadline (`JOB_END_EPOCH`). In these cases the script writes the reason to `CLOUD_BRING_BACK_NO_VERDICT` (`GITHUB_ENV`) and ends its own step green, and this step fails with:
 
 ```
 ::error title=CloudBringBack no verdict::required tests did not run: ...
 ```
 
-## Why the red is in its own step
+A real red in a case stays the verdict of the cases' own step, and this step does not run.
 
-The red needs its own step because of how two readers treat a failed step:
+## Why the red is in its own step, and why this name
 
-- **`tip_swift_suite_plan.js`** (main). It reads a failed step whose name starts with `Run `, `Test `, `Build package and tests` or `Script tests` (`VERDICT_STEP`) as a red on the code, and it never re-runs that tip. A failed step with any other name is no verdict, so the plan retries the tip, up to `MAX_ATTEMPTS` runs in all. By then the tree is usually published.
-- **`cmux_next_push_attribution.py`**. A failed step whose name matches `INFRA_STEP` ("fetch") leaves the exact attribution unresolved. The job still fails, so the range summary still lists it.
+The red needs its own step because of how the readers of a failed step treat it:
+
+- **`tip_swift_suite_plan.js`** (main). It reads a failed step whose name starts with `Run `, `Test `, `Build package and tests` or `Script tests` (`VERDICT_STEP`) as a red on the code, and it never re-runs that tip. A failed step with any other name is no verdict, so the plan retries the tip, up to `MAX_ATTEMPTS` runs in all. By then the tree is usually published. HQ's `tip_suite_plan.js` uses the same pattern.
+- **`cmux_next_push_attribution.py`**. `checked_conclusion` proves a job red only through a failed step named like a check (`CHECK_STEP`: test, compile, verify, ...), and it gives up on the whole job when an infrastructure step failed (`INFRA_STEP`: fetch, download, setup, ...). This step's name matches neither, so:
+  - alone it proves nothing about the code;
+  - beside a real red elsewhere in the job, it leaves that red traced.
+
+  The job still fails, so the range summary still lists it.
 
 Two other readers already treat `required tests did not run` as a run that is not whole, never a pass and never a base red: `test_reds.py` and `base_red_excuse.py` (`NO_RESULT`). The fleet suite lanes print the same line for a suite whose cases skipped for the missing cmux-tui (`package-test-lane.sh`, #26870).
+
+## Known gap: the fleet route
+
+On the fleet route, GitHub sees only the job "cmux-next swift test (build fleet)", whose failing step is the unnamed waiter, "Run bash scripts/ci/cmux-next-steps/swift-test-fleet-wait.sh". Attribution reads that step as a check, so a no-verdict red there can be traced to the range. The route was off for every tip run on 2026-12-02: the fleet job was skipped.

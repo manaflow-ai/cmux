@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -265,19 +266,20 @@ class BringBackRun:
 
 def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "published", red: str = "",
                         empty: str = "", tree_skip: str = "", other_skip: str = "", preset: bool = False,
-                        github_env: bool = True) -> BringBackRun:
+                        github_env: bool = True, job_end_in: int | None = None) -> BringBackRun:
     """The CloudBringBack step run as the workflow runs it (`bash -e` from Packages/macOS/CmuxNext), with a `swift`
     whose `swift test list` prints LISTED, FAKE_SWIFT_TEST as the hang-sampler wrapper, and a pin-cmux-tui.sh whose
     `path` names this tree's cmux-tui and whose `fetch` puts it there. TREE: "here" (fetched before), "published"
-    (the fetch brings it), "late-failure" (the fetch puts it there, then fails on a companion binary) or
-    "unpublished" (the fetch fails). PRESET: the caller's CMUX_NEXT_TUI_TREE_PATH names it. GITHUB_ENV: as in a
-    workflow step, or unset as when run by hand."""
+    (the fetch brings it), "late-failure" (the fetch puts it there, then fails on a companion binary),
+    "unpublished" (the fetch fails) or "no-path" (`path` itself fails). PRESET: the caller's CMUX_NEXT_TUI_TREE_PATH
+    names it. GITHUB_ENV: as in a workflow step, or unset as when run by hand. JOB_END_IN: the job's deadline
+    (JOB_END_EPOCH) that many seconds from now; none by default."""
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         step = root / "scripts/ci/cmux-next-steps" / BRING_BACK.name
         step.parent.mkdir(parents=True)
         step.write_text(BRING_BACK.read_text())
-        for helper in ("run_with_timeout.py", "ci_process_tree.py", "require_swift_test_execution.py"):
+        for helper in ("run_with_timeout.py", "ci_process_tree.py", "require_swift_test_execution.py", "job_deadline.sh"):
             (root / "scripts/ci" / helper).write_text((ROOT / "scripts/ci" / helper).read_text())
         (root / "scripts/cmux-next").mkdir(parents=True)
         wrapper = root / "scripts/cmux-next/swift-test-with-hang-sampler.sh"
@@ -294,7 +296,9 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "pu
         pin.write_text("#!/usr/bin/env bash\n"
                        f'echo "$1 wait=${{CMUX_TUI_TREE_WAIT_SECONDS:-unset}} cwd=$(pwd -P)" >> {pins}\n'
                        f"tui={cmux_tui}\n"
-                       'case "$1" in path) echo "$tui" ;; fetch) ' + fetch + ' ;; *) exit 64 ;; esac\n')
+                       'case "$1" in path) ' + ('echo "no tree key: HEAD has no blob input x" >&2; exit 3'
+                                                 if tree == "no-path" else 'echo "$tui"')
+                       + ' ;; fetch) ' + fetch + ' ;; *) exit 64 ;; esac\n')
         for script in (wrapper, pin):
             script.chmod(0o755)
         listing = root / "listing"
@@ -317,6 +321,8 @@ def run_bring_back_step(listed: list[str], list_status: int = 0, tree: str = "pu
             env["GITHUB_ENV"] = str(github_env_file)
         if preset:
             env["CMUX_NEXT_TUI_TREE_PATH"] = str(cmux_tui)
+        if job_end_in is not None:
+            env["JOB_END_EPOCH"] = str(int(time.time()) + job_end_in)
         done = subprocess.run(["bash", "-e", f"../../../scripts/ci/cmux-next-steps/{BRING_BACK.name}"], cwd=package,
                               env=env, capture_output=True, text=True)
         records = [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
@@ -334,7 +340,7 @@ import test_reds as TEST_REDS  # noqa: E402
 # the plan never runs that tip again; a failed step with another name is no verdict, and the plan retries the tip.
 TIP_PLAN_VERDICT_STEP = re.compile(r"^(Build package and tests|Run |Test |Script tests)")
 BRING_BACK_STEP = "Run CloudBringBack cases in fresh processes"
-NO_VERDICT_STEP = "Same-tree cmux-tui fetch for the CloudBringBack cases"
+NO_VERDICT_STEP = "CloudBringBack cases gave no verdict"
 
 
 def no_verdict_reason(run: BringBackRun) -> str:
@@ -451,15 +457,39 @@ class CloudBringBackCases(unittest.TestCase):
         one = run_bring_back_step(tests, tree="here", other_skip=tests[0])
         self.assertEqual((one.status, one.github_env), (0, ""), one.out)
 
-    def test_a_fetch_that_fails_after_placing_the_cmux_tui_still_counts_as_fetched(self):
-        # pin-cmux-tui.sh moves the binary into place before it fetches the companion binaries.
+    def test_a_fetch_that_fails_after_placing_the_cmux_tui_is_no_cmux_tui_and_is_removed(self):
+        # pin-cmux-tui.sh moves the binary into place before it fetches the companion binaries: without them the
+        # cases would test a half-fetched daemon, so they skip as with none, and the binary is this step's to remove.
         tests = bring_back_test_ids()
         run = run_bring_back_step(tests, tree="late-failure")
-        self.assertEqual(run.status, 0, run.out)
-        self.assert_one_process_per_test(tests, run, tests)
-        self.assertIn("fetched the same-tree cmux-tui", run.out)
-        self.assertIn("(fetch exit 1)", run.out)
+        self.assertEqual(len(run.calls), 1, run.out)
+        self.assertFalse(os.access(run.calls[0]["tree"], os.X_OK), "the half-fetched binary is never handed on")
+        self.assertIn("fetch exited 1 after placing", run.out)
+        self.assertIn("required tests did not run", no_verdict_reason(run))
         self.assertFalse(run.cmux_tui_left, "a cmux-tui this step placed is this step's to remove")
+
+    def test_a_failed_path_lookup_says_why(self):
+        tests = bring_back_test_ids()
+        run = run_bring_back_step(tests, tree="no-path")
+        self.assertEqual(run.pins, ["path wait=0 cwd=ROOT"])
+        self.assertIn("pin-cmux-tui.sh path failed; the cases skip: no tree key: HEAD has no blob input x", run.out)
+        self.assertEqual(len(run.calls), 1)
+        self.assertIn("required tests did not run", no_verdict_reason(run))
+
+    def test_cases_that_do_not_fit_before_the_job_s_deadline_are_no_verdict(self):
+        # As the main-thread-heavy suites: a case starts only when its hang limit fits before JOB_END_EPOCH.
+        tests = bring_back_test_ids()
+        run = run_bring_back_step(tests, tree="here", job_end_in=300)
+        self.assertEqual(run.calls, [], "no case starts that the runner would kill")
+        self.assertEqual(run.status, 0, run.out)
+        n = len(tests)
+        self.assertIn(f"{n} of {n} did not run: past the job's deadline.", run.summary)
+        why = no_verdict_reason(run)
+        self.assertIn(f"required tests did not run: {n} of {n} did not fit before the job's deadline", why)
+        self.assertTrue(TEST_REDS.NO_RESULT.search(f"::error title=CloudBringBack no verdict::{why}"))
+        # A deadline that leaves room runs them all.
+        run = run_bring_back_step(tests, tree="here", job_end_in=3600)
+        self.assertEqual((run.status, len(run.calls), run.github_env), (0, n, ""), run.out)
 
     def test_a_case_skipped_for_the_cmux_tui_shows_in_the_summary(self):
         tests = bring_back_test_ids()
@@ -489,6 +519,7 @@ class CloudBringBackCases(unittest.TestCase):
         self.assertEqual(len(run.calls), len(tests))
         self.assertIn(f"Cloud bring-back case failed: {red} (status 3)", run.out)
         self.assertIn(f"::error title=CloudBringBack cases red::1 of {len(tests)}: {red}", run.out)
+        self.assertEqual(run.github_env, "", "a red is a verdict: nothing for the no-verdict step")
 
     def test_a_case_the_process_never_reported_is_a_red(self):
         # A filter that matched nothing makes `swift test` pass with 0 tests; that is no result, never a pass.
@@ -503,6 +534,8 @@ class CloudBringBackCases(unittest.TestCase):
         run = run_bring_back_step(tests, tree="unpublished", empty=empty)
         self.assertNotEqual(run.status, 0, run.out)
         self.assertIn(f"the process reported {len(tests) - 1} of {len(tests)} tests", run.out)
+        # No case ran, yet the red stays this step's verdict: the no-verdict step never hides it.
+        self.assertEqual(run.github_env, "")
 
     def test_no_list_is_a_red_and_runs_nothing(self):
         for listed, list_status, why in ((bring_back_test_ids(), 1, "swift test list --skip-build exited 1"),
@@ -537,11 +570,18 @@ class CloudBringBackNoVerdictStep(unittest.TestCase):
     def test_its_red_is_no_verdict_for_the_tip_plan_and_for_attribution(self):
         self.assertRegex(BRING_BACK_STEP, TIP_PLAN_VERDICT_STEP)
         self.assertNotRegex(NO_VERDICT_STEP, TIP_PLAN_VERDICT_STEP)
-        self.assertRegex(NO_VERDICT_STEP, PUSH_ATTRIBUTION.INFRA_STEP)
-        job = {"status": "completed", "conclusion": "failure", "steps": [
-            {"name": BRING_BACK_STEP, "status": "completed", "conclusion": "success"},
-            {"name": NO_VERDICT_STEP, "status": "completed", "conclusion": "failure"}]}
+        # Neither a check step nor an infrastructure step for push attribution: alone it proves nothing about the
+        # code, and beside a real red (an infrastructure red would blank the whole job) it leaves that red traced.
+        self.assertNotRegex(NO_VERDICT_STEP, PUSH_ATTRIBUTION.INFRA_STEP)
+        self.assertNotRegex(NO_VERDICT_STEP, PUSH_ATTRIBUTION.CHECK_STEP)
+        alone = [{"name": BRING_BACK_STEP, "status": "completed", "conclusion": "success"},
+                 {"name": NO_VERDICT_STEP, "status": "completed", "conclusion": "failure"}]
+        job = {"status": "completed", "conclusion": "failure", "steps": alone}
         self.assertEqual(PUSH_ATTRIBUTION.checked_conclusion(job), "", "a red that proves nothing about the code")
+        beside = [{"name": "Run package tests (changed suites first, then selected targets)", "status": "completed",
+                   "conclusion": "failure"}] + alone
+        job = {"status": "completed", "conclusion": "failure", "steps": beside}
+        self.assertEqual(PUSH_ATTRIBUTION.checked_conclusion(job), "failure", "the real red is still traced")
 
     def test_it_ends_red_with_the_line_test_reds_reads_as_no_result(self):
         why = "required tests did not run: 23 of 23 skipped: no same-tree cmux-tui (x); no verdict, never a pass"
