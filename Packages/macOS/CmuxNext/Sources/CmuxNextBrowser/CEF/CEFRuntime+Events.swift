@@ -159,6 +159,8 @@ extension CEFRuntime {
             signInCallbacks.stopped(browser: browser, url: url)
         case .bookmarks(let json, let path):
             CEFBookmarkBridge.shared.arrived(json: json, cachePath: path)
+        case .captureEvent(let json):
+            pageCapture.workerSaid(json)
         case .unknown:
             break
         default:
@@ -458,7 +460,7 @@ extension CEFShimEvent {
              .fileDialog(let b, _, _, _, _),
              .pageMessage(let b, _, _, _), .statusMessage(let b, _):
             b
-        case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .unknown:
+        case .contextInitialized, .omniboxSuggestions, .preferenceChanged, .bookmarks, .download, .evaluateResult, .captureEvent, .unknown:
             nil
         }
     }
