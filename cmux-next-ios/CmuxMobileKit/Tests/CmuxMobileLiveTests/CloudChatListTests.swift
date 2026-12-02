@@ -4,32 +4,44 @@ import Foundation
 import Testing
 @testable import CmuxMobileLive
 
-/// A Cloud machine's chat list draws the newest page of its chats, as acpmux orders and picks
-/// them: the phone neither sorts nor filters (acpmux's own test of the order the Mac and the
-/// phone share: `hub/session_pages.rs`, `the_mac_and_the_phone_read_one_order`).
+/// A Cloud machine's chat list draws the newest page of its chats, not every chat it ever ran:
+/// this machine's own chats, sorted on the phone.
 @Suite struct CloudChatListTests {
-    @Test func asksAcpmuxForThisMachinesNewestPage() {
+    static func session(_ index: Int, peer: String? = nil) -> AcpmuxSession {
+        var object: [String: JSONValue] = ["sessionId": .string("s\(index)"), "updatedAt": .number(Double(1_000_000 + index) * 1000)]
+        if let peer { object["peer"] = .string(peer) }
+        return AcpmuxSession(.object(object))!
+    }
+
+    @Test func asksAcpmuxForTheNewestPage() {
         let params = CloudChatList.params(shown: CloudChatList.pageSize * 2)
-        #expect(params["localOnly"] == .bool(true))
-        // acpmux leaves out side chats and subagent sessions before it pages: the phone filters none.
+        // The phone drops a peer's chats itself (`newest`).
+        #expect(params["localOnly"] == nil)
+        // acpmux leaves out side chats and subagent sessions before it pages.
         #expect(params["topLevelOnly"] == .bool(true))
         #expect(params["limit"]?.numberValue == Double(CloudChatList.pageSize * 2))
         #expect(params["cursor"] == nil)
     }
 
-    /// The rows stay in the reply's order, even where the phone would have ordered them otherwise
-    /// (a tie, a row with no `updatedAt` and a later `lastTurn.endedAt`).
-    @Test func keepsTheOrderAcpmuxSent() throws {
+    @Test func drawsThisMachinesChatsNewestFirst() {
+        let sessions = (0..<250).map { Self.session($0) } + [Self.session(9999, peer: "other")]
+        let sorted = CloudChatList.newest(sessions.shuffled())
+        #expect(sorted.count == 250)
+        #expect(sorted.first?.id == "s249")
+        #expect(sorted.last?.id == "s0")
+        #expect(!sorted.contains { $0.peer != nil })
+    }
+
+    @Test func readsTheReplyPage() throws {
         let reply: JSONValue = .object([
             "sessions": .array([
                 .object(["sessionId": .string("b"), "updatedAt": .number(7)]),
                 .object(["sessionId": .string("a"), "updatedAt": .number(9)]),
-                .object(["sessionId": .string("c"), "lastTurn": .object(["endedAt": .number(99)])]),
             ]),
-            "nextCursor": .string("k1.c"),
+            "nextCursor": .string("k1.a"),
         ])
         let listed = try CloudChatList.listed(reply)
-        #expect(listed.ids == ["b", "a", "c"])
+        #expect(Set(listed.ids) == ["a", "b"])
         #expect(listed.hasOlder)
         let last = try CloudChatList.listed(.object(["sessions": .array([]), "nextCursor": .null]))
         #expect(last.ids.isEmpty)
