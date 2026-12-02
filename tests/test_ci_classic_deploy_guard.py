@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import urllib.error
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -189,6 +190,7 @@ class GitHubReaderTests(unittest.TestCase):
 
 NO_RUNS = {"workflow_runs": []}
 BASE, A, R, B = "0" * 39 + "1", "1" * 40, "2" * 40, "3" * 40
+SEED = CFG["deploy_guard"]["seed_baseline"]
 API, PAGE = "web/app/api/vm/route.ts", "web/app/(site)/pricing/page.tsx"
 
 
@@ -384,13 +386,13 @@ class LiveProductionBaselineTests(unittest.TestCase):
     whose deploy went live before the cancel step reached it (the cancel step fails "went live ... roll it back")
     is not refused again by the next push unless production is rolled back first."""
 
-    def run_live(self, api: "FakeApi", env: dict[str, str] | None = None) -> tuple[int, str]:
+    def run_live(self, api: "FakeApi", env: dict[str, str] | None = None, extra: tuple[str, ...] = ()) -> tuple[int, str]:
         env = {"VERCEL_TOKEN": "t", "VERCEL_ORG_ID": "team_x"} if env is None else env
         with unittest.mock.patch.dict(os.environ, env, clear=False):
             for key in ("VERCEL_TOKEN", "VERCEL_ORG_ID"):
                 if key not in env:
                     os.environ.pop(key, None)
-            return run_check(api, "--before", A, "--after", B)
+            return run_check(api, "--before", A, "--after", B, *extra)
 
     def test_a_refused_commit_already_live_is_not_judged_again(self) -> None:
         api = live_api(production(A), {f"{BASE}...{A}": "ahead", f"{A}...{B}": "ahead"}, [B])
@@ -462,6 +464,38 @@ class LiveProductionBaselineTests(unittest.TestCase):
         guard_job = text[text.index("  guard:"):text.index("  nightly:")]
         self.assertNotIn("VERCEL_TOKEN", guard_job)
         self.assertNotIn("VERCEL_ORG_ID", guard_job)
+
+    def test_the_docs_role_judges_from_its_own_last_green_docs_run(self) -> None:
+        # Review of #72548: a push run green through the live skip must not move the docs projects' baseline.
+        api = live_api(production(A), {f"{SEED}...{BASE}": "ahead"}, [A, B])
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": [{"head_sha": BASE}]}
+        api.routes["actions/workflows/classic-deploy-guard.yml/runs"] = {"workflow_runs": [{"head_sha": A}]}
+        code, out = self.run_live(api, env={}, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertEqual(code, 1, out)
+        self.assertFalse([url for _m, url in api.calls if "classic-deploy-guard.yml/runs" in url])
+
+    def test_a_docs_run_older_than_the_seed_is_not_a_baseline(self) -> None:
+        api = live_api(production(A), {f"{SEED}...{BASE}": "behind"}, [A, B])
+        api.routes["actions/workflows/docs-channels.yml/runs\\?branch=main&event=push&status=success"] = {
+            "workflow_runs": [{"head_sha": BASE}]}
+        api.routes[rf"compare/{SEED}\.\.\.{B}\?per_page=100"] = {
+            "status": "ahead", "total_commits": 2, "commits": [{"sha": A}, {"sha": B}]}
+        code, out = self.run_live(api, env={}, extra=("--baseline-workflow", "docs-channels.yml"))
+        self.assertIn(f"compare/{SEED}...{B}?per_page=100", " ".join(url for _m, url in api.calls), out)
+
+    def test_the_check_step_names_the_docs_baseline_for_the_docs_role(self) -> None:
+        text = WORKFLOW.read_text()
+        check = text[text.index("Judge the commits"):text.index("Cancel the refused")]
+        self.assertIn("inputs.role == 'docs' && 'docs-channels.yml' || 'classic-deploy-guard.yml'", check)
+        self.assertIn('--baseline-workflow "$BASELINE_WORKFLOW"', check)
+
+    def test_the_live_read_does_not_wait_out_a_rate_limit(self) -> None:
+        url = "https://api.vercel.com/v13/deployments/cmux.com"
+        limited = urllib.error.HTTPError(url, 429, "Too Many Requests", {"retry-after": "60"}, io.BytesIO(b"{}"))
+        with unittest.mock.patch.object(guard.urllib.request, "urlopen", side_effect=limited):
+            with self.assertRaisesRegex(guard.Unreadable, "rate limited for 60 s"):
+                guard.live_production_sha(CFG, "t", "team_x")
 
     def test_a_dirty_cli_deploy_is_not_a_baseline(self) -> None:
         # Review of #72548: a hand deploy from an edited tree does not serve the commit it names.
