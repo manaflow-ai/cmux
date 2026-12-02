@@ -49,7 +49,8 @@ diff (routing never skips it), the full tier, the step's first label as the even
 results (it always runs). Unlike `run` it exits 1 when the step fails whether or not it blocks, and 2 when the table
 has no such step or the step's job runs on another OS (STEP_JOB_OS). This is the build fleet's entry for any step
 (`cmux-ci run --step NAME --ref SHA`, through scripts/ci/run-step.sh; Leo, 2026-11-19: "can't you... just be able to
-run whatever ci steps?").
+run whatever ci steps?"). It sets CI_STEP_NAMED=NAME, so a step that only runs by name (lifecycle-accounts-walk, a
+walk of the published NIGHTLY, not a check of the change) exits 0 on its first line in a job's routed run.
 
 The table's rules (checked on load): every step names one of the table's jobs, there are
 at most 8 jobs, and a step that does not block runs in the `advisory` job in class `idle`.
@@ -1226,6 +1227,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(route(table, paths, pr_scope=args.pr_scope, tier=args.tier), indent=1, sort_keys=True))
         return 0
     if args.command == "step":
+        os.environ["CI_STEP_NAMED"] = args.name
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())
     if args.job not in table.jobs:
         parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")

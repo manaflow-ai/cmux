@@ -2841,7 +2841,16 @@ class MacJobTest(unittest.TestCase):
 
     def test_each_step_asks_the_router_first(self) -> None:
         steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
-        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
+        # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
+        named_only = {"lifecycle-accounts-walk"}
+        self.assertEqual(sorted(s.name for s in steps), ["lifecycle-accounts-walk", "mac-fast-tier"])
+        for step in [s for s in steps if s.name in named_only]:
+            with self.subTest(step=step.name):
+                first = step.run.strip().splitlines()[0]
+                self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
+                self.assertTrue(first.endswith("exit 0; }"), first)
+        steps = [s for s in steps if s.name not in named_only]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
