@@ -20,7 +20,7 @@ final class FocusEffectApplier: FocusEffectApplying {
     private lazy var pageFocus = ChildPageFocus(keys: AppKitKeyWindows(), canTakeKeys: { ($0 as? CEFTab)?.canTakeKeys ?? true },
                                                 keepAsk: { ($0 as? CEFTab)?.keepFocusAsk() }, dropAsk: { ($0 as? CEFTab)?.dropFocusAsk() }) { [weak self] page, focused in
         // Counted with in-tree pages on (`debug.focus` in_tree_guards): no page window should exist then.
-        InTreeRetiredGuards.shared.fired(.childPageFocus)
+        InTreePages.shared.guards.fired(.childPageFocus)
         if let page = page as? any BrowserTab { self?.setPageFocus(page, focused) }
     }
     /// The tab whose docked DevTools this window gave focus to.

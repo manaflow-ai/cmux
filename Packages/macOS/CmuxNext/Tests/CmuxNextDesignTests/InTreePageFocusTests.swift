@@ -50,7 +50,7 @@ import Testing
 
     private static func refuses(_ f: Fixture, event: NSEvent? = nil, applies: Bool = false, focused: String? = nil,
                                 route: NSResponder? = nil, active: Bool = true) -> Bool {
-        InTreePageFocus.shared.refuses(f.page, in: f.window, event: event, focusModelApplies: applies,
+        InTreePages.shared.focus.refuses(f.page, in: f.window, event: event, focusModelApplies: applies,
                                        focusedPane: { focused }, paneOf: { $0 === f.container ? f.pane : nil },
                                        routeTarget: route, isActive: active)
     }
@@ -63,10 +63,10 @@ import Testing
     @Test func aPageFocusingItselfIsRefused() {
         let f = Self.fixture()
         defer { f.window.close() }
-        let refused = InTreePageFocus.shared.refused
+        let refused = InTreePages.shared.focus.refused
         #expect(Self.refuses(f), "Chromium focusing its page with no input and no route was let through")
-        #expect(InTreePageFocus.shared.refused == refused + 1)
-        #expect(InTreePageFocus.shared.lastRefusal == "no input event or focus route")
+        #expect(InTreePages.shared.focus.refused == refused + 1)
+        #expect(InTreePages.shared.focus.lastRefusal == "no input event or focus route")
     }
 
     @Test func aClickOnThePageLetsItTakeTheKeys() throws {
@@ -81,7 +81,7 @@ import Testing
         defer { f.window.close() }
         let event = try #require(Self.press(f.window, at: NSPoint(x: 100, y: 250)))
         #expect(Self.refuses(f, event: event))
-        #expect(InTreePageFocus.shared.lastRefusal == "input event aimed elsewhere")
+        #expect(InTreePages.shared.focus.lastRefusal == "input event aimed elsewhere")
     }
 
     @Test func aRouteNamingThePageLetsItIn() {
@@ -102,7 +102,7 @@ import Testing
     @Test func cmuxsOwnGrantLetsItIn() {
         let f = Self.fixture()
         defer { f.window.close() }
-        let allowed = InTreePageFocus.shared.granting(f.container) { !Self.refuses(f) }
+        let allowed = InTreePages.shared.focus.granting(f.container) { !Self.refuses(f) }
         #expect(allowed)
         #expect(Self.refuses(f), "the grant outlived its call")
     }
@@ -112,18 +112,18 @@ import Testing
         defer { f.window.close() }
         let inner = FakePageView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
         f.page.addSubview(inner)
-        _ = InTreePageFocus.shared.granting(f.container) { f.window.makeFirstResponder(f.page) }
+        _ = InTreePages.shared.focus.granting(f.container) { f.window.makeFirstResponder(f.page) }
         let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
                                                 windowNumber: f.window.windowNumber, context: nil, characters: "a",
                                                 charactersIgnoringModifiers: "a", isARepeat: false, keyCode: 0))
-        #expect(!InTreePageFocus.shared.refuses(inner, in: f.window, event: key, focusModelApplies: false,
+        #expect(!InTreePages.shared.focus.refuses(inner, in: f.window, event: key, focusModelApplies: false,
                                                 focusedPane: { nil }, paneOf: { _ in nil }, routeTarget: nil, isActive: true))
     }
 
     @Test func otherViewsAndTheModeOffAreNeverJudged() {
         let f = Self.fixture()
         defer { f.window.close() }
-        #expect(!InTreePageFocus.shared.refuses(f.field, in: f.window, event: nil, focusModelApplies: false,
+        #expect(!InTreePages.shared.focus.refuses(f.field, in: f.window, event: nil, focusModelApplies: false,
                                                 focusedPane: { nil }, paneOf: { _ in nil }, routeTarget: nil, isActive: true))
         #expect(!Self.refuses(f, active: false))
     }

@@ -37,7 +37,7 @@ import Testing
 
         override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
             let routeTarget = routeInFlight != nil ? responder : nil
-            if InTreePageFocus.shared.refuses(responder, in: self, event: nil, focusModelApplies: false, focusedPane: { nil },
+            if InTreePages.shared.focus.refuses(responder, in: self, event: nil, focusModelApplies: false, focusedPane: { nil },
                                               paneOf: { _ in nil }, routeTarget: routeTarget) { return false }
             return super.makeFirstResponder(responder)
         }

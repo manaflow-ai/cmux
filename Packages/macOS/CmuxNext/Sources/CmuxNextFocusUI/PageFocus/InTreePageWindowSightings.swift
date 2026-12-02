@@ -39,7 +39,7 @@ public struct InTreePageWindowSightings {
         }
         let chromiumPages = pageWindows.filter(\.isChromiumPageWindow) // a content panel is the app's own, no retired page
         for child in chromiumPages where !seen.contains(child.windowNumber) {
-            InTreeRetiredGuards.shared.fired(.dividerCatchers)
+            InTreePages.shared.guards.fired(.dividerCatchers)
             sightings.append(Self.describe(child))
             if sightings.count > 16 { sightings.removeFirst() }
         }

@@ -64,6 +64,11 @@ public final class InTreePages {
     public private(set) var source = "default"
     /// The engine's support, once Chromium loaded.
     public private(set) var engine = Engine.unknown
+    /// Who may give an in-tree page the keyboard: the grants the browser opens around its own focus call and the
+    /// window's responder gate reads inside it (one per process, so both see the same grants), and its counters.
+    public let focus = InTreePageFocus()
+    /// How often each path that in-tree pages retire still acted while the mode was on (`debug.focus` `in_tree_guards`).
+    public let guards = InTreeRetiredGuards()
 
     /// Decides the switch for this launch. The first call wins; later calls change nothing.
     ///
@@ -147,10 +152,10 @@ public final class InTreePages {
     /// `debug.focus` `in_tree`: the mode, the page focus gate's moves, and the retired child-window guards, each of
     /// which must stay 0 with the mode on (``InTreeRetiredGuards``). Plain Foundation values.
     public var focusReport: [String: Any] {
-        let gate = InTreePageFocus.shared
+        let gate = focus
         return [
             "status": status, "gate_allowed": gate.allowed, "gate_refused": gate.refused,
-            "gate_last_refusal": gate.lastRefusal.map { $0 as Any } ?? NSNull(), "in_tree_guards": InTreeRetiredGuards.shared.counts,
+            "gate_last_refusal": gate.lastRefusal.map { $0 as Any } ?? NSNull(), "in_tree_guards": guards.counts,
         ]
     }
 
@@ -169,8 +174,6 @@ public final class InTreePages {
 /// Every count must stay 0: a nonzero one shows a page window or a cross-window path still exists in the mode.
 @MainActor
 public final class InTreeRetiredGuards {
-    public static let shared = InTreeRetiredGuards()
-
     init() {}
 
     /// `ChildPageFocus` gave, took or reclaimed a page window's keys.

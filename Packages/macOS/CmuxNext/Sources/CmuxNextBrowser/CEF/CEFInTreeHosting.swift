@@ -401,7 +401,7 @@ final class CEFInTreeHosting {
     ///   the ask.
     func grantFocus(browser: Int32, _ focus: () -> Void) -> Bool {
         guard let container, let window = container.window, let page, let calls else { return false }
-        return InTreePageFocus.shared.granting(container) {
+        return InTreePages.shared.focus.granting(container) {
             focus()
             let route = FocusRoute(.person, "cmux grants an in-tree page the keyboard")
             if let view = calls.contentView(browser), view.isDescendant(of: container) {
@@ -420,7 +420,7 @@ final class CEFInTreeHosting {
     @discardableResult
     func grantFocus(_ focus: () -> Void) -> Bool {
         guard let container, let window = container.window else { return false }
-        return InTreePageFocus.shared.granting(container) {
+        return InTreePages.shared.focus.granting(container) {
             focus()
             guard let target = contentView ?? page else { return false }
             if window.firstResponder === target { return true }

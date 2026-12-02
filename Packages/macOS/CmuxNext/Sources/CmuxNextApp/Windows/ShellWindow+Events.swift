@@ -84,7 +84,7 @@ extension ShellWindow {
         guard InTreePages.shared.isActive, responder is NSView else { return false }
         let controller = windowController as? WindowController
         let event = (NSApp as? CmuxApplication)?.isHandlingSendEvent() == true ? controller?.services.inputDispatch.event : nil
-        return InTreePageFocus.shared.refuses(responder, in: self, event: event, focusModelApplies: focus?.isApplying == true,
+        return InTreePages.shared.focus.refuses(responder, in: self, event: event, focusModelApplies: focus?.isApplying == true,
                                                focusedPane: { controller?.focus.currentState().pane },
                                                paneOf: { controller?.inTreePagePane(of: $0) }, routeTarget: routeTarget)
     }
