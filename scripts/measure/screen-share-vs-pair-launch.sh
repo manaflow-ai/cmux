@@ -153,7 +153,12 @@ if ! grep -q '^cmux-ci: step ' "$out/host.log" 2>/dev/null; then
   tail -5 "$out/host.log" >&2
   exit 5
 fi
-wait "$viewer_pid"; viewer_rc=$?
 grep -E '^SSVP |step|cmux-ci run:' "$out/host.log" | tail -30
+if (( host_rc != 0 )); then
+  # A host that cannot reach its peer cannot tell the viewer to stop. Let the EXIT trap cancel it now.
+  echo "launch: $key host exit $host_rc; cancelling viewer; logs in $out" >&2
+  exit "$host_rc"
+fi
+wait "$viewer_pid"; viewer_rc=$?
 echo "launch: $key host exit $host_rc, viewer exit $viewer_rc; logs in $out" >&2
 exit "$host_rc"
