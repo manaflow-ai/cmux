@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { cpSync, lstatSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { MachineSize } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -67,7 +67,12 @@ export class LocalDriver implements MachineDriver {
 
   async snapshot(providerId: string) {
     const snapshotId = newId("snap");
-    cpSync(this.home(providerId), join(this.root, "_snapshots", snapshotId), { recursive: true });
+    // A disk snapshot holds files only: skip live sockets and pipes, which cpSync cannot copy.
+    const plain = (src: string) => {
+      const st = lstatSync(src, { throwIfNoEntry: false });
+      return !st || !(st.isSocket() || st.isFIFO());
+    };
+    cpSync(this.home(providerId), join(this.root, "_snapshots", snapshotId), { recursive: true, filter: plain });
     return { snapshotId };
   }
 

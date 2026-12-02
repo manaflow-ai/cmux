@@ -160,7 +160,8 @@ async function handle(m: ToMachine) {
       return;
     }
     case "exec": {
-      const p = Bun.spawn(m.cmd, { cwd: m.cwd ?? home, stdout: "pipe", stderr: "pipe" });
+      // env: the live process.env, so what a machine extension set there (e.g. git wiring) reaches exec too.
+      const p = Bun.spawn(m.cmd, { cwd: m.cwd ?? home, env: process.env, stdout: "pipe", stderr: "pipe" });
       const timer = m.timeoutMs ? setTimeout(() => p.kill(), m.timeoutMs) : null;
       const [stdout, stderr, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
       if (timer) clearTimeout(timer);
