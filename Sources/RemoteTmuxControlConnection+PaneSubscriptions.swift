@@ -386,9 +386,7 @@ extension RemoteTmuxControlConnection {
         // Raw-line queries share the stream's fate: fail them here too so a
         // coordinator awaiting a reorder/quit verification never hangs on reset.
         if !rawQueryCompletions.isEmpty || !rawQueryTimeouts.isEmpty || rawQueryTimer != nil {
-            rawQueryTimer?.cancel()
-            rawQueryTimer = nil
-            rawQueryTimerDeadline = nil
+            cancelRawQueryTimer()
             rawQueryTimeouts.removeAll()
             let completions = Array(rawQueryCompletions.values)
             rawQueryCompletions.removeAll()
@@ -437,26 +435,43 @@ extension RemoteTmuxControlConnection {
         }
     }
 
-    /// Makes sure the raw-query timer waits for the earliest deadline of the queries waiting now.
+    /// Sets the raw-query timer for the earliest deadline of the queries waiting now, or stops it
+    /// when none is waiting.
     ///
     /// A timeout needs a deadline timer because tmux going quiet produces no event of its own:
     /// the only sign is that no answer arrives. Answers only move deadlines later, so an answer
-    /// records ``lastCommandReplyAt`` and touches no timer. When the timer wakes it settles the
-    /// queries whose deadline, counted from tmux's latest answer, has passed, and sets itself
-    /// once for the next deadline. While tmux keeps answering, that is one wake per timeout
-    /// period, however many answers arrive in it.
+    /// records ``lastCommandReplyAt`` and touches no timer. This runs when a query is sent or
+    /// settled and when the timer wakes. A wake settles the queries whose deadline, counted from
+    /// tmux's latest answer, has passed, and sets the timer once for the next deadline. While
+    /// tmux keeps answering, that is one wake per timeout period, however many answers arrive in
+    /// it.
     func scheduleRawQueryTimer() {
         let deadlines = rawQueryTimeouts.values.map {
             Self.rawQueryDeadline(sentAt: $0.sentAt, lastReplyAt: lastCommandReplyAt, timeout: $0.window)
         }
-        guard let next = deadlines.min() else { return }
-        // A timer already set for this deadline or an earlier one wakes in time and reschedules.
-        if rawQueryTimer != nil, let current = rawQueryTimerDeadline, current <= next { return }
+        guard let next = deadlines.min() else {
+            cancelRawQueryTimer()
+            return
+        }
+        if rawQueryTimer != nil, rawQueryTimerDeadline == next { return }
         rawQueryTimer?.cancel()
         rawQueryTimerDeadline = next
         rawQueryTimer = rawQueryTimeoutClock.schedule(next) { [weak self] in
             self?.rawQueryTimerFired()
         }
+    }
+
+    /// Drops a settled query's timeout and moves the timer to the next deadline, or stops it, so an
+    /// answered query never leaves the connection waking at its old deadline.
+    func removeRawQueryTimeout(_ token: UUID) {
+        guard rawQueryTimeouts.removeValue(forKey: token) != nil else { return }
+        scheduleRawQueryTimer()
+    }
+
+    func cancelRawQueryTimer() {
+        rawQueryTimer?.cancel()
+        rawQueryTimer = nil
+        rawQueryTimerDeadline = nil
     }
 
     /// Settles every raw query whose deadline has passed with no answer from tmux, then sets the

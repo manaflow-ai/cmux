@@ -38,7 +38,7 @@ extension RemoteTmuxControlConnection {
         for kind in skipped {
             // tmux will never answer a skipped raw query, so settle it now rather than at its timeout.
             if case let .rawQuery(token) = kind {
-                rawQueryTimeouts[token] = nil
+                removeRawQueryTimeout(token)
                 rawQueryCompletions.removeValue(forKey: token)?(.error(errorLines))
                 continue
             }
@@ -100,7 +100,7 @@ extension RemoteTmuxControlConnection {
                 completion(false)
             }
             if case let .rawQuery(token) = kind {
-                rawQueryTimeouts[token] = nil
+                removeRawQueryTimeout(token)
                 rawQueryCompletions.removeValue(forKey: token)?(.error(lines))
             }
             // A rejected per-window size normally means the server predates
@@ -385,7 +385,7 @@ extension RemoteTmuxControlConnection {
             // lines → classifyAndEmitReflow defaults to no-reflow (safe).
             classifyAndEmitReflow(paneId: paneId, rawValue: lines.first ?? "", source: "oneshot")
         case let .rawQuery(token):
-            rawQueryTimeouts[token] = nil
+            removeRawQueryTimeout(token)
             rawQueryCompletions.removeValue(forKey: token)?(.lines(lines))
         case let .activityQuery(token):
             guard let completion = activityQueryCompletions.removeValue(forKey: token) else { break }
