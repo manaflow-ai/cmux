@@ -212,20 +212,7 @@ async function route(request: Request, env: Env): Promise<Response> {
   else headers.delete(STACK_TOKEN_HEADER);
   // The space's own User DO: a dev build's devices, sessions and audit never mix with another build's.
   const stub = env.USER_DO.get(env.USER_DO.idFromName(userObjectName(space, userId)));
-  const forward = new Request(request.url, { method: request.method, headers, body: request.body });
-  if (path !== "/v1/user/ws") return stub.fetch(forward);
-  // Invocation logs are off (ticket URLs carry a credential), so a socket open leaves no trace of its
-  // own: this line is how a read of the hub's logs tells an open that was slow here (the app gives it
-  // 15 s) from one that never reached the hub. Ids stay out: it reads the same for every account.
-  const started = Date.now();
-  try {
-    const answer = await stub.fetch(forward);
-    console.log(`device-hub: socket open ${answer.status} in ${Date.now() - started} ms`);
-    return answer;
-  } catch (err) {
-    console.warn(`device-hub: socket open failed in ${Date.now() - started} ms`);
-    throw err;
-  }
+  return stub.fetch(new Request(request.url, { method: request.method, headers, body: request.body }));
 }
 
 export default {

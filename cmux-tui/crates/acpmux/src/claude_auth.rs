@@ -368,11 +368,10 @@ pub fn forget(session_id: &str) {
     }
 }
 
-/// Claude's own words for "no usable sign-in": a missing login, an expired credential or OAuth
-/// session, and the API's refusal of the credential it sent ("Failed to authenticate. API Error:
-/// 401 … authentication_error", "Failed to authenticate: OAuth session expired and could not be
-/// refreshed"); and the cmux gateway's 401 for an agent with no team or owner key ("cmux: sign in
-/// required (agent.sign_in_required)", hq#11225), whichever agent shows it.
+/// Claude's own words for "no usable sign-in": a missing login, and the API's refusal of the
+/// credential it sent ("Failed to authenticate. API Error: 401 … authentication_error"); and the
+/// cmux gateway's 401 for an agent with no team or owner key ("cmux: sign in required
+/// (agent.sign_in_required)", hq#11225), whichever agent shows it.
 pub fn is_sign_in_failure(message: &str) -> bool {
     let m = message.to_lowercase();
     m.contains(crate::recovery::SIGN_IN_REQUIRED)
@@ -383,20 +382,18 @@ pub fn is_sign_in_failure(message: &str) -> bool {
         || m.contains("authentication_failed")
         || m.contains("authentication_error")
         || m.contains("failed to authenticate. api error")
-        || (m.contains("failed to authenticate:") && !is_revoked_token(message))
-        || is_expired_credential(message)
 }
 
-/// Whether `message` says a credential expired: "OAuth token has expired", "OAuth session
-/// expired", "the token is expired", "credential expired", "expired API key". One matcher for
-/// every place that tells an expired sign-in from a missing one (a failed auth check, a failed
-/// turn), so the two never drift. Only a statement that one expired counts: "invalid token
-/// expiry", "the credential expires in 30 days" and a bare "session expired" do not.
+/// Whether `message` says a credential expired: "OAuth token has expired", "the token is
+/// expired", "credential expired", "expired API key". One matcher for every place that tells an
+/// expired sign-in from a missing one (a failed auth check, a failed turn), so the two never
+/// drift. Only a statement that one expired counts: "invalid token expiry", "the credential
+/// expires in 30 days" and a bare "session expired" do not.
 pub fn is_expired_credential(message: &str) -> bool {
     // A constant pattern; the unit test proves it compiles.
     static EXPIRED: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
         regex::Regex::new(
-            r"(?i)\b(?:tokens?|credentials?|api keys?|logins?|sign-ins?|(?:oauth|auth|authentication|login|sign-in)\s+sessions?)(?:\s+(?:has|have|is|are|was|were))?\s+expired\b|\bexpired\s+(?:(?:oauth|access|refresh|auth|authentication|session)\s+)?(?:tokens?|credentials?|api keys?|logins?|sign-ins?)\b|\bexpired\s+(?:oauth|auth|authentication|login|sign-in)\s+sessions?\b",
+            r"(?i)\b(?:tokens?|credentials?|api keys?|logins?|sign-ins?)(?:\s+(?:has|have|is|are|was|were))?\s+expired\b|\bexpired\s+(?:(?:oauth|access|refresh|auth|authentication|session)\s+)?(?:tokens?|credentials?|api keys?|logins?|sign-ins?)\b",
         )
         .ok()
     });

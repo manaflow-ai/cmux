@@ -429,8 +429,12 @@ mod tests {
     #[test]
     fn a_fleet_burst_of_clients_is_admitted_beside_a_registration_and_standbys() {
         // 15 clients mid-Connect beside 4 standbys and a registration.
-        let counts =
-            SlotSocketCounts { total: 1 + 4 + 15, pending: 15, client: 15, daemon_pending: 0 };
+        let counts = SlotSocketCounts {
+            total: 1 + 4 + 15,
+            pending: 15,
+            client: 15,
+            daemon_pending: 0,
+        };
         assert!(admit_slot_socket(counts, SlotEndpoint::Client));
         assert!(admit_slot_socket(counts, SlotEndpoint::Daemon));
     }

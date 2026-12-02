@@ -639,24 +639,6 @@ impl cmux_cloud_wire::Op for CreateWhole {
     type Error = <cmux_cloud_wire::CloudMachineCreateOp as cmux_cloud_wire::Op>::Error;
 }
 
-/// cloud.machine.place read whole: create's params and answer, with the server choosing the machine
-/// (cmux-platform ChatPlacement.ts). [`CreateWhole`] is its fallback on an API without it.
-struct PlaceWhole;
-
-impl cmux_cloud_wire::Op for PlaceWhole {
-    const NAME: &'static str = cmux_cloud_start_core::create_flow::PLACE_OP;
-    const CLASS: cmux_cloud_wire::WireClass = <CreateWhole as cmux_cloud_wire::Op>::CLASS;
-    const IDEMPOTENCY: cmux_cloud_wire::WireIdempotency =
-        <CreateWhole as cmux_cloud_wire::Op>::IDEMPOTENCY;
-    const OWNER: &'static str = <CreateWhole as cmux_cloud_wire::Op>::OWNER;
-    const RISK: &'static str = <CreateWhole as cmux_cloud_wire::Op>::RISK;
-    const PRINCIPALS: &'static [cmux_cloud_wire::WirePrincipal] =
-        <CreateWhole as cmux_cloud_wire::Op>::PRINCIPALS;
-    type Params = DirectCreateParams;
-    type Result = Value;
-    type Error = <CreateWhole as cmux_cloud_wire::Op>::Error;
-}
-
 /// The generated catalog predates the provider extension. Keep the wire shape local until the
 /// catalog is regenerated; serde preserves the backend's optional field without changing the
 /// shared generated protocol types.
@@ -804,20 +786,7 @@ impl Cloud for Api {
             },
             provider: provider.map(str::to_owned),
         };
-        let whole = match self.call::<PlaceWhole>(params.clone(), Some(key)) {
-            Err(refused)
-                if cmux_cloud_start_core::create_flow::fallback_op(
-                    cmux_cloud_start_core::create_flow::PLACE_OP,
-                    refused.get("code").and_then(Value::as_str).unwrap_or_default(),
-                    refused.get("message").and_then(Value::as_str).unwrap_or_default(),
-                )
-                .is_some() =>
-            {
-                // An API without server-owned placement ran nothing: the same key creates.
-                self.call::<CreateWhole>(params, Some(key))?
-            }
-            answer => answer?,
-        };
+        let whole = self.call::<CreateWhole>(params, Some(key))?;
         self.last_create = Some(spare_origin(&whole));
         let machine = whole.get("machine").cloned().unwrap_or(Value::Null);
         serde_json::from_value::<cmux_cloud_wire::CloudMachine>(machine).map(row_of).map_err(|e| {
@@ -923,17 +892,15 @@ impl Cloud for Api {
     }
 
     fn launch_credential(&self, agent: &str) -> Option<(String, String)> {
-        let names: &[&str] = match agent {
-            "claude" => &["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
+        let name = match agent {
+            "claude" => "CLAUDE_CODE_OAUTH_TOKEN",
             _ => return None,
         };
-        names.iter().find_map(|name| {
-            std::env::var(name)
-                .ok()
-                .map(|v| v.trim().to_owned())
-                .filter(|v| !v.is_empty())
-                .map(|v| ((*name).to_owned(), v))
-        })
+        std::env::var(name)
+            .ok()
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+            .map(|v| (name.to_owned(), v))
     }
 }
 
@@ -985,37 +952,5 @@ pub(super) fn on_route(
             Ok(mut api) => body(&mut DirectRunner { inner: runner, cloud: &mut api }),
             Err(error) => super::Outcome::Failed { error, exit: 2 },
         },
-    }
-}
-
-/// What a no-app Cloud chat's sign-in failure adds to the agent's own words: a `--cloud-token-file`
-/// (`CMUX_CLOUD_ACCESS_TOKEN`) start has no Mac to send the person's model connection, so the
-/// chat's Claude runs on the Cloud model route alone, which an account with no Claude gateway
-/// does not have. `None` when the failure is not a sign-in one or a login was passed.
-pub(super) fn no_login_hint(message: &str) -> Option<String> {
-    let m = message.to_lowercase();
-    if !(m.contains("not logged in") || m.contains("/login") || m.contains("signed_out")) {
-        return None;
-    }
-    let set = |name: &str| std::env::var(name).is_ok_and(|v| !v.trim().is_empty());
-    if !set("CMUX_CLOUD_ACCESS_TOKEN") || set("CLAUDE_CODE_OAUTH_TOKEN") || set("ANTHROPIC_API_KEY")
-    {
-        return None;
-    }
-    Some(
-        "This chat started with a Cloud token and no cmux app, so no Claude login went with it: \
-         the machine's Claude uses the Cloud model route, and this account has none. Export \
-         CLAUDE_CODE_OAUTH_TOKEN (`claude setup-token`) or ANTHROPIC_API_KEY in this command's \
-         environment (it goes to the chat's agent only, never to disk), or set up the team's model \
-         gateway with `cmux inference setup`."
-            .to_owned(),
-    )
-}
-
-/// `message` with [`no_login_hint`] after it when it applies.
-pub(super) fn with_login_hint(message: String) -> String {
-    match no_login_hint(&message) {
-        Some(hint) => format!("{message} {hint}"),
-        None => message,
     }
 }

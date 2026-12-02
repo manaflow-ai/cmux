@@ -1920,7 +1920,6 @@
               "cloud.newWorkspaceFolder",
               "cloud.useMyGitHubLogin",
               "cloud.defaultImage",
-              "cloud.defaultMachineSize",
               "cloud.agentsStartWithoutAsking",
               "cloud.turnCheckpoints",
               "cloud.addFolderLive",
@@ -2222,7 +2221,6 @@
         "id" : "accounts",
         "lead" : [
           "accounts",
-          "billing",
           "machines"
         ],
         "symbol" : "person.crop.circle",
@@ -2231,7 +2229,7 @@
           "text" : "Accounts"
         },
         "trail" : [
-          "accountDelete"
+
         ]
       },
       {
@@ -19104,194 +19102,6 @@
       "title" : {
         "key" : "settings.cloud.defaultImage",
         "text" : "Default Image"
-      },
-      "validation" : "portable"
-    },
-    {
-      "accepts" : [
-        "auto",
-        "sm",
-        "md",
-        "lg",
-        "xl",
-        "2xl"
-      ],
-      "agent_refusal" : "userOnly",
-      "agent_settable" : false,
-      "choices" : [
-        {
-          "title" : {
-            "key" : "settings.choice.cloudMachineSizeAuto",
-            "text" : "Automatic (2 vCPU · 4 GB)"
-          },
-          "value" : "auto"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudMachineSizeSm",
-            "text" : "Small (2 vCPU · 4 GB)"
-          },
-          "value" : "sm"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudMachineSizeMd",
-            "text" : "Medium (4 vCPU · 8 GB)"
-          },
-          "value" : "md"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudMachineSizeLg",
-            "text" : "Large (8 vCPU · 16 GB)"
-          },
-          "value" : "lg"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudMachineSizeXl",
-            "text" : "XL (16 vCPU · 32 GB)"
-          },
-          "value" : "xl"
-        },
-        {
-          "title" : {
-            "key" : "settings.choice.cloudMachineSize2xl",
-            "text" : "2XL (32 vCPU · 64 GB)"
-          },
-          "value" : "2xl"
-        }
-      ],
-      "consumers" : [
-        "cmux-next"
-      ],
-      "default" : "auto",
-      "default_label" : null,
-      "group" : {
-        "key" : "settings.group.cloudWorkspaces",
-        "text" : "Cloud Workspaces"
-      },
-      "help" : {
-        "key" : "settings.cloud.defaultMachineSize.help",
-        "text" : "The default size for new Cloud machines and pre-warmed spares. Larger sizes require Pro or Max."
-      },
-      "kept_on_reset_all" : false,
-      "key" : "cloud.defaultMachineSize",
-      "keywords" : [
-        "cloud",
-        "size",
-        "cpu",
-        "vcpu",
-        "memory",
-        "ram",
-        "default",
-        "vm",
-        "machine",
-        "spare",
-        "plus",
-        "pro",
-        "max"
-      ],
-      "kind" : "choice",
-      "page_hidden" : false,
-      "path" : [
-        "cloud",
-        "defaultMachineSize"
-      ],
-      "placeholder" : null,
-      "refuses" : [
-        "__not_a_choice__",
-        1,
-        true
-      ],
-      "section" : "machines",
-      "summary" : null,
-      "surfaces" : {
-        "cli" : {
-          "aliases" : [
-            "settings.unset"
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        },
-        "mcp" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get"
-          ],
-          "reason" : "agent_settable_false",
-          "row" : null
-        },
-        "palette" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-
-          ],
-          "app_operations" : [
-
-          ],
-          "editor" : "options",
-          "offered" : true,
-          "operations" : [
-
-          ],
-          "reason" : null,
-          "row" : "setting:cloud.defaultMachineSize"
-        },
-        "socket" : {
-          "aliases" : [
-
-          ],
-          "app_aliases" : [
-            "settings.unset"
-          ],
-          "app_operations" : [
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "editor" : null,
-          "offered" : true,
-          "operations" : [
-            "settings.list",
-            "settings.get",
-            "settings.set",
-            "settings.reset"
-          ],
-          "reason" : null,
-          "row" : null
-        }
-      },
-      "title" : {
-        "key" : "settings.cloud.defaultMachineSize",
-        "text" : "Default Machine Size"
       },
       "validation" : "portable"
     },

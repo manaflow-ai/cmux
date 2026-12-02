@@ -2,7 +2,6 @@
 //! Only bounded invalidation receipts cross this carrier, never cache rows.
 //! No acpmux starter, legacy health, reconnect or fallback path is used.
 
-use crate::server::native_owner::MuxNativeOwnerExt;
 #[path = "agent_inventory_watch/state.rs"]
 mod state;
 pub(in crate::server) use state::Watches;

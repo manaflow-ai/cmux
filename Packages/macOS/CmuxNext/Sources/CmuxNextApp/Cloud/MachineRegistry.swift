@@ -136,7 +136,10 @@ final class MachineRegistry {
     /// from the app's own tree still read as limited).
     func compatibility(of daemon: DaemonService) -> DaemonCompatibility? {
         guard !daemon.isLocal else { return daemon.compatibility }
-        return daemon.compatibility(notNeeded: DaemonService.remoteNotNeeded(personalOnHome: local.supports(DaemonCapability.profiles.rawValue))) // memoized per handshake
+        var notNeeded = Set(DaemonCapability.homeOnly)
+        notNeeded.insert(DaemonCapability.terminalReaperActive.rawValue)
+        if local.supports(DaemonCapability.profiles.rawValue) { notNeeded.formUnion(DaemonCapability.personalOnHome) }
+        return daemon.compatibility(notNeeded: notNeeded)
     }
 
     /// The daemon serving session `sessionID` (its `registry_id` UUID), on

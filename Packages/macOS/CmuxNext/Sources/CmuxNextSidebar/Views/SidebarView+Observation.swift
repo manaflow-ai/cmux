@@ -118,7 +118,7 @@ extension SidebarViewComponents {
             treeStates = SidebarSessionTree.shared.statesRevision
             treeParents = SidebarSessionTree.shared.parentsRevision
             pullRequests = SidebarSessionTree.shared.pullRequestsRevision
-            let drawnTree = SidebarSessionTree.shared.drawn(keeping: model.keptStartedRows)
+            let drawnTree = SidebarSessionTree.shared.drawn(keeping: model.selection)
             treeHasParents = !(SidebarSessionTree.shared.state?.parents.isEmpty ?? true)
             treeKeeps = drawnTree?.keeps ?? []
             history = SidebarChatHistory.shared.state

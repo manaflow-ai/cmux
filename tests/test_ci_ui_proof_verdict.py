@@ -879,43 +879,6 @@ class LookFailedTest(unittest.TestCase):
             calls.clear()
             self.assertFalse(u.post_status("failure", "x", "o/r", "a" * 40, ["spent"]))
 
-    def test_post_status_drops_a_401_token_names_its_slot_and_waits_out_the_live_ones(self) -> None:
-        # 2026-12-01: 2 of 3 tokens answered 401 and the third was rate limited. The 401s are dropped (named, not
-        # shown), and the round counts as all-limited, so the post waits the limit out instead of giving up.
-        calls = []
-        limited = {"n": 0}
-
-        def api(path, token, method="GET", body=None):
-            calls.append(token)
-            if token.startswith("dead"):
-                raise urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b'{"message":"Bad credentials"}'))
-            if limited["n"] < 4:
-                limited["n"] += 1
-                raise urllib.error.HTTPError("u", 403, "Forbidden", {"x-ratelimit-remaining": "0"},
-                                             io.BytesIO(b'{"message":"API rate limit exceeded"}'))
-            return {}
-
-        err = io.StringIO()
-        with mock.patch.object(u, "api", api), contextlib.redirect_stderr(err), \
-                mock.patch.object(u.time, "sleep") as sleep, \
-                mock.patch.dict(os.environ, {"TOKEN_NAMES": "CI_POOL_TOKEN_1 CI_POOL_TOKEN_2 github.token"}):
-            self.assertTrue(u.post_status("failure", "x", "o/r", "a" * 40, ["dead1", "dead2", "job"]))
-        self.assertEqual(calls.count("dead1"), 1)
-        self.assertEqual(calls.count("dead2"), 1)
-        self.assertIn("CI_POOL_TOKEN_1 answered 401", err.getvalue())
-        self.assertIn("CI_POOL_TOKEN_2 answered 401", err.getvalue())
-        self.assertNotIn("dead1", err.getvalue())
-        self.assertIn(60, [c.args[0] for c in sleep.call_args_list])  # waited the limit out, not a 5 s retry
-
-    def test_post_status_with_every_token_401_gives_up_at_once(self) -> None:
-        def api(path, token, method="GET", body=None):
-            raise urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(b"{}"))
-
-        with mock.patch.object(u, "api", api), contextlib.redirect_stderr(io.StringIO()), \
-                mock.patch.object(u.time, "sleep") as sleep:
-            self.assertFalse(u.post_status("failure", "x", "o/r", "a" * 40, ["a", "b"]))
-        sleep.assert_not_called()
-
     def test_post_record_falls_through_a_refused_token(self) -> None:
         calls = []
 

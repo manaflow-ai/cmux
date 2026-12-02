@@ -7,9 +7,7 @@ starts here: was the caller seen as paid, free, or did billing fail? When it was
 says why no relay came: `relay mint: platform failed (<reason>)`, `relay mint: none (no local key)` (TURN_KEY_* unset)
 or `relay mint: local failed (<reason>)`. This reads one UTC window (at most 60 minutes) of cmux-device-hub (or -dev)
 and prints each such line with its time, request path, outcome and colo, then the counts per line, then one row per
-route (ids as :id) with its count, status, outcome and wall and CPU time: a socket open that times out reads there;
-then which kinds of event the window holds and their field names (never values), so a column of "-" names the
-missing field. The lines carry no user, device, token or address; anything that does not match the
+route (ids as :id) with its count, status, outcome and wall and CPU time: a socket open that times out reads there. The lines carry no user, device, token or address; anything that does not match the
 exact line shape is counted and never printed.
 
   python3 -I scripts/cmux-next/device-hub-logs.py --from 2026-11-22T08:40:00Z --minutes 10 < token
@@ -135,63 +133,6 @@ def request_table(events):
     return sum(len(v) for v in groups.values()), lines
 
 
-SOCKET_OPEN = re.compile(r"^device-hub: socket open (?:(\d{3})|(failed)) in (\d{1,7}) ms$")
-SOCKET_ACCEPTED = re.compile(r"^device-hub: socket accepted in (\d{1,7}) ms \((\d{1,6}) sockets\)$")
-
-
-def socket_table(events):
-    """The hub's own socket-open lines (src/index.ts, src/userDo.ts): how many opens reached it and how long each took.
-
-    Invocation logs are off, so these lines are the only trace of an open. An app that timed out (15 s) with no
-    line in its window never reached the hub; a line near 15000 ms means the hub was slow."""
-    opens = collections.defaultdict(list)
-    accepted, sockets = [], []
-    for e in events:
-        for m in messages(e):
-            if o := SOCKET_OPEN.match(m):
-                opens[o.group(1) or "failed"].append(int(o.group(3)))
-            elif a := SOCKET_ACCEPTED.match(m):
-                accepted.append(int(a.group(1)))
-                sockets.append(int(a.group(2)))
-    lines = ["| line | answer | n | ms p50 / p95 / max | sockets p50 / max |", "|---|---|---|---|---|"]
-    for status, ms in sorted(opens.items()):
-        lines.append(f"| socket open (Worker) | {status} | {len(ms)} | {pct(ms, 0.5)} / {pct(ms, 0.95)} / {max(ms)} | - |")
-    if accepted:
-        lines.append(f"| socket accepted (User DO) | 101 | {len(accepted)} | {pct(accepted, 0.5)} / {pct(accepted, 0.95)} / {max(accepted)} | {pct(sockets, 0.5)} / {max(sockets)} |")
-    return lines
-
-
-KEY = re.compile(r"^[$A-Za-z_][A-Za-z0-9_]{0,40}$")
-KIND = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{0,40}$")
-
-
-def key_paths(v, prefix, depth):
-    """Key names under one $workers/$metadata subtree (names only, never values; id-like keys dropped)."""
-    if not isinstance(v, dict) or depth == 0:
-        return {prefix}
-    out = set()
-    for k, sub in v.items():
-        if isinstance(k, str) and KEY.match(k) and not ID_SEGMENT.match(k):
-            out |= key_paths(sub, f"{prefix}.{k}", depth - 1)
-    return out or {prefix}
-
-
-def shape_table(events):
-    """Which kinds of event the window holds and which fields each carries, so a table of '-' names its cause."""
-    kinds = collections.Counter()
-    fields = collections.defaultdict(collections.Counter)
-    for e in events:
-        kind = (safe(KIND, dig(e, "$metadata", "type")), safe(KIND, dig(e, "$workers", "eventType")))
-        kinds[kind] += 1
-        for top in ("$workers", "$metadata"):
-            for path in key_paths(dig(e, top), top, 4):
-                fields[kind][path] += 1
-    lines = ["| $metadata.type | $workers.eventType | n | fields (count) |", "|---|---|---|---|"]
-    for kind, n in kinds.most_common(12):
-        lines.append(f"| {kind[0]} | {kind[1]} | {n} | " + ", ".join(f"{p} ({c})" for p, c in sorted(fields[kind].items())[:80]) + " |")
-    return lines
-
-
 def query(token, service, frm, to, offset=None):
     body = {"queryId": f"device-hub-logs-{int(time.time())}", "timeframe": {"from": frm, "to": to}, "view": "events", "limit": PAGE,
             "parameters": {"filters": [{"key": "$metadata.service", "operation": "eq", "type": "string", "value": service}]}}
@@ -259,17 +200,9 @@ def main(argv=None):
         print(f"{n}\t{line}")
     n, table = request_table(events)
     print()
-    print(f"Requests by route ({n} events with a request; a console line counts too; ids shown as :id):")
+    print(f"Requests by route ({n} invocations; ids shown as :id):")
     print()
     print("\n".join(table))
-    print()
-    print("Socket opens (the hub's own timing lines; none in a window where an app timed out = it never reached the hub):")
-    print()
-    print("\n".join(socket_table(events)))
-    print()
-    print("Event shapes (field names only; a '-' column above means its field is missing here):")
-    print()
-    print("\n".join(shape_table(events)))
     return 0
 
 

@@ -1,5 +1,5 @@
 public import CmuxNextDaemon
-internal import CmuxNextHomeModel
+import CmuxNextHomeModel
 public import Foundation
 import os
 
@@ -43,7 +43,11 @@ public final class ChiefProfilePageRelay {
 
     /// The owner process a relay connection serves: a restarted owner (same socket, new process)
     /// is another owner, and its page calls go on a connection to it.
-    typealias OwnerKey = HomeRules.RelayOwnerKey
+    struct OwnerKey: Equatable, Encodable {
+        var socket: String
+        var pid: Int32
+        var generation: DaemonGeneration
+    }
 
     /// One page relay connection with its own `client-hello` id (a token is bound to it).
     private struct Relay {
@@ -68,8 +72,8 @@ public final class ChiefProfilePageRelay {
     public func send(operation: String, params: [String: JSONValue], idempotencyKey: String?,
                      gestureEvent: TimeInterval?) async throws -> JSONValue {
         // One gesture backs one call; a reconnect inside this call may use it again.
-        let route: HomeRules.RelayRouteReply? = try? HomeRules.chiefBrain(
-            "profile_relay_route", HomeRules.RelayRouteRequest(operation: operation, params: params, gestureEvent: gestureEvent,
+        let route: RouteReply? = try? HomeRules.chiefBrain(
+            "profile_relay_route", RouteRequest(operation: operation, params: params, gestureEvent: gestureEvent,
                                                 spentGesture: spentGesture))
         guard let route, route.known else { throw DaemonError.command(cmd: operation, message: "not a Chief profile operation", code: "unknown_op") }
         let gesture = route.gesture
@@ -119,8 +123,8 @@ public final class ChiefProfilePageRelay {
                     operation: operation, params: params, idempotencyKey: idempotencyKey, origin: origin)
             } catch let error as DaemonError {
                 let usedCurrent = used.map { self.relay?.connection === $0 } ?? false
-                let retry: HomeRules.RelayRetryReply? = try? HomeRules.chiefBrain(
-                    "profile_relay_retry", HomeRules.RelayRetryRequest(attempt: attempt, error: Self.caseName(error), usedCurrent: usedCurrent))
+                let retry: RetryReply? = try? HomeRules.chiefBrain(
+                    "profile_relay_retry", RetryRequest(attempt: attempt, error: Self.caseName(error), usedCurrent: usedCurrent))
                 guard let retry, retry.retry else { throw error }
                 logger.info("\(operation, privacy: .public): relay connection lost (\(error.description, privacy: .public)); again on a new one")
                 if retry.dropRelay { dropRelay() }
@@ -151,18 +155,18 @@ public final class ChiefProfilePageRelay {
     /// The page relay connection to `owner`, the owner process the app's main connection is
     /// attached to now; a new one when that owner restarted or the connection dropped.
     private func relayConnection(_ owner: OwnerKey) async throws -> Relay {
-        var known: HomeRules.KnownRelay?
+        var known: ReuseRequest.Known?
         if let relay {
-            let identity = await relay.connection.identity.map { HomeRules.RelayIdentity(pid: $0.pid, generation: $0.generation) }
+            let identity = await relay.connection.identity.map { ReuseRequest.Identity(pid: $0.pid, generation: $0.generation) }
             known = .init(owner: relay.owner, ready: await relay.connection.isReady, identity: identity)
         }
         // A connect to the same owner in flight is shared; one to another owner is not.
-        let reuse: HomeRules.RelayReuseReply? = try? HomeRules.chiefBrain(
-            "profile_relay_reuse", HomeRules.RelayReuseRequest(owner: owner, relay: known, starting: starting?.owner))
+        let reuse: ReuseReply? = try? HomeRules.chiefBrain(
+            "profile_relay_reuse", ReuseRequest(owner: owner, relay: known, starting: starting?.owner))
         switch reuse?.reuse {
-        case .reuse: if let relay { return relay }
-        case .joinStarting: if let starting { return try await starting.task.value }
-        case .connect, nil: break
+        case "reuse": if let relay { return relay }
+        case "joinStarting": if let starting { return try await starting.task.value }
+        default: break
         }
         let identity = PageRelayIdentity(page: "home-channels")
         let configuration = DaemonConnection.Configuration(
@@ -208,4 +212,50 @@ public final class ChiefProfilePageRelay {
         }
         return token
     }
+}
+
+private nonisolated struct RouteRequest: Encodable {
+    var operation: String
+    var params: [String: JSONValue]
+    var gestureEvent: TimeInterval?
+    var spentGesture: TimeInterval?
+}
+
+private nonisolated struct RouteReply: Decodable {
+    var known: Bool
+    var gesture: Bool
+    var spentGesture: TimeInterval?
+    var deadlineSecs: Double
+}
+
+private nonisolated struct RetryRequest: Encodable {
+    var attempt: Int
+    var error: String
+    var usedCurrent: Bool
+}
+
+private nonisolated struct RetryReply: Decodable {
+    var retry: Bool
+    var dropRelay: Bool
+}
+
+private nonisolated struct ReuseRequest: Encodable {
+    nonisolated struct Identity: Encodable {
+        var pid: Int32
+        var generation: DaemonGeneration
+    }
+
+    nonisolated struct Known: Encodable {
+        var owner: ChiefProfilePageRelay.OwnerKey
+        var ready: Bool
+        var identity: Identity?
+    }
+
+    var owner: ChiefProfilePageRelay.OwnerKey
+    var relay: Known?
+    var starting: ChiefProfilePageRelay.OwnerKey?
+}
+
+private nonisolated struct ReuseReply: Decodable {
+    var reuse: String
 }

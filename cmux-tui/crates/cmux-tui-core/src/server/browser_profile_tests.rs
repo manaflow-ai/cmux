@@ -2,7 +2,6 @@
 //! state (`browser-profiles-v1`, plans/cmux-next/data-model.md section 5).
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 const WORK: &str = "3f2b1c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d";
 const CLIENT: &str = "11111111-1111-4111-8111-111111111111";

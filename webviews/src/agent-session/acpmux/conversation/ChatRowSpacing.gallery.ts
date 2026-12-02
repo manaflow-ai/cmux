@@ -18,7 +18,7 @@ import {
 } from "../../../gallery/fixtures/acpmux";
 import type { AcpmuxActivity, AcpmuxSnapshot } from "../model";
 
-const PEER = "box-codex-lane-11";
+const PEER = "gcp-codex-lane-11";
 const send = (to: string, message: string): AcpmuxActivity =>
   tool("SendMessage", "other", "completed", {
     inputSummary: JSON.stringify({ to, message }),
@@ -66,7 +66,7 @@ function leoChat(): AcpmuxSnapshot {
       activity([send("goal-next-code-shrinks", "cmux#48016: don't wait for the required checks.")], 15, {
         id: "crs-work-2",
       }),
-      assistant("box-agent-lane-4 still can't push its leftover edits back. I sent this back with a 1-hour stop.", 14, {
+      assistant("gcp-agent-lane-4 still can't push its leftover edits back. I sent this back with a 1-hour stop.", 14, {
         id: "crs-reply-2",
       }),
       summary(13.9, { id: "crs-footer-2", status: "completed", durationMs: 29_000, toolCount: 4 }),

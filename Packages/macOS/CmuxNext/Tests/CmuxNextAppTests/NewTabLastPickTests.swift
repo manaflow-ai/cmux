@@ -44,37 +44,6 @@ struct NewTabLastPickTests {
         ])
     }
 
-    /// Leaving a harness and coming back starts on the model it last ran: Claude Code on Opus, then
-    /// OpenCode, then Claude Code again (an agent pick naming no model) is Opus, also after a relaunch.
-    @Test func comingBackToAHarnessKeepsItsModel() async throws {
-        let suite = "NewTabLastPickTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(testSuiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let memory = NewTabChoiceMemory(defaults: defaults)
-        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
-        model.onRememberNewTab = { memory.remember($0) }
-        _ = await Self.remember(model, ["agent": "claude", "model": "claude-opus-5-5", "folder": "/work/a"])
-        _ = await Self.remember(model, ["agent": "opencode", "model": "openrouter/kimi-k3", "folder": "/work/a"])
-        _ = await Self.remember(model, ["agent": "claude", "folder": "/work/a"])
-
-        let relaunched = NewTabChoiceMemory(defaults: defaults)
-        let picks = try #require(relaunched.picks)
-        #expect(picks.global == .init(harness: "claude", model: "claude-opus-5-5"))
-        #expect(picks.lastModel(harness: "opencode", folder: "/work/a") == "openrouter/kimi-k3")
-        #expect(picks.harnesses == [
-            .init(harness: "opencode", model: "openrouter/kimi-k3"),
-            .init(harness: "claude", model: "claude-opus-5-5"),
-        ])
-    }
-
-    /// A copy saved before per-harness models existed still decodes.
-    @Test func anOlderCopyWithoutHarnessesDecodes() throws {
-        let json = #"{"global":{"harness":"codex","model":"gpt-6-astra"},"folders":[]}"#
-        let picks = try JSONDecoder().decode(AgentPaneLastPicks.self, from: Data(json.utf8))
-        #expect(picks.global == .init(harness: "codex", model: "gpt-6-astra"))
-        #expect(picks.harnesses.isEmpty)
-    }
-
     /// Cloud keeps its own last pick, apart from this Mac's (Austin, 2026-11-27: "We should store a state for
     /// the local models and a different state for the cloud+autocloud"): a pick sent with `place: "cloud"`
     /// changes neither this Mac's last agent nor its picks, outlives a relaunch, and rides in `lastPicks.cloud`.
@@ -130,61 +99,10 @@ struct NewTabLastPickTests {
         let value = try #require(reply["value"] as? [String: Any])
         #expect(value["cloudAgent"] as? [String: String] == ["harness": "codex", "model": "gpt-6.2-sol", "effort": "high"])
 
-        // An exact Cloud sync (a selected chat back on its default effort/model) clears the old level and model.
-        _ = await Self.remember(model, ["agent": "codex", "model": "gpt-6.2-sol", "effort": "high", "place": "cloud"])
-        _ = await Self.remember(model, ["agent": "codex", "model": "gpt-6.2-sol", "place": "cloud", "exact": true])
-        #expect(memory.cloudAgent == .init(harness: "codex", model: "gpt-6.2-sol", effort: nil))
-        _ = await Self.remember(model, ["agent": "codex", "place": "cloud", "exact": true])
-        #expect(memory.cloudAgent == .init(harness: "codex", model: AgentPaneLastPicks.defaultModel, effort: nil))
-
         // Another agent names its own level or none.
         _ = await Self.remember(model, ["agent": "claude", "model": "claude-sonnet-5-5", "place": "cloud"])
         #expect(memory.cloudAgent == .init(harness: "claude", model: "claude-sonnet-5-5"))
         #expect(memory.picks?.global == .init(harness: "claude", model: "claude-opus-5-5"))
-    }
-
-    /// The permission mode picked for a new chat outlives a relaunch (Austin, 2026-12-01: Cloud came back on
-    /// Auto, not the Bypass permissions picked last): the page sends each pick as `newChatMode`, which
-    /// changes no agent or model pick, a forget drops only the mode it names, and the New Tab context
-    /// (`lastPicks.newChatModes`) and a chat page's `newTab.cloudPick` carry the buckets back.
-    @Test func aNewChatModePickOutlivesARelaunch() async throws {
-        let suite = "NewTabLastPickTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(testSuiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let memory = NewTabChoiceMemory(defaults: defaults)
-        let model = AgentPaneModel(host: NoHost(), allowsTabConversion: true)
-        model.onRememberNewTab = { memory.remember($0) }
-        _ = await Self.remember(model, ["agent": "claude", "model": "claude-opus-5-5"])
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "cloud", "harness": "claude", "mode": "bypassPermissions"]])
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "local", "harness": "claude", "mode": "plan"]])
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "local", "harness": "codex", "mode": "read-only"]])
-        // A forget of another mode leaves the pick; a forget of the pick drops it.
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "local", "harness": "claude", "mode": "default", "forget": true]])
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "local", "harness": "codex", "mode": "read-only", "forget": true]])
-        // Unknown buckets and empty ids are refused.
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "elsewhere", "harness": "claude", "mode": "plan"]])
-        _ = await Self.remember(model, ["newChatMode": ["bucket": "cloud", "harness": "", "mode": "plan"]])
-
-        let relaunched = NewTabChoiceMemory(defaults: defaults)
-        #expect(relaunched.newChatModes == ["cloud": ["claude": "bypassPermissions"], "local": ["claude": "plan"]])
-        #expect(relaunched.agent == "claude")
-        #expect(relaunched.picks?.global == .init(harness: "claude", model: "claude-opus-5-5"))
-
-        let page = AgentPaneNewTab(kind: .agent, lastAgent: relaunched.agent, lastPicks: relaunched.picks)
-        let json = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(page)) as? [String: Any])
-        let picks = try #require(json["lastPicks"] as? [String: Any])
-        #expect(picks["newChatModes"] as? [String: [String: String]] == ["cloud": ["claude": "bypassPermissions"], "local": ["claude": "plan"]])
-
-        model.newChatModes = { relaunched.newChatModes }
-        model.cloudAgentPick = { nil }
-        model.cloudPick = { nil }
-        let reply = await model.respond(to: AgentPaneRequest(body: ["method": "newTab.cloudPick", "params": [String: Any]()]))
-        let value = try #require(reply["value"] as? [String: Any])
-        #expect(value["newChatModes"] as? [String: [String: String]] == ["cloud": ["claude": "bypassPermissions"], "local": ["claude": "plan"]])
-
-        // A blob from a build that kept no modes still decodes.
-        let old = try JSONDecoder().decode(AgentPaneLastPicks.self, from: Data(#"{"folders":[]}"#.utf8))
-        #expect(old.newChatModes == nil)
     }
 
     /// Every harness pick is the next New Tab's: one on the agent's own default model and one that

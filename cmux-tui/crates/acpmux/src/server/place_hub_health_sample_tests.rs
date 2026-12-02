@@ -55,9 +55,7 @@ impl MeshHub for Fleet {
         &'a self,
         _: &'a Heartbeat,
     ) -> BoxFuture<'a, Result<HeartbeatReply, HubError>> {
-        Box::pin(async {
-            Ok(HeartbeatReply { daemon_id: "d".into(), ttl_seconds: 90, ..Default::default() })
-        })
+        Box::pin(async { Ok(HeartbeatReply { daemon_id: "d".into(), ttl_seconds: 90 }) })
     }
     fn send<'a>(&'a self, m: &'a OutMessage) -> BoxFuture<'a, Result<Receipt, HubError>> {
         let after = m.to.host.as_ref().and_then(|h| self.after.get(h).copied().flatten());
