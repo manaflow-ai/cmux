@@ -153,7 +153,7 @@
         "web-db-migrations": "web-db-migrations",
         "webviews-typecheck": "webviews-typecheck"
       },
-      "leg_probes": ["web-tests"]
+      "leg_probes": ["web-tests", "react-apps-check-shard"]
     },
     "fast-tier": {
       "workflow": "cmux-next-fast-tier-batch.yml",
