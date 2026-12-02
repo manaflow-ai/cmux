@@ -11,9 +11,7 @@ import type { AcpmuxActivity } from "../src/chat/transcript/model";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { resetLinkStore, seedLinkStore } = await importWithDom(
-  () => import("../src/chat/transcript/chips/linkStore"),
-);
+const { resetLinkStore, seedLinkStore } = await importWithDom(() => import("../src/chat/transcript/chips/linkStore"));
 const { setChipHost } = await importWithDom(() => import("../src/chat/transcript/chips/host"));
 const { fetchedPage, webSources } = await importWithDom(
   () => import("../src/chat/transcript/conversation/webSourceList"),

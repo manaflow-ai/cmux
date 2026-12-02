@@ -223,19 +223,17 @@ test("without the folder's remote, a bare #N takes the repository the transcript
 });
 
 test("transcript repositories: the header pull request's repository is the last fallback; rows are read once", () => {
-  return import("../src/chat/transcript/conversation/transcriptRepositories").then(
-    ({ transcriptRepositories }) => {
-      const cache = new Map();
-      const rows = [
-        { id: "u1", kind: "user", text: "fix #3" },
-        { id: "t1", kind: "activity", text: "a/b#1 in a tool's output" },
-        { id: "a1", kind: "assistant", text: "see c/d#2" },
-      ];
-      expect(transcriptRepositories(rows, "h/r", cache)).toEqual(["h/r", "h/r", "c/d"]);
-      expect([...cache.keys()]).toEqual(["u1", "a1"]);
-      // A row whose text changed (a streaming reply) is read again.
-      const grown = [...rows.slice(0, 2), { id: "a1", kind: "assistant", text: "see c/d#2, then e/f#4" }];
-      expect(transcriptRepositories(grown, "h/r", cache)).toEqual(["h/r", "h/r", "e/f"]);
-    },
-  );
+  return import("../src/chat/transcript/conversation/transcriptRepositories").then(({ transcriptRepositories }) => {
+    const cache = new Map();
+    const rows = [
+      { id: "u1", kind: "user", text: "fix #3" },
+      { id: "t1", kind: "activity", text: "a/b#1 in a tool's output" },
+      { id: "a1", kind: "assistant", text: "see c/d#2" },
+    ];
+    expect(transcriptRepositories(rows, "h/r", cache)).toEqual(["h/r", "h/r", "c/d"]);
+    expect([...cache.keys()]).toEqual(["u1", "a1"]);
+    // A row whose text changed (a streaming reply) is read again.
+    const grown = [...rows.slice(0, 2), { id: "a1", kind: "assistant", text: "see c/d#2, then e/f#4" }];
+    expect(transcriptRepositories(grown, "h/r", cache)).toEqual(["h/r", "h/r", "e/f"]);
+  });
 });

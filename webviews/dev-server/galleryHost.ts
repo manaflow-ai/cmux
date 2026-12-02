@@ -223,9 +223,7 @@ function paneRelativeImports(css: string): string {
  * the pages build does.
  */
 function tailwindSources(): string {
-  return [CHAT, path.join(webviewsRoot, "src/ui")]
-    .map((dir) => `@source "${dir}/**/*.{ts,tsx}";`)
-    .join("\n");
+  return [CHAT, path.join(webviewsRoot, "src/ui")].map((dir) => `@source "${dir}/**/*.{ts,tsx}";`).join("\n");
 }
 
 /** The virtual modules, for the dev server and the static build. */

@@ -15,22 +15,14 @@ import { importWithDom } from "./support/importWithDom";
 const { GuestActionsBoundary } = await importWithDom(
   () => import("../src/chat/transcript/conversation/GuestActionsBoundary"),
 );
-const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/SubagentDoneLine"),
-);
+const { SubagentDoneLine } = await importWithDom(() => import("../src/chat/transcript/subagents/SubagentDoneLine"));
 const { doneReport, DoneReportLookContext } = await importWithDom(
   () => import("../src/chat/transcript/subagents/subagentDoneLineModel"),
 );
-const { doneReportLook } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/doneReport.experiment"),
-);
+const { doneReportLook } = await importWithDom(() => import("../src/chat/transcript/subagents/doneReport.experiment"));
 const { experimentArm } = await importWithDom(() => import("../src/experiments/experiment"));
-const { SubagentNavContext } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/subagentGroupModel"),
-);
-const { TurnActionsContext } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/turnActions"),
-);
+const { SubagentNavContext } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentGroupModel"));
+const { TurnActionsContext } = await importWithDom(() => import("../src/chat/transcript/conversation/turnActions"));
 const { SUBAGENT_DONE } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentRows"));
 
 let dom: JSDOM | undefined;

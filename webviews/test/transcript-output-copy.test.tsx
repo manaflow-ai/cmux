@@ -63,8 +63,7 @@ async function render(node: React.ReactNode) {
   const { createRoot } = await import("react-dom/client");
   // Each mount starts from no reader choices: a call's open state is kept by its id past an unmount
   // (transcriptDisclosureModel.ts useRowDisclosure), and these fixtures reuse their call ids.
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   resetTranscriptDisclosure();
   if (root) act(() => root!.unmount());
   root = createRoot(host);

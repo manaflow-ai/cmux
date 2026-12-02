@@ -2,8 +2,6 @@
 {"file":"agent-activity/view.tsx","kind":"title-attribute","count":1}
 {"file":"agent-activity/viewer.tsx","kind":"raw-button","count":5}
 {"file":"agent-activity/viewer.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux-preview/PreviewApp.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux-preview/styles.css","kind":"own-shell","count":1}
 {"file":"chat/transcript/AddProjectPanel.tsx","kind":"raw-button","count":6}
 {"file":"chat/transcript/AgentIdentityChip.tsx","kind":"title-attribute","count":1}
 {"file":"chat/transcript/ApprovedPlanBand.tsx","kind":"raw-button","count":2}

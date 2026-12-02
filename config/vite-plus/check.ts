@@ -11,7 +11,7 @@
 const BUILD_OUTPUT = ["dist/**"];
 // The agent chat transcript and everything that moves its scroller (cmuxterm-hq
 // docs/design/agent-transcript-clean-slate.md, step 1). conversation/scrollController.ts is the writer.
-const TRANSCRIPT = "src/agent-session/acpmux";
+const TRANSCRIPT = "src/chat/transcript";
 const TRANSCRIPT_SCROLL_FILES = [
   `${TRANSCRIPT}/VirtualTranscript.tsx`,
   `${TRANSCRIPT}/conversation/scrollAnchor.ts`,

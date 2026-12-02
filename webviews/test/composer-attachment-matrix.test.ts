@@ -11,12 +11,7 @@
 //   goes as a resource_link to where it is (the host's `chat.attach.dropped` answers its real
 //   path), including images, without copying their bytes.
 import { beforeEach, afterEach, describe, expect, test } from "bun:test";
-import {
-  linkItems,
-  promptBlocks,
-  type ComposerAttachment,
-  type LinkItem,
-} from "../src/chat/transcript/attachments";
+import { linkItems, promptBlocks, type ComposerAttachment, type LinkItem } from "../src/chat/transcript/attachments";
 import { type UploadResult } from "../src/chat/transcript/cloudUploads";
 import { intakeFiles } from "../src/chat/transcript/composer/intakeFiles";
 

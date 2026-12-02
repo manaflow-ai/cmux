@@ -377,9 +377,7 @@ function refusal(sent: Sent, direct: Set<string>): string | null {
 
 describe("agent bridge contract (schemas/agent-bridge/contract.json)", () => {
   const pane = readTree(join(repo, "webviews/src/agent-session"));
-  const direct = directActions(
-    readFileSync(join(repo, "webviews/src/chat/transcript/pane/paneSnapshot.ts"), "utf8"),
-  );
+  const direct = directActions(readFileSync(join(repo, "webviews/src/chat/transcript/pane/paneSnapshot.ts"), "utf8"));
 
   test("every method the page sends is one the app serves", () => {
     const sent = sentMethods(pane);

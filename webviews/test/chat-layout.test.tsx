@@ -10,12 +10,7 @@ import { JSDOM } from "jsdom";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
-import {
-  CHAT_LAYOUT,
-  DEFAULT_CHAT_LAYOUT,
-  resolveChatLayout,
-  useChatLayout,
-} from "../src/chat/transcript/chatLayout";
+import { CHAT_LAYOUT, DEFAULT_CHAT_LAYOUT, resolveChatLayout, useChatLayout } from "../src/chat/transcript/chatLayout";
 import { teardownDom } from "./support/domTeardown";
 
 const root = join(import.meta.dir, "..", "..");

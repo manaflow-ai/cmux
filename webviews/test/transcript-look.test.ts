@@ -5,11 +5,7 @@
 //   - a bad override is dropped per token, a good one wins over the look;
 //   - the person's own agentPane.display.* key wins over the look's overlapping token.
 import { describe, expect, test } from "bun:test";
-import {
-  chatDisplayVariables,
-  DEFAULT_CHAT_DISPLAY,
-  resolveChatDisplay,
-} from "../src/chat/transcript/chatDisplay";
+import { chatDisplayVariables, DEFAULT_CHAT_DISPLAY, resolveChatDisplay } from "../src/chat/transcript/chatDisplay";
 import { chatColumnOf } from "../src/chat/transcript/chatWidth";
 import {
   gapScaleOf,

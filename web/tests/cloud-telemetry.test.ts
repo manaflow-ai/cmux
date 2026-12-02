@@ -4,6 +4,14 @@ import { makeCloudTelemetryHandler } from "../services/observability/cloudTeleme
 import { cloudSpanToOtlp } from "../services/observability/cloudTelemetryExport";
 
 const now = Date.now();
+/** A request the test fetch caught: the errors ingest posts rows, the traces export posts OTLP JSON. */
+type Caught = { url: string; body: unknown };
+type ErrorRow = Record<string, unknown>;
+type OtlpAttribute = { key: string; value: { stringValue?: string; intValue?: string } };
+type OtlpSpan = { name: string; status: { code: number }; attributes: OtlpAttribute[] };
+type OtlpTraces = { resourceSpans: { resource: { attributes: OtlpAttribute[] }; scopeSpans: { spans: OtlpSpan[] }[] }[] };
+const errorRows = (body: unknown) => body as ErrorRow[];
+const traces = (body: unknown) => body as OtlpTraces;
 function span(overrides: Record<string, unknown> = {}) {
   return {
     eventId: "e51c27bc-b0ad-4149-9d92-0fc79c5d2292",
@@ -37,7 +45,7 @@ describe("Cloud diagnostic boundary", () => {
       span({ eventId: "8cc333de-a1bc-4eb1-8d69-1decd01e17a9" }),
     ]);
     const accepted: unknown[] = [];
-    const sent: { url: string; body: any }[] = [];
+    const sent: Caught[] = [];
     const handler = makeCloudTelemetryHandler({
       authenticate: async () => ({ id: "synthetic-owner" }),
       checkIngress: async () => true,
@@ -63,15 +71,15 @@ describe("Cloud diagnostic boundary", () => {
       accepted: 2, rejected: 0, eventIds: payload.spans.map((span) => span.eventId), rejectedEventIds: [],
     });
     expect(accepted).toEqual([payload]);
-    const errors = sent.find((item) => item.url.endsWith("/v1/ingest/test-errors"))!.body;
-    expect(errors.map((item: any) => item.failure)).toEqual(["placement", "network"]);
+    const errors = errorRows(sent.find((item) => item.url.endsWith("/v1/ingest/test-errors"))!.body);
+    expect(errors.map((item) => item.failure)).toEqual(["placement", "network"]);
     expect(errors[0]).toMatchObject({
       event_id: payload.spans[0]!.eventId, operation_id: payload.spans[0]!.operationId,
       trace_id: payload.spans[0]!.traceId, span_id: payload.spans[0]!.spanId,
       operation: "terminal", phase: "materialize", outcome: "failure",
     });
-    const spans = sent.find((item) => item.url.endsWith("/v1/traces"))!.body.resourceSpans;
-    expect(spans[0].scopeSpans[0].spans[0].attributes).toContainEqual({
+    const spans = traces(sent.find((item) => item.url.endsWith("/v1/traces"))!.body).resourceSpans;
+    expect(spans[0]!.scopeSpans[0]!.spans[0]!.attributes).toContainEqual({
       key: "error.type", value: { stringValue: "placement" },
     });
     expect(JSON.stringify(sent)).not.toContain("synthetic-owner");
@@ -79,7 +87,7 @@ describe("Cloud diagnostic boundary", () => {
 
   test("accepts authenticated RC diagnostics and exports rc separately from production", async () => {
     const { exportCloudDiagnostics } = await import("../services/observability/cloudTelemetryExport");
-    const sent: { url: string; body: any }[] = [];
+    const sent: Caught[] = [];
     const configuration = {
       origin: "https://us-east-1.aws.edge.axiom.co", token: "test-only",
       identityKey: "test-only-identity-key".repeat(2), tracesDataset: "test-traces",
@@ -110,11 +118,11 @@ describe("Cloud diagnostic boundary", () => {
     expect((await productionResponse.json()).accepted).toBe(1);
 
     const errorChannels = sent.filter((item) => item.url.endsWith("/v1/ingest/test-errors"))
-      .flatMap((item) => item.body.map((row: any) => row.client_channel)).sort();
+      .flatMap((item) => errorRows(item.body).map((row) => String(row.client_channel))).sort();
     expect(errorChannels).toEqual(["production", "rc"]);
     const traceChannels = sent.filter((item) => item.url.endsWith("/v1/traces"))
-      .map((item) => item.body.resourceSpans[0].resource.attributes
-        .find((attribute: any) => attribute.key === "cmux.client.channel").value.stringValue).sort();
+      .map((item) => traces(item.body).resourceSpans[0]!.resource.attributes
+        .find((attribute) => attribute.key === "cmux.client.channel")!.value.stringValue).sort();
     expect(traceChannels).toEqual(["production", "rc"]);
   });
 
@@ -213,7 +221,7 @@ describe("one span outside the contract never costs the rest of the upload", () 
   } as const;
   async function exportingHandler() {
     const { exportCloudDiagnostics } = await import("../services/observability/cloudTelemetryExport");
-    const sent: { url: string; body: any }[] = [];
+    const sent: Caught[] = [];
     const stored: string[] = [];
     const handler = makeCloudTelemetryHandler({
       authenticate: async () => ({ id: "synthetic-owner" }),
@@ -231,7 +239,7 @@ describe("one span outside the contract never costs the rest of the upload", () 
       scheduleDrain: () => {}, now: () => now,
     });
     const exportedNames = () => sent.filter((item) => item.url.endsWith("/v1/traces"))
-      .flatMap((item) => item.body.resourceSpans.map((resourceSpan: any) => resourceSpan.scopeSpans[0].spans[0].name));
+      .flatMap((item) => traces(item.body).resourceSpans.map((resourceSpan) => resourceSpan.scopeSpans[0]!.spans[0]!.name));
     return { handler, sent, stored, exportedNames };
   }
   const ids = [
@@ -274,8 +282,8 @@ describe("one span outside the contract never costs the rest of the upload", () 
     expect(await response.json()).toEqual({ accepted: 3, rejected: 3, eventIds: submittedIds, rejectedEventIds: [ids[1], ids[2], ids[4]] });
     expect(stored).toEqual([ids[0], ids[3], submittedIds[5]]);
     expect(exportedNames()).toEqual(["cmux.cloud.unknown.request", "cmux.cloud.create.provider", "cmux.cloud.unknown.route"]);
-    const errors = sent.find((item) => item.url.endsWith("/v1/ingest/test-errors"))!.body;
-    expect(errors.map((item: any) => [item.operation, item.failure])).toEqual([["unknown", "unknown"], ["create", "placement"], ["unknown", "network"]]);
+    const errors = errorRows(sent.find((item) => item.url.endsWith("/v1/ingest/test-errors"))!.body);
+    expect(errors.map((item) => [item.operation, item.failure])).toEqual([["unknown", "unknown"], ["create", "placement"], ["unknown", "network"]]);
     expect(JSON.stringify(sent)).not.toContain("teleport");
     expect(JSON.stringify(sent)).not.toContain("quota_exceeded");
     expect(JSON.stringify(sent)).not.toContain("constructor");
@@ -307,7 +315,7 @@ describe("shared development error destination", () => {
     expect(configuration.tracesDataset).toBe("cmux-dev-otel-traces");
     expect(configuration.errorsDataset).toBe("cmux-dev-otel-traces");
     const parsed = parseCloudTelemetryBatch(batch(), now)!;
-    const sent: { url: string; body: any }[] = [];
+    const sent: Caught[] = [];
     await exportCloudDiagnostics(["client", "server"].map((source) => ({
       userId: "private-account", eventId: source, attempts: 1,
       payload: { client: parsed.client, span: parsed.spans[0]!, source: source as "client" | "server", backend: { tag: "errhub", revision: "a".repeat(40), sourceSha256: "b".repeat(64) } },
@@ -315,8 +323,8 @@ describe("shared development error destination", () => {
       sent.push({ url: String(url), body: JSON.parse(String(init?.body)) });
       return new Response("{}");
     }) as typeof fetch);
-    const errors = sent.find((item) => item.url.includes("/ingest/"))!.body;
-    expect(errors.map((item: any) => item.source)).toEqual(["client", "server"]);
+    const errors = errorRows(sent.find((item) => item.url.includes("/ingest/"))!.body);
+    expect(errors.map((item) => item.source)).toEqual(["client", "server"]);
     expect(errors[0].backend_tag).toBe("errhub");
     expect(errors[0].client_tag).toBeUndefined();
     expect(errors[0].backend_revision).toBe("a".repeat(40));
@@ -444,7 +452,7 @@ describe("ingest sampling of routine Cloud polls", () => {
       auth: { event: "stack_rate_limit_recovered", phase: "token_refresh", limitedForS: 75 },
     });
     const payload = { ...batch([limited, recovered], "production"), client: { ...batch().client, channel: "production", instanceId } };
-    const sent: { url: string; body: any }[] = [];
+    const sent: Caught[] = [];
     const handler = makeCloudTelemetryHandler({
       authenticate: async () => ({ id: "synthetic-owner" }),
       checkIngress: async () => true,
@@ -466,9 +474,9 @@ describe("ingest sampling of routine Cloud polls", () => {
 
     expect((await handler(request(payload))).status).toBe(202);
     expect(sent.map((item) => item.url)).toEqual(["https://us-east-1.aws.edge.axiom.co/v1/traces"]);
-    const exported = sent[0]!.body.resourceSpans.map((resourceSpan: any) => {
-      const attributes = (list: any[]) => Object.fromEntries(list.map((item: any) => [item.key, item.value.stringValue ?? Number(item.value.intValue)]));
-      const otlp = resourceSpan.scopeSpans[0].spans[0];
+    const exported = traces(sent[0]!.body).resourceSpans.map((resourceSpan) => {
+      const attributes = (list: OtlpAttribute[]) => Object.fromEntries(list.map((item) => [item.key, item.value.stringValue ?? Number(item.value.intValue)]));
+      const otlp = resourceSpan.scopeSpans[0]!.spans[0]!;
       return { resource: attributes(resourceSpan.resource.attributes), name: otlp.name, status: otlp.status.code, attributes: attributes(otlp.attributes) };
     });
     expect(exported[0]).toMatchObject({

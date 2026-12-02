@@ -43,10 +43,7 @@ await requireBrowserLane("ui-pointer-overlay-browser.test.ts", async () => {
   );
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0].text();
-  const css = fs.readFileSync(
-    path.join(import.meta.dir, "../src/chat/transcript/uiPointer/uiPointer.css"),
-    "utf8",
-  );
+  const css = fs.readFileSync(path.join(import.meta.dir, "../src/chat/transcript/uiPointer/uiPointer.css"), "utf8");
 
   let browser: Browser;
   beforeAll(async () => {

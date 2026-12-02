@@ -46,7 +46,7 @@ function* sources(dir: string): Generator<string> {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
       if (name !== "node_modules" && name !== "generated") yield* sources(path);
-    } else if (/\.tsx$/.test(name) && !/\.(?:test|gallery)\.tsx$/.test(name)) yield path;
+    } else if (name.endsWith(".tsx") && !/\.(?:test|gallery)\.tsx$/.test(name)) yield path;
   }
 }
 

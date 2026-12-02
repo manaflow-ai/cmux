@@ -10,10 +10,7 @@ import {
   MOTION_SEND_POP_MS,
 } from "../src/motion/scale.generated";
 
-const css = fs.readFileSync(
-  path.join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"),
-  "utf8",
-);
+const css = fs.readFileSync(path.join(import.meta.dir, "../src/chat/transcript/conversation/conversation.css"), "utf8");
 const keyframes = (name: string) => {
   const start = css.indexOf(`@keyframes ${name} {`);
   expect(start).toBeGreaterThanOrEqual(0);

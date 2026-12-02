@@ -213,8 +213,10 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
   // tasks finished", a note opening in two stages).
   const unsettled = Boolean(key) && output !== undefined && (output.unread === true || output.running === true);
   const retries = useRef({ key: "", count: 0 });
-  if (retries.current.key !== key) retries.current = { key, count: 0 };
   useEffect(() => {
+    // Another read (a new key) starts its rereads from none; reset here, not in render, where a ref
+    // write would make the React Compiler skip this hook.
+    if (retries.current.key !== key) retries.current = { key, count: 0 };
     if (!wanted) return;
     if (missing) {
       const timer = setTimeout(request, BACKGROUND_PREFETCH_DELAY_MS);
@@ -227,7 +229,7 @@ export function useBackgroundTaskOutput(toolCallId: string, wanted: boolean): Ba
       void request();
     }, delay);
     return () => clearTimeout(timer);
-  }, [wanted, missing, unsettled, output, request]);
+  }, [wanted, missing, unsettled, output, request, key]);
   // A read that failed, or found the process still running (the harness said it ended before the
   // registry wrote its exit), is not final: a click reads again rather than opening what it has.
   return {

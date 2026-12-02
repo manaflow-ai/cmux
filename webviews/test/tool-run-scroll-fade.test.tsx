@@ -101,9 +101,7 @@ test("an opened run grows naturally and never owns a vertical scroll offset", ()
 });
 
 test("the run keeps vertical overflow visible for the transcript scroller", async () => {
-  const css = await Bun.file(
-    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
-  ).text();
+  const css = await Bun.file(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url)).text();
   const rule = /\.cv-tool-run\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(rule).toContain("max-height: none;");
   expect(rule).toContain("overflow: visible;");

@@ -2,11 +2,7 @@
 // Supply Pierre's real portable worker only to this test server; product scheme policy is unchanged.
 import { WorkerPoolManager } from "@pierre/diffs/worker";
 import workerURL from "@pierre/diffs/worker/worker-portable.js?url";
-import {
-  AGENT_DIFF_THEME,
-  AGENT_DIFF_THEME_LIGHT,
-  registerAgentDiffTheme,
-} from "../../src/chat/transcript/diffTheme";
+import { AGENT_DIFF_THEME, AGENT_DIFF_THEME_LIGHT, registerAgentDiffTheme } from "../../src/chat/transcript/diffTheme";
 
 type Mode = "none" | "word-alt";
 const pools = new Map<Mode, WorkerPoolManager>();

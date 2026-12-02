@@ -30,10 +30,7 @@ describe("hat marks with an unknown harness", () => {
   });
 
   test("a run is never named acpmux", () => {
-    const fold = readFileSync(
-      new URL("../src/chat/transcript/subagents/subagentFold.ts", import.meta.url),
-      "utf8",
-    );
+    const fold = readFileSync(new URL("../src/chat/transcript/subagents/subagentFold.ts", import.meta.url), "utf8");
     expect(fold).not.toMatch(/\?\?\s*"acpmux"/u);
   });
 });

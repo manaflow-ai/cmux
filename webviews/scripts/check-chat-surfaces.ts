@@ -20,7 +20,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const SRC = join(dirname(fileURLToPath(import.meta.url)), "../src");
-export const CHAT_ROOT = join(SRC, "agent-session");
+export const CHAT_ROOT = join(SRC, "chat");
 const ALLOW = /chat-surface-allow:\s*\S/;
 const SKIP_FILE = /\.gallery\.css$/;
 const SKIP_DIR = new Set(["node_modules", "prototype", "prototypes", "gallery", "run-board"]);

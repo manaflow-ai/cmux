@@ -2,11 +2,7 @@
 // stops once the index names the tick or the card closes. Fake timers: no wall time, so a loaded runner cannot
 // flake it.
 import { expect, test } from "bun:test";
-import {
-  INDEX_RETRY,
-  indexRetryDelay,
-  retryIndexWhileOpen,
-} from "../src/chat/transcript/threadMinimap/indexRetry";
+import { INDEX_RETRY, indexRetryDelay, retryIndexWhileOpen } from "../src/chat/transcript/threadMinimap/indexRetry";
 
 function fakeTimers() {
   let now = 0;

@@ -1,9 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  authoritativeScrollIntent,
-  createScrollPacer,
-  type ScrollFrame,
-} from "../src/chat/transcript/scrollPacer";
+import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "../src/chat/transcript/scrollPacer";
 import { transcriptScrollPacer } from "../src/chat/transcript/transcriptScrollPacer.experiment";
 
 test("stale queued latest state cannot retake a parked reader", () => {

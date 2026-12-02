@@ -6,57 +6,57 @@ export type AllowanceExpiry = "session_stop_or_daemon_restart";
 
 export interface AttachParams {
   /** Page forward from here (oldest first) when `beforeSeq` is absent. */
-  afterSeq?: (number | null);
+  afterSeq?: number | null;
   /**
    * False attaches showing the chat to a person who is away (`_acpmux/view` `attending`): it
    * sees nothing, so a reconnect while they are away keeps the chat's unread; default true.
    */
-  attending?: (boolean | null);
+  attending?: boolean | null;
   /** The newest `limit` records before this one. */
-  beforeSeq?: (number | null);
+  beforeSeq?: number | null;
   /**
    * Send every matching record as `_acpmux/event`; else the agent's
    * updates arrive as ACP `session/update` and acpmux's own as
    * `_acpmux/event`.
    */
-  eventStream?: (boolean | null);
+  eventStream?: boolean | null;
   /**
    * The hold of a chat whose rows come from the row store (`attach-hold-v1`,
    * `server/requests.rs` `hold_attach_filter`): no page and no log read, only the exact
    * page-state `kinds` streamed live; needs `eventStream: true`.
    */
-  hold?: (boolean | null);
-  kinds?: (EventKinds | null);
+  hold?: boolean | null;
+  kinds?: EventKinds | null;
   /** Default 2000. */
-  limit?: (number | null);
-  maxBytes?: (number | null);
+  limit?: number | null;
+  maxBytes?: number | null;
   /**
    * True from a client that never draws the breakdown (the phone): the reply's `session`
    * leaves `timeBreakdown` out whatever its version (`server/requests/time_breakdown_gate.rs`).
    */
-  omitTimeBreakdown?: (boolean | null);
+  omitTimeBreakdown?: boolean | null;
   /**
    * True: the client draws nothing of the chat while it is hidden (`visible: false`), so the
    * agent's `session/update` stream is left out until `_acpmux/view` shows it, which then sends
    * one `_acpmux/lagged` naming the chat (`server/view.rs`); default false.
    */
-  quietHidden?: (boolean | null);
+  quietHidden?: boolean | null;
   sessionId: string;
   /**
    * Answer from the chat's settled view first (`settled-attach-v1`,
    * `server/requests/settled_attach.rs`): a read, falling back to a plain page.
    */
-  settled?: (boolean | null);
+  settled?: boolean | null;
   /**
    * The `timeBreakdownVersion` of the breakdown copy this client holds (from an earlier
    * attach): while the chat's copy is the same, the reply's `session` leaves `timeBreakdown`
    * out (`server/requests/time_breakdown_gate.rs`). Absent, or another version: sent whole.
    */
-  timeBreakdownVersion?: (string | null);
+  timeBreakdownVersion?: string | null;
   /** False attaches without showing the chat (`hub/seen.rs`); default true. */
-  visible?: (boolean | null);
+  visible?: boolean | null;
   /** Wait for restart-time log restoration before answering; false serves the page immediately. */
-  waitLogs?: (boolean | null);
+  waitLogs?: boolean | null;
 }
 
 export type ChatAllowance = {
@@ -70,10 +70,19 @@ export type CoverageLabel = "acp_requests_only";
  * Which records a page or an event stream carries: one kind, or any of
  * several. Absent or null: every record.
  */
-export type EventKinds = (string | string[]);
+export type EventKinds = string | string[];
 
 /** What a footer fact is about. */
-export type FactKind = ("machine" | "folder" | "branch" | "harness" | "model" | "context" | "subagents" | "queued" | "turn");
+export type FactKind =
+  | "machine"
+  | "folder"
+  | "branch"
+  | "harness"
+  | "model"
+  | "context"
+  | "subagents"
+  | "queued"
+  | "turn";
 
 /** acpmux never claims host isolation. */
 export type Isolation = "unverified";
@@ -101,7 +110,7 @@ export type PermissionDecision = "allow_once" | "allow_chat" | "deny";
 /** A batch of permission requests from one turn, decided together. */
 export type PermissionGroup = {
   /** The decision taken, once one was. */
-  decision: (PermissionDecision | null);
+  decision: PermissionDecision | null;
   /**
    * What a respond may choose: all three, or `deny` alone when a pending
    * item has no single allow-once option.
@@ -112,7 +121,7 @@ export type PermissionGroup = {
   revision: number;
   sessionId: string;
   state: PermissionGroupState;
-  turnId: (string | null);
+  turnId: string | null;
 } & Record<string, unknown>;
 
 export type PermissionGroupItem = {
@@ -120,7 +129,7 @@ export type PermissionGroupItem = {
    * A shell call's command as the agent wrote it, without the line acpmux put before a
    * subagent's command to name its caller (`bg_hook::without_subagent_mark`).
    */
-  command?: (string | null);
+  command?: string | null;
   permissionId: string;
   /** The agent's `session/request_permission` params. */
   request: Record<string, unknown>;
@@ -129,7 +138,7 @@ export type PermissionGroupItem = {
    * What the call does, in the agent's plain words (a shell call's `description`), for the
    * row in place of the command (Leo 2026-11-23: "i also dont know why you asked me this").
    */
-  summary?: (string | null);
+  summary?: string | null;
 } & Record<string, unknown>;
 
 export type PermissionGroupList = {
@@ -138,7 +147,7 @@ export type PermissionGroupList = {
    * refusal's reason (`permission.person_required`: only the person
    * allows a group, and a peer's link never is one). A deny still counts.
    */
-  allowRefused?: (string | null);
+  allowRefused?: string | null;
   batching: PermissionBatching;
   chatAllowance: ChatAllowance;
   coverage: PermissionCoverage;
@@ -148,7 +157,7 @@ export type PermissionGroupList = {
    * one-time allow signed by an enrolled Mac for every pending member
    * (`_meta.acpmux.approverDecisions`, `hub/mac_approvers.rs`).
    */
-  macAllowOnce?: (boolean | null);
+  macAllowOnce?: boolean | null;
 } & Record<string, unknown>;
 
 export type PermissionGroupReceipt = {
@@ -206,10 +215,18 @@ export type SessionEvent = {
 } & Record<string, unknown>;
 
 /** The one thing a person does about an item. */
-export type StatusAction = ("reconnect" | "resumeQueue" | "signIn" | "update");
+export type StatusAction = "reconnect" | "resumeQueue" | "signIn" | "update";
 
 /** What an item is about. One words-key prefix each ([`StatusKind::words_prefix`]). */
-export type StatusKind = ("machineLink" | "rateLimited" | "stuck" | "queuePaused" | "harnessSandbox" | "agentService" | "restoringSessions" | "sendsHeld");
+export type StatusKind =
+  | "machineLink"
+  | "rateLimited"
+  | "stuck"
+  | "queuePaused"
+  | "harnessSandbox"
+  | "agentService"
+  | "restoringSessions"
+  | "sendsHeld";
 
 /** How much an item matters; ordered, `problem` worst. */
-export type StatusLevel = ("info" | "attention" | "problem");
+export type StatusLevel = "info" | "attention" | "problem";

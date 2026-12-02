@@ -8,10 +8,7 @@
 // Real Chromium and WebKit from Playwright; CI fails the file when they cannot launch (requireBrowserLane).
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { chromium, webkit, type Browser, type BrowserType } from "playwright";
-import {
-  inlinePreviewDocument,
-  INLINE_PREVIEW_SANDBOX,
-} from "../src/chat/transcript/conversation/previewDocument";
+import { inlinePreviewDocument, INLINE_PREVIEW_SANDBOX } from "../src/chat/transcript/conversation/previewDocument";
 import { probeEngineOrSkip, requireBrowserLane } from "./support/requireBrowserLane";
 
 type Message = { type?: string; result?: Record<string, unknown>; height?: number };

@@ -285,10 +285,7 @@ test("the Working-for line's wait on the person shimmers too, never plain white 
 });
 
 test("no status in the live spot has a colour of its own: the shimmer's tone is the only one", () => {
-  const css = readFileSync(
-    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
-    "utf8",
-  );
+  const css = readFileSync(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const rule = (selector: string) => {
     const at = css.indexOf(`\n${selector} {`);
     expect(at).toBeGreaterThanOrEqual(0);

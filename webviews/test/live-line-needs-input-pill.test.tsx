@@ -110,10 +110,7 @@ test("under a running turn's header the live line says nothing while waiting: th
 // `cv-waiting`, as bare text; the Thinking line now matches them. No waiting line takes a colour of
 // its own (Leo, 2026-11-22), and the dot and pill styles are gone.
 test("no waiting line draws a dot or pill, or has a colour of its own", () => {
-  const css = readFileSync(
-    new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url),
-    "utf8",
-  );
+  const css = readFileSync(new URL("../src/chat/transcript/conversation/conversation.css", import.meta.url), "utf8");
   const rule = (selector: string) => {
     const at = css.indexOf(`\n${selector} {`);
     expect(at).toBeGreaterThanOrEqual(0);

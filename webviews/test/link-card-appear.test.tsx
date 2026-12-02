@@ -246,8 +246,7 @@ test("the pointer reaching a pull request link asks the host before the card ope
   const { createRoot } = await import("react-dom/client");
   const { UiProvider } = await import("../src/ui/UiProvider");
   const { setChipHost } = await import("../src/chat/transcript/chips/host");
-  const { resetPullRequestStore, pullRequestAnswer } =
-    await import("../src/chat/transcript/chips/pullRequestStore");
+  const { resetPullRequestStore, pullRequestAnswer } = await import("../src/chat/transcript/chips/pullRequestStore");
   const { UrlChip } = await import("../src/chat/transcript/chips/LinkChips");
   resetPullRequestStore();
   const asked: Record<string, unknown>[] = [];

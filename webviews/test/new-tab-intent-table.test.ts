@@ -7,12 +7,7 @@ import { expect, test } from "bun:test";
 import table from "./fixtures/new-tab-intents.json";
 import { classifyNewTabInput, type NewTabIntent } from "../src/chat/transcript/newTabIntent";
 import { EMPTY_OMNIBAR } from "../src/chat/transcript/omnibar";
-import {
-  defaultSelection,
-  isAddress,
-  pairingLinkRefused,
-  screenRows,
-} from "../src/chat/transcript/newtab/screenModel";
+import { defaultSelection, isAddress, pairingLinkRefused, screenRows } from "../src/chat/transcript/newtab/screenModel";
 
 const rows = table.rows as { input: string; intent: NewTabIntent }[];
 

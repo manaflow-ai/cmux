@@ -15,19 +15,13 @@ import type { AcpmuxRow } from "../src/chat/transcript/model";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { InboxNoticeCard } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/InboxNoticeCard"),
-);
+const { InboxNoticeCard } = await importWithDom(() => import("../src/chat/transcript/conversation/InboxNoticeCard"));
 const { inboxThreadKey } = await importWithDom(() => import("../src/chat/transcript/conversation/inboxNotice"));
-const { setMessageOpened } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/incomingOpened"),
-);
+const { setMessageOpened } = await importWithDom(() => import("../src/chat/transcript/conversation/incomingOpened"));
 const { configureInboxThreadLook } = await importWithDom(
   () => import("../src/chat/transcript/conversation/inboxThreadLook"),
 );
-const { configureReceivedLook } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/receivedLook"),
-);
+const { configureReceivedLook } = await importWithDom(() => import("../src/chat/transcript/conversation/receivedLook"));
 const { newestWholeKey, readForIds, setThreadRead, THREAD_PAGE } = await importWithDom(
   () => import("../src/chat/transcript/conversation/inboxThreadRead"),
 );

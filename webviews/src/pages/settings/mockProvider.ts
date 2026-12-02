@@ -1399,7 +1399,6 @@ export class MockSettingsProvider {
     provide("cmux.settings.channels.switch.changed", (ctx) => this.track(this.switchChanged, ctx));
   }
 
-
   /** Settings > Models as the app serves it (mockModels.ts); null is a host without the part. */
   models: ModelsState | null = structuredClone(mockModels.macLogins);
   modelsReadHold: Promise<void> | null = null;

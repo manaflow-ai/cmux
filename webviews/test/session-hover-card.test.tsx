@@ -12,12 +12,8 @@ const { sessionEntry } = await importWithDom(() => import("../src/chat/transcrip
 const { MIN_ID_MENTION, SessionHoverStore, hoverInfo, withSessionIds } = await importWithDom(
   () => import("../src/chat/transcript/started/sessionHover"),
 );
-const { SessionHoverContent } = await importWithDom(
-  () => import("../src/chat/transcript/started/SessionHoverCard"),
-);
-const { hoverCardSide } = await importWithDom(
-  () => import("../src/chat/transcript/started/sessionHoverCardModel"),
-);
+const { SessionHoverContent } = await importWithDom(() => import("../src/chat/transcript/started/SessionHoverCard"));
+const { hoverCardSide } = await importWithDom(() => import("../src/chat/transcript/started/sessionHoverCardModel"));
 
 const ID = "01a0ebd5-0efe-721d-9edc-cf1a6ba78d98";
 const entry = (extra: Record<string, unknown> = {}) =>

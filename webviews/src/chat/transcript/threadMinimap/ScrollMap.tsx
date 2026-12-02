@@ -43,7 +43,6 @@ import {
   marksIn,
   scrollTopAt,
   type MapMark,
-  mapY,
   MAP_HIT,
   mapRows,
   type MapRows,

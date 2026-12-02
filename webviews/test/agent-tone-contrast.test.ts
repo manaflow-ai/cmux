@@ -18,10 +18,7 @@ await requireBrowserLane("agent-tone-contrast.test.ts", async () => {
     describe.skip("agent tone contrast", () => test("chromium", () => {}));
     return;
   }
-  const css = readFileSync(
-    path.resolve(import.meta.dir, "../src/chat/transcript/subagents/subagents.css"),
-    "utf8",
-  );
+  const css = readFileSync(path.resolve(import.meta.dir, "../src/chat/transcript/subagents/subagents.css"), "utf8");
   // Apple Terminal's Basic (light) palette: green, magenta, yellow, cyan and bright magenta.
   const terminal =
     "--agent-ansi-2:#00a600;--agent-ansi-5:#b200b2;--agent-ansi-3:#999900;--agent-ansi-6:#00a6b2;--agent-ansi-13:#e500e5;";

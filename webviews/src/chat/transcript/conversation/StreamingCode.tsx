@@ -77,35 +77,29 @@ export function PlainCodeLines({
     () => (trimTrailingLine ? code.replace(/\n$/, "") : code).split("\n"),
     [code, trimTrailingLine],
   );
-  const from = lineWindow?.from ?? 0;
-  const drawn = lineWindow ? lines.slice(from, lineWindow.to) : lines;
+  // Read the window's fields once: the spacers' refs go to `ref`, so reading the same object again in
+  // the markup reads as a ref read during render to the React Compiler (BlockParts.tsx's known bail).
+  const shown: Partial<LineWindow> = lineWindow ?? {};
+  const { from = 0, to, setsize, before, after, top, bottom } = shown;
+  const drawn = lineWindow ? lines.slice(from, to) : lines;
   return (
     <pre
       className="cv-code-plain selectable"
       style={wrap ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } : undefined}
     >
-      {lineWindow && (
-        <div ref={lineWindow.top} className="cv-line-spacer" aria-hidden="true" style={{ height: lineWindow.before }} />
-      )}
+      {top && <div ref={top} className="cv-line-spacer" aria-hidden="true" style={{ height: before }} />}
       {drawn.map((line, index) => (
         <div
           key={from + index}
           className="cv-code-plain__line"
-          role={lineWindow?.setsize ? "listitem" : undefined}
-          aria-posinset={lineWindow?.setsize ? from + index + 1 : undefined}
-          aria-setsize={lineWindow?.setsize}
+          role={setsize ? "listitem" : undefined}
+          aria-posinset={setsize ? from + index + 1 : undefined}
+          aria-setsize={setsize}
         >
           {line || "​"}
         </div>
       ))}
-      {lineWindow && (
-        <div
-          ref={lineWindow.bottom}
-          className="cv-line-spacer"
-          aria-hidden="true"
-          style={{ height: lineWindow.after }}
-        />
-      )}
+      {bottom && <div ref={bottom} className="cv-line-spacer" aria-hidden="true" style={{ height: after }} />}
     </pre>
   );
 }

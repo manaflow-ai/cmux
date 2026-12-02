@@ -64,8 +64,7 @@ const send = (status: string, output?: string, command = 'tell-coordinator "cg-n
 async function render(row: object) {
   const { createRoot } = await import("react-dom/client");
   const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   act(() => root?.unmount());
   resetTranscriptDisclosure();
   root = createRoot(host);
@@ -212,8 +211,7 @@ async function renderNamed(to: string, names: Map<string, string>) {
   const { createRoot } = await import("react-dom/client");
   const { ToolRows } = await import("../src/chat/transcript/conversation/TurnRows");
   const { AgentNamesContext } = await import("../src/chat/transcript/conversation/agentNames");
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   act(() => root?.unmount());
   resetTranscriptDisclosure();
   root = createRoot(host);

@@ -91,8 +91,7 @@ async function draw(node: ReactNode) {
 }
 
 async function fresh() {
-  const { resetTranscriptDisclosure } =
-    await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
+  const { resetTranscriptDisclosure } = await import("../src/chat/transcript/conversation/transcriptDisclosureModel");
   act(() => root?.unmount());
   root = undefined;
   resetTranscriptDisclosure();

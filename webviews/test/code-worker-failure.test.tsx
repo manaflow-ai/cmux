@@ -8,9 +8,7 @@ import type { Root } from "react-dom/client";
 import { teardownDom } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { WatchedWorker } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/highlightWatchdog"),
-);
+const { WatchedWorker } = await importWithDom(() => import("../src/chat/transcript/conversation/highlightWatchdog"));
 
 let creates = 0;
 let renders = 0;

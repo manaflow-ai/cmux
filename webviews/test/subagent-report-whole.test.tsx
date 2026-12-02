@@ -12,9 +12,7 @@ import type { Subagent } from "../src/chat/transcript/subagents/subagentFold";
 import { settleReact } from "./support/domTeardown";
 import { importWithDom } from "./support/importWithDom";
 
-const { SubagentDoneLine } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/SubagentDoneLine"),
-);
+const { SubagentDoneLine } = await importWithDom(() => import("../src/chat/transcript/subagents/SubagentDoneLine"));
 const { SubagentNavContext, SubagentViewsContext } = await importWithDom(
   () => import("../src/chat/transcript/subagents/subagentGroupModel"),
 );
@@ -22,9 +20,7 @@ const { SubagentReplyContext } = await importWithDom(() => import("../src/chat/t
 const { DoneReportLookContext } = await importWithDom(
   () => import("../src/chat/transcript/subagents/subagentDoneLineModel"),
 );
-const { TurnActionsContext } = await importWithDom(
-  () => import("../src/chat/transcript/conversation/turnActions"),
-);
+const { TurnActionsContext } = await importWithDom(() => import("../src/chat/transcript/conversation/turnActions"));
 const { SUBAGENT_DONE } = await importWithDom(() => import("../src/chat/transcript/subagents/subagentRows"));
 const { isCappedPreview, shownOfCut, wholeBlocksAfter, wholeBlocksBefore } = await importWithDom(
   () => import("../src/chat/transcript/conversation/markdownCut"),

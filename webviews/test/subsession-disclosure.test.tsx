@@ -18,9 +18,7 @@ const { FindReveal, findMatchesIncremental, paintFindHighlights } = await import
 const { SubsessionCallCard } = await importWithDom(
   () => import("../src/chat/transcript/conversation/SubsessionCallCard"),
 );
-const { AgentRunTranscriptCard } = await importWithDom(
-  () => import("../src/chat/transcript/subagents/AgentRunCard"),
-);
+const { AgentRunTranscriptCard } = await importWithDom(() => import("../src/chat/transcript/subagents/AgentRunCard"));
 const { SubsessionContext, SubsessionStore } = await importWithDom(
   () => import("../src/chat/transcript/subagents/subsessions"),
 );
