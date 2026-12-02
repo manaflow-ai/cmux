@@ -31,7 +31,11 @@
 /// ```
 public final class MemoryPressureEvents: Sendable {
     private let handlers = MainActorHandlers<MemoryPressureLevel>()
+    #if DEBUG || CMUX_BENCH_HOOKS
+    let source: any MemoryPressureSource // internal: `debugOverride` (MemoryPressureOverride.swift) reads it
+    #else
     private let source: any MemoryPressureSource
+    #endif
     /// The app's level: the last one read or reported; nil before the first.
     private let current = KeptPressureLevel()
     /// Whether a delivery runs, and whether the level changed during its round.
