@@ -88,10 +88,6 @@ pub(super) fn manifest() -> Manifest {
         .capabilities
         .insert(link::PARK_ENCODING.to_owned(), [FrameType::DeflatedData.wire_name().to_owned()].into());
     manifest.capabilities.insert(
-        cmux_mobile_link::peer_relay::CAPABILITY.to_owned(),
-        cmux_mobile_link::peer_relay::WIRE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
-    );
-    manifest.capabilities.insert(
         dial::tailnet::CAPABILITY.to_owned(),
         dial::tailnet::WIRE_NAMES.iter().map(|name| (*name).to_owned()).collect(),
     );
