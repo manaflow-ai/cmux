@@ -222,8 +222,8 @@ extension SidebarRegionView {
 
     private func frame(of subject: SidebarRegionDragSubject) -> CGRect? {
         switch subject {
-        // Within the band: a row's frame runs past its edge by the row trim (`rowEdgeGap`), its pill does not.
-        case let .item(id): layoutResult.rows.first { SidebarRegionReorder.item(of: $0)?.0 == id }?.frame.clippedX(to: bounds)
+        // An item's card is its fill (`SidebarRegionRow.fillFrame`), as a workspace row's is; within the band's edges.
+        case let .item(id): layoutResult.rows.first { SidebarRegionReorder.item(of: $0)?.0 == id }?.fillFrame.clippedX(to: bounds)
         case let .section(id): SidebarRegionReorder.frame(of: id, in: layoutResult)?.clippedX(to: bounds)
         }
     }

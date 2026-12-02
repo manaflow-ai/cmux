@@ -343,7 +343,7 @@ class SidebarItemRowView: NSView {
         // as a selected row); the profile avatar's pill and click fill its square.
         let pillFrame = style.isIconOnly ? (showsAvatar ? b : iconFrame)
             : style == .chip ? b
-            : NSRect(x: inset, y: 0, width: max(0, b.width - inset * 2), height: b.height)
+            : Self.fillFrame(of: b, insets: true) // a drag card and its slots take this frame (`fillFrame`)
         pill.frame = pillFrame
         pill.cornerRadius = isRailButton ? SidebarStyle.railTileCornerRadius : SidebarStyle.rowCornerRadius
         pill.cornerCurve = isRailButton ? .continuous : Metrics.tabCornerCurve // one curve with the tabs
