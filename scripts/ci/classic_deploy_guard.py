@@ -15,7 +15,9 @@ bots and direct pushes. Unreadable answers refuse too.
 
 `check` exits 1 on a refusal; .github/workflows/classic-deploy-guard.yml then runs `cancel`, which cancels the
 Vercel production deployment of that commit while it is still queued or building, and docs-channels.yml does not
-deploy. The pull request checks (classic-api-guard, classic-frozen-guard) judge a change before merge; this one
+deploy. When `check` passes a push, the workflow runs `ensure`: Vercel's Git integration skipped most main pushes
+from 2026-11-22, so with no Vercel production deployment of the push after a few minutes, `ensure` creates it from
+Git. The pull request checks (classic-api-guard, classic-frozen-guard) judge a change before merge; this one
 judges the commit that is about to ship.
 
 The range is everything since the last deploy this guard passed (this workflow's last green push run), not only
@@ -206,14 +208,17 @@ def _http_error_detail(exc: urllib.error.HTTPError) -> tuple[str, float | None]:
 
 
 def _request(url: str, token: str | None, method: str = "GET", accept: str = "application/vnd.github+json",
-             timeout: float = 30, sleep: Callable[[float], None] = time.sleep) -> object:
+             timeout: float = 30, sleep: Callable[[float], None] = time.sleep, body: object = None) -> object:
     headers = {"Accept": accept, "User-Agent": "classic-deploy-guard"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    data = b"" if method == "PATCH" else None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode()
     waited, retries = 0.0, 0
     while True:
-        request = urllib.request.Request(url, method=method, headers=headers,
-                                         data=b"" if method == "PATCH" else None)
+        request = urllib.request.Request(url, method=method, headers=headers, data=data)
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.loads(response.read() or b"null")
@@ -462,6 +467,69 @@ def cancel_deploy(config: dict, sha: str, token: str, team: str, wait_s: float, 
         sleep(step_s)
 
 
+def ensure_deploy(config: dict, sha: str, token: str, team: str, repo_id: int, serving: Callable[[], str | None],
+                  precedes: Callable[[str, str], bool], wait_s: float, covering_head: Callable[[], str | None],
+                  branch: str = "main",
+                  count_cancelled: bool = True, step_s: float = 15, request: Callable[..., object] | None = None,
+                  sleep: Callable[[float], None] = time.sleep,
+                  clock: Callable[[], float] = time.monotonic) -> tuple[int, list[str]]:
+    """Make sure Vercel builds the push SHA the guard just approved. (exit code, lines).
+
+    From 2026-11-22 Vercel's Git integration created no deployment at all for about two of three main pushes, in
+    both projects linked to main; closing an open pull request whose head was main (#50837) and reconnecting the
+    Git links did not bring them back (#72717). This waits up to WAIT_S for Vercel's own production deployment of
+    SHA. Any state counts, a CANCELED one (the ignore step's skip) too, except with COUNT_CANCELLED false: a re-run,
+    where it may be this guard's own cancel of a refused run approved since. An ERROR one is a warning.
+
+    With none, it creates the same build Vercel would: production, from Git, ref BRANCH at SHA, so the ignore step
+    and the migration gate (a read-only wait) run as usual. It creates nothing when cmux.com already serves SHA or a
+    newer commit (that would roll production back), or while a production build of a newer commit is under way (it
+    holds SHA; if its own guard refuses it, the next approved push carries SHA), or when BRANCH moved past SHA to a
+    head with its own guard push run (COVERING_HEAD): that run deploys the head, so two builds never race to finish
+    in the wrong order. Only deploy_guard.vercel_project
+    (cmux.com) is covered: cmux-staging's production target takes hand deploys of branches and is not this guard's."""
+    request = request or _request
+    project = config["deploy_guard"]["vercel_project"]
+    query = urllib.parse.urlencode({"projectId": project, "teamId": team, "target": "production", "limit": 50})
+    state = lambda d: d.get("state") or d.get("readyState")  # noqa: E731
+    deadline = clock() + wait_s
+    while True:
+        deployments = (request(f"{VERCEL_API}/v6/deployments?{query}", token, accept="application/json")
+                       or {}).get("deployments", [])
+        ours = [d for d in deployments if deployment_commit(d) == sha and (count_cancelled or state(d) != "CANCELED")]
+        if ours:
+            d = ours[0]
+            if state(d) == "ERROR":
+                return 0, [f"::warning::Vercel's production build of {sha[:12]} failed ({d.get('uid')}); cmux.com "
+                           "does not have it"]
+            return 0, [f"::notice::Vercel made its own production deployment of {sha[:12]}: {d.get('uid')} "
+                       f"({state(d)}{', skipped or cancelled' if state(d) == 'CANCELED' else ''})"]
+        if clock() >= deadline:
+            break
+        sleep(step_s)
+    try:
+        live = serving()
+    except Unreadable:
+        live = None  # Vercel's own integration builds every push whatever production serves
+    if live and (live == sha or precedes(sha, live)):
+        return 0, [f"::notice::cmux.com already serves {live[:12]}, which holds {sha[:12]}"]
+    newer = [d for d in deployments if state(d) in CANCELLABLE and deployment_commit(d) not in (None, sha)
+             and precedes(sha, deployment_commit(d))]
+    if newer:
+        return 0, [f"::notice::No Vercel deployment of {sha[:12]} within {int(wait_s)} s, but a production build of "
+                   f"the newer {deployment_commit(newer[0])[:12]} is under way ({newer[0].get('uid')}); it holds it"]
+    head = covering_head()
+    if head:
+        return 0, [f"::notice::No Vercel deployment of {sha[:12]} within {int(wait_s)} s, but {branch} moved on to "
+                   f"{head[:12]}, whose own guard run deploys it"]
+    body = {"name": project, "project": project, "target": "production",
+            "gitSource": {"type": "github", "repoId": repo_id, "ref": branch, "sha": sha}}
+    created = request(f"{VERCEL_API}/v13/deployments?{urllib.parse.urlencode({'teamId': team})}", token,
+                      method="POST", accept="application/json", body=body) or {}
+    return 0, [f"::notice::Vercel made no deployment of {sha[:12]} within {int(wait_s)} s; created "
+               f"{created.get('id')} (https://{created.get('url')}) from {branch} at {sha[:12]}"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -481,6 +549,12 @@ def main(argv: list[str] | None = None) -> int:
     cancel = sub.add_parser("cancel", help="cancel the Vercel production deployment of --sha")
     cancel.add_argument("--sha", required=True)
     cancel.add_argument("--wait", type=float, default=300)
+    ensure = sub.add_parser("ensure", help="make sure Vercel deploys the approved push --sha to production")
+    ensure.add_argument("--repo", required=True)
+    ensure.add_argument("--repo-id", type=int, required=True, help="the GitHub repository id Vercel builds from")
+    ensure.add_argument("--sha", required=True)
+    ensure.add_argument("--branch", default="main")
+    ensure.add_argument("--wait", type=float, default=180)
     args = parser.parse_args(argv)
     config = load_config(args.config)
 
@@ -527,6 +601,31 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     token, team = os.environ.get("VERCEL_TOKEN"), os.environ.get("VERCEL_ORG_ID")
+    if args.command == "ensure":
+        if not token or not team:
+            print(f"::error::VERCEL_TOKEN and VERCEL_ORG_ID are needed to make sure {args.sha[:12]} deploys")
+            return 1
+        github = GitHub(args.repo, os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN"))
+        try:
+            def covering_head() -> str | None:
+                head = str(((github.get(f"git/ref/heads/{args.branch}", sleep=_no_wait) or {}).get("object")
+                            or {}).get("sha") or "")
+                if not re.fullmatch(r"[0-9a-f]{40}", head) or head == args.sha \
+                        or not github.precedes(args.sha, head, wait=False):
+                    return None
+                runs = github.get(f"actions/workflows/{WORKFLOW}/runs?head_sha={head}&event=push", sleep=_no_wait)
+                return head if isinstance(runs, dict) and runs.get("workflow_runs") else None
+
+            code, lines = ensure_deploy(
+                config, args.sha, token, team, args.repo_id, lambda: live_production_sha(config, token, team),
+                lambda a, b: github.precedes(a, b, wait=False), args.wait, covering_head, args.branch,
+                count_cancelled=os.environ.get("GITHUB_RUN_ATTEMPT", "1") == "1")
+        except Exception as exc:  # noqa: BLE001
+            print(f"::warning::Could not make sure Vercel deploys {args.sha[:12]} ({exc}); cmux.com may not have it")
+            return 1
+        for line in lines:
+            print(line)
+        return code
     if not token or not team:
         print("::error::VERCEL_TOKEN and VERCEL_ORG_ID are needed to cancel the deployment; it was not cancelled")
         return 1
