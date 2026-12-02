@@ -28,15 +28,17 @@ refusals can never move it forward.
 A commit production already serves has shipped, so the baseline moves up to the live production deployment's
 commit when that commit is on main strictly between the green baseline and the push (2026-12-02, run 46811508130:
 refused commits that were already live on cmux.com cancelled every later push, an approved teammate merge
-included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is
-not READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or
-is not newer than the green baseline, the green baseline stays. Only the push run reads it: the docs caller
-passes no Vercel token, since a commit live on cmux.com has not shipped to the docs projects, and judges from
-its own last green docs-channels run (`--baseline-workflow`), which the push run's live skip cannot move. Anyone
-who can set it can deploy production directly, so trusting it grants nothing new. Accepted trade-off: a refused
-commit whose deploy went live before the cancel step reached it passes the next push unless production is rolled
-back first (the cancel step's failure says so). A push that does not contain
-the baseline (a history rewrite) is refused, since its commits cannot all be listed.
+included). The live commit is read from Vercel (`deploy_guard.production_domain`); when it cannot be read, is not
+READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or is not
+newer than the green baseline, the green baseline stays. Only the push run reads it: the docs caller passes no
+Vercel token, since a commit live on cmux.com has not shipped to the docs projects, and judges from its own last
+green docs-channels run (`--baseline-workflow`), which the push run's live skip cannot move. Anyone who can set it
+can deploy production directly, so trusting it grants nothing new; it also means a hand deploy of a main commit
+approves every commit up to it. While the live commit's own push run has not finished (it may still refuse it),
+the green baseline stays. Accepted trade-off: a refused commit whose deploy went live before the cancel step
+reached it passes the next push unless production is rolled back first (the cancel step's failure says so).
+
+A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
 Leo, 2026-11-04: "apparently the api if we change it it'll auto deploy so we wanna make extra sure we dont change
 it for clasisc".
@@ -243,10 +245,16 @@ class GitHub:
         listed = runs.get("workflow_runs") or []
         return listed[0].get("head_sha") if listed else None
 
-    def precedes(self, older: str, newer: str) -> bool:
-        """OLDER is a strict ancestor of NEWER (compare OLDER...NEWER is ahead)."""
-        compare = self.get(f"compare/{older}...{newer}?per_page=1", sleep=_no_wait)
+    def precedes(self, older: str, newer: str, wait: bool = True) -> bool:
+        """OLDER is a strict ancestor of NEWER (compare OLDER...NEWER is ahead). WAIT=False: give up on a rate limit."""
+        compare = self.get(f"compare/{older}...{newer}?per_page=1", sleep=None if wait else _no_wait)
         return isinstance(compare, dict) and compare.get("status") == "ahead"
+
+    def run_going(self, workflow: str, sha: str) -> bool:
+        """A push run of WORKFLOW for SHA has not finished (it may still refuse SHA and cancel its deploy)."""
+        runs = self.get(f"actions/workflows/{workflow}/runs?head_sha={sha}&event=push", sleep=_no_wait)
+        listed = runs.get("workflow_runs") if isinstance(runs, dict) else None
+        return listed is None or any(run.get("status") != "completed" for run in listed)
 
     def commits(self, before: str, after: str) -> list[str]:
         """The commits from BEFORE to AFTER, oldest first, all of them (compare pages past its 250-commit answer).
@@ -390,7 +398,10 @@ def live_baseline(config: dict, github: "GitHub", base: str, after: str) -> tupl
         live = live_production_sha(config, token, team)
         if not live or live == base:
             return base, None
-        if github.precedes(base, live) and github.precedes(live, after):
+        if github.precedes(base, live, wait=False) and github.precedes(live, after, wait=False):
+            if github.run_going(WORKFLOW, live):
+                return base, (f"production serves {live[:12]}, whose own guard run has not finished; "
+                              f"judging from {base[:12]}")
             return live, (f"{live[:12]} is live in production ({config['deploy_guard']['production_domain']}), "
                           f"after {base[:12]}: its commits have shipped and are not judged again")
         return base, f"production serves {live[:12]}, which is not between {base[:12]} and {after[:12]} on main"

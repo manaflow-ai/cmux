@@ -387,7 +387,8 @@ class LiveProductionBaselineTests(unittest.TestCase):
     whose deploy went live before the cancel step reached it (the cancel step fails "went live ... roll it back")
     is not refused again by the next push unless production is rolled back first."""
 
-    def run_live(self, api: "FakeApi", env: dict[str, str] | None = None, extra: tuple[str, ...] = ()) -> tuple[int, str]:
+    def run_live(self, api: "FakeApi", env: dict[str, str] | None = None,
+                 extra: tuple[str, ...] = ()) -> tuple[int, str]:
         env = {"VERCEL_TOKEN": "t", "VERCEL_ORG_ID": "team_x"} if env is None else env
         with unittest.mock.patch.dict(os.environ, env, clear=False):
             for key in ("VERCEL_TOKEN", "VERCEL_ORG_ID"):
