@@ -656,6 +656,8 @@ function routes(ctx: FeatureCtx): Routes {
 
 export const environments: Feature = {
   name: "environments",
+  // Bun only: a build is one long in-memory job (boot, clone, setup, snapshot) that a memory drop would lose.
+  runtimes: ["bun"],
   init: (ctx) => of(ctx).recover(),
   routes,
   placeThread: async (req, principal, ctx) => (req.environmentId ? of(ctx).place(req as RepoThreadRequest, principal) : null),

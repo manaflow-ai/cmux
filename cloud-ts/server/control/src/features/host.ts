@@ -26,6 +26,7 @@ import {
   HOST_NS,
   HOST_OPERATION_RE,
 } from "@cloud-ts/protocol/ext/host";
+import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, Routes } from "./types.ts";
 
 // Host calls: carries a call from a machine to a client of the thread's owner that registered
@@ -164,6 +165,8 @@ export function hostFeature(): Feature {
 
   return {
     name: "host",
+    // Bun only: a call waits in memory (with a timeout) for the host's answer.
+    runtimes: ["bun"],
     init(c) {
       ctx = c;
       c.sql.exec(`
@@ -248,4 +251,5 @@ export function hostFeature(): Feature {
   };
 }
 
-export const host: Feature = hostFeature();
+/** Listed in FEATURES: one instance per control plane (see per-control.ts). */
+export const host = perControl(hostFeature);

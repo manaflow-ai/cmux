@@ -14,6 +14,7 @@ import type {
   SparesResponse,
 } from "@cloud-ts/protocol/ext/lifecycle";
 import { visibleTo } from "../control.ts";
+import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, MachineAdmission, RequestCtx, RouteHandler, RouteRequest, Routes } from "./types.ts";
 
 // Machine lifecycle: paused spares, resize, snapshots (list, create from, fork, restore),
@@ -65,7 +66,7 @@ export type MachinesLifecycle = Feature & {
 
 export function machinesLifecycle(): MachinesLifecycle {
   let ctx!: FeatureCtx;
-  let timer: Timer | null = null;
+  let timer: (() => void) | null = null;
   let firstRefill: Timer | null = null;
   let stopped = false;
   let bypassCaps = false; // a restore's replacement machine stands in for the one it replaces
@@ -295,7 +296,7 @@ export function machinesLifecycle(): MachinesLifecycle {
     sweep,
 
     init(c) {
-      if (timer) clearInterval(timer);
+      timer?.();
       if (firstRefill) clearTimeout(firstRefill);
       ctx = c;
       stopped = false;
@@ -314,14 +315,21 @@ export function machinesLifecycle(): MachinesLifecycle {
         if (ctx.control.getMachine(r.machine_id)) void ctx.control.deleteMachine(r.machine_id).catch(() => {});
       }
       const every = Number(ctx.env.CLOUD_TS_LIFECYCLE_SWEEP_MS ?? 5000) || 5000;
-      timer = setInterval(() => void sweep(), every);
+      // Needed only while something can come due: a keep or a TTL, or a spare pool to hold.
+      timer = ctx.timers.every(every, () => sweep(), {
+        when: () =>
+          wantSpares().size > 0 ||
+          !!ctx.sql.get("SELECT 1 FROM lifecycle_keep LIMIT 1") ||
+          !!ctx.sql.get("SELECT 1 FROM lifecycle_spares LIMIT 1") ||
+          ctx.control.listMachines(null).some((m) => !!m.ttlAt),
+      });
       // Not in init itself: machines can only dial home once the server listens.
-      firstRefill = setTimeout(refillSpares, Math.min(every, 50));
+      if (wantSpares().size > 0) firstRefill = setTimeout(refillSpares, Math.min(every, 50));
     },
 
     shutdown() {
       stopped = true;
-      if (timer) clearInterval(timer);
+      timer?.();
       if (firstRefill) clearTimeout(firstRefill);
       timer = firstRefill = null;
     },
@@ -501,18 +509,5 @@ export function machinesLifecycle(): MachinesLifecycle {
   };
 }
 
-// The registered feature keeps one instance per control plane, so two in one process (tests) never share state.
-const instances = new WeakMap<FeatureCtx, MachinesLifecycle>();
-function forCtx(ctx: FeatureCtx): MachinesLifecycle {
-  let f = instances.get(ctx);
-  if (!f) instances.set(ctx, (f = machinesLifecycle()));
-  return f;
-}
-export const machinesLifecycleFeature: Feature = {
-  name: "machines-lifecycle",
-  init: (ctx) => forCtx(ctx).init!(ctx),
-  shutdown: (ctx) => instances.get(ctx)?.shutdown!(ctx),
-  admitMachine: (a, ctx) => forCtx(ctx).admitMachine!(a, ctx),
-  placeThread: (req, p, ctx) => forCtx(ctx).placeThread!(req, p, ctx),
-  routes: (ctx) => forCtx(ctx).routes!(ctx),
-};
+/** Listed in FEATURES: one instance per control plane (see per-control.ts). */
+export const machinesLifecycleFeature = perControl(machinesLifecycle);

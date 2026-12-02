@@ -157,6 +157,8 @@ async function watch(ctx: FeatureCtx, id: string, rc: RequestCtx): Promise<Respo
 
 export const fsFeature: Feature = {
   name: "fs",
+  // Bun only: the relay keeps each open stream (channel map, flow-control counters) in memory.
+  runtimes: ["bun"],
   binNs: FS_NS,
   routes(ctx): Routes {
     /** Access check (and resume), then the handler. */

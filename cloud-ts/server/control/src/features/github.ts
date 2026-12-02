@@ -20,6 +20,7 @@ import {
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import { visibleTo } from "../control.ts";
+import { perControl } from "./per-control.ts";
 import { type GitCredentialProvider, gitCredentialProviders } from "./repos.ts";
 import type { Feature, FeatureCtx, Routes } from "./types.ts";
 
@@ -590,6 +591,8 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
 
   return {
     name: "github",
+    // Bun only: installation -> team is global data, and the callback and webhook arrive without a team.
+    runtimes: ["bun"],
 
     init(c) {
       ctx = c;
@@ -672,18 +675,5 @@ export function githubFeature(o: GithubFeatureOpts = {}): GithubFeature {
   };
 }
 
-// The registered feature keeps one instance per control plane, so two in one process (tests) never share state.
-const instances = new WeakMap<FeatureCtx, GithubFeature>();
-function forCtx(ctx: FeatureCtx): GithubFeature {
-  let f = instances.get(ctx);
-  if (!f) instances.set(ctx, (f = githubFeature()));
-  return f;
-}
-export const github: Feature = {
-  name: "github",
-  init: (ctx) => forCtx(ctx).init!(ctx),
-  routes: (ctx) => forCtx(ctx).routes!(ctx),
-  beforeSessionStart: (a, ctx) => forCtx(ctx).beforeSessionStart!(a, ctx),
-  onMachineExt: (id, msg, ctx) => forCtx(ctx).onMachineExt!(id, msg, ctx),
-  shutdown: (ctx) => instances.get(ctx)?.shutdown?.(ctx),
-};
+/** Listed in FEATURES: one instance per control plane (see per-control.ts). */
+export const github = perControl(() => githubFeature());

@@ -19,6 +19,7 @@ import type {
   ToCloudResponse,
 } from "@cloud-ts/protocol/ext/move";
 import { MOVE_CHUNK_BYTES, MOVE_MAX_BYTES, MOVE_NS } from "@cloud-ts/protocol/ext/move";
+import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, LiveClient, RequestCtx, Routes } from "./types.ts";
 
 // Move to Cloud / Bring Back / AutoCloud.
@@ -75,7 +76,7 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
   let leaseMs = o.leaseMs ?? 45_000;
   let renewMs = o.renewMs ?? 10_000;
   const startTimeoutMs = o.startTimeoutMs ?? 120_000;
-  let timer: Timer | null = null;
+  let timer: (() => void) | null = null;
   const byThread = new Map<string, string>(); // threadId -> chatId
   const starting = new Map<string, Deferred>(); // threadId -> waiting for the session to load
   const firstRestore = new Map<string, { chatId: string; manifest: MoveManifest }>(); // threadId -> restore to run before session.start
@@ -504,6 +505,8 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
 
   return {
     name: "move",
+    // Bun only: Bun.CryptoHasher, chunks stored as SQL blobs, and waits held in memory.
+    runtimes: ["bun"],
     init(c) {
       ctx = c;
       leaseMs = o.leaseMs ?? Number(c.env.CLOUD_TS_MOVE_LEASE_MS ?? leaseMs);
@@ -523,7 +526,8 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       `);
       for (const r of c.sql.all<Row>("SELECT * FROM move_chats WHERE thread_id IS NOT NULL")) byThread.set(r.thread_id!, r.id);
       const sweepMs = o.sweepMs ?? 5_000;
-      if (sweepMs) timer = setInterval(() => void sweep(), sweepMs);
+      timer?.();
+      if (sweepMs) timer = c.timers.every(sweepMs, () => sweep());
     },
     routes: () => routes,
     onThreadCreated(thread) {
@@ -563,11 +567,13 @@ export function moveFeature(o: MoveOptions = {}): MoveFeature {
       watchers.delete(client);
     },
     shutdown() {
-      if (timer) clearInterval(timer);
+      timer?.();
+      timer = null;
       for (const w of starting.values()) w.reject(new Error("the control plane is stopping"));
     },
     sweep,
   };
 }
 
-export const move: MoveFeature = moveFeature();
+/** Listed in FEATURES: one instance per control plane (see per-control.ts). */
+export const move = perControl(() => moveFeature());

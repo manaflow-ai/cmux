@@ -651,6 +651,8 @@ export function createAccounts(o: AccountsOpts = {}): Feature {
 
   return {
     name: "accounts",
+    // Bun only: users, sessions and token -> team are global data; on the edge that lookup is the TeamResolver's.
+    runtimes: ["bun"],
     init(ctx) {
       sql = ctx.sql;
       env = ctx.env;
@@ -745,6 +747,8 @@ function forCtx(ctx: FeatureCtx): Feature {
 }
 export const accounts: Feature = {
   name: "accounts",
+  // Bun only: users, sessions and token -> team are global data; on the edge that lookup is the TeamResolver's.
+  runtimes: ["bun"],
   init: (ctx) => forCtx(ctx).init!(ctx),
   authenticate: (req, ctx) => forCtx(ctx).authenticate!(req, ctx),
   routes: (ctx) => forCtx(ctx).routes!(ctx),

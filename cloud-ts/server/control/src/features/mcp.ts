@@ -104,6 +104,8 @@ const noStream = () =>
 
 export const mcp: Feature = {
   name: "mcp",
+  // Bun only: a tool call is one long streamed response with a keep-alive interval.
+  runtimes: ["bun"],
   routes: (ctx) => ({
     "POST /mcp": (req, rc) => post(req, rc, ctx),
     "GET /mcp": noStream,

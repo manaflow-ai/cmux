@@ -128,6 +128,8 @@ async function preview(ctx: FeatureCtx, id: string, port: number, req: Request, 
 
 export const netFeature: Feature = {
   name: "net",
+  // Bun only: the relay keeps each open stream (channel map, flow-control counters) in memory.
+  runtimes: ["bun"],
   binNs: NET_NS,
   routes(ctx): Routes {
     return {

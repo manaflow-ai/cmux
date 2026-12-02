@@ -27,6 +27,7 @@ import {
   upstreamHeaders,
   upstreamUrl,
 } from "./model-route/upstream.ts";
+import { perControl } from "./per-control.ts";
 import type { Feature, FeatureCtx, RouteHandler, Routes } from "./types.ts";
 
 // The model route. A harness on a machine calls the model API at this control plane with a
@@ -89,7 +90,7 @@ export function modelRoute(): ModelRouteFeature {
   let ctx!: FeatureCtx;
   let platform: Partial<Record<ModelFamily, Credential>> = {};
   let ttlMs = DEFAULT_TTL_MS;
-  let sweeper: Timer | null = null;
+  let sweeper: (() => void) | null = null;
   const own = new Map<string, OwnCreds>(); // threadId -> the person's own credential, memory only
   const pinned = new Set<string>(); // `${threadId}:${family}` that must use an own credential (mirrors the table)
   const active = new Map<string, string>(); // machineId -> thread that prompted last
@@ -410,6 +411,8 @@ export function modelRoute(): ModelRouteFeature {
 
   return {
     name: "model-route",
+    // Bun only: a streaming proxy; on the edge it belongs in the stateless Worker, not in a team object.
+    runtimes: ["bun"],
     mint,
     rotate,
     revoke,
@@ -433,12 +436,13 @@ export function modelRoute(): ModelRouteFeature {
         CREATE INDEX IF NOT EXISTS model_route_usage_team ON model_route_usage (team_id, ts);
       `);
       for (const r of c.sql.all<{ thread_id: string; family: string }>("SELECT thread_id, family FROM model_route_own")) pinned.add(`${r.thread_id}:${r.family}`);
-      sweeper = setInterval(sweep, 60_000);
-      (sweeper as { unref?(): void }).unref?.();
+      sweeper?.();
+      sweeper = c.timers.every(60_000, sweep);
     },
 
     shutdown() {
-      if (sweeper) clearInterval(sweeper);
+      sweeper?.();
+      sweeper = null;
       own.clear();
     },
 
@@ -524,3 +528,6 @@ export function modelRoute(): ModelRouteFeature {
     },
   };
 }
+
+/** Listed in FEATURES: one instance per control plane (see per-control.ts). */
+export const modelRouteFeature = perControl(modelRoute);

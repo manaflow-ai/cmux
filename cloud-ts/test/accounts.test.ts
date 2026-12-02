@@ -489,8 +489,10 @@ test("threads, machines and live subscriptions are scoped to the team", async ()
   const t2 = await startThread(a.cred);
   await until(() => own.got.some((x) => x.op === "thread" && x.thread.id === t2.id));
   expect(own.got.some((x) => x.op === "machine" && x.machine.id === t2.machineId)).toBe(true);
-  // (All the stranger's feed ever carried is their own failed thread from above.)
-  const leaked = watcher.got.filter((x) => x.op !== "error" && !(x.op === "thread" && x.thread.id === hijack.id));
+  // (All the stranger's feed ever carried is their own failed thread from above, and their own
+  // team's activity nudges about it.)
+  const ownNudge = (x: (typeof watcher.got)[number]) => x.op === "ext" && x.ns === "activity" && (x.body as { teamId?: string }).teamId === b.team.id;
+  const leaked = watcher.got.filter((x) => x.op !== "error" && !(x.op === "thread" && x.thread.id === hijack.id) && !ownNudge(x));
   expect(leaked).toEqual([]);
   expect(JSON.stringify(watcher.got)).not.toContain(a.team.id);
 

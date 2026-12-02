@@ -4,19 +4,24 @@ import { join } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { contextFor, filesFor, slugify } from "../server/control/src/features/knowledge.ts";
 import { start } from "../server/control/src/main.ts";
+import { makeRepo } from "./repo-fixture.ts";
 
 // The web workstream's features (projects, activity, knowledge) and the page shell, against a
 // real control plane with the local driver and the echo agent.
 
 let app: Awaited<ReturnType<typeof start>>;
 const dataDir = `/tmp/cloud-ts-webfeat-${process.pid}`;
+// A thread's repo is really cloned on its machine (features/repos.ts), so the repo is a real one.
+const site = makeRepo(`${dataDir}-src`, "acme", "site");
 
 beforeAll(async () => {
+  site.commit("README.md", "site\n");
   app = await start({ port: 0, dataDir, pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
 });
 afterAll(() => {
   app.stop();
   rmSync(dataDir, { recursive: true, force: true });
+  rmSync(`${dataDir}-src`, { recursive: true, force: true });
 });
 
 const api = async <T>(method: string, path: string, body?: unknown) => {
@@ -75,19 +80,19 @@ test("the static build keeps heavy pages out of the first script", async () => {
 });
 
 test("a route that is not on this server answers a plain 404 (the app shows 'not available')", async () => {
-  const r = await fetch(`${app.url}/v1/environments`);
+  const r = await fetch(`${app.url}/v1/no-such-feature`);
   expect(r.status).toBe(404);
   expect(await r.text()).toBe("not found");
 });
 
 test("projects: a thread in a repo joins that repo's project; threads can be moved", async () => {
-  const t = await run({ prompt: "Reply with exactly: ok", repo: { owner: "Acme", name: "site" } });
+  const t = await run({ prompt: "Reply with exactly: ok", repo: { url: site.url, owner: "Acme", name: "site" } });
   const list = await api<{ projects: { id: string; name: string; threadCount: number; repo: { owner: string; name: string } | null }[] }>("GET", "/v1/projects");
   const p = list.json.projects.find((x) => x.repo?.name === "site")!;
   expect(p).toMatchObject({ name: "site", threadCount: 1 });
   expect(app.control.getThread(t.id)!.projectId).toBe(p.id);
   // The same repo again, in another case: the same project.
-  await run({ prompt: "Reply with exactly: ok", repo: { owner: "acme", name: "SITE" } });
+  await run({ prompt: "Reply with exactly: ok", repo: { url: site.url, owner: "acme", name: "SITE" } });
   expect((await api<{ projects: { threadCount: number }[] }>("GET", "/v1/projects")).json.projects.filter((x) => x.threadCount === 2)).toHaveLength(1);
 
   const made = await api<{ project: { id: string } }>("POST", "/v1/projects", { name: "Scratch" });

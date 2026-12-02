@@ -54,7 +54,7 @@ function record(ctx: FeatureCtx, t: ThreadInfo, kind: ActivityKind, detail: stri
     detail ? detail.slice(0, 500) : null,
   );
   // Only a nudge goes out (clients of any team hear it); the items come from the route.
-  ctx.broadcast({ op: "ext", ns: "activity", type: "changed", body: { teamId } });
+  ctx.broadcast({ op: "ext", ns: "activity", type: "changed", body: { teamId } }, teamId);
 }
 
 /** What a chat event means for the feed; null for the many that mean nothing. */

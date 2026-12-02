@@ -7,7 +7,7 @@ import { host } from "./host.ts";
 import { knowledge } from "./knowledge.ts";
 import { machinesLifecycleFeature } from "./machines-lifecycle.ts";
 import { mcp } from "./mcp.ts";
-import { modelRoute } from "./model-route.ts";
+import { modelRouteFeature } from "./model-route.ts";
 import { move } from "./move.ts";
 import { netFeature } from "./net.ts";
 import { projects } from "./projects.ts";
@@ -26,7 +26,7 @@ export const FEATURES: Feature[] = [
   knowledge,
   machinesLifecycleFeature,
   mcp,
-  modelRoute(),
+  modelRouteFeature,
   move,
   netFeature,
   projects,
