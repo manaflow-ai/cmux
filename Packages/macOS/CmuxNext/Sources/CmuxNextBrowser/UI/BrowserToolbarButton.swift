@@ -11,8 +11,9 @@ import Foundation
 /// the CLI, the socket and the menus share it.
 ///
 /// Only pinned buttons show (cx-d0d.81, `browser.toolbarButtons`): by default
-/// the media hub, zoom and Downloads, each only while it has something to
-/// show, and the profile, so a page shows Back, Forward, Reload, the address bar,
+/// the media hub and Downloads, each only while it has something to
+/// show, and the profile (zoom is Chrome's address-bar icon and bubble; its
+/// button is an opt-in pin), so a page shows Back, Forward, Reload, the address bar,
 /// its profile and More.
 /// The rest are rows of the More menu, whose Show in Toolbar items pin them.
 public nonisolated enum BrowserToolbarButton: String, CaseIterable, Hashable, Sendable {

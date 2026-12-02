@@ -7,7 +7,7 @@ Launches the tagged app (no activation, automation socket, its own cmux.json), o
 and reads `debug.extensions.toolbar`:
 
   1. the default toolbar shows Back, Forward, Reload, the address bar and More, and no other
-     button (the media hub, zoom and Downloads have nothing to show on a fresh page, and no
+     button (the media hub and Downloads have nothing to show on a fresh page, and no
      extension is pinned, so the Extensions button is hidden);
   2. `browser.toolbarButtons` naming every button (written to cmux.json) shows Favorites, design
      mode, the profile, the theme and DevTools in every toolbar;

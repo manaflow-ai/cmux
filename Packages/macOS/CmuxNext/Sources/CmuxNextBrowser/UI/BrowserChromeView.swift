@@ -119,6 +119,7 @@ public final class BrowserChromeView: NSView {
     var loads = BrowserPageLoads()
     /// Back, Forward and Reload's clicks, menus, tooltips and Reload/Stop rules, as Chrome's.
     public private(set) lazy var navigationButtons = BrowserNavigationButtons(chrome: self)
+    var chromeSeparatorLayer: CALayer?  // Chrome's toolbar-to-page line (`BrowserChromeView+ChromeLook`)
     var isToolbarHidden = false
     /// The key-resize hold this chrome follows its pane through (FRAME OWNER S3, `BrowserChromeView+PaneMotion`); nil at rest.
     var paneMotionHold: PaneMotionHold?
@@ -466,6 +467,7 @@ public final class BrowserChromeView: NSView {
         // page bar's glass two levels down on its first show (its hole in the page would be empty).
         for view in [addressBar as NSView] + pageBars.shown.map(\.bar) { view.layoutSubtreeIfNeeded() }
         addressBar.followLayout()
+        placeChromeContentSeparator()
         updateOcclusion()
         fitLinkStatus()
         syncPageOverlays()
@@ -509,10 +511,11 @@ public final class BrowserChromeView: NSView {
             // The flush corner (`chrome.cornerFlush`): the card's own color, the selected tab's, so the tab,
             // the toolbar and the page read as one surface.
             let card = paints && CornerFlush.current.isOn ? Palette.windowBackground.cgColor : surface
-            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? card
+            toolbar.layer?.backgroundColor = Palette.surfaceOverride(.browserChrome)?.cgColor ?? (paints ? chromeToolbarFill : nil) ?? card
             // The bar under the toolbar (the bookmarks bar) is the same band: it takes the toolbar's fill.
             accessoryBar.layer?.backgroundColor = toolbar.layer?.backgroundColor
             contentContainer.layer?.borderColor = Palette.separator.cgColor
+            applyChromeContentSeparator()
         }
     }
 }

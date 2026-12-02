@@ -3985,7 +3985,6 @@
     "browser.toolbarButtons" : {
       "default" : [
         "media",
-        "zoom",
         "downloads",
         "profile"
       ],

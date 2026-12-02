@@ -7704,7 +7704,6 @@
           "kind": "string_list",
           "default": [
             "media",
-            "zoom",
             "downloads",
             "profile"
           ],

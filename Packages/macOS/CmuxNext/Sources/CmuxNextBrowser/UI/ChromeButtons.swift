@@ -76,8 +76,8 @@ final class ChromeIconButton: ClickableButton {
         ])
         density.update { [weak self] in
             guard let self else { return }
-            // The tab's ratio on its own side (Lucas 2026-11-15: one shape at every density).
-            layer?.cornerRadius = Metrics.buttonCornerRadius(proportionalTo: side(toolbar: toolbar))
+            // A density or look change (Chrome's look on or off) redraws the shape, the fill, the tint and the alpha.
+            updateFill()
             applyIcon()
             onDensityChange?()
         }
@@ -166,10 +166,22 @@ final class ChromeIconButton: ClickableButton {
         themedToolTip = showsToolTip ? toolTipText ?? iconLabel : nil
     }
 
+    /// A toolbar button in Chrome's look (``OmnibarStyle/drawsChromeMaterial``, the standard flat omnibar): a full
+    /// circle of the button's side (`toolbar_button.cc`, Emphasis kMaximum), Chrome's hover and press inks
+    /// (`kColorToolbarInkDropHover` / `Ripple`) and icon colours (`kColorToolbarButtonIcon`, `IconInactive` when
+    /// disabled) from ``BrowserMaterial``. Other looks keep the tab-ratio square and the theme's fills.
+    private var drawsChrome: Bool { isToolbar && OmnibarStyle.drawsChromeMaterial }
+
+    /// The hover and press shape: a full circle in Chrome's look, else the tab's ratio on the button's own side
+    /// (Lucas 2026-11-15: one shape at every density).
+    private func applyShape() {
+        let side = side(toolbar: isToolbar)
+        layer?.cornerRadius = drawsChrome ? side / 2 : Metrics.buttonCornerRadius(proportionalTo: side) // radius-allow: Chrome 156's toolbar circle (Emphasis kMaximum), owner ask 2026-12-02
+    }
+
     override var isEnabled: Bool {
         didSet {
             guard isEnabled != oldValue else { return }
-            alphaValue = isEnabled ? 1 : 0.35
             hover?.refresh()
             updateFill()
         }
@@ -376,18 +388,34 @@ final class ChromeIconButton: ClickableButton {
 
     private func updateFill(animated: Bool = false) {
         performWithTheme {
+            applyShape()
+            // Chrome greys only the icon (kColorToolbarButtonIconInactive); other looks fade the whole button.
+            alphaValue = isEnabled || drawsChrome ? 1 : 0.35
+            let chrome = drawsChrome ? BrowserMaterial.current : nil
             let color: NSColor = if !isEnabled {
                 .clear
             } else if isHighlighted || isOn || isMenuOpen {
-                Palette.selectionFill
+                chrome?.toolbarInkDropRipple.nsColor ?? Palette.selectionFill
             } else if isHovering, DesignSettings.shared.showsHoverFills {
-                Palette.hoverFill
+                chrome?.toolbarInkDropHover.nsColor ?? Palette.hoverFill
             } else {
                 .clear
             }
-            // Hover eases in and clears at once; a press shows at once (ChromeHover.fade).
-            if let layer { ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted) }
-            contentTintColor = isToolbar ? Palette.textPrimary : Palette.textSecondary
+            if let layer {
+                if chrome != nil {
+                    // Chrome's highlight fades in and out (250 ms each, ink_drop_impl.cc:25-31): here both ways on
+                    // cmux's hover step (its motion scale stops at 240 ms; GAPS.md T4). A press shows at once.
+                    ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted, clearing: .hover)
+                } else {
+                    // Hover eases in and clears at once; a press shows at once (ChromeHover.fade).
+                    ChromeHover.paint(layer, color, animated: animated && window != nil, pressed: isHighlighted)
+                }
+            }
+            if let chrome {
+                contentTintColor = (isEnabled ? chrome.toolbarButtonIcon : chrome.toolbarButtonIconInactive).nsColor
+            } else {
+                contentTintColor = isToolbar ? Palette.textPrimary : Palette.textSecondary
+            }
             if isToolbar { glyphView.contentTintColor = contentTintColor }
         }
         // The ring's colors follow the theme with the fill.
