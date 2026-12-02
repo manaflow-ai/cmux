@@ -136,10 +136,13 @@ sleep 5  # the first window settles
 
 screencapture -v -V 1500 -x "$out/walk.mov" >"$out/video.log" 2>&1 &
 video_pid=$!
+# Finder goes in front through LaunchServices (`open -a`, as a Dock click does), not an Apple event of the worker's
+# own: an AppleScript `tell application "Finder"` asks "wants access to control Finder" on a screen nobody answers
+# (no-unattended-prompts.test.py).
 python3 -I "$root/scripts/measure/machines-lifecycle-walk.py" --socket "$sock" --destination "$alias_name" \
   --remote-ctl "$work/remote-ctl" --out "$out" \
   --activate "osascript -e 'tell application id \"$bid\" to activate'" \
-  --background "osascript -e 'tell application \"Finder\" to activate'"
+  --background "/usr/bin/open -a Finder"
 status=$?
 kill -INT "$video_pid" 2>/dev/null; wait "$video_pid" 2>/dev/null; video_pid=""
 "$side" logs "$name" >"$out/app.log" 2>&1 || true
