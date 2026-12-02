@@ -507,9 +507,12 @@ export type PaneBodyDeps = NewTabShown &
 /// where the floating stack lies (bottomStack.css `[data-dock=float] > .acpmux-dock`). The dock is
 /// `display: contents` elsewhere, so the stage's PARKED_STYLE (absolute, inset 0) placed no box
 /// here: its hidden composer flowed under the page and moved 406 px when the page's chunk drew
-/// (gallery-health `agent-pane.new-tab` undeclared layout move).
+/// (gallery-health `agent-pane.new-tab` undeclared layout move). Transparent too, as PARKED_STYLE: a
+/// fit label that sets `visibility: visible` (composerLocation.css) still painted under a hidden dock,
+/// and the New Tab suggestions' glass, which no longer keeps its underlay there, would show it.
 const PARKED_DOCK_STYLE = {
   visibility: "hidden",
+  opacity: 0,
   position: "absolute",
   right: 0,
   bottom: 0,
