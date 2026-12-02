@@ -11,6 +11,7 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,6 +90,21 @@ class Routes(unittest.TestCase):
         self.assertEqual(rc, 3)
         self.assertFalse(self.log.exists())
         self.assertEqual(dest.read_bytes(), b"PK")
+
+    def test_lease_drop_timeout_keeps_the_verdict(self):
+        # 2026-12-01, cmux#71236: a hung `ios-live lease drop` threw away a finished slot result.
+        out = "ios-live: test 20261201T1300Z-1 exit 3; waited 0 s for the slot, ran 41 s; end to end 50 s; evidence: x"
+        self.fake_ios_live(0, out, 3)
+        real = m.subprocess.run
+
+        def run(cmd, *a, **kw):
+            if list(cmd[1:3]) == ["lease", "drop"]:
+                raise m.subprocess.TimeoutExpired(cmd, 300)
+            return real(cmd, *a, **kw)
+        with mock.patch.object(m.subprocess, "run", run):
+            rc = m.main(["--client", self.client, "--via", "slot", "--ref", "abc", "--arg", "test"])
+        self.assertEqual(rc, 3)
+        self.assertFalse(self.log.exists())
 
     def test_slot_that_gave_no_result_falls_back(self):
         self.fake_ios_live(0, "ios-live: test-start failed", 1)

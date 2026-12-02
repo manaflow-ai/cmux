@@ -129,7 +129,12 @@ def slot_run(view: dict, lease_min: int, environ=os.environ) -> int | None:
             sys.stdout.flush()
         proc.wait()
     finally:
-        subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+        # A lease drop that hangs or fails must not throw away the test that already ran: the lease ends at its
+        # own expiry (lease take MIN), so a failed drop only holds the slot until then.
+        try:
+            subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            say(f"dropping the ios-live lease failed ({e}); it expires on its own")
     done = SLOT_DONE.search("".join(out))
     if not done:
         say(f"the slot gave no result (exit {proc.returncode})")
