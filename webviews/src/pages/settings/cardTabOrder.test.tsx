@@ -5,7 +5,6 @@
 // Tab here is the browser's rule, emulated: the next (or previous) focusable element in DOM order.
 import { act } from "react";
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { QueryClientProvider } from "@tanstack/react-query";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 import { installVirtualSizes } from "../../../test/support/virtualSizes";
@@ -15,22 +14,9 @@ const restore = installDom();
 afterAll(() => restore());
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });
-const { renderCard, renderPage, settle, click } = await import("./testing");
-const { useStore } = await import("./context");
-const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { renderPage, settle, click } = await import("./testing");
 const { manyKeys, manyShares } = await import("../../../test/support/settingsCardFixtures");
 const { mockLongLibrary } = await import("./mockLibrary");
-
-function StandaloneLibrary() {
-  const store = useStore();
-  return (
-    <QueryClientProvider client={store.queryClient}>
-      <main className="content">
-        <CustomizeLibraryCard />
-      </main>
-    </QueryClientProvider>
-  );
-}
 
 const NOW = Date.now();
 const COUNT = 1_000;
@@ -69,7 +55,7 @@ async function scrollTo(top: number) {
 const cards = [
   {
     name: "Shared Links",
-    render: (setup: (provider: Rendered["provider"]) => void) => renderPage({ path: "/settings/privacy", setup }),
+    path: "/settings/privacy",
     card: '[data-card="sharedLinks"]',
     first: "[data-shared-link-action=revoke]",
     last: "[data-shared-link-action=revoke]",
@@ -77,7 +63,7 @@ const cards = [
   },
   {
     name: "Keys",
-    render: (setup: (provider: Rendered["provider"]) => void) => renderPage({ path: "/settings/keys", setup }),
+    path: "/settings/keys",
     card: '[data-card="keys"]',
     first: '[data-key-action="revoke"]',
     last: '[data-key-action="revoke"]',
@@ -85,7 +71,7 @@ const cards = [
   },
   {
     name: "Customization Library",
-    render: (setup: (provider: Rendered["provider"]) => void) => renderCard(<StandaloneLibrary />, { setup }),
+    path: "/settings/personalization",
     card: '[data-card="customizeLibrary"]',
     // A row's tab stops: Move Up, Move Down, Remove, then its switch.
     first: '[data-library-action="up"]',
@@ -100,7 +86,7 @@ for (const card of cards) {
 
   /** Focuses the row's last tab stop (Tab goes on from it) or its first (Shift-Tab goes back from it). */
   async function focusThenScrollAway(index: number, which: string) {
-    page = await card.render(card.fill);
+    page = await renderPage({ path: card.path, setup: card.fill });
     await settle();
     await act(async () => stop(index, which).focus());
     expect(focusedRow()).toBe(index);
@@ -122,7 +108,7 @@ for (const card of cards) {
   });
 
   test(`${card.name}: Shift-Tab into the card from the control after it lands on the last row`, async () => {
-    page = await card.render(card.fill);
+    page = await renderPage({ path: card.path, setup: card.fill });
     await settle();
     // The first tab stop after the card's rows, in DOM order.
     const rows = page.container.querySelector(`${card.card} .rows`)!;

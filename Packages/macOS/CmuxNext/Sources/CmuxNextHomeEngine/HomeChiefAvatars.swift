@@ -188,6 +188,17 @@ public nonisolated struct HomeChiefAvatars: Sendable {
 /// The media type the registry keeps for `data` (PNG, JPEG, GIF or WebP, at most 1 MiB), from its bytes:
 /// Rust's `chief_settings.registryMediaType` (cmux-home-rules `chief_settings/picture.rs`).
 private nonisolated func registryMediaType(of data: Data) -> String? {
-    let request = HomeRules.ChiefPictureBytesRequest(head: data.prefix(12).map(Int.init), length: UInt64(data.count))
-    return try? HomeRules.call("chief_settings.registryMediaType", request) as String?
+    do {
+        let type: String? = try HomeRules.call("chief_settings.registryMediaType",
+                                               MediaTypeRequest(head: [UInt8](data.prefix(12)), length: UInt64(data.count)))
+        return type
+    } catch {
+        return nil
+    }
+}
+
+/// `chief_settings.registryMediaType`'s request: the first bytes (an array, not base64) and the size.
+private nonisolated struct MediaTypeRequest: Encodable {
+    var head: [UInt8]
+    var length: UInt64
 }

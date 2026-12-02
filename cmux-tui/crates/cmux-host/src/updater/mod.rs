@@ -52,9 +52,6 @@ pub mod first_ready;
 #[cfg(unix)]
 pub mod gate;
 pub mod look;
-#[cfg(all(test, unix))]
-#[path = "requests_in_flight_tests.rs"]
-mod requests_in_flight_tests;
 #[cfg(target_os = "linux")]
 mod resolve;
 #[cfg(all(test, target_os = "linux"))]
@@ -467,22 +464,6 @@ pub fn busy_sessions_in(ls: &str) -> Option<Vec<String>> {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
     busy_sessions_at(ls, now_ms)
-}
-
-/// The requests acpmux is serving now that its restart would cut (`requestsInFlight` of
-/// `acpmux --json daemon status`: an agent's start, a command's read; never a turn, which the
-/// session's row holds, nor a long wait), each as an update's reason to wait. An acpmux too old
-/// to report them, or a status that is not JSON, names none: the sessions' rules still hold.
-/// A Cloud machine's update restarted acpmux under an agent's start and under commands run on
-/// the machine, each cut before its answer (cmuxterm-hq findings 2026-12-01).
-pub fn requests_in_flight_in(status: &str) -> Vec<String> {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(status.trim()) else {
-        return Vec::new();
-    };
-    let Some(methods) = v.get("requestsInFlight").and_then(serde_json::Value::as_array) else {
-        return Vec::new();
-    };
-    methods.iter().map(|m| format!("acpmux request {}", m.as_str().unwrap_or("?"))).collect()
 }
 
 /// How recently a session of an acpmux too old to report `starting` was created or changed for

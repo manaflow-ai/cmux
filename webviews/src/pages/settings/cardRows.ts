@@ -1,7 +1,7 @@
 // The schema rows each card draws itself, so SectionView can leave them out of their groups
 // without importing the card. The cards load on demand (components/cardModules.tsx); these keys
 // stay in the page's startup script, the card's code and art do not.
-import { useSettingsSelector } from "./context";
+import { useSettingsState } from "./context";
 import { DARK_KEY, DYNAMIC_KEY, LIGHT_KEY, LOCATION_KEY, SCHEDULE_KEY } from "./wallpaperSwitch";
 
 export const CHIEF_PET_ENABLED = "home.chiefPetEnabled";
@@ -73,7 +73,7 @@ export const BACKDROP_ROWS: ReadonlySet<string> = new Set([
 
 /** Whether the background picker draws (the host lists the art); its rows show in their group otherwise. */
 export function useBackdropsShown(): boolean {
-  return useSettingsSelector((state) => (state.host?.backdrops ?? []).length > 0);
+  return (useSettingsState().host?.backdrops ?? []).length > 0;
 }
 
 /** `appearance.machineColors`: a machine's color, keyed by its color key. The card draws it, not a map row. */
@@ -118,5 +118,6 @@ export const SPACE_ROWS: ReadonlySet<string> = new Set([
 
 /** Whether the active window has a second space: until then no Settings page names spaces. */
 export function useSeveralSpaces(): boolean {
-  return useSettingsSelector((state) => (state.host?.rooms?.length ?? 0) > 1);
+  const { host } = useSettingsState();
+  return (host?.rooms?.length ?? 0) > 1;
 }

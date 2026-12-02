@@ -12,7 +12,6 @@ import {
   moveComputerUsePreview,
   PERSON_POINTER_IDLE_MS,
   readComputerUsePreview,
-  resizePreviewBox,
   setComputerUsePreview,
   setComputerUsePreviewControls,
 } from "./computerUsePreview";
@@ -329,70 +328,6 @@ describe("computerUsePreview", () => {
     expect(dragFraction(0.4, 50, 0)).toBe(0.4);
     expect(dragFraction(0.4, 50, -10)).toBe(0.4);
   });
-
-  test("resizePreviewBox preserves aspect ratio, clamps to pane bounds, and anchors the opposite edge", () => {
-    const pane = { width: 800, height: 600, top: 52, margin: 12 };
-    const start = { left: 200, top: 100, width: 200, height: 100 };
-    // Dragging east grows width while keeping left edge at 200.
-    const east = resizePreviewBox({ edge: "e", dx: 100, dy: 0, start, pane });
-    expect(east.width).toBe(300);
-    expect(east.x).toBeCloseTo((200 - 12) / (800 - 300 - 24), 5);
-    // Dragging west left by 80px grows width to 280 while keeping right edge pinned at 400 (left=120).
-    const west = resizePreviewBox({ edge: "w", dx: -80, dy: 0, start, pane });
-    expect(west.width).toBe(280);
-    expect(west.x).toBeCloseTo((120 - 12) / (800 - 280 - 24), 5);
-    // Dragging past minimum clamps to minWidth.
-    expect(resizePreviewBox({ edge: "se", dx: -500, dy: -500, start, pane }).width).toBe(140);
-    // Dragging past pane clamps inside pane width.
-    expect(resizePreviewBox({ edge: "se", dx: 2000, dy: 0, start, pane }).width).toBe(776);
-  });
-
-  test(
-    "manual width persists across host frame pushes and clears on width: null",
-    withControls(() => {
-      setComputerUsePreview({
-        session: "cua_resize_1",
-        app: "Chrome",
-        done: false,
-        frame,
-        place: { x: 0.5, y: 0.5, size: "small" },
-      });
-      moveComputerUsePreview("cua_resize_1", { x: 0.4, y: 0.5, width: 420 });
-      expect(computerUsePreviewPlace(currentComputerUsePreview()!)).toEqual({
-        x: 0.4,
-        y: 0.5,
-        size: "small",
-        width: 420,
-      });
-      // Host echoes x/y without width: manual width stays intact.
-      setComputerUsePreview({
-        session: "cua_resize_1",
-        app: "Chrome",
-        done: false,
-        frame: `${frame}D`,
-        place: { x: 0.4, y: 0.5, size: "small" },
-      });
-      expect(computerUsePreviewPlace(currentComputerUsePreview()!).width).toBe(420);
-      expect(computerUsePreviewDocked(currentComputerUsePreview()!)).toBe(false);
-      // Clearing manual width restores preset sizing.
-      moveComputerUsePreview("cua_resize_1", { size: "small", width: null });
-      expect(computerUsePreviewPlace(currentComputerUsePreview()!).width).toBeUndefined();
-      setComputerUsePreview(null);
-    }),
-  );
-
-  test(
-    "closing multiple sessions keeps every closed session dismissed",
-    withControls(() => {
-      setComputerUsePreview({ session: "cua_x1", app: "Chrome", done: false, frame });
-      closeComputerUsePreview("cua_x1");
-      setComputerUsePreview({ session: "cua_x2", app: "Notes", done: false, frame });
-      closeComputerUsePreview("cua_x2");
-      setComputerUsePreview({ session: "cua_x1", app: "Chrome", done: false, frame: `${frame}E` });
-      expect(currentComputerUsePreview()).toBe(null);
-      setComputerUsePreview(null);
-    }),
-  );
 
   test("the title is the app's name, or none when the host knows none", () => {
     const card = { session: "cua_1", done: false, frame };

@@ -25,15 +25,15 @@ const MAX_REPLY: u64 = 1 << 20;
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Grow THIS cmux Cloud machine in place (`cmux machine request`); answers at once: fits, grow (now, in plan), over_plan (the plan's largest; nothing changes), fanout (past 32 vCPU: K machines) or unavailable.",
+        "description": "Ask for more vCPU or memory for THIS cmux Cloud machine (`cmux machine request`). Answers at once: fits (has it), grow (resizing now, in plan), over_plan (the plan's largest, and what lifts it), fanout (past 32 vCPU / 64 GiB: K machines made now, each id) or unavailable. Cloud machines only.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "vcpu": {"type": "integer", "minimum": 1},
-                "mem_gib": {"type": "integer", "minimum": 1, "description": "Default 2 per vCPU."},
-                "fanout": {"type": "integer", "minimum": 1, "maximum": 64},
+                "vcpu": {"type": "integer", "minimum": 1, "description": "Total vCPUs wanted."},
+                "mem_gib": {"type": "integer", "minimum": 1, "description": "Memory GiB (default 2 per vCPU)."},
+                "fanout": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Split over this many machines."},
                 "kind": {"type": "string", "enum": ["linux", "mac", "gpu"]},
-                "for": {"type": "string"},
+                "for": {"type": "string", "description": "What it is for."},
                 "until": {"type": "string", "description": "DONE (default) or a duration: 30m, 2h, 1d."}
             },
             "required": ["vcpu", "for"]
@@ -76,31 +76,6 @@ pub(super) async fn call(args: &Value) -> Value {
     match ask_socket(&socket, &line).await {
         Ok(reply) => result_for(&reply),
         Err(message) => error_result(format!("machine.unreachable: {message}")),
-    }
-}
-
-/// `machine_info`: this machine's numbers, and on a Cloud machine its own Cloud record.
-pub(super) async fn machine_info(daemon: &std::sync::Arc<super::Client>, session: &str) -> Value {
-    let params = json!({"sessionId": session});
-    match daemon.request(super::method::MUX_MACHINE_INFO, params).await {
-        Ok(mut result) => {
-            add_cloud_record(&mut result).await;
-            let text = serde_json::to_string_pretty(&result).unwrap_or_else(|_| result.to_string());
-            super::ok(text, result)
-        }
-        Err(error) => super::refusal(error),
-    }
-}
-
-/// `machine_info` on a Cloud machine: its own Cloud record too (name, size, state, idle pause),
-/// read by the machine itself (`crate::machine_self`); nothing off a Cloud machine.
-pub(super) async fn add_cloud_record(result: &mut Value) {
-    let Some(socket) = crate::hosted_mcp::cloud_socket() else { return };
-    let reply = ask_socket(&socket, &crate::machine_self::ask_line()).await.unwrap_or_else(
-        |why| json!({"ok": false, "error": {"code": "machine.unreachable", "message": why}}),
-    );
-    if let Some(map) = result.as_object_mut() {
-        map.insert("cloud".to_owned(), crate::machine_self::part(&reply));
     }
 }
 

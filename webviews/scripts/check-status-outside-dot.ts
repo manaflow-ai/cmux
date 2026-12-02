@@ -55,10 +55,6 @@ export const ALLOWED: Readonly<Record<string, Readonly<Record<string, string>>>>
     "host.restoringSessions":
       "the host line, the restore's one line since the status dot was removed (Leo, 2026-11-30)",
   },
-  "agent-session/acpmux/machine/machineChipModel.ts": {
-    "machineChip.state.reconnecting":
-      "the machine chip's word for its Cloud machine's link, another object's state (the machine, not the chat's agent service), where the status dot was (Leo, 2026-12-01)",
-  },
   "agent-session/acpmux/linkWords.ts": {
     "machineLink.reconnecting": "the link words the dot's own card and the sidebar machine header draw",
   },

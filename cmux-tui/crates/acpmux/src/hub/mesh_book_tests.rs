@@ -103,32 +103,6 @@ async fn a_hub_machines_chat_is_listed_resolved_and_its_machine_is_a_peer() {
     assert_eq!(hub.remote_matches("machine-b/fix-login"), 0);
 }
 
-/// A hub machine the hub knows as a Cloud machine says `where: "cloud"` on its chats and its
-/// peer row; the person's other machines say `where: "device"`.
-#[tokio::test]
-async fn a_cloud_machines_rows_say_where_it_runs() {
-    let hub = hub();
-    let mut book = book();
-    book.daemons[1].cloud = true;
-    book.daemons.push(daemon("d-c", "machine-c", "person-1"));
-    book.sessions.push(session(
-        "0198f2a4-0000-7000-8000-00000000000e",
-        "desk",
-        "machine-c",
-        "d-c",
-        "ready",
-    ));
-    hub.apply_mesh_book(book, "person-1", Some("d-a"));
-    let all = hub.all_session_summaries();
-    let row = |id: &str| all.iter().find(|s| s["sessionId"] == id).cloned().expect("listed");
-    assert_eq!(row(B_ID)["where"], "cloud");
-    assert_eq!(row("0198f2a4-0000-7000-8000-00000000000e")["where"], "device");
-    let peers = hub.peers();
-    let peer = |name: &str| peers.iter().find(|p| p["name"] == name).cloned().expect("a peer");
-    assert_eq!(peer("machine-b")["where"], "cloud");
-    assert_eq!(peer("machine-c")["where"], "device");
-}
-
 /// The hub's row notices `events` holds now, as `(kind, row)`; other notices are skipped.
 fn notices(events: &mut tokio::sync::broadcast::Receiver<HubEvent>) -> Vec<(String, Value)> {
     let mut out = Vec::new();

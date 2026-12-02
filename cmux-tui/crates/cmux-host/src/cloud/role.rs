@@ -924,7 +924,7 @@ impl Worker {
             if closed.contains(&i) {
                 continue;
             }
-            if let Some(ask) = super::carrier_keyset::ask_of_line(&line) {
+            if let Some(ask) = carrier_keyset_ask(&line) {
                 let reply = match ask {
                     Ok(kid) => {
                         self.keyset.unknown_kid(kid);
@@ -1243,8 +1243,6 @@ impl Worker {
         if restarted {
             log("the restart a flip or rollback queued: degraded until the session host answers");
         }
-        // Each machine its own hostname (it was `cmux` on every one), before anything reads it.
-        super::hostname::apply_logged(&self.paths, &bound.machine, log);
         let mut session = Session::new(&bound.machine, daemon, heartbeat)
             .with_updater(crate::updater::look::report(&self.paths))
             .after_restart(restarted);
@@ -1578,6 +1576,13 @@ fn github_client(bound: &Bound, key: &InstallKey) -> Result<CloudClient<PosterHt
     Ok(CloudClient::new(PosterHttp(JsonPoster::new()?), bound.clone(), key))
 }
 
+/// The kid of a `{"carrier_keyset": {"kid": ...}}` line (checked): the
+/// session host's verifier saw a grant signed by a kid it does not hold.
+fn carrier_keyset_ask(line: &str) -> Option<Result<String, String>> {
+    let msg: Value = serde_json::from_str(line).ok()?;
+    msg.get(super::carrier_keyset::REQUEST_KEY).map(super::carrier_keyset::check_ask)
+}
+
 /// The ask of a `{"github_token": {...}}` or `{"handoff_report": {...}}`
 /// line (checked), or `None` for every other line (the session's).
 fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
@@ -1603,8 +1608,12 @@ fn agent_ask(line: &str, paths: &Paths) -> Option<Ask> {
     if let Some(ask) = msg.get(super::apps_call::CALL_KEY) {
         return Some(Ask::AppsCall(Box::new(super::apps_call::check_call(ask))));
     }
-    if let Some(ask) = super::github_minter::machine_ask(&msg) {
-        return Some(ask);
+    if let Some(ask) = msg.get(super::keep_warm::REQUEST_KEY) {
+        return Some(Ask::MachineKeepWarm(Box::new(super::keep_warm::check_ask(ask))));
+    }
+    if let Some(ask) = msg.get(super::machine_request::REQUEST_KEY) {
+        let ask = super::machine_request::check_ask(ask);
+        return Some(Ask::MachineRequest(Box::new(ask)));
     }
     if let Some(ask) = msg.get(super::mcp_call::CALL_KEY) {
         return Some(Ask::McpCall(Box::new(super::mcp_call::check_call(ask))));

@@ -91,11 +91,6 @@ path = "tests/test_base_coalesce_record_dir.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_base_coalesce_until_done.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_coalesce_until_done.py"
-
-[[test]]
 path = "tests/test_base_merge_warning.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_merge_warning.py"
@@ -1328,11 +1323,6 @@ lane = "linux-guard"
 path = "tests/test_stress_bench_starve.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_stress_bench_starve.py"
-
-[[test]]
-path = "tests/test_static_analysis_daily_findings.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
 
 [[test]]
 path = "tests/test_stress_cli_socket_api.py"

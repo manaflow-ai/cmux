@@ -446,10 +446,6 @@ pub enum Command {
     /// stdout (`placement/sub_fork_run.rs`; the parent's runner starts it over ssh).
     #[command(name = "sub-fork-job", hide = true)]
     SubForkJob,
-    /// Merge-back from a fork to its parent on a checkout, no daemon: `base`, `pack`, `apply`
-    /// (RFD 0168 row 7, `cli/fork_merge.rs`); the staging run drives it over ssh.
-    #[command(name = "fork-merge", hide = true)]
-    ForkMerge(crate::cli::fork_merge::ForkMergeArgs),
     /// A run-elsewhere task's runner for a Cloud or AutoCloud machine: writes the run's script
     /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
     #[command(name = "run-elsewhere-carrier", hide = true)]

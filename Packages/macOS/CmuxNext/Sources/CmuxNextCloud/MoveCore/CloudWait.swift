@@ -1,7 +1,7 @@
 import CmuxNextCompat
 public import CmuxNextDaemon
 import CryptoKit
-public import Foundation
+import Foundation
 import OSLog
 public import CmuxNextWakeups
 
@@ -378,32 +378,10 @@ extension CloudWait {
     /// restart under start-session's wait for its first tree (an image whose updater flips right after boot): `cmux chat
     /// --on vm:new` answered "didn't connect" 13 s after the machine came up (prod, 2026-11-07). A failure with the link
     /// still up, a cancellation, a relink that fails or a second failure throws as it is.
-    /// `dropped` also counts a failure that says the link dropped (``linkDropped(_:)``: an EOF, a socket its carrier
-    /// rebound, `daemon.restarting`) before the store heard of it, as ``CloudMachineWorkspace/chatRelinked(in:held:relink:_:)``
-    /// does for the composer's start. None by default.
-    public static func relinkedOnce<T>(epoch: () -> Int, held: () -> Bool, dropped: (any Error) -> Bool = { _ in false },
-                                       relink: () async -> Bool, _ attempt: () async throws -> T) async throws -> T {
+    public static func relinkedOnce<T>(epoch: () -> Int, held: () -> Bool, relink: () async -> Bool,
+                                       _ attempt: () async throws -> T) async throws -> T {
         let before = epoch()
-        return try await retriedOnce(attempt, closed: { epoch() != before || !held() || dropped($0) }, relink: relink)
-    }
-
-    /// Opt-in (off by default): start-session's chat open (``relinkedOnce(epoch:held:dropped:relink:_:)``) also relinks
-    /// and opens once more when its failure says the link dropped (``linkDropped(_:)``). `defaults write <app id>
-    /// cmux.cloud.startRelinkOnDrop -bool YES` turns it on.
-    public nonisolated static let startRelinkOnDropKey = "cmux.cloud.startRelinkOnDrop"
-
-    /// start-session's chat open's `dropped` (``relinkedOnce(epoch:held:dropped:relink:_:)``): ``linkDropped(_:)`` when
-    /// ``startRelinkOnDropKey`` is set, else none. The keyed acpmux restart that runs beside the open (#66441) can end
-    /// its request (an EOF, `daemon.restarting`) before the store's epoch moves, which refused the start as
-    /// cloud.machine.not_connected, one of that refusal's four sites (prod, 2026-11-30: the top cause, 8 of 11 refused
-    /// AutoCloud starts in 24 h).
-    public nonisolated static func startOpenDropped(_ defaults: UserDefaults = .standard) -> @Sendable (any Error) -> Bool {
-        // An if, not a ternary of two closures: the Linux release compile crashed on that
-        // ("failed to produce diagnostic for expression", compile job dca45a9da2e0a1d045b2bf2b).
-        let dropped: @Sendable (any Error) -> Bool = { linkDropped($0) }
-        let never: @Sendable (any Error) -> Bool = { _ in false }
-        if defaults.bool(forKey: startRelinkOnDropKey) { return dropped }
-        return never
+        return try await retriedOnce(attempt, closed: { _ in epoch() != before || !held() }, relink: relink)
     }
 
     public static func retriedOnce<T>(_ start: () async throws -> T, closed: (any Error) -> Bool,

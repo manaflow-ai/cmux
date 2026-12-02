@@ -29,3 +29,5 @@ export const composerEmptyHeight = defineExperiment({
   },
   defaultArm: "shipped",
 });
+
+export type ComposerEmptyHeightArm = keyof typeof composerEmptyHeight.arms;

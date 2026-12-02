@@ -22,7 +22,6 @@ import { importWithDom } from "./support/importWithDom";
 
 type AcpmuxDirectClient = import("../src/agent-session/acpmux/direct").AcpmuxDirectClient;
 const { AcpmuxDirectClient } = await importWithDom(() => import("../src/agent-session/acpmux/direct"));
-const { eventKindsFilter } = await importWithDom(() => import("./support/eventKinds"));
 const { resetKeptTailsForTests } = await importWithDom(() => import("../src/agent-session/acpmux/tailCache"));
 
 const START = Date.UTC(2026, 10, 7, 7, 0, 0);
@@ -190,10 +189,8 @@ class Daemon {
         generation: this.createdAt,
         lastSeq: this.copy?.lastSeq ?? last,
       });
-    // A read of named kinds only (the turn-end read before a page) gets only those (support/eventKinds.ts).
-    const ofKinds = eventKindsFilter(p.kinds);
     if (message.method === "_acpmux/events" && p.beforeSeq !== undefined) {
-      const older = this.log.filter((event) => event.seq < Number(p.beforeSeq) && ofKinds(event));
+      const older = this.log.filter((event) => event.seq < Number(p.beforeSeq));
       const events = older.slice(-Number(p.limit ?? 400));
       return result({ events, hasMore: events.length < older.length, lastSeq: last });
     }
@@ -203,7 +200,7 @@ class Daemon {
         this.heldReads.push({
           afterSeq: Number(p.afterSeq ?? 0),
           answer: () => {
-            const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0) && ofKinds(event));
+            const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0));
             this.onmessage?.({
               data: JSON.stringify({ jsonrpc: "2.0", id: read.id, result: { events, hasMore: false, lastSeq: last } }),
             });
@@ -229,10 +226,10 @@ class Daemon {
         });
       if (this.emptyPages) return result({ events: [], hasMore: true, lastSeq: last });
       if (this.pagesBehind) {
-        const events = this.log.filter((event) => event.seq === Number(p.afterSeq ?? 0) && ofKinds(event));
+        const events = this.log.filter((event) => event.seq === Number(p.afterSeq ?? 0));
         return result({ events, hasMore: true, lastSeq: last });
       }
-      const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0) && ofKinds(event));
+      const events = this.log.filter((event) => event.seq > Number(p.afterSeq ?? 0));
       return result({ events, hasMore: false, lastSeq: last });
     }
     result({});

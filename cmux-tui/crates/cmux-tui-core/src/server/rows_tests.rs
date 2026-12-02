@@ -5,7 +5,6 @@
 //! without `rows-v1` still sees every pane.
 
 use super::*;
-use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,
