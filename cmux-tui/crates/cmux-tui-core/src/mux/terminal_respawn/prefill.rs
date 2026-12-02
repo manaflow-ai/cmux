@@ -23,6 +23,12 @@
 //!     the prompt: the Return reaches the shell, with only this command.
 //!
 //!   Otherwise nothing is typed; the marker line shows the resume command.
+//! - else a program in the terminal that reported its own resume command
+//!   (OSC 7577, docs/program-resume.md) runs again in this same tab, as the
+//!   new shell's foreground job, with `sessions.resumeAgents` on (the
+//!   default) and on the same marked, empty, foreground POSIX prompt. What
+//!   is typed is `<daemon> __resume-exec <file>`: the argv and directory go
+//!   through a one-time private file, so no element is ever shell source;
 //! - else a shell the freeing tier parked (`park-tabs`, `relaunch.on_show`)
 //!   gets its last finished command (`kept_tabs.last_command_json`) typed
 //!   without Return, one line only, on the same marked, empty, foreground
@@ -37,6 +43,7 @@ use std::time::{Duration, Instant};
 use super::*;
 use crate::terminal_loss_log::Prefilled;
 use crate::terminal_respawn_text::Ran;
+use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 use crate::workspace_registry::relaunch_store::{
     AgentLaunch, RelaunchKind, StoredRelaunch, resumable_session_id,
 };
@@ -53,14 +60,29 @@ pub(in crate::mux) struct Prefill {
     text: String,
     /// Return after the text: it runs. Else it waits for the person.
     run: bool,
+    /// What the session ledger records of this resume (an agent's or a
+    /// program's), with how it went.
+    pub(in crate::mux) note: Option<ResumeNote>,
+}
+
+/// One resume after a crash, as the session ledger names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::mux) struct ResumeNote {
+    /// The agent CLI (`claude`), or the program's name.
+    pub(in crate::mux) harness: String,
+    /// The agent session it resumes; none for a program.
+    pub(in crate::mux) session: Option<String>,
+    /// The command shown and run, escaped for reading.
+    pub(in crate::mux) command: String,
 }
 
 impl Prefill {
     /// Wait for the new shell's prompt, then write the text there when the
-    /// prompt is the shell's own and empty; else write nothing.
-    pub(in crate::mux) fn type_on_prompt(&self, surface: &Surface) {
+    /// prompt is the shell's own and empty; else write nothing. `Err` names
+    /// why nothing was written (the session ledger records it).
+    pub(in crate::mux) fn type_on_prompt(&self, surface: &Surface) -> Result<(), &'static str> {
         let deadline = Instant::now() + PROMPT_WAIT;
-        let Ok(mut seen) = surface.terminal_stream_revision() else { return };
+        let Ok(mut seen) = surface.terminal_stream_revision() else { return Err("terminal_ended") };
         let mut output = false;
         loop {
             let now = Instant::now();
@@ -80,7 +102,7 @@ impl Prefill {
                 }
                 Ok(None) if output => break,
                 Ok(None) => {}
-                Err(_) => return,
+                Err(_) => return Err("terminal_ended"),
             }
         }
         // What the person typed while the shell started is echoed only after
@@ -101,15 +123,24 @@ impl Prefill {
                     || crate::platform::foreground_process_name(pid)
                         .is_some_and(|name| posix_shell(&name)))
         });
-        let Ok(Some(text)) = surface.try_with_terminal(|term| self.input(term, shell_foreground))
-        else {
-            return;
+        let typed = surface.try_with_terminal(|term| {
+            self.input(term, shell_foreground).ok_or_else(|| skipped(term, shell_foreground))
+        });
+        let text = match typed {
+            Ok(Ok(text)) => text,
+            Ok(Err(why)) => {
+                eprintln!("cmux-tui: respawned terminal not pre-filled ({:?}): {why}", self.kind);
+                return Err(why);
+            }
+            Err(_) => return Err("terminal_ended"),
         };
-        if !surface.is_dead()
-            && let Err(error) = surface.write_bytes(text.as_bytes())
-        {
-            eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
+        if surface.is_dead() {
+            return Err("terminal_ended");
         }
+        surface.write_bytes(text.as_bytes()).map_err(|error| {
+            eprintln!("cmux-tui: could not pre-fill a respawned terminal: {error}");
+            "write_failed"
+        })
     }
 }
 
@@ -126,6 +157,17 @@ impl Prefill {
     }
 }
 
+/// Why [`Prefill::input`] wrote nothing on `term`.
+fn skipped(term: &mut ghostty_vt::Terminal, shell_foreground: bool) -> &'static str {
+    if !shell_foreground {
+        "shell_not_foreground"
+    } else if !term.prompt_is_marked() {
+        "no_marked_prompt"
+    } else {
+        "input_on_prompt"
+    }
+}
+
 /// Whether `shell` (a path or name) is a POSIX shell, the quoting of
 /// [`shell_quoted`] and the `KEY=value command` form.
 pub(in crate::mux) fn posix_shell(shell: &str) -> bool {
@@ -135,6 +177,42 @@ pub(in crate::mux) fn posix_shell(shell: &str) -> bool {
 }
 
 impl Mux {
+    /// Record in the session ledger how resume `prefill` went on the new
+    /// prompt of `surface` (`typed`: written, or why not), so a resume that
+    /// was never typed or ended at once is visible after the fact. A typed
+    /// one is watched until the shell's next prompt (`resume_exit`).
+    pub(in crate::mux) fn note_resume_outcome(
+        &self,
+        surface: &Surface,
+        prefill: &Prefill,
+        typed: Result<(), &'static str>,
+    ) {
+        let Some(note) = prefill.note.as_ref() else { return };
+        let at_ms = crate::session_ledger::now_ms();
+        let line = serde_json::json!({
+            "v": 1,
+            "event": "resume",
+            "harness": note.harness,
+            "session": note.session,
+            "at_ms": at_ms,
+            "machine": crate::session_ledger::machine(),
+            "cmux": {"terminal": surface.terminal_public_id().map(|id| id.as_str().to_owned())},
+            "source": "daemon",
+            "kind": prefill.kind.as_str(),
+            "command": note.command,
+            "outcome": if typed.is_ok() { "typed" } else { "not_typed" },
+            "why": typed.err(),
+        });
+        if let Err(error) = crate::session_ledger::append(&line) {
+            eprintln!("cmux-tui: the session ledger did not take a resume: {error}");
+        }
+        if typed.is_ok()
+            && let Some(identity) = surface.terminal_host_identity()
+        {
+            self.watch_resume(identity.terminal_id, line, at_ms);
+        }
+    }
+
     /// What respawned terminal `terminal_id` ran, for its marker line: the
     /// resume command of its agent session, else its command line, else
     /// its program name.
@@ -142,11 +220,15 @@ impl Mux {
         &self,
         terminal_id: &str,
         record: Option<&StoredRelaunch>,
+        program: Option<&ProgramResumeRecord>,
     ) -> Option<RanText> {
-        let record = record?;
-        if let Some(text) = agent_resume(record) {
+        if let Some(text) = record.and_then(agent_resume) {
             return Some(RanText::Agent(text));
         }
+        if let Some(program) = program {
+            return Some(RanText::Agent(crate::program_resume::display_command(&program.argv)));
+        }
+        let record = record?;
         if record.kind != RelaunchKind::Command {
             return None;
         }
@@ -165,10 +247,13 @@ impl Mux {
         terminal_id: &str,
         record: Option<&StoredRelaunch>,
         resume_agents: bool,
+        program: Option<&ProgramResumeRecord>,
         freed_last: Option<&str>,
     ) -> Option<Prefill> {
         match self.terminal_resume_command(terminal_id) {
-            Ok(Some(text)) => return Some(Prefill { kind: Prefilled::Resume, text, run: false }),
+            Ok(Some(text)) => {
+                return Some(Prefill { kind: Prefilled::Resume, text, run: false, note: None });
+            }
             Ok(None) => {}
             Err(error) => {
                 eprintln!(
@@ -178,7 +263,41 @@ impl Mux {
         }
         record
             .and_then(|record| agent_prefill(record, resume_agents))
+            .or_else(|| {
+                let program = program?;
+                (posix_shell(&launch::respawn_shell(record)))
+                    .then(|| self.program_prefill(program))
+                    .flatten()
+            })
             .or_else(|| freed_last.and_then(last_command_prefill))
+    }
+
+    /// The command that resumes `program` on the new prompt: this daemon's
+    /// executable running `__resume-exec` on a one-time private file that
+    /// holds the argv and directory. `None` when the file cannot be written.
+    fn program_prefill(&self, program: &ProgramResumeRecord) -> Option<Prefill> {
+        let dir = self.terminal_host_root()?.parent()?.join("resume-exec");
+        let file = crate::program_resume::write_exec_file(&dir, program)
+            .inspect_err(|error| eprintln!("cmux-tui: could not prepare a program resume: {error}"))
+            .ok()?;
+        let exe = std::env::current_exe().ok()?;
+        let text = shell_quoted(&[
+            exe.to_string_lossy().into_owned(),
+            "__resume-exec".to_string(),
+            file.to_string_lossy().into_owned(),
+        ])?;
+        let name = program.argv.first().map(|program| {
+            Path::new(program).file_name().map_or_else(
+                || program.clone(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        });
+        let note = ResumeNote {
+            harness: name.unwrap_or_default(),
+            session: None,
+            command: crate::program_resume::display_command(&program.argv),
+        };
+        Some(Prefill { kind: Prefilled::Program, text, run: true, note: Some(note) })
     }
 
     /// Set (`Some`) or clear (`None`) the resume command of one hosted
@@ -213,6 +332,7 @@ fn last_command_prefill(command: &str) -> Option<Prefill> {
         kind: Prefilled::LastCommand,
         text: text.to_owned(),
         run: false,
+        note: None,
     })
 }
 
@@ -220,10 +340,14 @@ fn last_command_prefill(command: &str) -> Option<Prefill> {
 /// with `resume_agents` and a POSIX shell.
 fn agent_prefill(record: &StoredRelaunch, resume_agents: bool) -> Option<Prefill> {
     let text = agent_resume(record)?;
+    let (harness, session) = record.agent.as_ref()?;
+    let note =
+        ResumeNote { harness: harness.clone(), session: Some(session.clone()), command: text.clone() };
     (resume_agents && posix_shell(&launch::respawn_shell(Some(record)))).then_some(Prefill {
         kind: Prefilled::Harness,
         text,
         run: true,
+        note: Some(note),
     })
 }
 

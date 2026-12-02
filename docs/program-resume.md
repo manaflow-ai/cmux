@@ -34,7 +34,7 @@ it back"). The hook helper feeds both from the same hook call.
 | Durable records | `workspace_registry/program_resume_store.rs` (registry table `terminal_program_resume`) |
 | Restore at respawn | `mux/terminal_respawn/prefill.rs` (a fourth prefill kind) |
 | Run argv without shell source | `cmux __resume-exec FILE` (`cmux-tui/src/cli/resume_exec.rs`) |
-| Show held records | socket `program-resume-records`, `cmux sessions records` |
+| Show held records | socket `program-resume-records` |
 
 OSC 7501 (program status) already runs in the same daemon
 (`program_status.rs`): libghostty-vt parses it, the daemon keeps one record set
@@ -50,21 +50,22 @@ terminal itself.
 - The daemon mints one token for every new pty (every launch and every
   respawn, so a respawned pane has a new token): 32 characters of
   `[A-Za-z0-9_-]` from `getrandom` (192 bits).
-- It is set as `OSC7577_TOKEN` only in the environment the terminal host gives
-  the pane's first process. It is not in `SurfaceOptions.extra_env`, so it
-  never reaches the relaunch record, the creation receipt (`terminal-env-v1`,
-  whose credential filter would also drop it), the journal or a log line.
-- The daemon removes `OSC7577_TOKEN` from its own environment at start, so a
-  cmux started from another OSC 7577 terminal never passes that terminal's
-  token on (spec: "MUST NOT pass on a token from its own environment").
-- The token is kept in the registry row of the terminal's current incarnation
-  (`terminal_program_resume_token`), so a daemon that restarts and adopts the
-  living host can still verify that pane's reports. The registry file is
-  private to the user (see Records). The token is never returned by any socket
-  command, CLI verb or event.
-- Remote panes (Cloud machines) get no token: the protocol is for programs
-  on this machine. `ssh` does not forward the variable unless a person adds it
-  to `SendEnv`; cmux never does.
+- It is set as `OSC7577_TOKEN` in the environment of the pane's first process
+  (`Surface::spawn_prelude`, beside the launch credential). Every pane gets the
+  variable: a minted token, or an empty value when none could be minted (no
+  random source, root, a surface without a terminal id), so a token in the
+  daemon's own environment (a cmux started from another OSC 7577 terminal)
+  never reaches a child (spec: "MUST NOT pass on a token from its own
+  environment"). The daemon's own environment is left alone: the same binary
+  is also the CLI and the hook helper, which read their pane's token.
+- The token is kept in the registry (`terminal_program_resume_token`, keyed by
+  the terminal's public id, with the pane's first pid and start time), so a
+  daemon that restarts and adopts the living host can still verify that
+  pane's reports. The registry file is private to the user (see Records). The
+  token is never returned by any socket command, CLI verb or event, and no
+  state file outside the registry holds it (behavior test 1 scans them).
+- `ssh` does not forward the variable unless a person adds it to `SendEnv`;
+  cmux never does. A Cloud machine's own daemon gives its own panes tokens.
 
 ### Parser
 
@@ -101,10 +102,13 @@ For one body after `7577;`:
    starts with `-`, or is a relative path (contains `/` but does not start
    with `/`); more than 256 elements (the minimum is 64); `cwd` fails the same
    decoding rules or is not absolute; the owner check fails.
-7. Owner check: the pid is alive, runs as the daemon's user, and is the
+7. Owner check: the pid is not 0 or 1, runs as the daemon's user, and is the
    terminal's first process or a descendant of it (walk `parent_process`,
    bounded at 64 steps). Its start time is stored with the record, so a reused
-   pid is a different owner.
+   pid is a different owner. An owner already gone when its report is read (a
+   program that printed and exited, before the reader got to it) cannot be
+   checked further: the record is kept as already exited, so the exit rule
+   below drops it.
 8. Unknown keys are ignored.
 
 An accepted `clear` removes the owner's record. An accepted `argv` report
@@ -117,8 +121,9 @@ A daemon running as root accepts no report and resumes nothing.
 ### Records
 
 Table `terminal_program_resume` in the workspace registry:
-`terminal_id, owner_pid, owner_start, argv_json, cwd, cwd_from_key, accepted_at_ms,
-last_time, exited_at_ms, state ('active'|'resuming'), uid`.
+`terminal_id, owner_pid, owner_start, owner_ppid, argv_json, cwd, cwd_from_key,
+accepted_at_ms, last_time, exited_at_ms, state ('active'|'resuming')`, keyed by
+`(terminal_id, owner_pid)`; `terminal_id` is the stable host id.
 
 - Durable at once: the registry commits each change in WAL mode with
   `synchronous=NORMAL` and `fullfsync` on its syncs, so a daemon crash, kill or
@@ -126,9 +131,9 @@ last_time, exited_at_ms, state ('active'|'resuming'), uid`.
   directory is 0700 and the registry file 0600 (checked by the behavior test).
 - Kept when cmux quits, updates, restarts or crashes and when a host dies.
 - Removed when: the program sends `clear`; a report of that owner is rejected;
-  the person closes the tab or pane on purpose (the terminal is tombstoned;
-  the rows go in the same registry transaction as the tombstone); the owner
-  exits on its own.
+  the person closes the tab or pane on purpose (the terminal is tombstoned:
+  its records are no longer listed or resumed, and the terminal reap deletes
+  the rows and the token); the owner exits on its own.
 - Owner exit, without polling: at each OSC 133 prompt start of the pane (the
   shell got its terminal back, which is when a foreground owner ended) the
   daemon checks the pane's record owners and stamps `exited_at_ms` on each
@@ -146,7 +151,11 @@ Restore runs in the existing L2 respawn (`mux/terminal_respawn.rs`): when a
 host loss ends a placed terminal (crash, kill, daemon restart, update,
 reboot), the daemon starts a new shell under the same terminal id and types
 one command at the shell's own first prompt, once shell integration marks it
-and the shell holds the foreground. The order of what it types:
+and the shell holds the foreground. A prompt the new shell drew before the
+daemon attached reaches the daemon only in the host's snapshot, whose replay
+carries no OSC 133 marks; the snapshot's shell state restores the prompt
+phase (`Terminal::restore_prompt_phase`), so that prompt counts as marked too.
+The order of what it types:
 
 1. the resume command a person set for the terminal (`resume-command`);
 2. the agent session the cmux hooks saw (`claude --resume <id>` with its
@@ -162,8 +171,10 @@ pane.
 
 Running it without building shell source:
 
-1. The daemon writes the record's `{argv, cwd, cwd_required}` to a one-time
-   file `<state>/resume/<random>.json`, mode 0600, in a 0700 directory.
+1. The daemon writes the record's `{argv, cwd, cwd_from_key}` to a one-time
+   file `<state>/resume-exec/<random>.json`, mode 0600, created new, in a 0700
+   directory. A record whose `cwd` came from the key and no longer exists is
+   dropped before this, and nothing is typed.
 2. It types `'<daemon executable>' __resume-exec '<file>'` and Return at the
    prompt. Both words are cmux's own; no part of any argv element is in the
    typed line, so `$(reboot)` and `a; b` stay text. A quoted absolute command
@@ -175,8 +186,11 @@ Running it without building shell source:
    no shell parsing. It runs as the shell's foreground job, so ^Z, job control
    and direnv-style prompt hooks behave as for a typed command.
 
-The shell must be POSIX (sh, bash, zsh, dash, ksh) or fish; otherwise nothing
-is typed and the marker line shows the command, escaped.
+The shell must be POSIX (sh, bash, zsh, dash, ksh); otherwise nothing is
+typed and the marker line shows the command, escaped. The tab is the same
+tab: the L2 respawn keeps the terminal id, tab id, name, pane and position
+(behavior test `a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab`),
+and it is the one in-place mechanism the lost-session recovery uses too.
 
 Failure and retry: before typing, the record's state becomes `resuming`. Any
 report accepted later on that pane removes its `resuming` records (the program
@@ -184,11 +198,11 @@ took over and reported again). A record still `resuming` at the next restore
 is dropped, not run: a resume that failed, or one followed by another crash,
 is not retried.
 
-Setting: `sessions.resumePrograms` (default `true`). Off: records are still
+Setting: `sessions.resumeAgents` ("Resume Agents After Restart", default
+`true`), the same one switch as for agent hooks. Off: records are still
 kept and shown, nothing is typed, the marker line shows the escaped command.
-`sessions.resumeProgramsAllow` (optional list of command basenames): when set,
-only those resume. These two keys are the whole opt-in/allowlist surface; the
-records list (`cmux sessions records`) is the review surface.
+The records list (socket `program-resume-records`) is
+the review surface.
 
 Displayed commands are escaped: control, bidi and zero-width characters are
 shown as `\u{XXXX}`.
@@ -242,6 +256,25 @@ view. Line format v1:
 `event` is `start`, `end` or `seen` (a backfilled session); `reason` is the
 CLI's own (`startup|resume|clear|compact`, `prompt_input_exit|logout|other`).
 No prompt text, no environment, no token.
+
+The daemon adds two events for each resume it makes after a crash (an
+agent's or an OSC 7577 program's), so a resume that was never typed or ended
+at once shows afterwards (`cmux sessions show <id>`, `last_resume`):
+
+```json
+{"v":1,"event":"resume","harness":"claude","session":"8d2f…","kind":"harness",
+ "outcome":"not_typed","why":"no_marked_prompt","command":"claude --resume 8d2f…",
+ "at_ms":1796240100000,"machine":"lawrences-MacBook-Pro-2",
+ "cmux":{"terminal":"term_…"},"source":"daemon"}
+{"v":1,"event":"resume_exit","harness":"claude","session":"8d2f…","kind":"harness",
+ "ran_ms":2140,"at_ms":1796240102140,"machine":"…","cmux":{"terminal":"term_…"},
+ "source":"daemon"}
+```
+
+`why` is `shell_not_foreground`, `no_marked_prompt`, `input_on_prompt`,
+`terminal_ended` or `write_failed`. `resume_exit` is the shell's next prompt
+after the resumed command started (OSC 133 `C`, then `A`); a program's line
+has its program name as `harness` and no `session`.
 
 ### Writers
 
@@ -298,23 +331,27 @@ over a fixture home with one session per CLI.
 ### CLI
 
 ```
-cmux sessions list [--all] [--live|--ended] [--since 2h|DATE] [--harness claude]
-                   [--machine NAME|--all-machines] [--json]
+cmux sessions list [--live|--ended] [--since 2h|30m|7d] [--harness NAME] [--json]
 cmux sessions show <id> [--json]
 cmux sessions resume <id> [--print]
-cmux sessions backfill [--root DIR]...
-cmux sessions records [--json]       # OSC 7577 records the daemon holds
+cmux sessions backfill
 ```
 
-`list` folds the ledger by `(machine, harness, session)`: first start, last
-end, `live` when there is no end and the pid is alive with the same start
-time (local machine only), else `ended` or `unknown`. `--json` gives one array
-of `{session, harness, machine, state, started_at, ended_at, end_reason, pid,
-cwd, tty, cmux, resume}`. `resume <id>` changes to the session's cwd and execs
+`list` folds the ledger files in the folder (every machine's file found there)
+by `(machine, harness, session)`: first start, last end, `live` when there is
+no end and the hook-recorded pid is alive (local machine only), else `ended`
+or `unknown`. `--json` gives one array of `{session, harness, machine, state,
+started_at, ended_at, end_reason, pid, cwd, tty, cmux, resume, source}`.
+`resume <id>` (an id or a unique prefix) changes to the session's cwd and execs
 its resume argv in the current terminal (`--print` prints it, shell-quoted).
-`--all-machines` merges the ledgers of machines paired with cmux: each paired
-machine is asked for `cmux sessions list --json` over the existing machine
-channel, and rows carry `machine`.
+The OSC 7577 records the daemon holds are socket `program-resume-records`.
+
+Not built yet (next slices): merging paired machines' ledgers
+(`--all-machines` over the machine channel), the plugin providers' ledger
+lines (OpenCode, Pi, Amp report through their plugin stream; backfill covers
+them meanwhile), and the hookless Antigravity fallback (agy 1.5.21 fired no
+hook in the Dec 2 recovery; its store and `presence/<id>.lock` files are read
+by backfill only).
 
 ### Relation to the existing hooks and to crash recovery
 

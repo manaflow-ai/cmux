@@ -1455,6 +1455,13 @@ enum Command {
         #[serde(default, deserialize_with = "present_nullable")]
         command: Option<Option<String>>,
     },
+    /// The OSC 7577 resume records (docs/program-resume.md) of one hosted
+    /// terminal (its stable `terminal_id`), or of every terminal: owner pid,
+    /// argv, cwd and state. Never a token.
+    ProgramResumeRecords {
+        #[serde(default)]
+        terminal_id: Option<String>,
+    },
     /// The newest command the shell of one live terminal finished (OSC 133),
     /// named by exactly one of a PTY `surface` or a stable `terminal_id`;
     /// null while recording is off, for an incognito terminal, and before a

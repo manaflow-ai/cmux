@@ -84,7 +84,10 @@ impl Mux {
             drop(kitty_expectation);
             match after {
                 AfterTurn::Nothing => {}
-                AfterTurn::Prefill(surface, prefill) => prefill.type_on_prompt(&surface),
+                AfterTurn::Prefill(surface, prefill) => {
+                    let typed = prefill.type_on_prompt(&surface);
+                    mux.note_resume_outcome(&surface, &prefill, typed);
+                }
                 AfterTurn::Again(again) => Self::spawn_respawn_worker(Arc::clone(&mux), *again),
             }
         });

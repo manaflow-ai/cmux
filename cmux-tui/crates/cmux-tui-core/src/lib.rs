@@ -104,7 +104,7 @@ mod journal_plugin;
 mod journal_reducers;
 pub mod launch_credential;
 mod launch_snapshot_flush;
-use cmux_tui_util::machine_name;
+pub use cmux_tui_util::machine_name;
 mod model;
 mod mux;
 /// Remote access state; the cmux-tui-remote-access crate, re-exported at the old paths.
@@ -116,6 +116,8 @@ mod paste_pacing;
 mod program_status;
 mod prompt_mode_reset;
 pub mod provider_management;
+mod program_resume;
+pub mod session_ledger;
 mod pty_input_room;
 #[cfg(unix)]
 mod pty_write;

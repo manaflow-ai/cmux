@@ -107,7 +107,12 @@ const PROMPT: &[u8] = b"restored\r\n\x1b]133;A\x07user@host:~$ \x1b]133;B\x07";
 
 #[test]
 fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
-    let prefill = Prefill { kind: Prefilled::Harness, text: "claude --resume a".into(), run: true };
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
     // The shell's own prompt, marked by shell integration, nothing typed on it.
     assert_eq!(prefill.input(&mut screen(PROMPT), true).as_deref(), Some("claude --resume a\r"));
     // Else nothing is written; the marker line shows the command.
@@ -126,7 +131,12 @@ fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
 
 #[test]
 fn what_does_not_run_by_itself_is_typed_without_return() {
-    let resume = Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false };
+    let resume = Prefill {
+        kind: Prefilled::Resume,
+        text: "npm run dev".into(),
+        run: false,
+        note: None,
+    };
     assert_eq!(
         resume.input(&mut screen(PROMPT), true).as_deref(),
         Some("npm run dev"),

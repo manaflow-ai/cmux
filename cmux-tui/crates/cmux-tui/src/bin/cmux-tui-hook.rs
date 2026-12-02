@@ -134,6 +134,9 @@ fn run_reading(
         answers_with_an_object(&args.source, &args.native_event),
     );
     let native = payload()?;
+    // Every session start and end goes in the ledger, inside cmux or not
+    // (docs/program-resume.md), before anything that may stand down.
+    session_ledger::record_hook_event(&args.source, &args.native_event, &native);
     let session = native.get("session_id").and_then(Value::as_str).map(str::to_owned);
     let session = session.as_deref();
     // A Claude that another Claude of this terminal started (plugin_copy.rs)
@@ -311,6 +314,10 @@ mod inbox;
 /// The Claude Code plugin's copy of the hooks, beside an installed copy.
 #[path = "cmux-tui-hook/plugin_copy.rs"]
 mod plugin_copy;
+
+/// The agent session ledger: every session start and end, in cmux or not.
+#[path = "cmux-tui-hook/session_ledger.rs"]
+pub(crate) mod session_ledger;
 
 /// cmux's line under Claude Code's startup banner: how the session compacts.
 #[path = "cmux-tui-hook/session_banner.rs"]

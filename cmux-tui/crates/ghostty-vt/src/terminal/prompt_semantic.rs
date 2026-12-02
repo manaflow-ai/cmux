@@ -304,6 +304,21 @@ impl PromptSemanticTracker {
         self.revision
     }
 
+    /// Set the primary screen's phase without a mark (a terminal rebuilt
+    /// from a replay, which carries none).
+    pub(super) fn restore_primary(&mut self, semantic: PromptSemantic) {
+        self.primary = semantic;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Take both screens' phases of `other`, not its parse state: the bytes
+    /// after a replay start at ground.
+    pub(super) fn carry_phases(&mut self, other: &Self) {
+        self.primary = other.primary;
+        self.alternate = other.alternate;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
     pub(super) fn current_mut(&mut self) -> &mut PromptSemantic {
         if self.alternate_active { &mut self.alternate } else { &mut self.primary }
     }

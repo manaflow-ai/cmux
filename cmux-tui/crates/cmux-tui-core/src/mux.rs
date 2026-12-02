@@ -237,6 +237,7 @@ mod output_cleanup;
 mod park_eligibility;
 mod pinned_columns;
 #[cfg(unix)]
+mod program_resume;
 mod project_chats;
 mod pty_reclaim;
 mod shell_state_save;
@@ -657,6 +658,8 @@ pub struct Mux {
     #[cfg(test)]
     terminal_create_after_terminal_reservation: Mutex<Option<TerminalReservationHook>>,
     pending_terminal_hosts: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
+    /// OSC 7577 tokens and which terminals hold records (`program_resume`).
+    program_resume: Mutex<program_resume::ProgramResumeState>,
     reserved_in_process_terminals: Mutex<HashMap<SurfaceId, TerminalHostIdentity>>,
     #[cfg(test)]
     viewport_split_after_spawn: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,

@@ -59,14 +59,17 @@ fn write_tool(dir: &Path, name: &str, text: &str) {
 /// A daemon whose panes find `osc7577-report` and `resumable` on PATH.
 fn resume_harness(name: &str, settings: Option<&str>, own_token: Option<&str>) -> RecoveryHarness {
     let mut harness = RecoveryHarness::start_unstarted(name);
+    harness.stderr_path = Some(harness.dir.join("daemon.stderr"));
     let bin_dir = harness.dir.join("resume-bin");
     fs::create_dir_all(&bin_dir).expect("bin dir");
     write_tool(&bin_dir, "osc7577-report", REPORT_HELPER);
     write_tool(&bin_dir, "resumable", RESUMABLE);
     let config = harness.dir.join("cmux-next.json");
     fs::write(&config, settings.unwrap_or("{}")).expect("write settings");
+    write_tool(&bin_dir, "fake-agent-cli", FAKE_AGENT_CLI);
     let path = std::env::var("PATH").unwrap_or_default();
     harness.extra_env.extend([
+        ("CMUX_SESSIONS_DIR".to_string(), harness.dir.join("ledger").display().to_string()),
         ("CMUX_NEXT_CONFIG_FILE".to_string(), config.display().to_string()),
         ("PATH".to_string(), format!("{}:{path}", bin_dir.display())),
     ]);
@@ -424,7 +427,41 @@ fn kill_pane_shell_and_host(harness: &RecoveryHarness, terminal_id: &str) {
         .into_iter()
         .find(|(_, record)| record.terminal_id == terminal_id)
         .expect("the terminal has no host record");
-    super::pty_custody::kill_shell_then_host(&record_path, &record);
+    pty_custody::kill_shell_then_host(&record_path, &record);
+}
+
+/// The pane's current shell as argv and its integration variables, for a
+/// failure message (Linux only; never its token).
+fn shell_launch(harness: &RecoveryHarness, terminal_id: &str) -> String {
+    let Some((_, record)) = load_terminal_host_records(&harness.host_root())
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(_, record)| record.terminal_id == terminal_id)
+    else {
+        return "no host record".into();
+    };
+    let host = record.host_pid;
+    let children = fs::read_to_string(format!("/proc/{host}/task/{host}/children")).unwrap_or_default();
+    children
+        .split_whitespace()
+        .map(|pid| {
+            let argv = fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            let env = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+            let keep = |entry: &&[u8]| {
+                let entry = String::from_utf8_lossy(entry);
+                ["ENV=", "GHOSTTY", "CMUX_TUI_SHELL", "SHELL=", "HOME=", "BASH_ENV", "PROMPT_COMMAND"]
+                    .iter()
+                    .any(|key| entry.starts_with(key))
+            };
+            let env: Vec<String> = env
+                .split(|b| *b == 0)
+                .filter(keep)
+                .map(|entry| String::from_utf8_lossy(entry).into_owned())
+                .collect();
+            format!("pid {pid} argv {:?} env {env:?}", String::from_utf8_lossy(&argv).replace('\0', " "))
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn wait_for_new_incarnation(harness: &RecoveryHarness, terminal_id: &str, old: &str) -> String {
@@ -441,6 +478,17 @@ fn wait_for_new_incarnation(harness: &RecoveryHarness, terminal_id: &str, old: &
         assert!(Instant::now() < deadline, "{terminal_id} was not respawned: {resolved}");
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+/// The daemon's stderr lines that name the program resume or a respawn.
+fn daemon_stderr(harness: &RecoveryHarness) -> String {
+    fs::read_to_string(harness.dir.join("daemon.stderr"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains("resume") || line.contains("respawn") || line.contains("terminal"))
+        .take(40)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn respawn_prefills(harness: &RecoveryHarness, terminal_id: &str) -> Vec<String> {
@@ -489,15 +537,60 @@ fn a_reported_program_resumes_after_a_crash_with_its_arguments_intact() {
         if compact(after).contains(&compact(&expected)) {
             break;
         }
-        assert!(Instant::now() < deadline, "the program did not resume: {text}");
+        assert!(
+            Instant::now() < deadline,
+            "the program did not resume (prefilled {:?}): {text}\nshell: {}\ndaemon: {}",
+            respawn_prefills(&harness, &pane.terminal_id),
+            shell_launch(&harness, &pane.terminal_id),
+            daemon_stderr(&harness)
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert_eq!(respawn_prefills(&harness, &pane.terminal_id).first().map(String::as_str), Some("program"));
+    assert_eq!(respawn_prefills(&harness, &pane.terminal_id).last().map(String::as_str), Some("program"));
     // The resumed program reported again: its record is active again, owned
     // by the new process.
     wait_records(&harness, &pane.terminal_id, "the resumed program's report", |held| {
         held.len() == 1 && held[0]["state"] == "active"
     });
+    // The session ledger says the resume was typed and, once the resumed
+    // program ends (^C), how long it ran.
+    wait_ledger(&harness, "resumable", "a typed resume line", |line| {
+        line["event"] == "resume" && line["outcome"] == "typed" && line["kind"] == "program"
+    });
+    request(&harness.socket, serde_json::json!({"cmd":"send","surface":surface,"text":"\u{3}"}));
+    wait_ledger(&harness, "resumable", "a resume_exit line", |line| {
+        line["event"] == "resume_exit" && line["ran_ms"].as_u64().is_some()
+    });
+}
+
+/// Waits until a ledger line of `harness_name` matches `wanted`.
+fn wait_ledger(
+    harness: &RecoveryHarness,
+    harness_name: &str,
+    what: &str,
+    wanted: impl Fn(&serde_json::Value) -> bool,
+) {
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    loop {
+        let lines: Vec<serde_json::Value> = fs::read_dir(harness.dir.join("ledger"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .flat_map(|entry| {
+                fs::read_to_string(entry.path())
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                    .collect::<Vec<_>>()
+            })
+            .filter(|line| line["harness"] == harness_name)
+            .collect();
+        if lines.iter().any(&wanted) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no {what} in the ledger: {lines:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// 7. A record whose reported directory is gone is not resumed, and a resume
@@ -542,26 +635,33 @@ fn an_owner_that_exits_and_a_closed_pane_leave_no_record() {
 
     report(&harness, &pane, "ok", &now_body(&["nvim"]));
     wait_records(&harness, &pane.terminal_id, "not kept", |held| held.len() == 1);
+    let incarnation = request(
+        &harness.socket,
+        serde_json::json!({"cmd":"resolve-terminal","terminal_id":&pane.terminal_id}),
+    )["terminal_incarnation"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let closed = request(
         &harness.socket,
         serde_json::json!({
             "id": 2,
             "cmd": "close-terminal",
             "terminal_id": &pane.terminal_id,
-            "terminal_incarnation": &pane.incarnation,
+            "terminal_incarnation": incarnation,
         }),
     );
     assert_eq!(closed["terminal_id"].as_str(), Some(pane.terminal_id.as_str()), "{closed}");
     wait_records(&harness, &pane.terminal_id, "a closed pane kept its record", <[_]>::is_empty);
 }
 
-/// 9. With `sessions.resumePrograms` off nothing runs; the marker line names
+/// 9. With `sessions.resumeAgents` off nothing runs; the marker line names
 /// the command.
 #[test]
 fn with_program_resume_off_nothing_runs() {
     let _exclusive = exclusive_process_test();
     let harness =
-        resume_harness("osc7577-off", Some(r#"{"sessions": {"resumePrograms": false}}"#), None);
+        resume_harness("osc7577-off", Some(r#"{"sessions": {"resumeAgents": false}}"#), None);
     let pane = new_pane(&harness, "off");
     send_line(&harness.socket, pane.surface, "resumable off-case");
     wait_records(&harness, &pane.terminal_id, "resumable did not report", |held| held.len() == 1);
@@ -640,9 +740,158 @@ fn a_crash_resumes_the_program_in_its_original_tab_and_adds_no_tab() {
         if after.contains("resumed-7577:[in-place]") {
             break;
         }
-        assert!(Instant::now() < deadline, "the original tab did not resume: {text}");
+        assert!(
+            Instant::now() < deadline,
+            "the original tab did not resume (prefilled {:?}): {text}\ndaemon: {}",
+            respawn_prefills(&harness, &pane.terminal_id),
+            daemon_stderr(&harness)
+        );
         std::thread::sleep(Duration::from_millis(50));
     }
     let after = layout(&harness);
     assert_eq!(after, before, "recovery moved, renamed or added tabs");
+}
+
+/// A stand-in agent CLI: a python process (not a shell, so the hook helper
+/// takes it as the CLI) that runs the pane's hook helper for a session start
+/// the way the installed hook command does, waits for the file `go`, runs
+/// the session end, then keeps running.
+const FAKE_AGENT_CLI: &str = r#"#!/usr/bin/env python3
+import os, subprocess, sys, time
+hook = os.environ["CMUX_TUI_HOOK"]
+source, start, end, start_payload, end_payload, go = sys.argv[1:7]
+subprocess.run([hook, source, start], input=start_payload.encode(), stdout=subprocess.DEVNULL)
+print("cli-started", flush=True)
+while not os.path.exists(go):
+    time.sleep(0.05)
+subprocess.run([hook, source, end], input=end_payload.encode(), stdout=subprocess.DEVNULL)
+print("cli-ended", flush=True)
+time.sleep(600)
+"#;
+
+/// The ledger lines of `harness` for `session`.
+fn ledger_lines(harness: &RecoveryHarness, session: &str) -> Vec<serde_json::Value> {
+    let dir = harness.dir.join("ledger");
+    fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "jsonl"))
+        .flat_map(|entry| fs::read_to_string(entry.path()).unwrap_or_default().lines().map(str::to_string).collect::<Vec<_>>())
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(&line).ok())
+        .filter(|line| line["session"] == session)
+        .collect()
+}
+
+/// One agent CLI's session in a pane: its start hook writes a ledger line
+/// and reports the CLI's resume command over OSC 7577 for the CLI's own
+/// process; its end hook, when the person ended it, writes the end and
+/// clears the record.
+fn agent_cli_session_is_recorded(
+    cli: &str,
+    (start, end): (&str, &str),
+    id_key: &str,
+    session: &str,
+    resume: &[&str],
+) {
+    let _exclusive = exclusive_process_test();
+    let harness = resume_harness(&format!("ledger-{cli}"), None, None);
+    let pane = new_pane(&harness, cli);
+    let go = harness.dir.join(format!("go-{cli}"));
+    let cwd = fs::canonicalize(&harness.dir).unwrap().display().to_string();
+    let start_payload = serde_json::json!({id_key: session, "cwd": cwd, "source": "startup"});
+    let end_payload = serde_json::json!({id_key: session, "cwd": cwd, "reason": "prompt_input_exit"});
+    send_line(
+        &harness.socket,
+        pane.surface,
+        &format!(
+            "fake-agent-cli {cli} {start} {end} '{start_payload}' '{end_payload}' '{}'",
+            go.display()
+        ),
+    );
+    let held = wait_records(&harness, &pane.terminal_id, &format!("{cli} reported no resume"), |held| {
+        held.len() == 1
+    });
+    assert_eq!(argv_of(&held[0]), resume, "{cli} resume argv");
+    assert_eq!(held[0]["cwd"].as_str(), Some(cwd.as_str()));
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+    let started = loop {
+        let lines = ledger_lines(&harness, session);
+        if let Some(line) = lines.iter().find(|line| line["event"] == "start") {
+            break line.clone();
+        }
+        assert!(Instant::now() < deadline, "{cli}: no ledger start line");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let expected = serde_json::json!(resume);
+    assert_eq!(started["resume"], expected, "{started}");
+    assert_eq!(started["pid"], held[0]["owner_pid"], "{started}");
+    assert_eq!(started["cmux"]["terminal"].as_str().map(|id| !id.is_empty()), Some(true), "{started}");
+    fs::write(&go, "").unwrap();
+    wait_records(&harness, &pane.terminal_id, &format!("{cli}: the end kept the record"), <[_]>::is_empty);
+    assert!(
+        ledger_lines(&harness, session).iter().any(|line| line["event"] == "end"
+            && line["reason"] == "prompt_input_exit"),
+        "{cli}: no ledger end line"
+    );
+}
+
+/// 11. Claude Code: `claude --resume <id>`.
+#[test]
+fn a_claude_session_is_in_the_ledger_and_resumes_with_claude_resume() {
+    agent_cli_session_is_recorded(
+        "claude",
+        ("SessionStart", "SessionEnd"),
+        "session_id",
+        "6b0f2a1c-5d3e-4f7a-9b8c-0d1e2f3a4b5c",
+        &["claude", "--resume", "6b0f2a1c-5d3e-4f7a-9b8c-0d1e2f3a4b5c"],
+    );
+}
+
+/// 12. Codex: `codex resume <id>`.
+#[test]
+fn a_codex_session_is_in_the_ledger_and_resumes_with_codex_resume() {
+    agent_cli_session_is_recorded(
+        "codex",
+        ("SessionStart", "SessionEnd"),
+        "session_id",
+        "019ad3f0-1111-7222-8333-944455556666",
+        &["codex", "resume", "019ad3f0-1111-7222-8333-944455556666"],
+    );
+}
+
+/// 13. Gemini CLI: `gemini --resume <id>`.
+#[test]
+fn a_gemini_session_is_in_the_ledger_and_resumes_with_gemini_resume() {
+    agent_cli_session_is_recorded(
+        "gemini",
+        ("SessionStart", "SessionEnd"),
+        "session_id",
+        "gem-2f3a4b5c",
+        &["gemini", "--resume", "gem-2f3a4b5c"],
+    );
+}
+
+/// 14. Antigravity (`agy`) with its hooks installed: `agy --conversation <id>`.
+#[test]
+fn an_antigravity_session_is_in_the_ledger_and_resumes_with_agy_conversation() {
+    agent_cli_session_is_recorded(
+        "antigravity",
+        ("SessionStart", "SessionEnd"),
+        "conversation_id",
+        "a12907f0-4506-48bd-abec-f72c05ac2b51",
+        &["agy", "--conversation", "a12907f0-4506-48bd-abec-f72c05ac2b51"],
+    );
+}
+
+/// 15. Cursor Agent: `cursor-agent --resume <id>`.
+#[test]
+fn a_cursor_session_is_in_the_ledger_and_resumes_with_cursor_agent_resume() {
+    agent_cli_session_is_recorded(
+        "cursor",
+        ("sessionStart", "sessionEnd"),
+        "conversation_id",
+        "cur-0d1e2f3a",
+        &["cursor-agent", "--resume", "cur-0d1e2f3a"],
+    );
 }
