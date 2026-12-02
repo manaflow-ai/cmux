@@ -61,28 +61,16 @@ env:
 
 jobs:
   sweep:
-    name: ${{ github.event_name == 'pull_request' && 'sim sweep' || 'acpmux simulation sweep' }} (${{ matrix.faults }}${{ matrix.resend == '0' && ', bare resend' || '' }}${{ matrix.known_gap && ', known gap' || '' }})${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
-    if: ${{ (inputs.only == '' || inputs.only == 'sweep') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    name: ${{ github.event_name == 'pull_request' && 'sim sweep' || 'acpmux simulation sweep' }} (${{ matrix.leg == 1 && 'crash,network' || matrix.leg == 2 && 'crash,network, bare resend, known gap' || 'power, known gap' }})${{ github.event_name == 'pull_request' && ' (advisory)' || '' }}
+    if: ${{ (inputs.only == '' || inputs.only == 'sweep' || inputs.only == 'sweep-1' || inputs.only == 'sweep-2' || inputs.only == 'sweep-3') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 90 }}
     strategy:
       fail-fast: false
       matrix:
-        # The standard faults, and the bare resend the web pane sends (no resend flag), which
-        # holds once the daemon dedupes every logged prompt id (invariants.rs).
-        # A known gap leg runs options that show a gap in invariants.rs KNOWN_GAPS. A seed that
-        # fails only by it (it holds once the gap's cause is taken away) is counted in the
-        # summary, not failed; any other failing seed fails the leg like the standard one.
-        include:
-          - faults: crash,network
-            resend: "1"
-            known_gap: false
-          - faults: crash,network
-            resend: "0"
-            known_gap: true
-          - faults: power
-            resend: "1"
-            known_gap: true
+        # Leg numbers follow the order in post-merge-batch.json. An empty selector
+        # and the legacy "sweep" selector both run the full matrix.
+        leg: ${{ fromJSON(inputs.only == 'sweep-1' && '[1]' || inputs.only == 'sweep-2' && '[2]' || inputs.only == 'sweep-3' && '[3]' || '[1,2,3]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -128,10 +116,11 @@ jobs:
           # Past the per-change window, a new window every run.
           SIM_SEED_BASE: ${{ github.run_number }}0000
           # A dispatch's faults input, else the leg's (the batch caller's inputs carry none).
-          SIM_FAULTS: ${{ inputs.faults || matrix.faults }}
-          SIM_RESEND: ${{ matrix.resend }}
-          # Only a known-gap leg counts a seed that fails by a known gap instead of failing.
-          SIM_KNOWN_GAPS: ${{ matrix.known_gap && '1' || '0' }}
+          SIM_FAULTS: ${{ inputs.faults || (matrix.leg == 3 && 'power') || 'crash,network' }}
+          # Leg 2 uses the web pane's bare resend, without a resend flag.
+          SIM_RESEND: ${{ matrix.leg == 2 && '0' || '1' }}
+          # Legs 2 and 3 count seeds explained by invariants.rs KNOWN_GAPS in the summary.
+          SIM_KNOWN_GAPS: ${{ matrix.leg == 1 && '0' || '1' }}
         run: |
           set -o pipefail
           status=0
