@@ -278,6 +278,35 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn("app red", done.stdout)
         self.assertNotIn("linux red", done.stdout)
 
+    def test_a_controller_error_at_the_submit_is_no_verdict(self):
+        # A 500 (not one of the busy codes 429, 502, 503, 504 that exit 69) at the submit: nothing ran, so no leg
+        # gives a verdict.
+        failed = ("cmux-ci: controller HTTP 500: internal error\n"
+                  "Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md\n")
+        done = self.head_compile("app,linux", self.env((1, failed), (1, failed)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+        self.assertNotIn("app red", done.stdout)
+
+    def test_a_client_that_gave_up_before_the_step_ended_is_no_verdict(self):
+        # cmux-ci's own error (a ValueError, an unreadable answer) exits 1 too; its words start "cmux-ci: ", so an
+        # "error: " inside them is never read as rustc's.
+        gave_up = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\n   Compiling cmux-cloud-api v0.1.0\n"
+                   "cmux-ci: git error: unreadable answer from the controller\n"
+                   "Repair: https://github.com/manaflow-ai/cmuxterm-hq/blob/main/REPAIR.md\n")
+        done = self.head_compile("linux", self.env((1, gave_up)))
+        self.assertEqual(done.returncode, 75, done.stdout)
+        self.assertNotIn("linux red", done.stdout)
+        self.assertIn("never read the step's end", done.stdout)
+
+    def test_a_compile_error_is_red_though_the_step_end_was_lost(self):
+        # rustc named the error before cmux-ci lost the step: the head is red whatever the client said after.
+        lost = ("cmux-ci: step 9f2c41 (light, key head-compile-ffffffffffff)\nerror[E0308]: mismatched types\n"
+                "cmux-ci: controller HTTP 404: no such job\n")
+        done = self.head_compile("linux", self.env((1, lost)))
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("linux red", done.stdout)
+
     def test_a_refused_warm_check_cancels_no_build_leg(self):
         done, output = self.compile_beside(self.env((1, REFUSED)))
         self.assertEqual((done.returncode, output), (0, "red=false"), done.stdout)

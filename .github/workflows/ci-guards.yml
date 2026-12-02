@@ -187,6 +187,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_tui_linux_retry_plan.py
 
+      - name: Validate head compile verdicts (a refused or lost step is never a compile red)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_head_compile.py
+
       - name: Validate scripts keep full clones full
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
