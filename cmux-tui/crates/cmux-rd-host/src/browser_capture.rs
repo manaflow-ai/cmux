@@ -689,7 +689,7 @@ impl Job {
             let surface = surfaces.get_mut(slot)?;
             // Still waiting on the frame port (its Mach port in flight), or the receiver still
             // holds it: this frame is skipped, as a full queue skips one.
-            if !crate::mac::frame_port::in_use(surface.as_ptr()) {
+            if surface.as_ptr() != std::ptr::null_mut() {
                 let counter = u32::try_from(sequence & 0xffff).unwrap_or(0);
                 if let Err(e) = surface.paint(&painter, (width, height), counter, counter) {
                     return Some(e.to_string());
