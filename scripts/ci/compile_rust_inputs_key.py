@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """The input key of cmux-next-fast-gates.yml's `compile (changed cmux-tui crates)`: what its compile reads, as one hash.
 
-The job already reuses a green compile of the same merged tree (`git rev-parse HEAD^{tree}`). That key changes with
-every commit of the base: a base merge, or a land-tier label event whose merge commit took a newer base, compiled the
-same crates from the same files again, 19-26 min each. #70609's base-merge head and #70747's ready-to-land run
-(2026-12-01, a second 21 min compile of an unchanged head) were the slowest checks of their heads.
+The job reuses a green compile of the same merged tree or selected inputs. Both keys also include the
+base-to-merge change. The base determines which targets get checked and which lint spans belong to the PR,
+so the same merged source can have different verdicts if its base assigns those lines differently.
 
 This key is narrower and still exact: the job compiles the packages `.github/scripts/cmux-tui-clippy-changed.py`
 selects (`--selected-out`: the changed workspace members and every member that depends on one), and what a
@@ -12,15 +11,13 @@ selects (`--selected-out`: the changed workspace members and every member that d
 dependency and the files its sources name (scripts/ci/cargo_test_verdict.py tested_crate_inputs, the reader
 affected_jobs.py routes by), the workspace files (affected-jobs.json `workspace_inputs`: manifest, lock, toolchain,
 cargo and clippy config), every submodule's commit, cargo-hakari's workspace-hack member (named beside the selection over a seeded target),
-and the job's own scripts and workflow. The key hashes the sorted package names and the
-object id of each of those paths at HEAD. Two merged trees with the same key give the compile the same files, so a
-green result of one is the result of the other; a base commit that touches any of them changes the key and the job
-compiles.
+and the job's own scripts and workflow. The key hashes the sorted package names and the object ID of each of
+those paths at HEAD. A base commit that touches none of those paths and leaves the PR's change intact keeps the key.
 
 Anything unread (no names, an unknown package, an unreadable manifest or blob) prints no key, and no key is no reuse.
 Only a pull request run reuses (.github/actions/tree-result): a push to the base, and so every nightly input, compiles.
 
-    compile_rust_inputs_key.py --names FILE [--repo ROOT] [--rev HEAD]
+    compile_rust_inputs_key.py (--names FILE | --merged-tree) --base SHA [--repo ROOT] [--rev HEAD]
 
 Tests: tests/test_ci_compile_rust_inputs_key.py.
 """
@@ -31,6 +28,7 @@ import hashlib
 import json
 import os
 import posixpath
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -42,7 +40,7 @@ import git_tree  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKSPACE = "cmux-tui"
-KEY_VERSION = "compile-rust-inputs-1"
+KEY_VERSION = "compile-rust-inputs-2"
 # cargo-hakari's member: the compile names it beside the selection when the target holds the base seed
 # (cmux-tui-clippy-changed.py seeded_scope), so its manifest is always an input.
 HACK = "cmux-workspace-hack"
@@ -55,7 +53,12 @@ JOB_FILES = (
     "scripts/ci/compile_rust_inputs_key.py",
     "scripts/ci/cargo_test_verdict.py",
     "scripts/ci/affected-jobs.json",
+    ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/tree-result/",
+    "scripts/ci/apt-ensure.sh",
+    "scripts/ci/init-submodule.sh",
+    "scripts/ghostty-zig-version.sh",
+    "scripts/install-zig-ci.sh",
     "scripts/ci/tree_result.py",
 )
 
@@ -84,10 +87,22 @@ def inputs(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]
     return sorted(found)
 
 
-def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]) -> str:
+def git_bytes(repo: Path, *args: str) -> bytes:
+    return subprocess.check_output(["git", "-C", str(repo), *args], timeout=git_tree.GIT_SECONDS)
+
+
+def change_id(repo: Path, base: str, rev: str) -> str:
+    # The raw diff carries paths, modes, and both blobs. This identifies the changed lines without reading
+    # patch bodies or hashing unrelated paths from the base tree.
+    changed = git_bytes(repo, "diff-tree", "--no-commit-id", "-r", "--raw", "-z", "--no-renames", "--no-abbrev",
+                        base, rev, "--")
+    return hashlib.sha256(changed).hexdigest()
+
+
+def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str], change: str) -> str:
     entries = tree.entries()
     names = sorted(set(names))
-    digest = hashlib.sha256(f"{KEY_VERSION}\0{','.join(names)}\0".encode())
+    digest = hashlib.sha256(f"{KEY_VERSION}\0{change}\0{','.join(names)}\0".encode())
     for entry in inputs(tree, names, workspace_inputs):
         path = entry.rstrip("/")
         found = entries.get(path)
@@ -100,22 +115,30 @@ def key(tree: git_tree.GitTree, names: list[str], workspace_inputs: list[str]) -
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--names", type=Path, required=True, help="cmux-tui-clippy-changed.py --selected-out's file")
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--names", type=Path, help="cmux-tui-clippy-changed.py --selected-out's file")
+    scope.add_argument("--merged-tree", action="store_true", help="key the whole merge tree")
+    parser.add_argument("--base", required=True, help="the base used to select targets and attribute lints")
     parser.add_argument("--repo", type=Path, default=ROOT)
     parser.add_argument("--rev", default="HEAD")
     args = parser.parse_args(argv)
     try:
-        names = [n.strip() for n in args.names.read_text(encoding="utf-8").splitlines() if n.strip()]
-        workspace_inputs = json.loads((args.repo / "scripts/ci/affected-jobs.json").read_text(encoding="utf-8"))[
-            "workspace_inputs"]
-        if not names:
-            raise ValueError("no selected packages")
-        with git_tree.GitTree(args.repo, args.rev) as tree:
-            value = key(tree, names, workspace_inputs)
-    except (OSError, ValueError, KeyError, git_tree.Unreadable) as why:  # TOMLDecodeError is a ValueError
+        change = change_id(args.repo, args.base, args.rev)
+        if args.merged_tree:
+            tree_id = git_bytes(args.repo, "rev-parse", "--verify", f"{args.rev}^{{tree}}").decode().strip()
+            value = f"{tree_id}-{change}"
+        else:
+            names = [n.strip() for n in args.names.read_text(encoding="utf-8").splitlines() if n.strip()]
+            workspace_inputs = json.loads((args.repo / "scripts/ci/affected-jobs.json").read_text(encoding="utf-8"))[
+                "workspace_inputs"]
+            if not names:
+                raise ValueError("no selected packages")
+            with git_tree.GitTree(args.repo, args.rev) as tree:
+                value = key(tree, names, workspace_inputs, change)
+    except (OSError, ValueError, KeyError, git_tree.Unreadable, subprocess.SubprocessError) as why:
         print(f"compile_rust_inputs_key: no key ({type(why).__name__}: {why}); the job compiles", file=sys.stderr)
         return 0
-    print(f"{len(names)} selected packages; key {value}")
+    print(f"compile key {value}")
     if "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
             out.write(f"key={value}\n")
