@@ -47,8 +47,8 @@ final class NewTabSparePool {
     private let parking = PageOffscreenParking()
     /// The main window the spare parks in (the key one, or the last key one).
     private(set) weak var target: NSWindow?
-    private let warmTimer = DemandTimer(owner: "NewTabSparePool.warm")
-    private var inputMonitor: Any?
+    /// The pool's own warm after quiet input (one warm per arm: a fire an arm replaced does nothing).
+    private let warm = AgentPaneSpareWarm()
     /// The app's memory pressure events; a warning or critical level drops the spare.
     private let memoryPressure: MemoryPressureEvents
     private var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
@@ -347,13 +347,7 @@ final class NewTabSparePool {
         let web = services.agentTabs.canHostChat && wantsPage
         guard target != nil, web || (wantsNative && nativeSpare == nil) else { return }
         watchMemoryPressure()
-        if inputMonitor == nil {
-            inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) {
-                [weak self] event in
-                self?.armWarmTimer()
-                return event
-            }
-        }
+        warm.watchInput { [weak self] in self?.armWarmTimer() }
         armWarmTimer()
     }
 
@@ -371,15 +365,14 @@ final class NewTabSparePool {
         let launch = !warmedOnce && !usedThisSession
         if launch, shownChats.holds({ AgentPaneShownChatsWait.loading(services.agentTabs.views.values) + shownChats.home(shown: services.windows.shownWorkspaceIDs.allSatisfy { services.workspace(id: $0).map { $0.kind == "home" } ?? true }) }, then: { [weak self] in self?.armWarmTimer() }) { return } // Home's page too (none shown yet: it may come)
         warmedOnce = warmedOnce || launch
-        warmTimer.schedule(after: launch ? Self.openSettle : idleInput) { @MainActor [weak self] in self?.warmNow() }
+        warm.arm(after: launch ? Self.openSettle : idleInput) { [weak self] in self?.warmNow() }
     }
 
     private var wantsPage: Bool { slot.count < (usedThisSession ? slot.capacity : 1) } // a launch loads one page
 
     private func warmNow() {
         if refills.settled() { schedulePrepare() } // the backstop ends an open whose page never reported its frame
-        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
-        inputMonitor = nil
+        warm.stopWatchingInput()
         if pressured { memoryPressure.refresh() } // the kernel's normal event can miss the app (MemoryPressureEvents.refresh): read the level, at a quiet moment
         warmNative()
         guard services.agentTabs.canHostChat else { return }
