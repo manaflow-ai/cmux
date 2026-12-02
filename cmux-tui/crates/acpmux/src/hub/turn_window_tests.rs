@@ -338,3 +338,72 @@ fn turn_window_reads_only_window_lines_for_short_and_long_turns() {
         "TURN_WINDOW_INDEX_BENCH short_parsed={short_parsed}/{short_len} long_parsed={long_parsed}/{long_len}"
     );
 }
+
+/// Filtered turn windows (whose filter omits `user_message`, such as a single-kind or subagent
+/// filter) must still page past a turn whose opener sits before the cursor and whose remaining
+/// prefix holds no matching events, rather than returning `hasMore: false` early.
+#[test]
+fn filtered_turn_window_pages_past_turns_omitting_opener() {
+    let path =
+        std::env::temp_dir().join(format!("acpmux-turn-window-filter-{}", uuid::Uuid::now_v7()));
+    let mut records = Vec::new();
+    let mut seq = 0u64;
+    for turn in 0..4u64 {
+        seq += 1;
+        records.push(EventRecord {
+            seq,
+            at: seq,
+            dir: "mux".into(),
+            kind: "user_message".into(),
+            msg: json!({"text": format!("prompt {turn}")}),
+            ..Default::default()
+        });
+        seq += 1;
+        records.push(EventRecord {
+            seq,
+            at: seq,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({
+                "method": "session/update",
+                "params": {"sessionId": "c", "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": format!("reply {turn}")}}}
+            }),
+            ..Default::default()
+        });
+        if turn != 1 {
+            // Turn 1 has no `tool_call` at all, exercising both an omitted-opener prefix and an
+            // empty-under-filter intermediate turn.
+            seq += 1;
+            records.push(EventRecord {
+                seq,
+                at: seq,
+                dir: "in".into(),
+                kind: "tool_call".into(),
+                msg: json!({
+                    "method": "session/update",
+                    "params": {"sessionId": "c", "update": {"sessionUpdate": "tool_call", "toolCallId": format!("t{turn}"), "title": "ls"}}
+                }),
+                ..Default::default()
+            });
+        }
+    }
+    let hub = filled(&path, &records, 64 << 10);
+    let filter = EventFilter::parse(Some(&json!("tool_call"))).unwrap();
+    let mut cursor = None;
+    let mut seen_seqs = Vec::new();
+    for _ in 0..10 {
+        let w = hub.turn_window("c", cursor, 1, 5000, None, &filter).unwrap();
+        for rec in &w.page.events {
+            seen_seqs.push(rec.seq);
+        }
+        if !w.page.has_more {
+            break;
+        }
+        cursor = w.before;
+    }
+    let _ = std::fs::remove_dir_all(&path);
+    seen_seqs.sort_unstable();
+    let expected: Vec<u64> =
+        records.iter().filter(|r| r.kind == "tool_call").map(|r| r.seq).collect();
+    assert_eq!(seen_seqs, expected, "filtered turn_window dropped older matching turns");
+}
