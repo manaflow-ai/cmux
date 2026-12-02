@@ -25,6 +25,9 @@ SCRIPT = ROOT / "scripts" / "ci" / "head_compile.py"
 def load():
     spec = importlib.util.spec_from_file_location("head_compile", SCRIPT)
     module = importlib.util.module_from_spec(spec)
+    # Registered before it runs: its @dataclass reads the module's namespace through sys.modules (it has
+    # `from __future__ import annotations`), and every HeadCompileTests test errored on load without this.
+    sys.modules["head_compile"] = module
     spec.loader.exec_module(module)
     return module
 
