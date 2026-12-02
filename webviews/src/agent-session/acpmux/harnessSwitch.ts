@@ -206,6 +206,11 @@ type Intent = {
   config: { model?: string; mode?: string; options: Record<string, string> };
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
   tickets: Map<string, Promise<string | undefined>>;
+  /// Picks (`mode`, `config:<id>`) that are a remembered default the person did not make for this
+  /// start (the chat they were on, `defaultMode`/`defaultOptions`). One gesture pays for one ticket
+  /// (AgentPaneUserGestures `consume`), so a second remembered setting often has none: it is then
+  /// not sent, and a refusal of one is never said ("Click the choice again" names no choice here).
+  carried: Set<string>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
   running?: SwitchPort;
   /// A start again after connection loss on a port no reconnect has replaced yet (`retryAfterLoss`);
@@ -462,6 +467,8 @@ export class HarnessSwitch {
     const back = leftHarness === harness ? undefined : this.modes.get(harness);
     const carriedMode = previous?.harness === harness ? previous.config.mode : undefined;
     const startMode = back ?? carriedMode ?? options.defaultMode;
+    // A remembered mode is not this start's own pick: its ticket comes after the held picks'.
+    const rememberedMode = back === undefined && carriedMode === undefined && options.defaultMode !== undefined;
     const intent: Intent = {
       id: ++this.generation,
       harness,
@@ -477,10 +484,11 @@ export class HarnessSwitch {
         ...(startMode ? { mode: startMode } : {}),
       },
       tickets: previous?.harness === harness ? previous.tickets : new Map(),
+      carried: new Set(previous?.harness === harness ? previous.carried : []),
       done,
     };
     // The restored or carried mode takes its gesture ticket now, in the pick's handler.
-    if (startMode && !intent.tickets.has("mode"))
+    if (startMode && !rememberedMode && !intent.tickets.has("mode"))
       intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: startMode } }));
     if (previous) this.retire(previous, false);
     this.modelPick = undefined;
@@ -495,8 +503,16 @@ export class HarnessSwitch {
       existingKeys.includes(configId) ||
       (isEffortOption({ id: configId }) && existingKeys.some((id) => isEffortOption({ id }))) ||
       (isFastModeOption({ id: configId }) && existingKeys.some((id) => isFastModeOption({ id })));
+    // Remembered picks take a ticket only after every pick made for this start: one gesture pays for
+    // one, and a remembered mode taking it left a typed combo's effort refused.
+    if (startMode && rememberedMode && !intent.tickets.has("mode")) {
+      intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: startMode } }));
+      intent.carried.add("mode");
+    }
     for (const [configId, value] of Object.entries(options.defaultOptions ?? {})) {
-      if (!hasOptionKind(configId)) this.holdConfig(intent, configId, value);
+      if (hasOptionKind(configId)) continue;
+      this.holdConfig(intent, configId, value);
+      intent.carried.add(`config:${configId}`);
     }
     if (shown && shownSession && !previous) {
       this.left = shownSession.empty ? { sessionId: shownSession.sessionId, harness: shownSession.harness } : undefined;
@@ -629,6 +645,7 @@ export class HarnessSwitch {
     if (!this.intent) return false;
     this.intent.config = { ...this.intent.config, mode };
     this.intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: mode } }));
+    this.intent.carried.delete("mode");
     this.changed();
     return true;
   }
@@ -668,6 +685,7 @@ export class HarnessSwitch {
       `config:${configId}`,
       this.takeTicket({ method: "session/set_config_option", params: { configId, value } }),
     );
+    intent.carried.delete(`config:${configId}`);
   }
 
   private takeTicket(intent: GestureIntent): Promise<string | undefined> {
@@ -957,6 +975,9 @@ export class HarnessSwitch {
       if (isHostRefusal(error)) this.handlers.notice?.(errorMessage(error));
     };
     const ticket = (key: string) => intent.tickets.get(key) ?? Promise.resolve(undefined);
+    // A remembered pick with no ticket under the gesture rule would only be refused: not sent.
+    const gated = this.handlers.gesture !== undefined;
+    const unpaid = (key: string, t: string | undefined) => gated && t === undefined && intent.carried.has(key);
     // A pick held before the session named its options (a New Tab combo's effort or Fast) goes under
     // the opened session's own option id and value; with no such option or value, or an empty list,
     // it is not sent. If the attach carried no list at all (older acpmux, port that can't read it),
@@ -967,14 +988,20 @@ export class HarnessSwitch {
     // disable a mode, leaving the chat on another with no reason.
     if (mode && mode !== live?.modeId)
       applied.push(
-        ticket("mode")
-          .then((t) => port.setMode(mode, t))
-          .then(
-            () => {
-              settled.mode = { ...(live?.modeId !== undefined && { from: live.modeId }), value: mode };
-            },
-            (error) => this.handlers.notice?.(switchFailedText("mode", mode, error)),
-          ),
+        ticket("mode").then((t) =>
+          unpaid("mode", t)
+            ? undefined
+            : port.setMode(mode, t).then(
+                () => {
+                  settled.mode = { ...(live?.modeId !== undefined && { from: live.modeId }), value: mode };
+                },
+                (error) => {
+                  // The agent's own refusal of a remembered mode is still said; the host's is not.
+                  if (!(intent.carried.has("mode") && isHostRefusal(error)))
+                    this.handlers.notice?.(switchFailedText("mode", mode, error));
+                },
+              ),
+        ),
       );
     for (const [configId, value] of Object.entries(options)) {
       const pick = offered
@@ -985,16 +1012,24 @@ export class HarnessSwitch {
       if (!switchesModel && current === pick.value) continue;
       // The ticket is bound to this config pick. `heldOptionPick` may rename an effort or Fast option
       // to the opened harness's id; the native relay accepts those aliases.
+      const key = `config:${configId}`;
       applied.push(
-        ticket(`config:${configId}`)
-          .then((t) => port.setConfig(pick.configId, pick.value, t))
-          .then(() => {
-            settled.options.push({
-              configId: pick.configId,
-              ...(current !== undefined && { from: current }),
-              value: pick.value,
-            });
-          }, pickRefused),
+        ticket(key).then((t) =>
+          unpaid(key, t)
+            ? undefined
+            : port.setConfig(pick.configId, pick.value, t).then(
+                () => {
+                  settled.options.push({
+                    configId: pick.configId,
+                    ...(current !== undefined && { from: current }),
+                    value: pick.value,
+                  });
+                },
+                (error) => {
+                  if (!intent.carried.has(key)) pickRefused(error);
+                },
+              ),
+        ),
       );
     }
     // Prompts go after the picks, so the first turn runs on what the user chose.

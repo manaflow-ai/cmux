@@ -512,3 +512,80 @@ test("a prompt handed off to an async send stays in rows until the session draws
   expect(observedCounts.slice(firstShown)).not.toContain(0);
   expect(harnessSwitch.view().settling).toBeUndefined();
 });
+
+/// The host's gesture rule (AgentPaneUserGestures `consume`): one gesture pays for one ticket, and a
+/// gated frame with no ticket is refused `transport.gesture_required`.
+function oneGestureHost(calls: string[]) {
+  let paid = false;
+  const refusal = () => Object.assign(new Error("gesture required"), { code: "transport.gesture_required" });
+  const port: SwitchPort = {
+    ...openedPort(calls),
+    setMode: async (mode, ticket) => {
+      if (!ticket) throw refusal();
+      calls.push(`mode ${mode}`);
+    },
+    setConfig: async (configId, value, ticket) => {
+      if (!ticket) throw refusal();
+      calls.push(`config ${configId}=${value}`);
+    },
+  };
+  const gesture = async () => {
+    if (paid) return undefined;
+    paid = true;
+    return "ticket";
+  };
+  return { port, gesture };
+}
+
+test("a new chat's remembered mode and level never say Click the choice again when one gesture pays for one", async () => {
+  // Cmd+N carries the chat you were on (#71718): its mode and its level each took a ticket, the
+  // mode's spent the gesture, and the level went bare: refused, with "Click the choice again to
+  // apply it." over a chat where nothing was clicked.
+  const calls: string[] = [];
+  const notices: string[] = [];
+  const { port, gesture } = oneGestureHost(calls);
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({ gesture, notice: (text) => notices.push(text) });
+  harnessSwitch.connect(port);
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    defaultMode: "bypassPermissions",
+    defaultOptions: { effort: "low" },
+  });
+  const sent = harnessSwitch.send("fix the tests");
+  await started;
+  await sent;
+  expect(notices).toEqual([]);
+  // The gesture pays for the remembered mode; the level with no ticket is not sent.
+  expect(calls).toEqual(["mode bypassPermissions", "send fix the tests"]);
+});
+
+test("a typed combo's level takes the gesture before a remembered mode", async () => {
+  // The person's own pick for this start is paid first; the remembered mode goes without a word.
+  const calls: string[] = [];
+  const notices: string[] = [];
+  const { port, gesture } = oneGestureHost(calls);
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({ gesture, notice: (text) => notices.push(text) });
+  harnessSwitch.connect(port);
+  const started = harnessSwitch.switchTo("claude", "/work", {
+    options: { effort: "low" },
+    defaultMode: "bypassPermissions",
+  });
+  const sent = harnessSwitch.send("fix the tests");
+  await started;
+  await sent;
+  expect(notices).toEqual([]);
+  expect(calls).toEqual(["config effort=low", "send fix the tests"]);
+});
+
+test("a remembered level still goes where no gesture rule applies", async () => {
+  // No native transport (no `gesture` handler): frames are not gated, so the carry-over applies.
+  const calls: string[] = [];
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.connect(openedPort(calls));
+  const started = harnessSwitch.switchTo("claude", "/work", { defaultOptions: { effort: "low" } });
+  const sent = harnessSwitch.send("fix the tests");
+  await started;
+  await sent;
+  expect(calls).toEqual(["config effort=low", "send fix the tests"]);
+});
