@@ -232,9 +232,10 @@ test("TTL: a machine is deleted once its ttlAt passes, and a cleared TTL spares 
 
 test("keep: a kept machine is not idle-paused, until its keep expires", async () => {
   const kept = await newMachine(idle, "kept");
-  const plain = await newMachine(idle, "plain");
-  // A keep that outlasts any slow run of this test: what follows cannot race its expiry.
+  // A keep that outlasts any slow run of this test: what follows cannot race its expiry. It is set before
+  // the second machine boots, so a slow boot cannot let the idle pause reach this one first.
   const long = await call<MachineLifecycleResponse>(idle, "PATCH", `/v1/machines/${kept.id}`, { keepForMs: 3_600_000 });
+  const plain = await newMachine(idle, "plain");
   expect(long.status).toBe(200);
   expect(long.body.machine.keep).toBe(true);
   expect(long.body.keepUntil).toBeGreaterThan(Date.now() + 3_000_000);
