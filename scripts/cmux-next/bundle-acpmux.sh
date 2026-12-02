@@ -11,8 +11,19 @@ resources_dir="${TARGET_BUILD_DIR:?}/${UNLOCALIZED_RESOURCES_FOLDER_PATH:?}"
 dest_dir="$resources_dir/agent-server"
 legacy_bin_dir="$resources_dir/bin"
 
-# Remove any stale acpmux alias from previous builds.
-rm -rf "$legacy_bin_dir/acpmux" "$legacy_bin_dir/acpmux.version"
+# Compatibility shim for bundle manifests/tools that still inspect Contents/Resources/bin/acpmux.
+write_legacy_compat_shim() {
+  mkdir -p "$legacy_bin_dir"
+  cat > "$legacy_bin_dir/acpmux" <<'EOF_COMPAT'
+#!/usr/bin/env bash
+# Compatibility shim forwarding to the bundled cmux agent-server.
+set -euo pipefail
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+exec "$script_dir/../agent-server/run-server.sh" "$@"
+EOF_COMPAT
+  chmod 755 "$legacy_bin_dir/acpmux"
+  cp -f "$dest_dir/agent-server.version" "$legacy_bin_dir/acpmux.version"
+}
 
 src_dir=""
 if [[ -n "${CMUX_AGENT_SERVER_DIR:-}" && -d "${CMUX_AGENT_SERVER_DIR}" ]]; then
@@ -48,6 +59,7 @@ commit=$commit
 source=$source_kind
 mode=agent-engine
 EOF_VERSION
+  write_legacy_compat_shim
   bundled_size="$(du -sh "$dest_dir" 2>/dev/null | awk '{print $1}' || echo unknown)"
   echo "bundled agent-server ($source_kind, $commit, $bundled_size) into $dest_dir"
 elif [[ "${CONFIGURATION:-Debug}" == Release && "${CMUX_AGENT_SERVER_ALLOW_MISSING:-0}" != "1" ]]; then
@@ -67,5 +79,6 @@ commit=$commit
 source=unstaged-debug
 mode=agent-engine
 EOF_VERSION
+  write_legacy_compat_shim
   echo "note: agent-server not staged; wrote debug placeholder at $dest_dir (set CMUX_AGENT_SERVER_DIR or run build-acpmux.sh)"
 fi
