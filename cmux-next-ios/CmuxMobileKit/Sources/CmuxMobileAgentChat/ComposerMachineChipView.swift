@@ -182,7 +182,7 @@ struct CloudMachineCardView: View {
                     }
                 }
             case .unread:
-                Text("mobile.agentChat.machineCard.usageUnread", defaultValue: "No usage reading from this machine yet", bundle: .module)
+                Text(String(localized: "mobile.agentChat.machineCard.usageUnread", defaultValue: "No usage reading from this machine yet", bundle: .module))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("agentChat.composer.machineCard.unread")
@@ -203,7 +203,7 @@ struct CloudMachineCardView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "play.fill")
                             .imageScale(.small)
-                        Text("mobile.agentChat.machineCard.wake", defaultValue: "Wake machine", bundle: .module)
+                        Text(String(localized: "mobile.agentChat.machineCard.wake", defaultValue: "Wake machine", bundle: .module))
                     }
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.primary)

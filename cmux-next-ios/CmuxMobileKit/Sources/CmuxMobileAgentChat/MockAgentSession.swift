@@ -13,7 +13,7 @@ import Foundation
 /// Timing goes through an injected `sleep` so tests can run it instantly.
 @MainActor
 public final class MockAgentSession: AgentSessionSource {
-    public let summary: AgentSessionSummary
+    public private(set) var summary: AgentSessionSummary
     let sleep: @Sendable (Duration) async throws -> Void
     private var continuation: AsyncStream<AgentSessionEvent>.Continuation?
     private var running: Task<Void, Never>?
