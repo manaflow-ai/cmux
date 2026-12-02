@@ -55,8 +55,8 @@ struct TerminalCommitMotionRepaintHoldTests {
         var gridAtFirstPresent: TerminalGridSize??
         /// p2's frames of its new size only (`GHOSTTY_HOST_FRAME_READY`) that presented in the motion.
         var sizeOnly: [String] = []
-        /// Whether Ghostty had drawn a frame of p2's new size only at some step of the motion.
-        var drewSizeOnly = false
+        /// The grids p2's PTY got while the pane moved.
+        var gridsSent = 0
         /// The share of p2's on-screen frame that has text, at each step of the motion (``ink(_:)``).
         var ink: [Double] = []
     }
@@ -83,19 +83,20 @@ struct TerminalCommitMotionRepaintHoldTests {
         }
         defer { presenter.presentingHook = nil }
 
+        let sentBefore = owner.reports.withLock { $0.count }
         rig.model.apply(screens: screens)
         rig.root.syncWithModel()
         _ = await Frames.stepFrame(rig)
         try #require(Self.moves(screen), "SETUP: the change showed in one frame (no motion)")
         var frames = 1
         while Self.moves(screen), frames < 240 {
-            if p2.frameOwnership.inFlight != nil, p2.hostFrame(present: false) == GHOSTTY_HOST_FRAME_READY { motion.drewSizeOnly = true }
             if let ink = ink(p2.presentedFrame) { motion.ink.append(ink) }
             _ = await Frames.stepFrame(rig)
             await Frames.refreshOfTime()
             frames += 1
         }
         try #require(!Self.moves(screen), "SETUP: the motion ran \(frames) frames and did not end")
+        motion.gridsSent = owner.reports.withLock { $0.count } - sentBefore
         // The hold ends with the motion: the new size shows at the next refreshes, repaint or not.
         let shown = await Frames.commits(rig, seconds: 2) { _ in p2.bounds.size != before && Frames.showsItsOwnFrame(rig.sessions[1]) }
         try #require(shown, "p2 kept its size before the change, \(Frames.text(p2.bounds.size)), after the motion ended")
@@ -179,7 +180,8 @@ struct TerminalCommitMotionRepaintHoldTests {
         try #require(inkBefore > 0.005, "SETUP: p2's picture has no text (\(inkBefore))")
 
         let motion = try await Self.run(rig, to: Self.zoomed("p2"))
-        try #require(motion.drewSizeOnly, "SETUP: Ghostty drew no frame of p2's new size only in the motion")
+        // Its erase came while the pane moved: its PTY got the zoomed grid then, with the fix or without it.
+        try #require(motion.gridsSent > 0, "SETUP: p2's PTY got no grid while the pane moved")
         let blank = motion.ink.enumerated().filter { $0.element < inkBefore * 0.25 }
         #expect(blank.isEmpty,
                 "p2 showed an empty terminal in \(blank.count) of the zoom's \(motion.ink.count) frames (text \(blank.prefix(6).map { "frame \($0.offset + 1): \($0.element)" }), \(inkBefore) before the zoom)")
