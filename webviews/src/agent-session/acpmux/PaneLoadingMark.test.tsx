@@ -2,7 +2,7 @@
 // loading spinner or whatever just seems to pop up way too much, where you could instead just simply like not
 // flicker the spinner like that. Just show what should be there."). It shows once the copy is gone and the
 // page still has nothing, and as before after the host's beat when nothing was cached.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, jest, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
@@ -25,6 +25,7 @@ let root: Root | undefined;
 let dom: JSDOM | undefined;
 
 afterEach(async () => {
+  jest.useRealTimers();
   act(() => root?.unmount());
   root = undefined;
   await settleReact();
@@ -51,19 +52,25 @@ async function mount(withCopy: boolean) {
   });
   if (withCopy) win.document.body.append(win.document.createElement(SNAPSHOT_HOST_TAG));
   const { PaneLoadingMark } = await import("./PaneLoadingMark");
+  // The host's beat is the behavior under test: fake timers move the clock past it, so a loaded
+  // runner that wakes late neither fails this nor hides a spinner drawn early.
+  jest.useFakeTimers();
   root = createRoot(win.document.getElementById("root")!);
   act(() => root!.render(<PaneLoadingMark label="Loading" />));
   return win.document;
 }
 
 const spins = (doc: Document) => doc.querySelector(".acpmux-pane-loading")!.children.length > 0;
-// timeout: past the mark's 600 ms beat, as the host's.
-const pastBeat = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 700)));
+// The mark's 600 ms beat, as the host's (AgentPaneLoadingView.markDelay).
+const BEAT_MS = 600;
+const advance = (ms: number) => act(() => void jest.advanceTimersByTime(ms));
 
 test("no spinner while the saved copy shows, and one once it went with nothing drawn", async () => {
   const doc = await mount(true);
-  await pastBeat();
+  advance(BEAT_MS + 100);
   expect(spins(doc)).toBe(false);
+  // Past the beat the copy's removal is what draws it (a MutationObserver), not a timer.
+  jest.useRealTimers();
   await act(async () => {
     doc.querySelector(SNAPSHOT_HOST_TAG)!.remove();
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -74,6 +81,8 @@ test("no spinner while the saved copy shows, and one once it went with nothing d
 test("with nothing cached the spinner shows after the beat, as before", async () => {
   const doc = await mount(false);
   expect(spins(doc)).toBe(false);
-  await pastBeat();
+  advance(BEAT_MS - 1);
+  expect(spins(doc)).toBe(false);
+  advance(1);
   expect(spins(doc)).toBe(true);
 });
