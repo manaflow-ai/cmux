@@ -207,8 +207,9 @@ public final class AgentChatsModel {
 
     /// The next page, after the ones loaded.
     public func loadMore() async {
-        // A search the Mac answers pages its own matches; one on its way reads no page of the list.
-        if let search = shownSearch, found?.search == search || searchingFor == search {
+        // A search the Mac answers pages its own matches; one on its way (or about to be asked)
+        // reads no page of the list.
+        if let search = shownSearch, found?.search == search || searchingFor == search || macSearches {
             await loadMoreFound(search)
             return
         }
@@ -495,8 +496,8 @@ public final class AgentChatsModel {
     }
 
     /// The edge of the Mac's matches for the search shown (`.loading` while its first page is on its
-    /// way, so the list reads no page of its own to look for one); nil when the list shows its own
-    /// pages.
+    /// way, and from the keystroke until the screen asks it, so neither "No Results" from the rows
+    /// held nor a read of the list's own pages comes first); nil when the list shows its own pages.
     private var foundEdge: PagedListEdge? {
         guard let search = shownSearch else { return nil }
         if let found, found.search == search {
@@ -504,8 +505,11 @@ public final class AgentChatsModel {
             if let failure = found.failure ?? found.moreFailure { return .failed(failure) }
             return found.nextCursor == nil ? .end : .more
         }
-        return searchingFor == search ? .loading : nil
+        return searchingFor == search || macSearches ? .loading : nil
     }
+
+    /// The Mac searches its chats itself (an older acpmux does not: the list filters its rows).
+    private var macSearches: Bool { backend?.searchesAgentChats(on: macID) == true }
 }
 
 /// The Mac's matches for a search of its chats (``AgentChatsModel/found``), a page at a time.

@@ -170,6 +170,19 @@ import Testing
         #expect(model.visible.map(\.id) == ["c9990"])
     }
 
+    /// From the keystroke until the screen asks the Mac, the list neither says "No Results" from the
+    /// rows it holds nor reads a page of its own: its edge waits for the Mac.
+    @Test func aSearchNotAskedYetWaitsForTheMac() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        model.query = "zebra"
+        #expect(model.edge == .loading)
+        await model.loadMore()
+        #expect(mac.listReads == 1 && mac.searchReads.isEmpty)
+        await model.searchOnMac()
+        #expect(model.edge == .end && model.visible.isEmpty)
+    }
+
     /// Archived lists the Mac's archived chats, the one near the oldest end too, from one read.
     @Test func theArchivedScopeReadsTheMacsArchivedChats() async {
         let mac = Self.mac()
