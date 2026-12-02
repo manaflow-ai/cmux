@@ -10,5 +10,6 @@ public struct HandlerPlaceholders {
     public static func bind(into registry: ActionRegistry) {
         TerminalToChatPlaceholders.bind(into: registry)
         FloatingPanePlaceholders.bind(into: registry)
+        RemovedFeaturePlaceholders.bind(into: registry)
     }
 }
