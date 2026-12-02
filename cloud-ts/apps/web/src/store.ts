@@ -295,6 +295,16 @@ export class Store {
     this.transport.send({ op: "sub", threadId: id, since: t?.lastSeq ?? 0 });
   }
 
+  /** The server's list has no such thread for this account: drop this browser's copy of it, shown or saved. */
+  forget(id: string) {
+    this.transcripts.delete(id);
+    this.metaOf(id).fromCache = false;
+    try {
+      this.kv?.removeItem(T_KEY(id));
+    } catch {}
+    this.touch(id);
+  }
+
   close(id: string) {
     const meta = this.metaOf(id);
     if (--meta.open > 0 || isLocal(id)) return;

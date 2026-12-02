@@ -46,7 +46,11 @@ export default function ThreadPage({ params }: { params: Record<string, string> 
 
   const machine = thread?.machineId ? lists.machines[thread.machineId] : undefined;
   const busy = view.busy;
-  const missing = !thread && lists.loaded && view.loaded === false && !view.items.length;
+  // The server's list decides. A copy this browser kept (of a deleted thread, or one another account opened here) does not.
+  const missing = !thread && lists.loaded && view.loaded === false && (!view.items.length || view.fromCache);
+  useEffect(() => {
+    if (missing && view.fromCache) store().forget(id);
+  }, [missing, view.fromCache, id]);
 
   if (missing) {
     return (

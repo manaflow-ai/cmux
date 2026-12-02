@@ -1,10 +1,17 @@
 import { useEffect, useState } from "react";
+import { forgetSavedThreads, stopSaving } from "../store.ts";
 import * as accounts from "../api/accounts.ts";
 import { setToken, useResource } from "../api/http.ts";
 import { ErrorNote, useAction } from "../ui.tsx";
 
 // Sign-in: email and password when the server has accounts (`GET /v1/auth/config`), or an API
 // token when it only has token auth. The page stands alone (no data from the signed-in lists).
+
+/** Whoever signs in here may not be who used this browser last: nothing the last account saw is kept. */
+function forgetSaved() {
+  stopSaving();
+  forgetSavedThreads(localStorage, sessionStorage);
+}
 
 export default function SignInPage() {
   const config = useResource("auth.config", accounts.authConfig, 60_000);
@@ -25,6 +32,7 @@ export default function SignInPage() {
     if (!(await act.run(() => how(body)))) return;
     // The answer set the session cookie. A saved token would be sent first and win over it.
     setToken(null);
+    forgetSaved();
     location.assign("/");
   }
 
@@ -62,6 +70,7 @@ export default function SignInPage() {
           onSubmit={(e) => {
             e.preventDefault();
             setToken(tok.trim());
+            forgetSaved();
             location.assign("/");
           }}
         >

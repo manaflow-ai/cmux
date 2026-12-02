@@ -377,3 +377,16 @@ test("signing out forgets the saved threads and drafts, and nothing else", () =>
   expect([...local.m.keys()]).toEqual(["cloud-ts.defaults", "other"]);
   expect([...session.m.keys()]).toEqual(["keep"]);
 });
+
+test("a thread the server's list does not have loses this browser's copy", () => {
+  const kv = new Kv();
+  kv.setItem("cloud-ts.t.th_other", JSON.stringify({ lastSeq: 3, items: [{ k: "user", id: "u1", text: "another account's prompt" }] }));
+  const h = harness(kv);
+  h.store.open("th_other");
+  expect(h.store.view("th_other").fromCache).toBe(true);
+  expect(h.store.view("th_other").items.length).toBe(1);
+  h.store.forget("th_other");
+  expect(h.store.view("th_other").items.length).toBe(0);
+  expect(h.store.view("th_other").fromCache).toBe(false);
+  expect(kv.getItem("cloud-ts.t.th_other")).toBe(null);
+});
