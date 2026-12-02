@@ -24,9 +24,9 @@ export function removeDir(...dirs: (string | undefined)[]) {
   for (const d of dirs) {
     if (!d) continue;
     rmSync(d, { recursive: true, force: true });
-    made.delete(d);
   }
 }
 
-// A last sweep for a run that was cut short before its afterAll (a failed beforeAll, a bail).
+// A last sweep, of everything made: for a run that was cut short before its afterAll (a failed
+// beforeAll, a bail), and for a folder a stopping child process wrote into after it was removed.
 process.on("exit", () => removeDir(...made));
