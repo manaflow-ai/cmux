@@ -132,6 +132,7 @@ import { growToShape, LARGE_IMAGE_SHAPE, type LargeImageRecord, largeImageName, 
 import {
   argValue,
   createVm,
+  createVmRetrying,
   deleteVm,
   firstExec,
   freestyleClient,
@@ -1706,7 +1707,7 @@ async function bakeOn(
   let builder: Awaited<ReturnType<typeof createVm>> | null = null;
   let kept = false;
   try {
-    builder = await createVm(fs, ledger, { name, snapshotId: from, allowUnprefixed: options.promotion || options.prodCopy === true });
+    builder = await createVmRetrying(fs, ledger, { name, snapshotId: from, allowUnprefixed: options.promotion || options.prodCopy === true });
     result.builderVmId = builder.vmId;
     // A layer's builder boots its parent: this is what a chain of snapshots costs per link.
     result.builderFirstExecMs = await firstExec(builder.vm, builder.t0);
