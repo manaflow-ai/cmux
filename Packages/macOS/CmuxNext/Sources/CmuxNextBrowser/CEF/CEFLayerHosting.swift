@@ -102,7 +102,7 @@ final class CEFLayerHosting {
     /// there without 32, so a check for 32 would pass an engine that lacks it (the fork's CMUX-API.md).
     static let resizeFenceForkAPI: Int32 = 34
     /// Off: no resize waits on a page (``ResizeNeverWaitsTests``); `CMUX_CEF_RESIZE_FENCE=1` is a measured arm.
-    nonisolated static let resizeFenceAllowed = ProcessInfo.processInfo.environment["CMUX_CEF_RESIZE_FENCE"] == "1"
+    nonisolated static let resizeFenceAllowed = resizeFenceOn(in: ProcessInfo.processInfo.environment)
     /// The GPU's deadline for a page's frame at its new size, in ms (`CMUX_CEF_RESIZE_FENCE_MS`); 0 takes one refresh of
     /// the fastest display, at least 8 ms. The window's commit waits in the render server at most this and one refresh
     /// more, and the next step's drawing waits on the main thread for it (`CABackingStoreSynchronize`): why it is off.
