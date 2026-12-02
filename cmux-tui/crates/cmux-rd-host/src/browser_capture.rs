@@ -70,8 +70,10 @@ pub const MAX_LIFETIME_MS: u64 = 60_000;
 const MAX_LINE: usize = 64 * 1024;
 /// Captures running at once (a page asks for one; a few tabs may share at once).
 const MAX_STREAMS: usize = 8;
-/// Frames sent and still retained here, so no surface is written while a message naming it is on
-/// its way (the receiver's contract: queue limit 1, a use count on receipt; src/mac/frame_port.rs).
+/// The last frames sent, never written again while listed (ScreenCaptureKit's stay retained here,
+/// the synthetic ring skips their slots), so no surface is written while a message naming it is
+/// on its way (the receiver's contract: queue limit 1, a use count on receipt;
+/// src/mac/frame_port.rs).
 const HELD_FRAMES: usize = 3;
 /// Frame rates a page may ask for.
 const FPS_RANGE: std::ops::RangeInclusive<u32> = 1..=60;
