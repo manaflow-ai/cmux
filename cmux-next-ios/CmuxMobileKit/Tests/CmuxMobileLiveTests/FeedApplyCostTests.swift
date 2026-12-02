@@ -21,10 +21,10 @@ import UIKit
 ///
 /// Opt-in (`CMUX_FEED_APPLY_COST=1`): its 240 lists take 4 to 6.5 minutes of main-thread work, and in the
 /// kit's full run that work landed in FeedWebEngineBoundTests' scroll-in frames, which count all of the main
-/// thread's CPU against 16.7 ms (21 and 33 frames over, ios-fast 46651974696 and 46651671611). Run it alone:
-/// `scripts/ci/cmux-next-ios-sim.sh test only=CmuxMobileLiveTests/FeedApplyCostTests` (the filter sets the
-/// flag; `ios-live test` and `scripts/ci/ios-sim-run` take the same arguments), or by hand
-/// `TEST_RUNNER_CMUX_FEED_APPLY_COST=1 xcodebuild test-without-building ... -only-testing:CmuxMobileLiveTests/FeedApplyCostTests`.
+/// thread's CPU against 16.7 ms (21 and 33 frames over, ios-fast 46651974696 and 46651671611). Run it alone,
+/// on a Mac with an iOS simulator (TEST_RUNNER_ carries the flag to the simulator's test process):
+/// `TEST_RUNNER_CMUX_FEED_APPLY_COST=1 xcodebuild test -scheme CmuxMobileKit-Package -destination 'id=UDID'
+/// -only-testing:CmuxMobileLiveTests/FeedApplyCostTests` in cmux-next-ios/CmuxMobileKit.
 @MainActor @Suite(.serialized, .enabled(if: ProcessInfo.processInfo.environment["CMUX_FEED_APPLY_COST"] == "1",
                                         "runs alone: CMUX_FEED_APPLY_COST=1"))
 struct FeedApplyCostTests {
