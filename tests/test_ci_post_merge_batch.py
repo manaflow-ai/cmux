@@ -1254,7 +1254,10 @@ class EarlyJudgeTest(unittest.TestCase):
         run = next(st for st in job["steps"] if st.get("id") == "judge")["run"]
         self.assertIn('--suites "$POST_MERGE_EARLY_SUITES"', run)
         self.assertIn("inputs.mode != 'probe'", job["if"])
-        self.assertIn("format('{0}', vars.POST_MERGE_EARLY_JUDGE) != '0'", job["if"])
+        # Off unless the variable is '1': the bare `vars.POST_MERGE_EARLY_JUDGE != '0'` it shipped with (#71327)
+        # read the unset variable as 0, so it never ran; this keeps that, opt-in, without the bare-zero read
+        # (tests/test_ci_ios_fast_verdict.py test_no_new_switch_reads_unset_as_zero).
+        self.assertIn("format('{0}', vars.POST_MERGE_EARLY_JUDGE) == '1'", job["if"])
         self.assertIn("!cancelled()", job["if"])
 
     def test_the_final_judge_skips_them_only_after_judge_early_succeeded(self) -> None:
