@@ -1323,7 +1323,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يوجد متصفح في مساحة العمل %@ أو مجموعتها في الشريط الجانبي؛ افتح واحدًا (`cmux browser page new-tab URL`) أو سمِّ واحدة من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "لا يوجد متصفح في مساحة العمل %@ أو مجموعتها في الشريط الجانبي؛ افتح واحدًا (`cmux browser page new-tab URL`) أو سمِّ علامة تبويب من `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "bs": {
@@ -1401,7 +1401,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "В рабочем пространстве %@ и его группе на боковой панели нет браузера; откройте его (`cmux browser page new-tab URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "В рабочем пространстве %@ и его группе на боковой панели нет браузера; откройте новый (`cmux browser page new-tab URL`) или укажите вкладку из `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "th": {
@@ -1419,7 +1419,7 @@
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "У робочому просторі %@ і його групі на бічній панелі немає браузера; відкрийте його (`cmux browser page new-tab URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
+            "value": "У робочому просторі %@ і його групі на бічній панелі немає браузера; відкрийте новий (`cmux browser page new-tab URL`) або вкажіть вкладку з `cmux browser page tabs --all` (`cmux browser tab_… <verb>`)"
           }
         },
         "vi": {

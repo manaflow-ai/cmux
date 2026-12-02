@@ -5744,127 +5744,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud isn't connected (%@), so this chat stays on this Mac."
+            "value": "Cloud isn't connected (%@); quit and reopen cmux, then retry."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud غير متصل (%@)، لذا تبقى هذه المحادثة على هذا الـ Mac."
+            "value": "Cloud غير متصل (%@)؛ أغلق cmux وافتحه من جديد، ثم أعد المحاولة."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud nije povezan (%@), pa ovaj chat ostaje na ovom Macu."
+            "value": "Cloud nije povezan (%@); zatvori i ponovo otvori cmux, pa pokušaj ponovo."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud er ikke forbundet (%@), så denne chat bliver på denne Mac."
+            "value": "Cloud er ikke forbundet (%@); luk og genåbn cmux, og prøv så igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud ist nicht verbunden (%@), daher bleibt dieser Chat auf diesem Mac."
+            "value": "Cloud ist nicht verbunden (%@); beende cmux, öffne es erneut und versuche es dann noch einmal."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud no está conectado (%@), así que este chat se queda en este Mac."
+            "value": "Cloud no está conectado (%@); cierra y vuelve a abrir cmux, y luego reintenta."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud n'est pas connecté (%@), donc cette discussion reste sur ce Mac."
+            "value": "Cloud n'est pas connecté (%@) ; quittez et rouvrez cmux, puis réessayez."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud non è connesso (%@), quindi questa chat resta su questo Mac."
+            "value": "Cloud non è connesso (%@); chiudi e riapri cmux, poi riprova."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud に接続されていないため（%@）、このチャットはこの Mac に残ります。"
+            "value": "Cloud に接続されていません（%@）。cmux を終了して開き直してから、もう一度お試しください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud មិនបានភ្ជាប់ទេ (%@) ដូច្នេះការជជែកនេះនៅលើ Mac នេះ។"
+            "value": "Cloud មិនបានភ្ជាប់ទេ (%@)។ សូមបិទ cmux ហើយបើកវាឡើងវិញ រួចព្យាយាមម្ដងទៀត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud가 연결되어 있지 않아(%@) 이 채팅은 이 Mac에 남습니다."
+            "value": "Cloud가 연결되어 있지 않습니다(%@). cmux를 종료한 뒤 다시 열고 다시 시도하세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud er ikke tilkoblet (%@), så denne chatten blir på denne Macen."
+            "value": "Cloud er ikke tilkoblet (%@); avslutt og åpne cmux på nytt, og prøv igjen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud nie jest połączony (%@), więc ten czat zostaje na tym Macu."
+            "value": "Cloud nie jest połączony (%@); zamknij i ponownie otwórz cmux, a potem spróbuj ponownie."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O Cloud não está conectado (%@), então este chat fica neste Mac."
+            "value": "O Cloud não está conectado (%@); feche e abra o cmux de novo e tente outra vez."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud не подключён (%@), поэтому этот чат остаётся на этом Mac."
+            "value": "Cloud не подключён (%@); закройте и снова откройте cmux, затем повторите попытку."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud ไม่ได้เชื่อมต่อ (%@) แชทนี้จึงอยู่บน Mac เครื่องนี้"
+            "value": "Cloud ไม่ได้เชื่อมต่อ (%@) ให้ปิดแล้วเปิด cmux ใหม่ จากนั้นลองอีกครั้ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud bağlı değil (%@), bu yüzden bu sohbet bu Mac'te kalıyor."
+            "value": "Cloud bağlı değil (%@); cmux'tan çıkıp yeniden açın, sonra tekrar deneyin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud не підключено (%@), тому цей чат залишається на цьому Mac."
+            "value": "Cloud не підключено (%@); закрийте й знову відкрийте cmux, потім спробуйте ще раз."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud chưa được kết nối (%@), nên cuộc trò chuyện này ở lại trên máy Mac này."
+            "value": "Cloud chưa được kết nối (%@); hãy thoát rồi mở lại cmux, sau đó thử lại."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud 未连接（%@），因此此聊天留在这台 Mac 上。"
+            "value": "Cloud 未连接（%@）；请退出并重新打开 cmux，然后重试。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cloud 未連線（%@），因此此聊天會留在這台 Mac 上。"
+            "value": "Cloud 未連線（%@）；請結束並重新打開 cmux，然後重試。"
           }
         }
       }
