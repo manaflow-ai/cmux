@@ -10,6 +10,10 @@ public import AppKit
 /// ps-ps-chr-D-s1). A view shown during the resize (the predicate false again) drops the hold; whoever showed it sized
 /// it. The hold runs from the view's own `viewWillStartLiveResize` to its `viewDidEndLiveResize`, not by
 /// `inLiveResize` alone: the drag's last layout can come after the end while the window still reports the resize.
+/// Through it the view's autoresizing mask is empty, as `withdraw` parks a hidden workspace: in a window whose layout
+/// engine sizes its views, AppKit sets a frame-based subview's frame from its autoresizing-mask constraints in the
+/// layout pass, not through `resize(withOldSuperviewSize:)` (#72708 review), so declining that call alone would hold
+/// only where no engine runs.
 open class LiveResizeHoldingView: NSView {
     /// Whether the view keeps its size through a live resize now: parked (``ParkingContainer``) and not hidden.
     open var holdsSizeInLiveResize: Bool { (self as? any ParkingContainer)?.isParkedOffScreen == true && !isHidden }
@@ -18,10 +22,12 @@ open class LiveResizeHoldingView: NSView {
     private var isHoldingSize = false
     /// The view's live resize ended (`viewDidEndLiveResize`) and no new one started: a later layout holds nothing.
     private var liveResizeEnded = false
+    /// The autoresizing mask the hold emptied at the drag's start, to give back at its end; nil outside a hold.
+    private var heldMask: AutoresizingMask?
 
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {
-            isHoldingSize = false
+            dropHold()
             return super.resize(withOldSuperviewSize: oldSize)
         }
         if window?.inLiveResize == true, !liveResizeEnded {
@@ -30,25 +36,42 @@ open class LiveResizeHoldingView: NSView {
         }
         // A hold whose end never came (no `viewDidEndLiveResize`) takes the superview's whole size: autoresizing would
         // add only this change to the held size.
-        if isHoldingSize { takeHeldSize() } else { super.resize(withOldSuperviewSize: oldSize) }
+        if isHoldingSize || heldMask != nil { takeHeldSize() } else { super.resize(withOldSuperviewSize: oldSize) }
     }
 
     override open func viewWillStartLiveResize() {
         super.viewWillStartLiveResize()
         liveResizeEnded = false
+        guard holdsSizeInLiveResize, heldMask == nil else { return }
+        heldMask = autoresizingMask
+        autoresizingMask = []
     }
 
     override open func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         liveResizeEnded = true
-        guard isHoldingSize else { return }
-        if holdsSizeInLiveResize { takeHeldSize() } else { isHoldingSize = false }
+        guard isHoldingSize || heldMask != nil else { return }
+        if holdsSizeInLiveResize { takeHeldSize() } else { dropHold() }
     }
 
-    /// The size held through the live resize: the superview's, as `addPrewarmedSubview` gives it.
+    /// The size held through the live resize: the superview's, as `addPrewarmedSubview` gives it, then the mask back.
     private func takeHeldSize() {
         isHoldingSize = false
-        guard let superview, frame.size != superview.bounds.size else { return }
-        setFrameSize(superview.bounds.size)
+        if let superview, frame.size != superview.bounds.size { setFrameSize(superview.bounds.size) }
+        giveMaskBack()
+    }
+
+    /// Shown (or hidden) in the drag: whoever showed it sized it, so only the mask goes back.
+    private func dropHold() {
+        isHoldingSize = false
+        giveMaskBack()
+    }
+
+    /// The emptied mask back, unless someone set the view's mask since (`WindowRootView.show` gives a shown view
+    /// its own).
+    private func giveMaskBack() {
+        guard let mask = heldMask else { return }
+        heldMask = nil
+        if autoresizingMask.isEmpty { autoresizingMask = mask }
     }
 }
