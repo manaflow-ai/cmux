@@ -92,7 +92,8 @@ def git(repo: Path, *args: str) -> str:
 
 
 def changed_files(repo: Path, base: str, head: str) -> list[str]:
-    return [p for p in git(repo, "diff", "--no-renames", "--name-only", base, head).splitlines() if p]
+    # Use the same paths as the PR router, including the original bytes of an escaped path.
+    return [p for p in git(repo, "diff", "--no-renames", "--name-only", "-z", base, head).split("\0") if p]
 
 
 def matches(path: str, pattern: str) -> bool:

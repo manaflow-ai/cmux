@@ -181,6 +181,20 @@ def changed_files(cwd: str | None = None) -> list[str] | None:
     return [p for p in out.split("\0") if p]
 
 
+def static_checks_empty_at(files: list[str] | None) -> str:
+    """The checked-out merge SHA when its diff selects no static guard, or empty when the job should check."""
+    if files is None:
+        return ""
+    try:
+        from fast_gate_static_checks import selected
+
+        if not selected(files):
+            return subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
+    except (ImportError, OSError, subprocess.CalledProcessError) as error:
+        print(f"static checks will route in their job ({type(error).__name__})")
+    return ""
+
+
 def matches_filter(config: dict, files: list[str]) -> bool:
     if config.get("skip_docs_only") and docs_only_paths.docs_only(files):
         return False
@@ -1186,6 +1200,7 @@ def write_outputs(start: list[str], why: dict[str, str], files: list[str] | None
         out.write(f"ui_status_description={ui[1]}\n")
         out.write(f"preflight_web={'true' if preflight[0] else 'false'}\n")
         out.write(f"ios_fast_skip={'true' if ios_skip[0] else 'false'}\n")
+        out.write(f"static_checks_empty_at={static_checks_empty_at(files) if 'cmux-next-fast-gates.yml' in start else ''}\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     lines = ["### pr router", "",
              f"changed files: {len(files) if files is not None else 'unknown'}", "",
