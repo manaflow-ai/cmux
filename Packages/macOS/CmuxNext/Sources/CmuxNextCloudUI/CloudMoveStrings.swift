@@ -19,10 +19,10 @@ public struct CloudMoveStrings {
     /// Each chat has its own VM, so this never says a shared pool had none free.
     public static func vmCouldNotStart(cause: String?, detail: String? = nil) -> String {
         switch cause {
-        case "signIn": String(localized: "cloud.move.vmCouldNotStart.signIn", defaultValue: "Its Cloud VM could not start: sign in to cmux Cloud first.", table: "Cloud", bundle: .localizedModule)
-        case "planLimit": String(localized: "cloud.move.vmCouldNotStart.planLimit", defaultValue: "Its Cloud VM could not start: your plan's limit of Cloud machines is reached.", table: "Cloud", bundle: .localizedModule)
-        case "capacity": String(localized: "cloud.move.vmCouldNotStart.capacity", defaultValue: "Its Cloud VM could not start: Cloud has no capacity for it right now. Try again in a moment.", table: "Cloud", bundle: .localizedModule)
-        case "offline": String(localized: "cloud.move.vmCouldNotStart.offline", defaultValue: "Its Cloud VM could not start: this Mac could not reach Cloud.", table: "Cloud", bundle: .localizedModule)
+        case "signIn": return String(localized: "cloud.move.vmCouldNotStart.signIn", defaultValue: "Its Cloud VM could not start: sign in to cmux Cloud first.", table: "Cloud", bundle: .localizedModule)
+        case "planLimit": return String(localized: "cloud.move.vmCouldNotStart.planLimit", defaultValue: "Its Cloud VM could not start: your plan's limit of Cloud machines is reached.", table: "Cloud", bundle: .localizedModule)
+        case "capacity": return String(localized: "cloud.move.vmCouldNotStart.capacity", defaultValue: "Its Cloud VM could not start: Cloud has no capacity for it right now. Try again in a moment.", table: "Cloud", bundle: .localizedModule)
+        case "offline": return String(localized: "cloud.move.vmCouldNotStart.offline", defaultValue: "Its Cloud VM could not start: this Mac could not reach Cloud.", table: "Cloud", bundle: .localizedModule)
         default:
             let base = String(localized: "cloud.move.vmCouldNotStart", defaultValue: "Its Cloud VM could not start.", table: "Cloud", bundle: .localizedModule)
             let trimmed = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
