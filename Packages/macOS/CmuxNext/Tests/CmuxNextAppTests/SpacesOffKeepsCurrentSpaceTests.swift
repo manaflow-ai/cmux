@@ -32,7 +32,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
 
         // cmux.json loses the key (an upgrade to the default-off build): Spaces turns off.
         try await fixture.write("{}")
-        #expect(!windows.spacesOn)
+        #expect(!windows.spacesShown)
         #expect(fixture.state.profileID == Fixture.work, "Spaces off moved the window to \(fixture.state.profileID.rawValue)")
         #expect(fixture.state.workspaceID == "k3", "the selected workspace changed")
         #expect(fixture.shown == ["k2", "k3"], "the window's workspaces changed")
@@ -194,7 +194,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
         let fixture = try await Fixture(settings: "{}")
         defer { fixture.close() }
         let windows = fixture.services.windows, registry = fixture.services.registry
-        #expect(!windows.spacesOn, "the switcher is hidden by default")
+        #expect(!windows.spacesShown, "the switcher is hidden by default")
 
         let listed = Set(RegistryPaletteProvider(registry: registry).makeItems().compactMap(\.actionID))
         for id: ActionID in ["space.new", "space.switch", "space.next", "space.previous", "space.rename", "space.delete",
@@ -220,7 +220,7 @@ struct SpacesOffKeepsCurrentSpaceTests {
 
         // Show Spaces brings the switcher back, and the menu rows with it (two spaces).
         try await fixture.write(#"{"sidebar":{"showSpaces":true}}"#)
-        #expect(windows.spacesOn)
+        #expect(windows.spacesShown)
         windowMenu.update()
         let shownRows = Set(windowMenu.items.filter { !$0.isHidden }.compactMap { $0.representedObject as? String })
         #expect(shownRows.isSuperset(of: ["space.new", "space.previous", "space.next"]), "the Window menu lacks space rows: \(shownRows.sorted())")

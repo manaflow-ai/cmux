@@ -81,7 +81,7 @@ extension WindowManager {
             if home.personal.isLoaded, !home.isProvisional, home.profile(state.profileID) == nil {
                 state.enterProfile(WindowProfiles.fallback(for: state, members: members(), machines: machines) ?? .defaultProfile)
             }
-            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, keeping: !spacesOn ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
+            var visible = WindowProfiles.shown(members(), profile: state.profileID, machines: machines, keeping: !spacesShown ? state.workspaceID.flatMap { pinSelections[$0]?.window == window.id ? $0 : nil } : nil)
             // A window waiting for the workspace it just created in a new
             // or empty room keeps that room (asked only when the room shows nothing).
             if visible.isEmpty, !claims.pending.values.contains(window.id),
@@ -226,9 +226,9 @@ extension WindowManager {
         }
         // A workspace of another room: the window enters that room first, so the selection repair
         // after the move finds it shown there and picks it (Home took a second click otherwise).
-        // Spaces off (#48355): this window keeps its view. A workspace of another space shows in its open window, else
+        // Switcher hidden (#48355): this window keeps its view. A workspace of another space shows in its open window, else
         // opens in a window of its own on its space.
-        if shows, !spacesOn, let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
+        if shows, !spacesShown, let room = WindowProfiles.room(of: workspaceID, current: state.profileID, machines: services.machines) {
             if let owner = openOwner(of: workspaceID), let target = controller(for: owner) { return select(workspaceID, in: target.state, via: "claim") }
             let windowID = UUID().uuidString.lowercased()
             self.state(for: windowID).enterProfile(room)
@@ -306,8 +306,8 @@ extension WindowManager {
         // (New Window opens a new one) used to list them unseen while the window they left closed: in no sidebar.
         // The first that another space shows decides (one still unreported, or already shown here, switches nothing).
         // A window on its own incognito space never leaves it (`switchProfile`).
-        // Spaces off (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
-        if !spacesOn, incognitoSpaces[windowID] == nil, let state = states[windowID] {
+        // Switcher hidden (#48355): the window keeps its view, and workspaces of another space join it (a pin, as Move to Space).
+        if !spacesShown, incognitoSpaces[windowID] == nil, let state = states[windowID] {
             pin(ids, to: state.profileID, selectIn: select ? windowID : nil)
         } else if select, !keepingSpace, incognitoSpaces[windowID] == nil, let state = states[windowID],
            let room = ids.lazy.compactMap({ WindowProfiles.room(of: $0, current: state.profileID, machines: self.services.machines) }).first {

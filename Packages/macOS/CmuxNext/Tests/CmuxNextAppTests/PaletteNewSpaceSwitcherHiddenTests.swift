@@ -27,7 +27,7 @@ struct PaletteNewSpaceSwitcherHiddenTests {
                                               fileURL: file, managedReader: FixedManagedPreferenceReader(ManagedPreferences()), managedWatchFiles: [])
             services.settings = settings
             await settings.reload()
-            #expect(!services.windows.spacesOn, "the switcher is hidden by default")
+            #expect(!services.windows.spacesShown, "the switcher is hidden by default")
 
             let window = try #require(services.windows.active)
             let local = services.machines.local, registry = services.registry
