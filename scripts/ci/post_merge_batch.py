@@ -821,6 +821,17 @@ def waiting_on_runner(jobs: list[dict], now: datetime) -> bool:
                and (now - parse_time(j["created_at"])).total_seconds() / 60 >= QUEUED_STALL_MINUTES for j in jobs)
 
 
+def batch_age_minutes(run: dict, now: datetime) -> float:
+    started = run["created_at"]
+    if int(run.get("run_attempt") or 1) > 1:
+        # A queued retry may not have reported its new start time yet.
+        if run.get("status") == "queued":
+            started = run.get("updated_at") or started
+        else:
+            started = run.get("run_started_at") or started
+    return (now - parse_time(started)).total_seconds() / 60
+
+
 def stalled_batches(runs: list[dict], now: datetime, stall: int, judging=lambda run_id: True,
                     self_run_id: int = 0, waiting=lambda run_id: True) -> list[dict]:
     """The live batch runs (never self_run_id) whose judge job has not started (judging(run id) is False) and that
@@ -830,7 +841,7 @@ def stalled_batches(runs: list[dict], now: datetime, stall: int, judging=lambda 
         return []
 
     def stalled(r: dict) -> bool:
-        age = (now - parse_time(r["created_at"])).total_seconds() / 60
+        age = batch_age_minutes(r, now)
         if age < stall or judging(r["id"]):
             return False
         return age >= max(stall, RUNNING_STALL_MINUTES) or waiting(r["id"])
@@ -933,6 +944,10 @@ def deferred_job(jobs: list[dict]) -> dict | None:
     return None
 
 
+def batch_judged(jobs: list[dict]) -> bool:
+    return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs)
+
+
 def rerun_deferred_jobs(args: argparse.Namespace, runs: list[dict], now: datetime, jobs_of, self_run_id: int = 0) -> list[dict]:
     """Retry a judge with its existing suite results, or retry a plan and its dependents at the original SHA."""
     out = list(runs)
@@ -951,7 +966,8 @@ def rerun_deferred_jobs(args: argparse.Namespace, runs: list[dict], now: datetim
                 return
         out[index] = {**out[index], "status": "queued"}
 
-    plan = None
+    plans = []
+    covered = set()
     for index, r in enumerate(runs):
         age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
         if (r.get("status") != "completed" or r.get("conclusion") != "failure" or r.get("id") == self_run_id
@@ -962,12 +978,19 @@ def rerun_deferred_jobs(args: argparse.Namespace, runs: list[dict], now: datetim
             continue
         if job["name"] == "judge":
             retry(index, job)
-        elif plan is None:
-            plan = (index, job)
+        else:
+            plans.append((index, job))
     # A plan retry can launch a whole batch. Keep it behind any batch already in flight.
-    if plan and not any(is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id for r in out):
-        retry(*plan)
-    return out
+    if plans and not any(is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id for r in out):
+        for index, job in plans:
+            same_sha = (r for r in out if r["id"] != out[index]["id"] and r.get("head_sha") == out[index]["head_sha"]
+                        and is_batch(r) and (r.get("status") == "completed" or r["id"] == self_run_id))
+            if any(r["id"] == self_run_id or batch_judged(jobs_of(r["id"])) for r in same_sha):
+                covered.add(index)
+                continue
+            retry(index, job)
+            break
+    return [r for index, r in enumerate(out) if index not in covered]
 
 
 def cmd_tick(args: argparse.Namespace) -> int:
@@ -991,9 +1014,6 @@ def tick(args: argparse.Namespace) -> int:
     tip = gh_api(f"repos/{args.repo}/commits/{args.branch}")["sha"]
     hourly_kick(args, tip, datetime.now(timezone.utc))
     runs = list_runs(args.repo, args.branch)
-    def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in run_jobs(args.repo, run_id))
-
     self_run_id = int(getattr(args, "self_run_id", 0) or 0)
 
     live_jobs: dict[int, list[dict]] = {}
@@ -1003,6 +1023,9 @@ def tick(args: argparse.Namespace) -> int:
             live_jobs[run_id] = run_jobs(args.repo, run_id)
         return live_jobs[run_id]
 
+    def judged(run_id: int) -> bool:
+        return batch_judged(jobs_of(run_id))
+
     def judging(run_id: int) -> bool:
         return any(j.get("name") == "judge" and j.get("status") in ("in_progress", "completed") for j in jobs_of(run_id))
 
@@ -1011,7 +1034,7 @@ def tick(args: argparse.Namespace) -> int:
     stalled = stalled_batches(runs, now, stall, judging, self_run_id,
                               waiting=lambda run_id: waiting_on_runner(jobs_of(run_id), now))
     for r in stalled:
-        age = (now - parse_time(r["created_at"])).total_seconds() / 60
+        age = batch_age_minutes(r, now)
         # A batch with a job waiting on a runner is bounded by stall at any age; else by the running bound.
         bound = stall if waiting_on_runner(jobs_of(r["id"]), now) else max(stall, RUNNING_STALL_MINUTES)
         how = "force-cancel" if age >= bound + FORCE_CANCEL_AFTER_MINUTES else "cancel"
@@ -1215,7 +1238,7 @@ def cmd_plan(args: argparse.Namespace) -> int:
         return run_jobs(args.repo, run_id, api=api)
 
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
+        return batch_judged(jobs_for(run_id))
 
     try:
         runs = list_runs(args.repo, args.branch, api=api)

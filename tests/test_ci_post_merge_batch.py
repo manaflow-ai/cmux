@@ -181,6 +181,18 @@ class TickTest(unittest.TestCase):
         old = [run(9, "b" * 40, ago(pmb.RUNNING_STALL_MINUTES + 5), status="in_progress")]
         self.assertEqual([r["id"] for r in pmb.stalled_batches(old, now, 200, none_judging, waiting=lambda rid: False)], [9])
 
+    def test_a_fresh_retry_of_an_old_batch_gets_its_own_stall_clock(self) -> None:
+        old = "2026-11-21T07:00:00Z"
+        fresh = "2026-11-21T11:59:00Z"
+        first = run(9, "b" * 40, old, status="in_progress")
+        for status, started in (("queued", old), ("in_progress", fresh)):
+            with self.subTest(status=status):
+                retried = {**first, "status": status, "run_attempt": 2,
+                           "run_started_at": started, "updated_at": fresh}
+                self.assertEqual(pmb.stalled_batches([retried], NOW, 200, lambda rid: False), [])
+                overdue = {**retried, "run_started_at": old, "updated_at": old}
+                self.assertEqual(pmb.stalled_batches([overdue], NOW, 200, lambda rid: False), [overdue])
+
     def test_stall_value(self) -> None:
         self.assertEqual(pmb.stall_minutes(None), pmb.DEFAULT_STALL_MINUTES)
         self.assertEqual(pmb.stall_minutes("bad"), pmb.DEFAULT_STALL_MINUTES)
@@ -2522,6 +2534,24 @@ class PlanDeferTest(unittest.TestCase):
                     self.assertEqual(pmb.cmd_tick(args), result)
                 posts = [call.args[0] for call in api.call_args_list if call.kwargs.get("method") == "POST"]
                 self.assertEqual(posts, [] if live else ["repos/o/r/actions/jobs/77/rerun"])
+
+    def test_tick_skips_a_deferred_plan_covered_by_a_judged_batch_at_the_same_commit(self) -> None:
+        sha = "b" * 40
+        failed = {**run(10, sha, ago(15)), "conclusion": "failure"}
+        plan = {"id": 77, "name": "plan", "conclusion": "failure",
+                "steps": [{"name": pmb.PLAN_DEFER_STEP, "conclusion": "failure"}]}
+        args = Namespace(repo="o/r", branch="feat-cmux-next", window_minutes="120", dry_run=False)
+        for candidate_sha, judge_result, covered in ((sha, "success", True), (sha, "skipped", False),
+                                                     ("c" * 40, "success", False)):
+            with self.subTest(candidate_sha=candidate_sha, judge_result=judge_result):
+                other = run(9, candidate_sha, ago(25))
+                jobs = {9: [{"name": "judge", "conclusion": judge_result}], 10: [plan]}
+                with mock.patch.object(pmb, "gh_api", return_value={"sha": sha}) as api, \
+                        mock.patch.object(pmb, "hourly_kick"), mock.patch.object(pmb, "list_runs", return_value=[failed, other]), \
+                        mock.patch.object(pmb, "run_jobs", side_effect=lambda repo, rid: jobs[rid]), mock.patch("sys.stdout"):
+                    self.assertEqual(pmb.cmd_tick(args), 0)
+                posts = [call.args[0] for call in api.call_args_list if call.kwargs.get("method") == "POST"]
+                self.assertEqual(posts, [] if covered else ["repos/o/r/actions/jobs/77/rerun"])
 
     def test_plan_workflow_has_the_defer_step_and_judges_require_a_plan(self) -> None:
         jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
