@@ -77,16 +77,28 @@ public final class LastKnownListStore {
     }
 
     fileprivate func read<Value: Codable & Sendable>(_ type: Value.Type, at file: URL) -> Value? {
-        if let entry = memory.object(forKey: file as NSURL) { return entry.value as? Value }
+        let metrics = CacheMetrics.shared
+        if let entry = memory.object(forKey: file as NSURL) {
+            let value = entry.value as? Value
+            if value != nil { metrics.hit(.lastKnownList, .memory) } else { metrics.miss(.lastKnownList, .knownAbsent) }
+            return value
+        }
         // A cold first frame needs its own list before it can draw. Subsequent opens read memory.
+        let started = CacheMetrics.now()
         do {
             let value = try io.sync { try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
             memory.setObject(Entry(value), forKey: file as NSURL)
+            metrics.hit(.lastKnownList, .disk)
+            metrics.firstContent("list", readStarted: started, cached: true)
             return value
         } catch CocoaError.fileReadNoSuchFile {
             memory.setObject(Entry(nil), forKey: file as NSURL)
+            metrics.miss(.lastKnownList, .absent)
+        } catch is DecodingError {
+            metrics.miss(.lastKnownList, .unreadable)
         } catch {
             // Protected data may become readable after unlock.
+            metrics.miss(.lastKnownList, .ioError)
         }
         return nil
     }
@@ -94,11 +106,16 @@ public final class LastKnownListStore {
     fileprivate func save<Value: Codable & Sendable>(_ value: Value, at file: URL) {
         memory.setObject(Entry(value), forKey: file as NSURL)
         io.async {
-            guard let data = try? JSONEncoder().encode(value) else { return }
+            guard let data = try? JSONEncoder().encode(value) else {
+                CacheMetrics.shared.writeDropped(.lastKnownList)
+                return
+            }
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                CacheMetrics.shared.wrote(.lastKnownList)
             } catch {
+                CacheMetrics.shared.writeDropped(.lastKnownList)
                 // The in-memory list still works when protected storage or disk space is unavailable.
             }
         }
