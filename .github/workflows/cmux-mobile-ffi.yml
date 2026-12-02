@@ -391,15 +391,17 @@ jobs:
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
           # The runtime and iPhone type come from scripts/ci/ios_sim_runtime.py --prefer-pin: the
           # fleet's pinned runtime when the host has it, else the newest. A host with iOS 27 beside
-          # the pin runs the pin, as every other iOS workflow does (tests/test_ios_sim_runtime.py).
+          # the pin runs the pin, as ios-e2e.yml and first-user-journey-ios.yml do (tests/test_ios_sim_runtime.py).
           read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes \
             | python3 -I "$GITHUB_WORKSPACE/scripts/ci/ios_sim_runtime.py" --prefer-pin)
-          # A device of that type the host already has on that runtime (never another iPhone, such as the
-          # two-display iPhone Duo the helper skips), else a new one.
+          # A stock iPhone of that type the host already has on that runtime, else a new one. Never another type (such as
+          # the two-display iPhone Duo the helper skips), and never another job's own simulator (cmux-e2e-*, fuj-*,
+          # cmux-next-ios-sim-*: each deletes its device when its job ends), so the name starts with iPhone too.
           udid="$(xcrun simctl list devices available -j | RUNTIME="$runtime" DEVTYPE="$devtype" python3 -I -c '
           import json, os, sys
           devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
-          print(next((d["udid"] for d in devices if d.get("deviceTypeIdentifier") == os.environ["DEVTYPE"]), ""))
+          print(next((d["udid"] for d in devices
+                      if d.get("deviceTypeIdentifier") == os.environ["DEVTYPE"] and d.get("name", "").startswith("iPhone")), ""))
           ')"
           if [[ -z "$udid" ]]; then
             echo "no $devtype on $runtime; creating one"
