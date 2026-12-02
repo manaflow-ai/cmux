@@ -763,7 +763,6 @@ dependencies = [
  "cmux-relay-snapshot",
  "cmux-tab-snapshots",
  "cmux-terminal-projection",
- "cmux-transport",
  "cmux-wg",
  "flate2",
  "futures-util",
