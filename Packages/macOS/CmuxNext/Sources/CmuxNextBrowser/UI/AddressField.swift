@@ -13,7 +13,6 @@ final class AddressField: ChromeTextField, OmnibarFieldSurface {
     /// The theme's caret when it reads on the bar, else the primary ink.
     override var themedCaretColor: NSColor { // theme-scoped
         // Chrome's caret is the omnibox text colour.
-        if OmnibarStyle.drawsChromeMaterial { return OmnibarStyle.textPrimary }
         let ink = OmnibarStyle.ink
         return ink.reads(Palette.caret) ? Palette.caret : ink.primaryColor
     }
