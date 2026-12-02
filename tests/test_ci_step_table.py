@@ -579,9 +579,12 @@ class NightlyGateTest(unittest.TestCase):
         # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
                                 "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
+        # A .sh file also routes two land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh) and
+        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script).
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes"]
+        self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
+        self.assertEqual((jobs, only), (["linux"], gates))
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
