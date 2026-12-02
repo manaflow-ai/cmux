@@ -394,6 +394,50 @@ pub fn runs_at(flow: &Flow) -> At {
     }
 }
 
+/// The composer machine chip's move state: decided here from [`Flow`]'s typed [`Step`] and
+/// [`Outcome`] so the webview only turns the key into words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChipState {
+    SettingUp,
+    Copying,
+    Switching,
+    Capturing,
+    Restoring,
+    Partial,
+    Failed,
+}
+
+/// The chip's move state for `flow`: `None` once the move succeeded or was cancelled (the chip
+/// returns to ready), `Failed`/`Partial` on failure (partial once `Sync` began), and the phase
+/// word while moving.
+pub fn chip_state(flow: &Flow) -> Option<ChipState> {
+    match &flow.outcome {
+        Some(Outcome::Live { .. } | Outcome::Cancelled { .. }) => None,
+        Some(Outcome::Failed { step, .. }) => {
+            Some(if *step >= Step::Sync { ChipState::Partial } else { ChipState::Failed })
+        }
+        None => Some(match flow.direction {
+            Direction::ToLocal => {
+                if flow.step >= Step::Commit {
+                    ChipState::Restoring
+                } else {
+                    ChipState::Capturing
+                }
+            }
+            Direction::ToCloud => {
+                if flow.step < Step::Sync {
+                    ChipState::SettingUp
+                } else if flow.step < Step::Freeze {
+                    ChipState::Copying
+                } else {
+                    ChipState::Switching
+                }
+            }
+        }),
+    }
+}
+
 /// The move as the chat draws it: a labelled, bounded progress state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -405,6 +449,9 @@ pub struct View {
     pub to: String,
     /// `moving`, `live`, `failed`, `cancelled`.
     pub state: &'static str,
+    /// The composer machine chip's state key while moving or after a failure; absent once settled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chip_state: Option<ChipState>,
     /// The running step (or the one it ended at).
     pub step: Step,
     pub step_index: usize,
@@ -463,6 +510,7 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         from: flow.from.clone(),
         to: flow.to.clone(),
         state,
+        chip_state: chip_state(flow),
         step,
         step_index: step.index(),
         step_count: Step::ALL.len(),

@@ -43,6 +43,24 @@ const local = (move?: Partial<MoveView>): PlaceState => ({
   ...(move ? { move: { ...MOVE, ...move } } : {}),
 });
 
+test("Rust's move.chipState wins over step-index inference when provided", () => {
+  const fromRust = placeOf({
+    mode: "local",
+    at: "local",
+    move: {
+      session: "s",
+      direction: "toCloud",
+      state: "moving",
+      chipState: "switching",
+      step: "preflight",
+      stepIndex: 0,
+      stepCount: 8,
+    },
+  });
+  expect(fromRust?.move?.chipState).toBe("switching");
+  expect(machineChipState(fromRust)).toBe("switching");
+});
+
 test("a move to Cloud reads Setting up, then Copying files, then Moving", () => {
   expect(machineChipState(local({ step: "machine", stepIndex: 1 }))).toBe("settingUp");
   expect(machineChipState(local({ step: "sync", stepIndex: 2 }))).toBe("copying");
