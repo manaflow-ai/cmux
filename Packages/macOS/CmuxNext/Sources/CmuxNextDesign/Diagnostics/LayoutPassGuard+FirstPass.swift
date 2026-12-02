@@ -63,8 +63,8 @@ extension LayoutPassGuard {
     #endif
 
     /// One view's finished `layout()` (`began`..`ended`), counted, and timed by class while the first pass is attributed.
-    func laid(_ view: NSView, began: Double, ended: Double) {
-        record(view)
+    func laid(_ view: NSView, began: Double, ended: Double, shouldRecord: Bool) {
+        if shouldRecord { record(view) }
         guard firstPass.attributing else { return }
         var children = 0.0
         while let last = firstPass.finished.last, last.began >= began { children += last.seconds; firstPass.finished.removeLast() }
