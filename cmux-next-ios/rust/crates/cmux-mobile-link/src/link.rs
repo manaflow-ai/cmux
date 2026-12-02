@@ -3648,18 +3648,8 @@ mod tests {
         let (phone_out, mac_in) = wire(drop_first);
         let (mac_out, phone_in) = wire(0);
         (
-            LivenessDatagrams {
-                outgoing: phone_out,
-                incoming: phone_in,
-                classes: false,
-                screen: false,
-            },
-            LivenessDatagrams {
-                outgoing: mac_out,
-                incoming: mac_in,
-                classes: false,
-                screen: false,
-            },
+            LivenessDatagrams { outgoing: phone_out, incoming: phone_in, classes: false, screen: false },
+            LivenessDatagrams { outgoing: mac_out, incoming: mac_in, classes: false, screen: false },
         )
     }
 
@@ -3864,7 +3854,12 @@ mod tests {
         let (phone, mac) = pair();
         let (outgoing, mut sent) = mpsc::channel::<Vec<u8>>(8);
         let (deliver, incoming) = mpsc::channel(8);
-        phone.attach_liveness_datagrams(LivenessDatagrams { outgoing, incoming, classes: false, screen: false });
+        phone.attach_liveness_datagrams(LivenessDatagrams {
+            outgoing,
+            incoming,
+            classes: false,
+            screen: false,
+        });
         deliver.send(liveness_datagram(DATAGRAM_PING, 7, 2)).await.unwrap();
         let pong = tokio::time::timeout(Duration::from_secs(2), sent.recv()).await.expect("a pong").unwrap();
         assert_eq!(parse_liveness_datagram(&pong), Some((DATAGRAM_PONG, 7, 2)));

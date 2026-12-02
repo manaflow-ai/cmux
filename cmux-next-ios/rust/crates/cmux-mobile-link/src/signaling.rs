@@ -857,7 +857,9 @@ impl Shared {
                 }
                 if !matches!(
                     envelope.payload,
-                    SignalPayload::WebrtcOffer { .. } | SignalPayload::WgInit { .. } | SignalPayload::TailnetInit { .. }
+                    SignalPayload::WebrtcOffer { .. }
+                        | SignalPayload::WgInit { .. }
+                        | SignalPayload::TailnetInit { .. }
                 ) {
                     tracing::debug!(
                         session = envelope.session_id,

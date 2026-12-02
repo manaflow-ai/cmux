@@ -1574,7 +1574,10 @@ mod tests {
         let metered = r#"{"t":"metered","addresses":["198.51.100.4:61000"]}"#;
         assert!(serde_json::from_str::<RoamMessage>(metered).is_err());
         let endpoints = r#"{"t":"endpoints","generation":3,"endpoints":["203.0.113.7:40000"]}"#;
-        assert!(matches!(serde_json::from_str::<RoamMessage>(endpoints).unwrap(), RoamMessage::Endpoints { .. }));
+        assert!(matches!(
+            serde_json::from_str::<RoamMessage>(endpoints).unwrap(),
+            RoamMessage::Endpoints { .. }
+        ));
         assert!(matches!(
             serde_json::from_str::<RoamMessage>(r#"{"t":"ack","generation":3}"#).unwrap(),
             RoamMessage::Ack { generation: 3 }

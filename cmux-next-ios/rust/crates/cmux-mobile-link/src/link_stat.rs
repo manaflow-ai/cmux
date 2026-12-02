@@ -392,7 +392,8 @@ pub fn spawn(
                 cellular(),
             );
             let Some(stat) = stat else { return };
-            let stat = stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait());
+            let stat =
+                stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait());
             if !send(&signaling, &stat).await || reason == Reason::End {
                 return;
             }

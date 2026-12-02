@@ -671,7 +671,18 @@ impl TurnCarrier {
             None => watch::channel(false).1,
         };
         tracing::info!(%relayed, server = server.address, transport = ?server.transport, "TURN allocation for WireGuard");
-        Ok(Self { relayed, transport: server.transport, queue, inbound, tasks, relay, client, conn, dead, counts })
+        Ok(Self {
+            relayed,
+            transport: server.transport,
+            queue,
+            inbound,
+            tasks,
+            relay,
+            client,
+            conn,
+            dead,
+            counts,
+        })
     }
 
     /// What this carrier carried so far.
