@@ -16,18 +16,26 @@ enum ControlSessions {
     }
 
     static func sessions(machines: MachineRegistry) -> [ControlSessionInfo] {
-        let daemons = machines.daemons
-        let names = daemons.map { machineName($0, machines: machines) }
-        let qualifiers = ControlSessionNaming.shared.qualifiers(zip(daemons, names).map { daemon, name in
-            ControlSessionNaming.Candidate(id: key(daemon), name: qualifierName(machine: name, session: sessionLabel(daemon)))
-        })
-        return zip(daemons, names).map { daemon, name in
+        let count = 1 + machines.cloud.count + machines.ssh.count + machines.servers.count
+        var sessions: [ControlSessionInfo] = []
+        var candidates: [ControlSessionNaming.Candidate] = []
+        sessions.reserveCapacity(count)
+        candidates.reserveCapacity(count)
+        machines.forEachDaemon { daemon in
             let id = key(daemon)
-            return ControlSessionInfo(
-                id: id, qualifier: qualifiers[id] ?? id, machineID: daemon.machineID, machineName: name,
+            let name = machineName(daemon, machines: machines)
+            candidates.append(.init(id: id, name: qualifierName(machine: name, session: sessionLabel(daemon))))
+            sessions.append(.init(
+                id: id, qualifier: id, machineID: daemon.machineID, machineName: name,
                 sessionName: daemon.identity?.session, isHome: daemon.isLocal, state: state(daemon.store.connectionState),
-                transport: transport(daemon, machines: machines))
+                transport: transport(daemon, machines: machines)))
         }
+        let qualifiers = ControlSessionNaming.shared.qualifiers(candidates)
+        for index in sessions.indices {
+            let id = sessions[index].id
+            sessions[index].qualifier = qualifiers[id] ?? id
+        }
+        return sessions
     }
 
     /// The session name a qualifier shows: the daemon's own, except for this
