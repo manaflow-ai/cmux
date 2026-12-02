@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PageClient } from "../shared/pageClient";
+import { Button } from "../../ui/Button";
+import { Tooltip } from "../../ui/Tooltip";
 import { SkillsOps, type DirectoryEntry, type DirectoryResult, type Harness, type SkillKind } from "./types";
 
 const harnesses: Harness[] = ["claude", "codex", "pi", "opencode"];
@@ -83,13 +85,19 @@ export function SkillsPage({
         />
         <div className="skills-filters">
           {(["all", "skill", "mcp"] as const).map((value) => (
-            <button key={value} className={kind === value ? "is-active" : ""} onClick={() => setKind(value)}>
+            <Button
+              key={value}
+              variant={kind === value ? "solid" : "ghost"}
+              size="sm"
+              aria-pressed={kind === value}
+              onClick={() => setKind(value)}
+            >
               {value === "all"
                 ? "Everything"
                 : value === "mcp"
                   ? "MCP servers"
                   : `${value[0].toUpperCase()}${value.slice(1)}s`}
-            </button>
+            </Button>
           ))}
         </div>
       </section>
@@ -139,13 +147,15 @@ function EntryCard({
       <footer>
         <div className="skills-harnesses" aria-label="Supported harnesses">
           {entry.targets.map((harness) => (
-            <span key={harness} className={entry.installed[harness] ? "is-installed" : ""} title={labels[harness]}>
-              {labels[harness][0]}
-            </span>
+            <Tooltip key={harness} label={labels[harness]}>
+              <span className={entry.installed[harness] ? "is-installed" : ""} aria-label={labels[harness]}>
+                {labels[harness][0]}
+              </span>
+            </Tooltip>
           ))}
         </div>
-        <button
-          className="skills-action"
+        <Button
+          size="sm"
           disabled={busy}
           onClick={() => onAction(installed.length === entry.targets.length ? "remove" : "install")}
         >
@@ -156,7 +166,7 @@ function EntryCard({
               : installed.length
                 ? "Sync"
                 : "Install"}
-        </button>
+        </Button>
       </footer>
     </article>
   );
