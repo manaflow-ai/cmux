@@ -571,6 +571,60 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         }
     }
 
+    /// Recovers after any drop: the network goes dark with no path event for
+    /// any length past the Rust link's 45 s keepalive (1, 2, 5, 10, 30 min),
+    /// so the old link closes and the machine is deep in its retry backoff
+    /// (30 s steps, each dial hanging 25 s on the dead path) when the network
+    /// comes back. `backoff`: only the backoff brings it back (up to a step
+    /// plus a hung dial late). `watch`: the network-return watch (Rust
+    /// `net_return`, one connect a second while a link is down) sees the
+    /// return on its next beat and sends `.networkChanged`, which redials at
+    /// once even over a dial hanging on the dead path. Bound: one beat, one
+    /// service round trip and one dial after the network is back, whatever
+    /// the blackout's length.
+    @Test func cellRecoversAfterAnyLengthBlackout() {
+        let lost: Duration = .seconds(5)
+        let detected = lost + LinkController.heartbeat + LinkController.probeTimeout + LinkController.probeGrace
+        let keepalive: Duration = .seconds(45)
+        let returnBeat: Duration = .seconds(1)
+        let returnRTT: Duration = .milliseconds(100)
+        let bound = returnBeat + returnRTT + dialTime + .milliseconds(50)
+        for minutes in [1, 2, 5, 10, 30] {
+            // Off the watch's beat, so the beat wait is not zero.
+            let back = lost + .seconds(minutes * 60) + .milliseconds(370)
+            let world = World(
+                dial: { t in t >= lost && t < back ? (false, .seconds(25), timeoutReason) : (true, dialTime, "") },
+                linkCarries: { t in t < lost || t >= back },
+                linkClosesAt: lost + keepalive
+            )
+            var beat = lost
+            while beat < back { beat += returnBeat }
+            let seen = beat + returnRTT
+            for variant in ["backoff", "watch"] {
+                var external: [(Duration, LinkMachine.Event)] = [
+                    (.zero, .target(studio)),
+                    (detected, .probeFailed(generation: 1, reason: timeoutReason)),
+                ]
+                if variant == "watch" { external.append((seen, .networkChanged)) }
+                var timeline = Timeline()
+                timeline.run(world: world, external: external, until: back + .seconds(120))
+                let resumed = timeline.connected(after: back).map { $0 - back }
+                report("network_blackout_any_length", "\(minutes)min-\(variant)", [
+                    "blackout_s": minutes * 60, "rust_keepalive_s": 45,
+                    "flowing_after_back_ms": (resumed?.seconds ?? -1) * 1000,
+                    "dials": timeline.dials,
+                ])
+                #expect(resumed != nil, "\(minutes) min \(variant): never connected again")
+                // The retries stay bounded while dark: about one per backoff step plus a hung dial.
+                #expect(Double(timeline.dials) <= Double(minutes * 60) / 25 + 8,
+                        "\(minutes) min \(variant): \(timeline.dials) dials")
+                if variant == "watch", let resumed {
+                    #expect(resumed <= bound, "\(minutes) min: flowing \(resumed) after the network was back")
+                }
+            }
+        }
+    }
+
     /// `cellNetworkBlackoutWithNoPathEvent` with the link's numbers from a
     /// phone link profile (cmux-fault's `link-profiles.json`: `lte`,
     /// `lossy-3`, `lossy-10`), idle and under a long stream. A virtual-clock
