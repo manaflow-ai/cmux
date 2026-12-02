@@ -11,22 +11,43 @@ import UIKit
 /// rows on screen (the rest when they scroll in). With exact heights for every row
 /// (`estimatedRowHeight = 0`) the table asked all N heights on every load and height change, and
 /// a width change laid out and reconfigured all N rows.
+///
+/// UIKit's prefetch lays rows out too, whenever its update cycle has idle time
+/// (`-[UITableView _updateCycleIdleUntil:]`), which the other suites in the process decide: a pass may
+/// include it or not (6647838b: a rotation laid out 24 rows at 1,000 events and 5 at 10,000, the 19 being
+/// UIKit's prefetch around the 5 on screen; #66553's list with these suites did the same, 25 vs 4). So
+/// the list's own layouts and the prefetch's are counted apart, each with its own bound flat in N: the
+/// list's are the same few at any length, the prefetch's never more than the overscan budget, none of
+/// them built on the main thread, and the main thread's share of the prefetch (the handler and the hop
+/// back that stores the layouts) bookkeeping: less than half the CPU time of the layouts it had built
+/// off the main thread, so counting the prefetch apart hides no main-thread work.
 @MainActor @Suite(.serialized) struct FeedVisibleRowsTests {
     /// Budgets for one load or one event, flat in N. A phone screen shows about ten rows; UIKit
     /// asks a row's height more than once per pass and prefetches about a screen ahead.
     static let heightBudget = 200
     static let layoutBudget = 80
+    /// The main thread's CPU time in a phase's prefetch, at most this share of the layouts' own CPU
+    /// time off the main thread, plus `prefetchMainSlack` ms for a batch of one or two rows.
+    static let prefetchMainShare = 0.5
+    static let prefetchMainSlack = 0.5
 
+    /// `laidOut`: the list's own layouts (its apply, its batches, a height the table asked); `prefetched`:
+    /// the layouts UIKit's prefetch asked for, `prefetchedOnMain` of them built on the main thread, and
+    /// `prefetchMainMs` the main thread's CPU time in the prefetch.
     struct Counts: CustomStringConvertible {
-        var heights = 0, laidOut = 0, reconfigured = 0, configured = 0, estimates = 0
+        var heights = 0, laidOut = 0, prefetched = 0, prefetchedOnMain = 0, reconfigured = 0, configured = 0, estimates = 0
+        var prefetchMainMs = 0.0, prefetchBuildMs = 0.0
         var description: String {
-            "heights=\(heights) laidOut=\(laidOut) reconfigured=\(reconfigured) configured=\(configured) estimates=\(estimates)"
+            "heights=\(heights) laidOut=\(laidOut) prefetched=\(prefetched) prefetchedOnMain=\(prefetchedOnMain) "
+                + String(format: "prefetchMainMs=%.2f prefetchBuildMs=%.2f ", prefetchMainMs, prefetchBuildMs)
+                + "reconfigured=\(reconfigured) configured=\(configured) estimates=\(estimates)"
         }
 
         static func - (a: Counts, b: Counts) -> Counts {
-            Counts(heights: a.heights - b.heights, laidOut: a.laidOut - b.laidOut,
-                   reconfigured: a.reconfigured - b.reconfigured, configured: a.configured - b.configured,
-                   estimates: a.estimates - b.estimates)
+            Counts(heights: a.heights - b.heights, laidOut: a.laidOut - b.laidOut, prefetched: a.prefetched - b.prefetched,
+                   prefetchedOnMain: a.prefetchedOnMain - b.prefetchedOnMain, reconfigured: a.reconfigured - b.reconfigured,
+                   configured: a.configured - b.configured, estimates: a.estimates - b.estimates,
+                   prefetchMainMs: a.prefetchMainMs - b.prefetchMainMs, prefetchBuildMs: a.prefetchBuildMs - b.prefetchBuildMs)
         }
     }
 
@@ -48,8 +69,9 @@ import UIKit
     }
 
     static func counts(_ list: FeedListController) -> Counts {
-        Counts(heights: list.heightQueries, laidOut: list.rowsLaidOut, reconfigured: list.rowsReconfigured, configured: list.cellsConfigured,
-               estimates: list.estimateQueries)
+        Counts(heights: list.heightQueries, laidOut: list.rowsLaidOut - list.rowsPrefetched, prefetched: list.rowsPrefetched,
+               prefetchedOnMain: list.prefetchLaidOutOnMain, reconfigured: list.rowsReconfigured, configured: list.cellsConfigured,
+               estimates: list.estimateQueries, prefetchMainMs: list.prefetchMainCPU * 1000, prefetchBuildMs: list.prefetchBuildCPU * 1000)
     }
 
     /// Runs layout passes until the list has applied everything and shows `rows` events (bounded).
@@ -145,6 +167,14 @@ import UIKit
         print("FEED-COUNTS n=1000 load{\(small.load)} visibleChange{\(small.visibleChange)} hiddenChange{\(small.hiddenChange)} resize{\(small.resize)}")
         print("FEED-COUNTS n=10000 load{\(large.load)} visibleChange{\(large.visibleChange)} hiddenChange{\(large.hiddenChange)} resize{\(large.resize)}")
         for (n, r) in [(1_000, small), (10_000, large)] {
+            // UIKit's prefetch, in every phase: rows around the screen, never a share of the list, laid out
+            // off the main thread, the main thread's part of it bookkeeping.
+            for (phase, counts) in [("load", r.load), ("one change", r.visibleChange), ("an off-screen change", r.hiddenChange), ("a resize", r.resize)] {
+                #expect(counts.prefetched <= Self.layoutBudget, "n=\(n) \(phase): UIKit prefetched \(counts.prefetched) rows")
+                #expect(counts.prefetchedOnMain == 0, "n=\(n) \(phase): \(counts.prefetchedOnMain) prefetched rows laid out on the main thread")
+                #expect(counts.prefetchMainMs <= counts.prefetchBuildMs * Self.prefetchMainShare + Self.prefetchMainSlack,
+                        "n=\(n) \(phase): the prefetch of \(counts.prefetched) rows took \(counts.prefetchMainMs) ms of the main thread, its layouts \(counts.prefetchBuildMs) ms off it")
+            }
             // Heights and layouts on load: the rows in view and the overscan.
             #expect(r.load.heights <= Self.heightBudget, "n=\(n) load asked \(r.load.heights) heights")
             #expect(r.load.laidOut <= Self.layoutBudget, "n=\(n) load laid out \(r.load.laidOut) rows")
@@ -159,6 +189,8 @@ import UIKit
             #expect(r.hiddenChange.heights <= Self.heightBudget, "n=\(n) an off-screen change asked \(r.hiddenChange.heights) heights")
             // A width change: the rows on screen, once.
             #expect(r.resize.laidOut <= Self.layoutBudget, "n=\(n) a resize laid out \(r.resize.laidOut) rows")
+            #expect(r.resize.laidOut + r.resize.prefetched <= Self.layoutBudget,
+                    "n=\(n) a resize laid out \(r.resize.laidOut) rows and UIKit prefetched \(r.resize.prefetched)")
             #expect(r.resize.reconfigured <= Self.layoutBudget, "n=\(n) a resize reconfigured \(r.resize.reconfigured) rows")
             #expect(r.resize.configured <= Self.layoutBudget, "n=\(n) a resize configured \(r.resize.configured) cells")
             #expect(r.resize.heights <= Self.heightBudget, "n=\(n) a resize asked \(r.resize.heights) heights")
