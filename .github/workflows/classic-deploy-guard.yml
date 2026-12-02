@@ -17,7 +17,7 @@ name: classic deploy guard
 # push, and its own guard run has finished: commits production serves have shipped and are not judged again, so
 # a refused commit that went live before its cancel passes the next push unless production is rolled back
 # first. The docs caller judges from its own last green docs-channels run. workflow_dispatch judges one commit
-# and never cancels anything (a dry run).
+# and never cancels anything (a dry run). A passed push run then makes sure Vercel deploys the push (`ensure`).
 on:
   push:
     branches: [main]
@@ -60,7 +60,7 @@ jobs:
   guard:
     name: classic-deploy-guard
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    timeout-minutes: 10
+    timeout-minutes: 20 # the check, then the ensure step (its own 6 min)
     permissions:
       actions: read # the last green push run: the baseline every later commit is judged from
       contents: read
@@ -110,6 +110,25 @@ jobs:
           VERCEL_TOKEN: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_TOKEN || '' }}
           VERCEL_ORG_ID: ${{ github.event_name != 'workflow_dispatch' && secrets.VERCEL_ORG_ID || '' }}
         run: python3 scripts/ci/classic_deploy_guard.py check --repo "$REPOSITORY" --before "$BEFORE" --after "$AFTER" --baseline "$BASELINE" --baseline-workflow "$BASELINE_WORKFLOW"
+
+      # From 2026-11-22 Vercel's Git integration made no deployment at all for most main pushes (cmux.com stayed
+      # on 435d8365 for hours; closing #50837 and reconnecting the Git links did not help, #72717). After a passed
+      # push run, wait for Vercel's own production deployment of the push and create it from Git when none came, for
+      # cmux.com and for cmux-staging, whose production target also follows main (deploy_guard.ensure_projects).
+      - name: Make sure Vercel deploys the approved push
+        if: ${{ success() && github.event_name == 'push' && inputs.role != 'docs' && github.repository_owner == 'manaflow-ai' }}
+        # The push is approved either way: an unreadable Vercel or GitHub answer here warns, and the run stays green
+        # (a green push run is the next run's baseline).
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          REPOSITORY: ${{ github.repository }}
+          REPOSITORY_ID: ${{ github.event.repository.id }}
+          AFTER: ${{ github.event.after }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+        run: python3 scripts/ci/classic_deploy_guard.py ensure --repo "$REPOSITORY" --repo-id "$REPOSITORY_ID" --sha "$AFTER" --wait 180
 
       - name: Cancel the refused Vercel production deployment
         if: ${{ failure() && steps.check.outcome == 'failure' && github.event_name == 'push' && inputs.role != 'docs' }}
