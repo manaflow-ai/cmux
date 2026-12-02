@@ -173,12 +173,11 @@ public struct PagedListLabRoot: View {
             operation("Move", "move") {
                 if let id = probe.readingID?.base as? Int { source.moveToNewest(id) }
             }
-            operation("Grow", "grow") {
-                let items = model.items
-                if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index > 0 {
-                    source.grow(items[index - 1].id)
-                }
-            }
+            // The row right above the reading row: the row the top edge cuts, when one is cut.
+            operation("Grow", "grow") { growAbove(by: 1) }
+            // A row above that, out of view (what Grow grew before the reading row became the first
+            // whose top is in view; review r2 of #71347, L4).
+            operation("Above", "above") { growAbove(by: 2) }
             operation("Insert", "insert") { source.insertNewest() }
             // A newest row 2.5 s from now: a test rests a finger on the list before it lands.
             operation("Later", "later") {
@@ -195,6 +194,14 @@ public struct PagedListLabRoot: View {
         .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("lab.ops")
+    }
+
+    /// Grows the row `rows` rows above the reading row.
+    private func growAbove(by rows: Int) {
+        let items = model.items
+        if let id = probe.readingID?.base as? Int, let index = items.firstIndex(where: { $0.id == id }), index >= rows {
+            source.grow(items[index - rows].id)
+        }
     }
 
     private func operation(_ title: String, _ id: String, _ action: @escaping () -> Void) -> some View {

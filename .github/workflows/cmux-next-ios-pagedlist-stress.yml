@@ -152,15 +152,20 @@ jobs:
           runtime="${picked%% *}"
           line="$(xcrun simctl list runtimes available | grep -F -- "$runtime" | head -1)"
           echo "simulator: ${picked#* * } on ${line:-$runtime}, host $(hostname -s)" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The run step takes this exact build, so the two picks can't differ. A run name is fixed
+          # before any step, so the runtime is shown at the top of the run page as a notice.
+          build="$(xcrun simctl list -j runtimes | python3 -I -c 'import json, sys; w = sys.argv[1]; print(next((r.get("buildversion", "") for r in json.load(sys.stdin)["runtimes"] if r.get("identifier") == w), ""))' "$runtime")"
+          echo "runtime=$build" >> "$GITHUB_OUTPUT"
+          echo "::notice title=PagedList stress simulator::${picked#* * } on ${line:-$runtime}, host $(hostname -s)"
       # The fleet's own step: its simulator set, Debug app, UI tests and evidence folder
       # (artifacts/ios-sim). Its exit is the XCTest result, hitches included, so it only
       # records it; the gate below decides.
       - name: Run PagedListStressUITests
         # 22 cases took about 45 min on an M4 Pro mini; the perl alarm leaves the steps after time to report.
         timeout-minutes: 130
-        # The phone and runtime "Pick the simulator" checked.
+        # The phone and runtime "Pick the simulator" checked: the runtime build it chose.
         env:
-          CMUX_CI_IOS_SIM_RUNTIME: ${{ inputs.runtimes }}
+          CMUX_CI_IOS_SIM_RUNTIME: ${{ steps.pick.outputs.runtime || inputs.runtimes }}
           STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
         run: |
           set +e
