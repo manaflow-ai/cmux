@@ -1012,7 +1012,8 @@ pub fn expected_size(which: &str, max_width: Option<u32>) -> Option<(u32, u32)> 
     })
 }
 
-/// `main` (menu bar), left-to-right index, or `id:<n>` CGDirectDisplayID (virtual).
+/// `main` (menu bar), left-to-right index, `id:<n>` CGDirectDisplayID (virtual; the main display
+/// when n is gone), or `only:<n>` (that display or an error; src/mac/display_pick.rs).
 fn pick(displays: &[(Id, u32)], which: &str) -> Res<(Id, u32)> {
     if displays.is_empty() {
         return Err(crate::permissions::no_display_here().into());
