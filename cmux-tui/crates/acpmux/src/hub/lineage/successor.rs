@@ -152,7 +152,7 @@ fn shape(m: &SessionMeta, cfg: &Config) -> Shape {
         // What it ran last (a launcher reload or a fallback since may have changed it).
         launcher: argv.first().cloned(),
         model: current_model(m),
-        effort: current_effort(m).or_else(|| current_option(m, "reasoning_effort")),
+        effort: current_effort(m),
         autocompact: autocompact(argv, &envs),
     }
 }
@@ -164,7 +164,7 @@ fn harness_copy(m: &SessionMeta) -> HarnessCopy {
         preset: m.preset.clone(),
         model: current_model(m),
         // Claude's Ultracode is an effort here (`claude_stdio` takes `effort=ultracode`).
-        effort: current_effort(m).or_else(|| current_option(m, "reasoning_effort")),
+        effort: current_effort(m),
     }
 }
 

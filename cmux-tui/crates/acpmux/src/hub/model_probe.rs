@@ -353,11 +353,14 @@ impl Hub {
                     }
                     Err(_) => {
                         tracing::warn!(agent = %name, "model probe timed out");
-                        hub.record_probe_error(
-                            &name,
-                            "the model probe timed out after 60 s".into(),
-                        )
-                        .await;
+                        let has_models = hub.model_lists.acp(&name).is_some_and(|l| !l.is_empty());
+                        if should_record_probe_timeout(wait, has_models) {
+                            hub.record_probe_error(
+                                &name,
+                                "the model probe timed out after 60 s".into(),
+                            )
+                            .await;
+                        }
                     }
                 }
             }));
@@ -758,6 +761,13 @@ impl Drop for EndGroupOnDrop {
             }
         }
     }
+}
+
+/// Whether a 60 s model probe timeout should be recorded in `probe_errors`.
+/// A background revalidation timeout on a busy machine must not poison a harness that already
+/// serves a valid model list (which would mark it unavailable in pickers and disable warm spares).
+pub(super) fn should_record_probe_timeout(wait: bool, has_cached_models: bool) -> bool {
+    wait || !has_cached_models
 }
 
 /// Who a probe is for: `wait` (a refresh someone waits on) is a person's.

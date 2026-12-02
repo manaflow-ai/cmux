@@ -44,10 +44,7 @@ impl Hub {
     /// harness, model, effort and title. `asked` is the model and effort the start asked for.
     fn subsession_fields(m: &SessionMeta, asked: (Option<&str>, Option<&str>)) -> Value {
         let link = m.subsession.as_ref();
-        let effort = super::model_options::current_effort(m).or_else(|| {
-            let id = super::model_options::resolve_config_id(m, "effort");
-            super::model_options::current_option(m, &id)
-        });
+        let effort = super::model_options::current_effort(m);
         let title = m.title.as_deref().unwrap_or(&m.name);
         json!({
             "childSessionId": m.id,

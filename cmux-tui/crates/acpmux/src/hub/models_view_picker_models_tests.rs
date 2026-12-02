@@ -170,3 +170,49 @@ fn a_later_dated_variant_is_not_a_newer_release() {
     assert_eq!(release_line("gpt-6.1-sol-healthcare"), "gpt-sol-healthcare");
     assert_eq!(release_line("gpt-5.6"), "gpt");
 }
+
+#[test]
+fn reported_bare_antigravity_models_receive_catalog_metadata() {
+    let catalog = crate::catalog::schema::parse(
+        &serde_json::to_vec(&json!({
+            "schemaVersion": 1,
+            "generatedAt": "2026-12-01T00:00:00.000Z", "source": "live",
+            "harnesses": [{
+                "id": "gemini",
+                "name": "Gemini CLI",
+                "brand": "gemini",
+                "families": ["gemini"],
+                "modelSource": "catalog",
+                "models": [
+                    {"id": "gemini-4-neon", "ref": "google/gemini-4-neon", "name": "Gemini 4 Neon", "shortName": "4 Neon"}
+                ]
+            }],
+            "models": {
+                "google/gemini-4-neon": {
+                    "name": "Gemini 4 Neon",
+                    "contextWindow": 1048576,
+                    "maxOutput": 65536,
+                    "reasoning": true,
+                    "toolCall": true,
+                    "input": ["text", "image", "pdf"]
+                },
+                "anthropic/claude-opus-5-5": {
+                    "name": "Claude Opus 5.5",
+                    "contextWindow": 1000000,
+                    "reasoning": true
+                }
+            },
+            "providers": {"google": {"name": "Google"}, "anthropic": {"name": "Anthropic"}}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let neon = reported_json(&("gemini-4-neon".into(), "Gemini 4 Neon".into()), &catalog);
+    assert_eq!(neon["contextWindow"], 1048576);
+    assert_eq!(neon["maxOutput"], 65536);
+    assert_eq!(neon["reasoning"], true);
+    assert_eq!(neon["toolCall"], true);
+    let opus = reported_json(&("claude-opus-5-5".into(), "Claude Opus 5.5".into()), &catalog);
+    assert_eq!(opus["contextWindow"], 1000000);
+    assert_eq!(opus["reasoning"], true);
+}

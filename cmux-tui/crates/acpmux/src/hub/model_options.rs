@@ -25,13 +25,17 @@ pub fn current_option(m: &SessionMeta, id: &str) -> Option<String> {
         .and_then(|o| o.get("currentValue").and_then(Value::as_str).map(str::to_owned))
 }
 
-/// The effort a Claude Code session (re)starts with: its Reasoning level, or
-/// `ultracode` while that switch is on.
+/// The session's current reasoning/thinking effort: Claude Code's `ultracode`
+/// while that switch is on, else the value of its effort config option
+/// (`effort`, `reasoning_effort`, Antigravity's `thought_level`/`thinking_level`,
+/// or any option in the `thought_level` category).
 pub fn current_effort(m: &SessionMeta) -> Option<String> {
     if current_option(m, crate::claude_stdio::ULTRACODE_OPTION).as_deref() == Some("on") {
         return Some("ultracode".into());
     }
-    current_option(m, "effort")
+    let options = m.config_options.as_deref().and_then(Value::as_array)?;
+    let id = effort_option_id(options)?;
+    current_option(m, &id)
 }
 
 /// The effort a Claude Code process is spawned with (`--effort`): the one it reported, else a

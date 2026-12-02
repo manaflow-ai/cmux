@@ -685,3 +685,11 @@ async fn record_and_clear_probe_error_announces_harness_changes() {
     h.clear_probe_error("acme").await;
     assert!(changes.try_recv().is_err());
 }
+
+#[test]
+fn background_probe_timeout_does_not_poison_cached_models() {
+    assert!(!should_record_probe_timeout(false, true));
+    assert!(should_record_probe_timeout(false, false));
+    assert!(should_record_probe_timeout(true, true));
+    assert!(should_record_probe_timeout(true, false));
+}
