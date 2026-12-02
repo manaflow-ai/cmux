@@ -421,16 +421,31 @@ def judge_step(repo: Repo, walker: Walker, step: dict, env: dict[str, str], work
                 if added_deleted:
                     return True, f"{path} runs over every tracked file and this diff adds or deletes {sorted(added_deleted)[0]}"
                 return True, f"{path} lists every tracked file"
+    # The glob, directory and spelled-name reasons below are broad (BROAD_REASON defers them to the post-merge batch
+    # under --pr-scope), with two exceptions worded so they stay on the pull request. A file this diff adds or deletes
+    # is what a detector that lists a glob, a directory or a map of paths checks, so the PR that adds it runs it
+    # (base red 2026-11-30: PRs added benches the docs/benches/coverage-map.md test lists, tt-bench-coverage-map was
+    # deferred as "coverage-map.md names ...", and the map went red on feat-cmux-next for 27 h). And a glob the test
+    # file itself lists is what that test reads, not a reach through a helper (tests/test_ios_sim_runtime.py lists
+    # .github/workflows/*.y*ml: a PR editing cmux-mobile-ffi.yml to max() the runtime list landed green the same way).
+    added = added_deleted or set()
+    broad = ""
     for path, reach in reaches.items():
         for pattern in reach.globs:
             regex = glob_regex(pattern)
             for name in sorted(changed):
                 if regex.match(name):
-                    return True, f"{path} lists {pattern}, which matches {name}"
+                    if name in added:
+                        return True, f"this diff adds or deletes {name}, which {path} lists by {pattern}"
+                    if path in tests:
+                        return True, f"its test {path} lists {pattern}, which matches {name}"
+                    broad = broad or f"{path} lists {pattern}, which matches {name}"
         for directory in reach.dirs:
             for name in sorted(changed):
                 if name.startswith(directory + "/"):
-                    return True, f"{path} reads directory {directory}, which holds {name}"
+                    if name in added:
+                        return True, f"this diff adds or deletes {name}, which {path} reads in directory {directory}"
+                    broad = broad or f"{path} reads directory {directory}, which holds {name}"
     # A path the walker does not follow: a changed file any input of the closure spells out by path or file name,
     # a data file (scripts/ci/check-paths.txt naming a script) as much as code. A path that ends in another file's
     # path, or a bare name in code prose, does not count (names_path).
@@ -439,7 +454,11 @@ def judge_step(repo: Repo, walker: Walker, step: dict, env: dict[str, str], work
         for name in sorted(changed):
             why = names_path(text, path, name)
             if why:
-                return True, f"{path} {why}"
+                if name in added:
+                    return True, f"this diff adds or deletes {name}, which {path} {why.split(' ', 1)[0]}"
+                broad = broad or f"{path} {why}"
+    if broad:
+        return True, broad
     if unresolved:
         return False, (f"none of its declared inputs ({', '.join(declared[:3])}{' ...' if len(declared) > 3 else ''}; "
                        f"{DECLARED}) nor its {len(inputs)} resolved inputs changed; declared because {unresolved}")
