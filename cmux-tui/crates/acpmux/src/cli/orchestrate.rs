@@ -64,6 +64,7 @@ pub(crate) fn terminal_notify(title: &str, body: &str) {
 /// there a timeout where it can always check again at some point"): an hour, as `pr-wait`'s.
 pub(crate) const WAIT_BOUND_S: u64 = 3600;
 
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct WaitOpts {
     pub sessions: Vec<String>,
     pub until: Vec<String>,

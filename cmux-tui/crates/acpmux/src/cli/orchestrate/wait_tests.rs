@@ -104,12 +104,9 @@ async fn matching_wait_includes_name_resolution_in_its_timeout() {
         client,
         WaitOpts {
             sessions: vec!["name".into()],
-            until: vec![],
-            all: false,
             timeout: Some(1),
-            print: false,
-            notify: false,
             matcher: Some(Matcher::Text("absent".into())),
+            ..Default::default()
         },
         true,
     )
@@ -173,12 +170,10 @@ async fn wait_timeout_reports_the_stalled_phase() {
             client,
             WaitOpts {
                 sessions: vec!["name".into()],
-                until: vec![],
-                all: false,
                 timeout: Some(1),
                 print: true,
-                notify: false,
                 matcher: match_text.then(|| Matcher::Text("absent".into())),
+                ..Default::default()
             },
             true,
         )
@@ -264,12 +259,9 @@ async fn matching_wait_reads_delayed_mesh_reply_after_snapshot() {
         client,
         WaitOpts {
             sessions: vec!["holder/s".into()],
-            until: vec![],
-            all: false,
             timeout: Some(3),
-            print: false,
-            notify: false,
             matcher: Some(Matcher::Regex(regex::Regex::new("^LATE-REPLY$").unwrap())),
+            ..Default::default()
         },
         true,
     )
