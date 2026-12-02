@@ -2426,6 +2426,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     prepared = None
     step_env = None
     page_log = None
+    steps_ok = False
 
     def copy_of(app: Path):
         """A fresh side copy of APP, launched: its pid, control socket and repaint watch."""
@@ -2542,14 +2543,17 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
                                               env=step_env, prepared=prepared) if kit is not None
                                 else run_steps(steps, pid, sock, side.app(), out, shoot))
+            steps_ok = len(receipt["steps"]) == len(steps)
+            if not steps_ok:
+                receipt["errors"].append(f"recorded {len(receipt['steps'])} of {len(steps)} steps")
             for index, result in enumerate(receipt["steps"], 1):
                 if not result.get("ok"):
+                    steps_ok = False
                     receipt["errors"].append(f"step {index} ({result.get('name') or result.get('kind')}): failed")
-            if len(receipt["steps"]) != len(steps):
-                receipt["errors"].append(f"recorded {len(receipt['steps'])} of {len(steps)} steps")
         if video is not None:
             video = stop_video(video, receipt, side, phases)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        steps_ok = False
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
     finally:
         if video is not None and video.running:
@@ -2576,7 +2580,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
     looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
-    return finish(out, receipt, phases, began, EXIT_LOOKED if looked and not receipt["errors"] else EXIT_FAILED)
+    return finish(out, receipt, phases, began, EXIT_LOOKED if looked and steps_ok else EXIT_FAILED)
 
 
 def resolve_tree(planned: dict, source: str) -> Path | None:
