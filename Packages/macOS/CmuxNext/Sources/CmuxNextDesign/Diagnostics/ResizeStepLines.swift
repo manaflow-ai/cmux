@@ -81,7 +81,9 @@ nonisolated final class ResizeStepLines: Sendable {
 
     /// The lines written as `logger`'s debug messages, with ``defaultCapacity`` or a bench's own (``benchCapacity``).
     static func logging(to logger: Logger) -> ResizeStepLines {
-        ResizeStepLines(capacity: benchCapacity ?? defaultCapacity) { text in logger.debug("\(text, privacy: .public)") }
+        ResizeStepLines(capacity: benchCapacity ?? defaultCapacity) { text in
+            logger.debug("\(text, privacy: .public)")
+        }
     }
 
     /// DEBUG and bench builds: `CMUX_NEXT_RESIZE_LOG_CAPACITY` (a positive line count) sets a small queue, so a
