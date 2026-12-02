@@ -224,24 +224,17 @@ export const groupKey = (family: Pick<QuickFamily, "id" | "group" | "starred" | 
   return tabOfAgent(family.id) ?? brand ?? family.id;
 };
 
-/// Harnesses that run another brand's models as a route of that brand's tab: Antigravity is
-/// Google's agent for Gemini models, so it is a route of the Gemini tab beside Gemini CLI, never a
-/// second tab (Lucas 2026-11-25: "we should probably just have the gemini symbol"). Keyed by the
-/// harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark: both draw Gemini's.
+/// Harnesses that share another brand's rail tab: Antigravity is a route of the Gemini tab beside
+/// Gemini CLI, never a second tab (Lucas 2026-11-25: "we should probably just have the gemini
+/// symbol"). Keyed by the harness's agent (`agy`, `antigravity`, `antigravity-acp`), not its mark:
+/// both draw Gemini's. Each route still lists every model its harness reports (including Claude
+/// and GPT-OSS models offered by `agy`).
 const TAB_OF_AGENT: Readonly<Record<string, string>> = { antigravity: "gemini", agy: "gemini" };
 
 const tabOfAgent = (id: string | undefined) => {
   const agent = agentKey(id);
   return agent && Object.hasOwn(TAB_OF_AGENT, agent) ? TAB_OF_AGENT[agent] : undefined;
 };
-
-/// The brand whose tab the harness `id` is a route of, when that is another product's
-/// (Antigravity: Gemini). Its menu then lists only that brand's models there: agy also serves
-/// Claude Opus and Sonnet and GPT-OSS, which are no Gemini models (Lucas 2026-11-25: "no bleeding
-/// through other harnesses").
-export function hostTabBrand(id: string | undefined): string | undefined {
-  return tabOfAgent(id);
-}
 
 /// One tab of the symbols row: a model family and its routes (transports, logins, launch setups),
 /// never a tab per route.
