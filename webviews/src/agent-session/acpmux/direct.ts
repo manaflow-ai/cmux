@@ -17175,7 +17175,12 @@ export class AcpmuxDirectClient {
     if (held) return held;
     for (const [cachedKey, events] of this.indexedPageData) {
       if (!cachedKey.startsWith(prefix) || events.length === 0) continue;
-      if (events[0]!.seq <= seq && events.at(-1)!.seq >= seq && events.some((event) => event.seq === seq)) {
+      if (
+        events[0]!.seq <= seq &&
+        events.at(-1)!.seq > seq &&
+        events.some((event) => event.seq === seq) &&
+        events.some((event) => event.seq > seq && event.kind === "user_message")
+      ) {
         return Promise.resolve(events);
       }
     }

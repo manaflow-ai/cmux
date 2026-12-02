@@ -153,3 +153,55 @@ test("two prompts in the same 240-seq bucket do not collide when a byte-capped s
   expect(internal.firstSeq).toBe(earlier);
   client.close();
 });
+
+test("cached slice reuse skips a prompt sitting at the tail edge without a complete turn", async () => {
+  clock = new VirtualClock().install();
+  const events: EventRecord[] = [];
+  let seq = 1;
+  let at = clock.now;
+  const push = (kind: string, msg: Record<string, unknown>) => {
+    events.push({ sessionId: SESSION, seq: seq++, at: (at += 10), dir: "mux", kind, msg });
+  };
+  for (let i = 1; i <= 40; i++) {
+    push("user_message", { text: `Turn ${i}` });
+    push("agent_message_chunk", { text: `Reply ${i}` });
+    push("turn_completed", {});
+  }
+  const daemon = new FakeDaemon();
+  daemon.add(
+    { sessionId: SESSION, cwd: "/home/dev/x", title: "x", harness: "claude", status: "idle", updatedAt: clock.now },
+    [...events],
+  );
+  const { client } = await connectClient(daemon, SESSION, clock);
+  const internal = client as any;
+  const prompts = events.filter((e) => e.kind === "user_message");
+  const p1 = prompts[0]!.seq;
+  const p2 = prompts[1]!.seq;
+  const p3 = prompts[2]!.seq;
+
+  // Seed a cached slice that holds p1 + its reply, p2 + its reply, and ends RIGHT ON p3 (no reply for p3).
+  const key = `${SESSION}:${internal.selectionGeneration}:${p1}`;
+  const truncatedSlice = events.filter((e) => e.seq >= p1 && e.seq <= p3);
+  internal.indexedPages.set(key, Promise.resolve(truncatedSlice));
+  internal.indexedPageData.set(key, truncatedSlice);
+
+  const calls: Array<{ afterSeq?: number; beforeSeq?: number }> = [];
+  const origTyped = internal.typed.bind(internal);
+  internal.typed = (method: string, params: any) => {
+    if (method === "_acpmux/events") calls.push({ afterSeq: params?.afterSeq, beforeSeq: params?.beforeSeq });
+    return origTyped(method, params);
+  };
+
+  // p2 has a full turn inside the cached slice (followed by user_message p3) -> 0 RPC cache hit.
+  const hitPage = await internal.indexedPage(p2);
+  expect(hitPage.some((e: EventRecord) => e.seq === p2)).toBe(true);
+  expect(calls.length).toBe(0);
+
+  // p3 sits at the tail edge with no reply -> must NOT reuse truncatedSlice; fetches forward starting at p3.
+  const freshPage = await internal.indexedPage(p3);
+  expect(calls.length).toBe(1);
+  expect(calls[0]!.afterSeq).toBe(p3 - 1);
+  expect(calls[0]!.beforeSeq).toBeUndefined();
+  expect(freshPage.some((e: EventRecord) => e.seq === p3 + 1 && e.kind === "agent_message_chunk")).toBe(true);
+  client.close();
+});
