@@ -1,11 +1,11 @@
 // l10n-allow-file: test fixtures, not shipped UI.
-// Regression tests for switching workspaces without focusing the chat WebView:
-// 1. A local chat that becomes visible (`visibilitychange`) while unfocused still updates
-//    `lastNewChatPlace`, `lastPick` and `newChatMode`, so Cmd+N does not stay stuck on Cloud.
-// 2. A cold local chat that loads while already visible (unfocused) carries over its place,
-//    model, effort and mode once its options arrive.
-// 3. A hidden workspace never overwrites the remembered chat, and an unfocused visible sibling
-//    whose options already loaded does not clobber a focused chat on background updates.
+// Cmd+N starts as the chat the person last sent in, not the one they are looking at (Austin 2026-12-01:
+// "instead of cmd N doing it from the last selected workspace, maybe we just do the last used one
+// instead ... for cloud and local stuff"):
+// 1. Showing a chat's workspace (`visibilitychange`) or focusing it notes nothing; a send in it notes
+//    its place, agent, model, level, mode and folder.
+// 2. A send in another chat on the page notes nothing for this one.
+// 3. A send notes the chat as it is then (options that loaded after it showed).
 // 4. `useLastNewChatPlace` updates live when another page writes `cmux.agentPane.lastNewChatPlace`
 //    (the `storage` event).
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
@@ -24,6 +24,8 @@ let visibility: DocumentVisibilityState = "hidden";
 const store = new Map<string, string>();
 
 let useSelectedChatPick: typeof import("../src/agent-session/acpmux/selectedChatPick").useSelectedChatPick;
+let announceChatSent: typeof import("../src/agent-session/acpmux/selectedChatPick").announceChatSent;
+let startedProjectChoices: typeof import("../src/agent-session/acpmux/newtab/startedProject").startedProjectChoices;
 let noteSelectedChat: typeof import("../src/agent-session/acpmux/selectedChatPick").noteSelectedChat;
 let lastNewChatPlace: typeof import("../src/agent-session/acpmux/lastNewChatPlace").lastNewChatPlace;
 let useLastNewChatPlace: typeof import("../src/agent-session/acpmux/lastNewChatPlace").useLastNewChatPlace;
@@ -61,6 +63,8 @@ beforeAll(async () => {
     localStorage: localStorageMock,
     addEventListener: dom.window.addEventListener.bind(dom.window),
     removeEventListener: dom.window.removeEventListener.bind(dom.window),
+    dispatchEvent: dom.window.dispatchEvent.bind(dom.window),
+    CustomEvent: dom.window.CustomEvent,
     IS_REACT_ACT_ENVIRONMENT: true,
   };
   for (const [key, value] of Object.entries(replacements)) {
@@ -68,7 +72,10 @@ beforeAll(async () => {
     scope[key] = value;
   }
   host = dom.window.document.getElementById("root")!;
-  ({ useSelectedChatPick, noteSelectedChat } = await import("../src/agent-session/acpmux/selectedChatPick"));
+  (dom.window as unknown as Record<string, unknown>).cmuxAcpmuxActions = { "newTab.remember": async () => undefined };
+  ({ useSelectedChatPick, noteSelectedChat, announceChatSent } =
+    await import("../src/agent-session/acpmux/selectedChatPick"));
+  ({ startedProjectChoices } = await import("../src/agent-session/acpmux/newtab/startedProject"));
   ({ lastNewChatPlace, useLastNewChatPlace } = await import("../src/agent-session/acpmux/lastNewChatPlace"));
   ({ lastPick } = await import("../src/agent-session/acpmux/lastPick"));
   ({ newChatModeFor, resetNewChatModesForTests } = await import("../src/agent-session/acpmux/newChatMode"));
@@ -105,8 +112,18 @@ function ChatProbe({ chat, sessionId }: { chat: Parameters<typeof useSelectedCha
   return null;
 }
 
-test("switching to a warm local workspace via sidebar (visible without focus) overrides prior Cloud place", async () => {
-  // User was previously on a Cloud chat.
+const LOCAL_FOLDER = "/Users/cmux/cmuxterm-hq/worktree";
+const localChat = {
+  harness: "antigravity",
+  model: "gemini-4-neon",
+  effort: "medium",
+  mode: "full-access",
+  optionsLoaded: true,
+  folder: LOCAL_FOLDER,
+  place: { kind: "local" as const },
+};
+
+function sentInCloudBefore() {
   noteSelectedChat({
     harness: "claude",
     model: "claude-opus-5-5",
@@ -116,148 +133,63 @@ test("switching to a warm local workspace via sidebar (visible without focus) ov
     place: { kind: "cloud" },
   });
   expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
+}
 
-  // Warm local chat is mounted while hidden: must not overwrite Cloud yet.
-  visibility = "hidden";
-  focused = false;
-  const localChat = {
-    harness: "antigravity",
-    model: "gemini-4-neon",
-    effort: "medium",
-    mode: "full-access",
-    optionsLoaded: true,
-    folder: "/Users/cmux/cmuxterm-hq/worktree",
-    place: { kind: "local" as const },
-  };
+test("showing or focusing a chat's workspace leaves Cmd+N where the person last sent; a send moves it", async () => {
+  sentInCloudBefore();
   await act(async () => {
     root = createRoot(host);
     root.render(<ChatProbe chat={localChat} sessionId="sess-local" />);
   });
-  expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
-
-  // Switching to that workspace makes the WebView visible without keyboard focus.
+  // Selecting the workspace from the sidebar shows it, then clicking into the chat focuses it.
   visibility = "visible";
+  focused = true;
   await act(async () => {
     dom.window.document.dispatchEvent(new dom.window.Event("visibilitychange"));
-  });
-  expect(lastNewChatPlace()).toEqual({ kind: "local" });
-  expect(lastPick("/Users/cmux/cmuxterm-hq/worktree")).toEqual({
-    harness: "antigravity",
-    model: "gemini-4-neon",
-    effort: "medium",
-  });
-  expect(newChatModeFor("local", "antigravity")).toBe("full-access");
-});
-
-test("a cold local chat loading while already visible (unfocused) carries over place and loaded options", async () => {
-  noteSelectedChat({
-    harness: "claude",
-    model: "claude-opus-5-5",
-    effort: "medium",
-    mode: "bypassPermissions",
-    place: { kind: "cloud" },
-  });
-
-  // Cold workspace is already visible when its snapshot arrives (focus is on the sidebar).
-  visibility = "visible";
-  focused = false;
-  await act(async () => {
-    root = createRoot(host);
-    root.render(
-      <ChatProbe
-        sessionId="sess-cold"
-        chat={{
-          harness: "antigravity",
-          model: "gemini-4-neon",
-          optionsLoaded: false,
-          folder: "/Users/cmux/cmuxterm-hq/worktree",
-          place: { kind: "local" },
-        }}
-      />,
-    );
-  });
-  expect(lastNewChatPlace()).toEqual({ kind: "local" });
-  expect(lastPick("/Users/cmux/cmuxterm-hq/worktree")).toEqual({
-    harness: "antigravity",
-    model: "gemini-4-neon",
-  });
-
-  // Config options and mode finish loading while still visible and unfocused.
-  await act(async () => {
-    root!.render(
-      <ChatProbe
-        sessionId="sess-cold"
-        chat={{
-          harness: "antigravity",
-          model: "gemini-4-neon",
-          effort: "medium",
-          mode: "full-access",
-          optionsLoaded: true,
-          folder: "/Users/cmux/cmuxterm-hq/worktree",
-          place: { kind: "local" },
-        }}
-      />,
-    );
-  });
-  expect(lastPick("/Users/cmux/cmuxterm-hq/worktree")).toEqual({
-    harness: "antigravity",
-    model: "gemini-4-neon",
-    effort: "medium",
-  });
-  expect(newChatModeFor("local", "antigravity")).toBe("full-access");
-});
-
-test("an unfocused visible sibling whose options already loaded does not overwrite a focused chat on background updates", async () => {
-  visibility = "visible";
-  focused = false;
-  await act(async () => {
-    root = createRoot(host);
-    root.render(
-      <ChatProbe
-        sessionId="sess-unfocused"
-        chat={{
-          harness: "claude",
-          model: "claude-opus-5-5",
-          mode: "bypassPermissions",
-          optionsLoaded: true,
-          folder: "/a",
-          place: { kind: "cloud" },
-        }}
-      />,
-    );
+    dom.window.dispatchEvent(new dom.window.Event("focus"));
   });
   expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
+  expect(lastPick(LOCAL_FOLDER)).toBeUndefined();
+  expect(startedProjectChoices(undefined)).toEqual([]);
 
-  // Another sibling chat in the same workspace takes focus.
-  noteSelectedChat({
-    harness: "antigravity",
-    model: "gemini-4-neon",
-    effort: "medium",
-    mode: "full-access",
-    optionsLoaded: true,
-    folder: "/b",
-    place: { kind: "local" },
-  });
+  await act(async () => announceChatSent("sess-local"));
   expect(lastNewChatPlace()).toEqual({ kind: "local" });
+  expect(lastPick(LOCAL_FOLDER)).toEqual({ harness: "antigravity", model: "gemini-4-neon", effort: "medium" });
+  expect(newChatModeFor("local", "antigravity")).toBe("full-access");
+  expect(startedProjectChoices(undefined)[0]).toBe(LOCAL_FOLDER);
+});
 
-  // Unfocused sibling gets a background update (e.g. effort change): must not clobber local.
+test("a send in another chat on the page notes nothing for this one", async () => {
+  sentInCloudBefore();
+  visibility = "visible";
+  focused = true;
   await act(async () => {
-    root!.render(
+    root = createRoot(host);
+    root.render(<ChatProbe chat={localChat} sessionId="sess-local" />);
+  });
+  await act(async () => announceChatSent("sess-other"));
+  expect(lastNewChatPlace()).toEqual({ kind: "cloud" });
+  expect(startedProjectChoices(undefined)).toEqual([]);
+});
+
+test("a send notes the chat as it is then, with options that loaded after it showed", async () => {
+  visibility = "visible";
+  await act(async () => {
+    root = createRoot(host);
+    root.render(
       <ChatProbe
-        sessionId="sess-unfocused"
-        chat={{
-          harness: "claude",
-          model: "claude-opus-5-5",
-          effort: "high",
-          mode: "bypassPermissions",
-          optionsLoaded: true,
-          folder: "/a",
-          place: { kind: "cloud" },
-        }}
+        sessionId="sess-cold"
+        chat={{ ...localChat, effort: undefined, mode: undefined, optionsLoaded: false }}
       />,
     );
   });
-  expect(lastNewChatPlace()).toEqual({ kind: "local" });
+  await act(async () => {
+    root!.render(<ChatProbe sessionId="sess-cold" chat={localChat} />);
+  });
+  expect(lastPick(LOCAL_FOLDER)).toBeUndefined();
+  await act(async () => announceChatSent("sess-cold"));
+  expect(lastPick(LOCAL_FOLDER)).toEqual({ harness: "antigravity", model: "gemini-4-neon", effort: "medium" });
+  expect(newChatModeFor("local", "antigravity")).toBe("full-access");
 });
 
 test("useLastNewChatPlace reacts to storage events from another workspace", async () => {
