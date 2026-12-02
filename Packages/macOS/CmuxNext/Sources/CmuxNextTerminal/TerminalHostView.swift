@@ -447,9 +447,8 @@ public final class TerminalHostView: NSView {
     var aheadRestBasis: CGSize?
     /// A person drags a divider or edge of this host's pane (``PaneResizeGestureFollowing``): the surface it shows follows.
     var followsResizeGesture = false
-    /// A split, a close, a zoom or an unzoom moves this host's pane (``PaneCommitMotionRiding``): from the frame that shows
-    /// the change to the motion's end, the surface keeps its last whole picture over a frame of its new size only
-    /// (``TerminalFramePresenter/ridesCommitMotion(_:)``).
+    /// A split, a close, a zoom or an unzoom moves this host's pane (``PaneCommitMotionRiding``): to the motion's end the
+    /// surface's grid goes with the size asked of Ghostty (``TerminalFramePresenter/ridesCommitMotion(_:)``).
     var ridesCommitMotion = false
 
     /// Keeps the surface at `size`, the size it will have when its pane's layout spring lands (a split or a

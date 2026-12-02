@@ -8,9 +8,10 @@ public import AppKit
 /// one frame, as it does with the pane animations off.
 ///
 /// A kind whose picture another process draws (a terminal: its program repaints at the new grid) hears when its pane's
-/// move begins and when it ends (``paneCommitMotionDidBegin()``, ``paneCommitMotionDidEnd()``), so it keeps its last
-/// whole picture on screen until the end and never shows the program's half-drawn screen in the move. Each begin gets
-/// one end, in the frame that ends the motion; a second act while the panes move begins nothing more.
+/// move begins and when it ends (``paneCommitMotionDidBegin()``, ``paneCommitMotionDidEnd()``): its program gets the new
+/// size at the begin and repaints before that size shows, and a screen the program has not repainted yet keeps its last
+/// whole picture to the end. Each begin gets one end, in the frame that ends the motion; a second act while the panes
+/// move begins nothing more.
 @MainActor
 public protocol PaneCommitMotionRiding: NSView {
     /// The pane's move begins in this frame: its new size shows from here, under the moving clip.

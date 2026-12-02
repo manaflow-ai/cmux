@@ -37,9 +37,9 @@ import QuartzCore
 /// not redraw never stops the resize. Only a program-drawn screen holds (Ghostty's alternate screen,
 /// ``TerminalSurfaceView/programHoldTicks``); a primary-screen terminal shows Ghostty's reflow at the new size in the first
 /// frame. Each request has its own bound: a missed one never turns the hold off for later sizes. A split's, close's,
-/// zoom's or unzoom's move holds the same way on every screen, from the frame that shows the change to the motion's end
-/// (``ridesCommitMotion(_:)``): the pane moves for that time anyway, and a program that clears its
-/// screen at the new grid and repaints it later showed the terminal empty in the move. Ghostty wakes the main run loop when such a frame completes, so the pass that
+/// zoom's or unzoom's move sends its grid with the size asked too, and a program-drawn screen holds from the frame that
+/// shows the change to the motion's end (``holdsForCommitMotion(_:)``): the pane moves for that time anyway, and a
+/// program that clears its screen at the new grid and repaints it later showed the terminal empty in the move. Ghostty wakes the main run loop when such a frame completes, so the pass that
 /// presents it runs at once, not at the next refresh. The divider and the pane chrome never wait: their layout never asks
 /// the presenter. Chromium does the same for a renderer's new size: the compositor keeps the old surface until the
 /// renderer submits a frame for the new size, then shows it with its bounds.
@@ -77,8 +77,8 @@ final class TerminalFramePresenter {
         var drawnAhead = 0
         /// Passes that kept a frame of the size only while the program's redraw at its grid was due (``resizeHoldTicks``).
         var programHolds = 0
-        /// Passes that kept a frame of the size only while a split, close, zoom or unzoom moved the terminal's pane
-        /// (``ridesCommitMotion(_:)``).
+        /// Passes that kept a frame of the size only while a split, close, zoom or unzoom moved the pane of a terminal
+        /// on a program-drawn screen (``holdsForCommitMotion(_:)``).
         var motionHolds = 0
         /// Requests with a hold that showed the frame the program drew at their grid.
         var programPresents = 0
@@ -108,8 +108,8 @@ final class TerminalFramePresenter {
         /// coalesced grid had one refresh less than the bound (RESIZE P0 22, trace of film 034647: 2 of 3).
         func holdsForProgram(_ state: ghostty_host_frame_e, of view: TerminalSurfaceView, at epoch: UInt64) -> Bool {
             guard state == GHOSTTY_HOST_FRAME_READY else { return false }
-            // A split's, close's, zoom's or unzoom's move: to its end, whatever the screen and however long the program takes.
-            if TerminalFramePresenter.ridesCommitMotion(view) { return true }
+            // A split's, close's, zoom's or unzoom's move of a program-drawn screen: to its end, however long the program takes.
+            if TerminalFramePresenter.holdsForCommitMotion(view) { return true }
             guard holdTicks > 0 else { return false }
             if view.gridReports.isWaiting { return true }
             let sent = max(sentEpoch, view.frameOwnership.gridSentEpoch ?? sentEpoch)
@@ -300,7 +300,7 @@ final class TerminalFramePresenter {
             // The program's redraw at the grid that went with this size is due: the old bounds and the program's last frame
             // stay (as for a frame not drawn yet), never the program's last picture clipped or padded at the new size.
             if request.holdsForProgram(state, of: view, at: epoch) {
-                if Self.ridesCommitMotion(view) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
+                if Self.holdsForCommitMotion(view) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
                 continue
             }
             if waitingGroups.contains(request.epoch), age < Self.groupTicks {
