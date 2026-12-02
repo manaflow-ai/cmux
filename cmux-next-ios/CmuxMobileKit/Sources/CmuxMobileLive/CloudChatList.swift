@@ -3,27 +3,41 @@ import CmuxMobileDesign
 import Foundation
 
 /// A Cloud machine can hold every chat it ever ran: the list draws the newest page
-/// of them and grows by a page as the reader nears its end, instead of every chat sorted by id.
+/// of them and follows the server's cursor as the reader nears its end.
 ///
 /// acpmux reads the page (`_acpmux/sessions {topLevelOnly, limit}`: no side chat or session
 /// another chat's agent started); the phone keeps this machine's own chats (no peer's) and
 /// sorts them itself, newest `updatedAt` first (else the last turn's end), ties by id.
 public enum CloudChatList {
-    public static let pageSize = 100
+    public static let pageSize = 12
 
-    /// The first `shown` chats acpmux read, and whether older ones follow.
+    /// The chats acpmux read and the cursor immediately after them.
     public struct Listed: Equatable, Sendable {
-        public var ids: [String]
-        public var hasOlder: Bool
+        public private(set) var ids: [String]
+        public private(set) var nextCursor: String?
+        public var hasOlder: Bool { nextCursor != nil }
         /// The rows as the reply sent them, for a chat the watch has not told the hub of yet.
         var rows: [String: AcpmuxSession]
 
-        public init(ids: [String] = [], hasOlder: Bool = false) {
-            (self.ids, self.hasOlder, rows) = (ids, hasOlder, [:])
+        init(ids: [String], nextCursor: String?, rows: [String: AcpmuxSession]) {
+            (self.ids, self.nextCursor, self.rows) = (ids, nextCursor, rows)
         }
 
         public static func == (lhs: Listed, rhs: Listed) -> Bool {
-            lhs.ids == rhs.ids && lhs.hasOlder == rhs.hasOlder
+            lhs.ids == rhs.ids && lhs.nextCursor == rhs.nextCursor
+        }
+
+        public mutating func append(_ older: Listed) {
+            var seen = Set(ids)
+            ids.append(contentsOf: older.ids.filter { seen.insert($0).inserted })
+            rows.merge(older.rows) { current, _ in current }
+            nextCursor = older.nextCursor == nextCursor ? nil : older.nextCursor
+        }
+
+        public mutating func updateFront(_ recent: Listed) {
+            var seen = Set(recent.ids)
+            ids = recent.ids + ids.filter { seen.insert($0).inserted }
+            rows.merge(recent.rows) { _, latest in latest }
         }
 
         /// The listed chats in the phone's order (``CloudChatList/newest(_:)``), each as the hub
@@ -67,14 +81,14 @@ public enum CloudChatList {
         }
     }
 
-    /// The params of a list read of the first `shown` chats.
-    nonisolated static func params(shown: Int) -> JSONValue {
-        .object(["topLevelOnly": .bool(true), "limit": .number(Double(max(shown, 1)))])
+    nonisolated static func params(after cursor: String?) -> JSONValue {
+        var params: [String: JSONValue] = ["topLevelOnly": .bool(true), "limit": .number(Double(pageSize))]
+        if let cursor { params["cursor"] = .string(cursor) }
+        return .object(params)
     }
 
-    /// Reads the first `shown` of this machine's chats from its acpmux.
-    @MainActor public static func newest(_ hub: AcpmuxHub, shown: Int) async throws -> Listed {
-        try listed(await hub.request("_acpmux/sessions", params(shown: shown), timeout: .seconds(20)))
+    @MainActor public static func read(_ hub: AcpmuxHub, after cursor: String? = nil) async throws -> Listed {
+        try listed(await hub.request("_acpmux/sessions", params(after: cursor), timeout: .seconds(20)))
     }
 
     /// A `_acpmux/sessions` reply as the list (``Listed/sessions(in:)`` sorts and filters it).
@@ -82,9 +96,9 @@ public enum CloudChatList {
         guard let entries = reply["sessions"]?.arrayValue else { throw CocoaError(.coderReadCorrupt) }
         let rows = entries.compactMap(AcpmuxSession.init)
         guard rows.count == entries.count else { throw CocoaError(.coderReadCorrupt) }
-        var listed = Listed(ids: rows.map(\.id), hasOlder: reply["nextCursor"]?.stringValue != nil)
-        listed.rows = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return listed
+        var ids = Set<String>()
+        return Listed(ids: rows.map(\.id).filter { ids.insert($0).inserted }, nextCursor: reply["nextCursor"]?.stringValue,
+                      rows: Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }))
     }
 
     /// The list's end (``PagedListEdge``), from the page acpmux sent: more chats after it is

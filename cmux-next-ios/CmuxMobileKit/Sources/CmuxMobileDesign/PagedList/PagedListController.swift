@@ -458,6 +458,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     var cancelPrefetch: (([Item]) -> Void)?
     /// Screens ahead of the edge at which the next page is asked for.
     var readAheadScreens: CGFloat = 2
+    var waitsForScrollBeforeReadingOlder = false
+    private var hasScrolled = false
     /// Rows keep their measured height while their value is the same; off for rows whose height
     /// depends on state outside the item.
     var cachesHeights = true
@@ -1604,7 +1606,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     private func readAheadIfNear() {
         guard loaded, collectionView.bounds.height > 0 else { return }
-        if edge == .more, collectionView.pagedScreensToEdge(direction) < readAheadScreens { loadMore() }
+        if edge == .more, !waitsForScrollBeforeReadingOlder || hasScrolled,
+           collectionView.pagedScreensToEdge(direction) < readAheadScreens { loadMore() }
         if newerEdge == .more, collectionView.pagedScreensToNewest(direction) < readAheadScreens { loadNewer() }
     }
 
@@ -1747,6 +1750,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        hasScrolled = true
+        queueReadAhead()
         // The person's finger wins over the list's own slide; rows held for it count as new.
         spring.stop()
         if heldArrivals > 0 {

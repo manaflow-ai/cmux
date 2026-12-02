@@ -57,6 +57,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var pinning: PagedListBottomPinning?
     var indicator: ((PagedListNewest) -> AnyView)?
     var animatesNewest = true
+    var waitsForScrollBeforeReadingOlder = false
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
     /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
@@ -185,7 +186,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch,
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
-                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway)
+                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
+                        waitsForScrollBeforeReadingOlder: waitsForScrollBeforeReadingOlder)
     }
 
     @ViewBuilder private var plain: some View {
@@ -400,6 +402,12 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         copy.animatesNewest = animates
         return copy
     }
+
+    public func pagedWaitForScrollBeforeReadingOlder(_ waits: Bool = true) -> Self {
+        var copy = self
+        copy.waitsForScrollBeforeReadingOlder = waits
+        return copy
+    }
 }
 
 extension PagedList {
@@ -580,6 +588,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var waitsForScrollBeforeReadingOlder = false
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -612,6 +621,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.selectable = selectable
         controller.onAway = onAway
         controller.loadMore = loadMore
+        controller.waitsForScrollBeforeReadingOlder = waitsForScrollBeforeReadingOlder
         controller.loadNewer = loadNewer ?? {}
         controller.onReading = onReading
         controller.showNewest = showNewest

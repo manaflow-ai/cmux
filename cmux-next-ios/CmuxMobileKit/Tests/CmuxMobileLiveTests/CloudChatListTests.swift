@@ -14,13 +14,16 @@ import Testing
     }
 
     @Test func asksAcpmuxForTheNewestPage() {
-        let params = CloudChatList.params(shown: CloudChatList.pageSize * 2)
+        let params = CloudChatList.params(after: nil)
         // The phone drops a peer's chats itself (`newest`).
         #expect(params["localOnly"] == nil)
         // acpmux leaves out side chats and subagent sessions before it pages.
         #expect(params["topLevelOnly"] == .bool(true))
-        #expect(params["limit"]?.numberValue == Double(CloudChatList.pageSize * 2))
+        #expect(params["limit"]?.numberValue == 12)
         #expect(params["cursor"] == nil)
+        let older = CloudChatList.params(after: "k1.a")
+        #expect(older["limit"] == params["limit"])
+        #expect(older["cursor"] == .string("k1.a"))
     }
 
     @Test func drawsThisMachinesChatsNewestFirst() {
@@ -46,6 +49,23 @@ import Testing
         let last = try CloudChatList.listed(.object(["sessions": .array([]), "nextCursor": .null]))
         #expect(last.ids.isEmpty)
         #expect(!last.hasOlder)
+    }
+
+    @Test func cursorPagesAppendWithoutRepeatsAndRefreshKeepsTheOlderBoundary() throws {
+        func page(_ ids: [String], next: String?) throws -> CloudChatList.Listed {
+            try CloudChatList.listed(.object([
+                "sessions": .array(ids.map { .object(["sessionId": .string($0)]) }),
+                "nextCursor": next.map(JSONValue.string) ?? .null,
+            ]))
+        }
+        var listed = try page(["d", "c"], next: "k1.a")
+        listed.append(try page(["c", "b"], next: "k1.b"))
+        listed.updateFront(try page(["e", "d"], next: "k1.c"))
+        #expect(listed.ids == ["e", "d", "c", "b"])
+        #expect(listed.nextCursor == "k1.b")
+        listed.append(try page(["b", "a"], next: nil))
+        #expect(listed.ids == ["e", "d", "c", "b", "a"])
+        #expect(!listed.hasOlder)
     }
 
     @Test func malformedReplyCannotReplaceKnownRowsWithEmpty() {
