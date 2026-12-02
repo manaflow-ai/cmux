@@ -120,6 +120,11 @@ nonisolated enum Strings {
     static var findNext: String { String(localized: "browser.find.next", defaultValue: "Next Match", bundle: .localizedModule) }
     static var findDone: String { String(localized: "browser.find.done", defaultValue: "Done", bundle: .localizedModule) }
 
+    // Zoom bubble (Chrome's, under the omnibox)
+    static var zoomIn: String { String(localized: "browser.zoomBubble.zoomIn", defaultValue: "Zoom In", bundle: .localizedModule) }
+    static var zoomOut: String { String(localized: "browser.zoomBubble.zoomOut", defaultValue: "Zoom Out", bundle: .localizedModule) }
+    static var zoomReset: String { String(localized: "browser.zoomBubble.reset", defaultValue: "Reset", bundle: .localizedModule) }
+
     // Prompts
     static func permissionCamera(_ origin: String) -> String {
         String(localized: "browser.permission.camera", defaultValue: "\(origin) wants to use your camera.", bundle: .localizedModule)

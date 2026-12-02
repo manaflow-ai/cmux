@@ -415,6 +415,7 @@ public final class BrowserChromeView: NSView {
             old?.clearFind()
             findBar.isHidden = true
         }
+        hideZoomBubble()
         observation = ObservationLoop { [weak self] in self?.render() }
         promptObservation = ObservationLoop { [weak self] in
             self?.renderPrompt()

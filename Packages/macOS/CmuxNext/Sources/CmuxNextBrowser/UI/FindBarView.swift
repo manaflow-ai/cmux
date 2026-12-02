@@ -35,9 +35,6 @@ final class FindBarView: NSView, FindFieldOwner {
         static let iconSize: CGFloat = 20
         static let buttonPitch: CGFloat = 36
         static let lastButtonCenterTrailing: CGFloat = 26
-        /// `DeriveDefaultIconColor`: the text colour at 0xB3; disabled at a further `kDisabledControlAlpha` 0x61.
-        static let iconAlpha: CGFloat = CGFloat(0xB3) / 255
-        static let disabledAlpha: CGFloat = CGFloat(0x61) / 255
     }
 
     var onClose: (() -> Void)?
@@ -47,15 +44,16 @@ final class FindBarView: NSView, FindFieldOwner {
     let field = ThemedTextField()
     private let countLabel = ChromeLabel(labelWithString: "")
     private let divider = NSView()
-    let previousButton: ChromeFindButton
-    let nextButton: ChromeFindButton
-    let closeButton: ChromeFindButton
+    let previousButton: ChromeImageButton
+    let nextButton: ChromeImageButton
+    let closeButton: ChromeImageButton
     private var findTask: Task<Void, Never>?
 
     override init(frame: NSRect) {
-        previousButton = ChromeFindButton(icon: .browserFindPrevious, label: Strings.findPrevious, id: "previous")
-        nextButton = ChromeFindButton(icon: .browserFindNext, label: Strings.findNext, id: "next")
-        closeButton = ChromeFindButton(icon: .browserToolbarClose, label: Strings.findDone, id: "close")
+        previousButton = ChromeImageButton(icon: .browserFindPrevious, size: Chrome.iconSize, label: Strings.findPrevious,
+                                           id: "cmux.browser.find.previous")
+        nextButton = ChromeImageButton(icon: .browserFindNext, size: Chrome.iconSize, label: Strings.findNext, id: "cmux.browser.find.next")
+        closeButton = ChromeImageButton(icon: .browserToolbarClose, size: Chrome.iconSize, label: Strings.findDone, id: "cmux.browser.find.close")
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
         surface.cornerRadius = Chrome.cornerRadius
@@ -237,74 +235,5 @@ extension FindBarView: NSTextFieldDelegate {
         default: return false
         }
         return true
-    }
-}
-
-/// One of the find bar's image buttons (`views::ImageButton` with Chrome's circular ink drop): a 20 pt glyph in the
-/// text colour at 0xB3, a full circle of the button under the pointer and while pressed.
-final class ChromeFindButton: ClickableButton {
-    private let icon: IconName
-    private var hovering = false {
-        didSet { if hovering != oldValue { applyColors() } }
-    }
-    private var tracking: NSTrackingArea?
-
-    init(icon: IconName, label: String, id: String) {
-        self.icon = icon
-        super.init(frame: .zero)
-        image = .icon(icon, size: FindBarView.Chrome.iconSize)
-        imagePosition = .imageOnly
-        isBordered = false
-        wantsLayer = true
-        layer?.cornerRadius = FindBarView.Chrome.buttonSize / 2 // radius-allow: Chrome's circular ink drop (Emphasis kMaximum)
-        themedToolTip = label
-        setAccessibilityLabel(label)
-        setAccessibilityIdentifier("cmux.browser.find.\(id)")
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isEnabled: Bool {
-        didSet { applyColors() }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
-
-    override func highlight(_ flag: Bool) {
-        super.highlight(flag)
-        applyColors()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyColors()
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        applyColors()
-    }
-
-    func applyColors() {
-        performWithTheme {
-            let material = BrowserMaterial.current
-            let alpha = FindBarView.Chrome.iconAlpha * (isEnabled ? 1 : FindBarView.Chrome.disabledAlpha)
-            contentTintColor = material.onSurface.nsColor.withAlphaComponent(alpha)
-            let pressed = isHighlighted && isEnabled
-            let fill: NSColor? = pressed ? material.toolbarInkDropRipple.nsColor
-                : (hovering && isEnabled ? material.toolbarInkDropHover.nsColor : nil)
-            layer?.backgroundColor = fill?.cgColor
-        }
     }
 }
