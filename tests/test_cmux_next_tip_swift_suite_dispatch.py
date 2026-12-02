@@ -6,7 +6,9 @@ day (2026-10-21). Every 30 minutes the dispatcher may ask cmux-next.yml for one 
 never while one is in flight or started in the last 25 minutes, never again on a tip with a
 swift-test verdict, a retry (three runs per tip at most) when a run gave none, and on a new tip only
 when the diff since the last green (else the newest red) reaches swift-test (the router step), or
-there is no usable base. Every verdict is read from the swift-test job.
+there is no usable base. Every verdict is read from the swift-test job. A Swift suite run takes
+first the test suites whose files changed since the newest tip suite verdict (input
+tip_priority_suites): on 2026-12-02 three suites merged that morning had run nowhere by evening.
 
 Runs scripts/ci/tip_swift_suite_plan.js under node with a stubbed GitHub API.
 """
@@ -48,6 +50,9 @@ check(re.search(r"matrix:\n\s+suite: \[swift, daemon\]", text) is not None,
       "the Swift and daemon suites each get a matrix leg")
 check('sed -n "s/^${SUITE}=//p"' in text, "the router verdict read is the suite's own tier (swift= or daemon=)")
 check(text.count("SUITE: ${{ matrix.suite }}") == 3, "the plan, router and dispatch steps all take the leg's suite")
+check("core.setOutput('since', p.since || '');" in text and "SINCE: ${{ steps.plan.outputs.since }}" in text
+      and "dispatch({ github, context, suite, core, tip, since })" in text,
+      "the dispatch step must hand the plan's tip and newest verdict commit to dispatch()")
 # The router on feat-cmux-next emits both tier lines the legs read (a pull_request event routes per path).
 route_text = subprocess.run(["git", "-C", str(ROOT), "show", "origin/feat-cmux-next:scripts/ci/cmux_next_route.py"],
                             capture_output=True, text=True).stdout
@@ -66,7 +71,7 @@ const github = { rest: {
     calls.push(['compare', args.basehead]);
     const base = args.basehead.split('...')[0];
     const by = (fixture.ahead_by_from || {})[base] ?? fixture.ahead_by ?? 1;
-    return { data: { status: fixture.compare || 'ahead', ahead_by: by } };
+    return { data: { status: fixture.compare || 'ahead', ahead_by: by, files: (fixture.files_from || {})[base] || [] } };
   } },
   actions: {
     listWorkflowRuns: async (args) => {
@@ -80,17 +85,26 @@ const github = { rest: {
     createWorkflowDispatch: async (args) => {
       calls.push(['dispatch', args.workflow_id, args.ref, args.inputs]);
       if (fixture.refuse) { const e = new Error(fixture.refuse); e.status = 422; throw e; }
+      // feat-cmux-next's cmux-next.yml before it declares an input: GitHub's 422.
+      for (const name of fixture.undeclared || []) {
+        if (name in args.inputs) {
+          const e = new Error(`Unexpected inputs provided: ["${name}"]`); e.status = 422; throw e;
+        }
+      }
     },
   },
 } };
 const context = { repo: { owner: 'o', repo: 'r' } };
-const core = { warning: (m) => calls.push(['warning', m]) };
+const core = { warning: (m) => calls.push(['warning', m]), notice: (m) => calls.push(['notice', m]) };
 (async () => {
   const p = await plan({ github, context, now: fixture.now, suite: fixture.suite });
   let sent = null;
   let thrown = null;
-  if (p.action === 'dispatch') {
-    try { sent = await dispatch({ github, context, suite: fixture.suite, core }); } catch (e) { thrown = e.message; }
+  // The workflow dispatches on the plan's word, or on a route plan once the router says the tier is reached.
+  if (p.action === 'dispatch' || (p.action === 'route' && fixture.reached)) {
+    try {
+      sent = await dispatch({ github, context, suite: fixture.suite, core, tip: p.tip, since: p.since });
+    } catch (e) { thrown = e.message; }
   }
   console.log(JSON.stringify({ plan: p, calls, sent, thrown }));
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -125,7 +139,8 @@ def swift_job(conclusion, failed_step=None):
             {"name": "cmux-next swift test", "status": "completed", "conclusion": conclusion, "steps": steps}]
 
 
-def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, ahead_by_from=None):
+def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, ahead_by_from=None,
+        files_from=None, reached=False, undeclared=None):
     from datetime import datetime, timezone
     for r in runs:
         r["created_at"] = datetime.fromtimestamp(r.pop("created_at_ms") / 1000, timezone.utc).isoformat().replace("+00:00", "Z")
@@ -135,7 +150,8 @@ def run(runs, jobs=None, compare="ahead", suite=None, ahead_by=1, refuse=False, 
             jobs.setdefault(r["id"], daemon_job("success") if suite == "daemon" else swift_job("success"))
     fixture = {"tip": TIP, "now": NOW, "runs": runs, "compare": compare, "suite": suite, "ahead_by": ahead_by,
                "ahead_by_from": ahead_by_from or {},
-               "refuse": refuse, "jobs": {str(k): v for k, v in jobs.items()}}
+               "refuse": refuse, "jobs": {str(k): v for k, v in jobs.items()},
+               "files_from": files_from or {}, "reached": reached, "undeclared": undeclared or []}
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "fixture.json").write_text(json.dumps(fixture))
         (Path(tmp) / "run.js").write_text(HARNESS)
@@ -200,7 +216,7 @@ check(p["action"] == "route", f"a run created 26 minutes ago must not hold back 
 
 # Change filter: a new tip with a green ancestor goes to the router with that green.
 p, calls = run([tip_run(GREEN, conclusion="success")])
-check(p == {"action": "route", "reason": p.get("reason"), "tip": TIP, "base": GREEN, "suite": "swift"},
+check(p == {"action": "route", "reason": p.get("reason"), "tip": TIP, "base": GREEN, "since": GREEN, "suite": "swift"},
       f"a new tip with a green ancestor must be routed from that green, got {p}")
 check(["compare", f"{GREEN}...{TIP}"] in calls, "the ancestry check is one compare from the green to the tip")
 check(not dispatched(calls), "the plan must not dispatch before the router says swift test is reached")
@@ -348,6 +364,86 @@ check(p["action"] == "dispatch", f"a deferred run past the grace must be retried
 r = tip_run(TIP, conclusion="success", age_min=30)
 p, calls = run([r], jobs={r["id"]: swift_job("skipped")})
 check(p["action"] == "dispatch", f"a skipped Swift suite job is retried, got {p}")
+
+# Changed suites first. The broad pass runs its largest shards first and spills what its deadline leaves; on
+# 2026-12-02 NewTabSparePressureTests (#72970), RelaunchBeforeHomeEnsuredTests (#72958) and
+# InTreePageWindowPlacementTests (#72948) merged in the morning and had run in no tip suite by evening. A Swift
+# suite run names the CmuxNext test suites whose files changed since the newest tip suite verdict.
+def priority_inputs(calls):
+    return [c[3].get("tip_priority_suites") for c in dispatched(calls)]
+
+
+VERDICT = "e" * 40
+CHANGED = [
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabSparePressureTests.swift", "status": "added"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/RelaunchBeforeHomeEnsuredTests.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/InTreePageWindowPlacementTests.swift", "status": "renamed"},
+    # An extension file runs its suite; a support file holds none.
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/PaneCommitMotionTests+Riding.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Support/WindowFixture.swift", "status": "modified"},
+    # A removed suite is gone; another package's tests and the sources are not this suite's to order.
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/RetiredTests.swift", "status": "removed"},
+    {"filename": "Packages/Shared/CmuxFoundation/Tests/CmuxFoundationTests/ClockTests.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Sources/CmuxNextApp/NewTabSparePool.swift", "status": "modified"},
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NOTES.md", "status": "added"},
+    # A suite with a step of its own after the broad pass never goes first.
+    {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/CLISurfaceParityTests.swift", "status": "modified"},
+]
+FIRST = "InTreePageWindowPlacementTests,NewTabSparePressureTests,PaneCommitMotionTests,RelaunchBeforeHomeEnsuredTests"
+RUN_STEP = "Run package tests (changed suites first, then selected targets)"
+
+# A retry on the tip: the newest verdict is the red run before it, and its changed suites go first.
+lost, red_run = tip_run(TIP, age_min=40), tip_run(VERDICT, age_min=200)
+p, calls = run([lost, red_run], jobs={lost["id"]: swift_job("failure", "Set up runner"),
+                                     red_run["id"]: swift_job("failure", RUN_STEP)},
+               files_from={VERDICT: CHANGED})
+check(p["action"] == "dispatch" and p["since"] == VERDICT, f"a retry must name the newest verdict commit, got {p}")
+check(dispatched(calls) == [["dispatch", "cmux-next.yml", "refs/heads/feat-cmux-next",
+                             {"tip_swift_suite": "true", "tip_priority_suites": FIRST}]],
+      f"the retry must run the suites changed since {VERDICT[:8]} first, got {dispatched(calls)}")
+check(["compare", f"{VERDICT}...{TIP}"] in calls, "the changed files come from one compare of the verdict and the tip")
+check(any(c[0] == "notice" and "NewTabSparePressureTests" in c[1] for c in calls), "the tick's log names the suites first")
+
+# A new tip the router sends: since is the newest verdict (a red after the last green), not the green.
+red_run, green_run = tip_run(VERDICT, age_min=40), tip_run(GREEN, conclusion="success", age_min=90)
+p, calls = run([red_run, green_run], jobs={red_run["id"]: swift_job("failure", RUN_STEP)},
+               files_from={VERDICT: CHANGED, GREEN: CHANGED + [
+                   {"filename": "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/OldGreenTests.swift", "status": "added"}]},
+               reached=True)
+check(p["action"] == "route" and p["base"] == GREEN and p["since"] == VERDICT,
+      f"a routed tip must diff the tier from the green and order from the newest verdict, got {p}")
+check(priority_inputs(calls) == [FIRST], f"a routed tip's run must take the changed suites first, got {dispatched(calls)}")
+
+# No test file changed since the verdict: no input, the run is the plain tip suite.
+p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
+               files_from={VERDICT: [CHANGED[-2]]})
+check(dispatched(calls) == [["dispatch", "cmux-next.yml", "refs/heads/feat-cmux-next", {"tip_swift_suite": "true"}]],
+      f"with no changed suite the dispatch must send no priority input, got {dispatched(calls)}")
+# No earlier verdict at all: nothing to diff from.
+p, calls = run([])
+check(priority_inputs(calls) == [None] and not any(c[0] == "compare" for c in calls),
+      f"with no verdict yet there is nothing to order, got {calls}")
+# Past the router's 40 suites its regex stalls swift-testing's filter: none first.
+many = [{"filename": f"Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Wide{i:02d}Tests.swift", "status": "modified"}
+        for i in range(41)]
+p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
+               files_from={VERDICT: many})
+check(priority_inputs(calls) == [None], f"41 changed suites must get no first shard, got {priority_inputs(calls)}")
+check(any(c[0] == "notice" and "over 40" in c[1] for c in calls), "the notice says why no suite goes first")
+p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
+               files_from={VERDICT: many[:40]})
+check(len((priority_inputs(calls)[0] or "").split(",")) == 40, "40 changed suites still go first")
+
+# Before feat-cmux-next's cmux-next.yml takes the input: the suite still runs, without it, and the tick warns.
+p, calls = run([lost, tip_run(VERDICT, age_min=200)], jobs={lost["id"]: swift_job("failure", "Set up runner")},
+               files_from={VERDICT: CHANGED}, undeclared=["tip_priority_suites"])
+check(priority_inputs(calls) == [FIRST, None] and ["sent", True] in calls and ["thrown", None] in calls
+      and any(c[0] == "warning" and "tip_priority_suites" in c[1] for c in calls),
+      f"a refused priority input must be dropped and the suite dispatched, got {calls}")
+# The daemon suite orders nothing: no compare for it, no input.
+p, calls = run([daemon_run(VERDICT)], jobs={}, suite="daemon", files_from={VERDICT: CHANGED}, reached=True)
+check(all("tip_priority_suites" not in c[3] for c in dispatched(calls)), f"the daemon suite takes no priority input, got {calls}")
+check(not p.get("since"), f"the daemon plan names no since commit, got {p}")
 
 if failures:
     print("FAIL: cmux NEXT tip Swift suite dispatcher\n  " + "\n  ".join(failures))
