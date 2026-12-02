@@ -502,7 +502,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private func toggleStack(fold id: String) {
         guard let head = FeedStacks.head(ofFold: id) else { return }
         setStack(head: head, expanded: !control.expandedStacks.contains(head))
-        CmuxMobileTheme.standard.haptics.selectionChanged()
+        UISelectionFeedbackGenerator().selectionChanged()
     }
 
     func setStack(head: String, expanded: Bool) {
@@ -858,10 +858,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             let above = shownOrder.prefix { $0 != anchor.id }.count { fresh.contains($0) && !FeedStacks.isFold($0) }
             if above > 0 { control.newAbove += above }
         } else {
-            let fresh = FeedListPlan.fresh(plan.inserted, seen: &everShown)
-            if FeedArrival.springs(fresh: fresh, order: shownOrder, hadRows: !previousOrder.isEmpty, atTop: !jumpingToTop) {
-                springIn(fresh)
-            }
+            _ = FeedListPlan.fresh(plan.inserted, seen: &everShown)
         }
         if !plan.inserted.isEmpty || !plan.reconfigure.isEmpty { scheduleWarmUp(plan.inserted + plan.reconfigure) }
         scheduleSpare()
@@ -1365,60 +1362,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if animate { resize() } else { UIView.performWithoutAnimation(resize) }
     }
 
-    /// When the last arrival's soft tap played (``FeedArrival/taps(now:last:)``).
-    private var lastArrivalTap: TimeInterval?
-
-    /// Live events just inserted at the top while the reader is there (``FeedArrival``): each new row drops
-    /// in from a little above and fades up, and every row already on screen starts where it was and slides
-    /// down by the new rows' height, so nothing jumps (all of them move together, on one spring). One soft
-    /// tap, at most every ``FeedArrival/hapticGap`` seconds, and only while the Feed is on screen in the
-    /// foreground. Reduce Motion: the new rows fade in and nothing moves. The model values are set at once
-    /// (UIView animations), so a row reused mid-spring is never left offset.
-    private func springIn(_ fresh: Set<String>) {
-        guard let collectionView, let dataSource, collectionView.window != nil else { return }
-        collectionView.layoutIfNeeded()
-        let visible = (collectionView.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.sorted()
-        var newRows: [UITableViewCell] = []
-        var oldRows: [UITableViewCell] = []
-        var drop: CGFloat = 0
-        for indexPath in visible {
-            guard let id = dataSource.itemIdentifier(for: indexPath), let row = cell(id) else { continue }
-            if fresh.contains(id) {
-                newRows.append(row)
-                drop += row.bounds.height
-            } else {
-                oldRows.append(row)
-            }
-        }
-        guard !newRows.isEmpty else { return }
-        let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        for row in newRows {
-            row.alpha = 0
-            if !reduceMotion { row.transform = CGAffineTransform(translationX: 0, y: -min(row.bounds.height * 0.4, 28)) }
-        }
-        if !reduceMotion {
-            for row in oldRows { row.transform = CGAffineTransform(translationX: 0, y: -drop) }
-        }
-        let settle = {
-            for row in newRows + oldRows {
-                row.alpha = 1
-                row.transform = .identity
-            }
-        }
-        if reduceMotion {
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: settle)
-        } else {
-            UIView.animate(withDuration: 0.5, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0,
-                           options: [.allowUserInteraction, .beginFromCurrentState], animations: settle)
-        }
-        let now = CACurrentMediaTime()
-        if collectionView.window?.windowScene?.activationState == .foregroundActive,
-           FeedArrival.taps(now: now, last: lastArrivalTap) {
-            lastArrivalTap = now
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.6)
-        }
-    }
-
     /// The cell showing row `id`, if the table shows it (``shownCells``). With two copies of the row (an
     /// accessibility walk prepares its own), the one at the row's rect, as ``syncWebBodies`` picks: a copy at
     /// a stale frame would give a kept row's place wrong, and the restore would move the list by the error.
@@ -1735,8 +1678,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func scrollToTop(animated: Bool) {
         guard let collectionView else { return }
         let top = CGPoint(x: 0, y: -collectionView.adjustedContentInset.top)
-        // Reduce Motion: the list is at its top at once, and lands the same way.
-        let animates = animated && !UIAccessibility.isReduceMotionEnabled && abs(collectionView.contentOffset.y - top.y) > 0.25
+        let animates = animated && abs(collectionView.contentOffset.y - top.y) > 0.25
         landingTries = 0
         jumpingToTop = true
         trace("jump from \(Int(collectionView.contentOffset.y)) to \(Int(top.y)) animated=\(animates)")
@@ -2025,6 +1967,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func rowWebHeight(_ id: String, _ height: CGFloat) {
         guard let item = items[id] else { return }
         let current = states[id]?.webHeight.map { CGFloat($0) } ?? shownKeys[id].flatMap { layouts.cached($0) }?.body.fullHeight
+        #if DEBUG
+        heightReports = Array((heightReports + ["\(id):\(Int(height.rounded()))<-\(current.map { String(Int($0.rounded())) } ?? "nil")"]).suffix(10))
+        #endif
         guard current.map({ abs($0 - height) > 0.5 }) ?? true else {
             heldHeights[id] = nil
             return
@@ -2120,6 +2065,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private(set) var heldBatches = 0
     /// Heights held now (tests).
     var heldHeightCount: Int { heldHeights.count }
+    /// The held heights, `id:height` (tests: cmux#72002).
+    var heldHeightIDs: [String] { heldHeights.map { "\($0.key):\(Int($0.value.height.rounded()))" }.sorted() }
+    /// Times the Feed was marked moving, and the offset and content height of the last few (tests: cmux#72002).
+    private(set) var movingMarks = 0
+    private(set) var movingOffsets: [String] = []
+    /// The last drawn heights rows reported: `id:height<-the height the row had` (tests: cmux#72002).
+    private(set) var heightReports: [String] = []
     #endif
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
@@ -2167,6 +2119,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             trace("reached top")
             scheduleLandingCheck()
         }
+        #if DEBUG
+        if !placingHeldRows {
+            movingMarks += 1
+            movingOffsets = Array((movingOffsets + ["\(Int(scrollView.contentOffset.y))/\(Int(scrollView.contentSize.height))"]).suffix(6))
+        }
+        #endif
         if !placingHeldRows { markMoving() }
     }
 
@@ -2444,7 +2402,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         case .failed(let reason):
             mutateState(id) { $0.replyFailure = reason; $0.replying = false; $0.replyDraft = "" }
         }
-        CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     /// The chat the reply went to: its refusal (the Mac's reason) shows under the reply.
@@ -2462,7 +2420,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func rowCopy(_ id: String) {
         guard let item = items[id] else { return }
         UIPasteboard.general.string = item.markdown
-        if states[id]?.copied != true { CmuxMobileTheme.standard.haptics.impact(.light, intensity: 0.7) }
+        if states[id]?.copied != true { UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7) }
         mutateState(id, animated: false) { $0.copied = true }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
@@ -2473,7 +2431,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     func rowCopyCommand(_ id: String) {
         guard let item = items[id], case .permission(let request) = item.kind else { return }
         UIPasteboard.general.string = request.toolCall.command
-        CmuxMobileTheme.standard.haptics.impact(.light, intensity: 0.7)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.7)
     }
 
     func rowShare(_ id: String, from source: UIView) {
