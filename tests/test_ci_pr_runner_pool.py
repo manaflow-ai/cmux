@@ -3117,7 +3117,7 @@ class IOSRouting(unittest.TestCase):
                 with unittest.mock.patch("sys.stdout", out), unittest.mock.patch("sys.stderr", io.StringIO()):
                     self.assertEqual(ios_pool.main(args, env=env), 0)
                 output = dict(line.split("=", 1) for line in out.getvalue().splitlines())
-                self.assertEqual(json.loads(output["runs_on"]), SMALL if expected == SMALL else [expected, IOS_SIM])
+                self.assertEqual(json.loads(output["runs_on"]), ["cmux-mac", IOS_SIM, "xcode-26.6"] if expected == SMALL else [expected, IOS_SIM])
                 self.assertEqual(json.loads(output["retry_runs_on"]), SMALL)
                 client.runners.assert_called_once_with()
 
@@ -3131,10 +3131,11 @@ class IOSRouting(unittest.TestCase):
             return {"name": "office-glaeda-3", "status": status, "busy": is_busy,
                     "labels": [{"name": "self-hosted"}, {"name": "glaeda-mini"}, {"name": sim_first}]}
 
+        grant = ["cmux-mac", IOS_SIM, "xcode-26.6"]
         for name, runners, expected in (
             ("sim-first idle", [busy, first()], [sim_first]),
-            ("sim-first busy", [busy, first(is_busy=True)], SMALL),
-            ("sim-first offline", [busy, first(status="offline")], SMALL),
+            ("sim-first busy", [busy, first(is_busy=True)], grant),
+            ("sim-first offline", [busy, first(status="offline")], grant),
             ("pool free wins", [mini_runner("office", 0, MINI, IOS_SIM), first()], [MINI, IOS_SIM]),
         ):
             with self.subTest(name=name), unittest.mock.patch.object(pool, "GitHub") as github:
@@ -3944,13 +3945,10 @@ class IOSRouting(unittest.TestCase):
                                (ios_pool.ephemeral(SMALL), {"requested": SMALL}),
                                (ios_pool.ephemeral(LARGE), {"variable": LARGE}),
                                (ios_pool.ephemeral("macos-26"), {}),
-                               (ios_pool.ephemeral(SMALL), {"overflow": SMALL}),
-                               (ios_pool.ephemeral(SMALL), {"event": "push"}),
-                               (ios_pool.ephemeral(SMALL), {"event": "workflow_dispatch"}),
-                               (ios_pool.ephemeral(SMALL), {"event": "schedule"})):
+                               (ios_pool.ephemeral(SMALL), {"overflow": SMALL})):
             self.assertIs(ios_pool.granted_default(route, **{**base, **changes}), route, changes)
-        # A pull request run takes the grant: the controller's bound re-runs it off a starved label.
-        for event in ("pull_request", "pull_request_target"):
+        # Every same-repository event (PR, push, workflow_dispatch, schedule) takes the cmux-mac grant.
+        for event in ("pull_request", "pull_request_target", "push", "workflow_dispatch", "schedule"):
             self.assertEqual(ios_pool.granted_default(ios_pool.ephemeral(SMALL), **{**base, "event": event}).label,
                              "cmux-mac", event)
 
@@ -3965,14 +3963,13 @@ class IOSRouting(unittest.TestCase):
             self.assertTrue(route.starved, (pool_free, sim_free))
             self.assertIn(f"staying on {SMALL}", messages[-1])
             granted = ios_pool.granted_default(route, **{**base, "log": messages.append})
-            self.assertIs(granted, route)
-            self.assertEqual((json.loads(granted.runs_on), json.loads(granted.package_runs_on), granted.grant_labels),
-                             (SMALL, SMALL, ()))
-            self.assertIn(f"staying on {SMALL}, not cmux-mac", messages[-1])
-        # The snapshot path: no simulator free keeps the default as well.
+            self.assertEqual(granted.label, "cmux-mac")
+            self.assertEqual((json.loads(granted.runs_on), json.loads(granted.package_runs_on), json.loads(granted.retry_runs_on)),
+                             (["cmux-mac", IOS_SIM, "xcode-26.6"], ["cmux-mac", "xcode-26.6"], SMALL))
+        # The snapshot path: no free standing simulator also routes to the cmux-mac scheduler grant.
         busy = ios_route(sim_fleet(), device_family="iphone", ios_since=2)[0]
         self.assertTrue(busy.starved)
-        self.assertIs(ios_pool.granted_default(busy, **base), busy)
+        self.assertEqual(ios_pool.granted_default(busy, **base).label, "cmux-mac")
         # A route the picker did not measure (no token, an unread queue) is still granted.
         unread = ios_route(measure=lambda: (_ for _ in ()).throw(RuntimeError("no token")))[0]
         self.assertFalse(unread.starved)
@@ -3993,9 +3990,10 @@ class IOSRouting(unittest.TestCase):
                           "package_runs_on": json.dumps(["cmux-mac", "xcode-26.6"]),
                           "retry_runs_on": json.dumps(SMALL), "persistent": "false"})
         # A fork, an outage's overflow label and another repository keep the simple picker's Blacksmith pool.
+        self.assertEqual(json.loads(run(args, {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_EVENT_NAME": "push"})["runs_on"]),
+                         ["cmux-mac", IOS_SIM, "xcode-26.6"])
         for extra, env in ((["--fork", "true"], {"GITHUB_REPOSITORY": "manaflow-ai/cmux"}),
                            ([], {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "CI_OVERFLOW_MAC": SMALL}),
-                           ([], {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GITHUB_EVENT_NAME": "push"}),
                            ([], {})):
             runs_on = json.loads(run(args + extra, env)["runs_on"])
             self.assertIsInstance(runs_on, str, (extra, env))

@@ -65,7 +65,7 @@ jobs:
       name: cmux-next-vm-image-dev
       deployment: false
     # An ephemeral Blacksmith macOS 26 VM from the declared pool, as cloud-rd-link-readback.yml.
-    runs-on: ${{ fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.run_attempt > 1 && fromJSON(vars.RUNNER_POOLS).macos_26 || vars.CI_BLACKSMITH_MACOS == 'on' && fromJSON(vars.RUNNER_POOLS).macos_26 || vars.CI_OVERFLOW_MAC != '' && vars.CI_OVERFLOW_MAC || fromJSON('["cmux-mac","glaeda-ios-sim"]') }}
     timeout-minutes: 150
     env:
       CMUX_SKIP_ZIG_BUILD: "1"

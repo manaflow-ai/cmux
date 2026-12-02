@@ -96,7 +96,7 @@ jobs:
 
   seed:
     needs: due
-    if: ${{ needs.due.outputs.due == 'true' }}
+    if: ${{ needs.due.outputs.due == 'true' && (vars.CI_BLACKSMITH_MACOS == 'on' || startsWith(vars.CI_OVERFLOW_MAC, 'blacksmith-') || github.event_name == 'workflow_dispatch') }}
     name: Seed the iOS fast verdict's DerivedData
     # One seed at a time; a running seed finishes, a newer push replaces only the pending one.
     concurrency:
