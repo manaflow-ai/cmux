@@ -3057,6 +3057,8 @@ class FastTierTriggers(unittest.TestCase):
 
     def test_the_cloud_app_manifests_are_cargo_inputs_and_start_the_workflow(self):
         from cargo_affected import Crate, crate_references, tree_inputs
+        from cargo_test_verdict import tested_crate_inputs
+        from git_tree import GitTree
 
         readers = {}
         for name in ("cmux-cloud-start-core", "cmux-tui-core"):
@@ -3072,9 +3074,15 @@ class FastTierTriggers(unittest.TestCase):
                 "cmux-tui-core",
             },
         }
+        with GitTree(ROOT) as tree:
+            tested_inputs = {
+                name: set(tested_crate_inputs(tree, crate.dir))
+                for name, crate in readers.items()
+            }
         for manifest, expected_readers in manifests.items():
             self.assertIn(manifest, inputs)
             self.assertEqual(expected_readers, references.get(manifest))
+            self.assertEqual(expected_readers, {name for name, paths in tested_inputs.items() if manifest in paths})
             for event in ("pull_request", "push"):
                 with self.subTest(manifest=manifest, event=event):
                     self.assertTrue(any(fnmatch.fnmatch(manifest, pattern) for pattern in triggers[event]["paths"]))
