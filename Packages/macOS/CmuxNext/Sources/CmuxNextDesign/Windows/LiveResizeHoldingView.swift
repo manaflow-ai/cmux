@@ -8,20 +8,23 @@ public import AppKit
 /// before, laid out in each (0.65 ms p50), and its New Tab page drew a frame out of sight at each new size: Chromium
 /// showed and hid that page mid-drag, and the hide evicted another page's kept frame (page-sync fix 2,
 /// ps-ps-chr-D-s1). A view shown during the resize (the predicate false again) drops the hold; whoever showed it sized
-/// it.
+/// it. The hold runs from the view's own `viewWillStartLiveResize` to its `viewDidEndLiveResize`, not by
+/// `inLiveResize` alone: the drag's last layout can come after the end while the window still reports the resize.
 open class LiveResizeHoldingView: NSView {
     /// Whether the view keeps its size through a live resize now: parked (``ParkingContainer``) and not hidden.
     open var holdsSizeInLiveResize: Bool { (self as? any ParkingContainer)?.isParkedOffScreen == true && !isHidden }
 
     /// A live resize changed the superview's size while the view held its own.
     private var isHoldingSize = false
+    /// The view's live resize ended (`viewDidEndLiveResize`) and no new one started: a later layout holds nothing.
+    private var liveResizeEnded = false
 
     override open func resize(withOldSuperviewSize oldSize: NSSize) {
         guard holdsSizeInLiveResize else {
             isHoldingSize = false
             return super.resize(withOldSuperviewSize: oldSize)
         }
-        if window?.inLiveResize == true {
+        if window?.inLiveResize == true, !liveResizeEnded {
             isHoldingSize = true
             return
         }
@@ -29,8 +32,14 @@ open class LiveResizeHoldingView: NSView {
         if isHoldingSize { takeHeldSize() } else { super.resize(withOldSuperviewSize: oldSize) }
     }
 
+    override open func viewWillStartLiveResize() {
+        super.viewWillStartLiveResize()
+        liveResizeEnded = false
+    }
+
     override open func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
+        liveResizeEnded = true
         guard isHoldingSize else { return }
         if holdsSizeInLiveResize { takeHeldSize() } else { isHoldingSize = false }
     }
