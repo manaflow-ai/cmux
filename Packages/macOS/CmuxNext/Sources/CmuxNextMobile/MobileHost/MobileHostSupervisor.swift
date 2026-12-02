@@ -536,8 +536,7 @@ public actor MobileHostSupervisor {
     }
 
     private func sendAcpmux(_ child: MobileHostProcess, inputs: Inputs) async {
-        guard let endpoint = await inputs.acpmux() else { return }
-        child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token))
+        if let endpoint = await inputs.acpmux() { child.send(MobileHostLaunch.acpmuxLine(url: endpoint.url, token: endpoint.token)) }
     }
 
     private func publish(_ change: (inout MobileHostState) -> Void) {
