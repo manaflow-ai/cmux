@@ -195,6 +195,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
 
+      - name: The page-live probe's popup step shows the popup's own tab, by id
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_tab_popup_shown.py
+
       - name: Validate that every git fetch skips submodule pins
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_fetch_no_recurse_submodules.py
@@ -1910,6 +1914,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_web_bundles_gate.py
 
+      - name: The NIGHTLY gate list names each refusal the promotion script prints, once
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_next_gates.py
+
       - name: Validate registered nightly release downloads
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
@@ -2714,6 +2722,10 @@ jobs:
       - name: Validate the iOS workflows' package path filters match the app's manifests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_app_package_paths.py
+
+      - name: iOS link FFI on Linux reuses a green result only for the same inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_link_ffi_inputs_key.py
 
       - name: Validate CmuxMobileLinkFFI.xcframework reuse by input key
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
