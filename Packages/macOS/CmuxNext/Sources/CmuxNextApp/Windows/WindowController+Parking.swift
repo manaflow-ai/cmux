@@ -1,6 +1,8 @@
 import AppKit
 import CmuxNextBridge
 import CmuxNextDaemon
+import CmuxNextDesign
+import CmuxNextDesignTokens
 import CmuxNextHibernation
 import CmuxNextLayout
 
@@ -32,6 +34,47 @@ extension WindowController {
         }
         let zoomed = screen.zoomedPane.flatMap { handle in screen.panes.first { $0.handle == handle }?.id }
         return HoverWakePanes(panes, zoomed: zoomed).shownTabs()
+    }
+
+    /// The window's half of the warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md): a premounted view is built as the
+    /// next Cmd-N's is, parked off screen; its shown tabs' content is made hidden; terminals attach ahead hidden.
+    var prewarmHooks: WorkspacePrewarmer<WorkspaceContentController>.Hooks {
+        .init(shown: { [weak self] in self?.state.workspaceID }, parked: { [weak self] in self?.parked[$0] },
+              order: { [weak self] in self?.sidebar.container.sidebarView.workspaceListOrder.map(\.rawValue) ?? [] },
+              budget: { [weak self] in WorkspacePrewarmBudget(pressure: self?.services.memoryPressure.levelForWarming() ?? .normal, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory) }, // the app's level, read again while not normal
+              build: { [weak self] id in
+                  guard let self, let (workspace, daemon) = services.machines.workspace(id: id) else { return nil }
+                  let view = WorkspaceContentController(workspace: workspace, daemon: daemon, services: services, state: state, parked: true, parentThemeScope: themeScope)
+                  view.park(serial: 0) // its panes draw nothing until shown (`unpark` at the show)
+                  view.contentView.setParked(true)
+                  root.contentHost.addPrewarmedSubview(view.contentView) // laid out at the window's size: the show only swaps it in
+                  return view
+              },
+              teardown: { $0.teardown() }, isWaiting: { [weak self] view in view.isParked && self?.content !== view },
+              warmSteps: { view, limit in // the panes in its viewport first; each step makes one shown tab's content
+                  let visible = view.layoutModel.visiblePanes.compactMap { view.panes[$0] }
+                  return (visible.isEmpty ? Array(view.panes.values) : visible).sorted { $0.paneKey < $1.paneKey }.prefix(limit).compactMap { pane in
+                      pane.stripModel.selectedID.map { id -> @MainActor () -> Void in { [weak pane] in _ = pane?.warmAhead(id.rawValue) } }
+                  }
+              },
+              attachWorkspace: { [weak self] id, limit in self.flatMap { window in window.services.machines.workspace(id: id).map { window.attachAhead(window.shownTabsIfSelected(id), of: $0.0.screens.flatMap(\.panes), on: $0.1, limit: limit) } } ?? [] },
+              attachScreen: { [weak self] screen, limit in
+                  guard let self, let content, let model = content.workspace.screens.first(where: { $0.id == screen }), !model.isActive else { return [] }
+                  let shown = model.panes.compactMap { pane in state.selection.selection(in: pane.id) ?? (pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex].id : pane.tabs.first?.id) }
+                  return attachAhead(shown, of: model.panes, on: content.daemon, limit: limit)
+              },
+              dropAttach: { [weak self] key in self?.services.cache.attachAhead.drop(key) })
+    }
+
+    /// Starts hidden attachments of the terminal tabs `keys` of `panes` (no surface), at most `limit`; the keys started.
+    private func attachAhead(_ keys: [String], of panes: [PaneModel], on daemon: DaemonService, limit: Int) -> [String] {
+        let tabs = panes.flatMap(\.tabs)
+        return Array(keys.filter { key in tabs.first { $0.id == key }.map { services.cache.attachAhead($0, daemon: daemon, visible: false) } ?? false }.prefix(limit))
+    }
+
+    /// Whether premounted `view` still shows `workspace` on `daemon` as this window would build it (guest or own).
+    func prewarmFits(_ view: WorkspaceContentController, _ workspace: WorkspaceModel, _ daemon: DaemonService) -> Bool {
+        view.workspace === workspace && view.daemon === daemon && view.isGuestView == services.windows.registry.value.isGuest(workspace.id, in: state.id)
     }
 
     /// Critical memory pressure: the parked workspaces leave (views, panes, observations; their
