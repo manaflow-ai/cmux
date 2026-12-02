@@ -706,7 +706,7 @@ fn spawn(hub: Arc<Hub>, id: String) {
 }
 
 async fn deliver(hub: &Arc<Hub>, id: &str) {
-    let mut delays = RETRY_DELAYS_SECS.iter();
+    let mut delays = cancel::initial_delays(hub, id);
     // The wait after the schedule ran out, doubled each time (`retry_delay`).
     let mut tail = 0u64;
     // How many moves of its chat this delivery followed (`Next::Moved`).
@@ -1390,17 +1390,7 @@ fn retry_delay(
     delivery: &Delivery,
     now: u64,
 ) -> Option<u64> {
-    if let Some(secs) = delays.next() {
-        *tail = *secs;
-        return Some(*secs);
-    }
-    let within = now < delivery.created_at.saturating_add(RETRY_FOR_MS);
-    if !within || delivery.projection_only() {
-        return None;
-    }
-    let last = RETRY_DELAYS_SECS.last().copied().unwrap_or(1);
-    *tail = (*tail).max(last).saturating_mul(2).min(RETRY_TAIL_CAP_SECS.max(last));
-    Some(*tail)
+    cancel::retry_delay(delays, tail, delivery, now)
 }
 
 /// One attempt through the mesh relay (`mesh_send.rs` `relay`): the hub's acceptance, or why

@@ -76,3 +76,37 @@ pub(super) async fn forget_attachments(path: std::path::PathBuf) {
 pub(super) fn hub_waiting(delivery: &Delivery) -> bool {
     !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
 }
+
+/// Resume a `projection_only` intent's bounded retry schedule from its persisted attempt count so
+/// daemon restarts never reset it back to attempt 0 (which left unconfirmed projections stuck in
+/// `State::Held` across updates).
+pub(super) fn initial_delays(hub: &Hub, id: &str) -> std::slice::Iter<'static, u64> {
+    let skip = hub
+        .outbox
+        .get(id)
+        .filter(|d| d.projection_only())
+        .map_or(0, |d| (d.attempts as usize).min(RETRY_DELAYS_SECS.len()));
+    RETRY_DELAYS_SECS[skip..].iter()
+}
+
+pub(super) fn retry_delay(
+    delays: &mut std::slice::Iter<'_, u64>,
+    tail: &mut u64,
+    delivery: &Delivery,
+    now: u64,
+) -> Option<u64> {
+    if delivery.projection_only() && (delivery.attempts as usize) >= RETRY_DELAYS_SECS.len() {
+        return None;
+    }
+    if let Some(secs) = delays.next() {
+        *tail = *secs;
+        return Some(*secs);
+    }
+    let within = now < delivery.created_at.saturating_add(RETRY_FOR_MS);
+    if !within || delivery.projection_only() {
+        return None;
+    }
+    let last = RETRY_DELAYS_SECS.last().copied().unwrap_or(1);
+    *tail = (*tail).max(last).saturating_mul(2).min(RETRY_TAIL_CAP_SECS.max(last));
+    Some(*tail)
+}
