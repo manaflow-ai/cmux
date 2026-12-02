@@ -91,12 +91,18 @@ fn two_sub_sessions_with_the_short_name_are_refused_with_both() {
     assert_eq!(e.data.unwrap()["reason"], "ambiguous_session");
 }
 
-/// Short names are the last tier: a key that found a session before by a prefix, here or
-/// on a peer, finds the same one now (review of #27791 at 8fb3993).
+/// Short names are the last tier: a name here that only starts with the key keeps a short name
+/// from taking it, and is refused itself (2026-12-02: never delivered to a name the
+/// key only starts); an id prefix still names its session (review of #27791 at 8fb3993).
 #[test]
 fn a_prefix_here_or_on_a_peer_still_wins_over_a_short_name() {
     let hub = hub_with(&[("m1", "a/lane"), ("m2", "lane-2")]);
-    assert_eq!(id(hub.resolve("lane")), "m2", "a unique prefix, as before");
+    let e = err(hub.resolve("lane"));
+    assert!(e.message.contains("only starts the name of lane-2 (m2)"), "{}", e.message);
+    assert_eq!(e.data.unwrap()["prefixOnly"], true);
+    let hub = hub_with(&[("m1", "studio-2-wifi")]);
+    assert!(err(hub.resolve("studio-2")).message.contains("studio-2-wifi"));
+    assert_eq!(id(hub.resolve("m")), "m1", "an id prefix names its session");
     let hub = hub_with(&[("m1", "a/s")]);
     add_peer(&hub, "hb");
     peer_row(&hub, "hb", "s123", "hb/other");
@@ -106,7 +112,7 @@ fn a_prefix_here_or_on_a_peer_still_wins_over_a_short_name() {
     let hub = hub_with(&[("m1", "sx")]);
     add_peer(&hub, "hb");
     peer_row(&hub, "hb", "r1", "hb/a/s");
-    assert_eq!(id(hub.resolve("s")), "m1");
+    assert!(err(hub.resolve("s")).message.contains("only starts the name of sx (m1)"));
     assert_eq!(remote_id(&hub, "s"), None);
 }
 

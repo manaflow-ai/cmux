@@ -337,3 +337,25 @@ async fn a_numbered_machine_is_never_reached_by_its_smaller_siblings_name() {
     );
     assert_eq!(hub.host_route("lanevm-1").unwrap(), None);
 }
+
+/// 2026-12-02 ~12:55Z, studio-2: a notice signed with the host's name, `studio-2`; the
+/// reply `acpmux send 'studio-2'` went to the one live session whose name starts with it,
+/// `studio-2-wifi`. A name only a prefix of the key names is refused, listing it; an exact
+/// name still wins.
+#[tokio::test]
+async fn a_key_that_only_starts_one_sessions_name_is_refused_never_delivered() {
+    let hub = test_hub();
+    let wifi = named(&hub, "studio-2-wifi").await;
+    let e = hub.key_route("studio-2").unwrap_err();
+    let data = e.data.clone().unwrap();
+    assert_eq!(data["prefixOnly"], true, "{e:?}");
+    assert_eq!(data["choices"][0]["route"], wifi.id.as_str(), "{e:?}");
+    assert!(e.message.contains("studio-2-wifi"), "{}", e.message);
+    assert_eq!(uses(&e).len(), 1);
+    // `HOST/NAME` on a peer, by a prefix of the name there: refused the same way.
+    list(&hub, "mini-3", "0199aaaa-1111", "lane-wifi", "idle");
+    assert_eq!(uses(&hub.key_route("mini-3/lane").unwrap_err()), ["mini-3/lane-wifi"]);
+    // The exact name wins over every name it starts.
+    let exact = named(&hub, "studio-2").await;
+    assert_eq!(hub.key_route("studio-2").unwrap().as_deref(), Some(exact.id.as_str()));
+}

@@ -3004,7 +3004,8 @@ impl Hub {
             }
         }
         match by_prefix.len() {
-            1 => Ok(by_prefix.remove(0)),
+            1 if by_prefix[0].id.starts_with(key) => Ok(by_prefix.remove(0)), // `prefix_only`
+            1 => Err(crate::session_name::prefix_only(key, &named(&by_prefix)[0])),
             0 => Err(crate::session_name::not_found(key, &[])),
             _ => Err(tied(named(&by_prefix))),
         }

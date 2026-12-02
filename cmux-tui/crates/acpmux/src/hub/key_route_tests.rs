@@ -117,8 +117,11 @@ async fn a_short_name_routes_to_its_one_sub_session_on_any_host() {
     assert!(uses.iter().any(|u| u.ends_with("/boss/lane-3")), "{uses:?} {}", here.id);
     // `ci-3` is no segment of either name.
     assert_eq!(hub.key_route("ci-3").unwrap(), None);
-    let whole = named(&hub, "lane-3x").await;
-    assert_eq!(hub.key_route("lane-3").unwrap().as_deref(), Some(whole.id.as_str()));
+    // A name here that only starts with the key is no session's name: refused with every one
+    // the key might mean, never routed (2026-12-02, studio-2 -> studio-2-wifi).
+    named(&hub, "lane-3x").await;
+    let e = hub.key_route("lane-3").unwrap_err();
+    assert_eq!(e.data.unwrap()["choices"].as_array().unwrap().len(), 3);
 }
 
 /// Review of #28000: a sub-session's whole name has a `/`, and is routed like any name.
