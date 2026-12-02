@@ -142,7 +142,7 @@ public nonisolated struct PaneChromeMetrics: Hashable, Sendable, Encodable {
     // MARK: - cmux-design-core
 
     /// The one request the `tokens.chrome_pane*` ops read (each takes the fields it names).
-    private struct Ask: Encodable {
+    private struct Ask: Encodable, Hashable, Sendable {
         var metrics: PaneChromeMetrics
         var scale: CGFloat
         var centerY: CGFloat?
