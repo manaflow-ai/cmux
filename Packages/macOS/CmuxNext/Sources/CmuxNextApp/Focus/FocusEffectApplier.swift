@@ -203,6 +203,12 @@ final class FocusEffectApplier: FocusEffectApplying {
             // In-tree pages (InTreePages): the page's view is in this window, which stays key. No page window, no key
             // change: the grant makes the page view this window's first responder through its gate.
             blurDevTools()
+            // A page that fell back to its own window (`CEFInTreeHosting.fellBack`) and has focus gives it up, and this
+            // window takes the keys back from its window, as `blurChildWindowPage` does for every other target.
+            if let held = pageFocus.page, held !== page {
+                pageFocus.blurPage()
+                reclaimKeyFromPageWindow()
+            }
             if let previous = inTreePage, previous !== page { dropInTreeFocusAsk() }
             inTreePage = page
             if !responder(of: window, isInside: page.contentView) { setPageFocus(page, true) }
