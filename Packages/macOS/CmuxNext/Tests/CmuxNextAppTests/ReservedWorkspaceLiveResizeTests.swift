@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextDesign
 import CmuxNextTabs
@@ -21,8 +22,10 @@ import Testing
     }
 
     /// The stand-in for the reserved workspace's New Tab page: each size it takes out of sight is a frame Chromium
-    /// draws.
-    final class PageStandIn: NSView {
+    /// draws. It drew before (`WorkspacePageRedrawing`), as the reserved page has by the time a person resizes.
+    final class PageStandIn: NSView, WorkspacePageRedrawing {
+        var hasDrawnFrame = true
+        func whenRedrawn(_ body: @escaping () -> Void) {}
         private(set) var sizes: [NSSize] = []
         override func setFrameSize(_ newSize: NSSize) {
             if newSize != frame.size { sizes.append(newSize) }
@@ -125,6 +128,40 @@ import Testing
         #expect(rig.reserved.frame.size == rig.host.bounds.size,
                 "the late layout held the reserved workspace at \(rig.reserved.frame.size), the window is 1060 wide")
         rig.window.isLive = false
+    }
+
+    /// Each live resize holds anew: one drag's end does not leave the next drag's steps to autoresizing.
+    @Test func eachLiveResizeHoldsAnew() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        rig.startLiveResize()
+        rig.step(width: 1400)
+        rig.endLiveResize()
+        let before = rig.reserved.frame.size
+        rig.page.forget()
+
+        rig.startLiveResize()
+        for width in [1500.0, 1200] { rig.step(width: width) }
+        #expect(rig.reserved.frame.size == before,
+                "the second drag moved the reserved workspace from \(before) to \(rig.reserved.frame.size)")
+        #expect(rig.page.sizes.isEmpty, "the reserved page took \(rig.page.sizes.count) sizes in the second drag")
+        rig.endLiveResize()
+        #expect(rig.reserved.frame.size == rig.host.bounds.size, "the second end left the reserved workspace off size")
+    }
+
+    /// Shown while it holds an older size (a hold whose end has not come), the reserved workspace is not prerendered at
+    /// the size it shows at: the window keeps the outgoing workspace until its drawn pages drew at the new size, as for
+    /// any workspace shown at another size than it was parked at. At the window's size it shows at once (Cmd-N).
+    @Test func theReservedWorkspaceWaitsForItsPagesOnlyWhileItHoldsAnOlderSize() {
+        let rig = makeRig()
+        defer { rig.window.close() }
+        #expect(!rig.reserved.awaitsFirstPaint, "the reserved workspace at the window's size did not show at once")
+        rig.startLiveResize()
+        rig.step(width: 1500)
+        #expect(rig.reserved.awaitsFirstPaint,
+                "held at \(rig.reserved.frame.size) in a 1500 wide window, it would show pages drawn at the old size")
+        rig.endLiveResize()
+        #expect(!rig.reserved.awaitsFirstPaint, "after the end, at the window's size, it did not show at once")
     }
 
     /// A live resize whose end never reaches the view: the next resize gives it the window's whole size, not its own
