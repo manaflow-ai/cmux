@@ -303,6 +303,26 @@ export const MAP: MapEntry[] = [
     },
   },
   {
+    id: "disk-full-turn",
+    when: "A turn fails because the disk is full (the store refused its entries), then the person frees space and sends again.",
+    wrong: "The failure was hidden, took the text written before it away, or stayed on the next turn.",
+    expected:
+      "The failed turn's footer reads failed with its error, the text before it stays, and the turn after space returns is ordinary.",
+    scenario: "disk-full-turn",
+    check: (run) => {
+      const rows = last(run);
+      const [first, second] = footers(rows);
+      return [
+        ...want(
+          first?.status === "failed" && first.error === true,
+          `the disk-full turn's footer reads ${first?.status}, error ${first?.error}`,
+        ),
+        ...want(texts(rows).includes("The build is halfway."), "the text written before the full disk is not drawn"),
+        ...want(second?.status === "completed" && !second.error, "the turn after space returned carries the failure"),
+      ];
+    },
+  },
+  {
     id: "lost-result",
     when: "A command's result never arrives (the harness died, a record was lost): the turn ends with the call open.",
     wrong: 'The command reads "Running …" for ever inside a finished turn.',
