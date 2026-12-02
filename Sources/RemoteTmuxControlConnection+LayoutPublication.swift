@@ -289,15 +289,7 @@ extension RemoteTmuxControlConnection {
                 pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
                 pendingLayouts[windowId] = pending
             } else {
-                pendingLayouts[windowId] = nil
-                record("pane-rects-dropped @\(windowId)")
-                finishInitialBatchMember(windowId)
-                // The drop RESOLVES the pending layout (observers keep the
-                // last verified tree). A mirror deferring a divider-hold
-                // verdict to "this window's pending layout resolved" needs
-                // the resolution edge even when nothing published — notify
-                // so its reconcile runs and judges against the kept tree.
-                observers.notifyTopologyChanged()
+                dropPendingLayout(windowId: windowId)
             }
             return
         }
@@ -333,9 +325,11 @@ extension RemoteTmuxControlConnection {
             visibleLayout: pending.visibleNode?.patchingLeafRects(rects),
             zoomed: pending.zoomed
         )
-        // `published` is built from the pending tree, so that tree's raw layout is what a later
-        // window list or `%layout-change` compares against.
-        verifiedRawLayouts[windowId] = pending.raw
+        // A reply to this generation verifies the pending tree, so its raw layout is what a later
+        // window list or `%layout-change` compares against. A stale reply's rects belong to an
+        // older layout: what it publishes is provisional, so it clears the record and the
+        // follow-up fetch below records it once it succeeds.
+        verifiedRawLayouts[windowId] = isStaleReply ? nil : pending.raw
         if pending.dirty || isStaleReply {
             // A newer layout superseded this one mid-flight: publish this
             // verified state now (it is true as of this reply) and fetch the
@@ -426,13 +420,26 @@ extension RemoteTmuxControlConnection {
             pending.inFlight = requestPaneRects(windowId: windowId, generation: pending.generation)
             pendingLayouts[windowId] = pending
         } else {
-            pendingLayouts[windowId] = nil
-            record("pane-rects-dropped @\(windowId)")
-            finishInitialBatchMember(windowId)
-            // Same resolution edge as the garbled-reply drop above: a mirror
-            // deferring a divider-hold verdict must see the fetch resolve.
-            observers.notifyTopologyChanged()
+            dropPendingLayout(windowId: windowId)
         }
+    }
+
+
+    /// Gives up on `windowId`'s pending layout after its fetch and retry both failed. Observers
+    /// keep the last verified tree.
+    func dropPendingLayout(windowId: Int) {
+        pendingLayouts[windowId] = nil
+        // The kept tree may be stale in a way its layout string does not show: the failed fetch
+        // was perhaps the refresh for a `pane-border-status` change, or the tree was published
+        // from an older layout's rects. Forget its raw layout so the next window list or
+        // `%layout-change` for this window fetches rects again instead of finding it current.
+        verifiedRawLayouts[windowId] = nil
+        record("pane-rects-dropped @\(windowId)")
+        finishInitialBatchMember(windowId)
+        // The drop RESOLVES the pending layout. A mirror deferring a divider-hold verdict to
+        // "this window's pending layout resolved" needs the resolution edge even when nothing
+        // published, so notify and its reconcile judges against the kept tree.
+        observers.notifyTopologyChanged()
     }
 
 
