@@ -4,7 +4,8 @@
 //! loop of the thread that made it), bound at run time like the rest of src/mac (`super::sys`).
 //! Commands reach that thread through a run loop source; events leave it through the `on_event`
 //! the caller gave. Making the manager and reading its status never asks macOS anything; macOS
-//! asks for the helper the first time it starts updating (or on `request`).
+//! asks for the helper on the first watch (or on `request`), which only a page the person allowed
+//! starts.
 
 use super::sys::{self, msg, objc, sel, AutoreleasePool, CFStringRef, CFTypeRef, Class, Id, Sel};
 use cmux_encode::framework;
@@ -335,6 +336,18 @@ extern "C" fn perform(info: *mut c_void) {
                     sel(c"requestWhenInUseAuthorization"),
                 ),
                 Command::Watch { high_accuracy } => {
+                    // A watch comes only from a page the person allowed in cmux: macOS asks for the
+                    // helper then, the first time (Chromium's own request may never come).
+                    let raw = msg::<unsafe extern "C" fn(Id, Sel) -> i32>()(
+                        manager,
+                        sel(c"authorizationStatus"),
+                    );
+                    if raw == 0 {
+                        msg::<unsafe extern "C" fn(Id, Sel)>()(
+                            manager,
+                            sel(c"requestWhenInUseAuthorization"),
+                        );
+                    }
                     let accuracy = if high_accuracy {
                         core_location::kCLLocationAccuracyBest()
                     } else {

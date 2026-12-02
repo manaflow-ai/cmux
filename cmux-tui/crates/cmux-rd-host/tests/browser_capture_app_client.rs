@@ -3,8 +3,8 @@
 //! that plays the app (tests/app_client/driver.mm), and runs it against this crate's
 //! `cmux-rd __browser-capture`. tests/browser_capture.rs checks the worker's side of the protocol
 //! with a Rust client; this checks the app's real client speaks it: hello and the frame port,
-//! consent tokens the worker accepts, refusals, frames as IOSurfaces, stop, and the worker's exit
-//! when the app's channel closes.
+//! consent tokens the worker accepts, refusals, frames as IOSurfaces, stop, a page's location
+//! session and its positions, and the worker's exit when the app's channel closes.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture_app_client` (macOS).
 
