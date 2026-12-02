@@ -86,10 +86,15 @@ fn defaults_follow_the_reference() {
         assert_eq!(derived(M::CloseInk), half(8.5 * t), "{preset:?}");
         assert_eq!(derived(M::CloseTrailing), half(6.5 * t), "{preset:?}");
         let o = preset.omnibar_scale_factor();
-        assert_eq!(derived(M::ChipLeading), half(2.0 * o), "{preset:?}");
-        let bar = if preset == DensityPreset::Cozy { 34.0 } else { half(28.0 / 0.9 * o) };
-        let expected =
-            half(2.0 * o) + (half(25.0 * o)).min(bar - 2.0 * half(2.0 * o)) + half(5.0 * o);
+        // Default's bar is Chrome 156's: icon at 5, a 24 pt decoration, the text 8 after it.
+        let chip = if preset == DensityPreset::Cozy { 5.0 } else { half(2.0 * o) };
+        assert_eq!(derived(M::ChipLeading), chip, "{preset:?}");
+        let expected = if preset == DensityPreset::Cozy {
+            5.0 + 24.0 + 8.0
+        } else {
+            let bar = half(28.0 / 0.9 * o);
+            half(2.0 * o) + (half(25.0 * o)).min(bar - 2.0 * half(2.0 * o)) + half(5.0 * o)
+        };
         assert_eq!(derived(M::TextOrigin), expected, "{preset:?}");
         assert_eq!(derived(M::CloseHoverOpacity), 16.0);
     }
@@ -104,8 +109,8 @@ fn default_and_compact_by_hand() {
     assert_eq!(bc::default_value(M::CloseCorner, cozy, None), 4.5);
     assert_eq!(bc::default_value(M::CloseInk, cozy, None), 8.5);
     assert_eq!(bc::default_value(M::CloseTrailing, cozy, None), 6.5);
-    assert_eq!(bc::default_value(M::ChipLeading, cozy, None), 2.0);
-    assert_eq!(bc::default_value(M::TextOrigin, cozy, None), 29.0);
+    assert_eq!(bc::default_value(M::ChipLeading, cozy, None), 5.0);
+    assert_eq!(bc::default_value(M::TextOrigin, cozy, None), 37.0);
     assert_eq!(bc::default_value(M::RowHeight, cozy, None), 30.0);
     assert_eq!(bc::default_value(M::RowGap, cozy, None), 5.0);
     let compact = DensityPreset::Compact.tokens();
