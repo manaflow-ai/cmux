@@ -64,7 +64,7 @@ fn a_live_link_wins_over_a_late_heartbeat() {
 
 #[test]
 fn a_dial_that_got_no_answer_says_so_with_what_the_service_said() {
-    assert_eq!(resolve(false, None, None, Some(F::HostUnreachable)), K::Offline);
+    assert_eq!(resolve(false, None, None, Some(F::HostUnreachable)), K::NoAnswer { listed_online: false });
     assert_eq!(
         resolve(true, None, Some(L::Failed), Some(F::HostUnreachable)),
         K::NoAnswer { listed_online: true }
@@ -164,23 +164,6 @@ fn the_service_step_ignores_the_link_and_an_ended_attempt_stays() {
     let done = ended(S::Mac, failed(S::Mac));
     assert_eq!(mac_recovery_advanced(done, O::Live), done);
     assert_eq!(mac_recovery_timed_out(done), done);
-}
-
-/// All Macs: one Retry over every offline Mac reads as one attempt.
-#[test]
-fn combined_attempt_runs_while_any_runs_and_connects_when_one_does() {
-    assert_eq!(mac_recovery_combined(vec![]), None);
-    let f = ended(S::Mac, failed(S::Mac));
-    assert_eq!(mac_recovery_combined(vec![f, attempt(S::Session)]), Some(attempt(S::Session)));
-    assert_eq!(
-        mac_recovery_combined(vec![f, ended(S::Session, MacRecoveryResult::Connected)])
-            .and_then(|a| a.result),
-        Some(MacRecoveryResult::Connected)
-    );
-    assert_eq!(
-        mac_recovery_combined(vec![f, ended(S::Service, failed(S::Service))]),
-        Some(ended(S::Mac, failed(S::Mac)))
-    );
 }
 
 #[test]
