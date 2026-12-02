@@ -69,15 +69,15 @@ class FastGateCheckPathsLandTest(unittest.TestCase):
         table = ci_steps.load()
         step = "fast-gate-check-paths"
         # #65009 added a gate without listing its script. tt-check-paths caught it only after merge.
-        culprit_paths = [
+        for path in (
+            "ci/steps.d/fast-gate-check-paths.toml",
+            "scripts/ci/check-paths.txt",
             "scripts/ci/cmux_next_fast_gates.py",
-            "scripts/ci/fast-check-inputs.json",
-            "scripts/measure/acpmux-zthreads.sh",
-            "tests/test_cmux_next_fast_gates.py",
-        ]
-        for paths in (culprit_paths, ["scripts/ci/check-paths.txt"], ["tests/test_check_paths.py"]):
-            with self.subTest(paths=paths):
-                self.assertIn(step, ci_steps.nightly_gate_steps(table, paths, ["linux"]))
+            "scripts/ci/new_red_only.sh",
+            "tests/test_check_paths.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(step, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
         for path in ("webviews/src/app.ts", "scripts/ci/ios_fast_verdict.sh"):
             with self.subTest(path=path):
                 self.assertNotIn(step, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
