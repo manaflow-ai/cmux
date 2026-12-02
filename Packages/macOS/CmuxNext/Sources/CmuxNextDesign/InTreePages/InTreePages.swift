@@ -5,11 +5,12 @@ public import CmuxNextDesignTokens
 /// (`RenderWidgetHostViewCocoa`) is a subview of its pane in the cmux window, so no page, overlay or divider catcher
 /// is a window of its own.
 ///
-/// One switch for the whole process, decided once at launch (``latch(fileOverride:tag:environment:)``) and never
+/// One switch for the whole process, decided once at launch (``latch(fileOverride:environment:)``) and never
 /// again, so no page is ever in a mixed state: a change applies at the next launch.
 ///
 /// - ``isRequested``: the switch, from `CMUX_IN_TREE_PAGES` (`1` or `0`, for benches), else the Debug Settings file's
-///   `browser.inTreePages`, else the build's default (on only for a dev build tagged `in-tree-pages…`).
+///   `browser.inTreePages`, else on. A build without Debug Settings (Release, RC) reads no file, so only
+///   `CMUX_IN_TREE_PAGES=0` turns it off there.
 /// - ``isActive``: requested, and the engine has the fork's in-tree API (API 36). With an older engine the mode falls
 ///   back to child-window pages (``engine`` says why) and every window-side part goes back to today's path too.
 ///
@@ -39,28 +40,26 @@ public final class InTreePages {
     /// The switch's Debug Settings key, readable off the main actor (the launch reads the file before the store).
     public nonisolated static let key = "browser.inTreePages"
 
-    /// The switch's default is this build's own decision without a file override (the environment, then the build tag),
-    /// so the row shows the mode the build runs in: a build tagged `in-tree-pages…` shows On, and a file override still
-    /// differs from it (the row's dot, Reset).
+    /// The switch's default is this build's own decision without a file override (the environment, else On), so the
+    /// row shows the mode the build runs in: On, or Off under `CMUX_IN_TREE_PAGES=0`, and a file override still differs
+    /// from it (the row's dot, Reset).
     public static let tunable = Tunable<Bool>(
         descriptor: TunableDescriptor(
             key: key, section: section, label: "Pages in the window's view tree",
-            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 36; an older engine keeps child-window pages. The default is this build's own (the CMUX_IN_TREE_PAGES environment variable, else On for a build tagged in-tree-pages).",
+            help: "Chromium pages draw as views inside their pane, with overlays and dividers as plain views: no page, overlay or divider windows. Applies at the next launch. Needs fork API 36; an older engine keeps child-window pages. The default is On (the CMUX_IN_TREE_PAGES environment variable decides first: 0 turns it off).",
             kind: .bool, defaultSource: .derived { .bool(InTreePages.shared.buildDefault) }, codeName: "InTreePages.tunable"),
-        defaultValue: false)
+        defaultValue: true)
 
     public static var all: [TunableDescriptor] { [tunable.descriptor] }
 
     /// The environment variable that decides the switch before the Debug Settings file (`1` or `0`).
     public nonisolated static let environmentKey = "CMUX_IN_TREE_PAGES"
-    /// A dev build whose tag starts with this has the switch on unless its Debug Settings file turns it off.
-    public nonisolated static let defaultOnTagPrefix = "in-tree-pages"
 
-    /// The latched switch; nil until ``latch(fileOverride:tag:environment:)`` (or the first read) ran.
+    /// The latched switch; nil until ``latch(fileOverride:environment:)`` (or the first read) ran.
     private var latched: Bool?
-    /// What this build decides with no file override (the environment, then the tag): the switch row's default.
-    public private(set) var buildDefault = false
-    /// Where the latched value came from: `environment`, `file`, `tag` or `default`.
+    /// What this build decides with no file override (the environment, else On): the switch row's default.
+    public private(set) var buildDefault = true
+    /// Where the latched value came from: `environment`, `file` or `default`.
     public private(set) var source = "default"
     /// The engine's support, once Chromium loaded.
     public private(set) var engine = Engine.unknown
@@ -72,24 +71,20 @@ public final class InTreePages {
     ///
     /// - Parameters:
     ///   - fileOverride: `browser.inTreePages` as the Debug Settings file holds it at launch (nil: no override).
-    ///   - tag: The build's dev tag, if any.
     ///   - environment: The process environment.
-    public func latch(fileOverride: Bool?, tag: String?,
-                             environment: [String: String] = ProcessInfo.processInfo.environment) {
+    public func latch(fileOverride: Bool?, environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard latched == nil else { return }
-        buildDefault = Self.decide(fileOverride: nil, tag: tag, environment: environment).0
-        let (value, from) = Self.decide(fileOverride: fileOverride, tag: tag, environment: environment)
+        buildDefault = Self.decide(fileOverride: nil, environment: environment).0
+        let (value, from) = Self.decide(fileOverride: fileOverride, environment: environment)
         latched = value
         source = from
     }
 
-    /// What ``latch(fileOverride:tag:environment:)`` takes at launch: the Debug Settings file's `browser.inTreePages`,
-    /// read only with dev tools (a Release or RC build has no file), and the build's tag in every build, so a
-    /// Release-compiled dev build tagged `in-tree-pages…` runs them by default as its Debug twin does. An untagged
-    /// build has no tag and keeps the default off.
-    public nonisolated static func launchInputs(devTools: Bool, file: URL?, tag: String?)
-        -> (fileOverride: Bool?, tag: String?) {
-        (devTools ? fileOverride(file) : nil, tag)
+    /// The file override ``latch(fileOverride:environment:)`` takes at launch: the Debug Settings file's
+    /// `browser.inTreePages`, read only with dev tools (DEV and NIGHTLY, ``DevTools``). A Release or RC build reads no
+    /// file, so it runs in-tree pages unless `CMUX_IN_TREE_PAGES=0` is in its environment.
+    public nonisolated static func launchFileOverride(devTools: Bool, file: URL?) -> Bool? {
+        devTools ? fileOverride(file) : nil
     }
 
     /// `browser.inTreePages` as the Debug Settings file `url` holds it at launch (nil without an override).
@@ -99,24 +94,22 @@ public final class InTreePages {
         return TunableFile.decode(data)[key] as? Bool
     }
 
-    /// The decision ``latch(fileOverride:tag:environment:)`` makes, without latching it (tests).
-    public nonisolated static func decide(fileOverride: Bool?, tag: String?,
-                                          environment: [String: String]) -> (Bool, String) {
+    /// The decision ``latch(fileOverride:environment:)`` makes, without latching it (tests).
+    public nonisolated static func decide(fileOverride: Bool?, environment: [String: String]) -> (Bool, String) {
         switch environment[Self.environmentKey] {
         case "1", "true", "on": return (true, "environment")
         case "0", "false", "off": return (false, "environment")
         default: break
         }
         if let fileOverride { return (fileOverride, "file") }
-        if let tag, tag.hasPrefix(Self.defaultOnTagPrefix) { return (true, "tag") }
-        return (false, "default")
+        return (true, "default")
     }
 
     /// Whether the switch is on for this launch (latched at the first read when nothing latched it before).
     public var isRequested: Bool {
         if let latched { return latched }
-        latch(fileOverride: nil, tag: nil)
-        return latched ?? false
+        latch(fileOverride: nil)
+        return latched ?? true
     }
 
     /// Whether pages are in the tree in this process: requested, and the engine did not turn out to lack the calls.
@@ -149,7 +142,7 @@ public final class InTreePages {
     /// Tests set the mode directly (the latch keeps the first value otherwise).
     public func setForTesting(requested: Bool?, engine: Engine = .unknown) {
         latched = requested
-        buildDefault = false
+        buildDefault = true
         source = "test"
         self.engine = engine
     }

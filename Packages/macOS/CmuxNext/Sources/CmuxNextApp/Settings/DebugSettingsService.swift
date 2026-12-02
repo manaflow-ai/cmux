@@ -82,9 +82,8 @@ final class DebugSettingsService: InternalPageProvider {
     /// Registers the catalog and activates the store (dev tools only).
     func start() {
         guard isAvailable else {
-            // Release and RC: no file.
-            let inTree = InTreePages.launchInputs(devTools: false, file: nil, tag: services.environment.launch.tag)
-            InTreePages.shared.latch(fileOverride: inTree.fileOverride, tag: inTree.tag)
+            // Release and RC: no file, so in-tree pages are on unless CMUX_IN_TREE_PAGES=0.
+            InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: false, file: nil))
             return
         }
         let store = TunableStore.shared
@@ -102,8 +101,7 @@ final class DebugSettingsService: InternalPageProvider {
         // The store loads the file off the main actor, after the first icons draw: the family is read here.
         IconPack.useOverlay(Self.launchIconFamily(url).overlay)
         // In-tree pages are decided once, before the first window or page: the file's switch as it is now.
-        let inTree = InTreePages.launchInputs(devTools: true, file: url, tag: launch.tag)
-        InTreePages.shared.latch(fileOverride: inTree.fileOverride, tag: inTree.tag)
+        InTreePages.shared.latch(fileOverride: InTreePages.launchFileOverride(devTools: true, file: url))
     }
 
     /// Debug Settings `icons.family` as the override file holds it at launch (`pack` without one).
