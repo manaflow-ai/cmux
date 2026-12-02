@@ -233,6 +233,7 @@ final class UnsentKeysWrites {
         try await rig.reattachAfterTheHold()
 
         try await Task.sleep(for: .milliseconds(200)) // test: the drop's event reaches the screen
+        #expect(rig.model.composerNotice == nil, "no banner for dropped keys")
         #expect(rig.sent == sentBefore, "keys typed in the outage ran after it")
     }
 
