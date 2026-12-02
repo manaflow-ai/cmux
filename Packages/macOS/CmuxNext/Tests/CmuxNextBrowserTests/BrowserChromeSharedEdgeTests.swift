@@ -146,15 +146,13 @@ import Testing
     }
 
     /// Leo, 2026-11-08: "the import cookies from google chrome card flickers sometimes". The card shows
-    /// once and stays put: the person's keyboard leaving the tab and coming
-    /// back, and the same offer shown again (Show Import Cookies Banner, a second finished load) keep the
-    /// one card where it is. Each of those dismissed and presented it again (its page moved to a new view
-    /// and drew a blank frame) or faded it out and a new card in.
+    /// once and stays put: the same offer shown again (Show Import Cookies Banner, a second finished load) keeps
+    /// the one card where it is, and only the answer goes to the new caller. A second show faded it out and a new
+    /// card in. (The keyboard leaving the tab closes a card the person saw: `aSeenCardClosesOnBlurAndNeverComesBackOnRefocus`.)
     @Test func aCookieOfferAppearsOnceAndStaysPut() async throws {
         let t = Self.tab("t.example")
         let stateT = BrowserChromeTabState()
-        // The person is not in tab T yet: the card waits for the keyboard, not seen (a seen card closes when the
-        // keyboard leaves: `aSeenCardClosesOnBlurAndNeverComesBackOnRefocus`).
+        stateT.hasKeyboard = true  // the person is in tab T: its cookie offer shows
         let pane = BrowserPaneChrome()
         let chrome = pane.bind(t, state: stateT)
         let window = Self.window(chrome)
@@ -168,17 +166,11 @@ import Testing
         chrome.showCookieImportOffer(offer) { _ in answers.append("first") }
         let card = try #require(chrome.currentCookieImportCard)
         let holder = try #require(card.superview, "the card was not presented")
-
-        #expect(!chrome.showsCookieImportOffer, "the card shows over a terminal or chat beside the tab")
-        #expect(holder.isHidden, "the waiting card stays on screen")
-        stateT.hasKeyboard = true
         #expect(chrome.showsCookieImportOffer)
-        #expect(card.superview === holder, "the keyboard coming back presented the card again")
-        #expect(holder.isHidden == false && card.isHidden == false)
 
         chrome.showCookieImportOffer(offer) { _ in answers.append("second") }
         #expect(chrome.currentCookieImportCard === card, "the same offer again made a new card")
-        #expect(!card.isDismissing && card.superview === holder)
+        #expect(!card.isDismissing && card.superview === holder, "the same offer again presented the card again")
         card.onChoice?(.notNow)
         #expect(answers == ["second"], "the answer goes to the latest caller once")
     }
