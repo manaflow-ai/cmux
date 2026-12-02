@@ -221,6 +221,55 @@ struct PagedListModelGuardTests {
         #expect(model.valuesInMemory <= 200)
     }
 
+    /// MEM-CAP for a list in sections (Workspaces: Needs You, Pinned, Recent): 10,000 rows in one
+    /// windowed model, each carrying its section, with the sections built from the window. However
+    /// deep the reader goes, the rows held, across every section, stay within the window; the first
+    /// sections go to disk with the rest and come back as the reader returns.
+    @Test func sectionsOverAWindowHoldOnlyTheWindow() async {
+        let script = Script()
+        let total = 10_000
+        let pageSize = 500
+        for page in 0 ..< total / pageSize {
+            let key = page == 0 ? "first" : String(page)
+            let rows = (page * pageSize ..< (page + 1) * pageSize).map { id in
+                Row(id: id, text: id < 30 ? "needs" : id < 60 ? "pinned" : "recent")
+            }
+            script.pages[key] = PagedListPage(items: rows, nextCursor: page < total / pageSize - 1 ? String(page + 1) : nil)
+        }
+        let model = PagedListModel<Row>(direction: .down, memory: .window(300)) { try await script.page($0) }
+        func sections() -> [PagedListSection<Row>] {
+            PagedListSection.runs(of: model.items, key: \.text, header: { $0.capitalized })
+        }
+        await model.loadFirst()
+        #expect(sections().map(\.id).prefix(3) == ["needs", "pinned", "recent"])
+        var worst = 0
+        for _ in 0 ..< 200 where model.edge != .end {
+            if let last = model.items.last { model.reading(last.id) }
+            await model.loadMore()
+            await drain(model)
+            worst = max(worst, model.valuesInMemory, sections().reduce(0) { $0 + $1.items.count })
+        }
+        #expect(model.total == total)
+        #expect(worst <= 300, "\(worst) rows held across the sections with a window of 300")
+        // Deep in Recent: the first sections are on disk, not held beside the window.
+        #expect(!sections().contains { $0.id == "needs" }, "Needs You stayed in memory while the reader was deep in Recent")
+        model.showNewest()
+        await drain(model)
+        #expect(sections().first?.id == "needs", "Needs You did not come back from disk")
+        #expect(model.valuesInMemory <= 300)
+    }
+
+    /// Sections from runs: consecutive rows with one key make one section; a key that comes back
+    /// later is a section of its own with a unique id.
+    @Test func runsMakeOneSectionPerRunWithUniqueIDs() {
+        let rows = ["a", "a", "b", "a", "a", "c"].enumerated().map { Row(id: $0.offset, text: $0.element) }
+        let sections = PagedListSection.runs(of: rows, key: \.text, header: { "H \($0)" }, footer: { $0 == "c" ? "F" : nil })
+        #expect(sections.map(\.id) == ["a", "b", "a#2", "c"])
+        #expect(sections.map { $0.items.map(\.id) } == [[0, 1], [2], [3, 4], [5]])
+        #expect(sections.map(\.header) == ["H a", "H b", "H a", "H c"])
+        #expect(sections.map(\.footer) == [nil, nil, nil, "F"])
+    }
+
     /// The list asks for the next rows on every scroll step near the edge: asking twice before the
     /// first answer lands must not move the window twice, past the row being read.
     @Test func askingTwiceMovesTheWindowOnce() async {

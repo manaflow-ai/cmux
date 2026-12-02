@@ -79,7 +79,9 @@ import UIKit
     }
 
     /// A row scrolled away and back with the same value keeps the height measured for it, and one
-    /// whose value changed while it was away comes back at its new height.
+    /// whose value changed while it was away comes back at its new height. The update no longer drops
+    /// a changed row's cached height (the cache's own value check is the one rule), so this fails
+    /// with a cache keyed by the row alone (review r3 of #45778, finding L5: it passed either way).
     @Test func aRowThatChangedWhileAwayComesBackAtItsNewHeight() throws {
         let host = Host()
         defer { host.close() }
