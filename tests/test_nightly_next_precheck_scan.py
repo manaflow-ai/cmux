@@ -702,11 +702,16 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
         full.update(env)
         return subprocess.run(["bash", str(self.script)], cwd=self.repo, env=full, capture_output=True, text=True, timeout=120)
 
+    def scanned(self) -> list[str]:
+        """The commits the step named to the scan (--shas-file), newest first."""
+        args = self.args.read_text().split()
+        return Path(args[args.index("--shas-file") + 1]).read_text().split()
+
     def test_the_walk_deepens_to_nightly_next_and_asks_the_green_commit_above_it(self) -> None:
         result = self.run_step()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn(f"walking 186 first-parent commits (nightly-next: {self.promoted[:12]})", result.stdout)
-        self.assertIn("--commits 186", self.args.read_text())
+        self.assertIn(f"walking 185 of the 185 commits above nightly-next ({self.promoted[:12]})", result.stdout)
+        self.assertEqual(self.scanned(), self.shas[:185])
         self.assertIn(f"--promoted {self.promoted}", self.args.read_text())
         self.assertEqual(self.asked.read_text().split(), [self.green])
         self.assertIn(f"requested nightly-next promotion of {self.green[:12]}", result.stdout)
@@ -714,7 +719,7 @@ class TickWalkReachesNightlyNextTests(unittest.TestCase):
     def test_the_walk_is_bounded(self) -> None:
         result = self.run_step(TICK_WALK_MAX_COMMITS="150")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("--commits 150", self.args.read_text())
+        self.assertEqual(self.scanned(), self.shas[:150])
         self.assertEqual(self.asked.read_text().split(), [])
 
 

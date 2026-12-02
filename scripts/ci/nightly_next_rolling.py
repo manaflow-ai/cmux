@@ -70,6 +70,12 @@ picks don't see the same free Mac. A cap of 1 restores the one-slot admission ru
 notarization serializes execution only when both jobs use the legacy shared group. The holder test reads jobs by
 name (nightly-next-one), so it covers both the legacy and per-host groups.
 
+A promotion of a commit that diverges from nightly-next's head (neither contains the other, read in the tick's
+checkout: git_diverged) is no start, running or finished: main's promote job refuses it ("is not an ancestor of ...
+(compare status diverged); nothing promoted") and starts no build. On 2026-12-02 the tick requested 5a182f9b and
+30f11258, commits on a line that does not hold nightly-next; each refusal read as "a build started 30 s ago" and held
+the next tick too (14:24-14:58Z). The promote job's own tick gap still spaces two moves of nightly-next.
+
 A dispatch for one commit (a person, or the feed watch's starvation guard) never
 reaches this rule: the tick runs it only when its `sha` input is empty.
 
@@ -106,6 +112,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -135,6 +142,8 @@ CADENCE_MINUTES = 10.0
 # one older than this that has not finished is stuck, not about to start a build.
 PROMOTION_MINUTES = 15.0
 PROMOTION_TITLE = "Promote nightly-next to"
+# nightly.yml's run-name for a promotion: the requested commit, behind its "dry-run:" and "tick:" prefixes.
+PROMOTION_SHA = re.compile(r"^Promote nightly-next to (?:(?:dry-run|tick):)*([0-9a-fA-F]{40})$")
 # A nightly run outlives its timeouts by less than this; an older one is not building.
 RUN_LOOKBACK = dt.timedelta(hours=3)
 # oldest_after's answer when the gap to the tip cannot be read.
@@ -264,6 +273,45 @@ def youngest_start(now: dt.datetime, starts: list[dict], promotions: list[dict],
     return min(ages) if ages else None
 
 
+def refused_as_diverged(run: dict, head: str, diverged) -> bool:
+    """Whether a promotion run asks for a commit that diverges from nightly-next's head, which main's promote job
+    refuses: it starts no build, running or finished. Any doubt (no commit in its title, an unread ancestry) is
+    False, so the promotion counts as a start, as before."""
+    match = PROMOTION_SHA.match(str(run.get("display_title") or "").strip())
+    if not match:
+        return False
+    try:
+        return bool(diverged(head, match.group(1).lower()))
+    except Exception:  # noqa: BLE001 - an unread ancestry keeps the promotion as a start
+        return False
+
+
+def git_diverged(head: str, sha: str) -> bool:
+    """Whether nightly-next's head and `sha` diverge in the tick's checkout: both there, and neither an ancestor of
+    the other. A shallow checkout whose cut lies between them answers False (the cut can hide a path from one to the
+    other), as does any failed read: the promotion then counts as a start."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+
+    try:
+        if head.lower() == sha.lower():
+            return False
+        # --is-ancestor exits 1 for "no", and something else for a commit it cannot read.
+        if git("merge-base", "--is-ancestor", head, sha).returncode != 1:
+            return False
+        if git("merge-base", "--is-ancestor", sha, head).returncode != 1:
+            return False
+        if git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            path = Path(git("rev-parse", "--path-format=absolute", "--git-path", "shallow").stdout.strip())
+            cut = set(path.read_text(encoding="utf-8").split()) if path.is_file() else set()
+            between = git("rev-list", f"{head}...{sha}")
+            if between.returncode != 0 or cut & set(between.stdout.split()):
+                return False
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
 def cadence_wait(since_start: float | None, cadence_minutes: float) -> str:
     """Why a promotion waits for the even cadence, "" when the newest start is a cadence old (or there is none)."""
     if since_start is None or not cadence_minutes or since_start >= cadence_minutes:
@@ -298,12 +346,15 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
            promotion_minutes: float = PROMOTION_MINUTES,
            starts: list[dict] | None = None, slots: int = SLOTS,
            cadence_minutes: float = CADENCE_MINUTES,
-           published: frozenset[str] | set[str] = frozenset()) -> tuple[bool, str]:
+           published: frozenset[str] | set[str] = frozenset(),
+           diverged=None) -> tuple[bool, str]:
     """(promote now, why). published: heads (lowercase) a completed nightly-next run of any event already
     published (superseded_pending). head: nightly-next's commit; head_runs: nightly.yml runs on nightly-next
     for it; promotions: recent nightly.yml workflow_dispatch runs on main; oldest_waiting: the
     oldest feat-cmux-next commit after head and when it landed, None when nothing waits, or
-    UNKNOWN (oldest_after); starts: recent nightly.yml push runs on nightly-next (any commit).
+    UNKNOWN (oldest_after); starts: recent nightly.yml push runs on nightly-next (any commit);
+    diverged(head, sha): True when sha and head diverge for sure (main passes git_diverged). A promotion of
+    such a commit is refused by main's promote job and is no start (module docstring).
 
     No new build starts while a nightly-next push run builds (they share one concurrency group,
     so it could only get the run waiting there cancelled); the next start is the newest
@@ -315,7 +366,9 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
     slots = slots_from(slots)
     if not head:
         return True, "nightly-next is unreadable; asking as before"
-    every_open = {run.get("id") for run in [*head_runs, *(starts or [])]
+    if diverged is not None:
+        promotions = [run for run in promotions if not refused_as_diverged(run, head, diverged)]
+    every_open ={run.get("id") for run in [*head_runs, *(starts or [])]
                   if run.get("status") != "completed" and watch.holds_push_group(run)}
     timed_starts = [run for run in starts or [] if oldest_waiting is None or not retry_of(run, head)]
     building, skipped_retry = "", False
@@ -614,7 +667,7 @@ def production_api(path: str):
 def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
              window_minutes: float = WINDOW_MINUTES, ls_remote=None, local_gap=None,
              slots: int = SLOTS, cadence_minutes: float = CADENCE_MINUTES,
-             fast_pass=None) -> tuple[bool, str]:
+             fast_pass=None, diverged=None) -> tuple[bool, str]:
     """Read the head with `ls_remote` (main passes git ls-remote) and then the API, the rest
     through the API (the job's token), and decide. The gap to the tip comes from `local_gap`
     (main passes git_oldest_after, the tick's checkout) when it can answer, else the compare API.
@@ -653,7 +706,7 @@ def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
         return False, f"nightly-next ({head[:12]}) already has the tip {tip[:12]}; nothing waits to be promoted"
     # The fast pass: a safe fix waits a shorter even cadence; everything else below is unchanged.
     cadence_minutes, prefix = _fast_cadence(head, tip, local, fast_pass, cadence_minutes)
-    go, reason = _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes)
+    go, reason = _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes, diverged)
     return go, prefix + reason
 
 
@@ -673,7 +726,8 @@ def _fast_cadence(head: str, tip: str, local, fast_pass, cadence_minutes: float)
     return min(cadence_minutes, fast_pass_rule.FAST_PASS_CADENCE_MINUTES), f"fast pass ({verdict.reason}); "
 
 
-def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes) -> tuple[bool, str]:
+def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes,
+                   diverged=None) -> tuple[bool, str]:
     """evaluate's reads of the running builds and its decision, once nightly-next's head is known."""
     try:
         base = f"repos/{repo}/actions/workflows/nightly.yml/runs?"
@@ -705,7 +759,8 @@ def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cade
 
         return decide(now, head=head, head_runs=head_runs, jobs_of=jobs_of, promotions=promotions,
                       oldest_waiting=gap(), window_minutes=window_minutes,
-                      starts=recent, slots=slots, cadence_minutes=cadence_minutes, published=published)
+                      starts=recent, slots=slots, cadence_minutes=cadence_minutes, published=published,
+                      diverged=diverged)
     except Exception as error:  # noqa: BLE001
         if since_start is not None and since_start < window_minutes:
             print(f"::warning title=nightly-next rolling rule::could not read the running builds ({error!r}); "
@@ -741,7 +796,8 @@ def main(argv: list[str]) -> int:
     go, reason = evaluate(dt.datetime.now(dt.timezone.utc), args.repo, args.tip, api=production_api,
                           window_minutes=args.window_minutes,
                           ls_remote=watch.ls_remote_sha, local_gap=git_oldest_after, slots=slots,
-                          cadence_minutes=args.cadence_minutes, fast_pass=fast_pass_rule.evaluate)
+                          cadence_minutes=args.cadence_minutes, fast_pass=fast_pass_rule.evaluate,
+                          diverged=git_diverged)
     print(f"rolling rule: {'promote' if go else 'wait'}: {reason}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
