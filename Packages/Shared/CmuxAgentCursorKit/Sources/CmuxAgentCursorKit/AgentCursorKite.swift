@@ -288,7 +288,8 @@ public final class AgentCursorKite {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 1
         fade.toValue = 0
-        fade.duration = 0.25 / max(speed, 0.25)
+        // An exit runs faster than the glides it ends (about 0.2 s): the person has moved on.
+        fade.duration = 0.18 / max(speed, 0.25)
         fade.isRemovedOnCompletion = false
         fade.fillMode = .forwards
         body.add(fade, forKey: "fade")
