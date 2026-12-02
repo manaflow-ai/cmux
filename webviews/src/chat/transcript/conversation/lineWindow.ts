@@ -69,6 +69,12 @@ function lineNodeOf(shown: Drawn, top: HTMLElement | null, line: number): Elemen
   return top?.parentElement?.children[shown.base + 1 + line - shown.from];
 }
 
+/// Scrolls `scroller` by `by` px. A function, so the React Compiler does not read the write as a change
+/// to the hook's `box` argument.
+function scrollBoxBy(scroller: HTMLElement, by: number): void {
+  scroller.scrollTop += by;
+}
+
 /// The lines of `total` to mount while `box` scrolls them, when `enabled` (with more than
 /// `WINDOW_FROM` lines); off, every line. Call it in the component that renders `box` (its ref is
 /// set by the time that component's layout effects run), and hand the window to the lines. `name` is
@@ -110,59 +116,6 @@ export function useLineWindow(
     bottomNode.current = node;
   }, []);
 
-  const measure = useCallback(() => {
-    const scroller = box.current;
-    const head = topNode.current;
-    const tail = bottomNode.current;
-    if (!scroller || !head || !tail) return;
-    const shown = drawn.current;
-    const view = scroller.getBoundingClientRect();
-    // A box not laid out (hidden, or not yet in the page) has no view to window to.
-    if (view.height <= 0) return;
-    const above = head.getBoundingClientRect();
-    const below = tail.getBoundingClientRect();
-    const mounted = shown.to - shown.from;
-    const lines = below.top - above.bottom;
-    // Nothing drawn to measure (an empty window): the last estimate, else the box's line height.
-    const line =
-      mounted > 0 && lines > 0
-        ? lines / mounted
-        : shown.line ||
-          parseFloat(scroller.ownerDocument.defaultView?.getComputedStyle(scroller).lineHeight ?? "") ||
-          18;
-    // The line at the box's top edge, read off what is drawn: through a spacer in proportion to
-    // its height, so a stale estimate maps back onto the lines it stood for.
-    const y = view.top - above.top;
-    const at =
-      y < above.height
-        ? above.height > 0
-          ? (y / above.height) * shown.from
-          : shown.from
-        : y < above.height + lines
-          ? shown.from + (y - above.height) / (lines / Math.max(1, mounted))
-          : shown.to + (below.height > 0 ? ((y - above.height - lines) / below.height) * (shown.total - shown.to) : 0);
-    const visible = Math.max(1, (scroller.clientHeight || line * WINDOW_CHUNK) / line);
-    let next = {
-      from: chunkFloor(at - visible * WINDOW_OVERSCAN),
-      to: chunkCeil(at + visible * (1 + WINDOW_OVERSCAN), shown.total),
-    };
-    const held = pin.current;
-    if (held)
-      next = {
-        from: Math.min(next.from, chunkFloor(held.from)),
-        to: Math.max(next.to, chunkCeil(held.to, shown.total)),
-      };
-    if (shown.windowed && next.from === shown.from && next.to === shown.to && Math.abs(line - shown.line) < 0.01)
-      return;
-    // Hold the line at the top edge when it is drawn; a jump into a spacer has none to hold.
-    const anchor = Math.floor(at);
-    const node = lineNodeOf(drawn.current, topNode.current, anchor);
-    hold.current = node
-      ? { line: anchor, offset: node.getBoundingClientRect().top - view.top + scroller.scrollTop }
-      : null;
-    setRange({ ...next, line, armed: true });
-  }, [box]);
-
   useLayoutEffect(() => {
     const host = topNode.current?.parentElement;
     const base = host && topNode.current ? Array.prototype.indexOf.call(host.children, topNode.current) : 0;
@@ -175,13 +128,69 @@ export function useLineWindow(
     if (!node) return;
     const moved =
       node.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - held.offset;
-    if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
+    if (Math.abs(moved) >= 0.5) scrollBoxBy(scroller, moved);
   }, [from, to, total, range.line, windowed, box]);
 
   useLayoutEffect(() => {
     const scroller = box.current;
     if (!on || !scroller) return;
     scroller.setAttribute(LINE_WINDOW_ATTRIBUTE, "");
+    // Reads the box and its spacers and sets the range to the lines in view; a no-op when the range,
+    // the line height and windowing are unchanged. It reads `box.current` on each call, as the box's
+    // node may be replaced while this effect lives.
+    const measure = () => {
+      const boxNode = box.current;
+      const head = topNode.current;
+      const tail = bottomNode.current;
+      if (!boxNode || !head || !tail) return;
+      const shown = drawn.current;
+      const view = boxNode.getBoundingClientRect();
+      // A box not laid out (hidden, or not yet in the page) has no view to window to.
+      if (view.height <= 0) return;
+      const above = head.getBoundingClientRect();
+      const below = tail.getBoundingClientRect();
+      const mounted = shown.to - shown.from;
+      const lines = below.top - above.bottom;
+      // Nothing drawn to measure (an empty window): the last estimate, else the box's line height.
+      const line =
+        mounted > 0 && lines > 0
+          ? lines / mounted
+          : shown.line ||
+            parseFloat(boxNode.ownerDocument.defaultView?.getComputedStyle(boxNode).lineHeight ?? "") ||
+            18;
+      // The line at the box's top edge, read off what is drawn: through a spacer in proportion to
+      // its height, so a stale estimate maps back onto the lines it stood for.
+      const y = view.top - above.top;
+      const intoTail = below.height > 0 ? ((y - above.height - lines) / below.height) * (shown.total - shown.to) : 0;
+      const at =
+        y < above.height
+          ? above.height > 0
+            ? (y / above.height) * shown.from
+            : shown.from
+          : y < above.height + lines
+            ? shown.from + (y - above.height) / (lines / Math.max(1, mounted))
+            : shown.to + intoTail;
+      const visible = Math.max(1, (boxNode.clientHeight || line * WINDOW_CHUNK) / line);
+      let next = {
+        from: chunkFloor(at - visible * WINDOW_OVERSCAN),
+        to: chunkCeil(at + visible * (1 + WINDOW_OVERSCAN), shown.total),
+      };
+      const held = pin.current;
+      if (held)
+        next = {
+          from: Math.min(next.from, chunkFloor(held.from)),
+          to: Math.max(next.to, chunkCeil(held.to, shown.total)),
+        };
+      if (shown.windowed && next.from === shown.from && next.to === shown.to && Math.abs(line - shown.line) < 0.01)
+        return;
+      // Hold the line at the top edge when it is drawn; a jump into a spacer has none to hold.
+      const anchor = Math.floor(at);
+      const node = lineNodeOf(drawn.current, topNode.current, anchor);
+      hold.current = node
+        ? { line: anchor, offset: node.getBoundingClientRect().top - view.top + boxNode.scrollTop }
+        : null;
+      setRange({ ...next, line, armed: true });
+    };
     const doc = scroller.ownerDocument;
     const onSelection = () => {
       const host = topNode.current?.parentElement;
@@ -230,7 +239,7 @@ export function useLineWindow(
       doc.removeEventListener("selectionchange", onSelection);
       resize?.disconnect();
     };
-  }, [box, on, measure]);
+  }, [box, on]);
 
   useLayoutEffect(() => {
     const scroller = box.current;
