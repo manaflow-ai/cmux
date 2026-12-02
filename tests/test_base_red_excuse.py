@@ -15027,6 +15027,7 @@ STEP_OWNERS_READERS = frozenset({"failed_view", "failed_steps_log"})
 # may: it reads it into a failed_view, or only refuses, or reads evidence that is not a step's section. A new one fails
 # the scan until it is listed here or reads a failed_view instead.
 RAW_LOG_READERS = {
+    "fast_gates_red_lines": "a failed fast-gates gate's FAIL and path lines, compared by file with other runs' (fast_gates_shared_red)",
     "generated_stale_host": "only the shared generated-files check's own one error line, to name its host; compares nothing",
     "generated_catalog_host": "only the shared generated-files check's own one error line, to name its host; compares nothing",
     "failed_view": "the one reader: the owned non-passed sections, or UNPLACED",
@@ -15060,7 +15061,7 @@ RAW_LOG_READERS = {
 }
 # The functions that read a log from GitHub: they hand it to failed_view, a gate or a per-test verdict above, and
 # return no raw log to a comparator.
-LOG_FETCHERS = frozenset({"annotation_evidence", "lost_runner_log", "read_head", "base_evidence", "unplaced_base_evidence", "unplaced_head_evidence", "compile_base_evidence", "shared_generated_host", "shared_catalog_host", "pr_only_step_verdict", "other_pr_setup_verdict", "passed_on_base_verdict", "guard_routes_view", "guard_group_report",
+LOG_FETCHERS = frozenset({"annotation_evidence", "lost_runner_log", "read_head", "base_evidence", "unplaced_base_evidence", "unplaced_head_evidence", "compile_base_evidence", "shared_generated_host", "shared_catalog_host", "pr_only_step_verdict", "fast_gates_run_reds", "other_pr_setup_verdict", "passed_on_base_verdict", "guard_routes_view", "guard_group_report",
                           "web_test_verdict", "cut_short_web_verdict", "windows", "ws_check_verdict", "rollup_no_verdict", "log"})
 RAW_NAME = re.compile(r"^(?:\w+_)?logs?$")
 # next_batch's expand_job may read its raw log only into these (keying a red as its own) and failed_view.
@@ -18902,6 +18903,7 @@ TR = excuse.test_reds
 # Every reader of a PR's log in base_red_excuse.py and test_reds.py (PrLogReadersScale finds them: a function with a
 # parameter READER_PARAMS names and no `github`), each as the call the sweep times on HostileLog(N) and (4N).
 SCANNERS = {
+    "base_red_excuse.fast_gates_red_lines": lambda f: excuse.fast_gates_red_lines(f.log),
     "base_red_excuse.failing_annotations": lambda f: excuse.failing_annotations(f.log),
     "base_red_excuse._sub_shas": lambda f: excuse._sub_shas(f.log, []),
     "base_red_excuse.mask_shas": lambda f: excuse.mask_shas(f.log),
@@ -21770,3 +21772,78 @@ class TestCompileBaseVerdict(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FastGatesRedIsNamedByItsFiles(unittest.TestCase):
+    """2026-12-02, cmux#72324 (Rust files only) at 248c6f85986a: the same base red got opposite verdicts. cmux#72756
+    was excused; #72324 was refused "'cmux-next/fast-gates': failure at base 24140f117625 (run 46839436220) is the
+    pull request's own". Its fast gates failed `measure bash 3.2 arrays` for `.github/workflows/cmux-next-ios-kit.yml:699`
+    (a file #72566 left bare on the base), a file the PR does not touch, and the same gate failed the same way in
+    other fast-gates runs. The refusal read the status, never the red lines."""
+
+    GATE = "measure bash 3.2 arrays"
+    LINE = ('.github/workflows/cmux-next-ios-kit.yml:699: "${skips[...]}" starts empty: --arg suite=kit '
+            '"${skips[@]}" --arg timeout=1800 \\')
+
+    def text(self, line=None, gate=None):
+        gate = gate or self.GATE
+        return "\n".join([
+            "2026-12-02T08:24:11.6759721Z ##[group]" + gate,
+            "2026-12-02T08:24:11.6760434Z " + (line or self.LINE),
+            "2026-12-02T08:24:11.6761174Z FAIL: 1 bare expansion(s) of an array that starts empty",
+            "2026-12-02T08:24:11.6761688Z real 0.46",
+            "2026-12-02T08:24:11.6763342Z ##[endgroup]",
+            f"2026-12-02T08:24:11.6763849Z {gate}: failed (exit 1) in 0.5s"])
+
+    def setUp(self):
+        self.gh = FakeGitHub()
+        self.changed = ["cmux-tui/crates/acpmux/src/agent_card.rs"]
+        self.peer_runs = [{"id": 31, "conclusion": "failure"}, {"id": 32, "conclusion": "failure"},
+                          {"id": 10, "conclusion": "failure"}]
+        self.gh.jobs = {i: failed_job(i, run, BASE_SHA, name="fast gates")
+                        for i, run in ((1, 10), (2, 31), (3, 32))}
+        self.gh.logs = {i: self.text() for i in (1, 2, 3)}
+        self.gh.log = lambda repo, job: self.gh.logs[job["id"]]
+        self.status = {"context": excuse.FAST_GATES_STATUS, "state": "failure",
+                       "target_url": f"https://github.com/{REPO}/actions/runs/10", "description": f"base {BASE_SHA}"}
+        original = self.gh.json
+
+        def json(route, *, paginate=False):
+            if route.endswith(f"commits/{HEAD}/status?per_page=100"):
+                return {"statuses": [dict(self.status)]}
+            if f"/compare/feat-cmux-next...{HEAD}" in route:
+                return {"merge_base_commit": {"sha": BASE_SHA}, "commits": [{"sha": HEAD}], "total_commits": 1,
+                        "files": [{"filename": name} for name in self.changed]}
+            if route.endswith(f"commits/{HEAD}/check-runs?filter=all&per_page=100"):
+                return [{"check_runs": []}]
+            if "/actions/workflows/7/runs?status=completed" in route:
+                return {"workflow_runs": self.peer_runs}
+            return original(route, paginate=paginate)
+
+        self.gh.json = json
+
+    def judge(self):
+        return excuse.judge(REPO, "feat-cmux-next", HEAD, [], self.gh, checks=[excuse.FAST_GATES_STATUS])
+
+    def test_a_red_naming_only_files_the_pr_does_not_change_that_other_runs_share_is_excused(self):
+        lines = self.judge()
+        self.assertTrue(any(line.startswith(f"excused '{excuse.FAST_GATES_STATUS}': run 10's red names only files "
+                                            "this PR does not change (.github/workflows/cmux-next-ios-kit.yml)")
+                            for line in lines), lines)
+        self.assertIn("runs 31, 32", "\n".join(lines))
+
+    def test_the_pr_changing_the_named_file_keeps_it_the_prs_own(self):
+        self.changed.append(".github/workflows/cmux-next-ios-kit.yml")
+        with self.assertRaisesRegex(excuse.Refused, "the pull request's own"):
+            self.judge()
+
+    def test_no_other_run_failing_the_same_way_keeps_it_the_prs_own(self):
+        self.gh.logs[2] = self.text(line="other/file.sh:3: bare", gate="another gate")
+        with self.assertRaisesRegex(excuse.Refused, "the pull request's own"):
+            self.judge()
+
+    def test_a_red_with_no_file_named_keeps_it_the_prs_own(self):
+        self.gh.logs[1] = "\n".join(["##[group]" + self.GATE, "FAIL: 1 bare", "##[endgroup]",
+                                     self.GATE + ": failed (exit 1) in 0.5s"])
+        with self.assertRaisesRegex(excuse.Refused, "the pull request's own"):
+            self.judge()
