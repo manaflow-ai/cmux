@@ -81,6 +81,8 @@ final class BrowserPageRequests: BrowserTabDelegate {
     let openers = BrowserTabOpeners()
     /// Background tabs whose title changed (the strip's unread dot).
     let titleAttention = BrowserTitleAttention()
+    /// Command-clicked links' texts, their background tabs' titles while they load.
+    let linkTitles = BrowserLinkTitles()
     /// Closed tabs' histories, for Reopen Closed Tab.
     let closedHistories = ClosedBrowserHistories()
     /// Pages created by an engine for a daemon tab that is still being
@@ -188,6 +190,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
             else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
         }) { return }
+        noteLinkTitle(of: intent, from: page)
         switch intent {
         case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
         case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
@@ -476,6 +479,19 @@ final class BrowserPageRequests: BrowserTabDelegate {
                 return
             }
         }
+    }
+
+    /// A background tab's link text (`linkTitles`): read from its page now, while the link is there.
+    private func noteLinkTitle(of intent: BrowserTabIntent, from page: any BrowserTab) {
+        let url: URL?
+        switch intent {
+        case .openURL(let target, .backgroundTab): url = target
+        case .adoptTab(let child, .backgroundTab): url = child.state.url
+        default: url = nil
+        }
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        let titles = linkTitles
+        Task { @MainActor in titles.note(await BrowserLinkText.text(for: url, in: page), for: url) }
     }
 
     /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444); never for a background open.

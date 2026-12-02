@@ -30,7 +30,8 @@ final class BrowserTitleAttention {
             seen[key] = nil
             return marked.contains(key)
         }
-        if let last = seen[key], last.url == tab.url, last.title != tab.titleText,
+        // A page's first title after its address stood in for one (a background tab's load) is not news.
+        if let last = seen[key], last.url == tab.url, last.title != tab.titleText, !BrowserAddressTitle.isAddress(last.title, of: last.url),
            cache.existingBrowser(key)?.tab.state.isLoading != true { marked.insert(key) }
         seen[key] = (tab.url, tab.titleText)
         return marked.contains(key)
