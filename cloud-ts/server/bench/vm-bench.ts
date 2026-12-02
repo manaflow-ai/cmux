@@ -11,16 +11,22 @@
 //   resume   a paused machine (memory kept)
 //   cold     a stopped machine: kernel and userspace boot, the unit starts the agent
 //   pool     a spare from the running pool (created from the same snapshot, linked, waiting)
+//   spare    a paused spare (created from the snapshot, harness warm, then paused): the claim resumes it
 // --agent claude --no-prompt measures up to session_ready with the real adapter (no login on the VM).
+// --model-token-file F turns the model route on with the credential in F as the platform's (it stays in
+// this process; the VMs get a route token only), so --agent claude answers for real:
+//   … --agent claude --model claude-haiku-5-5 --model-token-file F --prompt 'What is 17 + 25? Answer with the number only.' --expect 42
 //
 // Every VM this makes carries a deletion deadline (--ttl, default 1 h) and is deleted on exit,
 // also on failure or Ctrl-C; ids go to --ledger as they are made.
 
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import type { AgentKind, StartMarks, ThreadInfo } from "@cloud-ts/protocol";
 import { FreestyleApi } from "../control/src/drivers/freestyle-api.ts";
 import { apiKeyFromEnv, FreestyleDriver } from "../control/src/drivers/freestyle.ts";
+import { machinesLifecycleFeature } from "../control/src/features/machines-lifecycle.ts";
+import { modelRouteFeature } from "../control/src/features/model-route.ts";
 import { start } from "../control/src/main.ts";
 
 const { values: a } = parseArgs({
@@ -38,6 +44,10 @@ const { values: a } = parseArgs({
     prompt: { type: "string", default: "Reply with exactly: ok" },
     "no-park": { type: "boolean", default: false },
     journal: { type: "boolean", default: false },
+    model: { type: "string" },
+    "model-token-file": { type: "string" },
+    expect: { type: "string" },
+    label: { type: "string" },
   },
 });
 if (!a.image) throw new Error("--image <snapshot id> is required (server/image/build.ts prints it)");
@@ -102,16 +112,29 @@ driver.create = (o) => {
   return p;
 };
 
+// The control plane's env: nothing of this shell's own model settings, and the route's credential from the file.
+const env: Record<string, string | undefined> = {};
+for (const [k, v] of Object.entries(process.env)) if (!/^(ANTHROPIC_|CLOUD_TS_ANTHROPIC_)/.test(k)) env[k] = v;
+const routed = !!a["model-token-file"];
+const warmAgents = agent === "echo" ? "" : `${agent}:1`;
+Object.assign(env, { CLOUD_TS_PUBLIC_WS: publicWs, CLOUD_TS_WARM: warmAgents, CLOUD_TS_LIFECYCLE_SWEEP_MS: "500", CLOUD_TS_PAUSED_POOL: "", CLOUD_TS_SPARE_SETTLE_MS: "60000" });
+if (routed) Object.assign(env, { CLOUD_TS_MODEL_ROUTE: "on", CLOUD_TS_ANTHROPIC_AUTH_TOKEN: readFileSync(a["model-token-file"]!, "utf8").trim() });
+else env.CLOUD_TS_MODEL_ROUTE = "off";
+// This process is on a public address while it runs: every API call needs this token.
+const apiToken = `bench-${crypto.randomUUID()}`;
+const auth = { authorization: `Bearer ${apiToken}` };
+
 const app = await start({
   port,
   dataDir: `/tmp/cloud-ts-vm-bench-${process.pid}`,
   pool: {},
-  warmAgents: agent === "echo" ? "" : `${agent}:1`,
+  warmAgents,
   idlePauseMs: 0,
   development: false,
-  features: [],
+  apiToken,
+  features: [machinesLifecycleFeature, ...(routed ? [modelRouteFeature] : [])],
   driver: () => driver,
-  env: { ...process.env, CLOUD_TS_PUBLIC_WS: publicWs },
+  env,
 });
 
 let cleaned = false;
@@ -153,7 +176,8 @@ const warmReady = (mid: string) => agent === "echo" || (links().get(mid)?.warm[a
 async function run(body: Record<string, unknown>): Promise<ThreadInfo> {
   const r = (await fetch(`${app.url}/v1/threads`, {
     method: "POST",
-    body: JSON.stringify({ prompt: a["no-prompt"] ? undefined : a.prompt, agent, ...body }),
+    headers: auth,
+    body: JSON.stringify({ prompt: a["no-prompt"] ? undefined : a.prompt, agent, model: a.model, ...body }),
   }).then((x) => x.json())) as { thread: ThreadInfo };
   const t = await until(
     () => {
@@ -164,14 +188,15 @@ async function run(body: Record<string, unknown>): Promise<ThreadInfo> {
     240_000,
     "the thread's last mark",
   );
-  if (!a["no-prompt"] && a.prompt!.startsWith("Reply with exactly: ")) {
+  if (!a["no-prompt"] && (a.expect || a.prompt!.startsWith("Reply with exactly: "))) {
     const got = app.store
       .events(t.id)
       .filter((e) => e.ev.t === "text")
       .map((e) => (e.ev as { text: string }).text)
       .join("")
       .trim();
-    if (got !== a.prompt!.slice(20).trim()) throw new Error(`wrong reply on ${t.marks.path}: ${JSON.stringify(got.slice(0, 200))}`);
+    // A run counts only when the answer is right: an error a harness prints as text is not a reply.
+    if (a.expect ? !got.includes(a.expect) : got !== a.prompt!.slice(20).trim()) throw new Error(`wrong reply on ${t.marks.path}: ${JSON.stringify(got.slice(0, 200))}`);
   }
   return t;
 }
@@ -242,9 +267,30 @@ try {
       await app.control.deleteMachine(t.machineId!);
     }
   }
+
+  if (paths.includes("spare")) {
+    // Paused spares: made from the snapshot, harness warm, then paused. A claim resumes one.
+    const spares = async () => ((await (await fetch(`${app.url}/v1/spares`, { headers: auth })).json()) as { spares: Record<string, { paused: number }> }).spares.sm?.paused ?? 0;
+    env.CLOUD_TS_PAUSED_POOL = "sm:1";
+    for (let i = 0; i < N; i++) {
+      for (const end = Date.now() + 240_000; (await spares()) < 1; await Bun.sleep(200)) if (Date.now() > end) throw new Error("timeout waiting for a paused spare");
+      await Bun.sleep(2500); // a claim right after the pause is not what a real claim looks like
+      if (i === N - 1) env.CLOUD_TS_PAUSED_POOL = "";
+      const t = await run({});
+      push("spare", t.marks);
+      await app.control.deleteMachine(t.machineId!);
+    }
+  }
 } catch (e) {
   failed = e;
   console.error(e);
+}
+
+// With the model route on: how long the upstream took to its first response byte, per model request.
+let routeTtfb: number[] = [];
+if (routed) {
+  const u = (await (await fetch(`${app.url}/v1/model-route/usage?rows=1000`, { headers: auth })).json()) as { rows?: { ttfbMs: number | null; status: number }[] };
+  routeTtfb = (u.rows ?? []).filter((r) => r.status === 200 && r.ttfbMs !== null).map((r) => Math.round(r.ttfbMs!));
 }
 
 const KEYS = ["machine_claimed", "machine_ready", "session_ready", "prompt_sent", "first_text", "turn_end"] as const;
@@ -275,11 +321,12 @@ for (const c of calls) if (c.status && c.status < 400) (byOp[NAMES[c.operation] 
 console.log("\nprovider calls from this host (ms p50/p95, n):");
 for (const [op, xs] of Object.entries(byOp)) console.log(`  ${op.padEnd(22)} ${fmt(pct(xs, 50))}/${fmt(pct(xs, 95))}  n=${xs.length}`);
 console.log(`link round trip (control plane -> machine exec -> back): p50 ${fmt(pct(rtt, 50))} ms, p95 ${fmt(pct(rtt, 95))} ms`);
+if (routed) console.log(`model route, upstream time to first byte: p50 ${fmt(pct(routeTtfb, 50))} ms, p95 ${fmt(pct(routeTtfb, 95))} ms, n=${routeTtfb.length}`);
 
 if (a.json)
   await Bun.write(
     a.json,
-    `${JSON.stringify({ agent, n: N, at: new Date().toISOString(), driver: "provider-vm", link: tunnel ? "public tunnel" : "public url", prompt: !a["no-prompt"], results, provider_calls_ms: byOp, link_round_trip_ms: rtt }, null, 2)}\n`,
+    `${JSON.stringify({ label: a.label, agent, model: a.model, model_route: routed, n: N, at: new Date().toISOString(), driver: "provider-vm", link: tunnel ? "public tunnel" : "public url", prompt: !a["no-prompt"], results, provider_calls_ms: byOp, link_round_trip_ms: rtt, model_route_upstream_ttfb_ms: routeTtfb }, null, 2)}\n`,
   );
 await cleanup();
 process.exit(failed ? 1 : 0);

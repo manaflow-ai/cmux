@@ -15,6 +15,7 @@ import type { AgentHost, AgentSession, StartOpts } from "./agents/types.ts";
 import { MACHINE_EXTS } from "./ext/index.ts";
 import type { MachineApi } from "./ext/types.ts";
 import { type Identity, ownsIdentity, watchBootFile, watchResume, writePidFile } from "./boot.ts";
+import { startModelProxy } from "./model-proxy.ts";
 
 let bootT0 = Number(process.env.CLOUD_TS_BOOT_T0 ?? 0) || performance.timeOrigin;
 // Who this machine is: from the environment when the host starts one agent per machine, or
@@ -26,6 +27,10 @@ let id: Identity | null = bootFile
 const home = process.env.CLOUD_TS_HOME ?? homedir();
 const chatsDir = join(home, "chats");
 mkdirSync(chatsDir, { recursive: true });
+
+// Before any harness starts: on an image, harnesses reach the model route through a loopback
+// relay, so their environment never changes when the route's token does (model-proxy.ts).
+const modelProxy = startModelProxy();
 
 // Warm targets per harness, e.g. CLOUD_TS_WARM="claude:1,codex:0".
 function parseWarm(s: string) {
@@ -280,6 +285,7 @@ function bind(next: Identity) {
     dbg("identity is this host's");
     let envChanged = false;
     for (const [k, v] of Object.entries(next.env ?? {})) {
+      if (modelProxy?.take(k, v)) continue; // the route's values go to the relay, not into harness env
       if (process.env[k] === v) continue;
       process.env[k] = v;
       envChanged = true;

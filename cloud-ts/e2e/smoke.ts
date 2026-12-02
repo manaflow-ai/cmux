@@ -812,8 +812,9 @@ if (REAL)
     const env = (await cli(["machine", "exec", m.name, "--", "env; ls ~/.claude/.credentials.json 2>/dev/null; true"])).stdout;
     assert(!env.includes(MODEL_CREDENTIAL), "the platform credential is in the machine's environment");
     assert(!env.includes(".credentials.json"), "the machine holds a harness login file");
-    has(env, `ANTHROPIC_BASE_URL=${route}`, "the machine's model route");
-    has(env, /ANTHROPIC_AUTH_TOKEN=cmr_/, "the machine's route token");
+    // The harness env names the route itself, or the machine's loopback relay to it (an image's machines).
+    assert(env.includes(`ANTHROPIC_BASE_URL=${route}`) || /ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:\d+\/anthropic/.test(env), "the machine's model route is not in its env");
+    assert(!/ANTHROPIC_API_KEY=|CLAUDE_CODE_OAUTH_TOKEN=|sk-ant-/.test(env), "a model credential name is in the machine's env");
     // A question whose answer is not in it, in the shape the harness sends (a login token only answers that shape).
     const body = { model: CLAUDE_MODEL, max_tokens: 16, system: "You are Claude Code, Anthropic's official CLI for Claude.", messages: [{ role: "user", content: "What is 6 times 7? Answer with the number only." }] };
     await j(["machine", "files", "put", "route-body.json", "--machine", m.name], { stdin: JSON.stringify(body) });
@@ -1109,7 +1110,8 @@ if (flag("claude") || REAL)
       if (REAL) {
         const env = (await cli(["machine", "exec", c.machine_id, "--", "env; ls ~/.claude/.credentials.json 2>/dev/null; true"], o)).stdout;
         assert(!env.includes(MODEL_CREDENTIAL) && !env.includes(".credentials.json"), "a model credential is on the machine");
-        has(env, `ANTHROPIC_BASE_URL=${PUBLIC[1]!.origin}/v1/model/anthropic`, "the machine's model route");
+        assert(env.includes(`ANTHROPIC_BASE_URL=${PUBLIC[1]!.origin}/v1/model/anthropic`) || /ANTHROPIC_BASE_URL=http:\/\/127\.0\.0\.1:\d+\/anthropic/.test(env), "the machine's model route is not in its env");
+        assert(!/ANTHROPIC_API_KEY=|CLAUDE_CODE_OAUTH_TOKEN=|sk-ant-/.test(env), "a model credential name is in the machine's env");
         const rows = (await j(["usage", "--by", "thread", "--rows"], o)).rows as { thread_id: string; model: string; credential: string }[];
         assert(rows.some((r) => r.thread_id === c.thread_id && String(r.model).startsWith("claude-haiku") && r.credential === "platform"), `no usage row for the chat: ${JSON.stringify(rows).slice(0, 300)}`);
         // A turn that needs a tool on the machine; a permission card, when the harness shows one, is allowed.
