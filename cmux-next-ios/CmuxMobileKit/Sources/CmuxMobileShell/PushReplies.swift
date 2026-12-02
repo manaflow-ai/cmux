@@ -34,7 +34,6 @@ extension LiveCoordinator {
             watchesConnectivity: watchesConnectivity
         )
         coordinator.terminalSizingPeers = TerminalSizingPeers(cache: auth.lastKnownList(screen: "terminal-sizing-peers"))
-        MacTabsCardSink.shared.attach(coordinator.tabs)
         return coordinator
     }
 }
