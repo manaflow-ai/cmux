@@ -509,7 +509,8 @@ final class CEFRuntime {
             // The fork cancels an in-tree page's alert, confirm or prompt that no handler takes: cmux asks them
             // (`CEFTab+JSDialogs`). Child-window pages keep Chromium's own dialog.
             library.shim.setJSDialogs(InTreePages.shared.isActive ? 1 : 0)
-            if choosersGoToApp { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
+            // In tree every chooser goes to the app from the start (`choosersGoToApp`); with the mode off nothing changes here.
+            if InTreePages.shared.isActive { library.shim.setFileDialogs(1); fileDialogTrace.routedToApp = true }
             CEFStartSteps.shared.timed("ready_hooks") {
                 startChildMonitor(); windowGuard.start(); ChromiumPageWindowMain.install()
                 observeDisplays()
