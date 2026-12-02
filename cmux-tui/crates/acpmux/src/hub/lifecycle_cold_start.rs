@@ -787,7 +787,7 @@ impl Hub {
             };
             let _synthetic_guard = (wire_standin.is_some()
                 && mode == super::start_mode::SYNTHETIC_FULL_ACCESS_ID)
-            .then(|| session.begin_synthetic_full_access());
+                .then(|| session.begin_synthetic_full_access());
             let wire = wire_standin.as_deref().unwrap_or(mode);
             if let Err(e) = child
                 .request(method::SESSION_SET_MODE, json!({"sessionId": sid, "modeId": wire}))
