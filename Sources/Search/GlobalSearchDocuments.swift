@@ -25,6 +25,28 @@ struct GlobalSearchPanelContext {
     }
 }
 
+extension GlobalSearchPanelContext {
+    /// The context for a panel that lives in `workspace`.
+    init(
+        windowID: UUID,
+        windowTitle: String,
+        workspace: Workspace,
+        workspaceTitle: String,
+        panel: any Panel
+    ) {
+        let panelTitle = panel.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.init(
+            windowID: windowID,
+            windowTitle: windowTitle,
+            workspaceID: workspace.id,
+            workspaceTitle: workspaceTitle,
+            panelID: panel.id,
+            panelTitle: panelTitle.isEmpty ? workspaceTitle : panelTitle,
+            panel: panel
+        )
+    }
+}
+
 struct BrowserPagePayload: Decodable {
     let title: String
     let url: String
