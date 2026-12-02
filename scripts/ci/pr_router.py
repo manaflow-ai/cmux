@@ -175,10 +175,10 @@ def changed_files(cwd: str | None = None) -> list[str] | None:
         if len(parents) != 3:
             return None
         out = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD"], cwd=cwd,
-                             check=True, capture_output=True, text=True).stdout
+                             check=True, capture_output=True).stdout
     except (OSError, subprocess.CalledProcessError):
         return None
-    return [p for p in out.split("\0") if p]
+    return [os.fsdecode(path) for path in out.split(b"\0") if path]
 
 
 def static_checks_empty_at(files: list[str] | None) -> str:
@@ -190,7 +190,7 @@ def static_checks_empty_at(files: list[str] | None) -> str:
 
         if not selected(files):
             return subprocess.check_output(["git", "rev-parse", "--verify", "HEAD"], text=True).strip()
-    except (ImportError, OSError, subprocess.CalledProcessError) as error:
+    except Exception as error:  # noqa: BLE001 - a broken selector still needs its own job to report the failure
         print(f"static checks will route in their job ({type(error).__name__})")
     return ""
 
