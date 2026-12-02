@@ -306,7 +306,9 @@ fn left_by_serve(file: &std::path::Path) -> Option<Value> {
         return None;
     }
     let status = record.get("status")?.clone();
-    let mut status = super::state::refreshed(status, || super::joined().is_ok());
+    let status = super::state::refreshed(status, || super::joined().is_ok());
+    // The serve runs (its pid is alive), whatever its host does.
+    let mut status = super::channel::serving_status(status);
     if let Some(fields) = status.as_object_mut() {
         fields
             .entry("helper")
@@ -321,8 +323,16 @@ fn print_json(value: &Value) {
 
 fn print_status(status: &Value) {
     let text = |key: &str| status.get(key).and_then(Value::as_str).unwrap_or("-");
-    let running = status.get("running").and_then(Value::as_bool) == Some(true);
-    println!("share host: {}", if running { text("state") } else { "not running" });
+    let serving = status.get("running").and_then(Value::as_bool) == Some(true);
+    // `hostRunning`: whether the serve's share host runs (joined, link started); an older serve
+    // without the field said that in `running`.
+    let running = status.get("hostRunning").and_then(Value::as_bool).unwrap_or(serving);
+    let what = match (serving, running) {
+        (_, true) => text("state"),
+        (true, false) => "serve runs, host not running",
+        (false, false) => "not running",
+    };
+    println!("share host: {what}");
     if !running || status.get("detail").is_some_and(|d| !d.is_null()) {
         println!("  {}: {}", text("state"), text("detail"));
     }

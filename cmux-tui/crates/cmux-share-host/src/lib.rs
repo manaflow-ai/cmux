@@ -17,8 +17,9 @@
 //! - The app's device channel ([`channel`], `device.sock`): the JSON lines cmux Remote's worker
 //!   speaks, so the app signs and opens with this same device.
 //!
-//! A machine that is not joined, or whose join record was copied from another box, runs none of
-//! it: no socket, no process. The daemon reads the join again when its credential file changes
+//! A machine that is not joined, or whose join record was copied from another box, runs no hub
+//! device and no share process; the device channel still answers its status, consent and person
+//! calls. The daemon reads the join again when its credential file changes
 //! (a kqueue watch on the home's entries, with no timer: an idle daemon read it every minute), or
 //! every [`JOIN_CHECK_EVERY`] where it cannot watch, and at once when `share-host status` finds a join the last check did not
 //! ([`state::status_now`], [`recheck`]): a machine joined while the daemon runs (`acpmux machine
@@ -39,6 +40,8 @@ mod host_fingerprint;
 #[cfg(unix)]
 mod machine_consent;
 mod machine_record;
+#[cfg(unix)]
+mod person;
 pub mod share_approval;
 mod user_settings;
 
@@ -85,11 +88,22 @@ pub fn session_pids(home: &Path) -> Vec<u32> {
 /// `cmux share-host serve`: runs the share host for the node home `home` until SIGTERM or
 /// Ctrl-C (what acpmux's daemon started with itself: [`start`] on macOS, `linux::start` on
 /// Linux). On a machine that is not joined it waits for a join and starts then. Run it under
-/// launchd (macOS) or a user systemd unit (Linux) so it serves with the app closed.
+/// launchd (macOS) or a user systemd unit (Linux) so it serves with the app closed. The app's
+/// device channel ([`channel`]) answers from the start, joined or not.
+///
+/// `person_key_fd`: an unsigned build (DEV, tests) reads the person key from this descriptor
+/// once, at start ([`person`]); a signed build closes it unread and takes the key only from the
+/// signed app.
 #[cfg(unix)]
-pub async fn serve(home: PathBuf) -> anyhow::Result<()> {
+pub async fn serve(home: PathBuf, person_key_fd: Option<i32>) -> anyhow::Result<()> {
     home::enter(&home);
+    if let Some(fd) = person_key_fd
+        && let Err(why) = person::enroll_from_fd(fd)
+    {
+        eprintln!("cmux share-host: the person key was not taken: {why}");
+    }
     let scope = cmux_scope::Scope::new("share-host");
+    scope.spawn_until_cancelled("share-host-device-channel", channel::serve(dir(&home).join(SOCKET)));
     #[cfg(target_os = "macos")]
     start(&scope);
     #[cfg(target_os = "linux")]
@@ -427,11 +441,7 @@ pub(crate) fn start(scope: &cmux_scope::Scope) {
 /// [`start`]'s host for `hub`, as tasks of `scope`.
 #[cfg(unix)]
 fn serve_host(scope: &cmux_scope::Scope, home: PathBuf, hub: cmux_hub_host::hub::Hub) {
-    let shared = state::Shared::install(home.clone(), hub);
-    scope.spawn_until_cancelled(
-        "share-host-device-channel",
-        channel::serve(shared.clone(), dir(&home).join(SOCKET)),
-    );
+    let shared = state::Shared::install(home, hub);
     let token = scope.token();
     scope.spawn_named("share-host-link", async move {
         let (done, ended) = tokio::sync::oneshot::channel::<()>();
