@@ -40,7 +40,6 @@ import SwiftUI
 public struct RecoveryGalleryRoot: View {
     public static var isRequested: Bool {
         ProcessInfo.processInfo.arguments.contains("-cmux-mobile-recovery-gallery")
-            || ProcessInfo.processInfo.environment["CMUX_MOBILE_RECOVERY_GALLERY"]?.isEmpty == false
     }
 
     let scene: String
@@ -51,12 +50,9 @@ public struct RecoveryGalleryRoot: View {
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-recovery-gallery")
-        // The always-on simulator launches with an environment, not arguments (`ios-live`'s launch.env).
-        let named = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil }
-            ?? ProcessInfo.processInfo.environment["CMUX_MOBILE_RECOVERY_GALLERY"].flatMap { $0.isEmpty ? nil : $0 }
-            ?? "states"
+        let named = index.flatMap { i in arguments.indices.contains(i + 1) ? arguments[i + 1] : nil } ?? "states"
         let parts = named.split(separator: "-", maxSplits: 1).map(String.init)
-        if ["stills", "agentmark", "terminal"].contains(parts[0]), parts.count == 2 {
+        if ["stills", "agentmark"].contains(parts[0]), parts.count == 2 {
             scene = parts[0]
             variant = parts[1]
         } else {
@@ -71,7 +67,8 @@ public struct RecoveryGalleryRoot: View {
         Group {
             switch scene {
             case "terminal":
-                terminalCover
+                TerminalConnectingView(topInset: 60)
+                    .background(Color.black)
             case "card":
                 cards
             case "cloud":
@@ -109,39 +106,10 @@ public struct RecoveryGalleryRoot: View {
         .preferredColorScheme(scheme)
     }
 
-    /// A terminal page with no rows of its own yet (Leo, 2026-11-25: "the placeholder's also bad"):
-    /// `terminal` (or `terminal-loading`), the skeleton inside ``TerminalLoadWatch/bound``;
-    /// `terminal-saved`, the Mac's screen as last kept, drawn as it is; `terminal-stalled`, no
-    /// saved copy past the bound: Retry; `terminal-offline`, the Mac offline, with the link's
-    /// own line as the reason.
-    @ViewBuilder private var terminalCover: some View {
-        let saved = """
-        ~/Projects $ git status
-        On branch main
-        Your branch is up to date with 'origin/main'.
-
-        nothing to commit, working tree clean
-        ~/Projects $ claude
-        ✻ Waiting for 5 background agents to finish
-        ❯
-        """
-        switch variant {
-        case "saved":
-            TerminalConnectingView(topInset: 60, screenText: saved).background(Color.black)
-        case "stalled":
-            TerminalLoadStalledPanel(state: .reattaching(mac: "Mac Studio"), retry: {}).background(Color.black)
-        case "offline":
-            TerminalLoadStalledPanel(state: .offline(mac: "Mac Studio"), linkStatus: "This network blocks the connection",
-                                     retry: {}).background(Color.black)
-        default:
-            TerminalConnectingView(topInset: 60).background(Color.black)
-        }
-    }
-
     private var states: some View {
         VStack(spacing: 0) {
             EmptyState(symbol: "wifi.exclamationmark", title: "Couldn't load this Mac's Home.",
-                       message: "Check that the Mac is awake and online.")
+                       message: "Check that the Mac is awake and online.", retry: {})
             Divider()
             ContentUnavailableView {
                 Label("Couldn't load chats", systemImage: "exclamationmark.triangle")
@@ -177,10 +145,11 @@ public struct RecoveryGalleryRoot: View {
     /// B: an empty state with the bound and no motion (reads as stopped).
     /// C: an inline row with a determinate bar (implies progress the link does not report).
     private var cloud: some View {
-        ScrollView {
+        let since = Date.now.addingTimeInterval(-12)
+        return ScrollView {
             VStack(spacing: 28) {
                 galleryLabel("A · picked")
-                CloudChatsConnecting()
+                CloudChatsConnecting(machine: "atlas-dev", mac: "Aziz's Mac Studio", since: since)
                 galleryLabel("B")
                 VStack(spacing: 6) {
                     Image(systemName: "cloud").font(.title2).foregroundStyle(.secondary)
@@ -197,7 +166,7 @@ public struct RecoveryGalleryRoot: View {
                 }
                 .padding(.horizontal, 20)
                 galleryLabel("Timed out")
-                CloudChatsConnectFailed(cause: "No answer from atlas-dev through Aziz's Mac Studio in 40 s.", autoRetry: AutoRetry())
+                CloudChatsConnectFailed(cause: "No answer from atlas-dev through Aziz's Mac Studio in 40 s.") {}
                     .frame(height: 300)
                 galleryLabel("No Mac")
                 CloudChatsConnectMac {}
@@ -300,8 +269,7 @@ public struct RecoveryGalleryRoot: View {
         VStack(spacing: 24) {
             ConnectionBanner(.offline, retry: {})
             ConnectionBanner(.signedOut, retry: {})
-            // retry-prompt-ok: signing in again is the person's step
-            FailureCard(title: "This device was signed out", message: "Sign in again to load your teams.", actionTitle: "Sign In") {}
+            FailureCard(title: "Couldn't load your teams", message: "Check your connection, then retry.") {}
                 .padding(.horizontal, 20)
             VStack(spacing: 10) {
                 Text("The simulator closed on your Mac.").font(.footnote).foregroundStyle(.secondary)
