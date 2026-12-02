@@ -32,6 +32,8 @@ export interface LocalChats {
   resume(sessionId: string): Promise<void>;
   /** Opens a chat on the Cloud v2 harness in `cwd`; answers the daemon's id for it. */
   open(cwd: string): Promise<string>;
+  /** The harness's own id of a chat: for a Cloud v2 chat, the id the bridge gave it. */
+  native?(sessionId: string): Promise<string | undefined>;
   close(): void;
 }
 
@@ -155,6 +157,11 @@ export class AcpmuxSocket implements LocalChats {
       }
     }
     throw new Error(`the chat could not be stopped here: ${last?.message ?? "no answer"}`);
+  }
+
+  async native(sessionId: string): Promise<string | undefined> {
+    const { sessions } = await this.request<{ sessions: Summary[] }>("_acpmux/sessions", {});
+    return sessions.find((x) => x.sessionId === sessionId)?.agentSessionId ?? undefined;
   }
 
   async resume(sessionId: string) {

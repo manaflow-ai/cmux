@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CloudClient } from "@cloud-ts/client";
 import { CloudError } from "@cloud-ts/client";
@@ -26,6 +26,8 @@ export type MoveEntry = {
   local?: string;
   /** The bridge's chat (cv2_...) that shows the thread. */
   session?: string;
+  /** The agent daemon's id of that chat, when the daemon opened it for a move. */
+  shown?: string;
   threadId?: string;
   policy: MovePolicy;
   place: "local" | "cloud";
@@ -58,7 +60,7 @@ export class MoveRegistry {
   }
   /** By the chat's id, its thread, its local chat or the bridge chat that shows it. */
   find(id: string): MoveEntry | undefined {
-    return this.all().find((e) => e.chatId === id || e.threadId === id || e.local === id || e.session === id);
+    return this.all().find((e) => e.chatId === id || e.threadId === id || e.local === id || e.session === id || e.shown === id);
   }
   put(e: MoveEntry): MoveEntry {
     const f = this.read();
@@ -69,18 +71,27 @@ export class MoveRegistry {
   /** The next `cloud-v2` chat opened in `cwd` is this chat's Cloud face (see `take`). */
   offer(cwd: string, chatId: string) {
     const f = this.read();
-    f.offers[cwd] = { chatId, at: Date.now() };
+    f.offers[real(cwd)] = { chatId, at: Date.now() };
     this.write(f);
   }
   /** Called by the bridge for each new chat: the moved chat waiting for it, once. */
   take(cwd: string | undefined): MoveEntry | undefined {
     if (!cwd) return undefined;
     const f = this.read();
-    const o = f.offers[cwd];
+    const o = f.offers[real(cwd)];
     if (!o) return undefined;
-    delete f.offers[cwd];
+    delete f.offers[real(cwd)];
     this.write(f);
     return Date.now() - o.at < OFFER_MS ? f.chats[o.chatId] : undefined;
+  }
+}
+
+/** A folder by its real path: cmux's agent daemon may name it through a link (/tmp). */
+function real(cwd: string): string {
+  try {
+    return realpathSync(cwd);
+  } catch {
+    return cwd;
   }
 }
 
@@ -162,7 +173,10 @@ export async function comeBack(d: MoveDeps, entry: MoveEntry, o: { force?: boole
 export async function show(d: MoveDeps, entry: MoveEntry): Promise<string | undefined> {
   if (entry.session) return undefined;
   d.registry.offer(entry.cwd, entry.chatId);
-  return d.local.open(entry.cwd);
+  const shown = await d.local.open(entry.cwd);
+  // The bridge that took the offer wrote its own chat id meanwhile: keep it.
+  d.registry.put({ ...(d.registry.find(entry.chatId) ?? entry), shown });
+  return shown;
 }
 
 export type PlaceResult = {
@@ -184,6 +198,11 @@ export type PlaceResult = {
  */
 export async function place(d: MoveDeps, target: string, on: "local" | "cloud" | "auto", o: { force?: boolean; interrupt?: boolean } = {}): Promise<PlaceResult> {
   let entry = d.registry.find(target);
+  // A Cloud chat named by the daemon's id: the bridge knows it by the id it gave the daemon.
+  if (!entry) {
+    const native = await d.local.native?.(target).catch(() => undefined);
+    if (native) entry = d.registry.find(native);
+  }
   const out = (status: PlaceResult["status"], e: MoveEntry, extra: Partial<PlaceResult> = {}): PlaceResult => ({
     status,
     place: e.place,
