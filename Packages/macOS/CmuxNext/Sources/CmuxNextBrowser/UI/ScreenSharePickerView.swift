@@ -12,7 +12,7 @@ final class ScreenSharePickerView: NSView {
 
     private let popUp = ThemedPopUpButton(frame: .zero, pullsDown: false)
     private let scroll = NSScrollView()
-    private let rows = NSStackView()
+    private let rows = ScreenShareSourceRows()
     private var scrollHeight: NSLayoutConstraint?
     private let density = DensityBinding()
     /// The list shows this many rows before it scrolls; the half row says there is more.
@@ -44,6 +44,10 @@ final class ScreenSharePickerView: NSView {
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
+            // The rows start at the top of the list (a flipped document pinned to the clip view's top), so the main
+            // display shows selected and the half row at the bottom says there is more.
+            rows.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
+            rows.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
             rows.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
             height,
         ])
@@ -114,6 +118,11 @@ final class ScreenSharePickerView: NSView {
     private func updateRows() {
         for case let row as ScreenShareSourceRow in rows.arrangedSubviews { row.isSelected = row.id == selectedID }
     }
+}
+
+/// The list picker's rows, top down: flipped, so the scroll view shows the first rows, not the last.
+private final class ScreenShareSourceRows: NSStackView {
+    override var isFlipped: Bool { true }
 }
 
 /// One display or window of the list picker: its name, its size, the selection fill when picked.
