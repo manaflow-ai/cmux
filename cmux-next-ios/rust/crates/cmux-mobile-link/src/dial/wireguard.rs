@@ -700,7 +700,7 @@ fn relay_offer(options: &DialOptions, own_now: bool) -> Option<String> {
 fn relay_endpoint(options: &DialOptions) -> Option<RelayEndpoint> {
     let mut endpoint = options.relay.clone()?;
     endpoint.egress = options.egress.clone();
-    Some(crate::peer_relay::endpoint_for(endpoint, &options.relay_choice))
+    Some(endpoint)
 }
 
 /// Stops a join started on an early ticket that no plan will take.
