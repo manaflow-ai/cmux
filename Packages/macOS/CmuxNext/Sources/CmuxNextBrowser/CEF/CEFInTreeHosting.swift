@@ -141,6 +141,8 @@ final class CEFInTreeHosting {
             self.page = shown
         }
         let content = calls.contentView(browser)
+        // A renderer view that joined the page since it was quieted (a cross-site navigation, a renderer swap).
+        if let content { CEFInTreePageView.quietPageLayers(of: content) }
         if let content, !content.isDescendant(of: container) { return attach(retry: true) }
     }
 

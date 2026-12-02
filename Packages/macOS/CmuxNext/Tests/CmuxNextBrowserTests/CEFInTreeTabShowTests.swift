@@ -9,8 +9,11 @@ import Testing
 /// `RenderWidgetHostViewCocoa` with Chromium's flipped layer). At every in-tree tab show Chromium's activation takes the
 /// page out of the headless window's Views host and the fork moves it back in, and a Core Animation implicit action on
 /// its layers faded the page in from its background colour over a quarter second (devbuild-58 check 4: alpha 0, 0.40,
-/// 0.65, 0.83, 0.93, 0.98, 1, a display frame apart). The page's views move with implicit actions off, and none of its
-/// layers has an implicit action left for the keys that faded or moved it.
+/// 0.65, 0.83, 0.93, 0.98, 1, 33 ms video frames apart). The page's views move with implicit actions off, and each of
+/// its layers, Chromium's included, names no action (`NSNull`) for the keys that faded or moved it. Outside a displayed
+/// window Core Animation gives a layer no default action and AppKit links no subview's layer into its superview's
+/// (as for a background tab's page, which only lived in the never-displayed headless window), so the tests read the
+/// layers' own `actions`; a page that never entered the container is the control.
 @MainActor
 @Suite(.serialized) struct CEFInTreeTabShowTests {
     /// Blocks waiting for the end of the run-loop turn.
@@ -45,7 +48,8 @@ import Testing
             view.isHidden = true
         }
 
-        var layers: [CALayer] { [view.layer, background, flipped, remote].compactMap { $0 } }
+        /// Chromium's layers: no view answers for them, so an implicit action on them runs unless they name none.
+        var chromiumLayers: [CALayer] { [background, flipped, remote] }
     }
 
     /// The fork side: each browser's page goes into the container the embedder names, as `-inTreeAdopt` moves it.
@@ -90,20 +94,23 @@ import Testing
         try body()
     }
 
-    /// The keys an implicit action would animate on `layer` now (an action that is a `CAAnimation`).
-    private func animatedKeys(_ layer: CALayer) -> [String] {
-        CEFInTreePageView.quietActionKeys.filter { layer.action(forKey: $0) is CAAnimation }
+    /// The keys `layer` names no `NSNull` action for: an implicit action would run for them.
+    private func unquietKeys(_ layer: CALayer) -> [String] {
+        CEFInTreePageView.quietActionKeys.filter { !(layer.actions?[$0] is NSNull) }
     }
 
-    /// What a show changes on the page's layers after the move, outside any transaction of the fork's or Chromium's
-    /// (AppKit applying the views' hidden state and frame to their layers): nothing may start an animation.
-    private func showChanges(on page: Page) {
-        page.background.isHidden = true
-        page.background.isHidden = false
-        page.background.bounds = CGRect(x: 0, y: 0, width: 410, height: 310)
-        page.flipped.frame = page.background.bounds
-        page.remote.opacity = 0.5
-        page.remote.opacity = 1
+    /// Every Chromium layer of `page` names no action for every key that faded or moved the page.
+    private func expectQuiet(_ page: Page, _ what: String) {
+        for layer in page.chromiumLayers {
+            #expect(unquietKeys(layer).isEmpty, "\(what): a page layer takes implicit actions for \(unquietKeys(layer))")
+        }
+    }
+
+    /// The control: a page that never entered the container names none, so `expectQuiet` can fail.
+    private func expectControlUnquiet() {
+        for layer in Page().chromiumLayers {
+            #expect(unquietKeys(layer) == CEFInTreePageView.quietActionKeys, "an unquieted layer names actions")
+        }
     }
 
     @Test func theFirstAdoptionMovesThePageInWithNoImplicitAction() {
@@ -121,13 +128,8 @@ import Testing
 
             let page = fork.page(9)
             #expect(page.view.superview === hosting.container)
-            for layer in page.layers {
-                #expect(animatedKeys(layer).isEmpty, "a page layer still animates \(animatedKeys(layer))")
-            }
-            showChanges(on: page)
-            for layer in page.layers {
-                #expect(layer.animationKeys() == nil, "a show faded or moved a page layer: \(layer.animationKeys() ?? [])")
-            }
+            expectQuiet(page, "first adoption")
+            expectControlUnquiet()
         }
     }
 
@@ -152,27 +154,19 @@ import Testing
 
             #expect(fork.actionsOffAtMove == [true, true, true], "a tab show moved a page with implicit actions on")
             for browser: Int32 in [9, 10] {
-                let page = fork.page(browser)
-                for layer in page.layers {
-                    #expect(animatedKeys(layer).isEmpty, "tab \(browser): a page layer still animates \(animatedKeys(layer))")
-                }
-                showChanges(on: page)
-                for layer in page.layers {
-                    #expect(layer.animationKeys() == nil, "tab \(browser): a show faded or moved a page layer")
-                }
+                expectQuiet(fork.page(browser), "tab \(browser)")
             }
+            expectControlUnquiet()
         }
     }
 
     @Test func aPageAddedDirectlyToTheContainerIsQuietToo() {
-        // The fork adds with `-addSubview:positioned:relativeTo:`; a plain `-addSubview:` (and a layer made as the view
-        // enters, `didAddSubview`) takes the same keys.
+        // The fork adds with `-addSubview:positioned:relativeTo:`; a plain `-addSubview:` takes the same keys
+        // (`didAddSubview`).
         let container = CEFInTreePageView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let page = Page()
         container.addSubview(page.view)
-        for layer in page.layers {
-            #expect(animatedKeys(layer).isEmpty, "a page layer still animates \(animatedKeys(layer))")
-        }
+        expectQuiet(page, "plain addSubview")
         // An action a layer names already stays.
         let kept = Page()
         let fade = CABasicAnimation()

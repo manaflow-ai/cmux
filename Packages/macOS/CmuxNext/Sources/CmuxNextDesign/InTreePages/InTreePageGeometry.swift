@@ -42,7 +42,7 @@ enum InTreePageGeometry {
         // A page that fades or moves in (a Core Animation action on one of its layers, as a tab show ran before
         // `CEFInTreePageView.quietActionKeys`) shows here while it runs: read right after a show.
         if let keys = layer.animationKeys(), !keys.isEmpty { out["animation_keys"] = keys.sorted() }
-        if layer.opacity != 1 { out["opacity"] = Double(layer.opacity) }
+        if layer.opacity != 1 { out["opacity"] = (Double(layer.opacity) * 1000).rounded() / 1000 }
         if isLayerHost(layer), let id = CheckedKVC.get("contextId", of: layer) {
             out["context_id"] = id
         }

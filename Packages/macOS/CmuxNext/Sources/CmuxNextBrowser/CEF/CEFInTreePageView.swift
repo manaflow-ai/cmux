@@ -63,13 +63,12 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     /// `RenderWidgetHostViewCocoa` is a layer-hosting view (Chromium sets its own layer), whose layer keeps Core
     /// Animation's implicit actions, and the fork moves the views with them on: the page faded in from its
     /// background colour over a quarter second at every in-tree tab show (devbuild-58 check 4: alpha 0, 0.40, 0.65,
-    /// 0.83, 0.93, 0.98, 1, a display frame apart; the page's video kept playing under it). The insertion runs with
-    /// actions off, and every layer of the page takes no implicit action for these keys (``quietPageLayers(of:)``).
+    /// 0.83, 0.93, 0.98, 1, 33 ms video frames apart; the page's video kept playing under it). The insertion runs with
+    /// actions off, and every layer of the page takes no implicit action for these keys (``quietPageLayers(of:depth:)``).
     nonisolated static let quietActionKeys = ["hidden", "opacity", "contents", "sublayers", "onOrderIn", "onOrderOut",
                                              "bounds", "position", "backgroundColor"]
 
     override func addSubview(_ view: NSView, positioned place: NSWindow.OrderingMode, relativeTo otherView: NSView?) {
-        Self.quietPageLayers(of: view)
         let was = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
         super.addSubview(view, positioned: place, relativeTo: otherView)
@@ -77,27 +76,31 @@ final class CEFInTreePageView: NSView, InTreePageContainer {
     }
 
     override func addSubview(_ view: NSView) {
-        Self.quietPageLayers(of: view)
         let was = CATransaction.disableActions()
         CATransaction.setDisableActions(true)
         super.addSubview(view)
         CATransaction.setDisableActions(was)
     }
 
-    /// After the insertion too: a page view that made its layer as it entered the window, and a renderer's new
-    /// `RenderWidgetHostViewCocoa` that joined the page since its last show.
+    /// Every insertion of a page view here (both `addSubview` forms; `replaceSubview` too) quiets its layers, once.
+    /// Only this container's direct subviews: a renderer's `RenderWidgetHostViewCocoa` that joins a page while it shows
+    /// (a cross-site navigation) is quieted at the page's next show (`CEFInTreeHosting.pageShown`).
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
         Self.quietPageLayers(of: subview)
     }
 
-    /// Gives every layer under `view`'s layer (the page's `WebContentsViewCocoa`, its `RenderWidgetHostViewCocoa`s,
-    /// Chromium's flipped layer and `CALayerHost`) no implicit action for ``quietActionKeys``. An action a layer names
-    /// already stays. Its view, when it is a layer-backed one, answers first and gives none as before; a layer-hosting
-    /// view's layer and Chromium's own sublayers fall through to these. A few layers, once per show.
-    static func quietPageLayers(of view: NSView) { // perf-hot: 10ms tab-switch (every in-tree tab show)
-        guard let layer = view.layer else { return }
-        quiet(layer, depth: 0)
+    /// Gives the page's layers no implicit action for ``quietActionKeys``: the layer of every view under `view` (the
+    /// page's `WebContentsViewCocoa`, its `RenderWidgetHostViewCocoa`s) and, under each, the layers Chromium links itself
+    /// (its flipped layer, the `CALayerHost`). Walked through the views, not the layers: AppKit links a subview's layer
+    /// into its superview's only at the next display of a window that displays, and a background tab's page has lived
+    /// only in the headless window, which never does, so at its first show its view's layer has no sublayers yet.
+    /// An action a layer names already stays; a layer-backed view answers for its own layer first and gives none, as
+    /// before, while a layer-hosting view's layer and Chromium's sublayers fall through to these.
+    static func quietPageLayers(of view: NSView, depth: Int = 0) { // perf-hot: 10ms tab-switch (every in-tree tab show)
+        if let layer = view.layer { quiet(layer, depth: 0) }
+        guard depth < 4 else { return }
+        for subview in view.subviews { quietPageLayers(of: subview, depth: depth + 1) }
     }
 
     private static func quiet(_ layer: CALayer, depth: Int) {

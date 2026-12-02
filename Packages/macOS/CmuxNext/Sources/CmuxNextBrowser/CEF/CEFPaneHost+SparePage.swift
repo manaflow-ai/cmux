@@ -51,7 +51,7 @@ extension CEFPaneHost {
         }
         blank.handBrowserOver()
         // Activated as `joinSparePage` does: a never-shown placeholder may still count hidden in Chromium.
-        _ = shim.tabActivate(browser)
+        activateInChromium(browser)
         lastActivated = browser
         runtime.register(tab, browser: browser)
         // No browser left, so this only leaves the host (`CEFTab.close`).
@@ -127,7 +127,7 @@ extension CEFPaneHost {
         if activates {
             // Chromium's echo of this activation is this host's own (`isForeignActivation`).
             lastActivated = page.browser
-            _ = shim.tabActivate(page.browser)
+            activateInChromium(page.browser)
         }
         runtime.register(tab, browser: page.browser)
         runtime.spareWindow.pageJoined(runtime: runtime)
