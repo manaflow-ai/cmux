@@ -622,6 +622,24 @@ class RateLimitTest(unittest.TestCase):
                 pmb.list_runs = saved
             self.assertIn("suites= drill ", out.read_text())
 
+    def test_plan_keeps_a_base_when_one_jobs_read_fails(self) -> None:
+        # Run 46725375268: one HTTP 502 on an earlier run's jobs sent the plan to its fallback with an empty base,
+        # and every gallery-health red state failed. The run list was read, so the newest batch head stays the base.
+        runs = [{"id": 9, "display_title": "batch tick", "status": "completed", "head_sha": "b" * 40},
+                {"id": 8, "display_title": "probe x", "status": "completed", "head_sha": "c" * 40}]
+
+        def jobs(*_a, **_k):
+            raise RuntimeError("gh api GET repos/o/r/actions/runs/9/jobs: gh: Server Error (HTTP 502)")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(pmb, "list_runs", return_value=runs), \
+                mock.patch.object(pmb, "run_jobs", side_effect=jobs):
+            out = Path(tmp) / "out"
+            pmb.main(["plan", "--github-output", str(out), "--summary", str(Path(tmp) / "s"), "--sha", "a" * 40])
+            text = out.read_text()
+        self.assertIn("suites= drill ", text)
+        self.assertIn(f"base={'b' * 40}\n", text)
+        self.assertEqual(pmb.fallback_base("b" * 40, runs), "")
+
     def test_a_probe_is_judged_against_its_known_good_commit(self) -> None:
         # A bisect probe's suite judges its reds against `good` (gallery-health's `base`): a standing red
         # there too is not the probed merge's, so the bisect hunts only the red that is new.
