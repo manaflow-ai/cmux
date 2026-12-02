@@ -67,6 +67,7 @@ mod helper;
 mod live;
 mod resolve;
 mod share;
+mod side;
 mod tip;
 use resolve::read_live;
 
@@ -107,6 +108,7 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
+    Side(side::Action),
     Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
@@ -137,6 +139,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         return tip::parse(rest.get(1..).unwrap_or_default())
             .map(Command::Tip)
             .map_err(UsageError::new);
+    }
+    if let Some(res) = side::parse(rest) {
+        return res.map(Command::Side).map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;
@@ -240,43 +245,32 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
 /// Runs `command`.
 pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     let messages = messages();
-    if *command == Command::Help {
-        println!("{}", messages.usage);
-        return 0;
-    }
-    if let Command::Try { target, dry_run, app } = command {
-        return run_try(global, target, *dry_run, app.as_deref(), false, false, None);
-    }
-    if let Command::Channel { dry_run, app } = command {
-        return run_channel(global, *dry_run, app.as_deref());
-    }
-    if let Command::Copy { source, from, action, dry_run } = command {
-        return copy::run(global, source, from.as_deref(), *action, *dry_run);
-    }
-    if let Command::Link { link, dry_run } = command {
-        return share::open_link(global, link, *dry_run);
-    }
-    if let Command::Swap { spec } = command {
-        return app_build::run_swap(spec);
-    }
-    if let Command::Tip(action) = command {
-        return tip::run(global, action);
-    }
-    // `status` and `undo` read the store of the app this CLI belongs to.
-    let (app, _) = find_app(global, None);
-    let Some(store) = store_for(app.as_deref()) else {
-        return failure("try.no_state", messages.no_state, global.output);
-    };
     match command {
-        Command::Undo { dry_run } => undo(global, &store, *dry_run),
-        Command::Help
-        | Command::Try { .. }
-        | Command::Channel { .. }
-        | Command::Copy { .. }
-        | Command::Link { .. }
-        | Command::Swap { .. }
-        | Command::Tip(_)
-        | Command::Status => status(global, &store),
+        Command::Help => {
+            println!("{}", messages.usage);
+            0
+        }
+        Command::Try { target, dry_run, app } => {
+            run_try(global, target, *dry_run, app.as_deref(), false, false, None)
+        }
+        Command::Channel { dry_run, app } => run_channel(global, *dry_run, app.as_deref()),
+        Command::Copy { source, from, action, dry_run } => {
+            copy::run(global, source, from.as_deref(), *action, *dry_run)
+        }
+        Command::Link { link, dry_run } => share::open_link(global, link, *dry_run),
+        Command::Swap { spec } => app_build::run_swap(spec),
+        Command::Side(action) => side::run(global, action),
+        Command::Tip(action) => tip::run(global, action),
+        Command::Undo { .. } | Command::Status => {
+            let (app, _) = find_app(global, None);
+            let Some(store) = store_for(app.as_deref()) else {
+                return failure("try.no_state", messages.no_state, global.output);
+            };
+            match command {
+                Command::Undo { dry_run } => undo(global, &store, *dry_run),
+                _ => status(global, &store),
+            }
+        }
     }
 }
 
