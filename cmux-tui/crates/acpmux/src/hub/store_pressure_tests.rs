@@ -113,3 +113,67 @@ async fn a_store_over_its_cap_compacts_and_archives_closed_chats_and_leaves_open
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// cmux#65717 (2026-11-28): every chat that closes wakes the check, and each wake walked the whole
+/// store; a daemon taking over 646 chats spent most of a core on it. A wake now measures with no
+/// walk while the last one is recent, and a pass that could not relieve the store (still over) is
+/// not run again at every wake.
+#[tokio::test]
+async fn wakes_walk_the_store_once_and_a_pass_that_cannot_relieve_it_does_not_repeat() {
+    let root = std::env::temp_dir().join(format!("acpmux-pressure-{}", uuid::Uuid::now_v7()));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let store = crate::store::open(&cfg.store, &root).unwrap();
+    for i in 0..20 {
+        let id = format!("chat-{i}");
+        let meta = json!({
+            "schema": crate::store::META_SCHEMA, "id": id, "name": id, "harness": "claude",
+            "cwd": "/tmp", "status": "closed", "createdAt": 1, "updatedAt": 2,
+        });
+        store.save(&serde_json::from_value(meta).unwrap()).unwrap();
+        let record = crate::store::EventRecord {
+            seq: 1,
+            at: 2,
+            dir: "in".into(),
+            kind: "agent_message_chunk".into(),
+            msg: json!({"text": "x".repeat(1000)}),
+            host_seq: None,
+        };
+        store.append(&id, &record).unwrap();
+        store.close_log(&id);
+    }
+    drop(store);
+    let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
+    let walks = |hub: &Arc<Hub>| hub.store_pressure_memo.lock().unwrap().walks;
+    let wake = |hub: &Arc<Hub>, store: crate::config::StoreConfig| {
+        let hub = hub.clone();
+        async move {
+            tokio::task::spawn_blocking(move || hub.relieve_store_pressure(&store)).await.unwrap()
+        }
+    };
+
+    // A cap far over the store: the first wake walks, the next ones bound it from that walk. The
+    // floor is off so the disk plays no other part.
+    let mut roomy = cfg.store.clone();
+    roomy.max_bytes = Some(4 << 30);
+    roomy.min_free_percent = Some(0);
+    for _ in 0..50 {
+        assert!(wake(&hub, roomy.clone()).await.is_none(), "a store under its cap ran a pass");
+    }
+    assert!(walks(&hub) <= 1, "50 wakes walked the store {} times", walks(&hub));
+
+    // A cap of one byte: over for good. The first wake runs a pass; the next ones wait for
+    // CHECK_EVERY or a disk fuller by a hundredth.
+    let mut tiny = roomy.clone();
+    tiny.max_bytes = Some(1);
+    let report = wake(&hub, tiny.clone()).await.expect("a store over its cap runs a pass");
+    assert_eq!(report["stillOver"], json!(true), "{report}");
+    // Another test filling this disk by a hundredth may let one more pass run; never one a wake.
+    let mut again = 0;
+    for _ in 0..50 {
+        again += usize::from(wake(&hub, tiny.clone()).await.is_some());
+    }
+    assert!(again <= 1, "a pass that cannot relieve it ran again at {again} of 50 wakes");
+    hub.shutdown_all().await;
+    let _ = std::fs::remove_dir_all(&root);
+}

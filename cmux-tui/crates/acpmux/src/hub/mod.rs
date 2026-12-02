@@ -1478,6 +1478,9 @@ pub struct Hub {
     pub(super) pending_forks: fork_cancel::PendingForks,
     /// A log retention pass runs (`hub/retention.rs`): one at a time per hub.
     pub(super) retention_running: Arc<AtomicBool>,
+    /// The store pressure check's last walk and last pass that could not relieve it
+    /// (`hub/store_pressure.rs`): a wake measures with no walk in between.
+    pub(super) store_pressure_memo: StdMutex<store_pressure::Memo>,
     pub(super) handoffs: handoff::Handoffs,
     /// New agents run under agent hosts (`enable_agent_hosts`).
     pub(super) agent_hosts: AtomicBool,
@@ -2047,6 +2050,7 @@ impl Hub {
             importing: StdMutex::new(std::collections::HashSet::new()),
             pending_forks: Default::default(),
             retention_running: Arc::new(AtomicBool::new(false)),
+            store_pressure_memo: StdMutex::new(Default::default()),
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),

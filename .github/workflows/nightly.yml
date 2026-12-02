@@ -4497,6 +4497,16 @@ jobs:
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
+      - name: Upload the acpmux soak evidence
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: acpmux-soak-final-${{ matrix.variant }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/launch-smoke/acpmux-soak
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: Bundle size budget
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
         continue-on-error: true
@@ -4753,6 +4763,16 @@ jobs:
       - name: Launch smoke from a fresh home
         timeout-minutes: 12
         run: bash scripts/ci/nightly-steps/launch-smoke-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+
+      - name: Upload the acpmux soak evidence
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: acpmux-soak-recovered-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/launch-smoke/acpmux-soak
+          if-no-files-found: ignore
+          retention-days: 3
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -7171,6 +7191,15 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+      - name: Upload the acpmux soak evidence
+        if: failure() && !env.LEFT_SLOT
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: acpmux-soak-one-job-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/launch-smoke/acpmux-soak
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Wait for the nearest deltas and the notes fetch
         if: ${{ !env.LEFT_SLOT }}
         env:

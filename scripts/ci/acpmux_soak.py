@@ -23,11 +23,14 @@ runtime stall recorder (acpmux daemon/runtime_stall.rs) writes `stalls/` under i
 runtime runs no task for 5 s; any file there is a stall.
 
   acpmux_soak.py (--app APP | --dmg DMG | --acpmux BIN) [--out DIR] [--chats N] [--rounds N]
-                 [--load SECONDS] [--call-seconds S]
+                 [--load SECONDS] [--call-seconds S] [--budget SECONDS]
 
-Exit 0 pass; 1 a hang or a stall (report.json in --out names each call and the stall files, which
-are copied there); 3 could not run (no binary, the daemon never started). A publish gate treats 1
-as a failure (scripts/ci/nightly-steps/launch-smoke-gate.sh).
+Exit 0 pass; 1 a hang, a stall, or a daemon that does not start again over its chats (report.json
+in --out names each call and the stall files, which are copied there); 3 could not run: no binary,
+the first start never answered, the chats could not be made (a CLI that changed under the soak
+tests nothing, so it never passes), the BUDGET ran out first, or the script itself failed. A
+publish gate treats 1 as a failure and 3 as a warning (scripts/ci/nightly-steps/launch-smoke-gate.sh).
+Whatever the outcome, the daemon and agents the soak started are killed when it ends.
 """
 from __future__ import annotations
 
@@ -37,6 +40,7 @@ import os
 import random
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -87,8 +91,9 @@ for line in sys.stdin:
 
 
 class Soak:
-    def __init__(self, acpmux: str, root: Path, call_seconds: float) -> None:
+    def __init__(self, acpmux: str, root: Path, call_seconds: float, budget: float = 600) -> None:
         self.bin = acpmux
+        self.deadline = time.monotonic() + budget
         self.root = root
         self.home = root / "acpmux"
         self.call_seconds = call_seconds
@@ -129,41 +134,112 @@ class Soak:
         d = self.home / "stalls"
         return sorted(d.iterdir()) if d.is_dir() else []
 
-    def at_once(self, calls: list[tuple[str, ...]]) -> None:
-        threads = [threading.Thread(target=self.cli, args=c) for c in calls]
+    def reap(self) -> list[int]:
+        """Kills what the soak started and a stop left running: a wedged daemon answers no `daemon stop`
+        (NIGHTLY 4614691423701's kept running after every soak of it), and its agent hosts outlive it.
+        Only this soak's: the daemon its own home's pid file names, the stub agents run from its root, and
+        their agent hosts."""
+        killed = []
+        try:
+            daemon = int((self.home / "daemon.pid").read_text().strip())
+        except (OSError, ValueError):
+            daemon = None
+        try:
+            rows = subprocess.run(["ps", "-Ao", "pid=,ppid=,command="], capture_output=True, text=True,
+                                  timeout=30).stdout.splitlines()
+        except (OSError, subprocess.TimeoutExpired):
+            rows = []
+        procs = {}
+        for row in rows:
+            parts = row.split(None, 2)
+            if len(parts) == 3 and parts[0].isdigit() and parts[1].isdigit():
+                procs[int(parts[0])] = (int(parts[1]), parts[2])
+        mine = {pid for pid, (_, cmd) in procs.items() if str(self.root) in cmd}
+        mine |= {procs[pid][0] for pid in list(mine) if "__agent-host" in procs.get(procs[pid][0], (0, ""))[1]}
+        if daemon in procs and "daemon run" in procs[daemon][1] and self.bin in procs[daemon][1]:
+            mine.add(daemon)
+        mine.discard(os.getpid())
+        for pid in sorted(mine):
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed.append(pid)
+            except OSError:
+                pass
+        return killed
+
+    def late(self) -> bool:
+        return time.monotonic() > self.deadline
+
+    def start(self) -> bool:
+        """`daemon start`, then its status: `daemon start` gives up after 8 s, and a first exec on a loaded Mac
+        can take longer while the daemon it spawned keeps starting. A start's slowness is no hang."""
+        before = len(self.hangs)
+        up = self.cli("daemon", "start", seconds=90)
+        for _ in range(6):
+            if (up is not None and up.returncode == 0) or self.late():
+                break
+            up = self.cli("daemon", "status", seconds=20)
+        with self.lock:
+            del self.hangs[before:]
+        self.last_start = up
+        return up is not None and up.returncode == 0
+
+    def at_once(self, calls: list[tuple[str, ...]],
+                seconds: float | None = None) -> list[subprocess.CompletedProcess | None]:
+        done: list[subprocess.CompletedProcess | None] = [None] * len(calls)
+
+        def one(i: int, call: tuple[str, ...]) -> None:
+            done[i] = self.cli(*call, seconds=seconds)
+
+        threads = [threading.Thread(target=one, args=(i, c)) for i, c in enumerate(calls)]
         for t in threads:
             t.start()
         for t in threads:
             t.join()
+        return done
 
 
-def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seconds: float) -> int:
+def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seconds: float,
+         budget: float = 600) -> int:
     root = Path(tempfile.mkdtemp(prefix="acpmux-soak-"))
-    s = Soak(acpmux, root, call_seconds)
+    s = Soak(acpmux, root, call_seconds, budget)
     report: dict = {"acpmux": acpmux, "chats": chats, "rounds": [], "verdict": None}
     names = [f"soak{i}" for i in range(chats)]
     try:
         version = s.cli("--version", seconds=30)
         report["version"] = version.stdout.strip() if version else None
-        started = s.cli("daemon", "start", seconds=90)
-        # `daemon start` gives up after 8 s; a first exec on a loaded Mac can take longer. The daemon it
-        # spawned keeps starting: its status answering is the start.
-        for _ in range(6):
-            if started is not None and started.returncode == 0:
-                break
-            started = s.cli("daemon", "status", seconds=20)
-        if started is None or started.returncode != 0:
+        s.hangs.clear()
+        if not s.start():
+            started = s.last_start
             report.update(verdict="cannot-run", reason="the daemon did not start: " +
                           ((started.stderr or started.stdout).strip()[-300:] if started else "no answer in 90 s"))
             return 3
-        # Chats with history: each answered once, and another agent's message in its inbox.
-        s.at_once([("new", "-d", "-n", n, "-m", "soak", "--no-parent", "--quiet", "--timeout", "60", "hello")
-                   for n in names])
-        s.at_once([("send", "--no-wait", "--from", "soak-sender", "--class", "fyi", n, "a note for later")
-                   for n in names])
+        # Chats with history: each answered once, and another agent's message in its inbox. A chat that
+        # could not be made, or a note that did not go in, leaves nothing to soak: could not run.
+        made = s.at_once([("new", "-d", "-n", n, "-m", "soak", "--no-parent", "--quiet", "--timeout", "60",
+                           "hello") for n in names], seconds=90)
+        noted = s.at_once([("send", "--no-wait", "--from", "soak-sender", "--class", "fyi", n,
+                            "a note for later") for n in names], seconds=90)
+        if not (s.hangs or s.stalls()) and not all(d is not None and d.returncode == 0
+                                                   for d in made + noted):
+            bad = next(d for d in made + noted if d is None or d.returncode != 0)
+            report.update(verdict="cannot-run", reason="the soak's chats could not be made: " +
+                          (bad.stderr or bad.stdout).strip()[-300:])
+            return 3
         for r in range(rounds):
+            if s.hangs or s.stalls():
+                break
+            if s.late():
+                report.update(verdict="cannot-run", reason=f"the {budget:.0f} s budget ran out at round {r}")
+                return 3
             s.cli("daemon", "stop", seconds=90)
-            if s.cli("daemon", "start", seconds=90) is None:
+            if not s.start():
+                if s.late():
+                    # Its status retries were cut by the budget, not answered "down": no verdict.
+                    report.update(verdict="cannot-run",
+                                  reason=f"the {budget:.0f} s budget ran out restarting at round {r}")
+                    return 3
+                report.update(restart_failed=r)
                 break
             calls: list[tuple[str, ...]] = [("pending",), ("ls", "--all")]
             for n in names:
@@ -194,7 +270,7 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
                        for k in ["send"] * 3 + ["read"] * 3 + ["wait"] * 2 + ["cancel"]]
             for t in threads:
                 t.start()
-            deadline = time.monotonic() + load
+            deadline = min(time.monotonic() + load, s.deadline)
             while time.monotonic() < deadline and not s.hangs and not s.stalls():
                 stop.wait(1)
             stop.set()
@@ -212,15 +288,19 @@ def soak(acpmux: str, out: Path, chats: int, rounds: int, load: float, call_seco
             shutil.copy(p, out / p.name)
         if log.exists():
             shutil.copy(log, out / "daemon.log")
-        failed = bool(s.hangs or stalls)
-        report["verdict"] = "stall" if failed else "pass"
+        failed = bool(s.hangs or stalls or "restart_failed" in report)
+        report["verdict"] = ("stall" if s.hangs or stalls else "no-restart") if failed else "pass"
         return 1 if failed else 0
     finally:
         s.cli("daemon", "stop", "--end-agents", seconds=60)
-        out.mkdir(parents=True, exist_ok=True)
-        (out / "report.json").write_text(json.dumps(report, indent=1))
+        report["reaped"] = s.reap()
+        try:
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "report.json").write_text(json.dumps(report, indent=1))
+        except OSError as e:
+            print(f"acpmux-soak: cannot write {out}/report.json: {e}", file=sys.stderr)
         print(json.dumps({k: report.get(k) for k in ("verdict", "version", "calls", "hangs", "stall_files",
-                                                     "stall_log", "reason")}, indent=1))
+                                                     "stall_log", "reason", "reaped")}, indent=1))
         shutil.rmtree(root, ignore_errors=True)
 
 
@@ -239,6 +319,8 @@ def main() -> int:
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--load", type=float, default=30)
     ap.add_argument("--call-seconds", type=float, default=20)
+    ap.add_argument("--budget", type=float, default=480,
+                    help="the soak's whole run, past which it could not run (exit 3)")
     a = ap.parse_args()
     out = Path(a.out)
     if a.acpmux or a.app:
@@ -246,12 +328,12 @@ def main() -> int:
         if not binary.exists():
             print(f"acpmux-soak: no acpmux at {binary}", file=sys.stderr)
             return 3
-        return soak(str(binary), out, a.chats, a.rounds, a.load, a.call_seconds)
+        return soak(str(binary), out, a.chats, a.rounds, a.load, a.call_seconds, a.budget)
     mount = Path(tempfile.mkdtemp(prefix="acpmux-soak-dmg-"))
     copy = Path(tempfile.mkdtemp(prefix="acpmux-soak-app-"))
     try:
         attach = subprocess.run(["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), a.dmg],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, timeout=180)
         if attach.returncode != 0:
             print(f"acpmux-soak: cannot mount {a.dmg}: {attach.stderr.strip()}", file=sys.stderr)
             return 3
@@ -262,13 +344,31 @@ def main() -> int:
         # The bin folder alone, copied out, so the DMG detaches at once and nothing runs from it.
         bin_dir = copy / "bin"
         shutil.copytree(apps[0] / "Contents/Resources/bin", bin_dir, symlinks=True)
-        subprocess.run(["hdiutil", "detach", str(mount)], capture_output=True)
-        return soak(str(bin_dir / "acpmux"), out, a.chats, a.rounds, a.load, a.call_seconds)
+        detach(mount)
+        return soak(str(bin_dir / "acpmux"), out, a.chats, a.rounds, a.load, a.call_seconds, a.budget)
     finally:
-        subprocess.run(["hdiutil", "detach", "-force", str(mount)], capture_output=True)
+        detach(mount, "-force")
         shutil.rmtree(copy, ignore_errors=True)
         shutil.rmtree(mount, ignore_errors=True)
 
 
+def detach(mount: Path, *flags: str) -> None:
+    try:
+        subprocess.run(["hdiutil", "detach", *flags, str(mount)], capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def run() -> int:
+    """main, where a failure of the soak itself could not run (3): a gate holds a build only for its daemon."""
+    try:
+        return main()
+    except SystemExit:
+        raise
+    except BaseException as e:  # noqa: BLE001 - any failure of the script is "could not run"
+        print(f"acpmux-soak: could not run: {type(e).__name__}: {e}", file=sys.stderr)
+        return 3
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

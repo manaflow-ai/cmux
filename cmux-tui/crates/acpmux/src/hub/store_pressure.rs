@@ -19,6 +19,15 @@
 //! 2. while still under pressure, cold-archives closed chats oldest first (`store/cold.rs`: one
 //!    zstd file, rehydrated byte for byte on the next read), with the cold archive's own holds.
 //!
+//! A wake (every chat that closes wakes the worker) costs one `statvfs`, no walk
+//! ([`Hub::relieve_store_pressure`]): the last walk, at most [`CHECK_EVERY`] old, plus what the
+//! disk filled since, bounds the store from above (and the disk's used bytes, when those are under
+//! the relief line). Only a bound over the cap, or no walk in [`CHECK_EVERY`], walks again. A pass that ends still over (a disk filled by something else: the
+//! store has nothing more to give) is not run again until [`CHECK_EVERY`] passed or the disk filled
+//! by another hundredth. Before (NIGHTLY 4619889819901, 2026-11-28), each wake walked the whole
+//! store: a daemon taking over 646 chats spent most of a core walking 20 000 files at every close,
+//! and under its floor ran a full pass (seconds each, 2 246 of them in one log) that freed nothing.
+//!
 //! Nothing is deleted: every chat still opens, lists and resumes. Open and idle chats are never
 //! touched. It stops when the store is back under [`RELIEF`] of its cap and the disk has the
 //! floor plus [`MARGIN_PERCENT`] free (no pass every check at the edge), or when no chat is left
@@ -34,6 +43,17 @@ const RELIEF: u64 = 9;
 const MARGIN_PERCENT: u64 = 5;
 /// The cold archive pass measures the disk again after this many chats.
 const MEASURE_EVERY_CHATS: u64 = 16;
+
+/// What a wake measures against (module docs).
+#[derive(Debug, Default)]
+pub(crate) struct Memo {
+    /// The last walk: when, its bytes, and the disk's free bytes then.
+    walk: Option<(std::time::Instant, u64, u64)>,
+    /// The last pass that ended still over: when, and the disk's free bytes at its end.
+    futile: Option<(std::time::Instant, u64)>,
+    /// Walks of the sessions folder, for tests.
+    pub(super) walks: u64,
+}
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,10 +140,54 @@ impl Hub {
         let root = self.store_root()?;
         let space = crate::recovery::space(&root)?;
         let cap = store.store_cap(space.total);
+        let store_bytes = cap.map(|_| {
+            let bytes = dir_bytes(&root);
+            let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+            memo.walk = Some((std::time::Instant::now(), bytes, space.free));
+            memo.walks += 1;
+            bytes
+        });
         Some(Pressure {
             free: space.free,
             total: space.total,
-            store_bytes: cap.map(|_| dir_bytes(&root)),
+            store_bytes,
+            cap,
+            floor_percent: store.free_floor_percent(),
+        })
+    }
+
+    /// A wake's measure (module docs): one `statvfs`, and the store's bytes bounded from above
+    /// with no walk: by the disk's used bytes when those are under the relief line, else by the
+    /// last walk (at most [`CHECK_EVERY`] old) plus what the disk filled since. None: no store to
+    /// measure, or the bound needs a walk (none recent, or it is over the cap).
+    fn store_pressure_bound(
+        &self,
+        store: &crate::config::StoreConfig,
+        space: &crate::recovery::Space,
+    ) -> Option<Pressure> {
+        let cap = store.store_cap(space.total);
+        let store_bytes = match cap {
+            None => None,
+            Some(cap) => {
+                let used = space.total.saturating_sub(space.free);
+                let walked =
+                    self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).walk;
+                // A walk at least every CHECK_EVERY, whatever the bound: on a compressing
+                // filesystem (btrfs zstd, ZFS lz4) or with clones the store's logical bytes can
+                // pass the disk's used bytes.
+                let (_, bytes, free) = walked.filter(|w| w.0.elapsed() < CHECK_EVERY)?;
+                let grown = bytes.saturating_add(free.saturating_sub(space.free));
+                let bound = if used <= cap / 10 * RELIEF { grown.min(used) } else { grown };
+                if bound > cap {
+                    return None;
+                }
+                Some(bound)
+            }
+        };
+        Some(Pressure {
+            free: space.free,
+            total: space.total,
+            store_bytes,
             cap,
             floor_percent: store.free_floor_percent(),
         })
@@ -135,11 +199,31 @@ impl Hub {
         self: &Arc<Self>,
         store: &crate::config::StoreConfig,
     ) -> Option<Value> {
+        let space = crate::recovery::space(&self.store_root()?)?;
+        // The last pass that could not relieve it is the answer until CHECK_EVERY passed or the
+        // disk filled by another hundredth.
+        let futile = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner()).futile;
+        if let Some((at, free)) = futile
+            && at.elapsed() < CHECK_EVERY
+            && space.free.saturating_add(space.total / 100) >= free
+        {
+            return None;
+        }
+        if self.store_pressure_bound(store, &space).is_some_and(|bound| !bound.over()) {
+            return None;
+        }
         let before = self.store_pressure(store)?;
         if !before.over() {
             return None;
         }
-        Some(self.store_pressure_pass(store, before))
+        let report = self.store_pressure_pass(store, before);
+        let mut memo = self.store_pressure_memo.lock().unwrap_or_else(|e| e.into_inner());
+        memo.futile = (report.get("stillOver") == Some(&json!(true))).then(|| {
+            let free =
+                report.pointer("/after/freeBytes").and_then(Value::as_u64).unwrap_or(before.free);
+            (std::time::Instant::now(), free)
+        });
+        Some(report)
     }
 
     fn store_pressure_pass(
