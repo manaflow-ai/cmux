@@ -134,8 +134,10 @@ tui_client_env() {
   # Cargo runs only on a build host: a fleet Mac (its build-fleet tools) says so with the fleet build tag.
   [[ -d /Users/Shared/cmux-build-fleet/tools ]] || return 0
   client="$( { [[ -x "$z" ]] && export ZIG="$z"; CMUX_FLEET_BUILD_TAG="${CMUX_FLEET_BUILD_TAG:-ios-live}" \
-    nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" || return 0
-  [[ -x "$client" ]] && export CMUX_TUI_CLIENT_LOCAL="$client"
+    nice -n 5 scripts/cmux-next/build-cmux-tui-client.sh --print-path; } | tail -n 1)" \
+    || { echo "ios-live: local cmux-tui build failed; failing fast instead of waiting on pin-cmux-tui.sh fetch" >&2; return 1; }
+  [[ -x "$client" ]] || { echo "ios-live: local cmux-tui build produced no executable ($client)" >&2; return 1; }
+  export CMUX_TUI_CLIENT_LOCAL="$client"
 }
 now_ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
 simctl() { xcrun simctl --set "$sims" "$@"; }
