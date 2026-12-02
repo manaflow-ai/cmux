@@ -252,9 +252,28 @@ def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
     return said or f"exited {done.returncode} and printed nothing"
 
 
+# A git call that the network cut short says one of these. A partial clone's checkout fetches its blobs then, so
+# one dropped transfer failed the whole look. cmux#72362's ui-proof at d1a7d874 (2026-12-02 12:41Z) ended with
+# 0 screens: "git checkout -q d1a7d874...: error: RPC failed; curl 18 Transferred a partial file | fatal: early EOF".
+TRANSIENT_GIT = re.compile(r"RPC failed|curl \d+|early EOF|unexpected disconnect|the remote end hung up|"
+                           r"Connection (?:reset|timed out|refused)|Could not resolve host|SSL_read|"
+                           r"index-pack failed|could not fetch .* from promisor remote", re.IGNORECASE)
+# How many times a git call the network cut short runs in all, and the wait before each retry (seconds, doubled).
+GIT_TRIES = 3
+GIT_RETRY_WAIT = 2.0
+
+
 def git(repo: Path, *args: str, check: bool = True, env: dict | None = None, timeout: float = GIT_SECONDS) -> str:
-    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+    """git ARGS in REPO, its stdout stripped. A run the network cut short (TRANSIENT_GIT) runs again, GIT_TRIES in
+    all; any other failure is final at once."""
+    for attempt in range(GIT_TRIES):
+        done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, errors="replace",
+                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})}, timeout=timeout)
+        if done.returncode == 0 or attempt == GIT_TRIES - 1 or not TRANSIENT_GIT.search(done.stderr or ""):
+            break
+        log(f"git {' '.join(args[:2])}: the network cut it short ({why_failed(done.stderr, 120)}); "
+            f"try {attempt + 2} of {GIT_TRIES}")
+        time.sleep(GIT_RETRY_WAIT * (2 ** attempt))
     if check and done.returncode != 0:
         raise Usage(f"git {' '.join(args[:3])}: {why_failed(done.stderr, 300)}")
     return done.stdout.strip() if done.returncode == 0 else ""
