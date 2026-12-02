@@ -65,7 +65,7 @@ public struct CloudCarrierResolver: CloudLinkResolver {
 /// later connect fails as closed (a new session makes a new serve). A socket handed out after the connector's
 /// account ended goes to no one.
 public actor CloudCarrierServe {
-    private let connector: CloudCarrierDial.Connector
+    private var connector: CloudCarrierDial.Connector
     private let socket: String
     /// How long one token read may take before it is answered as failed.
     private let readDeadline: Duration
@@ -112,7 +112,7 @@ public actor CloudCarrierServe {
     /// or once the connector's account ended. `keepingRefusal`: another client asks (the Cloud app server), so
     /// the refusal the session's own connect reads stays.
     public func socketPath(keepingRefusal: Bool = false) async throws -> String {
-        guard !stopped, !connector.isFenced else { throw Self.closed }
+        guard !stopped, !connector.isAccountFenced else { throw Self.closed }
         lastWaiter &+= 1
         let waiter = lastWaiter
         return try await withCheckedThrowingContinuation { continuation in
@@ -137,7 +137,7 @@ public actor CloudCarrierServe {
     /// holds no connection for it, or `limit` passed first (the dial then goes on in the serve, and a session that
     /// connects meanwhile joins it).
     public func dialAhead(limit: Duration, keep: Duration) async -> Bool {
-        guard !stopped, !connector.isFenced, let supervisor else { return false }
+        guard !stopped, !connector.isAccountFenced, let supervisor else { return false }
         lastWaiter &+= 1
         let dial = lastWaiter
         let (answers, sink) = AsyncStream.makeStream(of: Bool.self, bufferingPolicy: .bufferingNewest(1))
@@ -209,12 +209,15 @@ public actor CloudCarrierServe {
         // Its children carry this account's token: an account end (``CloudCarrierStreams/endAll()``) stops it at
         // once; one that came first already did.
         if let streams = connector.streams {
-            held = streams.hold(generation: connector.generation) { [weak self] in
+            held = streams.hold(generation: connector.generation, machine: connector.dial.machine,
+                                machineGeneration: connector.machineGeneration, stop: { [weak self] in
                 process.writeInput(line: #"{"account_ended":true}"#)
                 process.closeInput()
                 // task-owner: one hop that tells the serve its account ended
                 Task { await self?.stop() }
-            }
+            }, machineStop: { [weak self, process] in
+                await self?.machineEnded(process)
+            })
         }
         // task-owner: ends with the supervisor's stderr and its exit
         Task { [weak self, lines = process.stderrLines] in
@@ -223,6 +226,22 @@ public actor CloudCarrierServe {
             await self?.exited(process, status: status)
         }
         return process
+    }
+
+    /// Ends a machine's old supervisor without making this serve terminal. The stream registry waits for this
+    /// actor hop before the update reconnects, so the next socket request starts with a fresh connector generation.
+    private func machineEnded(_ process: any CloudCarrierSupervisor) {
+        guard process === supervisor else { return }
+        supervisor = nil
+        if let held { connector.streams?.release(held) }
+        held = nil
+        answer = nil
+        answerDials(false)
+        refusal = Self.closed
+        finish(.failure(Self.closed))
+        process.writeInput(line: #"{"account_ended":true}"#)
+        process.closeInput()
+        connector = connector.refreshed()
     }
 
     private func received(_ text: String, from process: any CloudCarrierSupervisor) {
