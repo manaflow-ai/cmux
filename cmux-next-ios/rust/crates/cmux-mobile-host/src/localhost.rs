@@ -127,11 +127,7 @@ async fn connect(host: Option<&str>, port: u16) -> Result<TcpStream, Refusal> {
 }
 
 /// Serves one forwarded connection to completion.
-pub async fn serve(
-    args: &Value,
-    sender: &ChannelSender,
-    mut receiver: ChannelReceiver,
-) -> Result<(), Refusal> {
+pub async fn serve(args: &Value, sender: &ChannelSender, mut receiver: ChannelReceiver) -> Result<(), Refusal> {
     let port = port(args)?;
     let host = host(args)?;
     let stream = connect(host.as_deref(), port).await?;
