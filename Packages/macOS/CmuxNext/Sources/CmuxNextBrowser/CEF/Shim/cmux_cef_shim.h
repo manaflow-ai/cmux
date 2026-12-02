@@ -762,7 +762,8 @@ CMUX_SHIM_EXPORT int cmux_shim_capture_ask(int what, int request);
 // (video only). Returns 0, leaving the request waiting, when the prompt is not waiting, the source
 // is not one of those forms, no worker is attached or the engine refused the source.
 CMUX_SHIM_EXPORT int cmux_shim_display_capture_allow(int prompt_token, const char* source, const char* label);
-// Stops the screen captures of browser_id (the host's Stop Sharing).
+// Stops the screen captures of browser_id: for the host's Stop control, which is not built yet (no caller; the
+// capture indicator and Stop are plans/cmux-next/browser-permissions-shared-helper.md §9).
 CMUX_SHIM_EXPORT void cmux_shim_browser_stop_capture(int browser_id);
 // Answers AUTH_PROMPT (token): a non-NULL user continues with user and password;
 // NULL cancels (the server's 401 page loads). Returns 0 when it is not waiting.

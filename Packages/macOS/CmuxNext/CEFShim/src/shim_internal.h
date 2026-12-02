@@ -373,6 +373,10 @@ void ForgetAuthPrompts();
 // that it asked for. Both return false when the token is not waiting.
 bool PeekDisplayCapture(int token, int* browser_id, std::string* origin);
 bool ContinueDisplayCapture(int token, uint32_t grant);
+// The page behind browser_id's waiting getDisplayMedia() requests went away (a new document in its main frame, a
+// renderer crash, the tab's close): each is cancelled and the host told (PERMISSION_DISMISSED), so a question held
+// on the helper's grant leaves the bar. UI thread.
+void DropDisplayCaptures(int browser_id);
 
 // Page capture in the Screen Sharing helper (shim_capture.mm): the fork's handler, installed before
 // CefInitialize when the fork has the API; ForgetCaptures, before CefShutdown, ends the worker and

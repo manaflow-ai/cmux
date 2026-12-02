@@ -187,6 +187,9 @@ void HandleLine(uint64_t generation, std::string line) {
     for (const char* key : {"ended", "error"}) {
       CefRefPtr<CefDictionaryValue> body = object->GetDictionary(key);
       if (!body || !body->HasKey("id")) continue;
+      // An error ends a device only when it answers a start: a `sources` id is the host's own counter, and the
+      // same number as a running device.
+      if (std::string(key) == "error" && body->GetString("of").ToString() != "start") continue;
       // JSON numbers parse as an int when they fit, else as a double.
       const uint64_t id = body->GetType("id") == VTYPE_INT ? static_cast<uint64_t>(body->GetInt("id"))
                                                             : static_cast<uint64_t>(body->GetDouble("id"));
