@@ -634,11 +634,13 @@ def new_tab_send(work):
     created = acp.call("session/new", {"cwd": work, "mcpServers": [], "_meta": {"acpmux": {"harness": FAKE_HARNESS}}}) or {}
     session = created.get("sessionId")
     text = f"new tab after update {int(time.time())}"
+    started = time.time()
     if session:
         acp.prompt(session, text)
-    answered = bool(session) and bool(wait(lambda: f"echo: {text}" in acp.text(session) and acp.status(session) != "running", 45))
+    # 30 s: cmux#72437's stuck swap held a send for about 50 s (the app's 45 s swapWithin); a healthy one answers in seconds.
+    answered = bool(session) and bool(wait(lambda: f"echo: {text}" in acp.text(session) and acp.status(session) != "running", 30))
     record("a message sent from a New Tab after the update is answered", answered,
-           f"session {session}, streamed {acp.text(session) if session else None!r}")
+           f"{time.time() - started:.1f} s; session {session}, streamed {acp.text(session) if session else None!r}")
 
 
 class StableDone(Exception):
