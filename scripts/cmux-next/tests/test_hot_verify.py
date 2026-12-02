@@ -1006,12 +1006,15 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(stops, [])
 
     def test_a_second_run_into_a_running_copy_with_nothing_to_put_in_keeps_it_running(self):
-        # goal team-dev-build-is-swap row 2026-12-01T00:55Z: a re-try of the same branch has no layers; it relaunched.
         stops = self.assert_run_app_case(swift=False, kept=True, running=True, nothing=True)
         self.assertEqual(stops, [])
 
     def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
         stops = self.assert_run_app_case(swift=False, kept=True, running=False)
+        self.assertEqual(len(stops), 1)
+
+    def test_a_second_run_into_a_stopped_copy_with_nothing_to_put_in_launches_it(self):
+        stops = self.assert_run_app_case(swift=False, kept=True, running=False, nothing=True)
         self.assertEqual(len(stops), 1)
 
     def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False, nothing=False):
