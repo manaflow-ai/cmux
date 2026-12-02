@@ -57,8 +57,10 @@ fn catalog_ops(root: &Path) -> BTreeSet<String> {
     catalog["operations"].as_object().expect("catalog operations object").keys().cloned().collect()
 }
 
-fn served_ops(root: &Path) -> BTreeSet<String> {
-    let manifest = read_json(&root.join("first-party-apps/cloud/cmux-app.v2.json"));
+fn served_ops() -> BTreeSet<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../first-party-apps/cloud/cmux-app.v2.json");
+    let manifest = read_json(&path);
     manifest["serves"]["ops"]
         .as_array()
         .expect("first-party-apps/cloud/cmux-app.v2.json serves.ops")
@@ -185,7 +187,7 @@ fn every_client_named_cloud_op_is_in_the_backend_catalog() {
 fn every_op_the_cloud_start_sends_is_served_by_the_cloud_app_manifest_source() {
     let root = repo_root();
     let catalog = catalog_ops(&root);
-    let served = served_ops(&root);
+    let served = served_ops();
     let types = generated_types(&root);
     assert!(types.contains_key("CloudMachineCreateOp"), "generated index pattern broke");
     let named: Vec<Named> =
