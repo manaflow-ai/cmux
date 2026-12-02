@@ -150,7 +150,8 @@ import Testing
     @Test func anEngineWithoutTheCallsTurnsTheModeOff() {
         defer { InTreePages.shared.setForTesting(requested: nil) }
         InTreePages.shared.setForTesting(requested: true)
-        #expect(InTreePages.shared.isActive && InTreePages.shared.status == "pending")
+        #expect(!InTreePages.shared.isActive && InTreePages.shared.status == "pending",
+                "in-tree paths ran before the engine reported its support")
         InTreePages.shared.engineResolved(.unsupported("api 34 < 36"))
         #expect(!InTreePages.shared.isActive)
         #expect(InTreePages.shared.status == "unsupported_fork: api 34 < 36")
