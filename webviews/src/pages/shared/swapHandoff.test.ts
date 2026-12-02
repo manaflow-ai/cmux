@@ -111,6 +111,27 @@ test("a focused password never enters the serialized hand-off", () => {
   expect(JSON.parse(serialized).fields).toEqual([]);
 });
 
+test("a Cloud environment's variable values never enter the hand-off, focused or edited (cmux#66912)", () => {
+  const old = page(
+    `<div data-cmux-sensitive=""><input id="name" value=""><input id="value" value=""></div><input id="other" value="">`,
+  );
+  const name = old.document.getElementById("name") as HTMLInputElement;
+  const value = old.document.getElementById("value") as HTMLInputElement;
+  const other = old.document.getElementById("other") as HTMLInputElement;
+  name.value = "DATABASE_URL";
+  value.value = "postgres://app:example-db-password@db/app";
+  other.value = "kept draft";
+  value.focus();
+  value.setSelectionRange(3, 6);
+  expect(prepareSwap(old.document)).toBe(true);
+  const serialized = old.sessionStorage.getItem(SWAP_HANDOFF_KEY)!;
+  expect(serialized).not.toContain("example-db-password");
+  expect(serialized).not.toContain("DATABASE_URL");
+  expect(JSON.parse(serialized).caret).toBeNull();
+  // A field outside the form still comes back.
+  expect(JSON.parse(serialized).fields).toEqual([{ path: expect.any(String), value: "kept draft" }]);
+});
+
 test.each([
   ["email", "example@example.test"],
   ["number", "42"],

@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 import Foundation
 import os
@@ -42,16 +43,17 @@ extension ControlSocketServer {
         }
     }
 
-    /// Creates `link` to `target` when nothing is at `link`, or when a stale socket
-    /// of this user is (a pre-move app that crashed: nothing listens, the same rule
-    /// as ``reclaimStalePath(_:)``). Anything else at `link` stays, logged once per
-    /// call. True unless the symlink call failed.
+    /// Creates `link` to `target` when nothing is at `link`, or when what is there is
+    /// this user's and leads nowhere live (``isDeadEnd(_:kind:target:)``): a stale
+    /// socket (a pre-move app that crashed: nothing listens, the same rule as
+    /// ``reclaimStalePath(_:)``), or a link to another path where nothing answers.
+    /// Anything else at `link` stays, logged once per call. True unless the symlink
+    /// call failed.
     @discardableResult
     static func makeLink(_ link: String, to target: String) -> Bool {
         var info = stat()
         if lstat(link, &info) == 0 {
-            let isStaleSocket = info.st_mode & S_IFMT == S_IFSOCK && info.st_uid == getuid() && probe(link) == .refused
-            guard isStaleSocket else {
+            guard info.st_uid == getuid(), isDeadEnd(link, kind: info.st_mode & S_IFMT, target: target) else {
                 if (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) != target {
                     socketFileLog.notice("compatibility link not made: something else is at \(link, privacy: .public)")
                 }
@@ -62,6 +64,29 @@ extension ControlSocketServer {
             return true
         }
         return symlink(target, link) == 0 || errno == EEXIST
+    }
+
+    /// Whether this user's file at `link` (of file type `kind`) may give way to a link to `target`: a
+    /// socket nothing listens on, or a symlink to another path where nothing answers (a stale socket, or
+    /// no file). Before, only a socket was: the link an app made before #53567 moved its socket to
+    /// `~/.local/state/cmux-next` (`/tmp/cmux-debug-<tag>.sock` to `~/.local/state/cmux/...`) stayed after
+    /// the move, pointing at the old, dead socket, so every client of that path (`review.sh`, the CLI's
+    /// `--app-socket`) was refused while the app ran. A link through which an app answers stays (an older
+    /// build of the same tag that still runs), and so does a link already to `target`.
+    static func isDeadEnd(_ link: String, kind: mode_t, target: String) -> Bool {
+        switch kind {
+        case S_IFSOCK:
+            return probe(link) == .refused
+        case S_IFLNK:
+            guard (try? FileManager.checked.destinationOfSymbolicLink(atPath: link)) != target else { return false }
+            // `connect` follows the link: refused is a dead socket, ENOENT a link to nothing.
+            switch probe(link) {
+            case .refused, .inconclusive(ENOENT): return true
+            case .accepted, .inconclusive: return false
+            }
+        default:
+            return false
+        }
     }
 
     /// Removes `link` only while it is this server's symlink to `target`.
