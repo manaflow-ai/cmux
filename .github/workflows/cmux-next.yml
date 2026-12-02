@@ -5730,7 +5730,7 @@ jobs:
     needs: [path_route, app-compile-fleet, pure-checks-coalesce, fast-tier-cargo, compile-status]
     if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && format('{0}', vars.CI_CMUX_NEXT_RELEASE_COMPILE_STEP) != '0' && github.event.pull_request.head.repo.full_name == github.repository && (needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && needs.path_route.outputs.mac_release == 'true' && needs.path_route.outputs.cef_shim != 'true' && needs.path_route.outputs.at_land != 'true' && !contains(fromJSON('["pass","fail","awaiting_land"]'), needs.app-compile-fleet.outputs.verdict) && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next Release compile (build fleet)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_EVAL_STEP_GATEWAY || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone; cmux-linux has no route to the controller)
     permissions:
       contents: read
     timeout-minutes: 85
