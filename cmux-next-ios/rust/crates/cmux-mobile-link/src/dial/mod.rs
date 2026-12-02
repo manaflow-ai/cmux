@@ -16,7 +16,6 @@ use crate::signaling::{SessionEvent, SignalEnvelope, SignalPayload, SignalingCli
 
 pub mod diagnosis;
 pub(crate) mod dpi;
-pub mod portmap;
 pub mod relay;
 pub(crate) mod turn;
 #[doc(hidden)]

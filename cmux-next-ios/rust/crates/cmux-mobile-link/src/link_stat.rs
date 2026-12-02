@@ -131,10 +131,6 @@ pub struct LinkStat {
     /// through a proxy (one that inspects TLS); absent when direct.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub egress: Option<&'static str>,
-    /// The Mac offered a NAT-mapped endpoint (PROTOCOL.md "Mapped
-    /// endpoints"): which protocol mapped it and whether the route uses it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub portmap: Option<PortmapStat>,
     /// Keys typed since the last stat: tap to first echo ([`crate::key_echo`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub echo: Option<key_echo::Summary>,
@@ -155,21 +151,6 @@ pub struct LinkStat {
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
-}
-
-/// `link_stat` `portmap`: `{"by":"pcp","used":true}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct PortmapStat {
-    /// `pcp`, `nat-pmp`, `upnp` or `unknown`.
-    pub by: &'static str,
-    /// The link's direct route goes to the mapped endpoint.
-    pub used: bool,
-}
-
-impl From<crate::dial::portmap::PortmapUse> for PortmapStat {
-    fn from(use_: crate::dial::portmap::PortmapUse) -> Self {
-        Self { by: use_.protocol, used: use_.used }
-    }
 }
 
 impl LinkStat {
@@ -317,7 +298,6 @@ impl Reporter {
             end: end.map(end_kind),
             lib: env!("CARGO_PKG_VERSION"),
             egress: crate::egress::seen().map(crate::egress::PathKind::as_str),
-            portmap: None,
             echo: None,
             ack: None,
             spike_count: 0,
@@ -347,10 +327,7 @@ pub fn spawn(
     mut path: watch::Receiver<LinkPath>,
     timeline: Timeline,
     signaling: SignalingSource,
-    session_id: String,
 ) -> JoinHandle<()> {
-    // The Mac's mapped endpoint and whether the route uses it, read at each stat.
-    let portmap = move || crate::dial::wireguard::portmap_use(&session_id).map(PortmapStat::from);
     tokio::spawn(async move {
         let first_path = *path.borrow_and_update();
         crate::key_paint::set_route(first_path.as_str());
@@ -376,11 +353,10 @@ pub fn spawn(
                 .map(|stat| {
                     stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait())
                 });
-            if let Some(mut stat) = stat {
-                stat.portmap = portmap();
-                if !send(&signaling, &stat).await {
-                    return;
-                }
+            if let Some(stat) = stat
+                && !send(&signaling, &stat).await
+            {
+                return;
             }
         }
         // The dialer's path watch can end before the link (then the link's close ends the report).
@@ -416,9 +392,7 @@ pub fn spawn(
                 cellular(),
             );
             let Some(stat) = stat else { return };
-            let mut stat =
-                stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait());
-            stat.portmap = portmap();
+            let stat = stat.with_keys(&key_echo::take(), reporter.up_at).with_outbox(&link.take_outbox_wait());
             if !send(&signaling, &stat).await || reason == Reason::End {
                 return;
             }
@@ -557,7 +531,6 @@ mod tests {
             )
             .unwrap();
         let mut stat = stat;
-        stat.portmap = Some(PortmapStat { by: "nat-pmp", used: false });
         let mut wait = OutboxWait::default();
         wait.record(u64::MAX);
         stat = stat.with_outbox(&wait);
@@ -566,7 +539,6 @@ mod tests {
         stat.outbox_us = Some(OutboxWaitSummary { n: 100_000_000, p50: m, p95: m, p99: m, max: m });
         let text = stat.to_text();
         assert!(text.len() <= MAX_FRAME_BYTES, "{} bytes: {text}", text.len());
-        assert!(text.contains(r#""portmap":{"by":"nat-pmp","used":false}"#), "{text}");
         assert_eq!(stat.marks.len(), MARKS.len());
         assert_eq!(stat.end, Some("keepalive"));
         assert!(stat.lost <= stat.pings);

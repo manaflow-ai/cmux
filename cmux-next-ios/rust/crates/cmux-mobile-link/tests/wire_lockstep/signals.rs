@@ -173,8 +173,6 @@ pub(super) fn names() -> BTreeSet<String> {
             endpoints: vec!["127.0.0.1:1".into()],
             relayed: vec!["127.0.0.1:2".into()],
             relayed_tls: vec!["127.0.0.1:2".into()],
-            mapped: vec!["127.0.0.1:1".into()],
-            mapped_by: Some("pcp".into()),
             hop: Some("127.0.0.1:2".into()),
         },
         SignalPayload::WgRelay {},
@@ -189,12 +187,9 @@ pub(super) fn names() -> BTreeSet<String> {
             endpoints: vec!["127.0.0.1:1".into()],
             relayed: vec!["127.0.0.1:2".into()],
             relayed_tls: vec!["127.0.0.1:2".into()],
-            mapped: vec!["127.0.0.1:1".into()],
-            mapped_by: Some("pcp".into()),
             hop: Some("127.0.0.1:2".into()),
         },
         RoamMessage::Ack { generation: 1 },
-        RoamMessage::Metered { addresses: vec!["127.0.0.1:3".into()] },
         RoamMessage::Reach { from: Some("127.0.0.1:1".into()), via: Some("udp".into()) },
     ];
     let mut names = BTreeSet::new();

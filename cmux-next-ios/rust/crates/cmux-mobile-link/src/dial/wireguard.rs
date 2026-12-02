@@ -62,7 +62,7 @@ pub use paths::{app_backgrounded, set_app_backgrounded};
 #[doc(hidden)]
 pub use roam::RoamMessage;
 pub use roam::{
-    network_changed, portmap_use, rehome, relay_hold_port, resume_session, roam_timeline, route_destinations,
+    network_changed, rehome, relay_hold_port, resume_session, roam_timeline, route_destinations,
 };
 #[doc(hidden)]
 pub use roam::{
@@ -3013,9 +3013,6 @@ impl Dialer for WireGuardDialer {
             if trickle {
                 tunnel.session.gather_after_answer(port, options.timeline.clone());
             }
-            // The router's mapping of this socket's port (a Mac with a mapper),
-            // offered when it comes; the link never waits for it.
-            tunnel.session.map_port(port);
             let stream =
                 listener.accept().await.ok_or_else(|| DialError::Transport("tunnel closed".into()))?;
             // The phone's second connection is the input lane.

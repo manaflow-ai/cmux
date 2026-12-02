@@ -285,7 +285,6 @@ pub(super) fn manifest() -> Manifest {
         lib: "test",
         egress: Some("proxy"),
         // Every optional field set, so each one's wire name is in the manifest.
-        portmap: Some(link_stat::PortmapStat { by: "pcp", used: true }),
         echo: key_echo::Summary::of(&[1]),
         ack: key_echo::Summary::of(&[1]),
         spike_count: 1,
@@ -298,10 +297,25 @@ pub(super) fn manifest() -> Manifest {
     fields(&mut vocabulary, "link_stat.marks", &stat.marks);
     fields(&mut vocabulary, "link_stat.echo", stat.echo.unwrap());
     fields(&mut vocabulary, "link_stat.ack", stat.ack.unwrap());
-    fields(&mut vocabulary, "link_stat.portmap", stat.portmap.unwrap());
     fields(&mut vocabulary, "link_stat.outboxUs", stat.outbox_us.unwrap());
     let gated = manifest.names();
     manifest.legacy = vocabulary.into_iter().filter(|name| !gated.contains(name.as_str())).collect();
+    // NAT port mapping (2026-11-25 to 2026-12-01) is undone: a Mac that still labels an endpoint
+    // `mapped` is read as offering a plain endpoint, and its link_stat `portmap` is not sent.
+    for name in [
+        "field:endpoints#mapped",
+        "field:endpoints#mappedBy",
+        "field:wg-endpoints#mapped",
+        "field:wg-endpoints#mappedBy",
+        "field:link_stat#portmap",
+        "field:link_stat.portmap#by",
+        "field:link_stat.portmap#used",
+    ] {
+        manifest.retired.insert(
+            name.into(),
+            "NAT port mapping undone 2026-12-01; the mapped endpoint reads as a plain one".into(),
+        );
+    }
     manifest
 }
 

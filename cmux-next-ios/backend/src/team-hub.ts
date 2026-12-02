@@ -55,8 +55,6 @@ const LINK_STAT_ENDS = new Set(["app", "keepalive", "transport", "other"])
 const LINK_STAT_NETS = new Set(["cellular", "other"])
 // How the link left the device: through a proxy, or one that inspects TLS (absent: direct).
 const LINK_STAT_EGRESS = new Set(["proxy", "inspected"])
-/** Which protocol mapped the Mac's endpoint (PROTOCOL.md "Mapped endpoints"). */
-const LINK_STAT_PORTMAP = new Set(["pcp", "nat-pmp", "upnp", "unknown"])
 const LINK_STAT_MARKS = new Set([
   "signaling_open",
   "signaling_reused",
@@ -125,11 +123,6 @@ export function linkStatLine(f: Record<string, unknown>, kind: Attachment["kind"
   const end = reason === "end" ? word(f.end, LINK_STAT_ENDS) : undefined
   if (end) line.end = end
   if (typeof f.lib === "string" && LIB_VERSION.test(f.lib)) line.lib = f.lib
-  if (typeof f.portmap === "object" && f.portmap !== null) {
-    const p = f.portmap as Record<string, unknown>
-    const by = word(p.by, LINK_STAT_PORTMAP)
-    if (by && typeof p.used === "boolean") Object.assign(line, { portmapBy: by, portmapUsed: p.used })
-  }
   // Keystroke round trips (PROTOCOL.md "Link stats", `echo`, `ack`, `spikes`) and the phone's outbox wait
   // (`outboxUs`, µs): flattened as `rtt` is.
   for (const [field, prefix, maxN, cap] of [
