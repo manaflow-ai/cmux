@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-01",
+  "row": "observer_sites",
+  "allow": 2,
+  "why": "NSSavePanel.beginSheet(endingWith:) (#47146) is used twice: a CEF page's save chooser (CEFRuntime+FileDialogs) and a page's <input type=file> chooser (MadeAheadOpenPanel+WebFileInputAnswering). AppKit never ends a sheet whose window closes under it (a window.open popup that closes while its page's chooser is up), so the chooser was never answered and the reused open panel stayed caught in the dead sheet: every later chooser of the app failed (other-Mac run on 6e420b7b). Each use observes NSWindow.willCloseNotification of exactly one window, through MainActorObservation (no raw observer or assumeIsolated), only while that one sheet shows, and cancels it when the sheet answers. There is no app-wide window-close adapter that calls per-window subscribers to put it behind. Removal: route it through such an adapter once one exists, or through cmux's own picker (plans/cmux-next/picker.md).",
+  "author": "itp gate cleanup lane (claude opus 5.5, #47146)",
+  "owner": "in-tree pages lane (#47146, feat-cmux-next-in-tree-pages)",
+  "receipt": "Review (independent-reviewer-opus-47146arch): SHIP at b93445f4a89c19bc89708a37979f6505eb9dcd19",
+  "expiry": "2027-02-28"
+}
