@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { gitRepoOf, promptText, repoOf, splitModel, promptParts } from "../apps/cmux-bridge/src/bridge.ts";
 import { passwordSession } from "../packages/client/src/auth.ts";
 import { start } from "../server/control/src/main.ts";
 import { makeRepo } from "./repo-fixture.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The cmux bridge as cmux runs it: a harness process speaking ACP on stdio, here against a real
 // control plane on the local driver. The test plays cmux's agent daemon (the ACP client).
@@ -15,7 +16,7 @@ import { makeRepo } from "./repo-fixture.ts";
 // steering extension. `acme/paint` is a local repository the machine clones.
 
 const BRIDGE = resolve(import.meta.dir, "../apps/cmux-bridge/src/main.ts");
-const dir = `/tmp/cloud-ts-bridge-test-${process.pid}`;
+const dir = tempDir("bridge-test");
 let app: Awaited<ReturnType<typeof start>>;
 const kept: Record<string, string | undefined> = {};
 
@@ -41,7 +42,7 @@ afterAll(() => {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
-  rmSync(dir, { recursive: true, force: true });
+  removeDir(dir);
 });
 
 type Update = { sessionUpdate: string; content?: { text?: string }; toolCallId?: string; status?: string; title?: string } & Json;

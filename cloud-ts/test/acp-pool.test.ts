@@ -1,16 +1,25 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { ThreadInfo } from "@cloud-ts/protocol";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The machine's warm ACP pool, against a fake ACP agent whose initialize takes 300 ms.
 let app: Awaited<ReturnType<typeof start>>;
+const dir = tempDir("acp-pool");
+const keptState = process.env.FAKE_ACP_STATE;
 beforeAll(async () => {
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp.ts")}`;
   process.env.FAKE_ACP_INIT_MS = "300";
-  app = await start({ port: 0, dataDir: `/tmp/cloud-ts-acp-test-${process.pid}`, pool: { sm: 1 }, warmAgents: "claude:1", idlePauseMs: 0, development: false });
+  process.env.FAKE_ACP_STATE = join(dir, "fake-acp"); // machines inherit it
+  app = await start({ port: 0, dataDir: join(dir, "data"), pool: { sm: 1 }, warmAgents: "claude:1", idlePauseMs: 0, development: false });
 });
-afterAll(() => app.stop());
+afterAll(() => {
+  app.stop();
+  if (keptState === undefined) delete process.env.FAKE_ACP_STATE;
+  else process.env.FAKE_ACP_STATE = keptState;
+  removeDir(dir);
+});
 
 const links = () => (app.control as unknown as { links: Map<string, { warm: Record<string, number> }> }).links;
 

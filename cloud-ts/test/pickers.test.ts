@@ -1,16 +1,16 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ChatEvent, FromControl, HarnessInfo, ThreadInfo } from "@cloud-ts/protocol";
 import { CloudClient } from "@cloud-ts/client";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // Harnesses and pickers end to end: client -> control plane -> machine -> (fake) ACP agent and
 // back, over the HTTP routes and the live socket.
 let app: Awaited<ReturnType<typeof start>>;
 let client: CloudClient;
-const dir = mkdtempSync(join(tmpdir(), "cloud-ts-pickers-"));
+const dir = tempDir("pickers");
+const keptState = process.env.FAKE_ACP_STATE;
 beforeAll(async () => {
   process.env.CLOUD_TS_CLAUDE_ACP = `bun ${resolve(import.meta.dir, "fake-acp.ts")}`;
   process.env.FAKE_ACP_STATE = join(dir, "fake-state");
@@ -18,7 +18,12 @@ beforeAll(async () => {
   app = await start({ port: 0, dataDir: dir, pool: { sm: 1 }, warmAgents: "claude:1", idlePauseMs: 0, development: false });
   client = new CloudClient({ baseUrl: app.url });
 });
-afterAll(() => app.stop());
+afterAll(() => {
+  app.stop();
+  if (keptState === undefined) delete process.env.FAKE_ACP_STATE;
+  else process.env.FAKE_ACP_STATE = keptState;
+  removeDir(dir);
+});
 
 async function until<T>(f: () => T | undefined | false | null | Promise<T | undefined | false | null>, ms = 15_000): Promise<T> {
   const end = Date.now() + ms;

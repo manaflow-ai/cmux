@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { FsEntry, FsListed, FsWatchBatch } from "@cloud-ts/protocol/ext/index";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
-const dataDir = `/tmp/cloud-ts-test-fs-${process.pid}`;
+const dataDir = tempDir("test-fs");
 let app: Awaited<ReturnType<typeof start>>;
 let machineId: string;
 let home: string;
@@ -18,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   app.stop();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeDir(dataDir);
 });
 
 const files = (op: string, path?: string, extra = "") =>

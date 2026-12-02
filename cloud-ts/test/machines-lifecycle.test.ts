@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import type { MachineInfo, ThreadInfo } from "@cloud-ts/protocol";
 import type {
   LimitsResponse,
@@ -11,15 +10,15 @@ import type {
 import type { LocalDriver } from "../server/control/src/drivers/local.ts";
 import { SPARE_TEAM, machinesLifecycle } from "../server/control/src/features/machines-lifecycle.ts";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 type App = Awaited<ReturnType<typeof start>>;
 let app: App; // paused spares, no running pool, no idle pause
 let idle: App; // idle pause on, for keep
-const dirs = [`/tmp/cloud-ts-lifecycle-${process.pid}`, `/tmp/cloud-ts-lifecycle-idle-${process.pid}`] as const;
+const dirs = [tempDir("lifecycle"), tempDir("lifecycle-idle")] as const;
 const feature = machinesLifecycle();
 
 beforeAll(async () => {
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
   const env = { ...process.env, CLOUD_TS_WARM: "", CLOUD_TS_LIFECYCLE_SWEEP_MS: "20", CLOUD_TS_API_TOKEN: undefined };
   app = await start({
     port: 0,
@@ -36,7 +35,7 @@ beforeAll(async () => {
 afterAll(() => {
   app.stop();
   idle.stop();
-  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  removeDir(...dirs);
 });
 
 async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Promise<T> {

@@ -1,13 +1,14 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { join, resolve } from "node:path";
 import { StreamClient } from "../packages/client/src/streams.ts";
 import { NET_NS, type FsEntry, type NetConnected, type SshAccess } from "@cloud-ts/protocol/ext/index";
 import { generateSshKey } from "../server/control/src/features/net.ts";
 import { start } from "../server/control/src/main.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
-const dataDir = `/tmp/cloud-ts-test-net-${process.pid}`;
+const dataDir = tempDir("test-net");
 const TUNNEL = resolve(import.meta.dir, "../apps/tunnel/src/main.ts");
 let app: Awaited<ReturnType<typeof start>>;
 let machineId: string;
@@ -40,7 +41,7 @@ afterAll(() => {
   echo.close();
   web.stop(true);
   app.stop();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeDir(dataDir);
 });
 
 const tunnelEnv = () => ({ ...process.env, BUN_OPTIONS: "", CLOUD_TS_URL: app.url, CLOUD_TS_SSH_DIR: join(dataDir, "client-ssh") });

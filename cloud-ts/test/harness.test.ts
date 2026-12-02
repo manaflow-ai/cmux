@@ -1,6 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { ChatEvent, StoredEvent } from "@cloud-ts/protocol";
 import { newId } from "@cloud-ts/protocol";
@@ -10,19 +9,23 @@ import { pick, toOptions } from "../apps/machine/src/agents/options.ts";
 import { ACP_KINDS, HARNESSES, harnessCommand } from "../apps/machine/src/agents/registry.ts";
 import type { StartOpts } from "../apps/machine/src/agents/types.ts";
 import { compact } from "../server/control/src/db.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
 // The agent-hosting core against the fake ACP agent (test/fake-acp.ts), one AcpHost per test:
 // the harness registry, pickers, every chat event the composer renders, resume, queue, steering.
 
 const FAKE = resolve(import.meta.dir, "fake-acp.ts");
 const hosts: AcpHost[] = [];
+const dirs: string[] = [];
+const newDir = () => dirs[dirs.push(tempDir("harness")) - 1]!;
 afterAll(() => {
   for (const h of hosts) h.shutdown();
   for (const s of opened) s.close();
+  removeDir(...dirs);
 });
 const opened: { close(): void }[] = [];
 
-function makeHost(flags = "", extra: Record<string, string> = {}, dir = mkdtempSync(join(tmpdir(), "cloud-ts-harness-"))) {
+function makeHost(flags = "", extra: Record<string, string> = {}, dir = newDir()) {
   const h = new AcpHost("claude", join(dir, "chats"), {
     ...process.env,
     BUN_OPTIONS: "",
@@ -80,7 +83,7 @@ test("every harness is one registry entry, with its adapter command", () => {
 });
 
 test("a machine reports a harness that is not installed as unavailable, and a start of it fails with the reason", async () => {
-  const h = new AcpHost("cursor", mkdtempSync(join(tmpdir(), "cloud-ts-harness-")), { PATH: "/nonexistent" });
+  const h = new AcpHost("cursor", newDir(), { PATH: "/nonexistent" });
   expect(h.info()).toMatchObject({ id: "cursor", name: "Cursor", available: false, command: "cursor-agent acp" });
   await expect(h.start({ sessionId: "s1" }, () => {})).rejects.toThrow();
   expect(h.info().error).toBeTruthy();

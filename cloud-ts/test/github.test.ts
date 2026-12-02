@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import { rmSync } from "node:fs";
 import type { CreateThreadRequest, MachineInfo, ThreadInfo, ToMachine } from "@cloud-ts/protocol";
 import { githubPaths, installGithubWiring } from "../apps/machine/src/ext/github.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 import {
   GITHUB_NS,
   type GithubMachineStatus,
@@ -396,8 +396,10 @@ describe("github feature", () => {
 // ---------- the machine side, end to end on a local machine ----------
 
 describe("github on the machine", () => {
+  const dataDir = tempDir("gh-test");
+  const wiringHome = tempDir("gh-wiring");
   test("the wiring is env only and can be applied twice", () => {
-    const home = `/tmp/cloud-ts-gh-wiring-${process.pid}`;
+    const home = wiringHome;
     const env: Record<string, string | undefined> = { PATH: "/usr/bin:/bin", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "a.b", GIT_CONFIG_VALUE_0: "c" };
     const p = installGithubWiring(home, env);
     installGithubWiring(home, env);
@@ -432,7 +434,7 @@ describe("github on the machine", () => {
   beforeAll(async () => {
     app = await start({
       port: 0,
-      dataDir: `/tmp/cloud-ts-gh-test-${process.pid}`,
+      dataDir,
       pool: {},
       warmAgents: "",
       idlePauseMs: 0,
@@ -455,8 +457,7 @@ describe("github on the machine", () => {
   }, 30_000);
   afterAll(() => {
     app?.stop();
-    rmSync(`/tmp/cloud-ts-gh-test-${process.pid}`, { recursive: true, force: true });
-    rmSync(`/tmp/cloud-ts-gh-wiring-${process.pid}`, { recursive: true, force: true });
+    removeDir(dataDir, wiringHome);
   });
 
   test("the person's token is in no database row and no chat event", () => {
@@ -506,7 +507,7 @@ describe("github on the machine", () => {
   });
 
   test("gh runs with a fresh token for the repo, for that process only", async () => {
-    const fake = `/tmp/cloud-ts-gh-test-${process.pid}/fakebin`;
+    const fake = `${dataDir}/fakebin`;
     const setup = `mkdir -p ${fake} && printf '#!/bin/sh\\necho "token=$GH_TOKEN args=$*"\\n' > ${fake}/gh && chmod +x ${fake}/gh && export PATH="$(dirname "$(command -v git-credential-cloud-ts)"):${fake}:/usr/bin:/bin";`;
     expect((await sh(`${setup} gh pr list -R acme/lib`)).out).toMatch(/^token=ghs_101_lib_\d+ args=pr list -R acme\/lib$/);
     expect((await sh(`${setup} export CLOUD_TS_GITHUB_SESSION=${thread.sessionId}; gh pr view 1`)).out).toBe("token=ghp_person args=pr view 1");

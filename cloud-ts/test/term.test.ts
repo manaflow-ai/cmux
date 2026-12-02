@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
 import { StreamClient, TermSession, type TermSessionOpts } from "../packages/client/src/streams.ts";
 import { STREAM_CHUNK, STREAM_WINDOW, type TermInfo } from "@cloud-ts/protocol/ext/index";
 import { start } from "../server/control/src/main.ts";
 import { keystrokeLatency } from "../bench/term-latency.ts";
+import { removeDir, tempDir } from "./tmp.ts";
 
-const dataDir = `/tmp/cloud-ts-test-term-${process.pid}`;
+const dataDir = tempDir("test-term");
 let app: Awaited<ReturnType<typeof start>>;
 let machineId: string;
 
@@ -17,7 +17,7 @@ beforeAll(async () => {
 });
 afterAll(() => {
   app.stop();
-  rmSync(dataDir, { recursive: true, force: true });
+  removeDir(dataDir);
 });
 
 async function until<T>(f: () => T | Promise<T> | undefined | false | null, ms = 10_000): Promise<T> {
