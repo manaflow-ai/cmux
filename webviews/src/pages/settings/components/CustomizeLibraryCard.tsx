@@ -16,10 +16,10 @@
 // experiment serves, and the sidebar's "N experiments on" mark (native, so a broken layer cannot
 // take it down) opens this card and turns them off too.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStableHandlers } from "../../../agent-session/acpmux/stableHandlers";
 import { Button } from "../../../ui/Button";
-import { useCardWindow, windowGap, type CardWindow, cardBusy } from "../cardWindow";
+import { CardBusy, useCardWindow, windowGap, type CardWindow } from "../cardWindow";
 import { useStore } from "../context";
 import {
   beatenByEntry,
@@ -184,13 +184,6 @@ export function CustomizeLibraryView({
       ref={card}
     >
       <h3 className="group-title">{t("settingsPage.customizeLibrary.title")}</h3>
-      {/* The card's description, above its rows as Agents on This Mac's is: a row of its own drew it the
-          row's full width, past the 60% a row's text keeps to (settings-cohesive-look). */}
-      {listing && !(drawn && entries.length === 0) && (
-        <div className="row-help" data-library-help="">
-          {t("settingsPage.customizeLibrary.help")}
-        </div>
-      )}
       <div
         className="rows"
         ref={windowed ? rowWindow.list : undefined}
@@ -201,18 +194,17 @@ export function CustomizeLibraryView({
       >
         {drawn && listing === null ? (
           <div className="row" data-library-unavailable="">
-            <div className="row-label">
-              <span className="row-help">{readRefusal ?? t("settingsPage.customizeLibrary.unavailable")}</span>
-            </div>
+            <span className="row-help">{readRefusal ?? t("settingsPage.customizeLibrary.unavailable")}</span>
           </div>
         ) : drawn && entries.length === 0 ? (
           <div className="row" data-library-empty="">
-            <div className="row-label">
-              <span className="row-help">{t("settingsPage.customizeLibrary.empty")}</span>
-            </div>
+            <span className="row-help">{t("settingsPage.customizeLibrary.empty")}</span>
           </div>
         ) : listing ? (
           <>
+            <div className="row" data-library-help="">
+              <span className="row-help">{t("settingsPage.customizeLibrary.help")}</span>
+            </div>
             <LibraryList
               listing={listing}
               entries={entries}
@@ -345,9 +337,11 @@ export function LibraryList({
       </Fragment>
     );
   });
-  // Every control of a row (order, remove, switch) waits for a change in flight: the fieldset
-  // disables them all, and no row draws again.
-  return layout === "cards" ? <div className="library-grid">{cardBusy(busy, rows)}</div> : cardBusy(busy, rows);
+  return (
+    <CardBusy.Provider value={busy}>
+      {layout === "cards" ? <div className="library-grid">{rows}</div> : rows}
+    </CardBusy.Provider>
+  );
 }
 
 /** One entry: its look (swatches), its name, what asked for it and what it sets, which higher entry
@@ -407,7 +401,7 @@ export const LibraryEntryRow = memo(function LibraryEntryRow({
   // one that is on can always be turned off.
   const stuckOff = code !== null && !entry.on && !codeCanTurnOn(code);
   const toggle = (
-    <Switch
+    <EntrySwitch
       checked={entry.on}
       disabled={stuckOff}
       labelId={labelId}
@@ -549,6 +543,19 @@ function CodeLines({ code }: { code: LibraryCode }) {
   );
 }
 
+function EntrySwitch({
+  disabled,
+  ...props
+}: {
+  checked: boolean;
+  disabled?: boolean;
+  labelId: string;
+  onToggle: (on: boolean) => void;
+}) {
+  const busy = useContext(CardBusy);
+  return <Switch {...props} disabled={busy || disabled === true} />;
+}
+
 function EntryButton({
   icon,
   iconClass,
@@ -566,6 +573,7 @@ function EntryButton({
   disabled?: boolean;
   onClick: () => void;
 }) {
+  const busy = useContext(CardBusy);
   return (
     <Button
       variant="ghost"
@@ -575,7 +583,7 @@ function EntryButton({
       className="icon-button"
       aria-label={`${action}: ${entry}`}
       title={action}
-      disabled={disabled}
+      disabled={disabled || busy}
       data-library-action={data}
       onClick={onClick}
     >

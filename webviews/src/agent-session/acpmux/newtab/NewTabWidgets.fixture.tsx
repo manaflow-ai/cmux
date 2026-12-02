@@ -8,8 +8,7 @@ import { noChat } from "../../../gallery/fixtures/acpmux";
 import type { AddWidgetLook } from "./AddWidgetGallery";
 import { NewTabScreen } from "./NewTabScreen";
 import type { ScreenTemplate } from "./templates";
-import { NewTabWidgets, type WidgetTileLook } from "./NewTabWidgets";
-import { NewTabWidgetsHost } from "./newTabWidgetsHost";
+import { NewTabWidgets, NewTabWidgetsHost, type WidgetTileLook } from "./NewTabWidgets";
 import type { WidgetEditLook } from "./WidgetEditing";
 
 export const FIXTURE_TILES: WidgetTilePlacement[] = [

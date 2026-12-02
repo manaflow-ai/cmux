@@ -82,7 +82,7 @@ fn attach_at(mut command: Command, path: &mut Vec<String>, front_door: bool) -> 
     }
     if front_door {
         // clap uses the canonical name in Usage, including for nested subcommands.
-        if matches!(path.as_slice(), [only] if only == "inbox") {
+        if path.len() == 1 && path[0] == "inbox" {
             command = command.alias(None).name("team-inbox");
         }
         if let Some(text) = front_door_text(command.get_after_help()) {
@@ -104,15 +104,15 @@ fn attach_at(mut command: Command, path: &mut Vec<String>, front_door: bool) -> 
             arg
         });
     }
-    // One pass over the children: `mut_subcommand` by name removes and re-pushes each, which is
-    // quadratic in a group's size (the root has about a hundred).
-    command.mut_subcommands(|sub| {
-        path.push(sub.get_name().to_owned());
-        let sub = attach_at(sub, path, front_door);
+    let names: Vec<String> =
+        command.get_subcommands().map(|sub| sub.get_name().to_owned()).collect();
+    for name in names {
+        path.push(name.clone());
+        command = command.mut_subcommand(name, |sub| attach_at(sub, path, front_door));
         path.pop();
-        sub
-    })
+    }
+    command
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod tests;

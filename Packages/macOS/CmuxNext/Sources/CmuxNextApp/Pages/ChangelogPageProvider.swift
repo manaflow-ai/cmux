@@ -71,7 +71,7 @@ final class ChangelogPageProvider: PageProvider {
         case "cmux.changelog.list":
             // `cached: true` (the Updated card after a relaunch): the verified index on disk, no network.
             let builds = params["cached"]?.boolValue == true ? await source?.cachedIndex() ?? [] : await source?.index() ?? []
-            return ["current": .string(currentBuild), "builds": try await Self.json(builds)]
+            return ["current": .string(currentBuild), "builds": try Self.json(builds)]
         case "cmux.changelog.get", "cmux.changelog.reel":
             guard let build = params["build"]?.stringValue, !build.isEmpty else { throw PageError.invalidParams("build is required") }
             if op == "cmux.changelog.reel" { return ["url": (await media?.reel(build: build)).map { JSONValue.string($0.absoluteString) } ?? .null] }
@@ -84,7 +84,7 @@ final class ChangelogPageProvider: PageProvider {
                 if let action = highlight.action, !PageDescriptor.changelogTryItActions.contains(action.id) { highlight.action = nil }
                 return highlight
             }
-            return try await Self.json(notes)
+            return try Self.json(notes)
         default:
             let method = String(op.dropFirst(Self.namespace.count))
             guard op.hasPrefix(Self.namespace), AgentPaneReplyLinks.cardMethods.contains(method) else { throw PageError.unknownOp(op) }
@@ -115,5 +115,5 @@ final class ChangelogPageProvider: PageProvider {
         return true
     }
 
-    @concurrent static func json(_ value: some Encodable & Sendable) async throws -> JSONValue { try JSONValue.parse(JSONEncoder().encode(value)) }
+    private static func json(_ value: some Encodable) throws -> JSONValue { try JSONValue.parse(JSONEncoder().encode(value)) }
 }

@@ -473,15 +473,15 @@ pub fn find_window(pid: i32, id: u32, frame: &Rect, title: &str) -> DResult<(Ax,
         let role = editor.string("AXRole").unwrap_or_default();
         let over = app
             .element("AXMainWindow")
-            .filter(|m| m.frame().is_some_and(|f| roles::rect_within(frame, &f)))
+            .filter(|m| m.frame().is_some_and(|f| super::roles::rect_within(frame, &f)))
             .and_then(|m| m.window_id())
             .or_else(|| {
                 windows
                     .iter()
-                    .find(|w| w.frame().is_some_and(|f| roles::rect_within(frame, &f)))
+                    .find(|w| w.frame().is_some_and(|f| super::roles::rect_within(frame, &f)))
                     .and_then(|w| w.window_id())
             });
-        return Err(DesktopError::TargetNotFound(roles::overlay_editor_window_hint(
+        return Err(DesktopError::TargetNotFound(super::roles::overlay_editor_window_hint(
             id, &role, over,
         )));
     }

@@ -36,7 +36,7 @@ pub(crate) struct IncognitoCreators {
 
 /// The peer key of `client` when it is an app connection (role main).
 fn app_peer_key(mux: &Mux, client: u64) -> Option<String> {
-    let state = mux.control_clients().state.lock().recover_poison();
+    let state = mux.control_clients.state.lock().recover_poison();
     let record = state.clients.get(&client)?;
     (record.origin.role == HelloRole::Main).then(|| record.origin.peer_key.clone()).flatten()
 }
@@ -62,7 +62,7 @@ pub(super) fn note_create(
         return;
     };
     let Some(peer_key) = app_peer_key(mux, client) else { return };
-    mux.control_clients()
+    mux.control_clients
         .incognito_creators
         .by_workspace
         .lock()
@@ -89,7 +89,7 @@ pub(super) struct MoveClaim<'a> {
 /// move while no incognito workspace is tracked (it then makes none an app
 /// owns).
 pub(super) fn begin_move(mux: &Mux, always: bool) -> Option<MoveClaim<'_>> {
-    let creators = &mux.control_clients().incognito_creators;
+    let creators = &mux.control_clients.incognito_creators;
     // Decided under the lock: an incognito create in flight holds it until
     // its workspace is recorded, so a move never slips past it.
     let moves = creators.moves.lock().recover_poison();
@@ -118,7 +118,7 @@ impl MoveClaim<'_> {
             }
         };
         let mut by_workspace =
-            mux.control_clients().incognito_creators.by_workspace.lock().recover_poison();
+            mux.control_clients.incognito_creators.by_workspace.lock().recover_poison();
         for workspace in after.into_iter().filter(|workspace| !self.before.contains(workspace)) {
             by_workspace.entry(workspace).or_insert_with(|| peer_key.clone());
         }
@@ -181,7 +181,7 @@ fn process_gone(peer_key: &str) -> bool {
 
 /// The peer keys of every connection.
 fn connected(mux: &Mux) -> HashSet<String> {
-    let state = mux.control_clients().state.lock().recover_poison();
+    let state = mux.control_clients.state.lock().recover_poison();
     state.clients.values().filter_map(|record| record.origin.peer_key.clone()).collect()
 }
 
@@ -190,7 +190,7 @@ fn connected(mux: &Mux) -> HashSet<String> {
 /// the moves held, so no create or move registers a workspace while it
 /// prunes, and a concurrent reader waits until the closes are done.
 pub(super) fn close_orphaned(mux: &Arc<Mux>, client: u64) {
-    let creators = &mux.control_clients().incognito_creators;
+    let creators = &mux.control_clients.incognito_creators;
     if creators.by_workspace.lock().recover_poison().is_empty() {
         return;
     }

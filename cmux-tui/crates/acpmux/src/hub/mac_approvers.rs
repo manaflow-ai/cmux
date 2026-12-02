@@ -395,6 +395,6 @@ pub fn message(p: &Parts<'_>) -> Vec<u8> {
     out
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "mac_approvers_tests.rs"]
 mod tests;

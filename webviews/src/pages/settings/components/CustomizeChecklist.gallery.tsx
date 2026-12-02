@@ -23,11 +23,11 @@ type Props = { layout: ChecklistLayout | "app-store"; state: State };
 
 /** Looks as the examples folders name them, when the gallery cannot read examples/ itself. */
 const SAMPLE_LOOKS: VerifiedLook[] = [
-  ["looks/ember", "manaflow-ai/ember-look", "Ember", "Dark glass with a coral accent."],
-  ["looks/hairline", "manaflow-ai/hairline", "Hairline", "Flat grays with thin borders."],
-  ["looks/lamina", "manaflow-ai/lamina", "Lamina", "Frosted glass layers, compact rows."],
-  ["looks/paper", "manaflow-ai/paper", "Paper", "Warm, roomy, serif replies."],
-  ["recipes/focus", "manaflow-ai/focus", "Focus", "Less chrome while you type."],
+  ["looks/ember", "manaflow-ai/ember-look", "Ember", "Warm dark surfaces with an ember accent."],
+  ["looks/hairline", "manaflow-ai/hairline", "Hairline", "One-pixel rules, no fills."],
+  ["looks/lamina", "manaflow-ai/lamina", "Lamina", "Layered glass panes."],
+  ["looks/paper", "manaflow-ai/paper", "Paper", "A light, printed page."],
+  ["recipes/focus", "manaflow-ai/focus", "Focus", "Hide the chrome while you type."],
 ].map(([folder, id, name, tagline]) => ({
   id: id!,
   name: name!,
@@ -40,8 +40,7 @@ async function load() {
   const { installCatalog } = await import("../strings");
   installCatalog((await import("../generated/strings.json")).default);
   const { CustomizeChecklistView } = await import("./CustomizeChecklist");
-  const { turnOffTargets } = await import("./turnOffTargets");
-  const { checklistGroups, toggleRowsByGroup, SIDEBAR_LOOK_KEY, sidebarLookOf } = await import("../customizeChecklist");
+  const { checklistGroups, toggleRowsByGroup } = await import("../customizeChecklist");
   const { shippedLooks } = await import("../customizeLooks");
   const { schema } = await import("../schema");
   const { homes } = await import("../categories");
@@ -53,7 +52,6 @@ async function load() {
   >;
   const looks = shippedLooks().length > 0 ? shippedLooks() : SAMPLE_LOOKS;
   const rows = toggleRowsByGroup(schema.rows, (row) => homes.has(row.key));
-  const sidebarLook = schema.rows.find((row) => row.key === SIDEBAR_LOOK_KEY) ?? null;
   const library = mockLibrary();
   // Ember is installed (its library entry is on); the rest wait to be installed.
   library.entries = [
@@ -65,29 +63,14 @@ async function load() {
       name: "pr-43496",
       position: library.entries.length + 2,
       on: true,
-      code: {
-        pr: 43496,
-        repo: "manaflow-ai/cmux",
-        title: "Cat icon in the dock",
-        head: "4b7d0aa",
-        base: "36316c1",
-        note: "newer head 9c1e2f0",
-      },
+      code: { pr: 43496, repo: "manaflow-ai/cmux", title: "Cat icon in the dock", note: "newer head 9c1e2f0" },
     },
     {
       ...library.entries[0]!,
       name: "branch-lane-glass-chrome",
       position: library.entries.length + 3,
       on: false,
-      code: {
-        kind: "branch",
-        source: "lane/glass-chrome",
-        repo: "manaflow-ai/cmux",
-        pr: 0,
-        title: "Glass chrome",
-        head: "5e21c3d",
-        base: "36316c1",
-      },
+      code: { kind: "branch", repo: "manaflow-ai/cmux", source: "lane/glass-chrome", title: "Glass chrome" },
     },
   ];
   const standup: Standup = {
@@ -129,8 +112,6 @@ async function load() {
   };
   return function CustomizeChecklistLayouts({ layout, state }: Props) {
     const [on, setOn] = useState<Record<string, boolean>>({ "labs.liveTree": true });
-    const [activeLibrary, setActiveLibrary] = useState(library);
-    const [look, setLook] = useState<string>("cmux");
     const [query, setQuery] = useState(state === "searched" ? "sidebar" : "");
     if (layout === "app-store") {
       return (
@@ -146,17 +127,14 @@ async function load() {
     }
     const groups: ChecklistGroup[] = checklistGroups({
       rows,
-      value: (key) => (key === SIDEBAR_LOOK_KEY ? look : on[key] === true),
+      value: (key) => on[key] === true,
       locked: (key) => (state === "locked" && key.startsWith("browser.") ? "Set by your team's device profile" : null),
-      library: activeLibrary,
+      library,
       libraryLocked: null,
       looks,
-      sidebarLook,
       standup,
     });
     const onToggle = (item: ChecklistItem, next: boolean) => {
-      const picked = sidebarLookOf(item);
-      if (picked !== null) return setLook(next ? picked : "cmux");
       if (item.group === "experiments" || item.group === "labs" || item.group === "all")
         setOn((before) => ({ ...before, [item.id]: next }));
     };
@@ -167,18 +145,6 @@ async function load() {
           query={query}
           onQuery={setQuery}
           onToggle={onToggle}
-          onTurnAllOff={(group) => {
-            const targets = new Set(turnOffTargets(group).map((item) => item.id));
-            setOn((before) =>
-              Object.fromEntries(Object.entries(before).map(([key, value]) => [key, targets.has(key) ? false : value])),
-            );
-            setActiveLibrary((before) => ({
-              ...before,
-              entries: before.entries.map((entry) =>
-                targets.has(`library:${entry.name}`) ? { ...entry, on: false } : entry,
-              ),
-            }));
-          }}
           layout={layout}
           allOpen={state === "all-open" || state === "locked"}
           standup={standup}

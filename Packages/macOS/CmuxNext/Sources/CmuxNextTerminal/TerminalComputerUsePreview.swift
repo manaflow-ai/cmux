@@ -2,7 +2,6 @@ public import AppKit
 import CmuxNextDesign
 import CmuxNextIcons
 import ImageIO
-import QuartzCore
 
 /// The live preview card of Computer Use in a terminal pane, the native twin of the agent chat's
 /// card (webviews `ComputerUsePreviewCard.tsx`): while the agent running in this terminal drives an
@@ -124,10 +123,10 @@ public final class TerminalComputerUsePreview: NSView {
     private var pending: Move?
     /// The person hid the card and no card said so yet (an old daemon never will).
     private var hiddenHere = false
-    /// Dragging, full size and the "Show Preview" chip (on by default so the person can drag the
-    /// preview anywhere in the pane). Off, the card is the top right card a click enlarges and the
-    /// close button hides for the session; a place or hidden flag the daemon keeps is not drawn.
-    public var movable = true {
+    /// Dragging, full size and the "Show Preview" chip (Settings > Advanced > Labs > Show Preview
+    /// Features, off by default). Off, the card is the top right card a click enlarges and the close
+    /// button hides for the session; a place or hidden flag the daemon keeps is not drawn.
+    public var movable = false {
         didSet {
             guard oldValue != movable else { return }
             sizeChanged()
@@ -155,10 +154,7 @@ public final class TerminalComputerUsePreview: NSView {
 
     private let frameLayer = CALayer()
     private let dim = CALayer()
-    let ripple = CAShapeLayer()
-    let cursor = CAGradientLayer()
-    private let cursorMask = CAShapeLayer()
-    private var cursorPositioned = false
+    private let cursor = CAShapeLayer()
     private let badge = CAShapeLayer()
     private let checkmark = CAShapeLayer()
     private let closeButton = NSButton()
@@ -166,12 +162,6 @@ public final class TerminalComputerUsePreview: NSView {
     private let chip = NSButton()
     private var aspect: CGFloat = 0.625
     private var decoding: String?
-
-    /// Duration of the cursor's glide between pointer updates, matching the worker (`--glide-ms 150`)
-    /// and the agent chat preview (`computerUsePreview.css`).
-    static let cursorGlideDuration: CFTimeInterval = 0.15
-    private static let cursorBoxSize: CGFloat = 18
-    private static let cursorTip = CGPoint(x: 2, y: 16)
 
     public init() {
         super.init(frame: .zero)
@@ -187,27 +177,10 @@ public final class TerminalComputerUsePreview: NSView {
         dim.backgroundColor = NSColor.black.withAlphaComponent(0.45).cgColor
         dim.isHidden = true
         frameLayer.addSublayer(dim)
-        ripple.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 14, height: 14), transform: nil)
-        ripple.bounds = CGRect(x: 0, y: 0, width: 14, height: 14)
-        let rippleBlue = NSColor(srgbRed: 0x2D / 255, green: 0x8C / 255, blue: 0xFF / 255, alpha: 1) // colour-allow: the click ripple blue (#2D8CFF), matching computerUsePreview.css
-        ripple.strokeColor = rippleBlue.withAlphaComponent(0.55).cgColor
-        ripple.fillColor = rippleBlue.withAlphaComponent(0.18).cgColor
-        ripple.lineWidth = 1
-        ripple.opacity = 0
-        frameLayer.addSublayer(ripple)
-        cursor.bounds = CGRect(x: 0, y: 0, width: Self.cursorBoxSize, height: Self.cursorBoxSize)
-        cursor.anchorPoint = CGPoint(x: Self.cursorTip.x / Self.cursorBoxSize, y: Self.cursorTip.y / Self.cursorBoxSize)
-        cursor.startPoint = CGPoint(x: 0.1, y: 0.9)
-        cursor.endPoint = CGPoint(x: 0.65, y: 0.15)
-        cursor.colors = [
-            NSColor(srgbRed: 0x62 / 255, green: 0xD8 / 255, blue: 0xFB / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo top gradient stop (#62D8FB)
-            NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo mid gradient stop (#2691FC)
-            NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor, // colour-allow: cmux NEXT Computer Use kite logo bottom gradient stop (#3060F6)
-        ]
-        cursor.locations = [0, 0.45, 1]
-        cursorMask.path = Self.kitePath
-        cursorMask.frame = cursor.bounds
-        cursor.mask = cursorMask
+        cursor.path = Self.arrow
+        cursor.fillColor = NSColor(srgbRed: 0x0A / 255, green: 0x84 / 255, blue: 0xFF / 255, alpha: 1).cgColor // colour-allow: the agent cursor's blue (#0A84FF), the same constant cmux Remote's cursor overlay draws, so the preview's cursor matches the one on screen
+        cursor.strokeColor = NSColor.white.cgColor
+        cursor.lineWidth = 1.2
         cursor.isHidden = true
         frameLayer.addSublayer(cursor)
         badge.path = CGPath(ellipseIn: CGRect(x: 0, y: 0, width: 24, height: 24), transform: nil)
@@ -274,9 +247,6 @@ public final class TerminalComputerUsePreview: NSView {
             place = Place()
             pending = nil
             hiddenHere = false
-            cursorPositioned = false
-            cursor.removeAllAnimations()
-            ripple.removeAllAnimations()
             frameLayer.contents = nil
             decoding = nil
             superview?.needsLayout = true
@@ -284,14 +254,10 @@ public final class TerminalComputerUsePreview: NSView {
         }
         let wasCollapsed = movable && previous != nil && (hiddenHere || previous?.hidden == true)
         let before = place
-        let sameSession = previous?.session == card.session
-        if !sameSession {
+        if previous?.session != card.session {
             place = card.place ?? Place()
             pending = nil
             hiddenHere = false
-            cursorPositioned = false
-            cursor.removeAllAnimations()
-            ripple.removeAllAnimations()
         } else if let echoed = card.place {
             if let pending, !Self.echoes(echoed, pending) {
                 // A frame sent before the daemon had the person's move: keep the move.
@@ -304,10 +270,7 @@ public final class TerminalComputerUsePreview: NSView {
         setAccessibilityLabel(Self.label(card))
         if card.frame != previous?.frame { decode(card.frame) }
         if place.size != before.size || collapsed != wasCollapsed { sizeChanged() } else if place != before { superview?.needsLayout = true }
-        let clicked = sameSession && card.clicks > (previous?.clicks ?? 0)
-        if previous?.done != card.done || previous?.pointer != card.pointer || clicked || collapsed != wasCollapsed {
-            layoutContents(animateCursor: sameSession && previous?.pointer != card.pointer, clicked: clicked)
-        }
+        if previous?.done != card.done || previous?.pointer != card.pointer || collapsed != wasCollapsed { layoutContents() }
         if gone { isHidden = true } else if isHidden, frameLayer.contents != nil || collapsed { isHidden = false }
     }
 
@@ -403,7 +366,7 @@ public final class TerminalComputerUsePreview: NSView {
         layoutContents()
     }
 
-    private func layoutContents(animateCursor: Bool = false, clicked: Bool = false) {
+    private func layoutContents() {
         let collapsed = collapsed
         chip.isHidden = !collapsed
         frameLayer.isHidden = collapsed
@@ -422,28 +385,9 @@ public final class TerminalComputerUsePreview: NSView {
         if let pointer = card?.pointer, !done {
             cursor.isHidden = false
             // Flipped: AppKit layers grow up; the pointer's y is from the top.
-            // `cursor.anchorPoint` sits at the kite's tip, so `position` lands the tip directly on the target.
-            let target = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height)
-            let from = cursor.presentation()?.position ?? cursor.position
-            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            if animateCursor, cursorPositioned, !reduceMotion, from != target {
-                let glide = CABasicAnimation(keyPath: "position")
-                glide.fromValue = NSValue(point: from)
-                glide.toValue = NSValue(point: target)
-                glide.duration = Self.cursorGlideDuration
-                glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                cursor.add(glide, forKey: "glide")
-            } else if !animateCursor {
-                cursor.removeAnimation(forKey: "glide")
-            }
-            cursor.position = target
-            cursorPositioned = true
-            if clicked, !reduceMotion { playClickRipple(at: target, delayed: animateCursor && from != target) }
+            cursor.position = CGPoint(x: pointer.x * bounds.width, y: (1 - pointer.y) * bounds.height - 16)
         } else {
             cursor.isHidden = true
-            cursorPositioned = false
-            cursor.removeAnimation(forKey: "glide")
-            ripple.removeAnimation(forKey: "click")
         }
         CATransaction.commit()
         closeButton.frame = CGRect(x: 6, y: bounds.height - 24, width: 18, height: 18)
@@ -453,24 +397,6 @@ public final class TerminalComputerUsePreview: NSView {
             closeButton.layer?.backgroundColor = Self.closeFill.cgColor
             fullButton.layer?.backgroundColor = Self.closeFill.cgColor
         }
-    }
-
-    private func playClickRipple(at point: CGPoint, delayed: Bool) {
-        ripple.position = point
-        ripple.removeAnimation(forKey: "click")
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = 0.9
-        opacity.toValue = 0.0
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = 0.4
-        scale.toValue = 1.6
-        let group = CAAnimationGroup()
-        group.animations = [opacity, scale]
-        group.duration = 0.24
-        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        if delayed { group.beginTime = CACurrentMediaTime() + Self.cursorGlideDuration }
-        group.fillMode = .backwards
-        ripple.add(group, forKey: "click")
     }
 
     public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -565,27 +491,16 @@ public final class TerminalComputerUsePreview: NSView {
             : String(localized: "terminal.computerUsePreview.running", defaultValue: "\(app), live", bundle: .localizedModule)
     }
 
-    /// cmux NEXT Computer Use's kite logo (`computerUseTile.png`, matching
-    /// `cmux-computer-use/src/platform/macos/overlay.rs` and `AgentCursorOverlay.swift`),
-    /// scaled for the preview card with its rounded tip landing on ``cursorTip``.
-    private static let kitePath: CGPath = {
-        let scale: CGFloat = 0.09
-        let point = { (x: CGFloat, y: CGFloat) -> CGPoint in
-            CGPoint(x: cursorTip.x + (x - 38.4) * scale, y: cursorTip.y - (y - 45.9) * scale)
-        }
-        let corners: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
-            (21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0),
-        ]
+    /// The agent cursor's arrow (the worker's cursor shape, small), tip at the layer's origin.
+    private static let arrow: CGPath = {
         let path = CGMutablePath()
-        let first = corners[0], last = corners[corners.count - 1]
-        path.move(to: point((last.x + first.x) / 2, (last.y + first.y) / 2))
-        for i in corners.indices {
-            let corner = corners[i]
-            let next = corners[(i + 1) % corners.count]
-            path.addArc(tangent1End: point(corner.x, corner.y),
-                        tangent2End: point(next.x, next.y),
-                        radius: corner.radius * scale)
-        }
+        path.move(to: CGPoint(x: 0, y: 16))
+        path.addLine(to: CGPoint(x: 0, y: 2))
+        path.addLine(to: CGPoint(x: 4, y: 6))
+        path.addLine(to: CGPoint(x: 7, y: 0))
+        path.addLine(to: CGPoint(x: 9, y: 1))
+        path.addLine(to: CGPoint(x: 6, y: 7))
+        path.addLine(to: CGPoint(x: 11, y: 7))
         path.closeSubpath()
         return path
     }()

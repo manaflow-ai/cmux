@@ -4,12 +4,6 @@
 // and working), walked the way a first user clicks around, with a "no busted state" verdict per step.
 //
 //   bun run journey:first-user [--out DIR] [--only CELL,...] [--workers N] [--max-controls N] [--no-video]
-//                              [--budget-s N]
-//
-// --budget-s (or CMUX_JOURNEY_BUDGET_S): once that many seconds have passed, no new cell starts; the cells
-// already walking finish, and results.json and summary.md are written with the cells not reached listed.
-// first-user-journey-web.yml sets it inside timeout-minutes, so a long matrix still ends with a verdict
-// instead of being cancelled with nothing written (11-29: 57 of 83 cells walked in 120 minutes, no results written).
 //
 // Each cell runs in its own browser context against the dev server (vite.config.ts) and the mock
 // daemon, which serves that cell (`?mock&journey=HARNESS:STATE`, src/agent-session/acpmux/journeyFixture.ts):
@@ -81,8 +75,6 @@ const workers = Math.max(1, Number(option("workers", process.env.CMUX_JOURNEY_WO
 /// A dev flag only: the full run clicks every control a surface shows.
 const maxControls = Number(option("max-controls", "Infinity"));
 const video = !flag("no-video");
-const budgetS = Number(option("budget-s", process.env.CMUX_JOURNEY_BUDGET_S || "Infinity"));
-if (!(budgetS > 0)) throw new Error("--budget-s needs a positive number of seconds");
 
 fs.rmSync(path.join(outRoot, "cells"), { recursive: true, force: true });
 fs.mkdirSync(outRoot, { recursive: true });
@@ -619,7 +611,7 @@ function scrub(text) {
     .slice(0, 200);
 }
 
-function write(results, harnesses, notRun = [], budget = Infinity) {
+function write(results, harnesses) {
   let build = process.env.GITHUB_SHA ?? null;
   try {
     build ??= execFileSync("git", ["rev-parse", "HEAD"], {
@@ -663,14 +655,12 @@ function write(results, harnesses, notRun = [], budget = Infinity) {
       doc,
       harnesses,
       results.flatMap((result) => result.allowed),
-      notRun,
-      budget,
     ),
   );
   console.log(`wrote ${path.join(outRoot, "results.json")} and summary.md`);
 }
 
-function summary(doc, harnesses, allowed, notRun = [], budget = Infinity) {
+function summary(doc, harnesses, allowed) {
   const byId = new Map(doc.cells.map((cell) => [cell.cell, cell]));
   const verdict = (cell) =>
     !cell ? "–" : cell.outcome === "pass" ? `pass (${cell.steps})` : `**red ${cell.reds.length}** (${cell.steps})`;
@@ -693,14 +683,7 @@ function summary(doc, harnesses, allowed, notRun = [], budget = Infinity) {
   }
   const all = doc.cells.flatMap((cell) => cell.reds.map((red) => ({ ...red, cell: cell.cell })));
   const pass = doc.cells.filter((cell) => cell.outcome === "pass").length;
-  lines.push("", `${pass} of ${doc.cells.length} cells pass; ${all.length} reds.`);
-  if (notRun.length) {
-    lines.push(
-      "",
-      `Not run: ${notRun.length} cells did not start within the ${budget}s budget (run them with --only): ${notRun.join(", ")}.`,
-    );
-  }
-  lines.push("", "## Reds by rule");
+  lines.push("", `${pass} of ${doc.cells.length} cells pass; ${all.length} reds.`, "", "## Reds by rule");
   for (const rule of RULES) {
     const reds = all.filter((red) => red.rule === rule);
     if (!reds.length) continue;
@@ -754,10 +737,9 @@ async function main() {
     console.log(`first-user journey: ${cells.length} cells, ${workers} at once, out ${outRoot}`);
     const results = [];
     let next = 0;
-    const deadline = started + budgetS * 1000;
     await Promise.all(
       Array.from({ length: Math.min(workers, cells.length) }, async () => {
-        while (next < cells.length && Date.now() < deadline) {
+        while (next < cells.length) {
           const cell = cells[next++];
           const result = await runCell(cell);
           results.push(result);
@@ -768,13 +750,7 @@ async function main() {
       }),
     );
     results.sort((a, b) => cells.findIndex((c) => c.id === a.cell) - cells.findIndex((c) => c.id === b.cell));
-    const notRun = cells.slice(next).map((cell) => cell.id);
-    if (notRun.length) {
-      console.log(
-        `::warning title=first-user journey budget::${notRun.length} of ${cells.length} cells not started within --budget-s ${budgetS}`,
-      );
-    }
-    write(results, harnesses, notRun, budgetS);
+    write(results, harnesses);
   } catch (error) {
     failed = true;
     console.error(error);

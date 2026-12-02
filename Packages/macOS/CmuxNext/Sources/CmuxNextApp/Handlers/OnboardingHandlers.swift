@@ -101,7 +101,7 @@ enum OnboardingHandlers {
     }
 
     /// What the import cards run through the App: the Import from Browser window's import run,
-    /// Import Workspaces from Classic cmux, Import from Conductor and Move this Mac to AutoCloud.
+    /// Import Workspaces from Classic cmux and Import from Conductor.
     static func importCardsHost(_ services: AppServices) -> ImportCardsHost {
         ImportCardsHost(
             runImport: { plan, keys, progress in try await AppOnboardingServices(owner: services.onboarding).runImport(plan, keys: keys, progress: progress) },
@@ -109,11 +109,7 @@ enum OnboardingHandlers {
             openSettings: { route in try? services.settingsWindow.show(section: nil, route: route) },
             importClassic: { progress in try await importClassic(services, in: nil, progress: progress)?.opened },
             importConductor: { progress in try await ConductorImport(host: services).run(progress: progress) },
-            classicAvailability: {
-                guard let reply = try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().probe(.manual),
-                      reply.available else { return .unavailable }
-                return reply.alreadyImported ? .alreadyImported : .available
-            }, autoCloud: AutoCloudMove(cli: services.bundledCLI, settings: { services.settings }))
+            classicWorkspaces: { try? await AppOnboardingServices(owner: services.onboarding).classicImportClient().plan(.manual, outline: true).plan?.workspaces.count })
     }
 
     /// Import Workspaces from Classic cmux as every entrypoint runs it (the action, the cmux
@@ -162,9 +158,6 @@ enum ClassicImportStrings {
     static var nothingSaved: String {
         String(localized: "classicImport.toast.none", defaultValue: "Classic cmux has no saved workspaces to import.", bundle: .module.inAppLanguage)
     }
-    static var settingsComplete: String {
-        String(localized: "classicImport.toast.settingsComplete", defaultValue: "Classic settings import complete.", bundle: .module.inAppLanguage)
-    }
     static var failed: String {
         String(localized: "classicImport.toast.failed", defaultValue: "Couldn’t import workspaces from classic cmux.", bundle: .module.inAppLanguage)
     }
@@ -187,7 +180,6 @@ enum ClassicImportStrings {
 
     /// What opened, then what stayed in classic and why.
     static func notice(_ summary: ClassicImportSummary) -> String {
-        if summary.settingsOnly { return settingsComplete }
         let stayed = (summary.leftCloudVMs ? [cloudVMsStay] : []) + (summary.leftSSH ? [sshStays] : [])
             + (summary.leftSSHScrollback ? [sshScrollbackStays] : []) + (summary.leftTabs ? [tabsStay] : [])
         let opened = summary.opened > 0 ? [imported] : summary.alreadyHere > 0 ? [allHere] : stayed.isEmpty ? [nothingSaved] : []

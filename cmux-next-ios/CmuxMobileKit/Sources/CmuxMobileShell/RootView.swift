@@ -100,8 +100,6 @@ public struct RootView: View {
     @State private var accountUserID: String?
     /// A Mac's invite for a new machine (`https://cmux.com/pair?i=…`): Pair Another Machine, its code filled in.
     @State private var machineInvite: MachineInvite?
-    /// A chat share page the phone opened (`ChatShareOpener`), in a Safari view signed in as this account.
-    @State private var chatSharePage: ChatShareOpener.Page?
     /// The signed-in shell's one model, kept across this view's updates (`ShellView.init`).
     @State private var shellModel = KeptModel<ShellModel>()
     /// App Store plans (Settings → Plan), built once for the process so its
@@ -110,8 +108,6 @@ public struct RootView: View {
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
-        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
-        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -201,8 +197,6 @@ public struct RootView: View {
         }
         .animation(theme.motion.gentle.animation.unlessReduceMotion, value: destination)
         .environment(\.mobileKeyboardFrameTracker, keyboard)
-        // Sign in with GitHub on a Cloud start or a chat's card runs the account's GitHub connect.
-        .onAppear { GitHubSignInHook.run = GitHubConnect.signIn }
         // Back in the app: a keyboard the tracker holds as up while nothing
         // takes keys went away unannounced; every composer docked to it rests
         // at the bottom again (MobileKeyboardFrameTracker.dropKeyboardWithoutOwner).
@@ -214,14 +208,6 @@ public struct RootView: View {
                 // Where the person was is on disk before the app may be killed.
                 LastPlaceMemory.shared.flush()
             }
-        }
-        // The vault (Settings → Cloud → Vault): at launch and back in the app, seal the person's
-        // Cloud machines what they should hold, off the main thread and bounded; nothing is sent
-        // when the vault is off on this phone.
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            guard phase == .active else { return }
-            VaultSync.shared.install()
-            VaultTriggers.foreground()
         }
         // A fold or unfold resizes the window with no rotation: the app's orientations follow it.
         .onGeometryChange(for: Bool.self) { proxy in
@@ -341,9 +327,6 @@ public struct RootView: View {
                 MachineInviteSheet(invite: invite) { machineInvite = nil }
             }
         }
-        .sheet(item: $chatSharePage) { page in
-            ChatShareSafariView(url: page.url).ignoresSafeArea()
-        }
         .onChange(of: auth.teamList.phase, initial: true) { _, _ in planSetup() }
         .onChange(of: asksNotifications) { _, _ in planSetup() }
         .task(id: auth.isSignedIn) {
@@ -365,12 +348,6 @@ public struct RootView: View {
             machineInvite = invite
         case .link(let link):
             NotificationRouter.shared.open(link: link)
-        case .chatShare(let share):
-            log.info("opening a chat share \(share.page.rawValue, privacy: .public) link")
-            Task { @MainActor in
-                let token = auth.isSignedIn && !auth.isMock ? try? await auth.accessToken() : nil
-                chatSharePage = await ChatShareOpener.page(for: share, token: token)
-            }
         }
     }
 
@@ -710,8 +687,6 @@ struct ShellView: View {
         .modifier(BillingDemoSheet(billing: billing))
         #endif
         .cmuxMobileToast($shell.toast)
-        // Shake anywhere: copy this launch's log and open the bug report form (ShakeToReport).
-        .shakeToReportBug()
         .modifier(LiveCallHost(shell: shell))
         #if canImport(CmuxMobileLinkFFI)
         // Another device waiting for a linked Mac's Allow: answered here (ask-45c37458ea).
@@ -723,7 +698,7 @@ struct ShellView: View {
             ShareSheet(url: item.url).presentationDetents([.medium, .large])
         }
         .sheet(item: $shell.cloudChats) { item in
-            CloudChatsScreen(shell: shell, attention: item.attention, task: item.task)
+            CloudChatsScreen(shell: shell, attention: item.attention)
         }
         .sheet(item: $shell.messagingChief) { subject in
             ChiefMessageAboutSheet(subject: subject, sending: shell.sendingToChief) { text in shell.sendToChief(text, about: subject) }
@@ -882,11 +857,8 @@ private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
     func body(content: Content) -> some View {
-        // Keyed on the store's revision and the active space's Macs, never on the workspaces
-        // themselves: comparing every workspace (twice, filtered once more for the active
-        // space) ran on each Mac update while the person scrolled any tab.
         content
-            .onChange(of: ActiveWorkspacesKey(store: shell.store)) { _, _ in
+            .onChange(of: shell.store.activeWorkspaces) { _, _ in
                 shell.continueRestore()
             }
             .onChange(of: shell.store.macData) { _, _ in
@@ -897,27 +869,13 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
-            .onChange(of: shell.store.workspacesRevision) { _, _ in
+            .onChange(of: shell.store.workspaces) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
                 shell.terminalTabs.liveDataChanged()
                 // A tapped notification waits for its Mac's tree (a cold launch), then opens.
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
-    }
-}
-
-/// What the active space's workspaces depend on, in a few integers and ids: the store's
-/// revision (any workspace changed), the active space and its Macs.
-private struct ActiveWorkspacesKey: Equatable {
-    var revision: Int
-    var teamID: String
-    var macIDs: [String]
-
-    @MainActor init(store: AppStore) {
-        revision = store.workspacesRevision
-        teamID = store.activeTeamID
-        macIDs = store.activeTeam?.macs.map(\.id) ?? []
     }
 }
 
@@ -944,15 +902,8 @@ private struct LinkSettingsObserver: ViewModifier {
             .onChange(of: blockUDPPreference) { _, _ in
                 shell.live?.setBlockUDP(DeveloperOptions.blockUDP)
             }
-            .onChange(of: scenePhase) { old, phase in
+            .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
-                    // R1: a warm return from the background is a tap whose content marks start again
-                    // (not the cold launch's first activation: process start is that tap).
-                    if old == .background {
-                        LaunchMarks.shared.rearm(tap: "foreground")
-                        // The page kept on screen (memory) is the first content a warm return draws.
-                        LaunchMarks.shared.firstContent("shown", cached: true)
-                    }
                     shell.live?.foreground()
                     // The content extension's replies, and those waiting for the app.
                     PushReplies.shared.drainOutbox()
@@ -982,13 +933,7 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind {
-        switch self {
-        case .webrtc: .webRTC
-        case .wireguard: .wireGuard
-        case .tailscale: .tailnet
-        }
-    }
+    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the
@@ -1082,7 +1027,7 @@ struct ShellTabs: View {
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
                 WorkspacesScreen(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.atRoot(.workspaces),
+                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.workspacesPath.isEmpty,
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
                     .modifier(TabRetapScroll(shell: shell, tab: .workspaces))
@@ -1091,7 +1036,7 @@ struct ShellTabs: View {
             .badge(shell.store.attentionCount)
             Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
                 FeedTabContent(shell: shell)
-                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.atRoot(.feed),
+                    .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
                                    started: { shell.startedTask($0) })
                     .modifier(TabBarVisibility(shell: shell, tab: .feed))
                     .modifier(TabBarProbeHost())
@@ -1106,20 +1051,13 @@ struct ShellTabs: View {
                     scrollRequest: shell.settingsScrollTarget,
                     directory: shell.deviceDirectory,
                     sizing: shell.sizingService,
-                    tryPullRequests: shell.tryPullRequestService,
                     callChief: { shell.callChief() },
                     screenSharing: shell.screenSharing,
                     cloudPages: shell.live == nil || ChiefCloudConfig.current(buildSpace: .nightly) == nil ? nil : SettingsCloudPages(
                         machines: { AnyView(CloudMachinesScreen(openChats: { shell.cloudChats = ShellModel.CloudChatsPresentation(attention: nil) })
                             .id(ChiefSources.shared.personalListIdentity)) },
                         automations: { AnyView(CloudAutomationsScreen().id(ChiefSources.shared.personalListIdentity)) },
-                        connectGitHub: { AnyView(GitHubConnectRow()) },
-                        vault: {
-                            AnyView(Group {
-                                if let model = VaultModel.live() { VaultScreen(model: model) }
-                            }
-                            .id(ChiefSources.shared.vaultKeyAccount))
-                        }
+                        connectGitHub: { AnyView(GitHubConnectRow()) }
                     ),
                     inviteToTeam: { shell.invite(to: $0) },
                     saveAppearance: { shell.saveAppearance($0, for: $1) }

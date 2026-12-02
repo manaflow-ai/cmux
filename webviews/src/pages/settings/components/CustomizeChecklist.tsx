@@ -5,13 +5,9 @@
 // writes through `store.set`, the ToggleEditor path, and is locked exactly where SettingRow locks it;
 // a library entry or an installed look runs the library card's own `on`/`off`. A look that is not
 // installed has no host op that installs it yet: its click opens the Customize chat with the
-// install drafted (`store.askCmux`). A sidebar look (`sidebar.look`'s choices) is one switch each:
-// on picks it, off resets the key to the default look. Opened by `#/settings/customize`.
-// Recovery: opt-in groups offer Turn All Off. Default-on and managed settings stay unchanged;
-// library and code entries use the library's own off operation. Native recovery remains available
-// from the Customizations menu if a customization breaks this page.
+// install drafted (`store.askCmux`). Opened by `#/settings/customize`.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { Input } from "../../../ui/Input";
 import { categoryById, homes } from "../categories";
 import { useSettingsState, useStore } from "../context";
@@ -19,8 +15,6 @@ import {
   checklistGroups,
   filterGroups,
   setupEntryName,
-  SIDEBAR_LOOK_KEY,
-  sidebarLookOf,
   toggleRowsByGroup,
   type ChecklistGroup,
   type ChecklistGroupId,
@@ -31,7 +25,6 @@ import { Switch } from "../editors/ToggleEditor";
 import { Icon } from "../icons";
 import type { LibraryRun } from "../ops";
 import { schema } from "../schema";
-import { turnOffTargets } from "./turnOffTargets";
 import type { Standup } from "../ops";
 import { LIBRARY_KEY, libraryQuery, STANDUP_KEY, standupQuery, type LibraryRead } from "../sectionQueries";
 import { Button } from "../../../ui/Button";
@@ -60,78 +53,51 @@ export function CustomizeChecklistCard() {
   const library = useQuery(libraryQuery(store));
   const standup = useQuery(standupQuery(store));
   const [busy, setBusy] = useState(false);
-  const working = useRef(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const devBuild = state.host?.dev_build === true;
-  const rows = useMemo(() => {
-    const shown = (row: (typeof schema.rows)[number]) => {
-      const home = homes.get(row.key);
-      return home !== undefined && (devBuild || !categoryById(home.category).devOnly);
-    };
-    const look = schema.rows.find((row) => row.key === SIDEBAR_LOOK_KEY);
-    return {
-      ...toggleRowsByGroup(schema.rows, shown),
-      sidebarLook: look && shown(look) ? look : null,
-    };
-  }, [devBuild]);
+  const rows = useMemo(
+    () =>
+      toggleRowsByGroup(schema.rows, (row) => {
+        const home = homes.get(row.key);
+        return home !== undefined && (devBuild || !categoryById(home.category).devOnly);
+      }),
+    [devBuild],
+  );
   const groups = checklistGroups({
     rows,
     value: (key) => valueOf(state, key),
     locked: (key) => {
       const managed = managedOf(state, key);
       if (managed) return managedText(managed);
-      if (busy) return t("settingsPage.customizeChecklist.busy");
       if (!state.connected || !state.readable) return t("settingsPage.customizeChecklist.connecting");
       return null;
     },
     library: library.data?.library ?? null,
     libraryLocked: busy ? t("settingsPage.customizeChecklist.busy") : null,
     looks: shippedLooks(),
-    sidebarLook: rows.sidebarLook,
     standup: standup.data ?? null,
   });
   // The library card's run: drop a list read on its way before and after the change, so an older
   // listing never draws over it (CustomizeLibraryCard `run`).
-  const changeLibrary = async (change: LibraryRun) => {
-    await queryClient.cancelQueries({ queryKey: LIBRARY_KEY });
-    const answer = await store.customizeLibrary(change);
-    await queryClient.cancelQueries({ queryKey: LIBRARY_KEY });
-    if (answer.library)
-      queryClient.setQueryData<LibraryRead>(LIBRARY_KEY, {
-        library: answer.library,
-        refusal: null,
-      });
-    void queryClient.invalidateQueries({ queryKey: STANDUP_KEY });
-    return answer.refusal;
-  };
-  const runChanges = async (changes: (() => Promise<string | null>)[]) => {
-    if (working.current) return;
-    working.current = true;
+  const runLibrary = (change: LibraryRun) => {
     setBusy(true);
     setRefusal(null);
-    let firstFailure: string | null = null;
-    try {
-      for (const change of changes) {
-        try {
-          const failure = await change();
-          firstFailure ??= failure;
-        } catch {
-          firstFailure ??= t("settingsPage.writeFailed");
-        }
-      }
-      setRefusal(firstFailure);
-    } finally {
-      working.current = false;
-      setBusy(false);
-    }
+    return queryClient
+      .cancelQueries({ queryKey: LIBRARY_KEY })
+      .then(() => store.customizeLibrary(change))
+      .then(async (answer) => {
+        await queryClient.cancelQueries({ queryKey: LIBRARY_KEY });
+        if (answer.library)
+          queryClient.setQueryData<LibraryRead>(LIBRARY_KEY, { library: answer.library, refusal: null });
+        setRefusal(answer.refusal);
+        // The standup lines say on or off: read them again after every change.
+        void queryClient.invalidateQueries({ queryKey: STANDUP_KEY });
+      })
+      .finally(() => setBusy(false));
   };
-  const runLibrary = (change: LibraryRun) => runChanges([() => changeLibrary(change)]);
   const looks = shippedLooks();
   const onToggle = (item: ChecklistItem, on: boolean) => {
-    const sidebarLook = sidebarLookOf(item);
-    if (sidebarLook !== null)
-      return void (on ? store.set(SIDEBAR_LOOK_KEY, sidebarLook) : store.reset(SIDEBAR_LOOK_KEY));
     if (item.group === "library" || item.group === "code")
       return void runLibrary({ verb: on ? "on" : "off", name: item.id.slice(8) });
     if (item.group === "looks") {
@@ -143,22 +109,12 @@ export function CustomizeChecklistCard() {
     }
     void store.set(item.id, on);
   };
-  const onTurnAllOff = (group: ChecklistGroup) =>
-    runChanges(
-      turnOffTargets(group).map((item) => async () => {
-        if (group.id === "library" || group.id === "code")
-          return changeLibrary({ verb: "off", name: item.id.slice(8) });
-        const result = await store.set(item.id, false);
-        return result.ok ? null : t("settingsPage.writeFailed");
-      }),
-    );
   return (
     <CustomizeChecklistView
       groups={groups}
       query={query}
       onQuery={setQuery}
       onToggle={onToggle}
-      onTurnAllOff={(group) => void onTurnAllOff(group)}
       refusal={refusal}
       standup={standup.data ?? null}
     />
@@ -170,7 +126,6 @@ export function CustomizeChecklistView({
   query,
   onQuery,
   onToggle,
-  onTurnAllOff,
   refusal = null,
   layout = "rows",
   allOpen: allOpenAtFirst = false,
@@ -181,8 +136,6 @@ export function CustomizeChecklistView({
   query: string;
   onQuery: (query: string) => void;
   onToggle: (item: ChecklistItem, on: boolean) => void;
-  /** Turns every opt-in switch of the group off (``turnOffTargets``); no button when absent. */
-  onTurnAllOff?: (group: ChecklistGroup) => void;
   refusal?: string | null;
   layout?: ChecklistLayout;
   allOpen?: boolean;
@@ -241,16 +194,13 @@ export function CustomizeChecklistView({
         <div className="row-help checklist-empty">{t("settingsPage.customizeChecklist.noMatch", query.trim())}</div>
       )}
       {shown.map((group) => {
-        // Search narrows rows, while the count and recovery action still cover the whole group.
-        const recoveryGroup = groups.find((each) => each.id === group.id)!;
         const collapsible = group.id === "all" && !searching;
         const open = !collapsible || allOpen;
         return (
           <div className="checklist-group" data-checklist-group={group.id} key={group.id}>
             <div className="checklist-head">
               {collapsible ? (
-                <Button
-                  bare
+                <button
                   type="button"
                   className="checklist-toggle-all"
                   aria-expanded={open}
@@ -258,24 +208,12 @@ export function CustomizeChecklistView({
                 >
                   <Icon name="chevron" />
                   <span className="checklist-group-title">{t(GROUP_TITLE[group.id])}</span>
-                </Button>
+                </button>
               ) : (
                 <span className="checklist-group-title">{t(GROUP_TITLE[group.id])}</span>
               )}
-              <span className="checklist-head-trailing">
-                {onTurnAllOff && turnOffTargets(recoveryGroup).length > 0 && (
-                  <Button
-                    bare
-                    className="link-button checklist-turn-off"
-                    data-checklist-turn-off={group.id}
-                    onClick={() => onTurnAllOff(recoveryGroup)}
-                  >
-                    {t("settingsPage.customizeChecklist.turnAllOff")}
-                  </Button>
-                )}
-                <span className="checklist-count" data-checklist-count="">
-                  {t("settingsPage.customizeChecklist.count", String(group.on), String(group.total))}
-                </span>
+              <span className="checklist-count" data-checklist-count="">
+                {t("settingsPage.customizeChecklist.count", String(group.on), String(group.total))}
               </span>
             </div>
             {open &&
@@ -396,15 +334,14 @@ function ChecklistRow({
         {help && <span className="row-help checklist-help">{help}</span>}
       </div>
       {item.installs ? (
-        <Button
-          bare
+        <button
           type="button"
           className="checklist-install"
           aria-labelledby={labelId}
           onClick={() => onToggle(item, true)}
         >
           {t("settingsPage.customizeChecklist.install")}
-        </Button>
+        </button>
       ) : (
         <Switch checked={item.on} disabled={locked} labelId={labelId} onToggle={(next) => onToggle(item, next)} />
       )}

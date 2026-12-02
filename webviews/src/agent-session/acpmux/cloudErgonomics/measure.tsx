@@ -11,6 +11,7 @@ import { Thinking } from "../conversation/Thinking";
 import { THINKING_VERBS } from "../conversation/thinkingVerbs";
 import {
   classifyError,
+  clockIn,
   controlsIn,
   controlWay,
   etaIn,
@@ -22,10 +23,8 @@ import {
   type ControlWay,
   type Effect,
   type ErrorClass,
-  clockIn,
 } from "./classify";
-import { cloudErgonomicsStates, type ErgoState } from "./states";
-import { UNCOVERED } from "./turnFailureFixtures";
+import { cloudErgonomicsStates, UNCOVERED, type ErgoState } from "./states";
 
 export const SCHEMA = "cloud-ergonomics/v2";
 

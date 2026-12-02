@@ -80,6 +80,8 @@ struct Update<'a> {
     #[serde(borrow)]
     state: Cow<'a, str>,
     #[serde(borrow)]
+    entries: Option<&'a RawValue>,
+    #[serde(borrow)]
     raw_input: Option<&'a RawValue>,
     #[serde(rename = "_meta", borrow)]
     meta: Meta<'a>,
@@ -238,10 +240,9 @@ fn mux(
                 state.claim(&prompt, from, out);
             }
         }
-        "turn_started" if state.turn_key.is_empty() || *state.turn_key == *msg.turn_id => {
+        "turn_started" if state.turn_key.is_empty() => {
             super::bounded(&msg.turn_id)?;
             state.turn_key = msg.turn_id.to_string();
-            state.turn_started(out);
         }
         "turn_result" => {
             if !msg.turn_id.is_empty()
@@ -438,6 +439,20 @@ fn agent(
                 kind == "tool_call",
                 out,
             )?;
+        }
+        "plan" => {
+            state.close_text(out);
+            if let Some(raw) = u.entries {
+                let mut row = if let Some(row) = state.plan.take() {
+                    row
+                } else {
+                    state.row(RowKind::Plan, out)?
+                };
+                row.fields.insert("hidden".into(), (raw.get() == "[]").to_string());
+                out.row(&row);
+                out.body(row.id, BodyField::Entries, false, raw);
+                state.plan = Some(row);
+            }
         }
         "compaction" => {
             let mut row = if let Some(row) = state.compaction.take() {

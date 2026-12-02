@@ -35,7 +35,7 @@ pub(super) async fn handle(
             Some(_) => return Err(RpcError::invalid_params("text must be a string or null")),
         };
         let cwd = if scope == "project" {
-            Some(project_path(params.get("cwd"), &session.read_meta(|m| m.cwd.clone()))?)
+            Some(project_path(params.get("cwd"), &session.meta().cwd)?)
         } else {
             None
         };

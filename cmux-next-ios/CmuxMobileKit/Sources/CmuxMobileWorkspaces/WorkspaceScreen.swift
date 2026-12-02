@@ -63,9 +63,6 @@ public struct WorkspaceScreen: View {
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
-    /// A navigation transition moves this screen (a swipe back, Back): the composer holds its
-    /// place on the page while it slides (`tabsKitHoldsKeyboard`).
-    @State private var inNavigationTransition = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
@@ -124,12 +121,11 @@ public struct WorkspaceScreen: View {
                 source.openedTab = nil
                 if showsGrid { showsGrid = false }
             }
-            .environment(\.tabsKitHoldsKeyboard, inNavigationTransition)
             .background(theme.colors.bg.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             // Its own layer: the Workspaces bar (title, Macs online, Search) never
-            // draws over it through a swipe back (Leo, 2026-11-24); it slides with the list.
-            .cmuxMobilePaneLayer(inTransition: $inNavigationTransition)
+            // draws over it through a swipe back (Leo, 2026-11-24).
+            .cmuxMobilePaneLayer()
             .background(InteractivePopEnabler())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
@@ -375,16 +371,7 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
             // Not from the terminal's key bar (R4-1): its keys scroll and its
             // joystick drags sideways.
             let window = view.window
-            let start = NavigationPopExclusion.startPoint(of: recognizer, in: window)
-            if NavigationPopExclusion.shared.excludes(start, in: window) { return false }
-            // This delegate replaces UIKit's own for the full-width content pop, so it
-            // also keeps it off views with their own sideways drag: the composer's text
-            // (a caret drag, a long draft), a wide terminal or code view, a web page.
-            if #available(iOS 26.0, *), recognizer === navigationController?.interactiveContentPopGestureRecognizer,
-               NavigationPopExclusion.startsOnOwnDrag(start, in: window) {
-                return false
-            }
-            return true
+            return !NavigationPopExclusion.shared.excludes(NavigationPopExclusion.startPoint(of: recognizer, in: window), in: window)
         }
     }
 }
@@ -399,51 +386,38 @@ struct WorkspaceGridHeader: View {
     private let metrics = TabsKitTheme.mobile.metrics
 
     var body: some View {
-        HStack(spacing: 8) {
-            Button {
-                source.exit()
-            } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: metrics.toolbarGlyph, weight: .medium))
-                    .foregroundStyle(theme.colors.label.color)
-                    .frame(width: metrics.overviewTopControl, height: metrics.overviewTopControl)
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.cmuxPressGlass)
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Workspaces")
-            // The title takes the room between equal Back and More slots, keeping it centered.
+        ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
-                    .accessibilityIdentifier("workspace.grid.title")
-                // The Mac's name gives way first: the tab count says when panes are hidden.
-                HStack(spacing: 0) {
-                    Text(macName).truncationMode(.tail)
-                    Text(macName.isEmpty ? tabCount : " · \(tabCount)").layoutPriority(1)
-                }
-                .font(.footnote).foregroundStyle(theme.colors.label2.color)
+                Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            Color.clear.frame(width: metrics.overviewTopControl, height: 1)
-                .allowsHitTesting(false)
+            .frame(maxWidth: 220)
+            HStack {
+                Button {
+                    source.exit()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: metrics.toolbarGlyph, weight: .medium))
+                        .foregroundStyle(theme.colors.label.color)
+                        .frame(width: metrics.overviewTopControl, height: metrics.overviewTopControl)
+                        .contentShape(.circle)
+                }
+                .buttonStyle(.cmuxPressGlass)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Workspaces")
+                Spacer()
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 4)
     }
 
-    private var macName: String {
+    private var macLine: String {
         guard let workspace = source.workspace else { return "" }
-        return source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
-    }
-
-    private var tabCount: String {
-        guard let workspace = source.workspace else { return "" }
+        let mac = source.store.teams.flatMap(\.macs).first { $0.id == workspace.macID }?.name ?? ""
         let count = workspace.tabs.count
-        // Filtered: "3 of 7 tabs", so the hidden ones are never a surprise.
-        let shown = source.tabs.count
-        if shown < count { return "\(shown) of \(count) tabs" }
-        return count == 1 ? "1 tab" : "\(count) tabs"
+        return "\(mac) · \(count == 1 ? "1 tab" : "\(count) tabs")"
     }
 }
 

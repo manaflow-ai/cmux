@@ -4,11 +4,8 @@
 //!
 //! The owner connects with its durable owner token, role admin, rights
 //! exactly `ADMIN | CLIPBOARD_READ` (only the owner token grants
-//! `CLIPBOARD_READ`, so this proves the owner) and `FLAG_PTY_CUSTODY` at a
-//! version in `pty_custody_versions()`. The host answers at the version it
-//! selected, and the owner tries its versions newest first, so a daemon one
-//! build newer or older than a host still takes custody of its live session:
-//! an update never drops the session it should adopt. The host answers `HostHello` echoing the flag,
+//! `CLIPBOARD_READ`, so this proves the owner) and `FLAG_PTY_CUSTODY` at the
+//! current protocol version. The host answers `HostHello` echoing the flag,
 //! then one `PtyCustody` frame (`version:u16=1, child_pid:u32,
 //! session_id:u32`) whose bytes carry the master descriptor as
 //! `SCM_RIGHTS`, and closes the connection. The connection takes no
@@ -69,7 +66,8 @@ pub(crate) fn serve(
 ) -> anyhow::Result<()> {
     if hello.role != ClientRole::Admin
         || response.granted_rights != owner_rights()
-        || !custody_versions_ok(hello_frame.version, response.selected_version)
+        || hello_frame.version != PROTOCOL_VERSION
+        || response.selected_version != PROTOCOL_VERSION
         || hello_frame.flags != FLAG_PTY_CUSTODY
     {
         anyhow::bail!("terminal-host PTY custody denied");
@@ -95,15 +93,12 @@ pub(crate) fn serve(
     let Some(master_fd) = master.as_raw_fd() else {
         anyhow::bail!("terminal-host PTY custody refused: no master descriptor");
     };
-    // Answer at the selected version: an owner of an older build reads only its own.
     let mut hello_response = Frame::new(MessageKind::HostHello, response.encode());
-    hello_response.version = response.selected_version;
     hello_response.flags = FLAG_PTY_CUSTODY;
     hello_response.request_id = hello_frame.request_id;
     write_frame(&mut stream, &hello_response)?;
     let mut custody =
         Frame::new(MessageKind::PtyCustody, encode_pty_custody(child_pid, session_id));
-    custody.version = response.selected_version;
     custody.request_id = hello_frame.request_id;
     let bytes = crate::terminal_host_protocol::encode_frame(&custody)?;
     // The master stays open for this host's lifetime; holding its lock keeps
@@ -128,67 +123,34 @@ pub fn request_terminal_host_pty_custody(
     let terminal_id = TerminalId::from_bytes(decode_hex_array(&record.terminal_id)?);
     let incarnation = HostIncarnation::from_bytes(decode_hex_array(&record.incarnation)?);
     let token = CapabilityToken::from_bytes(decode_hex_array(&record.owner_token)?);
-    // Newest first. A host of an older build refuses a version it does not serve by closing,
-    // so the next, older attempt reaches it (the same walk `connect_record` makes).
-    let mut failures = Vec::new();
-    for version in pty_custody_versions().rev() {
-        match request_custody_at_version(record, version, terminal_id, incarnation, token) {
-            Ok(custody) => return Ok(custody),
-            Err(error) => failures.push(format!("v{version}: {error:#}")),
-        }
-    }
-    anyhow::bail!(
-        "terminal host {} refused PTY custody at every version: {}",
-        record.terminal_id,
-        failures.join("; ")
-    )
-}
-
-/// Whether a custody hello at `frame_version` that negotiated `selected_version` can be served:
-/// both inside this build's custody versions, and the answer no newer than the hello.
-pub(super) fn custody_versions_ok(frame_version: u16, selected_version: u16) -> bool {
-    pty_custody_versions().contains(&frame_version)
-        && pty_custody_versions().contains(&selected_version)
-        && selected_version <= frame_version
-}
-
-fn request_custody_at_version(
-    record: &TerminalHostRecord,
-    version: u16,
-    terminal_id: TerminalId,
-    incarnation: HostIncarnation,
-    token: CapabilityToken,
-) -> anyhow::Result<PtyCustody> {
     let mut stream = connect_with_retry(Path::new(&record.endpoint))
         .with_context(|| format!("connect terminal host at {}", record.endpoint))?;
     stream.set_read_timeout(Some(HOST_HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(HOST_HANDSHAKE_TIMEOUT))?;
     let hello = ClientHello {
-        min_version: PTY_CUSTODY_PROTOCOL_VERSION,
-        max_version: version,
+        min_version: PROTOCOL_VERSION,
+        max_version: PROTOCOL_VERSION,
         role: ClientRole::Admin,
         requested_rights: owner_rights(),
         terminal_id,
         token,
     };
     let mut hello_frame = hello.into_frame(CUSTODY_REQUEST_ID);
-    hello_frame.version = version;
     hello_frame.flags = FLAG_PTY_CUSTODY;
     write_frame(&mut stream, &hello_frame)?;
     // Exact-length reads never consume bytes of the following custody
     // frame, whose first bytes carry the descriptor.
     let reply = read_required_frame(&mut stream, "PTY custody host hello")?;
     if reply.kind != MessageKind::HostHello
-        || !custody_versions_ok(version, reply.version)
+        || reply.version != PROTOCOL_VERSION
         || reply.flags != FLAG_PTY_CUSTODY
         || reply.request_id != CUSTODY_REQUEST_ID
         || reply.sequence != 0
     {
         anyhow::bail!("terminal host refused PTY custody");
     }
-    let selected = reply.version;
     let host_hello = HostHello::decode(&reply.payload)?;
-    if host_hello.selected_version != selected
+    if host_hello.selected_version != PROTOCOL_VERSION
         || host_hello.terminal_id != terminal_id
         || host_hello.incarnation != incarnation
         || host_hello.granted_rights != owner_rights()
@@ -201,7 +163,7 @@ fn request_custody_at_version(
     let frame = read_frame(&mut bytes.as_slice(), PTY_CUSTODY_PAYLOAD_LEN)?
         .ok_or_else(|| anyhow::anyhow!("terminal host closed before PtyCustody"))?;
     if frame.kind != MessageKind::PtyCustody
-        || frame.version != selected
+        || frame.version != PROTOCOL_VERSION
         || frame.flags != 0
         || frame.request_id != CUSTODY_REQUEST_ID
         || frame.sequence != 0

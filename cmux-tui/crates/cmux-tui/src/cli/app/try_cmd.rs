@@ -30,12 +30,7 @@
 //!    Release app (`cmux-tui/<sha>/mac-app.json`, reload-build with `release` and `publish`): it replaces
 //!    this app under the app's own identity, every session kept, and `undo` puts the app back
 //!    (try_cmd/app_build.rs). It comes before a daemon-only live plan: it brings the Swift that one leaves out.
-//! 4. **A copy, for a PR.** A pull request with none of these (an open PR's head has no
-//!    build yet) goes into a copy of the NIGHTLY beside the running app, as
-//!    `cmux app try .` does (try_cmd/copy.rs, `pr:N`): its web and daemon Rust
-//!    live, Swift named as needing the dev build. Leo (2026-11-19): "the diffs
-//!    thing plus the like trying out pull requests".
-//! 5. Otherwise it says which build is missing and exits 1: it never builds.
+//! 4. Otherwise it says which build is missing and exits 1: it never builds.
 //!
 //! Every run writes a receipt (`last.json`, `history.jsonl`) with its phases
 //! and steps; `undo` puts back what the last try replaced, `status` prints it.
@@ -67,8 +62,6 @@ mod helper;
 mod live;
 mod resolve;
 mod share;
-mod tip;
-use resolve::read_live;
 
 pub(crate) use daemon_updates::spawn as spawn_daemon_updates;
 
@@ -93,7 +86,7 @@ pub(crate) enum Command {
         app: Option<PathBuf>,
     },
     Copy {
-        source: copy::Source,
+        tree: PathBuf,
         from: Option<PathBuf>,
         action: copy::Action,
         dry_run: bool,
@@ -107,7 +100,6 @@ pub(crate) enum Command {
         dry_run: bool,
     },
     Status,
-    Tip(tip::Action), // `cmux app try tip ...` (try_cmd/tip.rs), behind CMUX_APP_TRY_TIP=1
     /// `cmux app try __swap SPEC`: the detached half of an in-place app try or undo (app_build.rs).
     Swap {
         spec: PathBuf,
@@ -132,11 +124,6 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         || rest.iter().any(|word| word == "--help" || word == "-h")
     {
         return Ok(Command::Help);
-    }
-    if rest.first().map(String::as_str) == Some("tip") {
-        return tip::parse(rest.get(1..).unwrap_or_default())
-            .map(Command::Tip)
-            .map_err(UsageError::new);
     }
     let mut dry_run = false;
     let mut app = None;
@@ -168,20 +155,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         }
     }
     let home = std::env::var_os("HOME").map(PathBuf::from);
-    // A working tree, or a PR with a copy's flag (`N --from APP|--extract|--stop`): the copy form. A bare
-    // PR stays a try, which falls through to the copy when CI has no build of it (run_try).
-    let copy_source = match words.as_slice() {
-        [word] => copy::dir_target(word, home.as_deref()).map(copy::Source::Tree).or_else(|| {
-            match resolve::classify(word) {
-                Some(resolve::Spec::Pull(number)) if from.is_some() || !copy_flags.is_empty() => {
-                    Some(copy::Source::Pull(number))
-                }
-                _ => None,
-            }
-        }),
-        _ => None,
-    };
-    if let Some(source) = copy_source {
+    if let [word] = words.as_slice()
+        && let Some(tree) = copy::dir_target(word, home.as_deref())
+    {
         let action = match copy_flags.as_slice() {
             [] => copy::Action::Run,
             [(_, action)] => *action,
@@ -194,9 +170,9 @@ pub(super) fn parse(rest: &[String]) -> Result<Command, UsageError> {
         if action != copy::Action::Run && (dry_run || from.is_some()) {
             return Err(UsageError::new(messages().usage));
         }
-        return Ok(Command::Copy { source, from, action, dry_run });
+        return Ok(Command::Copy { tree, from, action, dry_run });
     }
-    // --from, --extract and --stop belong to the copy form (a working tree or a PR).
+    // --from, --extract and --stop belong to the working-tree form.
     if from.is_some() {
         return Err(unexpected("--from"));
     }
@@ -250,17 +226,14 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
     if let Command::Channel { dry_run, app } = command {
         return run_channel(global, *dry_run, app.as_deref());
     }
-    if let Command::Copy { source, from, action, dry_run } = command {
-        return copy::run(global, source, from.as_deref(), *action, *dry_run);
+    if let Command::Copy { tree, from, action, dry_run } = command {
+        return copy::run(global, tree, from.as_deref(), *action, *dry_run);
     }
     if let Command::Link { link, dry_run } = command {
         return share::open_link(global, link, *dry_run);
     }
     if let Command::Swap { spec } = command {
         return app_build::run_swap(spec);
-    }
-    if let Command::Tip(action) = command {
-        return tip::run(global, action);
     }
     // `status` and `undo` read the store of the app this CLI belongs to.
     let (app, _) = find_app(global, None);
@@ -275,7 +248,6 @@ pub(super) fn run(global: &GlobalArgs, command: &Command) -> i32 {
         | Command::Copy { .. }
         | Command::Link { .. }
         | Command::Swap { .. }
-        | Command::Tip(_)
         | Command::Status => status(global, &store),
     }
 }
@@ -443,14 +415,6 @@ fn choose(
         return Plan::Live { files, helper, scope };
     }
     Plan::None { why }
-}
-
-/// The PR whose try goes into a copy of the NIGHTLY instead: one `plan` found no build for.
-fn pull_copy(spec: &resolve::Spec, plan: &Plan) -> Option<u64> {
-    match (spec, plan) {
-        (resolve::Spec::Pull(number), Plan::None { .. }) => Some(*number),
-        _ => None,
-    }
 }
 
 /// The feed's newest build that names a commit: what `resolve::descent` compares with.
@@ -707,6 +671,20 @@ fn app_commit(app: &Path) -> Option<String> {
         .then_some(commit)
 }
 
+fn read_live(commit: &str, base: &str) -> Live {
+    let url = format!("{base}{commit}/mac-live.json");
+    match live::get_small(&url, live::LIVE_MAX_BYTES) {
+        Ok(None) => Live::Missing,
+        Err(error) => Live::Refused(error),
+        Ok(Some(body)) => {
+            match live::verify(&body, &cmux_host::updater::channel::trusted_keys(), commit) {
+                Ok(payload) => Live::Found(Box::new(payload)),
+                Err(error) => Live::Refused(error),
+            }
+        }
+    }
+}
+
 fn read_builds(stream: Option<&mut std::os::unix::net::UnixStream>) -> Result<Value, String> {
     let Some(stream) = stream else {
         return Err("no app answers on its control socket".to_owned());
@@ -926,23 +904,6 @@ fn run_try(
             }
         }
         phases.add("plan", t);
-    }
-    if let (Some(number), Plan::None { why }) = (pull_copy(&spec, &plan), &plan) {
-        // No build of the PR's head (an open PR has none): a copy of the NIGHTLY with its change in, as
-        // `cmux app try .` makes; this app is not touched. `--app` names the copy's golden app.
-        if global.output == OutputMode::Human {
-            let mut text = messages
-                .pull_copy
-                .replace("{pr}", &number.to_string())
-                .replace("{commit}", short(&commit));
-            for reason in why {
-                text.push_str("\n  - ");
-                text.push_str(reason);
-            }
-            println!("{text}");
-        }
-        let source = copy::Source::Pull(number);
-        return copy::run(global, &source, named, copy::Action::Run, dry_run);
     }
     let planned = plan_json(&plan, &commit, &app, app_commit.as_deref());
     let mut receipt = json!({
@@ -1181,10 +1142,8 @@ fn try_live_checked(
 ) -> Result<live::Applied, String> {
     let t = Instant::now();
     let mut changes = Vec::new();
-    // Every file at once: on a slow link the seven downloads overlap instead of queueing.
-    let fetched = store.fetch_all(files);
-    for (wanted, to) in files.iter().zip(fetched) {
-        let to = to?;
+    for wanted in files {
+        let to = store.fetch(wanted)?;
         if let Some(path) = &to {
             check(path)?;
         }

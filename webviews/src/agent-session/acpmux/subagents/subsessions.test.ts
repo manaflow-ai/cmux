@@ -36,14 +36,14 @@ test("a summary's sub-session fields: its parent, short name, lane, queue and wh
     lastMessage: { role: "agent", text: "Done." },
     queued: 2,
     lane: { state: "working", step: "Run the tests", title: null, since: 1, error: null },
-    turn: { activity: "bun test src/net", prompt: "Run the tests" },
+    turn: { planStep: "Check retries", activity: "bun test src/net", prompt: "Run the tests" },
   });
   expect(entry).toMatchObject({
     startedBy: "chat",
     shortName: "tests",
     lane: "working",
     queued: 2,
-    doing: "bun test src/net",
+    doing: "Check retries · bun test src/net",
     effort: "high",
     lastMessage: "Done.",
   });

@@ -22,7 +22,6 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 base64 = "0.22"
-futures-util = { version = "0.3", default-features = false }
 cmux-remote-protocol = { path = "../../crates/cmux-remote-protocol" }
 hmac = "0.12"
 serde = { version = "1", features = ["derive"] }
@@ -38,11 +37,6 @@ codegen-units = 1
 lto = true
 opt-level = "s"
 strip = true
-
-# Proc-macro dylibs stay unstripped: Xcode 27's strip breaks them on a Mac build (rustc E0463);
-# see cmux-tui/crates/cmux-app-ffi/Cargo.toml.
-[profile.release.build-override]
-strip = false
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

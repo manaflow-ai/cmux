@@ -526,7 +526,7 @@ impl Hub {
         let mut pushes = tokio::task::JoinSet::new();
         for s in self.sessions() {
             if post.author.session_id() == Some(s.id.as_str())
-                || s.read_meta(|m| m.status) == SessionStatus::Closed
+                || s.meta().status == SessionStatus::Closed
             {
                 continue;
             }

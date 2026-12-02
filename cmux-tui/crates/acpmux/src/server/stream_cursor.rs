@@ -94,7 +94,7 @@ pub(super) async fn catch_up(
     let filter = EventFilter::default();
     for id in attached {
         let Ok(session) = hub.resolve(&id) else { continue };
-        let through = session.read_meta(|m| m.last_seq);
+        let through = session.meta().last_seq;
         while let Some(after) = conn.stream_cursors.at(&id) {
             if after >= through {
                 break;
@@ -129,7 +129,6 @@ pub(super) async fn catch_up(
                         record: Arc::new(record),
                         remote: None,
                         update_line: Default::default(),
-                        event_params: Default::default(),
                         row: Default::default(),
                         list_seq: 0,
                         peer_batch: false,
@@ -145,7 +144,7 @@ pub(super) async fn catch_up(
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 mod tests {
     use super::StreamCursors;
 

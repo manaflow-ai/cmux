@@ -82,12 +82,6 @@ const GLOBAL_FLAG_ARGUMENTS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Flags `app::run_action` rewrites into another argument before the request goes out
-/// (`cli/app.rs`): `--contents-file FILE` is sent as `contents` (the file's text, so it
-/// never sits in argv), `--yes` as `confirm`. A call site using one is checked against the
-/// argument the app gets, not the flag's own name.
-const REWRITTEN_FLAGS: &[(&str, &str)] = &[("contents-file", "contents"), ("yes", "confirm")];
-
 /// Flags a CLI scope takes for itself before the words reach the app: `chat
 /// send`'s `--from`/`--as` (the sender label) and `--class` are read by
 /// chief/chat_scope.rs, which rewrites the words without them.
@@ -540,12 +534,7 @@ fn drift_in(path: &Path, actions: &[Action], reaches_app: &dyn Fn(&str) -> bool)
                         *name == actions[action].cli_name && flags.contains(&flag)
                     });
                     if !CLI_FLAGS.contains(&flag) && !scope_flag {
-                        let sent =
-                            REWRITTEN_FLAGS.iter().find(|(cli, _)| *cli == flag).map_or_else(
-                                || wire_name(flag),
-                                |(_, argument)| (*argument).to_owned(),
-                            );
-                        report(*line, action, sent, &mut drift);
+                        report(*line, action, wire_name(flag), &mut drift);
                     }
                 }
             }
@@ -744,7 +733,7 @@ fn cli_requests() -> Value {
     }
     serde_json::json!({
         "about": "action.run requests as the cmux CLI's own encoder builds them (cmux-tui cli/tests/action_argument_contract.rs \
-                  writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract \
+                  writes this; CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract \
                   rewrites it). The app's ArgumentActionContractTests validate each against its catalog.",
         "requests": requests,
     })
@@ -762,7 +751,7 @@ fn the_cli_request_fixture_is_what_the_cli_encodes() {
     let have = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         have == want,
-        "{} is stale: CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui-lib --lib action_argument_contract",
+        "{} is stale: CMUX_UPDATE_CLI_ACTION_REQUESTS=1 cargo test -p cmux-tui --lib action_argument_contract",
         path.display()
     );
 }

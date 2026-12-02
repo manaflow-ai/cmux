@@ -22,7 +22,6 @@ use crate::cli::run::resolve_id;
 use crate::client::Client;
 use crate::rpc::{Message, method};
 use anyhow::{Result, anyhow};
-use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 use std::io::{self, Write};
 use std::sync::Arc;
@@ -314,7 +313,7 @@ fn gone(e: &io::Error) -> bool {
 
 pub(crate) fn with_cursor(id: &str, mut e: Value) -> Value {
     if let Some(seq) = e.get("seq").and_then(Value::as_u64) {
-        e.set("cursor", json!(format!("{id}:{seq}")));
+        e["cursor"] = json!(format!("{id}:{seq}"));
     }
     e
 }
@@ -426,6 +425,6 @@ pub(crate) fn fd_reader_gone(fd: libc::c_int, wait: Duration) -> bool {
     p.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "session_tail_tests.rs"]
 mod tests;

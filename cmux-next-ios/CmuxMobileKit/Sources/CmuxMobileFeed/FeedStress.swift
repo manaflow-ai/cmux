@@ -240,14 +240,6 @@ final class FeedStressRig {
                     self.liveEvent(store)
                 }
             }
-            #if os(iOS)
-            // FeedShiftProbe (iOS only, as its file is): the load waits for the UI test's signal,
-            // sent once it has placed the list. The kit's macOS DEBUG build has no probe.
-            if FeedShiftProbe.enabled {
-                timer.fireDate = .distantFuture
-                FeedShiftProbe.shared.whenStarted { timer.fireDate = Date() }
-            }
-            #endif
             RunLoop.main.add(timer, forMode: .common)
             liveTimer = timer
         }

@@ -1,5 +1,3 @@
-/** @jsxImportSource ../../../../kit/closed */
-// A closed file (tsconfig.closed.json): no raw element, `style` or `className` compiles here.
 // Session Info for the App to draw (model.ts): the page's sections as plain rows, sent as
 // `pane.sessionInfo` whenever what they list changes, and none of the page's own panel. It takes
 // what ChatSessionInfo takes and derives the same lists the same way; the per-section mappers turn them
@@ -8,16 +6,16 @@
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { usePaneLanguage, useT } from "../../i18n";
-import { useConnectionQuietKeys, useConnectionQuiet } from "../../../../ui/lasting";
+import { useConnectionQuiet } from "../../../../ui/lasting";
 import type { AcpmuxRow } from "../../model";
+import { planDone, type SessionInfoPlan } from "../progressSectionModel";
 import { postNative } from "../../native";
 import { screenSharingKind, useScreenSharing } from "../screenSharing";
 import { opensProcessTerminal } from "../../processTerminal";
 import type { StartedSession } from "../../started/startedSessions";
 import { useNow } from "../../subagents/subagentGroupModel";
 import type { Subagent } from "../../subagents/subagentFold";
-import type { ResumeActions } from "../../subagents/ResumeControl";
-import { useResumeRuns } from "../../subagents/useResume";
+import { useResumeRuns, type ResumeActions } from "../../subagents/ResumeControl";
 import { resumeVersion } from "../../subagents/resumeState";
 import type { WorkflowAgent, WorkflowSummary } from "../../summary/workflow";
 import type { Artifact } from "../../conversation/artifactPreview";
@@ -43,7 +41,12 @@ import { environmentSection } from "./environment";
 import { setNativeSessionInfoActions, setNativeSessionInfoHost } from "./host";
 import { useNativeOperations } from "./useNativeOperations";
 import { useNativeSourceFiles } from "./useNativeSourceFiles";
-import { NativeInfoActions, type NativeInfoSection, type NativeSessionInfo as NativeSessionInfoModel } from "./model";
+import {
+  NativeInfoActions,
+  type NativeInfoRow,
+  type NativeInfoSection,
+  type NativeSessionInfo as NativeSessionInfoModel,
+} from "./model";
 import { outputsSection } from "./outputs";
 import { useNativeOverlayReport } from "./overlays";
 import { useNativePinchReport } from "./pinch";
@@ -64,8 +67,6 @@ import { copyText } from "../../conversation/clipboard";
 import { useSubagentLimitController } from "../subagentLimitStepperModel";
 import { useIMessage } from "../imessage";
 import { orderSections } from "./nativeSessionInfoModel";
-import { useSessionInfoHiddenSections } from "../../chatDisplay";
-import { useLiveSummary } from "../../liveSummary";
 
 const NO_SCHEDULED: readonly SummaryWakeup[] = [];
 
@@ -113,6 +114,8 @@ export type NativeSessionInfoProps = {
   artifacts: number;
   documents: readonly OutputArtifact[];
   rows: readonly AcpmuxRow[];
+  /// The agent's current plan, as the page's Progress draws it (ProgressSection.tsx).
+  plan?: SessionInfoPlan;
   agents: readonly Subagent[];
   waiting: ReadonlySet<string>;
   statuses: Readonly<Record<string, SessionInfoPullRequestStatus>>;
@@ -134,7 +137,6 @@ export type NativeSessionInfoProps = {
   onStopProcess?: (id: string) => Promise<unknown>;
   onOpenOutput?: (path: string) => void;
   onOpenSourceFile?: (path: string) => unknown;
-  onRemoveFolder?: (path: string) => Promise<unknown> | unknown;
   onOpenUrl?: (url: string) => void;
   onOpenDocument?: (artifact: Artifact) => void;
   onOpenArtifacts?: () => void;
@@ -198,13 +200,9 @@ function usePostSessionInfo(info: NativeSessionInfoModel, actions: NativeInfoAct
 
 export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const t = useT();
-  // A subagent's retry waits out the shared bound before its line says so (retryState.ts ``retryWords``).
-  const connectionQuiet = useConnectionQuietKeys();
   const language = usePaneLanguage();
   const state = useSessionInfoState();
-  const { shown, onShowUsage } = props;
-  // A usage update reaches the panel without the pane (liveSummary.ts).
-  const summary = useLiveSummary(props.summary);
+  const { shown, summary, onShowUsage } = props;
   const screenSharing = useScreenSharing(
     summary?.sessionId,
     screenSharingKind(chatMachine(summary, props.machineName, props.peerKinds, props.place)),
@@ -219,12 +217,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   useEffect(() => {
     if (imessage?.expanded) setSessionInfoSection("connectors", true);
   }, [imessage?.expanded]);
-  // The pane's usage (`props.usage`) is as of its last draw; a usage update since reached `summary`
-  // alone (liveSummary.ts).
-  const contextUsage =
-    summary !== props.summary || !props.usage
-      ? compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown)
-      : props.usage;
+  const contextUsage = props.usage ?? compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
   const environmentEditor = useSyncExternalStore(subscribeCloudEnvironment, cloudEnvironmentRequest);
   const cloudSession =
     props.cloudRepositoryAvailable &&
@@ -273,8 +266,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
   const { phases, onPhase } = useNativeWorkflowPhases(shown && state.sections.tasks ? props.workflows : []);
   // Order follows a drag in any pane.
   useSectionOrder();
-  // The sections the person turned off in Settings (shownSections.ts).
-  const hiddenSections = useSessionInfoHiddenSections();
   useEffect(() => {
     if (shown) onShowUsage?.();
   }, [shown, onShowUsage]);
@@ -340,6 +331,31 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
       }),
     [onReconnectMcp],
   );
+  // The plan keeps its identity while tokens stream (liveProgress.ts): its rows are made once per
+  // checklist change, so other activity does not remap every step on every frame.
+  const progressRows = useMemo<NativeInfoRow[] | undefined>(
+    () =>
+      props.plan?.entries.map((entry, index) => {
+        const working = entry.status === "in_progress" && !props.plan?.ended;
+        // The web list's marks: a filled check when done, the spinner while working, a plain ring
+        // for a step left in progress when the turn ended, a dashed ring while pending.
+        const symbol = working
+          ? undefined
+          : entry.status === "completed"
+            ? "checkmark.circle.fill"
+            : entry.status === "in_progress"
+              ? "circle"
+              : "circle.dashed";
+        return {
+          id: `progress:${index}`,
+          title: entry.content,
+          ...(symbol ? { symbol } : {}),
+          tone: entry.status === "completed" ? "muted" : working ? "running" : "waiting",
+          working,
+        } satisfies NativeInfoRow;
+      }),
+    [props.plan],
+  );
   const actions = new NativeInfoActions();
   const sections: (NativeInfoSection | undefined)[] = [];
   if (shown) {
@@ -388,6 +404,19 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
         actions,
         t,
       ),
+      props.plan && props.plan.entries.length > 0
+        ? {
+            id: "progress",
+            group: "running",
+            title: t("sessionInfo.progress"),
+            meta: t("sessionInfo.progress.count", { done: planDone(props.plan), total: props.plan.entries.length }),
+            meter: planDone(props.plan) / props.plan.entries.length,
+            open: state.sections.progress,
+            foldable: true,
+            reorderable: true,
+            rows: progressRows ?? [],
+          }
+        : undefined,
       connectorsSection(
         {
           servers: summary?.mcpServers ?? [],
@@ -419,7 +448,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           ...(summary?.additionalDirectories ? { folders: summary.additionalDirectories } : {}),
           cwd: summary?.cwd,
           onOpenFile: sourceFiles.open,
-          onRemoveFolder: props.onRemoveFolder,
           failures: sourceFiles.failures,
           onOpenBeside: props.onOpenUrl,
           expanded: state.sourcesAll,
@@ -477,7 +505,6 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
           }),
           onOpenSession: props.onOpenSession,
           now,
-          connectionQuiet,
           showAll: subagentsAll,
           onShowAll: setSubagentsAll,
           endedOpen,
@@ -561,7 +588,7 @@ export function NativeSessionInfo(props: NativeSessionInfoProps) {
     ...(props.title ? { title: props.title } : {}),
     ...(props.onBack ? { back: actions.add("scope.back", props.onBack), backLabel: props.backLabel } : {}),
     ...((props.revealed ?? localReveal) ? { reveal: props.revealed ?? localReveal } : {}),
-    sections: orderSections(sections, t, hiddenSections),
+    sections: orderSections(sections, t),
   };
   // The page's popups over the App's panel: it steps behind them (overlays.ts).
   useNativeOverlayReport(info.open);

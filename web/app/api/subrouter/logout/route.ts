@@ -6,7 +6,7 @@ import {
   parseNativeStackTokens,
   unauthorized,
 } from "../../../../services/vms/auth";
-import { modelPoolErrorResponse } from "../../../../services/modelPool/routeHelpers";
+import { subrouterErrorResponse } from "../../../../services/subrouter/routeHelpers";
 
 
 export async function POST(request: Request): Promise<Response> {
@@ -29,6 +29,6 @@ export async function POST(request: Request): Promise<Response> {
       },
     });
   } catch (error) {
-    return modelPoolErrorResponse(error);
+    return subrouterErrorResponse(error);
   }
 }

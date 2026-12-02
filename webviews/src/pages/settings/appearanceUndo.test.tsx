@@ -102,9 +102,7 @@ describe("Appearance's floating Undo, Redo and Reset", () => {
     expect(undoButton().getAttribute("aria-label")).toBe("Undo: Background → Shuffle Paintings");
 
     await click(undoButton());
-    // The durable history takes the step back (settings-history-v1): no write of the page's own,
-    // one settings.undo per entry the pick wrote (the background, then the memory beside it).
-    expect(ops(page.provider, "cmux.settings.undo")).toHaveLength(2);
+    expect(ops(page.provider, "cmux.settings.reset")).toEqual([{ key: "appearance.background" }]);
     expect(page.store.getSnapshot().rows.get("appearance.background")?.customized).toBe(false);
     expect(redoButton().disabled).toBe(false);
     expect(redoButton().getAttribute("aria-label")).toBe("Redo: Background → Shuffle Paintings");
@@ -333,10 +331,13 @@ describe("recovering from a background or look change", () => {
     expect(resetItem("Reset Density and Motion")).toBeDefined();
     await click(resetItem("Reset Window Background")!);
     const rows = page.store.getSnapshot().rows;
-    for (const key of ["appearance.background", "appearance.backgroundLight", "appearance.backgroundSchedule"])
+    for (const key of [
+      "appearance.background",
+      "appearance.backgroundLight",
+      "appearance.backgroundSchedule",
+      "appearance.backgroundOpacity",
+    ])
       expect(rows.get(key)?.customized).toBe(false);
-    // Opacity is a Background Effects row (page-layout.json, since #66044), so this reset keeps it.
-    expect(rows.get("appearance.backgroundOpacity")?.value).toBe(0.5);
     expect(rows.get("appearance.accent")?.value).toBe("#ff0000");
     expect(rows.get("appearance.density")?.value).toBe("compact");
     expect(page.store.appearance.nextUndo?.label).toBe("Reset Window Background");

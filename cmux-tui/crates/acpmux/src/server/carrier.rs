@@ -538,7 +538,7 @@ pub async fn serve(hub: Arc<Hub>, listener: tokio::net::UnixListener) -> anyhow:
         // The socket's mode admits this user only; the peer's uid says so again.
         // SAFETY: geteuid has no preconditions and cannot fail.
         let own = unsafe { libc::geteuid() };
-        if crate::server::stream_peer_uid(&stream) != Some(own) {
+        if stream.peer_cred().map(|c| c.uid()).ok() != Some(own) {
             tracing::warn!("carrier socket: refused a connection from another user");
             continue;
         }
@@ -675,6 +675,6 @@ pub async fn serve_attested_link(
     .await
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "carrier_tests.rs"]
 mod tests;

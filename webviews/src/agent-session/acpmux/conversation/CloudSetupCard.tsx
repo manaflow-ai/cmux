@@ -1,112 +1,75 @@
+// Cloud first use (cmux-tui/docs/model-connections.md, "Cloud first use"; Capy's Models onboarding):
+// a Cloud chat whose picked model no connection serves shows this card in the chat, under the
+// message, instead of a failure. Each button is one of Settings > Models' ways in, run on this Mac
+// (`cloud.setUp`, cloudSetup.ts): Continue with ChatGPT and Sign in to Claude add the subscription as a
+// connection here, Add an API key and Open Settings open Settings > Models. Once a connection serving
+// the model appears, the chat starts by itself with the same prompt. Nothing is recorded before then.
 import { useId } from "react";
 import { useT } from "../i18n";
-import { cloudSetupAction, cloudSetupName, type CloudSetupAction, type CloudSetupNeed } from "../cloudSetup";
-import type { ConnectProgress } from "../claudeConnect";
-import { ConnectCard, type ConnectCardLook } from "../ConnectCard";
-import { CloudSetupSteps } from "./CloudSetupSteps";
-import { WaitSpinner } from "./WaitSpinner";
-import type { CloudSetupStepsLook } from "./cloudSetupStep";
-import { Button } from "../../../ui/Button";
+import { cloudSetupActions, type CloudSetupAction, type CloudSetupNeed } from "../cloudSetup";
+import { Spinner } from "./icons";
+import { CloudSetupSteps, type CloudSetupStepsLook } from "./CloudSetupSteps";
+
+const LABELS = {
+  connectChatGPT: "cloudSetup.chatgpt",
+  setUpClaude: "cloudSetup.claude",
+  addKey: "cloudSetup.apiKey",
+  openSettings: "cloudSetup.settings",
+} as const satisfies Record<CloudSetupAction, string>;
 
 export function CloudSetupCard({
   need,
   waiting = false,
   steps,
-  look = "card",
-  progress,
   onSetUp,
-  onCancel,
-  onApiKey,
-  onRunHere,
-  runHereLabel,
   onDismiss,
 }: {
   need: CloudSetupNeed;
-  waiting?: boolean;
+  /// A first send's model step: the setup strip (CloudSetupSteps) above the title.
   steps?: CloudSetupStepsLook;
-  look?: ConnectCardLook;
-  progress?: ConnectProgress;
+  /// A button's way in is out: the card says it waits, and the buttons rest until it ends.
+  waiting?: boolean;
   onSetUp?: (action: CloudSetupAction) => void;
-  onCancel?: () => void;
-  onApiKey?: (key: string) => Promise<void>;
-  onRunHere?: () => void;
-  runHereLabel?: string;
+  /// Not now: leaves the card; the prompt stays in the composer.
   onDismiss?: () => void;
 }) {
   const t = useT();
-  const action = cloudSetupAction(need);
-  const name = cloudSetupName(need.family);
+  const actions = cloudSetupActions(need);
   const titleId = useId();
-  const family =
-    action === "setUpClaude" || action === "connectChatGPT"
-      ? action === "setUpClaude"
-        ? "claude"
-        : "codex"
-      : undefined;
-  // The last set up's sign-in failed (cmux#63349): the card says why and offers Try again.
-  const shown = progress ?? { phase: waiting ? "signing_in" : null, error: waiting ? null : (need.error ?? null) };
-  const pending = waiting || shown.phase !== null;
   return (
-    <section className="acpmux-cloud-setup" aria-labelledby={titleId} data-waiting={pending || undefined}>
+    <section className="acpmux-cloud-setup" aria-labelledby={titleId} data-waiting={waiting || undefined}>
       {steps && <CloudSetupSteps current="model" look={steps} />}
       <strong className="acpmux-cloud-setup__title" id={titleId}>
-        {t("cloudSetup.familyTitle", { name })}
+        {t("cloudSetup.title")}
       </strong>
-      {!pending && (
-        <p className="acpmux-cloud-setup__body">
-          {need.timedOut ? (
-            t("cloudSetup.timedOut")
-          ) : (
-            <>
-              {t("cloudSetup.body", { name })}
-              {need.model && <> {t("cloudSetup.model", { model: need.model })}</>}
-            </>
-          )}
-        </p>
-      )}
-      {family || onApiKey ? (
-        <ConnectCard
-          family={family}
-          look={look}
-          progress={shown}
-          {...(family && onSetUp ? { onBegin: () => onSetUp(action) } : {})}
-          {...(onCancel ? { onCancel } : {})}
-          {...(onApiKey ? { onApiKey } : {})}
-        />
-      ) : pending ? (
+      <p className="acpmux-cloud-setup__body">
+        {t("cloudSetup.body")}
+        {need.model && <> {t("cloudSetup.model", { model: need.model })}</>}
+      </p>
+      {waiting ? (
         <output className="acpmux-cloud-start__status" aria-busy="true">
-          <WaitSpinner size={14} />
+          <Spinner size={14} loading />
           <span>{t("cloudSetup.waiting")}</span>
         </output>
       ) : null}
       <span className="acpmux-cloud-ask__actions acpmux-cloud-setup__actions">
-        {!family && !onApiKey && !pending && (
-          <Button
-            bare
+        {actions.map((action, index) => (
+          <button
+            key={action}
             type="button"
             className="acpmux-cloud-ask__button"
-            data-role="default"
+            data-role={index === 0 ? "default" : undefined}
             data-action={action}
-            disabled={!onSetUp}
+            disabled={waiting || !onSetUp}
             onClick={() => onSetUp?.(action)}
           >
-            {t("picker.cloud.connectFamily", { name })}
-          </Button>
-        )}
-        {!family && !onApiKey && pending && onCancel && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="cancel" onClick={onCancel}>
-            {t("picker.setup.cancel")}
-          </Button>
-        )}
-        {!pending && onRunHere && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="run-here" onClick={onRunHere}>
-            {runHereLabel}
-          </Button>
-        )}
-        {!pending && onDismiss && (
-          <Button bare type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={onDismiss}>
+            {t(LABELS[action])}
+          </button>
+        ))}
+        {onDismiss && (
+          <button type="button" className="acpmux-cloud-ask__button" data-action="dismiss" onClick={() => onDismiss()}>
             {t("harness.notNow")}
-          </Button>
+          </button>
         )}
       </span>
     </section>

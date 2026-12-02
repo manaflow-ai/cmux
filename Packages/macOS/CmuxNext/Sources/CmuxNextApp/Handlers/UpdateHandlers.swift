@@ -28,11 +28,10 @@ enum UpdateHandlers {
         })
         UpdateStatusAction.bind(into: registry, updater: updater)
         for id: ActionID in ["palette.applyUpdateIfAvailable", "palette.attemptUpdate"] {
-            registry.bind(id, unavailable: { updater.installUnavailableReason }, invoke: { [weak registry] invocation in
+            registry.bind(id, unavailable: { updater.installUnavailableReason }, invoke: { [weak registry] _ in
                 // Taken before the request: only a phase the request reached answers a CLI run.
                 let baseline = updater.settledFlowMoves()
-                // Only a run in this app is a person at this Mac; over the socket `user` is only the caller's claim.
-                do { try updater.installAvailableUpdate(byPerson: invocation.origin == .user && !invocation.viaControlSocket) } catch { registry?.refuse(String(describing: error)); return }
+                do { try updater.installAvailableUpdate() } catch { registry?.refuse(String(describing: error)); return }
                 // A CLI run answers once the update installs, or with why nothing installs (``UpdaterService/installAnswer(after:limit:)``).
                 guard let registry, registry.isCapturingWork else { return }
                 registry.track(result: result(updater.installAnswer(after: baseline)))

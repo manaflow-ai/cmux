@@ -16,11 +16,10 @@ import {
   useCallback,
   useEffect,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
   useId,
-  memo,
-  useMemo,
 } from "react";
 import { relativeTime } from "../../agent-session/acpmux/conversation/relativeTime";
 import { Icon } from "../../agent-session/acpmux/icons/Icon";
@@ -40,8 +39,7 @@ import { GitHubMarkdown } from "./GitHubMarkdown";
 import { ReadinessBlock, type ReadinessLayout } from "./ReadinessBlock";
 import { ReviewBox, ThreadActions } from "./ReviewBox";
 import type { Blocker } from "./readiness";
-import type { GitHubStore } from "./store";
-import { useGitHubSlice } from "./useGitHubSlice";
+import type { GitHubSnapshot, GitHubStore } from "./store";
 import type { ConversationEntry, FilePatch, LinkedPullRequest, PullRequestDetails } from "./types";
 
 /** The empty page's button: the person's open pull requests on GitHub, in a cmux tab. */
@@ -157,25 +155,12 @@ export function GitHubPage({
   reviewDraft?: string;
   replyOpen?: string;
 }) {
-  // Each part reads its own slice (useGitHubSlice.ts): a patch, a write or a merge step draws only its part.
-  const target = useGitHubSlice(store, (s) => s.target);
-  const pr = useGitHubSlice(store, (s) => s.pullRequest);
-  const details = useGitHubSlice(store, (s) => s.details);
-  const answered = useGitHubSlice(store, (s) => s.answered);
-  const reading = useGitHubSlice(store, (s) => s.reading);
-  const dashboard = useGitHubSlice(store, (s) => s.checks);
-  const rerun = useGitHubSlice(store, (s) => s.rerun);
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   const { t } = strings;
+  const { target, pullRequest: pr, details } = snapshot;
   const hasContent = pr !== undefined;
   // One callback for the page's life: GitHubMarkdown parses a body again only when its text changes.
   const open = useCallback((url: string) => store.openOnGitHub(url), [store]);
-  const more = useCallback(() => store.openOnGitHub(), [store]);
-  // Once per answer: a file toggled or a merge clicked keeps the dashboard's jobs as they were.
-  const rollup = pr?.checkList;
-  const checksShown = useMemo(
-    () => (dashboard ? withRollup(dashboard, rollup ?? []) : null),
-    [dashboard, rollup],
-  );
   // Once the frame that draws this pull request (or its loading state) is on screen, the host hears of it.
   useEffect(() => {
     if (!target) return;
@@ -198,30 +183,30 @@ export function GitHubPage({
       </main>
     );
   }
-  const waitingFirst = !pr && (!answered || reading);
+  const waitingFirst = !pr && (!snapshot.answered || snapshot.reading);
   const description = pr && <Description details={details} strings={strings} open={open} />;
-  const files = pr && <Files pr={pr} store={store} strings={strings} />;
+  const files = pr && <Files pr={pr} snapshot={snapshot} store={store} strings={strings} />;
   const conversation = pr && (
     <Conversation
       details={details}
-      prState={pr.state}
+      snapshot={snapshot}
       store={store}
       reviewDraft={reviewDraft}
       replyOpen={replyOpen}
       strings={strings}
       now={now}
       open={open}
-      more={more}
+      more={() => store.openOnGitHub()}
       initialFilter={conversationFilter}
     />
   );
   // The dashboard once the host has the jobs; until then the cache's rollup, in the same place.
   const checks =
     pr &&
-    (checksShown ? (
+    (snapshot.checks ? (
       <ChecksDashboard
-        checks={checksShown}
-        rerun={rerun}
+        checks={withRollup(snapshot.checks, pr.checkList ?? [])}
+        rerun={snapshot.rerun}
         store={store}
         strings={strings}
         now={now}
@@ -235,9 +220,7 @@ export function GitHubPage({
   return (
     <main className="gh" data-layout={layout} data-width={width} aria-busy={waitingFirst}>
       <Header
-        target={target}
-        pr={pr}
-        details={details}
+        snapshot={snapshot}
         store={store}
         strings={strings}
         now={now}
@@ -248,7 +231,7 @@ export function GitHubPage({
         <ReadinessBlock
           pr={pr}
           details={details}
-          checks={checksShown}
+          checks={snapshot.checks ? withRollup(snapshot.checks, pr.checkList ?? []) : null}
           strings={strings}
           open={open}
           layout={readinessLayout}
@@ -276,18 +259,14 @@ export function GitHubPage({
 }
 
 function Header({
-  target,
-  pr,
-  details,
+  snapshot,
   store,
   strings,
   now,
   waitingFirst,
   onIssues,
 }: {
-  target: { url: string; repo: string; number: number };
-  pr?: LinkedPullRequest;
-  details?: PullRequestDetails;
+  snapshot: GitHubSnapshot;
   store: GitHubStore;
   strings: Strings;
   now: () => number;
@@ -295,7 +274,7 @@ function Header({
   onIssues?: (repo: string) => void;
 }) {
   const { t } = strings;
-  const failure = useGitHubSlice(store, (s) => s.failure);
+  const { target, pullRequest: pr, details } = snapshot;
   const updatedAt = pr?.updatedAt ? Date.parse(pr.updatedAt) : Number.NaN;
   const labels: { name: string; color: string }[] =
     details?.labels ?? (pr?.labels ?? []).map((name) => ({ name, color: "" }));
@@ -311,7 +290,7 @@ function Header({
       <div className="gh-head-row">
         <h1 className="gh-title">{pr?.title || (waitingFirst ? t("github.loading") : t("github.unavailable"))}</h1>
         <div className="gh-actions">
-          {pr && <MergeButton pr={pr} details={details} store={store} strings={strings} />}
+          {pr && <MergeButton snapshot={snapshot} store={store} strings={strings} />}
           <button type="button" className="gh-button" disabled={!pr} onClick={() => void store.openDiff()}>
             {t("github.viewAllChanges")}
           </button>
@@ -374,9 +353,9 @@ function Header({
           ))}
         </div>
       )}
-      {failure && (
+      {snapshot.failure && (
         <p className="gh-failure" role="alert">
-          {failure}
+          {snapshot.failure}
         </p>
       )}
     </header>
@@ -384,20 +363,10 @@ function Header({
 }
 
 /** Merge through GitHub's normal path: a first click names the method, the second merges the shown head. */
-function MergeButton({
-  pr,
-  details,
-  store,
-  strings,
-}: {
-  pr?: LinkedPullRequest;
-  details?: PullRequestDetails;
-  store: GitHubStore;
-  strings: Strings;
-}) {
+function MergeButton({ snapshot, store, strings }: { snapshot: GitHubSnapshot; store: GitHubStore; strings: Strings }) {
   const { t } = strings;
   const why = useId();
-  const merge = useGitHubSlice(store, (s) => s.merge);
+  const { pullRequest: pr, details, merge } = snapshot;
   if (!pr || pr.state !== "open") return null;
   if (merge.phase === "merged") {
     return (
@@ -507,12 +476,9 @@ function Description({
   );
 }
 
-/** The conversation: at most GitHubPullRequestDetails.maximumComments (50) comments and
- *  maximumReviews (30) reviews, so every entry is drawn; each is a memoized Entry, and the whole
- *  section draws again only when its details, filter or order change (not on a file's toggle). */
-const Conversation = memo(function Conversation({
+function Conversation({
   details,
-  prState,
+  snapshot,
   store,
   reviewDraft,
   replyOpen,
@@ -523,7 +489,7 @@ const Conversation = memo(function Conversation({
   initialFilter,
 }: {
   details?: PullRequestDetails;
-  prState: string;
+  snapshot: GitHubSnapshot;
   store: GitHubStore;
   reviewDraft?: string;
   replyOpen?: string;
@@ -535,15 +501,10 @@ const Conversation = memo(function Conversation({
 }) {
   const [filter, setFilter] = useState<ConversationFilter>(initialFilter);
   const [order, setOrder] = useState<ConversationOrder>("newest");
-  const conversation = details?.conversation;
-  const viewer = details?.viewer;
-  const counts = useMemo(() => filterCounts(conversation ?? [], viewer), [conversation, viewer]);
-  const entries = useMemo(
-    () => filterConversation(conversation ?? [], filter, order, viewer),
-    [conversation, filter, order, viewer],
-  );
   if (!details) return null;
   const { t } = strings;
+  const counts = filterCounts(details.conversation, details.viewer);
+  const entries = filterConversation(details.conversation, filter, order, details.viewer);
   const filters: [ConversationFilter, string][] = [
     ["all", "github.conversation.all"],
     ["unresolved", "github.conversation.unresolved"],
@@ -595,7 +556,7 @@ const Conversation = memo(function Conversation({
             <Entry
               key={entry.url ?? index}
               entry={entry}
-              prState={prState}
+              snapshot={snapshot}
               store={store}
               replyOpen={replyOpen}
               strings={strings}
@@ -605,17 +566,14 @@ const Conversation = memo(function Conversation({
           ))}
         </ol>
       )}
-      <ReviewBox prState={prState} store={store} strings={strings} initialBody={reviewDraft} />
+      <ReviewBox snapshot={snapshot} store={store} strings={strings} initialBody={reviewDraft} />
     </Section>
   );
-});
+}
 
-/** One comment or review; drawn again only when its entry changes (the store keeps unchanged ones).
- *  It takes the pull request's state, never the snapshot, which is new on every
- *  change to the page (a file's toggle, a re-read) and would draw every entry again. */
-const Entry = memo(function Entry({
+function Entry({
   entry,
-  prState,
+  snapshot,
   store,
   replyOpen,
   strings,
@@ -623,7 +581,7 @@ const Entry = memo(function Entry({
   open,
 }: {
   entry: ConversationEntry;
-  prState: string;
+  snapshot: GitHubSnapshot;
   store: GitHubStore;
   replyOpen?: string;
   strings: Strings;
@@ -656,10 +614,11 @@ const Entry = memo(function Entry({
                 {comment.line != null && `:${comment.line}`}
               </span>
               <GitHubMarkdown source={comment.body} html={comment.html} open={open} />
-              {comment.thread && prState === "open" && (
+              {comment.thread && snapshot.pullRequest?.state === "open" && (
                 <ThreadActions
                   thread={comment.thread}
                   resolved={comment.resolved === true}
+                  snapshot={snapshot}
                   store={store}
                   strings={strings}
                   initialReplying={replyOpen === comment.thread}
@@ -671,14 +630,26 @@ const Entry = memo(function Entry({
       )}
     </li>
   );
-});
+}
 
 function Checks({ pr, strings, open }: { pr: LinkedPullRequest; strings: Strings; open: (url: string) => void }) {
   const [showPassed, setShowPassed] = useState(false);
   const list = pr.checkList ?? [];
   const { failed, pending, passed } = groupChecks(list);
   const total = list.length;
-  const row = (check: Check) => <CheckRow key={check.name} check={check} strings={strings} open={open} />;
+  const row = (check: Check) => (
+    <li key={check.name} className="gh-row" data-check={check.state}>
+      <span className="gh-dot" aria-hidden="true" />
+      {check.url ? (
+        <button type="button" className="gh-row-link" onClick={() => open(check.url!)}>
+          {check.name}
+        </button>
+      ) : (
+        <span className="gh-row-name">{check.name}</span>
+      )}
+      {check.onBase && <span className="gh-muted gh-row-note">{strings.t("github.checks.onBase")}</span>}
+    </li>
+  );
   return (
     <Section title={strings.t("github.checks")} detail={total ? `${passed.length}/${total}` : undefined}>
       {total === 0 ? (
@@ -723,32 +694,6 @@ function Checks({ pr, strings, open }: { pr: LinkedPullRequest; strings: Strings
   );
 }
 
-/** One check of the rollup, which reads at most 100 (AgentChatPullRequestReader `contexts(first: 100)`),
- *  so every one is drawn; memoized, so the page's other changes do not draw it again. */
-const CheckRow = memo(function CheckRow({
-  check,
-  strings,
-  open,
-}: {
-  check: Check;
-  strings: Strings;
-  open: (url: string) => void;
-}) {
-  return (
-    <li className="gh-row" data-check={check.state}>
-      <span className="gh-dot" aria-hidden="true" />
-      {check.url ? (
-        <button type="button" className="gh-row-link" onClick={() => open(check.url!)}>
-          {check.name}
-        </button>
-      ) : (
-        <span className="gh-row-name">{check.name}</span>
-      )}
-      {check.onBase && <span className="gh-muted gh-row-note">{strings.t("github.checks.onBase")}</span>}
-    </li>
-  );
-});
-
 function CheckGroup({
   label,
   count,
@@ -771,8 +716,17 @@ function CheckGroup({
   );
 }
 
-function Files({ pr, store, strings }: { pr: LinkedPullRequest; store: GitHubStore; strings: Strings }) {
-  const patches = useGitHubSlice(store, (s) => s.patches);
+function Files({
+  pr,
+  snapshot,
+  store,
+  strings,
+}: {
+  pr: LinkedPullRequest;
+  snapshot: GitHubSnapshot;
+  store: GitHubStore;
+  strings: Strings;
+}) {
   const files = pr.files ?? [];
   const total = Math.max(pr.changedFiles ?? 0, files.length);
   // One column width for every row's counts, so the +/− line up down the list.
@@ -788,9 +742,32 @@ function Files({ pr, store, strings }: { pr: LinkedPullRequest; store: GitHubSto
       }
     >
       <ul className="gh-files" style={{ "--gh-digits": `${digits + 1}ch` } as CSSProperties}>
-        {files.map((file) => (
-          <FileRow key={file.path} file={file} patch={patches[file.path]} store={store} strings={strings} />
-        ))}
+        {files.map((file) => {
+          const patch = snapshot.patches[file.path];
+          return (
+            <li key={file.path} className="gh-file" data-open={patch ? true : undefined}>
+              <button
+                type="button"
+                className="gh-file-row"
+                aria-expanded={patch !== undefined}
+                onClick={() => store.toggleFile(file.path)}
+              >
+                <Chevron open={patch !== undefined} />
+                <span className="gh-path gh-file-path">
+                  <FilePath path={file.path} />
+                </span>
+                <span className="gh-num gh-add">+{file.additions}</span>
+                <span className="gh-num gh-del">−{file.deletions}</span>
+                <span className="gh-cells" aria-hidden="true">
+                  {fileCells(file.additions, file.deletions).map((cell, at) => (
+                    <span key={at} data-cell={cell} />
+                  ))}
+                </span>
+              </button>
+              {patch && <FileBody patch={patch} strings={strings} open={() => void store.openDiff(file.path)} />}
+            </li>
+          );
+        })}
       </ul>
       {total > files.length && (
         <button type="button" className="gh-more" onClick={() => store.openOnGitHub(`${pr.url}/files`)}>
@@ -800,47 +777,6 @@ function Files({ pr, store, strings }: { pr: LinkedPullRequest; store: GitHubSto
     </Section>
   );
 }
-
-type PullRequestFile = NonNullable<LinkedPullRequest["files"]>[number];
-
-/** One changed file and, expanded, its diff. The pull request's read takes at most 100 files
- *  (AgentChatPullRequestReader `files(first: 100)`; more open on GitHub), so every one is drawn;
- *  memoized, so expanding one file draws only that one again. */
-const FileRow = memo(function FileRow({
-  file,
-  patch,
-  store,
-  strings,
-}: {
-  file: PullRequestFile;
-  patch: FilePatch | undefined;
-  store: GitHubStore;
-  strings: Strings;
-}) {
-  return (
-    <li className="gh-file" data-open={patch ? true : undefined}>
-      <button
-        type="button"
-        className="gh-file-row"
-        aria-expanded={patch !== undefined}
-        onClick={() => store.toggleFile(file.path)}
-      >
-        <Chevron open={patch !== undefined} />
-        <span className="gh-path gh-file-path">
-          <FilePath path={file.path} />
-        </span>
-        <span className="gh-num gh-add">+{file.additions}</span>
-        <span className="gh-num gh-del">−{file.deletions}</span>
-        <span className="gh-cells" aria-hidden="true">
-          {fileCells(file.additions, file.deletions).map((cell, at) => (
-            <span key={at} data-cell={cell} />
-          ))}
-        </span>
-      </button>
-      {patch && <FileBody patch={patch} strings={strings} open={() => void store.openDiff(file.path)} />}
-    </li>
-  );
-});
 
 function FileBody({ patch, strings, open }: { patch: FilePatch; strings: Strings; open: () => void }) {
   const note =

@@ -10,13 +10,7 @@ import { GitHubGlyph, LockIcon } from "./GitHubIcons";
 import { githubFolder, githubFolderRepo, githubFullName, matchingRepos, type GitHubPicker } from "./githubRepos";
 import { useT, type StringKey } from "./i18n";
 import { useProjectPaletteHost, type SourceIcon, type SourcePage } from "./projectPaletteHost";
-import {
-  cloudGitURLFolder,
-  gitURLValidation,
-  githubSource,
-  matchesSourceQuery,
-  type CloudFolder,
-} from "./sourcePickerModel";
+import { githubSource, matchesSourceQuery, type CloudFolder } from "./sourcePickerModel";
 import "./sourcePicker.css";
 
 export type SourcePickerOptions = {
@@ -45,11 +39,8 @@ export function SourcePicker({
   onPick,
   onCloning,
   returnFocus,
-  startPage,
 }: {
   open: boolean;
-  /// The page it opens on (the GitHub page, opened again after Connect to GitHub); none: the sources.
-  startPage?: SourcePage;
   options: SourcePickerOptions;
   current?: string;
   currentPeer?: string;
@@ -61,10 +52,10 @@ export function SourcePicker({
 }) {
   const t = useT();
   const { github, cloudFolders, onCloudFolder, onClone, onEmpty } = options;
-  const [page, setPage] = useState<SourcePage>(startPage ?? "add");
+  const [page, setPage] = useState<SourcePage>("add");
   const [query, setQuery] = useState("");
   const [machine, setMachine] = useState<CloudFolder>();
-  const clone = useGitURLClone(onClone, onCloning, pick, cloudFolders !== undefined);
+  const clone = useGitURLClone(onClone, onCloning, pick);
   const typed = query.trim();
   const goTo = (next: SourcePage, text = "") => {
     if (page === "github" && github?.state.query) github.onSearch(null);
@@ -146,15 +137,6 @@ export function SourcePicker({
       icon: "folder",
       onAction: () => goTo("machines"),
     });
-  // Cloud: a pasted GitHub URL is the chat's repository, cloned on the machine (cloudGitURLFolder).
-  if (cloudFolders)
-    sources.push({
-      id: "url",
-      label: t("project.gitURL"),
-      status: t("source.clone"),
-      icon: "link",
-      onAction: () => goTo("url"),
-    });
   else {
     if (onBrowse)
       sources.push({
@@ -208,14 +190,7 @@ export function SourcePicker({
       placeholder: t("source.url.placeholder"),
       scope: { label: t("project.gitURL"), icon: "link" },
       rows: [],
-      message: t(
-        clone.error ??
-          (clone.cloning
-            ? "source.url.cloning"
-            : cloudFolders
-              ? "source.url.cloudDestination"
-              : "source.url.destination"),
-      ),
+      message: t(clone.error ?? (clone.cloning ? "source.url.cloning" : "source.url.destination")),
     }),
   };
   function enterMachine(folder: CloudFolder) {
@@ -300,7 +275,6 @@ export function SourcePicker({
       flip={false}
       className="acpmux-add-project-palette ui-glass-material"
       hostGlass={false}
-      data-page-glass="the centered project palette draws its own ui-glass-material; its pages change its height, which the App's glass cannot follow"
       initialFocus={false}
       finalFocus={finalFocus}
     >
@@ -518,29 +492,16 @@ function githubRows(
     message = name ? t("source.github.notShared", { repo: name }) : t("composer.githubNoMatches");
   } else if (ready && state.missing && !state.loading) {
     message = t("source.github.notShared", { repo: state.missing });
-  } else if (ready && state.status?.progress === "connected" && state.status.account && !typed) {
-    // The app just finished the connect: whose repositories these are now.
-    message = t("source.github.connectedAccount", { account: state.status.account });
   }
   // The repository the person is after rides along with Connect, so it is picked once GitHub hands back.
   const connectFor = () => github.onConnect(githubFullName(typed) ?? githubFolderRepo(current) ?? state.missing);
 
   if (ready && !state.error && typed && !repos.length && state.truncated)
     repos.push({ id: "\0search", label: t("composer.githubSearchOnReturn"), onAction: () => github.onSearch(typed) });
-  // \0more, \0addAccount and \0connection open GitHub's page: the native palette steps aside for it and comes back
-  // on this page (ProjectPaletteBridge.opensGitHub, cmux#55104), so keep these ids in step with it.
   const chooseMore =
     ready && !state.error && !state.connecting && !state.status?.connecting
       ? { id: "\0more", label: t("composer.githubChooseMore"), onAction: connectFor }
       : undefined;
-  // One more organization: GitHub's account chooser, from the list it adds to.
-  if (ready && !state.error && !typed && github.onAddAccount && !state.connecting && !state.status?.connecting)
-    repos.push({
-      id: "\0addAccount",
-      label: t("source.github.addOrganization"),
-      icon: "github",
-      onAction: github.onAddAccount,
-    });
   if (action) {
     const connect = action === "connect";
     repos.push({
@@ -601,7 +562,6 @@ function useGitURLClone(
   onClone: SourcePickerOptions["onClone"],
   onCloning: (name?: string) => void,
   onPick: (folder: string) => void,
-  cloud = false,
 ) {
   const [error, setError] = useState<StringKey>();
   const pending = useRef(false);
@@ -621,14 +581,7 @@ function useGitURLClone(
 
   const run = (url: string) => {
     const typed = url.trim();
-    if (!typed || pending.current) return;
-    if (cloud) {
-      const picked = cloudGitURLFolder(typed);
-      if ("error" in picked) setError(picked.error);
-      else onPickRef.current(picked.folder);
-      return;
-    }
-    if (!onClone) return;
+    if (!typed || !onClone || pending.current) return;
     const validation = gitURLValidation(typed);
     if (validation) {
       setError(validation);
@@ -767,6 +720,17 @@ function ProjectMessage({ id, children, error }: { id?: string; children?: strin
       {children}
     </output>
   );
+}
+
+function gitURLValidation(url: string): StringKey | undefined {
+  if (!/^https:\/\//i.test(url) || /\s/.test(url)) return "source.url.invalid";
+  try {
+    const parsed = new URL(url);
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) return "source.url.credentials";
+    return parsed.pathname.split("/").filter(Boolean).length < 2 ? "source.url.invalid" : undefined;
+  } catch {
+    return "source.url.invalid";
+  }
 }
 
 function LinkGlyph() {

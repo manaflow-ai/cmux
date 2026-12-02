@@ -91,7 +91,7 @@ impl<W: Write> Write for Tee<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let n = self.out.write(buf)?;
         if let Some(kept) = self.kept.as_mut() {
-            let _ = kept.write_all(buf.get(..n).unwrap_or(buf));
+            let _ = kept.write_all(&buf[..n]);
         }
         Ok(n)
     }
@@ -127,6 +127,6 @@ fn stdout_is(_path: &Path) -> bool {
     false
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "log_keep_tests.rs"]
 mod tests;

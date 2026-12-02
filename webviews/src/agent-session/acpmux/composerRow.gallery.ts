@@ -8,10 +8,9 @@
 // card (locationRow.ts). test/composer-row-layout.test.ts measures it.
 import { agentPaneEntry } from "../../gallery/format";
 import { assistant, CATALOG, chat, summary, user } from "../../gallery/fixtures/acpmux";
-import type { Play, PlayContext } from "../../gallery/play";
+import type { Play } from "../../gallery/play";
 import type { AcpmuxSnapshot } from "./model";
 import { MODEL_PICKER } from "./composerSelectors";
-import { setComposerSettings } from "./composerSettings";
 
 const finished = [
   user("Add retries with backoff to the fetch helper", 10),
@@ -144,46 +143,6 @@ const leoCatalog = CATALOG.map((entry) =>
     : entry,
 );
 
-/** Bypass permissions, the longest mode label: the quiet row Leo recorded (2026-11-28: "we just
- *  have insanely wack looking loading states"), whose model chip drew "Opus 5.5 Medium" over
- *  "Opus Med" and flipped between them. */
-const bypass = { ...modes, currentModeId: "bypassPermissions" };
-
-const frames = (ctx: PlayContext, count: number) =>
-  new Promise<void>((done) => {
-    const view = ctx.document.defaultView!;
-    const next = (left: number) => (left ? view.requestAnimationFrame(() => next(left - 1)) : done());
-    next(count);
-  });
-
-/** The plain quiet row at `width` (CSS px, the pane's), checked: each unit draws one form, the
- *  status's screen-reader words take no room, and the step holds across frames (no flip). */
-function quietRowAt(width?: number): Play {
-  return async (ctx) => {
-    setComposerSettings({ plainFooter: true });
-    await ctx.waitFor(() =>
-      ctx.document.querySelector('.acpmux-composer-foot[data-footer-look="plain"] .acpmux-model'),
-    );
-    if (width) await ctx.resize(width);
-    await frames(ctx, 4);
-    const foot = ctx.document.querySelector<HTMLElement>(".acpmux-composer-foot")!;
-    const drawn = (selector: string) =>
-      [...foot.querySelectorAll<HTMLElement>(selector)].filter((el) => {
-        const style = getComputedStyle(el);
-        return style.display !== "none" && style.visibility !== "hidden" && style.position !== "absolute";
-      }).length;
-    const step = foot.dataset.fitExtra ?? "0";
-    if (drawn(".acpmux-model .acpmux-model-name:not([data-short]), .acpmux-model .acpmux-model-short") > 1)
-      throw new Error("the model chip draws two names at once");
-    if (drawn('.acpmux-model [data-fit-part="effort"]') > 1)
-      throw new Error("the model chip draws two efforts at once");
-    for (const words of foot.querySelectorAll<HTMLElement>(".ui-sr-only"))
-      if (getComputedStyle(words).position !== "absolute") throw new Error("screen-reader words draw in the quiet row");
-    await frames(ctx, 8);
-    if ((foot.dataset.fitExtra ?? "0") !== step) throw new Error(`the quiet row flipped from step ${step}`);
-  };
-}
-
 export default agentPaneEntry({
   id: "agent-pane.composer-row",
   title: "Composer controls row",
@@ -292,24 +251,6 @@ export default agentPaneEntry({
       note: "Fast on: the button still reads Opus 5.5  Medium, with no Fast word; the menu's Fast mode row is checked, and a click turns it off.",
       snapshot: row({}, { configOptions: [effort, speed("on")] }),
       play: toggleFast("on"),
-    },
-    "quiet-row-bypass": {
-      composerLook: "claude",
-      note: "The plain row under the box with Bypass permissions: Opus 5.5  Medium whole while it fits, one form per unit, the status's live words unseen.",
-      snapshot: row({}, { modes: bypass }),
-      play: quietRowAt(),
-    },
-    "quiet-row-bypass-leo-width": {
-      composerLook: "claude",
-      note: "Leo's recording (2026-11-28), a pane about 430 px wide: the chip takes one step and holds it; never Opus 5.5 Medium drawn over Opus Med.",
-      snapshot: row({}, { modes: bypass }),
-      play: quietRowAt(430),
-    },
-    "quiet-row-bypass-narrow": {
-      composerLook: "claude",
-      note: "Narrower, about 380 px: the effort's short name and the model's family, still one form each, still steady.",
-      snapshot: row({}, { modes: bypass }),
-      play: quietRowAt(380),
     },
     queued: {
       composerLook: "claude",

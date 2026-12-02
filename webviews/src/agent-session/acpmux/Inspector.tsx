@@ -2,8 +2,6 @@
 // wire log, wire.ts) and the selected session's ACP event journal as acpmux
 // recorded it, with the connection and session state above them. It opens
 // over the transcript like the diff panel and reads nothing while closed.
-// Timing lays each turn's message to agent, queue and first output on one session axis
-// (InspectorTiming.tsx), read from acpmux's history when the tab opens.
 // A message that carries a Point at Element pick names the element on its row,
 // and Pointed shows only those rows (inspectorModel.ts pointedElements).
 import { useEffect, useRef, useState } from "react";
@@ -12,13 +10,11 @@ import { useT } from "./i18n";
 import type { AcpmuxSnapshot } from "./model";
 import { acpWire, type AcpWireLog, type WireEntry } from "./wire";
 import { PerfPanel } from "./PerfPanel";
-import { InspectorTiming, type ReadInspectorHistory } from "./InspectorTiming";
 import type { PerfSend } from "./perfReporter";
 import { SlidingIndicator } from "../../ui/motion/SlidingIndicator";
 import "./Inspector.css";
 import { exportFileName, clockTime, wireRow, sessionRow, visibleRows } from "./inspectorModel";
-import { Button } from "../../ui/Button";
-export type InspectorView = "wire" | "session" | "timing" | "perf";
+export type InspectorView = "wire" | "session" | "perf";
 
 /** What the host did with an export: saved it, the user cancelled its save panel, or it cannot save (the log is copied instead). */
 export type ExportOutcome = "saved" | "cancelled" | "unavailable";
@@ -71,7 +67,6 @@ export function Inspector({
   onExport,
   wire = acpWire,
   perf,
-  readHistory,
 }: {
   snapshot: AcpmuxSnapshot;
   /** The selected session's ACP events as the client holds them. */
@@ -82,8 +77,6 @@ export function Inspector({
   wire?: AcpWireLog;
   /** `_acpmux/perf` through the page's client: the Perf tab (the live perf commentator); none, no tab. */
   perf?: PerfSend;
-  /** `_acpmux/history` through the page's client: the Timing tab; none, no tab. */
-  readHistory?: ReadInspectorHistory;
 }) {
   const t = useT();
   const [view, setView] = useState<InspectorView>("wire");
@@ -133,8 +126,7 @@ export function Inspector({
   return (
     <section className="acpmux-inspector" data-enter="right" aria-label={t("inspector.title")}>
       <div className="acpmux-diff-header">
-        <Button
-          bare
+        <button
           ref={firstControlRef}
           type="button"
           className="acpmux-diff-back"
@@ -142,50 +134,36 @@ export function Inspector({
           onClick={onClose}
         >
           ‹
-        </Button>
+        </button>
         <strong>{t("inspector.title")}</strong>
         <div className="acpmux-diff-tools acpmux-inspector-views ui-slide-host" aria-label={t("inspector.view")}>
-          {/* The pressed plate travels between the views (ui/motion, transform only). */}
+          {/* The pressed plate travels between Wire and Session (ui/motion, transform only). */}
           <SlidingIndicator selected={view} look="plate" />
-          <Button
-            bare
+          <button
             type="button"
             className="acpmux-diff-tool ui-slide-item"
             aria-pressed={view === "wire"}
             onClick={() => setView("wire")}
           >
             {t("inspector.wire")}
-          </Button>
-          <Button
-            bare
+          </button>
+          <button
             type="button"
             className="acpmux-diff-tool ui-slide-item"
             aria-pressed={view === "session"}
             onClick={() => setView("session")}
           >
             {t("inspector.session")}
-          </Button>
-          {readHistory && (
-            <Button
-              bare
-              type="button"
-              className="acpmux-diff-tool ui-slide-item"
-              aria-pressed={view === "timing"}
-              onClick={() => setView("timing")}
-            >
-              {t("inspector.timing")}
-            </Button>
-          )}
+          </button>
           {perf && (
-            <Button
-              bare
+            <button
               type="button"
               className="acpmux-diff-tool ui-slide-item"
               aria-pressed={view === "perf"}
               onClick={() => setView("perf")}
             >
               {t("inspector.perf")}
-            </Button>
+            </button>
           )}
         </div>
       </div>
@@ -236,14 +214,7 @@ export function Inspector({
         )}
       </dl>
       {view === "perf" && perf && <PerfPanel send={perf} />}
-      {view === "timing" &&
-        readHistory &&
-        (snapshot.sessionId ? (
-          <InspectorTiming sessionId={snapshot.sessionId} read={readHistory} />
-        ) : (
-          <p className="acpmux-timing-note">{t("inspector.none")}</p>
-        ))}
-      {(view === "wire" || view === "session") && (
+      {view !== "perf" && (
         <>
           <div className="acpmux-inspector-tools">
             <input
@@ -261,16 +232,15 @@ export function Inspector({
             </span>
             {notice && <output className="acpmux-inspector-count">{notice}</output>}
             {anyPointed && (
-              <Button bare type="button" aria-pressed={pointedOnly} onClick={() => setPointedOnly((on) => !on)}>
+              <button type="button" aria-pressed={pointedOnly} onClick={() => setPointedOnly((on) => !on)}>
                 {t("inspector.pointed")}
-              </Button>
+              </button>
             )}
-            <Button bare type="button" onClick={() => void exportLog()}>
+            <button type="button" onClick={() => void exportLog()}>
               {t("inspector.export")}
-            </Button>
+            </button>
             {view === "wire" && (
-              <Button
-                bare
+              <button
                 type="button"
                 onClick={() => {
                   wire.clear();
@@ -278,14 +248,13 @@ export function Inspector({
                 }}
               >
                 {t("inspector.clear")}
-              </Button>
+              </button>
             )}
           </div>
           <ol className="acpmux-inspector-list">
             {rows.map((row) => (
               <li key={row.key} className={`acpmux-inspector-row acpmux-inspector-${row.kind}`}>
-                <Button
-                  bare
+                <button
                   type="button"
                   aria-expanded={open === row.key}
                   onClick={() => setOpen((current) => (current === row.key ? undefined : row.key))}
@@ -318,7 +287,7 @@ export function Inspector({
                         : t("inspector.kilobytes", { value: (row.size / 1024).toFixed(1) })}
                     </span>
                   )}
-                </Button>
+                </button>
                 {open === row.key && <pre>{row.body}</pre>}
               </li>
             ))}

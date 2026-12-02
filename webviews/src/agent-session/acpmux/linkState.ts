@@ -13,10 +13,7 @@ export type AcpmuxLink =
   | "offline"
   | "authFailed"
   | "updateRequired"
-  | "paused"
-  /// Not dialed on purpose: unused since the daemon started, or closed after going unused
-  /// (acpmux `peer_demand.rs`). Using the machine connects it.
-  | "idle";
+  | "paused";
 
 /// Why a link is down (`cause`): this Mac's network, the team hub, the machine, or a refused token.
 export type LinkCause = "localNetwork" | "hubDown" | "peerDown" | "auth";
@@ -24,16 +21,6 @@ export type LinkCause = "localNetwork" | "hubDown" | "peerDown" | "auth";
 /// Why the route last went down (`downReason`, acpmux `DialFail`): typed by acpmux from the dial's
 /// error, kept while the link is up again so a row can say why it moved.
 export type LinkDownReason = "timeout" | "refused" | "auth" | "pathChanged" | "unreachable";
-
-/// Why a down link will not come back on its own (`reason`, acpmux `protocol/peer_state.rs`
-/// `OfflineReason`, its kebab-case wire word): acpmux reports it whatever `link` says, so a Cloud
-/// machine stopped on purpose can say so while its link still reads `reconnecting`.
-export type LinkOfflineReason =
-  | "credential-unavailable"
-  | "machine-stopped"
-  | "login-needed"
-  | "restart-budget-exceeded"
-  | "disk-full";
 
 /// The carrier of the open link (`carrier`).
 export type LinkCarrier = "direct" | "ssh" | "hub" | "cloud";
@@ -44,7 +31,6 @@ export type PeerLinkDetail = {
   carrier?: LinkCarrier;
   cause?: LinkCause;
   downReason?: LinkDownReason;
-  reason?: LinkOfflineReason;
   /// When `link` took its value, ms since the epoch.
   since?: number;
   /// When acpmux dials again on its own, ms since the epoch.
@@ -64,7 +50,6 @@ export const ACPMUX_LINKS: ReadonlySet<string> = new Set<AcpmuxLink>([
   "authFailed",
   "updateRequired",
   "paused",
-  "idle",
 ]);
 const CAUSES: ReadonlySet<string> = new Set<LinkCause>(["localNetwork", "hubDown", "peerDown", "auth"]);
 const DOWN_REASONS: ReadonlySet<string> = new Set<LinkDownReason>([
@@ -73,13 +58,6 @@ const DOWN_REASONS: ReadonlySet<string> = new Set<LinkDownReason>([
   "auth",
   "pathChanged",
   "unreachable",
-]);
-const OFFLINE_REASONS: ReadonlySet<string> = new Set<LinkOfflineReason>([
-  "credential-unavailable",
-  "machine-stopped",
-  "login-needed",
-  "restart-budget-exceeded",
-  "disk-full",
 ]);
 const CARRIERS: ReadonlySet<string> = new Set<LinkCarrier>(["direct", "ssh", "hub", "cloud"]);
 
@@ -98,8 +76,6 @@ export function readPeerLinkDetail(value: unknown): PeerLinkDetail | undefined {
   if (typeof raw.cause === "string" && CAUSES.has(raw.cause)) detail.cause = raw.cause as LinkCause;
   if (typeof raw.downReason === "string" && DOWN_REASONS.has(raw.downReason))
     detail.downReason = raw.downReason as LinkDownReason;
-  if (typeof raw.reason === "string" && OFFLINE_REASONS.has(raw.reason))
-    detail.reason = raw.reason as LinkOfflineReason;
   const since = time(raw.since);
   if (since !== undefined) detail.since = since;
   const nextRetryAt = time(raw.nextRetryAt);

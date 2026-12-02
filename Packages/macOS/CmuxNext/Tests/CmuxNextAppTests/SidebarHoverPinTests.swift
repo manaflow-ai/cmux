@@ -42,8 +42,7 @@ import Testing
         var found: [SidebarIconButton] = []
         var stack = [view]
         while let node = stack.popLast() {
-            // A pin that is its own Unpin (`SidebarPinToggle`) draws nothing at rest; `PinIsItsOwnUnpinTests` covers it.
-            if let button = node as? SidebarIconButton, button.label == label, shows(button), !button.drawsIconOnlyOnHover { found.append(button) }
+            if let button = node as? SidebarIconButton, button.label == label, shows(button) { found.append(button) }
             stack.append(contentsOf: node.subviews)
         }
         return found
@@ -105,7 +104,7 @@ import Testing
         defer { pins.harness.close() }
         let view = try pins.harness.item(tile.id)
         #expect(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).isEmpty, "a tile draws Unpin at rest")
-        PinnedLikeRegularTests.hover(view, in: pins.harness)
+        PinnedNoHoverCloseTests.hover(view, in: pins.harness)
         defer { PointerHover.setDebugPointer(nil, in: pins.harness.window) }
         let unpin = try #require(Self.buttons(labelled: CmuxNextSidebar.Strings.unpinWorkspace, in: view).first,
                                  "a hovered pinned tile offers no Unpin")

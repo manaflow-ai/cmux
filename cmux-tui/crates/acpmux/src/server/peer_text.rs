@@ -84,7 +84,7 @@ fn mask_text(v: &mut Value) -> bool {
                 changed |= mask_field(map.get_mut("waitingPrompt"));
                 if let Some(turn) = map.get_mut("turn") {
                     // What it does now: a tool call's title, often a command with its arguments.
-                    for key in ["prompt", "activity"] {
+                    for key in ["prompt", "activity", "planStep"] {
                         changed |= mask_field(turn.get_mut(key));
                     }
                 }
@@ -119,8 +119,7 @@ fn mask_text(v: &mut Value) -> bool {
     changed
 }
 
-/// The keys every session summary has (`Hub::session_summary`), this daemon's or a peer's. A
-/// page cut by `fields` keeps them (`hub/page_first.rs` `KEPT_FIELDS`), or it would go unmasked.
+/// The keys every session summary has (`Hub::session_summary`), this daemon's or a peer's.
 const SUMMARY_KEYS: [&str; 3] = ["sessionId", "harness", "lastSeq"];
 
 fn is_summary(v: &Value) -> bool {
@@ -144,6 +143,6 @@ fn mask_field(field: Option<&mut Value>) -> bool {
     true
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "peer_text_tests.rs"]
 mod tests;

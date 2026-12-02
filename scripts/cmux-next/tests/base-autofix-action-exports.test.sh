@@ -192,16 +192,12 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the files built from the exports did 
 grep -qx "CMUX_BASE_AUTOFIX_ACTION_EXPORTS_CURRENT=1" "$tmp/seen" || fail "the repair on the tip was not told the exports are current"
 
 # 9. The settings sources moved after the run's commit, and this run made no settings exports: the
-#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run passes with a
-#    warning, writing it to CMUX_BASE_AUTOFIX_LEFT so the next run repairs it (#65735).
+#    shortcuts land, the snapshot (it reads the settings exports too) waits, and the run fails so the
+#    next run repairs it.
 setup_built
 lane_commit "lane edits an action and a setting" "$actions_src" "action v2" "$settings_src" "setting v2"
 made="$(remote_tip)"
-rm -f "$tmp/left"
-land_at "$made" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
-  || fail "a run that left the snapshot to the next run failed: $(cat "$tmp/out")"
-grep -qxF "$snapshot" "$tmp/left" || fail "the left list does not name the waiting snapshot: $(cat "$tmp/left" 2>/dev/null)"
-grep -q '::warning' "$tmp/out" || fail "the run did not warn about the waiting snapshot: $(cat "$tmp/out")"
+if land_at "$made" > "$tmp/out" 2>&1; then fail "a run whose snapshot waits passed: $(cat "$tmp/out")"; fi
 [[ "$(remote_show "$shortcuts")" == "shortcuts for surfaces new, action v2" ]] || fail "the shortcuts did not land: $(remote_show "$shortcuts")"
 [[ "$(remote_show "$snapshot")" == "snapshot old" ]] || fail "the snapshot landed though the settings sources moved"
 grep -qF "$snapshot" "$tmp/out" || fail "the run does not name the waiting snapshot: $(cat "$tmp/out")"
@@ -218,28 +214,17 @@ land_at "$made" > "$tmp/out" 2>&1 || fail "the progress and what is built from i
   || fail "the shortcuts were not made on the tip from its exports: $(remote_show "$shortcuts")"
 
 # 11. Without ACTIONS_MADE_AT the run made no action exports (the CI target graph job calls this with
-#     none, and has no bun): nothing built from them is made on the tip; it waits, and the run passes
-#     with a warning, writing it to CMUX_BASE_AUTOFIX_LEFT for the next run (#65735).
+#     none, and has no bun): nothing built from them is made on the tip; it waits and the run fails.
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-rm -f "$tmp/left"
-land_at "" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
-  || fail "a run with no action exports that left the shortcuts to the next run failed: $(cat "$tmp/out")"
-grep -qxF "$shortcuts" "$tmp/left" || fail "the left list does not name the waiting shortcuts: $(cat "$tmp/left" 2>/dev/null)"
-grep -q '::warning' "$tmp/out" || fail "the run did not warn about the waiting shortcuts: $(cat "$tmp/out")"
+if land_at "" > "$tmp/out" 2>&1; then fail "a run with no action exports made what is built from them: $(cat "$tmp/out")"; fi
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made in a run with no action exports"
 grep -q "ACTION_EXPORTS_CURRENT=1" "$tmp/seen" && fail "a run with no action exports told the repair they are current"
 
-# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits: the
-#     run names the unproven commit as an error, leaves them to the next run, and passes (#65735).
+# 11b. An unproven ACTIONS_MADE_AT still holds the exports, and what is built from them waits.
 setup_built
 lane_commit "lane edits an action" "$actions_src" "action v2"
-rm -f "$tmp/left"
-land_at "$(printf 'de%.0s' {1..20})" CMUX_BASE_AUTOFIX_LEFT="$tmp/left" > "$tmp/out" 2>&1 \
-  || fail "a run that left exports made at an unknown commit to the next run failed: $(cat "$tmp/out")"
-grep -q "::error::the action exports were made at dededededede, which is not a commit" "$tmp/out" \
-  || fail "the run does not name the unknown commit the exports were made at: $(cat "$tmp/out")"
-grep -qxF "$surfaces" "$tmp/left" || fail "the left list does not name the held exports: $(cat "$tmp/left" 2>/dev/null)"
+if land_at "$(printf 'de%.0s' {1..20})" > "$tmp/out" 2>&1; then fail "exports made at an unknown commit passed"; fi
 [[ "$(remote_show "$surfaces")" == "surfaces old" ]] || fail "exports made at an unknown commit landed"
 [[ "$(remote_show "$shortcuts")" == "shortcuts old" ]] || fail "the shortcuts were made beside held exports"
 

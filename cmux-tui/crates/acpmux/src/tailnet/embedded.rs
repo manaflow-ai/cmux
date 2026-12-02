@@ -368,9 +368,8 @@ impl Controller {
             return;
         }
         inner.snapshot.state = "error";
-        inner.snapshot.error = Some(
-            "The tailnet listener stopped. Turning the tailnet off and on starts it again.".into(),
-        );
+        inner.snapshot.error =
+            Some("The tailnet listener stopped. Start it again to retry.".into());
         self.publish_locked(&inner.snapshot);
     }
 
@@ -1604,6 +1603,6 @@ fn unlink_saved_file(directory: Option<&std::fs::File>, name: &str) -> Result<()
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "embedded_tests.rs"]
 mod tests;

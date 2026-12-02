@@ -39,9 +39,12 @@ use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub use cmux_config::schema::{
-    DESKTOP_BRIDGE_ENABLED as ENABLED_KEY, DESKTOP_BRIDGE_ENTRYPOINTS as ENTRYPOINTS_KEY,
-};
+/// The settings key that turns the bridge on.
+pub const ENABLED_KEY: &str = "agents.desktopBridge.enabled";
+/// The settings key listing the entrypoints listed as chats (default: the Claude desktop app's).
+/// Codex threads are listed by originator from the same list: `codex_desktop` (`codex_desktop.rs`)
+/// lists the Codex desktop app's.
+pub const ENTRYPOINTS_KEY: &str = "agents.desktopBridge.entrypoints";
 /// The entrypoint Claude Code records for a session the Claude desktop app runs.
 pub const DESKTOP_ENTRYPOINT: &str = "claude-desktop";
 
@@ -618,6 +621,6 @@ pub async fn deliver(
     Err("delivering to a Claude Code session is Unix-only".into())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "claude_peers_tests.rs"]
 mod tests;
