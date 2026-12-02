@@ -116,7 +116,9 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
         // The daemon's operation catalog has no `computer` field yet: this one goes to the brain's tools socket,
         // the same line the daemon would forward (chief_control.rs tool_line).
         if fields.count == 1, let computer = fields["computer"] {
-            switch await Self.setComputer(computer ?? "default", socket: files.muxHome.appendingPathComponent("optchat/tools.sock").path) {
+            // A long home's socket is the host's short alias (ChiefHostSocket).
+            let socket = ChiefHostSocket.path(ChiefHostSocket.toolsSocketName(muxHome: files.muxHome))
+            switch await Self.setComputer(computer ?? "default", socket: socket) {
             case .some(nil): return try await read()
             case .some(let refusal?): throw .other(refusal)
             case nil: throw await startBrain(true) ? .localStarting : .localUnreachable
@@ -158,6 +160,7 @@ extension HomeChiefLocalEngine {
     /// `.some(nil)`: it took the value; `.some(text)`: its refusal.
     @concurrent
     static func setComputer(_ computer: String, socket path: String) async -> String?? {
+        guard ChiefHostSocket.isOwnSocket(path) else { return nil } // another user's socket at the name: refused
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         defer { close(fd) }

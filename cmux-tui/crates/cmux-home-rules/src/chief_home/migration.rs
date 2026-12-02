@@ -415,7 +415,8 @@ pub fn record(status: &str, now: f64, olds: &[Old]) -> String {
 
 /// `copyRegularFiles`' skips: the old host's locks and temporary files.
 pub fn copy_skips(name: &str) -> bool {
-    name == "lock" || name == "takeover.flock" || name.contains(".tmp")
+    // `lock.alias` names a long home's lock socket alias (optchat-host lock.rs): the next lock writes it again.
+    name == "lock" || name == "lock.alias" || name == "takeover.flock" || name.contains(".tmp")
 }
 
 /// `message(fromJSON:)`: a stored `message_json` row.

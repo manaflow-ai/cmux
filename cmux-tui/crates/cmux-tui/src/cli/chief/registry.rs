@@ -363,7 +363,8 @@ fn relay_to_turn_host(request: &Request, output: OutputMode) -> Option<i32> {
             1
         }
     };
-    let mut stream = match std::os::unix::net::UnixStream::connect(&socket) {
+    // A long home's socket is the host's short alias; a socket another user put there is refused.
+    let mut stream = match cmux_unix_socket::connect_chief_host(&socket) {
         Ok(stream) => stream,
         Err(error) => {
             return Some(fail(format!(

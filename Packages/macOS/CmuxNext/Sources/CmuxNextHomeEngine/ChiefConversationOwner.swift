@@ -71,7 +71,9 @@ public final class ChiefConversationOwner {
     nonisolated static func ownerEnvironment(home: ChiefHome, process: [String: String], brains: String?) -> [String: String] {
         var environment = process
         recordBuildSpace(home: home, environment: process)
-        environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = home.muxHome.appendingPathComponent("optchat/tools.sock").path
+        // The socket's name under the home, not its alias: the daemon finds the home from it (chief_engine_mirror) and
+        // reaches a long home's socket at the host's alias itself (cmux_unix_socket::chief_host_socket, ChiefHostSocket).
+        environment["CMUX_TUI_CHIEF_TOOLS_SOCKET"] = ChiefHostSocket.toolsSocketName(muxHome: home.muxHome)
         environment["CMUX_TUI_CHIEF_BRAINS"] = brains
         return environment
     }

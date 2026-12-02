@@ -139,17 +139,15 @@ fn require_owner(mux: &Mux, client: u64) -> anyhow::Result<()> {
 }
 
 /// The socket, checked: a Unix socket (not a symlink) owned by this
-/// daemon's user.
+/// daemon's user. `path` is the socket's name under the Chief home
+/// (`<home>/optchat/tools.sock`); a name past `sun_path` is reached at the
+/// host's short alias (`cmux_unix_socket::connect_chief_host`).
 #[cfg(unix)]
 pub(super) fn checked(path: &Path) -> anyhow::Result<std::os::unix::net::UnixStream> {
-    use std::os::unix::fs::{FileTypeExt, MetadataExt};
-    let meta = std::fs::symlink_metadata(path)
-        .map_err(|e| anyhow::anyhow!("the Chief tools socket is missing: {e}"))?;
-    anyhow::ensure!(meta.file_type().is_socket(), "the Chief tools socket is not a socket");
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    anyhow::ensure!(meta.uid() == uid, "the Chief tools socket belongs to another user");
-    Ok(cmux_unix_socket::connect(path)?)
+    cmux_unix_socket::connect_chief_host(path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => anyhow::anyhow!("the Chief tools socket is missing: {e}"),
+        _ => anyhow::anyhow!("the Chief tools socket is not usable: {e}"),
+    })
 }
 
 /// Checks the caller and the request, then asks the brain (blocking).

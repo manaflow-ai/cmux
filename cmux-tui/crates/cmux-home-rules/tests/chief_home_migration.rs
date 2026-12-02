@@ -81,9 +81,13 @@ fn migration_finds_old_chiefs_and_decides() {
     );
     assert_eq!(op("migration_has_memory", json!({ "mainNames": ["x.md"] }))["hasMemory"], false);
     assert_eq!(op("migration_has_memory", json!({ "databaseExists": true }))["hasMemory"], true);
-    for (name, skip) in
-        [("lock", true), ("takeover.flock", true), ("a.tmp.1", true), ("memory.sqlite3", false)]
-    {
+    for (name, skip) in [
+        ("lock", true),
+        ("lock.alias", true),
+        ("takeover.flock", true),
+        ("a.tmp.1", true),
+        ("memory.sqlite3", false),
+    ] {
         assert_eq!(op("migration_copy_skips", json!({ "name": name }))["skip"], skip, "{name}");
     }
     let host: Value = serde_json::from_str(
