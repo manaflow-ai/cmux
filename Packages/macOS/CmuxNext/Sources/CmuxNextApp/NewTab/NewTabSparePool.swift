@@ -209,33 +209,23 @@ final class NewTabSparePool {
         return NewTabPage.page(services, selected: pane.selectedTab, window: pane.view.window, pane: pane, paletteActions: false)
     }
     private var preparedFor: [AnyHashable]?
-    private var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id] } }
+    private var targetIdentity: [AnyHashable]? { targetPane.map { [ObjectIdentifier($0), $0.selectedTab?.id, services.newTabChoices.revision] } }
     private let prepareTimer = DemandTimer(owner: "NewTabSparePool.prepare")
+    func choicesDidChange() { schedulePrepare() }
     /// After the settle, never in an input's turn (a key window change, Cmd-T's refill).
     private func schedulePrepare() { prepareTimer.schedule(after: Self.fitSettle) { @MainActor [weak self] in self?.prepareParked() } }
-    /// Prepares the pool put off because the parked page had no handshake or first paint yet (tests wait on it).
-    private(set) var deferredPrepares = 0
-    /// Parked pages a prepare waits on for their first paint: one wait each.
-    private var awaitingPaint: Set<ObjectIdentifier> = []
-    /// Each parked page that finished its handshake and first paint draws the context a Cmd-T would give, and gives
-    /// its cover once it drew it; a page not ready yet is prepared when it painted. Never while an open settles.
+    /// Prepares put off before handshake/first paint (tests wait on it); tracks parked & reserved waits.
+    private(set) var deferredPrepares = 0; private var preparer = AgentPaneNewTabPreparer()
+    /// Prepares parked spares and the reserved Cmd-N workspace once handshaked and painted; never while an open settles.
     private func prepareParked() {
         guard !refills.isOpening else { return }
+        services.agentTabs.prepareReservedWorkspace(on: services.daemon, using: &preparer) { [weak self] in self?.schedulePrepare() }
         let page = preparedPage
         for view in slot.all where view.superview === parking {
-            guard view.model.hasHandshake, view.model.hasPainted else {
-                deferredPrepares += 1
-                if awaitingPaint.insert(ObjectIdentifier(view)).inserted {
-                    view.model.whenPainted { [weak self, weak view] in
-                        if let view { self?.awaitingPaint.remove(ObjectIdentifier(view)) }
-                        self?.schedulePrepare()
-                    }
-                }
-                continue
-            }
-            let prepared = BenchSpans.measure("pool.prepare") { view.prepareNewTab(page) }
-            if view === slot.peek { preparedFor = targetIdentity }
-            if prepared { view.redraw.afterNextFrame { [weak self, weak view] in view.map { self?.snapshotParked($0) } } }
+            if case .ready(let prepared) = BenchSpans.measure("pool.prepare", { preparer.prepare(view, page: page) { [weak self] in self?.schedulePrepare() } }) {
+                if view === slot.peek { preparedFor = targetIdentity }
+                if prepared { view.redraw.afterNextFrame { [weak self, weak view] in view.map { self?.snapshotParked($0) } } }
+            } else { deferredPrepares += 1 }
         }
     }
 
@@ -326,7 +316,7 @@ final class NewTabSparePool {
         spareFrames.cancel()
         nativeSpare?.removeFromSuperview()
         nativeSpare = nil
-        awaitingPaint.removeAll()
+        preparer.reset()
         for view in slot.dropAll() {
             covers.forget(view)
             view.removeFromSuperview()
