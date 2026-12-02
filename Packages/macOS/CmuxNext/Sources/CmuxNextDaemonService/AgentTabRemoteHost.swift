@@ -189,7 +189,12 @@ public nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                 let currentSurface = (try? await existing?()?.surface) ?? surface
                 return await restore(currentSurface, session, allowReconnect)
             } } : nil
-            let resolveSurface: (@Sendable () async throws -> UInt64?)? = existing.map { existing in { try await existing()?.surface } }
+            let resolveSurface: (@Sendable () async throws -> UInt64?)?
+            if let existing {
+                resolveSurface = { @Sendable in try await existing()?.surface }
+            } else {
+                resolveSurface = nil
+            }
             route = AgentPaneRemoteRoute(machine: machine, hostID: hostID, approvals: approvals) { [surface, session, endpoint, reconnect, personName, chatNoted, machineSignIn, effectiveKnown, effectiveTrust, effectiveLogin, effectiveSide, effectiveFork, effectiveLinksHost, effectiveOwnerCloud, resolveSurface] in
                 let client = AgentSessionAttachClient(surface: surface, mode: mode, reconnect: reconnect, personName: personName, resolveSurface: resolveSurface, endpoint: endpoint)
                 let cloudRepository = AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint)

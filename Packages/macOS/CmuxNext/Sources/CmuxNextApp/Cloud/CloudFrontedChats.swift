@@ -1,7 +1,7 @@
 import CmuxNextActions
-import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextAppCore
+import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCloud
 import CmuxNextCloudUI
