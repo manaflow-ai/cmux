@@ -161,12 +161,12 @@ async fn stop<S>(inner: &Inner<S>, chat: &str, carrier: &mut Option<Carrier>) {
         tracing::warn!(session = %chat, "auto session: live sync did not stop: {error}");
     }
     running.helper.cancel();
-    // Gone and reaped before the next start for this chat takes its socket; one still there after
-    // STOP_WAIT is ended by the drop.
+    // Gone before the next start for this chat takes its socket. Left unreaped (`exited_within`),
+    // so the drop then ends what is left of the group it leads, and reaps it.
     let mut child = running.child;
     let _ = tokio::task::spawn_blocking(move || {
         let _ = child.kill();
-        let _ = child.wait_timeout(STOP_WAIT);
+        let _ = child.exited_within(STOP_WAIT);
     })
     .await;
     tracing::info!(session = %chat, machine = %running.machine, "auto session: live sync stopped");
