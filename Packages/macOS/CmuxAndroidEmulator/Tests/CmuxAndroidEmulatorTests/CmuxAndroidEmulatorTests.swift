@@ -298,6 +298,9 @@ actor FrameCounter {
         await #expect(throws: AndroidDebugBridge.CommandError.self) {
             _ = try await AndroidDebugBridge(sdk: sdk, serial: "emulator-5554").run(["shell", "true"], timeout: .milliseconds(300))
         }
+        // The SIGKILL escalation runs after a grace period; let it land so the SIGTERM-proof
+        // child does not outlive the test.
+        try await Task.sleep(for: .seconds(2))
     }
 
     @Test func blockingKillGivesUpOnAHungAdb() throws {
