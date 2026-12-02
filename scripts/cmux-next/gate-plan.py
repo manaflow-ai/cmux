@@ -163,9 +163,47 @@ CAMEL = re.compile(r"[A-Z][a-z0-9]+|[A-Z]+(?![a-z])")
 # of its tests as "no result" and fails the step, so naming one made every gate that reached it red
 # (lane C's 4f799fa8 gate, 2026-12-02: 52 of 81 suites). Such a suite is SKIPPED in the plan, never a gate unit.
 TOP_DECL = re.compile(r"\b(struct|class|enum|actor|extension)\s+([A-Za-z_]\w*)")
-NESTED_DECL = re.compile(r"^\s+(?:\S.*?\s)?(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)")
 HELPER = re.compile(r"\bstatic\s+(?:var|let)\s+(\w+)\s*(?::\s*Bool)?\s*(?:=\s*(.*)|\{(.*))$")
 ENV_ALIAS = re.compile(r"\blet\s+(\w+)\s*=\s*ProcessInfo\.processInfo\.environment\b")
+ENV = r"(?:ProcessInfo\.processInfo\.environment|environment{aliases})"
+# The only forms that are false while the variable is unset: `env["X"] == "1"`, `env["X"] != nil`,
+# `env["X"]?.contains("Y") == true`, `["X", "Y"].contains { env[$0] == "1" }`. Anything else can pass.
+ENV_TERMS = (r"{env}\[[^\]]+\]\s*(?:==\s*\"[^\"]+\"|!=\s*nil)",
+             r"{env}\[[^\]]+\]\?\.\w+\([^()]*\)\s*==\s*true",
+             r"\[[^\]]*\]\.contains\s*\{\s*{env}\[\$0\]\s*==\s*\"[^\"]+\"\s*\}")
+
+
+def _swift_code(text: str) -> str:
+    """`text` with comments blanked and string contents replaced by `x`, same length and lines, so braces and
+    parentheses count only code (a `@Test("opens (a window")` name no longer unbalances its attribute)."""
+    out, i, n = list(text), 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                out[i] = " "
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = n if end < 0 else end + 2
+            for j in range(i, end):
+                out[j] = out[j] if text[j] == "\n" else " "
+            i = end
+        elif text[i] == '"':
+            quote = '"""' if text.startswith('"""', i) else '"'
+            j = i + len(quote)
+            while j < n and not text.startswith(quote, j):
+                if text[j] == "\\":
+                    out[j] = "x"
+                    j += 1
+                if j < n and text[j] != "\n":
+                    out[j] = "x"
+                j += 1
+                if quote == '"' and j < n and text[j] == "\n":
+                    break
+            i = j + len(quote)
+        else:
+            i += 1
+    return "".join(out)
 
 
 def _balanced(text: str, start: int) -> str:
@@ -197,84 +235,111 @@ def _split_top(text: str, separator: str) -> list[str]:
 
 
 def _needs_env(condition: str, helpers: dict[str, str], aliases: set[str], depth: int = 0) -> bool:
-    """True when `condition` is false whenever the variables it reads are unset: each `||` branch needs one
-    (`environment["X"] == "1"`, `!= nil`, `?.contains(...) == true`, a helper of this file that does). A
-    branch with anything else (`!NSScreen.screens.isEmpty`, `env["X"] == nil`) can pass on a step host."""
-    readers = ("environment[",) + tuple(f"{alias}[" for alias in aliases)
+    """True when `condition` is false whenever the variables it reads are unset: each `||` branch has an
+    `&&` term of an ENV_TERMS form, or names a helper of this file that does. A branch with anything else
+    (`!NSScreen.screens.isEmpty`, `env["X"] == nil`, `env["X"] != "1"`) can pass on a step host."""
+    env = ENV.format(aliases="".join(f"|{re.escape(a)}" for a in sorted(aliases)))
+    forms = [re.compile(form.replace("{env}", env)) for form in ENV_TERMS]
     for branch in _split_top(condition, "||"):
         needed = False
         for term in _split_top(branch, "&&"):
-            term = term.strip().strip("()").strip()
+            term = term.strip()
+            while term.startswith("(") and _balanced(term, 0) == term:
+                term = term[1:-1].strip()
             name = term.rsplit(".", 1)[-1]
             if re.fullmatch(r"[A-Za-z_][\w.]*", term) and name in helpers and depth < 2:
                 needed = needed or _needs_env(helpers[name], helpers, aliases, depth + 1)
-            elif any(r in term for r in readers) and not term.startswith("!") and "== nil" not in term:
+            elif any(form.fullmatch(term) for form in forms):
                 needed = True
         if not needed:
             return False
     return True
 
 
-def _gates_every_run(attribute: str, helpers: dict[str, str], aliases: set[str]) -> bool:
-    """An @Test/@Suite attribute whose trait keeps it from running on a step host."""
+def _gates_every_run(attribute: str, raw: str, helpers: dict[str, str], aliases: set[str]) -> bool:
+    """An @Test/@Suite attribute whose trait keeps it from running on a step host. `attribute` is the code
+    form (strings blanked, for the brackets); `raw` the same span as written (for the string literals)."""
     if re.search(r"\.disabled\(\s*\"", attribute):
         return True
     for match in re.finditer(r"\.enabled\(\s*if:", attribute):
-        call = _balanced(attribute, match.start() + len(".enabled"))[1:-1]
+        start = match.start() + len(".enabled")
+        call = raw[start:start + len(_balanced(attribute, start))][1:-1]
         condition = _split_top(call.split(":", 1)[1], ",")[0]
         if _needs_env(condition, helpers, aliases):
             return True
     return False
 
 
+def _decl_outside_parens(header: str):
+    """The first TOP_DECL match in `header` that is not inside an attribute's parentheses."""
+    for match in TOP_DECL.finditer(header):
+        before = header[:match.start()]
+        if before.count("(") == before.count(")"):
+            return match
+    return None
+
+
 def skip_only_suites(files: list[Path]) -> set[str]:
     """The suites of `files` none of whose tests can run on a step host (see TOP_DECL above): the suite's own
-    @Suite trait needs an unset variable, or it has tests and every one's @Test trait does. A nested type is
-    skip-only with the top-level type that holds it."""
+    @Suite trait needs an unset variable, or it has tests and every one's @Test trait does (an XCTest
+    `func test...` always runs). A type declared directly in a skip-only top-level type is skip-only too."""
     gated: dict[str, bool] = {}
     tests: dict[str, list[bool]] = {}
     nested: dict[str, set[str]] = {}
     for file in files:
-        text = file.read_text(encoding="utf-8", errors="replace")
-        lines = text.splitlines()
-        aliases = set(ENV_ALIAS.findall(text))
+        raw = file.read_text(encoding="utf-8", errors="replace")
+        code = _swift_code(raw)
+        lines, raw_lines = code.splitlines(), raw.splitlines()
+        aliases = set(ENV_ALIAS.findall(code))
+        xctest = "XCTestCase" in code
         helpers: dict[str, str] = {}
         for i, line in enumerate(lines):
             match = HELPER.search(line)
             if match:
-                body = match.group(2) if match.group(2) is not None else "\n".join(lines[i + 1:i + 8])
+                if match.group(2) is not None:
+                    body = raw_lines[i][match.start(2):]
+                elif "}" in match.group(3):
+                    body = raw_lines[i][match.start(3):].rsplit("}", 1)[0]
+                else:
+                    body = "\n".join(raw_lines[i + 1:i + 8])
                 ret = re.search(r"\breturn\s+(.*)", body)
-                helpers[match.group(1)] = (ret.group(1) if ret else body).split("\n")[0]
-        current, pending = None, ""
+                helpers[match.group(1)] = (ret.group(1) if ret else body).split("\n")[0].strip()
+        current, header, raw_header, depth = None, "", "", 0
         for i, line in enumerate(lines):
-            stripped = line.strip()
-            if stripped.startswith("//"):
+            at_depth = depth
+            depth += line.count("{") - line.count("}")
+            if not line.strip():
                 continue
-            top = line[:1] not in ("", " ", "\t", "}", "/", "#")
-            decl = TOP_DECL.search(line) if top else None
-            if top and line.startswith("@") and not decl:
-                pending += _balanced("\n".join(lines[i:i + 12]), 0) if "(" in line else line
-                continue
-            if decl:
-                current = decl.group(2)
-                tests.setdefault(current, [])
-                attributes = pending + line[:decl.start()]
-                if decl.group(1) != "extension" and "@Suite" in attributes and _gates_every_run(attributes, helpers, aliases):
-                    gated[current] = True
-                pending = ""
-                continue
-            if top:
-                current, pending = None, ""
+            if at_depth == 0:
+                # A declaration's header: its attribute lines (one may span lines) and the line that names it.
+                continuation = header.count("(") > header.count(")")  # inside an attribute's parentheses
+                header += line + "\n"
+                raw_header += raw_lines[i] + "\n"
+                decl = _decl_outside_parens(header)
+                if decl:
+                    current = decl.group(2)
+                    tests.setdefault(current, [])
+                    attributes = header[:decl.start()]
+                    if decl.group(1) != "extension" and "@Suite" in attributes and _gates_every_run(
+                            attributes, raw_header[:decl.start()], helpers, aliases):
+                        gated[current] = True
+                    header = raw_header = ""
+                elif not (line.lstrip().startswith("@") or continuation or header.count("(") > header.count(")")):
+                    current, header, raw_header = None, "", ""
                 continue
             if current is None:
                 continue
-            inner = NESTED_DECL.match(line)
-            if inner:
-                nested.setdefault(current, set()).add(inner.group(1))
+            if at_depth == 1:
+                inner = re.match(r"^\s*(?:@\S+\s+|\w+\s+)*(?:struct|class|enum|actor)\s+([A-Za-z_]\w*)", line)
+                if inner:
+                    nested.setdefault(current, set()).add(inner.group(1))
             at = line.find("@Test")
             if at >= 0 and re.match(r"@Test\b", line[at:]):
-                attribute = _balanced("\n".join(lines[i:i + 12])[at:], 0) if line[at + 5:at + 6] == "(" else "@Test"
-                tests[current].append(_gates_every_run(attribute, helpers, aliases))
+                code_span, raw_span = "\n".join(lines[i:i + 12]), "\n".join(raw_lines[i:i + 12])
+                attribute = _balanced(code_span, at) if line[at + 5:at + 6] == "(" else "@Test"
+                tests[current].append(_gates_every_run(attribute, raw_span[at:at + len(attribute)], helpers, aliases))
+            elif xctest and re.match(r"^\s*(?:override\s+)?func\s+test\w*\(", line):
+                tests[current].append(False)
     skip = {name for name, runs in tests.items() if gated.get(name) or (runs and all(runs))}
     for parent in list(skip):
         skip |= nested.get(parent, set())
@@ -477,6 +542,15 @@ def main(argv: list[str]) -> int:
                 picked, why = suite_filters(graph, target, changed, every=result.full)
                 names += picked
                 notes.append(f"#   {target}: {why}")
+            if not names:
+                # Every suite the change names is SKIPPED: still compile its test targets, so a gallery-only edit
+                # has its compile step (safe-push wants one) and a compile error is not hidden.
+                steps.append(CMUX_CI + " " + shlex.join(["run", "--class", "light", "--script", "scripts/ci/package-test-lane.sh",
+                                                         "--ref", head, "--key", f"{args.lane}-ct-{head[:12]}",
+                                                         "--arg=compile-tests", f"--arg={base}",
+                                                         "--env", f"CMUX_CI_XCODE_APP={XCODE_APP}"]))
+                notes.append("#   CmuxNext: every suite the change names is SKIPPED; the step compiles the test targets"
+                             " the change reaches (package-test-lane.sh compile-tests) and runs none")
             # One step while the filters fit the controller's arg limits; more steps (each its own build) past them.
             suite_group = suite_steps(names, head, args.lane)
             steps += suite_group
