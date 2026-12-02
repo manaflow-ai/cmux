@@ -169,11 +169,13 @@ extension CEFSparePageSuites {
             if freeze.viaDevTools { #expect(SpareSpy.log.last == "visibility \(page)", "after the take's turn and the answer") }
         }
 
-        /// A hidden tab frozen through DevTools (the hidden-tab freeze, `BrowserHibernation`, on a shim without
-        /// `cmux_shim_tab_set_frozen`) was hidden to Chromium by the freeze itself. Its thaw (shown again, or driven
-        /// by an agent) has it read its visibility once Chromium answered: Chromium's own read, so a page still
-        /// hidden stays hidden and a shown one shows. A freeze reads nothing, and the renderer-path thaw (which hid
-        /// nothing) reads nothing either.
+        /// A tab frozen through DevTools (the hidden-tab freeze, `BrowserHibernation`, on a shim without
+        /// `cmux_shim_tab_set_frozen`) was hidden to Chromium by the freeze itself. Its thaw (shown again, a neighbor
+        /// wake, or driven by an agent) has it read its visibility once Chromium answered, exactly once. The read is
+        /// Chromium's own (`-updateWebContentsVisibility`), so what it decides (a background tab stays hidden, a shown
+        /// one shows) is Chromium's and is checked live (scripts/cmux-next/adopted-page-visibility-live.py, hidden
+        /// tab); this stand-in shim checks only when the read happens. A freeze reads nothing, and the renderer-path
+        /// thaw (which hid nothing) reads nothing either.
         @Test(arguments: [Int32(27), 29])
         func aTabsDevToolsThawReadsItsVisibilityOnceAnswered(forkAPI: Int32) async throws {
             let (runtime, root) = try Self.runtime(forkAPI: forkAPI)

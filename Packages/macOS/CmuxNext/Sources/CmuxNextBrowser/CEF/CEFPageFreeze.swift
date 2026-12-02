@@ -66,8 +66,9 @@ extension CEFRuntime {
             } catch BrowserTabError.closed {
                 return false
             } catch {
-                // Unanswered within the DevTools timeout: the page still reads its visibility, so a late thaw never
-                // leaves a shown page hidden.
+                // Unanswered within the DevTools timeout, which starts only once the thaw was sent: Chromium's browser
+                // process runs `Page.setWebLifecycleState` inside the shim's send (`PageHandler`), so the thaw has
+                // run and the page still reads its visibility after it.
                 answered = false
             }
             self?.readPageVisibility(browser)

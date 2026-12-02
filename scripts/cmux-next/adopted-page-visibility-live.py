@@ -273,7 +273,18 @@ def close_page_tabs(origin, title=None):
         for tab in pane["tabs"]:
             text = json.dumps(tab.get("page"))
             if origin.split("//", 1)[-1] in text or (title and tab.get("title") == title):
-                action("tab.close", target=tab["id"])
+                close_tab(tab["id"])
+
+
+class Inconclusive(Exception):
+    """The run cannot judge the build (exit 2)."""
+
+
+def close_tab(tab):
+    """Closes `tab` (`closeTab`); a refused close ends the run, since a page left open makes later opens reuse it."""
+    reply = action("closeTab", target=tab)
+    if reply.get("error"):
+        raise Inconclusive("could not close %s: %s" % (tab, reply["error"]))
 
 
 def probe_adopting(name, open_page, origin, attempts=3):
@@ -284,7 +295,7 @@ def probe_adopting(name, open_page, origin, attempts=3):
         if record.get("adopted_placeholder") or record.get("browser") is None:
             return record
         for tab in record.get("tabs_made") or []:
-            action("tab.close", target=tab)
+            close_tab(tab)
         wait(lambda: not set(record.get("tabs_made") or []) & {t["id"] for p in panes() for t in p["tabs"]}, 5, 0.1)
     print("note %s: no open took the placeholder in %d tries" % (name, attempts), flush=True)
     return None
@@ -390,6 +401,10 @@ def hidden_tab_check():
     first = current_workspace()
     action("workspace.newAtBottom")
     workspace = wait(lambda: (lambda w: w if w and w != first else None)(current_workspace()), 10)
+    if not workspace:
+        # Never add the probe tabs to a workspace that was already there.
+        print("INCONCLUSIVE: the hidden-tab workspace did not open", flush=True)
+        return False
     tabs = []
     for index in range(5):
         made = action("openBrowser.chromium", {"url": URL + "?n=%d" % index})
@@ -454,7 +469,8 @@ def hidden_tab_check():
     rates = {"before_thaw_fps": round(rate(before_thaw), 1), "after_thaw_fps": round(rate(in_window), 1)}
     hidden["window"] = {"events": window, "samples": in_window, "rates": rates}
     resumed = any(entry[2] == "resume" for entry in log)
-    check(not early and rates["after_thaw_fps"] <= rates["before_thaw_fps"] * 1.5 + 2,
+    # At least one of the page's own samples between the thaw and the show: no observation is no evidence.
+    check(bool(in_window) and not early and rates["after_thaw_fps"] <= rates["before_thaw_fps"] * 1.5 + 2,
           "hidden tab: frozen as a background tab (at %ss), thawed by the neighbor wake (page resume event: %s), it stayed "
           "hidden until shown and the thaw added no frames (%d samples in the %.1f s before the show, all %s; frames/s "
           "before the thaw %s, after %s; visibility reads %s; events then: %s)" % (
@@ -556,6 +572,9 @@ try:
                                                             "spare_pages_taken")}
         if any(not c["ok"] for c in RESULTS["checks"]):
             status = 1
+except Inconclusive as reason:
+    print("INCONCLUSIVE: %s" % reason, flush=True)
+    status = 2
 finally:
     try:
         if bench is not None:
