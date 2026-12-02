@@ -211,6 +211,17 @@ fn the_exit_code_never_says_failed_while_a_newer_turn_runs() {
 #[cfg(unix)]
 #[tokio::test]
 async fn matching_wait_reads_delayed_mesh_reply_after_snapshot() {
+    matching_wait_follows_mesh_pages(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn matching_wait_retries_an_empty_page_from_an_older_mesh_daemon() {
+    matching_wait_follows_mesh_pages(true).await;
+}
+
+#[cfg(unix)]
+async fn matching_wait_follows_mesh_pages(legacy: bool) {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
     let dir = cmux_unix_socket::short_test_dir("wait-mesh");
     let socket = dir.path().join("s");
@@ -220,6 +231,7 @@ async fn matching_wait_reads_delayed_mesh_reply_after_snapshot() {
         let (read, mut write) = stream.into_split();
         let mut lines = BufReader::new(read).lines();
         let mut after = 5;
+        let mut legacy_page_sent = None;
         while let Some(line) = lines.next_line().await.unwrap() {
             let msg: Value = serde_json::from_str(&line).unwrap();
             let Some(id) = msg.get("id") else { continue };
@@ -231,16 +243,31 @@ async fn matching_wait_reads_delayed_mesh_reply_after_snapshot() {
                     assert_eq!(msg["params"]["sessionId"], "holder/s");
                     assert_eq!(msg["params"]["afterSeq"], after);
                     assert!(msg["params"]["waitAfterSeqMs"].as_u64().unwrap() > 0);
-                    let text = if after == 5 { "LATE-" } else { "REPLY" };
-                    after += 1;
-                    json!({"waitedForEvents": true, "pageThrough": after, "events": [{
-                        "seq": after, "dir": "in", "msg": {
-                            "method": "session/update", "params": {"update": {
-                                "sessionUpdate": "agent_message_chunk",
-                                "content": {"type": "text", "text": text}
-                            }}
+                    match (legacy && after == 5, legacy_page_sent) {
+                        (true, None) => {
+                            legacy_page_sent = Some(tokio::time::Instant::now());
+                            json!({"events": [], "pageThrough": after})
                         }
-                    }]})
+                        _ => {
+                            if let Some(sent) = legacy_page_sent.take() {
+                                assert!(sent.elapsed() >= std::time::Duration::from_millis(500));
+                            }
+                            let text = if after == 5 { "LATE-" } else { "REPLY" };
+                            after += 1;
+                            let mut page = json!({"pageThrough": after, "events": [{
+                                "seq": after, "dir": "in", "msg": {
+                                    "method": "session/update", "params": {"update": {
+                                        "sessionUpdate": "agent_message_chunk",
+                                        "content": {"type": "text", "text": text}
+                                    }}
+                                }
+                            }]});
+                            if !legacy {
+                                page.set("waitedForEvents", json!(true));
+                            }
+                            page
+                        }
+                    }
                 }
                 other => panic!("unexpected request: {other}"),
             };

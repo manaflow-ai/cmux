@@ -593,6 +593,7 @@ pub(crate) use idle_census::LaunchServers;
 pub use idle_census::{Sidecar, StoredLaunch};
 pub(crate) use lane_reports::TAG as REPORTS_TO_TAG;
 pub use list_guard::{RequestHold, RequestStage};
+pub(super) use list_order::newest_first;
 pub(crate) use log_load::AdoptionReady;
 #[cfg(debug_assertions)]
 pub(crate) use log_load::test_hold;
@@ -661,7 +662,7 @@ pub use paging::{
     DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };
 pub use peer_lease::PeerLease;
-pub(super) use session::{newest_first, prompt_text, short_text};
+pub(super) use session::{prompt_text, short_text};
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,

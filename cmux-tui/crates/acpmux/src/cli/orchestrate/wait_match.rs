@@ -4,6 +4,10 @@ use super::*;
 use crate::rpc::Message;
 use crate::transcript::Transcript;
 use futures::stream::{FuturesUnordered, StreamExt};
+use std::time::Duration;
+
+// Compatibility reads against daemons that return a snapshot for every request.
+const LEGACY_READ_INTERVAL: Duration = Duration::from_millis(500);
 
 struct SessionMatch<'a> {
     name: &'a str,
@@ -110,7 +114,7 @@ async fn wait_match_once(
             session.matched = true;
             rows.push(report(session.name, session.id, &line));
         } else if let Some(after) = session.mesh_after {
-            mesh_reads.push(mesh_page(&client, i, session.id, after));
+            mesh_reads.push(mesh_page(&client, i, session.id, after, false));
         }
     }
     while rows.len() < need {
@@ -144,13 +148,10 @@ async fn wait_match_once(
                 }
                 let reply = reply?;
                 let through = page_through(&reply);
-                // Old holders ignore this wait parameter. They still supply any events
-                // they have, but repeating an empty immediate read would busy-loop.
-                if reply.get("waitedForEvents").and_then(Value::as_bool) == Some(true)
-                    || through > after
-                {
-                    mesh_reads.push(mesh_page(&client, i, session.id, through.max(after)));
-                }
+                // A daemon that did not hold an empty read needs a paced retry.
+                let pace_legacy = through <= after
+                    && reply.get("waitedForEvents").and_then(Value::as_bool) != Some(true);
+                mesh_reads.push(mesh_page(&client, i, session.id, through.max(after), pace_legacy));
                 if !apply_page(&mut session.transcript, &reply) {
                     continue;
                 }
@@ -191,7 +192,11 @@ async fn mesh_page(
     index: usize,
     id: &str,
     after: u64,
+    pace_legacy: bool,
 ) -> (usize, u64, Result<Value>) {
+    if pace_legacy {
+        tokio::time::sleep(LEGACY_READ_INTERVAL).await;
+    }
     let page = json!({
         "sessionId": id, "afterSeq": after, "limit": 5000, "waitAfterSeqMs": 20_000,
     });
