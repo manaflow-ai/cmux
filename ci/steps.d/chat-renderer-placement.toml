@@ -1,5 +1,6 @@
 [step.chat-renderer-placement]
 job = "mac"
+class = "named"
 tier = "push"
 timeout = 1200
 alone = true

@@ -2822,8 +2822,11 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        mac_steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        steps = [s for s in mac_steps if s.klass == "pr"]
+        named = [s for s in mac_steps if s.klass == "named"]
         self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        self.assertTrue(named)
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -2832,6 +2835,9 @@ class MacJobTest(unittest.TestCase):
                 self.assertTrue(first.startswith(f"python3 -I scripts/ci/mac_tiers.py has {tier} "), first)
                 self.assertTrue(first.endswith("|| exit 0"), first)
                 self.assertTrue(step.inputs and step.blocks)
+        for step in named:
+            with self.subTest(named_step=step.name):
+                self.assertFalse(step.run.strip().splitlines()[0].startswith("python3 -I scripts/ci/mac_tiers.py has "))
         self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
