@@ -223,6 +223,12 @@ class SignatureTests(unittest.TestCase):
                "##[error]Process completed with exit code 1.\n")
         self.assertEqual(self.verdict(log), (cf.CODE, "swift-testing-issue"))
 
+    def test_a_real_test_failure_after_failed_brew_provision_is_still_the_code(self) -> None:
+        for diagnostic in (HOMEBREW_PREFIX_UNWRITABLE, BREW_PROVISION_FAILED):
+            with self.subTest(diagnostic=diagnostic):
+                log = f"##[error]{diagnostic}\n{TEST_FAILED}"
+                self.assertEqual(self.verdict(log), (cf.CODE, "swift-testing-issue"))
+
     def test_an_ambiguous_console_warning_does_not_outweigh_test_failures(self) -> None:
         log = f"##[warning]{NO_CONSOLE_WARNING}\n{TEST_FAILED}"
         self.assertEqual(self.verdict(log), (cf.CODE, "swift-testing-issue"))
@@ -396,6 +402,14 @@ class RerunDecisionTests(unittest.TestCase):
         report["jobs"] = cf.classify_jobs(
             [job(1, "macos / app-host unit tests (2/7)"), job(2, "macos / swift-package-tests")],
             {1: (f"##[error]{GUI_TOKEN_UNAVAILABLE}\n", []), 2: (HOOK_REFUSED, [])},
+        )
+        self.assertTrue(cf.rerun_decision(report, self.LATEST)[0])
+
+    def test_failed_brew_provision_does_not_block_other_machine_retries(self) -> None:
+        report = self.report([])
+        report["jobs"] = cf.classify_jobs(
+            [job(1, "macos / UI tests", step="Install tmux"), job(2, "macos / swift-package-tests")],
+            {1: (f"##[error]{BREW_PROVISION_FAILED}\n", []), 2: (HOOK_REFUSED, [])},
         )
         self.assertTrue(cf.rerun_decision(report, self.LATEST)[0])
 
