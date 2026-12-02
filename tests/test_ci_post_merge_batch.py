@@ -844,14 +844,20 @@ class WiringTest(unittest.TestCase):
         detector for a matrix probe running every leg: 943 runner-min of probes on 11-28, mostly web shards unread)."""
         web = self.suites["web"]
         self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests-3")
+        self.assertEqual(web.probe_only("react-apps-check (12)"), "react-apps-check-shard-12")
         self.assertEqual(web.probe_only("web-typecheck"), "web-typecheck")
         with mock.patch.dict(os.environ, {pmb.LEG_PROBE_ENV: "0"}):
             self.assertEqual(web.probe_only("Web tests (3/4)"), "web-tests")
+            self.assertEqual(web.probe_only("react-apps-check (12)"), "react-apps-check-shard")
         for key, suite in self.suites.items():
             callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
             for job_id in suite.leg_probes:
                 job = callee["jobs"][job_id]
                 self.assertIn(f"startsWith(inputs.only, '{job_id}-')", str(job.get("if", "")), f"{key}/{job_id}")
+                if job_id == "react-apps-check-shard":
+                    # The router emits this job's include matrix (exercised in test_web_validation.py).
+                    self.assertIn("needs.web-subarea-scope.outputs.react_shards", job["strategy"]["matrix"]["include"])
+                    continue
                 legs = str(job["strategy"]["matrix"]["shard"])
                 for n in range(1, 5):
                     self.assertIn(f"inputs.only == '{job_id}-{n}'", legs, f"{key}/{job_id}-{n}")
@@ -1895,6 +1901,15 @@ class SkippedProbeTest(unittest.TestCase):
         probe = pmb.Probe("s", "s / j", "j", "c1", "g", "c3", "1")
         self.assertEqual(pmb.probe_conclusion({"s / j": ("s", "skipped"), "s / plan": ("s", "cancelled")}, probe), "")
         self.assertEqual(pmb.probe_conclusion({"s / j": ("s", "skipped"), "s / plan": ("s", "success")}, probe), "skipped")
+
+    def test_a_numbered_probe_requires_its_own_verdict(self) -> None:
+        probe = pmb.Probe("web", "web / react-apps-check (12)", "react-apps-check-shard-12", "c1", "g", "c3", "1")
+        jobs = {"web / web-subarea-scope": ("web", "success"), "web / react-apps-check (1)": ("web", "failure")}
+        self.assertEqual(pmb.probe_conclusion(jobs, probe), "")
+        self.assertEqual(pmb.probe_conclusion({"web / web-subarea-scope": ("web", "success")}, probe), "")
+        for result in ("success", "failure"):
+            with self.subTest(result=result):
+                self.assertEqual(pmb.probe_conclusion({**jobs, probe.job: ("web", result)}, probe), result)
 
     def test_a_matrix_leg_skipped_behind_a_lost_plan_is_no_verdict(self) -> None:
         # Probe run 45969411338: plan lost its runner (failure), the leg is listed by its bare name as skipped.
