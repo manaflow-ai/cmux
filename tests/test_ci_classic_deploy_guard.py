@@ -633,8 +633,8 @@ class EnsureDeployTests(unittest.TestCase):
     after the guard approves a push, the push run makes sure Vercel builds it."""
     OLD, NEW = "f" * 40, "c" * 40  # OLD precedes SHA, SHA precedes NEW
 
-    def run_ensure(self, lists: list[list[dict]], live: str | None = None, wait: float = 60,
-                   count_cancelled: bool = True) -> tuple[int, list[str], FakeApi]:
+    def run_ensure(self, lists: list[list[dict]], live: object = None, wait: float = 60,
+                   count_cancelled: bool = True, covering: str | None = None) -> tuple[int, list[str], FakeApi]:
         answers = iter(lists)
         last = {"deployments": []}
 
@@ -646,9 +646,14 @@ class EnsureDeployTests(unittest.TestCase):
         order = [self.OLD, SHA, self.NEW]
         api = FakeApi({r"/v6/deployments": listing})
         now = [0.0]
+        def serving() -> str | None:
+            if isinstance(live, Exception):
+                raise live
+            return live if live is not None else self.OLD
+
         code, lines = guard.ensure_deploy(
-            CFG, SHA, "t", "team", 1144115288, lambda: live if live is not None else self.OLD,
-            lambda a, b: order.index(a) < order.index(b), wait, count_cancelled=count_cancelled, step_s=15,
+            CFG, SHA, "t", "team", 1144115288, serving, lambda a, b: order.index(a) < order.index(b), wait,
+            lambda: covering, count_cancelled=count_cancelled, step_s=15,
             request=api, sleep=lambda s: now.__setitem__(0, now[0] + s), clock=lambda: now[0])
         return code, lines, api
 
@@ -701,8 +706,15 @@ class EnsureDeployTests(unittest.TestCase):
 
     def test_an_unreadable_live_commit_still_deploys(self) -> None:
         # Vercel's own integration builds every push whatever production serves.
-        code, lines, api = self.run_ensure([], live="")
-        self.assertEqual(len(self.posts(api)), 1, lines)
+        for live in ("", guard.Unreadable("GET /v13/deployments/cmux.com: timed out")):
+            code, lines, api = self.run_ensure([], live=live)
+            self.assertEqual(len(self.posts(api)), 1, (live, lines))
+
+    def test_a_newer_head_with_its_own_guard_run_covers_it(self) -> None:
+        # Two pushes close together: only the newest one's run builds, so builds never finish out of order.
+        code, lines, api = self.run_ensure([], covering=self.NEW)
+        self.assertFalse(self.posts(api), lines)
+        self.assertIn("whose own guard run deploys it", lines[-1])
 
 
 class WiringTests(unittest.TestCase):
@@ -742,6 +754,7 @@ class WiringTests(unittest.TestCase):
         self.assertIn("inputs.role != 'docs'", ensure)
         self.assertIn("continue-on-error: true", ensure)
         self.assertIn("github.repository_owner == 'manaflow-ai'", ensure)
+        self.assertIn("timeout-minutes: 6", ensure)
 
     def test_docs_deploy_waits_for_the_guard(self) -> None:
         text = DOCS.read_text()

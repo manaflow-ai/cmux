@@ -60,7 +60,7 @@ jobs:
   guard:
     name: classic-deploy-guard
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }}
-    timeout-minutes: 15 # the check, then up to 180 s waiting for Vercel's own deployment
+    timeout-minutes: 20 # the check, then the ensure step (its own 6 min)
     permissions:
       actions: read # the last green push run: the baseline every later commit is judged from
       contents: read
@@ -119,6 +119,7 @@ jobs:
         # The push is approved either way: an unreadable Vercel or GitHub answer here warns, and the run stays green
         # (a green push run is the next run's baseline).
         continue-on-error: true
+        timeout-minutes: 6
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           REPOSITORY: ${{ github.repository }}
