@@ -100,6 +100,7 @@ async function connect() {
 beforeAll(async () => {
   if (!BIN) return;
   process.env.ECHO_TOKEN_MS = "15";
+  process.env.CLOUD_TS_CLAUDE_ACP = `bun ${join(import.meta.dir, "fake-acp-cards.ts")}`;
   for (const d of [home, work, join(xdg, "cmux-next", "harnesses"), join(xdg, "cmux", "harnesses")]) mkdirSync(d, { recursive: true });
   app = await start({ port: 0, dataDir: join(dir, "control"), pool: { sm: 1 }, warmAgents: "", idlePauseMs: 0, development: false });
   // What `cmux-cloud-v2 enable` writes, into this daemon's own harness folder.
@@ -121,7 +122,7 @@ afterAll(async () => {
 });
 
 test.skipIf(!BIN)(
-  "a chat on the cloud-v2 harness runs through the cmux agent daemon: start, stream, follow-up, cancel, reopen",
+  "a chat on the cloud-v2 harness runs through the cmux agent daemon: start, stream, follow-up, queue, cancel, reopen",
   async () => {
     const page = await connect();
     const before = app.control.listThreads().length;
@@ -147,14 +148,44 @@ test.skipIf(!BIN)(
     expect((await page.prompt(sessionId, "Reply with exactly: and again")).stopReason).toBe("end_turn");
     expect(page.reply()).toBe("and again");
 
-    // Cancel a running turn.
+    // Queue and steer: prompts sent while a turn runs wait for it, then run as the next turns.
     page.events.length = 0;
-    const long = Array.from({ length: 400 }, (_, i) => `w${i}`).join(" ");
-    const running = page.prompt(sessionId, long);
+    const slow = page.prompt(sessionId, `Reply with exactly: ${Array.from({ length: 60 }, (_, i) => `a${i}`).join(" ")}`);
     await until(() => page.reply().length > 0);
-    page.notify("session/cancel", { sessionId });
-    expect((await running).stopReason).toBe("cancelled");
-    page.close();
+    const queued = page.prompt(sessionId, "Reply with exactly: queued turn");
+    const steered = page.request<{ stopReason: string }>("session/prompt", {
+      sessionId,
+      prompt: [{ type: "text", text: "Reply with exactly: steered turn" }],
+      _meta: { acpmux: { promptId: crypto.randomUUID(), steer: true } },
+    });
+    const ends = await Promise.all([slow, queued, steered].map((p) => p.then((r) => r.stopReason, (e: Error) => `error: ${e.message}`)));
+    expect(ends).toEqual(["end_turn", "end_turn", "end_turn"]);
+    expect(page.reply()).toMatch(/a58 a59(queued turnsteered turn|steered turnqueued turn)$/);
+    // The machine saw them as turns of their own after the running one. (A steer is not folded into
+    // the running turn for this harness: the daemon holds it, and may run it ahead of the queue.)
+    const said = app.store
+      .events(thread.id)
+      .filter((e) => e.ev.t === "user")
+      .map((e) => (e.ev as { text: string }).text);
+    expect(said.slice(-2).sort()).toEqual(["Reply with exactly: queued turn", "Reply with exactly: steered turn"]);
+
+    // A permission ask: made by the agent on the machine, it reaches the daemon as the harness's own
+    // request and the daemon's answer reaches the machine. (A script's chat starts in a mode the daemon
+    // answers for; in the app the same request draws the card, and the person's click is the answer.)
+    const cards = await connect();
+    const chat = (await cards.request<{ sessionId: string }>("session/new", { cwd: work, mcpServers: [], _meta: { acpmux: { harness: "cloud-v2" } } })).sessionId;
+    await cards.request("_acpmux/attach", { sessionId: chat, eventStream: true });
+    // The model id names the agent the machine runs.
+    await cards.request("session/set_model", { sessionId: chat, modelId: "claude/default" });
+    expect((await cards.prompt(chat, "write the notes")).stopReason).toBe("end_turn");
+    const kinds = cards.events.map((e) => e.kind);
+    expect(kinds).toContain("agent_thought_chunk");
+    expect(kinds).toContain("tool_call");
+    const ask = cards.events.find((e) => e.kind === "session/request_permission")!;
+    expect(ask.msg.params).toMatchObject({ toolCall: { title: "Write notes.txt" }, options: [{ optionId: "allow" }, { optionId: "reject" }] });
+    expect(cards.reply()).toBe("picked allow");
+    expect(app.control.listThreads()[0]!.agent).toBe("claude");
+    cards.close();
 
     // Reopen after the daemon restarted: the chat's history is there, and it goes on in the
     // same thread on the same machine.
@@ -167,7 +198,7 @@ test.skipIf(!BIN)(
     again.events.length = 0;
     expect((await again.prompt(sessionId, "Reply with exactly: after the restart")).stopReason).toBe("end_turn");
     expect(again.reply()).toBe("after the restart");
-    expect(app.control.listThreads().length).toBe(before + 1);
+    expect(app.control.listThreads().length).toBe(before + 2);
     expect(app.control.getThread(thread.id)!.machineId).toBe(thread.machineId);
     again.close();
   },

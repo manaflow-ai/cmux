@@ -141,7 +141,7 @@ async function main(argv: string[]) {
         file,
         profileToml({
           url: str("url") ?? process.env.CMUX_CLOUD_V2_URL,
-          token: str("token"),
+          token: str("token") ?? process.env.CMUX_CLOUD_V2_TOKEN,
           tokenKeychain: f["token-keychain"] === true,
           agent: str("agent"),
           size: str("size"),

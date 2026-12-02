@@ -20,8 +20,8 @@ export const CLOUD_V2_EFFORT_OPTION = "effort";
 /// The agents a Cloud v2 machine runs; any other Cloud pick starts the bridge's default.
 const CLOUD_V2_AGENTS = ["claude", "codex"];
 
-/// Whether Cloud v2 is on: acpmux's catalog lists the bridge harness and it can run.
-export function cloudV2On(catalog: readonly { id: string; unavailable?: string }[] | undefined): boolean {
+/// Whether Cloud v2 is on: acpmux's catalog lists the bridge harness.
+export function cloudV2On(catalog: readonly { id: string }[] | undefined): boolean {
   return catalog?.some((entry) => entry.id === CLOUD_V2_HARNESS) ?? false;
 }
 
