@@ -255,12 +255,14 @@ test("asleep: Asleep with a grey dot, no usage, and Wake machine runs the app's 
   expect(rows().map(label)).toEqual([t("composer.thisMac"), "other-box"]);
 });
 
-test("waking: the spinner in the dot's place, Waking, no usage and no Wake machine", async () => {
+test("waking: one steady yellow dot (the chip's busy dot, no spinner), Waking, no usage and no Wake machine", async () => {
   await mount({ stage: "booting", connected: false });
   expect(chipDot()?.getAttribute("data-sleep")).toBe("resuming");
   await open();
   expect(text(".acpmux-machine-card-status")).toBe(t("machineCard.waking"));
-  expect(card()?.querySelector(".acpmux-machine-card-spinner")).not.toBeNull();
+  expect(card()?.querySelector(".acpmux-machine-card-status")?.getAttribute("data-dot")).toBe("busy");
+  expect(card()?.querySelector(".acpmux-machine-card-dot")).not.toBeNull();
+  expect(card()?.querySelector(".acpmux-machine-card-spinner")).toBeNull();
   expect(card()?.querySelector(".acpmux-plan-usage-rows")).toBeNull();
   expect(rows().map(label)).toEqual([t("composer.thisMac"), "other-box"]);
 });
