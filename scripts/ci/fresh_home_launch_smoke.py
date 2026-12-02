@@ -51,7 +51,9 @@ the bundled CLI reads Computer Use status. An off mode or a reason that points t
 A worker that lacks a macOS permission can answer from a fresh home.
 
 --dmg copies the app out of the DMG (mounted read-only, detached at once);
---app copies it too. Every process the run starts runs from its private root
+--app copies it too, without source filesystem metadata (an installed bundle
+can contain root-owned deployment metadata that the console user cannot copy).
+Every process the run starts runs from its private root
 (/tmp/cmux-fresh-*): cleanup stops the app, then each process of this user
 whose command line names that root, and each terminal host whose record under
 it names its pid (a host's command line never names the root), by exact PID,
@@ -316,7 +318,7 @@ def copy_app(source: Path, root: Path) -> Path:
     dest = root / "app" / source.name
     dest.parent.mkdir(exist_ok=True)
     if shutil.which("ditto"):
-        subprocess.run(["ditto", str(source), str(dest)], check=True, timeout=600)
+        subprocess.run(["ditto", "--norsrc", str(source), str(dest)], check=True, timeout=600)
     else:
         shutil.copytree(source, dest, symlinks=True)
     return dest
